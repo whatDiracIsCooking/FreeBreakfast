@@ -34,6 +34,7 @@
 )]
 
 use crate::common;
+use fb_core::primitives::unpack_lower;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -47,12 +48,13 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::solve::{Options, Solution, Spans};
@@ -317,20 +319,6 @@ struct SolveOutput {
     seconds: f64,
 }
 
-/// Upload `host` into the head of `device` through `staging`.
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 #[derive(Clone, Copy)]
 struct SolveS;
 
@@ -416,8 +404,8 @@ impl Step<Run> for SolveS {
         }
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
-        staging = upload(held, &r.c, &mut out.c, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &r.c, &mut out.c, 0, staging)?;
         out.staging = Some(staging);
 
         let mut tenants = out.spans.take().expect("the layout is home").carve(lease);
@@ -475,27 +463,17 @@ fn run(name: &str, weights: &[f64], dynamic: Option<DynamicWeights>) -> Plan<Run
     let (n, q) = (dims.n_ao, dims.n_aux);
     assert_eq!(n * case.n_mo, case.c.len(), "C is n_ao × n_mo");
     let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = packed.to_vec();
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = fb_integrals_host::v_potential_en::point_charges(&case.molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
     // Both are the packed lower triangle, row p's columns `q <= p` at
     // `p (p + 1) / 2 + q`, as the metric's.
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-            h[p + n * r] = v;
-            h[r + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let e_nuc = nuclear_repulsion_energy(&case.molecule);
     let alpha = StringSet::new(case.n_act, case.electrons.0).unwrap();
     let beta = StringSet::new(case.n_act, case.electrons.1).unwrap();
@@ -509,9 +487,8 @@ fn run(name: &str, weights: &[f64], dynamic: Option<DynamicWeights>) -> Plan<Run
         fb_core_gpu::device::syevd_lwork(orders, |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,

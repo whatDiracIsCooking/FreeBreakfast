@@ -308,6 +308,7 @@ fn a_solve_past_its_sweeps_is_refused() {
 }
 
 /// `data` on GPU 0, at least one double.
+// Stays: at least one double, where `testing::upload` gives an empty slice an empty buffer.
 fn upload(budget: &Budget<'_>, gpu: &GpuResources, data: &[f64]) -> DeviceBuf<f64> {
     let mut d = budget.device::<f64>(0, data.len().max(1));
     let mut p = budget.pinned::<f64>(0, data.len().max(1));

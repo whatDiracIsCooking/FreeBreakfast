@@ -35,6 +35,7 @@
 use std::path::Path;
 use std::time::Instant;
 
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::flow::Plan;
 use fb_mcscf::cubic::dynamic::{Roots, products};
@@ -59,10 +60,6 @@ fn read(file: &str) -> Vec<f64> {
     fb_io::npy::read_npy(&path).expect(file).data
 }
 
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// `got`, at `(x n + y) n + z`, against the harness's `want`, at
 /// `x + n (y + n z)`, within twice `bar` plus the residual term and the
 /// fit's rounding, printed.
@@ -70,14 +67,14 @@ fn check(name: &str, (got, want): (&[f64], &[f64]), (bar, h): (f64, &Value)) {
     let n = (want.len() as f64).cbrt().round() as usize;
     assert_eq!((got.len(), want.len()), (n * n * n, n * n * n), "{name}");
     let bound =
-        2.0 * bar + h["residual_term"].as_f64().expect("residual_term") + FIT * largest(want);
+        2.0 * bar + h["residual_term"].as_f64().expect("residual_term") + FIT * max_abs(want);
     let off = (0..n * n * n).fold(0.0_f64, |l, at| {
         let (x, y, z) = (at % n, at / n % n, at / (n * n));
         l.max((got[(x * n + y) * n + z] - want[at]).abs())
     });
     println!(
         "{name}: off {off:.3e} of {:.3e}, bar {bound:.3e}, {:.3} of the bar",
-        largest(want),
+        max_abs(want),
         off / bound
     );
     assert!(off <= bound, "{name}: {:.2} of its bar", off / bound);
@@ -92,7 +89,7 @@ fn array(h: &Value, key: &str) -> (Vec<f64>, f64) {
 
 /// The columns' residuals, each under [`TOLERANCE`].
 fn converged(plan: &Plan<Run>) {
-    let residual = largest(&plan.output(CpS).residuals).max(largest(&plan.output(ZxS).residuals));
+    let residual = max_abs(&plan.output(CpS).residuals).max(max_abs(&plan.output(ZxS).residuals));
     assert!(residual <= TOLERANCE, "a column's residual {residual:.3e}");
 }
 

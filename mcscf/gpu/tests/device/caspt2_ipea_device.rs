@@ -29,6 +29,7 @@
               not a task"
 )]
 
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{GpuResources, syevd_lwork};
 use fb_mcscf::caspt2::classes::{
@@ -38,7 +39,7 @@ use fb_mcscf::caspt2::{Inputs, Shift, ipea};
 use fb_mcscf::nevpt2::pc::ClassEnergy;
 use fb_mcscf::nevpt2::sc::{Batch, Class};
 
-use crate::caspt2_fixture::{CASES, Case, OnCard, largest, ledger, read, relabel};
+use crate::caspt2_fixture::{CASES, Case, OnCard, ledger, read, relabel};
 use crate::nevpt2_reference::npy;
 
 /// The eight classes, each with the factor of the oracle's direct block
@@ -246,7 +247,7 @@ fn ipea_blocks_match_the_oracle() {
             let got: Vec<f64> = (0..d * d)
                 .map(|k| factor * (a[at(k)] + shift * s[at(k)]))
                 .collect();
-            let miss = largest(&got, &want);
+            let miss = max_abs_diff(&got, &want);
             assert!(
                 miss <= BLOCK,
                 "{name}: {class:?}'s H0 at IPEA {eps} off the oracle's by {miss:e}"

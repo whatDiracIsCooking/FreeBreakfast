@@ -9,53 +9,15 @@
               not a task"
 )]
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use fb_core::dense::matmul;
+use fb_core::primitives::permuted;
+use fb_core_gpu::device::GpuResources;
+use fb_core_gpu::testing;
 use fb_mcscf::canonical::{canonicalize, scratch_len};
-
-/// `data` uploaded into a device buffer.
-fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
-    let mut d = budget.device::<f64>(0, data.len());
-    let mut p = budget.pinned::<f64>(0, data.len());
-    p.copy_from_slice(data);
-    drop(stream.upload(&mut d, p).unwrap().sync().unwrap());
-    d
-}
-
-/// `d` read back to the host, after `stream` drains.
-fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
-}
 
 /// A fixed pseudo-random entry in ±½.
 fn entry(seed: usize, at: usize) -> f64 {
     ((seed * 104_729 + at * 7919) % 1013) as f64 / 1013.0 - 0.5
-}
-
-/// `aᵀ b`, `a` `k × m` and `b` `k × n`, column-major.
-fn product_t(k: usize, (m, n): (usize, usize), a: &[f64], b: &[f64]) -> Vec<f64> {
-    let mut c = vec![0.0; m * n];
-    for j in 0..n {
-        for i in 0..m {
-            c[i + m * j] = (0..k).map(|l| a[l + k * i] * b[l + k * j]).sum();
-        }
-    }
-    c
-}
-
-/// `a b`, `a` `m × k` and `b` `k × n`, column-major.
-fn product(k: usize, (m, n): (usize, usize), a: &[f64], b: &[f64]) -> Vec<f64> {
-    let mut c = vec![0.0; m * n];
-    for j in 0..n {
-        for l in 0..k {
-            let blj = b[l + k * j];
-            for i in 0..m {
-                c[i + m * j] += a[i + m * l] * blj;
-            }
-        }
-    }
-    c
 }
 
 /// Over a random symmetric F of entries in ±½ at (n_mo, n_core, n_act) of
@@ -81,8 +43,7 @@ fn product(k: usize, (m, n): (usize, usize), a: &[f64], b: &[f64]) -> Vec<f64> {
 #[ignore = "tier 4: needs a GPU"]
 fn canonicalizes_core_and_virtuals_and_leaves_the_active_block() {
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -98,9 +59,9 @@ fn canonicalizes_core_and_virtuals_and_leaves_the_active_block() {
             }
         }
         let c: Vec<f64> = (0..n * m).map(|p| entry(seed + 7, p)).collect();
-        let f_d = device(&budget, gpu.stream(), &f);
-        let mut c_d = device(&budget, gpu.stream(), &c);
-        let mut r_d = device(&budget, gpu.stream(), &vec![f64::NAN; m * m]);
+        let f_d = testing::upload(&budget, 0, gpu.stream(), &f).unwrap();
+        let mut c_d = testing::upload(&budget, 0, gpu.stream(), &c).unwrap();
+        let mut r_d = testing::upload(&budget, 0, gpu.stream(), &vec![f64::NAN; m * m]).unwrap();
         let len = scratch_len(n, (m, n_core, a), |k| gpu.syevd_lwork(k)).unwrap();
         let mut scratch = budget.device::<f64>(0, len);
         let mut info = budget.device::<i32>(0, 2);
@@ -121,10 +82,10 @@ fn canonicalizes_core_and_virtuals_and_leaves_the_active_block() {
         )
         .unwrap();
         drop(up.sync().unwrap());
-        let r = read(&budget, gpu.stream(), &r_d);
-        let rotated = read(&budget, gpu.stream(), &c_d);
+        let r = testing::download(&budget, 0, gpu.stream(), &r_d).unwrap();
+        let rotated = testing::download(&budget, 0, gpu.stream(), &c_d).unwrap();
 
-        let gram = product_t(m, (m, m), &r, &r);
+        let gram = matmul(&permuted(&r, &[m, m], &[1, 0]), &r, m, m, m);
         let off = (0..m * m)
             .map(|p| (gram[p] - if p % (m + 1) == 0 { 1.0 } else { 0.0 }).abs())
             .fold(0.0, f64::max);
@@ -147,7 +108,13 @@ fn canonicalizes_core_and_virtuals_and_leaves_the_active_block() {
         }
 
         let scale = f.iter().map(|x| x.abs()).fold(0.0, f64::max);
-        let rfr = product_t(m, (m, m), &r, &product(m, (m, m), &f, &r));
+        let rfr = matmul(
+            &permuted(&r, &[m, m], &[1, 0]),
+            &matmul(&f, &r, m, m, m),
+            m,
+            m,
+            m,
+        );
         for j in (0..m).filter(|&j| space(j) != 1) {
             for i in (0..m).filter(|&i| space(i) == space(j)) {
                 let want = if i == j { energies[i] } else { 0.0 };
@@ -166,7 +133,7 @@ fn canonicalizes_core_and_virtuals_and_leaves_the_active_block() {
             assert!(ascending, "ε[{begin}..{end}] ascend at {at}");
         }
 
-        let want = product(m, (n, m), &c, &r);
+        let want = matmul(&c, &r, n, m, m);
         let error = rotated
             .iter()
             .zip(&want)

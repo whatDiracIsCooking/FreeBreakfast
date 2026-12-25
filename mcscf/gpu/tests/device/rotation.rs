@@ -8,24 +8,10 @@
               not a task"
 )]
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use fb_core::dense::matmul;
+use fb_core_gpu::device::GpuResources;
+use fb_core_gpu::testing;
 use fb_mcscf::rotation::{exp, scratch_len};
-
-/// `data` uploaded into a device buffer.
-fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
-    let mut d = budget.device::<f64>(0, data.len());
-    let mut p = budget.pinned::<f64>(0, data.len());
-    p.copy_from_slice(data);
-    drop(stream.upload(&mut d, p).unwrap().sync().unwrap());
-    d
-}
-
-/// `d` read back to the host, after `stream` drains.
-fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
-}
 
 /// A fixed pseudo-random entry in ±½.
 fn entry(seed: usize, at: usize) -> f64 {
@@ -46,20 +32,6 @@ fn antisymmetric(n: usize, seed: usize, norm: f64) -> Vec<f64> {
     k.iter().map(|x| x * scale).collect()
 }
 
-/// `a b`, both `n × n` column-major.
-fn product(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
-    let mut c = vec![0.0; n * n];
-    for j in 0..n {
-        for l in 0..n {
-            let blj = b[l + n * j];
-            for i in 0..n {
-                c[i + n * j] += a[i + n * l] * blj;
-            }
-        }
-    }
-    c
-}
-
 /// `Σ κ^k / k!` on the host, summed until a term's largest element is
 /// under 1e-20: past `‖κ‖₂ ≤ ‖κ‖_F ≤ 1` the tail after it is smaller still.
 fn taylor(n: usize, kappa: &[f64]) -> Vec<f64> {
@@ -68,7 +40,7 @@ fn taylor(n: usize, kappa: &[f64]) -> Vec<f64> {
         .collect();
     let (mut sum, mut term) = (identity.clone(), identity);
     for k in 1.. {
-        term = product(n, &term, kappa)
+        term = matmul(&term, kappa, n, n, n)
             .into_iter()
             .map(|x| x / k as f64)
             .collect();
@@ -92,8 +64,7 @@ fn taylor(n: usize, kappa: &[f64]) -> Vec<f64> {
 #[ignore = "tier 4: needs a GPU"]
 fn exp_kappa_is_orthogonal_and_its_series() {
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -104,8 +75,9 @@ fn exp_kappa_is_orthogonal_and_its_series() {
         for (seed, norm) in [1e-6, 0.1, 1.0].into_iter().enumerate() {
             let at = format!("n {n}, ‖κ‖_F {norm}");
             let kappa = antisymmetric(n, seed + 1, norm);
-            let kappa_d = device(&budget, gpu.stream(), &kappa);
-            let mut u_d = device(&budget, gpu.stream(), &vec![f64::NAN; n * n]);
+            let kappa_d = testing::upload(&budget, 0, gpu.stream(), &kappa).unwrap();
+            let mut u_d =
+                testing::upload(&budget, 0, gpu.stream(), &vec![f64::NAN; n * n]).unwrap();
             let (host, host_info) = (budget.pinned::<f64>(0, 2 * n), budget.pinned::<i32>(0, 1));
             let (up, host_info) = exp(
                 &gpu,
@@ -120,10 +92,10 @@ fn exp_kappa_is_orthogonal_and_its_series() {
             .unwrap();
             assert_eq!(host_info[0], 0, "{at}");
             drop(up.sync().unwrap());
-            let u = read(&budget, gpu.stream(), &u_d);
+            let u = testing::download(&budget, 0, gpu.stream(), &u_d).unwrap();
 
             let ut: Vec<f64> = (0..n * n).map(|a| u[a / n + n * (a % n)]).collect();
-            let gram = product(n, &ut, &u);
+            let gram = matmul(&ut, &u, n, n, n);
             let off = (0..n * n)
                 .map(|a| (gram[a] - if a % (n + 1) == 0 { 1.0 } else { 0.0 }).abs())
                 .fold(0.0, f64::max);

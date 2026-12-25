@@ -20,10 +20,9 @@
 use fb_ci::rdm::{Parity, rdm4_f, rdm4_f_scratch_len};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, syevd_lwork};
+use fb_core_gpu::testing;
 use fb_mcscf::caspt2::state::{Reference, Results, Spans};
 use fb_mcscf::caspt2::{Canonical, Inputs, Options, Shift, Solution, Space, solve, solve_scratch};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
@@ -448,6 +447,7 @@ fn ci_count(n: usize, electrons: usize) -> usize {
 }
 
 /// `data` uploaded into a device buffer, at least one double long.
+// Stays: at least one double, where `testing::upload` gives an empty slice an empty buffer.
 pub(crate) fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
     let mut d = budget.device::<f64>(0, data.len().max(1));
     let mut p = budget.pinned::<f64>(0, data.len().max(1));
@@ -458,8 +458,7 @@ pub(crate) fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> Devi
 
 /// `d` read back to the host, after `stream` drains.
 pub(crate) fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
+    testing::download(budget, 0, stream, d).unwrap()
 }
 
 /// A case's arrays on GPU 0.
@@ -570,17 +569,7 @@ pub(crate) fn relabel(class: Class, n: usize, k: usize) -> usize {
 pub(crate) fn ledger() -> Ledger {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
-
-/// The largest |x − y| over two arrays.
-pub(crate) fn largest(x: &[f64], y: &[f64]) -> f64 {
-    assert_eq!(x.len(), y.len());
-    x.iter()
-        .zip(y)
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0, f64::max)
+    testing::ledger(&[0]).unwrap()
 }
 
 /// A manifest array of numbers, nested lists flattened row by row.

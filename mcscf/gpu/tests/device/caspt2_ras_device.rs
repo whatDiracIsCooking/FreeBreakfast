@@ -73,7 +73,7 @@
 use fb_ci::rdm::scratch_len;
 use fb_ci::sigma::Layout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::testing::fast_tests;
+use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Kind, Layout as Scratch};
 use fb_core_gpu::device::GpuResources;
 use fb_mcscf::casci;
@@ -85,8 +85,8 @@ use fb_mcscf::nevpt2::integrals::Counts;
 
 use crate::caspt2_classes_device::{blocks_match, uncoupled_energies_match};
 use crate::caspt2_fixture::{
-    Case, RAS_CASES, RAS_MANIFEST, Raw, apply, device, dm1_of, largest, ledger, manifest_of,
-    numbers, read, runs, spec_of, state, strings,
+    Case, RAS_CASES, RAS_MANIFEST, Raw, apply, device, dm1_of, ledger, manifest_of, numbers, read,
+    runs, spec_of, state, strings,
 };
 use crate::caspt2_multistate_device::run_at;
 use crate::caspt2_sigma_ia_device::{Basis, pairs_match};
@@ -154,7 +154,7 @@ fn ras_fock_and_e0_match_the_goldens() {
         block_diagonal(&gpu, &space, &spec, &mut f, &mut canonical).unwrap();
         let got = read(&budget, on, &f);
         let want = npy(&case.dir, "fock");
-        let miss = largest(&got, &want);
+        let miss = max_abs_diff(&got, &want);
         println!("{name}: F̂′ off the golden's by {miss:.2e}");
         assert!(miss <= FOCK, "{name}: F̂′ off the golden's by {miss:e}");
         let [n1, n2, _] = spec.ras();
@@ -325,7 +325,7 @@ fn a_rotation_within_a_subspace_leaves_the_energy() {
     let ci = npy(&case.dir, "ci");
     let (mapped, outside) = block_order(&raw, &ci);
     assert!(
-        largest(&mapped, &raw.ci) <= 1e-15 && outside <= 1e-30,
+        max_abs_diff(&mapped, &raw.ci) <= 1e-15 && outside <= 1e-30,
         "the block order of the embedded root is the golden's ci_ras"
     );
     let (m, nc) = (raw.space.n_mo(), raw.space.n_core());
@@ -355,7 +355,7 @@ fn a_rotation_within_a_subspace_leaves_the_energy() {
         .map(|angle| {
             let v = turned_ci(&raw, (t, u), angle, &ci);
             let rotated = dm1_of(a, raw.electrons, &v);
-            (v, largest(&rotated, &want))
+            (v, max_abs_diff(&rotated, &want))
         })
         .into_iter()
         .fold(
@@ -497,7 +497,7 @@ fn ras_model_fock_and_rotation_match_the_goldens() {
         ("U", u, numbers(&c["rotation"])),
         ("the average's F̂′", prime, want),
     ] {
-        let miss = largest(&got, &want);
+        let miss = max_abs_diff(&got, &want);
         println!("{MULTISTATE}: {what} off the golden's by {miss:.2e}");
         assert!(miss <= ROTATION, "{MULTISTATE}: {what} off by {miss:e}");
     }
@@ -549,23 +549,23 @@ fn forms_match_the_goldens(forms: &[&str]) {
             let mut checks = vec![
                 (
                     "U",
-                    largest(&got.rotation, &numbers(&c["rotation"])),
+                    max_abs_diff(&got.rotation, &numbers(&c["rotation"])),
                     ROTATION,
                 ),
                 (
                     "the states' E0",
-                    largest(&e0, &numbers(&want["e0"])),
+                    max_abs_diff(&e0, &numbers(&want["e0"])),
                     ROTATION,
                 ),
-                ("the states' totals", largest(&totals, &oracle), TOTAL),
+                ("the states' totals", max_abs_diff(&totals, &oracle), TOTAL),
                 (
                     "H_eff",
-                    largest(&got.heff.heff, &numbers(&record["heff"])),
+                    max_abs_diff(&got.heff.heff, &numbers(&record["heff"])),
                     TOTAL,
                 ),
                 (
                     "H_eff's eigenvalues",
-                    largest(&got.heff.energies, &numbers(&record["energies"])),
+                    max_abs_diff(&got.heff.energies, &numbers(&record["energies"])),
                     TOTAL,
                 ),
             ];
@@ -575,7 +575,7 @@ fn forms_match_the_goldens(forms: &[&str]) {
                 if form == "rms" {
                     assert_eq!(omega, &oracle, "RMS's ω is not the identity");
                 }
-                checks.push(("ω", largest(omega, &oracle), ROTATION));
+                checks.push(("ω", max_abs_diff(omega, &oracle), ROTATION));
             }
             println!(
                 "{MULTISTATE} {form} {key}: {:.2} s, energies {:?}",

@@ -34,17 +34,18 @@ use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::dense::jacobi;
+use fb_core::dense::{jacobi, matmul};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, permuted, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
@@ -96,40 +97,26 @@ fn floats(v: &serde_json::Value) -> Vec<f64> {
 
 /// The `n × n` square of a packed lower triangle.
 fn square(packed: &[f64], n: usize) -> Vec<f64> {
-    let mut out = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            out[p + n * r] = v;
-            out[r + n * p] = v;
-        }
-    }
+    let mut out = packed.to_vec();
+    out.resize(n * n, 0.0);
+    unpack_lower(n, &mut out);
     out
 }
 
 /// `op(A) B` for column-major A (`a_rows × a_cols` stored) and B
 /// (`inner × cols`), A transposed when `t`.
 fn mul(a: &[f64], (a_rows, a_cols): (usize, usize), t: bool, b: &[f64], cols: usize) -> Vec<f64> {
-    let (rows, inner) = if t {
-        (a_cols, a_rows)
+    if t {
+        matmul(
+            &permuted(a, &[a_cols, a_rows], &[1, 0]),
+            b,
+            a_cols,
+            a_rows,
+            cols,
+        )
     } else {
-        (a_rows, a_cols)
-    };
-    let mut out = vec![0.0; rows * cols];
-    for j in 0..cols {
-        for k in 0..inner {
-            let bkj = b[k + inner * j];
-            for i in 0..rows {
-                let aik = if t {
-                    a[k + a_rows * i]
-                } else {
-                    a[i + a_rows * k]
-                };
-                out[i + rows * j] += aik * bkj;
-            }
-        }
+        matmul(a, b, a_rows, a_cols, cols)
     }
-    out
 }
 
 /// `a^{-1/2}` of the symmetric positive `n × n` `a`: U diag(d^−½) Uᵀ.
@@ -212,19 +199,6 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     );
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 /// Every step's `load` and `write`: the bus neither loads nor writes.
 macro_rules! no_files {
     () => {
@@ -297,10 +271,10 @@ impl Step<Run> for EriS {
     ) -> Status {
         let s = view.shared();
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.metric, &mut out.metric, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.metric, &mut out.metric, 0, staging)?;
         let mut m1 = vec![0.0; 3 * s.dims.n_aux * s.dims.n_aux];
         metric_derivative_into(&s.aux, &mut m1);
-        staging = upload(held, &m1, &mut out.m1, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &m1, &mut out.m1, 0, staging)?;
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
@@ -620,10 +594,16 @@ impl Step<Run> for ProbeS {
         out.strings_staging = Some(strings);
         let sets = (&sets.0, &sets.1);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
-        staging = upload(held, &s.c, &mut out.c, staging)?;
-        staging = upload(held, &s.roots, &mut out.roots, staging)?;
-        staging = upload(held, &s.columns, &mut out.columns, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.c, &mut out.c, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.roots, &mut out.roots, 0, staging)?;
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &s.columns,
+            &mut out.columns,
+            0,
+            staging,
+        )?;
         let (h, c) = (part(&out.h, 0, n * n), part(&out.c, 0, n * m));
         let roots = part(&out.roots, 0, dim * nr);
         let [h_eff, eri_aa, ppaa, papa] = &mut out.integrals;
@@ -850,8 +830,14 @@ impl Step<Run> for ProbeS {
             &mut covectors,
         )?;
         out.covectors = covectors;
-        staging = upload(held, &gamma, &mut out.folded[0], staging)?;
-        staging = upload(held, &gamma2, &mut out.folded[1], staging)?;
+        staging = upload_at(held.gpu(0).stream(), &gamma, &mut out.folded[0], 0, staging)?;
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &gamma2,
+            &mut out.folded[1],
+            0,
+            staging,
+        )?;
         let [mut x_orbital, mut x_ci, mut x_orbital_ci, mut x_total] =
             std::array::from_fn(|_| vec![f64::NAN; nn]);
         blocks.blocks(
@@ -1024,9 +1010,8 @@ fn run(f: &Fixture) -> Plan<Run> {
     let size = count + dim * nr + nr * (nr - 1) / 2;
     let n3 = 3 * molecule.natoms() as usize;
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -1059,10 +1044,6 @@ fn run(f: &Fixture) -> Plan<Run> {
     plan
 }
 
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// Slow: the push gate's `zeta_xx_blocks_on_sa2_are_ts_mixed_differences`
 /// and `zeta_lxy_on_sa2_is_ts_mixed_difference` hold the shares it adds.
 #[test]
@@ -1082,8 +1063,8 @@ fn the_third_share_is_its_groups_sum_and_the_covector_pairs_as_xx() {
         .map(|i| got.groups.iter().map(|g| g[i]).sum())
         .collect();
     let gap = (got.third.iter().zip(&sum)).fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()));
-    let top = largest(&sum);
-    let tops = got.groups.each_ref().map(|g| largest(g));
+    let top = max_abs(&sum);
+    let tops = got.groups.each_ref().map(|g| max_abs(g));
     println!(
         "{CASE} third share: off its groups' sum by {gap:.2e} of max {top:.3e} (bar {:.1e}); \
          the groups' largest, k = 3, 2, 1, 0: {:.3e} {:.3e} {:.3e} {:.3e}",
@@ -1107,7 +1088,7 @@ fn the_third_share_is_its_groups_sum_and_the_covector_pairs_as_xx() {
             off = off.max((dot - got.xx[a + n3 * b]).abs());
         }
     }
-    let scale = largest(&got.xx);
+    let scale = max_abs(&got.xx);
     println!(
         "{CASE} covector: ⟨y_A, x^B⟩ off xx's sum by {off:.2e} of max {scale:.3e} (bar {:.1e})",
         EXACT * scale

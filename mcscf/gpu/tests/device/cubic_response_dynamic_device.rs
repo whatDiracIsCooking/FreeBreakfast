@@ -42,6 +42,7 @@
 
 use std::path::Path;
 
+use fb_core::primitives::max_abs;
 use fb_mcscf::dynamic_hessian::moved_weights;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 
@@ -64,10 +65,6 @@ fn read(file: &str) -> Vec<f64> {
     fb_io::npy::read_npy(&path).expect(file).data
 }
 
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
@@ -85,8 +82,8 @@ fn check(name: &str, got: &[f64], want: &[f64], bars: &[f64]) {
     }
     println!(
         "{name}: off {off:.3e} of {:.3e}, bar at most {:.3e}, {worst:.2} of the bar",
-        largest(want),
-        largest(bars)
+        max_abs(want),
+        max_abs(bars)
     );
     assert!(worst <= 1.0, "{name}: {worst:.2} of its bar");
 }
@@ -153,7 +150,7 @@ fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
     let (want, bar) = array("a_r");
     let bars: Vec<f64> = norms
         .iter()
-        .map(|n| 2.0 * bar + n.0 * solves + FIT * largest(&want))
+        .map(|n| 2.0 * bar + n.0 * solves + FIT * max_abs(&want))
         .collect();
     check("a_r", &a_r, &want, &bars);
 
@@ -164,7 +161,7 @@ fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
     let (want, bar) = array("de_x");
     let bars: Vec<f64> = norms
         .iter()
-        .map(|n| 2.0 * bar + n.0 * solves + FIT * largest(&want))
+        .map(|n| 2.0 * bar + n.0 * solves + FIT * max_abs(&want))
         .collect();
     check("de_x", &total, &want, &bars);
 
@@ -189,15 +186,15 @@ fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
     let zx_bar = 2.0 * number("zx_error_bar");
     let moved_bars: Vec<f64> = norms
         .iter()
-        .map(|n| 2.0 * bar + n.1 * zx_bar + solves + FIT * largest(&want))
+        .map(|n| 2.0 * bar + n.1 * zx_bar + solves + FIT * max_abs(&want))
         .collect();
     check("D_x a_r", moved, &want, &moved_bars);
 
     // w^x and u^x, the inputs' bars through |W′| and |W″|.
     let weights = DynamicWeights::new(beta).unwrap();
     let got = moved_weights(weights, &z.energies, (&total, &a_r, moved));
-    let w1 = largest(&weights.jacobian(&z.energies));
-    let w2 = largest(&weights.hessian(&z.energies));
+    let w1 = max_abs(&weights.jacobian(&z.energies));
+    let w2 = max_abs(&weights.hessian(&z.energies));
     let (de, da) = (
         bars.iter().fold(0.0_f64, |l, b| l.max(*b)),
         moved_bars.iter().fold(0.0_f64, |l, b| l.max(*b)),
@@ -207,7 +204,7 @@ fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
     check("w_x", &got.w_x, &want, &vec![2.0 * bar + rf * w1 * de; r]);
     let (want, bar) = array("u_x");
     let u_bar =
-        2.0 * bar + rf * w1 * da + rf * rf * w2 * (largest(&a_r) * de + largest(&total) * da);
+        2.0 * bar + rf * w1 * da + rf * rf * w2 * (max_abs(&a_r) * de + max_abs(&total) * da);
     check("u_x", &got.u_x, &want, &vec![u_bar; r]);
 
     // The response's own g_s·λ^x and D_x a_s, the same products.
@@ -224,7 +221,7 @@ fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
     );
     println!("the response's g_s·λ^x off {off_g:.3e}, D_x a_s off {off_a:.3e}");
     assert!(
-        off_g <= FIT * largest(g_lambda) && off_a <= moved_bars[0],
+        off_g <= FIT * max_abs(g_lambda) && off_a <= moved_bars[0],
         "the response's scalars"
     );
 
@@ -248,7 +245,7 @@ fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
             &format!("b_{part}"),
             got,
             want,
-            &[b_bar + FIT * largest(want)],
+            &[b_bar + FIT * max_abs(want)],
         );
     }
     // z^x within twice its bar plus J⁻¹ᵀ against τ and b^x's bar.
@@ -260,7 +257,7 @@ fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
     {
         check(&format!("zx_{part}"), got, want, &[zx_bound]);
     }
-    let worst = largest(&zx.residuals);
+    let worst = max_abs(&zx.residuals);
     println!(
         "z^x's unreduced residual {worst:.3e}, products {:?}, ρ {:.3e}",
         zx.products, zx.rho
@@ -286,7 +283,7 @@ fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
             }
         }
     }
-    let z_most = z.z.iter().fold(0.0_f64, |l, v| l.max(largest(v)));
+    let z_most = z.z.iter().fold(0.0_f64, |l, v| l.max(max_abs(v)));
     let g_one = norms.iter().fold(0.0_f64, |l, n| l.max(n.1));
     let zx0_bound =
         2.0 * number("zx0_error_bar") + zx_bound * (1.0 + rf * rf * w1 * z_most * g_one);
@@ -332,7 +329,7 @@ fn without_the_corrections_b_is_the_fixed_weights() {
     let control = at_the_point(3.0, Weighting::Control);
     let fixed = at_the_point(3.0, Weighting::Fixed);
     let (got, want) = (&control.output(ZxS).b, &fixed.output(ZxS).b);
-    let scale = want.iter().fold(0.0_f64, |l, v| l.max(largest(v)));
+    let scale = want.iter().fold(0.0_f64, |l, v| l.max(max_abs(v)));
     for (part, (got, want)) in ["orb", "ci", "theta"].iter().zip(got.iter().zip(want)) {
         check(&format!("control b_{part}"), got, want, &[PATH * scale]);
     }

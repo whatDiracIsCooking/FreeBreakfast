@@ -50,7 +50,8 @@
               not a task"
 )]
 
-use fb_core::testing::fast_tests;
+use fb_core::primitives::max_abs;
+use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{GpuResources, syevd_lwork};
 use fb_mcscf::caspt2::Inputs;
@@ -60,7 +61,7 @@ use fb_mcscf::caspt2::classes::{
 use fb_mcscf::nevpt2::pc::ClassEnergy;
 use fb_mcscf::nevpt2::sc::{Batch, Class};
 
-use crate::caspt2_fixture::{CASES, Case, OnCard, largest, ledger, read, relabel};
+use crate::caspt2_fixture::{CASES, Case, OnCard, ledger, read, relabel};
 use crate::nevpt2_reference::npy;
 
 /// The eight classes, each with the factor of the oracle's direct block
@@ -208,12 +209,12 @@ pub(crate) fn blocks_match(cases: impl IntoIterator<Item = Case>) {
             let h_t: Vec<f64> = (0..d * d)
                 .map(|k| factor * (a[at(k)] + shift * s[at(k)]))
                 .collect();
-            let miss = largest(&s_t, &metric);
+            let miss = max_abs_diff(&s_t, &metric);
             assert!(
                 miss <= BLOCK,
                 "{name}: {class:?}'s metric off the oracle's by {miss:e}"
             );
-            let miss = largest(&h_t, &h0);
+            let miss = max_abs_diff(&h_t, &h0);
             assert!(
                 miss <= BLOCK,
                 "{name}: {class:?}'s H0 off the oracle's by {miss:e}"
@@ -474,7 +475,7 @@ fn pm_bases_are_orthonormal_in_their_metrics() {
                 .chunks(d)
                 .map(|c| c.iter().map(|x| x * x).sum::<f64>().sqrt())
                 .collect();
-            let top = s_pm.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
+            let top = max_abs(&s_pm);
             let miss = (0..mb * mb)
                 .map(|k| {
                     let (row, col) = (k % mb, k / mb);
@@ -552,7 +553,7 @@ fn t_is_the_projection_onto_the_kept_range_at(cases: &[&'static str]) {
                     .collect()
             };
             let (sd, _) = direct_exchange(class, &metric(budget, gpu, class, inputs), n);
-            let top = sd.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
+            let top = max_abs(&sd);
             let pt = len(&pc.u);
             (
                 top,

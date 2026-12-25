@@ -22,7 +22,7 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::testing::fast_tests;
+use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
 use fb_mcscf::casci;
@@ -30,7 +30,7 @@ use fb_mcscf::caspt2::multistate::{Results, Spans};
 use fb_mcscf::caspt2::state::Reference;
 use fb_mcscf::caspt2::{Options, Shift};
 
-use crate::caspt2_fixture::{Raw, largest, ledger, manifest_of, numbers};
+use crate::caspt2_fixture::{Raw, ledger, manifest_of, numbers};
 
 /// Every multistate case of the oracle's.
 const CASES: [&str; 5] = [
@@ -193,18 +193,18 @@ fn every_form_matches_the_goldens(cases: &[&str]) {
             let mut checks = vec![
                 (
                     "U",
-                    largest(&got.rotation, &numbers(&c["rotation"])),
+                    max_abs_diff(&got.rotation, &numbers(&c["rotation"])),
                     ROTATION,
                 ),
-                ("the states' totals", largest(&totals, &oracle), HEFF),
+                ("the states' totals", max_abs_diff(&totals, &oracle), HEFF),
                 (
                     "H_eff",
-                    largest(&got.heff.heff, &numbers(&none["heff"])),
+                    max_abs_diff(&got.heff.heff, &numbers(&none["heff"])),
                     HEFF,
                 ),
                 (
                     "H_eff's eigenvalues",
-                    largest(&got.heff.energies, &numbers(&none["energies"])),
+                    max_abs_diff(&got.heff.energies, &numbers(&none["energies"])),
                     HEFF,
                 ),
             ];
@@ -213,7 +213,7 @@ fn every_form_matches_the_goldens(cases: &[&str]) {
                 if form == "rms" {
                     assert_eq!(omega, &oracle, "{name}: RMS's ω is not the identity");
                 }
-                checks.push(("ω", largest(omega, &oracle), HEFF));
+                checks.push(("ω", max_abs_diff(omega, &oracle), HEFF));
             }
             assert_eq!(got.omega.is_none(), form == "xms", "{name} {form}: ω");
             println!(

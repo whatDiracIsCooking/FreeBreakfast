@@ -41,6 +41,8 @@
 )]
 
 use crate::common;
+use fb_core::dense::matmul;
+use fb_core::primitives::{permuted, unpack_lower};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -50,15 +52,15 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::lower_index;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{GpuResources, part, part_mut, split_at_mut, syevd_lwork};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
 use fb_mcscf::casci;
 
@@ -93,32 +95,10 @@ fn floats(v: &serde_json::Value) -> Vec<f64> {
 
 /// A packed lower triangle `n (n + 1) / 2` as the full `n × n`.
 fn unpack(n: usize, packed: &[f64]) -> Vec<f64> {
-    let mut full = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = packed[lower_index(p, r)];
-            full[p + n * r] = v;
-            full[r + n * p] = v;
-        }
-    }
+    let mut full = packed.to_vec();
+    full.resize(n * n, 0.0);
+    unpack_lower(n, &mut full);
     full
-}
-
-/// `aᵀ b` (`transpose`) or `a b`, all `n × n` column-major.
-fn product(n: usize, a: &[f64], b: &[f64], transpose: bool) -> Vec<f64> {
-    let at = |i: usize, k: usize| {
-        if transpose {
-            a[k + n * i]
-        } else {
-            a[i + n * k]
-        }
-    };
-    (0..n * n)
-        .map(|e| {
-            let (i, j) = (e % n, e / n);
-            (0..n).map(|k| at(i, k) * b[k + n * j]).sum()
-        })
-        .collect()
 }
 
 /// A row of `scf.json`: its molecule, sets, and the committed C and ε.
@@ -373,13 +353,21 @@ fn stationary(s: &Shared, g: &[f64]) -> f64 {
         .collect();
     let (fa, fb) = fock.split_at(n * n);
     if na == nb {
-        let fc = product(n, fa, &r.c, false);
-        let sc = product(n, &s.s, &r.c, false);
+        let fc = matmul(fa, &r.c, n, n, n);
+        let sc = matmul(&s.s, &r.c, n, n, n);
         return (0..n * n)
             .map(|at| (fc[at] - sc[at] * r.eps[at / n]).abs())
             .fold(0.0, f64::max);
     }
-    let mo = |f: &[f64]| product(n, &r.c, &product(n, f, &r.c, false), true);
+    let mo = |f: &[f64]| {
+        matmul(
+            &permuted(&r.c, &[n, n], &[1, 0]),
+            &matmul(f, &r.c, n, n, n),
+            n,
+            n,
+            n,
+        )
+    };
     let (fa, fb) = (mo(fa), mo(fb));
     let mut worst = 0.0_f64;
     for j in nb..n {
@@ -608,9 +596,8 @@ fn run(name: &str, case: Option<&serde_json::Value>) -> Plan<Run> {
     let e_nuc = nuclear_repulsion_energy(&row.molecule);
     let space = case.map(|case| space(case, &row, n));
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,

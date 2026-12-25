@@ -63,15 +63,16 @@ use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
@@ -173,33 +174,6 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     );
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
-fn download(
-    held: &mut Held<'_>,
-    device: &DeviceBuf<f64>,
-    len: usize,
-    staging: PinnedBuf<f64>,
-) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
-    let staging = held
-        .gpu(0)
-        .stream()
-        .download(staging, &part(device, 0, len))?
-        .sync()?;
-    Ok((staging[..len].to_vec(), staging))
-}
-
 /// Every step's `load` and `write`: the bus neither loads nor writes.
 macro_rules! no_files {
     () => {
@@ -272,10 +246,10 @@ impl Step<Run> for EriS {
     ) -> Status {
         let s = view.shared();
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.metric, &mut out.metric, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.metric, &mut out.metric, 0, staging)?;
         let mut m1 = vec![0.0; 3 * s.dims.n_aux * s.dims.n_aux];
         metric_derivative_into(&s.aux, &mut m1);
-        staging = upload(held, &m1, &mut out.m1, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &m1, &mut out.m1, 0, staging)?;
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
@@ -470,9 +444,9 @@ impl Step<Run> for ProbeS {
         let mut explicit = explicit.carve(lease);
         let mut share = share.carve(lease);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
-        staging = upload(held, &s.c, &mut out.c, staging)?;
-        staging = upload(held, &s.ci, &mut out.roots, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.c, &mut out.c, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.ci, &mut out.roots, 0, staging)?;
         // The point: the active space, the average's RDMs and Fock.
         let [h_eff, eri_aa, ppaa, papa] = &mut out.integrals;
         let mut into = ActiveSpaceInto {
@@ -523,7 +497,13 @@ impl Step<Run> for ProbeS {
         staging = back;
         let (nn, n2) = (n3 * n3, n * n);
         for evaluation in &s.evaluations {
-            staging = upload(held, &evaluation.roots, &mut out.roots, staging)?;
+            staging = upload_at(
+                held.gpu(0).stream(),
+                &evaluation.roots,
+                &mut out.roots,
+                0,
+                staging,
+            )?;
             let point = Point {
                 c: part(&out.c, 0, n * m),
                 h: part(&out.h, 0, n * n),
@@ -709,7 +689,7 @@ impl Step<Run> for PairsS {
         }
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.ci, &mut out.roots, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.ci, &mut out.roots, 0, staging)?;
         let mut lagrange = grad.carve(lease)?;
         lagrange.pair_rdms(
             held,
@@ -718,8 +698,8 @@ impl Step<Run> for PairsS {
             (&mut out.gamma, &mut out.gamma2),
         )?;
         let (g1, g2);
-        (g1, staging) = download(held, &out.gamma, a * a, staging)?;
-        (g2, staging) = download(held, &out.gamma2, a.pow(4), staging)?;
+        (g1, staging) = download_at(held.gpu(0).stream(), &out.gamma, (0, a * a), staging)?;
+        (g2, staging) = download_at(held.gpu(0).stream(), &out.gamma2, (0, a.pow(4)), staging)?;
         out.folded = [g1, g2];
         out.staging = Some(staging);
         Ok(())
@@ -818,33 +798,22 @@ fn run(
         "ζ is a value a pair"
     );
     let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = packed.to_vec();
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = point_charges(&molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-            h[p + n * r] = v;
-            h[r + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let e_nuc = nuclear_repulsion_energy(&molecule);
     let alpha = StringSet::new(a, electrons[0] as usize).unwrap();
     let beta = StringSet::new(a, electrons[1] as usize).unwrap();
     let evaluations = of(&ci, zeta, dim);
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -874,10 +843,6 @@ fn run(
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     plan
-}
-
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
 fn off(got: &[f64], want: &[f64]) -> f64 {
@@ -913,7 +878,7 @@ fn check_lxl(name: &str, lxl: &[f64], case: &serde_json::Value, (count, ci): (us
                 got[x * k + j] = rows.clone().map(|i| covector[i] * column[i]).sum();
             }
         }
-        let (gap, top) = (off(&got, &want), largest(&want));
+        let (gap, top) = (off(&got, &want), max_abs(&want));
         println!(
             "{name} ∂²T/∂R∂λ {key}: off the difference by {gap:.2e} of max {top:.3e} (bar {BAR:.0e})"
         );
@@ -931,7 +896,7 @@ fn check_reference(name: &str, plan: &Plan<Run>, case: &serde_json::Value) {
     let probe = plan.output(ProbeS);
     let share = &probe.shares[0];
     let want = matrix(&case["lxy"]["value"]);
-    let (gap, top) = (off(&share.lxy, &want), largest(&want));
+    let (gap, top) = (off(&share.lxy, &want), max_abs(&want));
     println!("{name} ∂²T/∂R∂R: off the difference by {gap:.2e} of max {top:.3e} (bar {BAR:.0e})");
     assert!(top > 0.0 && gap <= BAR, "{name} ∂²T/∂R∂R: off by {gap:e}");
     let s = plan.bus().shared();
@@ -943,7 +908,7 @@ fn check_reference(name: &str, plan: &Plan<Run>, case: &serde_json::Value) {
         ("γ^ζ", &share.gamma, &folded[0]),
         ("Γ^ζ", &share.gamma2, &folded[1]),
     ] {
-        let (gap, top) = (off(got, want), largest(want));
+        let (gap, top) = (off(got, want), max_abs(want));
         println!("{name} {what}: off pair_rdms by {gap:.2e} of max {top:.3e}");
         assert!(
             top > 0.0 && gap <= EXACT * top,
@@ -1018,7 +983,7 @@ fn zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines() {
         println!("h2o_631g_sa3 ({what}): {gap:.2e} (bar {EXACT:.0e})");
         assert!(gap <= EXACT, "h2o_631g_sa3 ({what}): {gap:e}");
     };
-    line("a, ζ = 0", largest(lxy(1)));
+    line("a, ζ = 0", max_abs(lxy(1)));
     let sum: Vec<f64> = (lxy(0).iter().zip(lxy(2))).map(|(x, y)| x + y).collect();
     line("b, linear in ζ", off(lxy(3), &sum));
     line("c, roots 0 and 2 swapped", off(lxy(4), lxy(0)));
@@ -1035,7 +1000,7 @@ fn zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines() {
         println!("h2o_631g_sa3 ∂²T/∂R∂λ ({what}): {gap:.2e} (bar {EXACT:.0e})");
         assert!(gap <= EXACT, "h2o_631g_sa3 ∂²T/∂R∂λ ({what}): {gap:e}");
     };
-    line("a, ζ = 0", largest(lxl(1)));
+    line("a, ζ = 0", max_abs(lxl(1)));
     let sum: Vec<f64> = (lxl(0).iter().zip(lxl(2))).map(|(x, y)| x + y).collect();
     line("b, linear in ζ", off(lxl(3), &sum));
     // Each column of `of` in the reference labelling: its CI block of root

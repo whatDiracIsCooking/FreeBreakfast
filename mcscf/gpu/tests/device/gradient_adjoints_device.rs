@@ -39,6 +39,7 @@
 )]
 
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, symmetrize};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -82,9 +83,9 @@ struct Seeded {
 
 /// The symmetric part of `v`, `n × n` column-major.
 fn symmetric(v: &[f64], n: usize) -> Vec<f64> {
-    (0..n * n)
-        .map(|at| 0.5 * (v[at] + v[at / n + n * (at % n)]))
-        .collect()
+    let mut s = v.to_vec();
+    symmetrize(&mut s, n);
+    s
 }
 
 impl Seeded {
@@ -169,7 +170,7 @@ fn worst_of(want: &[[Vec<f64>; 4]], got: &[[Vec<f64>; 4]]) -> Vec<[f64; 4]> {
         .map(|(want, got)| {
             std::array::from_fn(|piece| {
                 let (want, got) = (&want[piece], &got[piece]);
-                let scale = want.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+                let scale = max_abs(want);
                 let off = (want.iter().zip(got)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
                 off / scale
             })
@@ -364,7 +365,7 @@ impl Step<Run<ProbeOutput, Case>> for Probe {
                     let mut got_partner = down(&partner_dev, 0, on)?;
                     got_partner.extend_from_slice(&h_partner[..rest]);
                     let of_largest = |want: &[f64], got: &[f64]| {
-                        let scale = want.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+                        let scale = max_abs(want);
                         let off =
                             (want.iter().zip(got)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
                         off / scale

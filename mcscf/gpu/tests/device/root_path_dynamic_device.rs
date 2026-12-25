@@ -37,6 +37,7 @@
 use std::path::Path;
 use std::time::Instant;
 
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_mcscf::df_hessian::path_hessian;
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
@@ -60,10 +61,6 @@ fn read(file: &str) -> Vec<f64> {
     fb_io::npy::read_npy(&path).expect(file).data
 }
 
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
@@ -81,7 +78,7 @@ fn check(name: &str, got: &[f64], want: &[f64], bar: f64) {
         .fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
     println!(
         "{name}: off {off:.3e} of {:.3e}, bar {bar:.3e}, {:.2} of the bar",
-        largest(want),
+        max_abs(want),
         off / bar
     );
     assert!(off <= bar, "{name}: {:.2} of its bar", off / bar);
@@ -96,7 +93,7 @@ fn the_roots_paths_match_the_harness(beta: f64) {
     let (z, cp, zx) = (&plan.output(ZS).got, plan.output(CpS), plan.output(ZxS));
     let (n3, r, count) = (3 * s.n_atom(), s.roots(), s.count());
     let x2 = n3 * n3;
-    let residual = largest(&cp.residuals).max(largest(&zx.residuals));
+    let residual = max_abs(&cp.residuals).max(max_abs(&zx.residuals));
     assert!(residual <= TOLERANCE, "a column's residual {residual:.3e}");
 
     // Each root's stacks from its two bodies and its terms.
@@ -162,7 +159,7 @@ fn the_roots_paths_match_the_harness(beta: f64) {
     };
     for (key, got) in [("de_xy", &de_xy), ("a_xy", &a_xy), ("a_x", &a_x)] {
         let (want, bar) = array(key);
-        let bound = 2.0 * bar + (vectors + 3.0 * solves) * covector + FIT * largest(&want);
+        let bound = 2.0 * bar + (vectors + 3.0 * solves) * covector + FIT * max_abs(&want);
         check(key, got, &want, bound);
     }
 

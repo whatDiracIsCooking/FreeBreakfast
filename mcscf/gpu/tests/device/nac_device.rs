@@ -82,6 +82,7 @@
 )]
 
 use crate::common;
+use fb_core::primitives::{max_abs, unpack_lower};
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -97,13 +98,13 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, GradientInto};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient;
@@ -208,10 +209,6 @@ fn atoms(v: &serde_json::Value) -> Vec<Atom> {
             }
         })
         .collect()
-}
-
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
 /// The largest |a_i − b_i|.
@@ -601,36 +598,6 @@ struct Layouts {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// Upload `host` into `device` from `at` through `staging`.
-fn upload_at(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    at: usize,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, at, host.len()), staging)?
-        .sync()
-}
-
-/// Download the `len` of `device` from `at` through `staging`.
-fn download_at(
-    held: &mut Held<'_>,
-    device: &impl DeviceSlice<f64>,
-    (at, len): (usize, usize),
-    staging: PinnedBuf<f64>,
-) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
-    let staging = held
-        .gpu(0)
-        .stream()
-        .download(staging, &part(device, at, len))?
-        .sync()?;
-    Ok((staging[..len].to_vec(), staging))
-}
-
 /// The eigenvalues of the symmetric `n × n` `a` by descending value and
 /// its eigenvectors as columns, by cyclic Jacobi rotations.
 fn descending_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
@@ -749,8 +716,8 @@ impl ProbeOutput {
             (&mut t.work, &mut self.slab),
             &mut into,
         )?;
-        let (h_eff, staging) = download_at(held, &into.h_eff, (0, a * a), staging)?;
-        let (eri, staging) = download_at(held, &into.eri, (0, a.pow(4)), staging)?;
+        let (h_eff, staging) = download_at(held.gpu(0).stream(), &into.h_eff, (0, a * a), staging)?;
+        let (eri, staging) = download_at(held.gpu(0).stream(), &into.eri, (0, a.pow(4)), staging)?;
         let staging = t
             .sigma
             .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, staging)?
@@ -1003,13 +970,13 @@ impl Step<Run> for Probe {
         }
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload_at(held, &s.h, &mut out.h, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
         let mut lagrange = (out.gradient.take().expect("the layout is home")).carve(lease)?;
         let layouts = out.layouts.take().expect("the layouts are home");
         let mut got = Got::default();
 
         // This tree's CASSCF, canonical core and virtuals.
-        staging = upload_at(held, &r.start, &mut out.c, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &r.start, &mut out.c, 0, staging)?;
         let mut casscf = layouts.casscf.carve(lease);
         let options = Options {
             conv_tol_grad: CONV_TOL_GRAD,
@@ -1033,7 +1000,7 @@ impl Step<Run> for Probe {
         let (occupations, u) = descending_eigen(&solution.gamma, a);
         got.occupations = occupations;
         let c_act;
-        (c_act, staging) = download_at(held, &out.c, (n * nc, n * a), staging)?;
+        (c_act, staging) = download_at(held.gpu(0).stream(), &out.c, (n * nc, n * a), staging)?;
         got.c_act = if r.natural {
             (0..n * a)
                 .map(|at| {
@@ -1044,12 +1011,23 @@ impl Step<Run> for Probe {
         } else {
             c_act
         };
-        staging = upload_at(held, &got.c_act, &mut out.c, n * nc, staging)?;
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &got.c_act,
+            &mut out.c,
+            n * nc,
+            staging,
+        )?;
         let mut solving = layouts.ci.carve(lease);
         let e_core;
         (got.energies, e_core, staging) =
             out.point(s, manager, held, &mut t, &mut solving, staging)?;
-        (got.roots, staging) = download_at(held, &out.roots, (0, dim * r.weights.len()), staging)?;
+        (got.roots, staging) = download_at(
+            held.gpu(0).stream(),
+            &out.roots,
+            (0, dim * r.weights.len()),
+            staging,
+        )?;
 
         // Each ordered pair's g^(IJ), its CSF matrix and trans_rdm1.
         let len = out.rdm_scratch.len();
@@ -1096,9 +1074,15 @@ impl Step<Run> for Probe {
                 &mut part_mut(&mut out.rdm_scratch, 0, len),
             )?;
             let (g, csf_matrix, trans_1);
-            (g, staging) = download_at(held, &out.gradients, (k * count, count), staging)?;
-            (csf_matrix, staging) = download_at(held, &out.d, (0, n * n), staging)?;
-            (trans_1, staging) = download_at(held, &out.gamma, (0, a * a), staging)?;
+            (g, staging) = download_at(
+                held.gpu(0).stream(),
+                &out.gradients,
+                (k * count, count),
+                staging,
+            )?;
+            (csf_matrix, staging) = download_at(held.gpu(0).stream(), &out.d, (0, n * n), staging)?;
+            (trans_1, staging) =
+                download_at(held.gpu(0).stream(), &out.gamma, (0, a * a), staging)?;
             let gap = got.energies[ket] - got.energies[bra];
             got.pairs.push(GotPair {
                 gap,
@@ -1249,7 +1233,13 @@ impl Step<Run> for Probe {
                 let mut ends = Vec::new();
                 for h in [TANGENT_STEP, -TANGENT_STEP] {
                     let tm = step(&t0, &dt, h);
-                    staging = upload_at(held, &step(&d0, &dd, h), &mut out.d_x, 0, staging)?;
+                    staging = upload_at(
+                        held.gpu(0).stream(),
+                        &step(&d0, &dd, h),
+                        &mut out.d_x,
+                        0,
+                        staging,
+                    )?;
                     let mut theta = vec![0.0; nroots * (nroots - 1) / 2];
                     combining.combination(
                         manager,
@@ -1272,11 +1262,13 @@ impl Step<Run> for Probe {
                         &mut part_mut(&mut out.d, 0, n * n),
                     )?;
                     let (rhs, motion);
-                    (rhs, staging) = download_at(held, &combining.rhs(), (0, count), staging)?;
-                    (motion, staging) = download_at(held, &out.d, (0, n * n), staging)?;
+                    (rhs, staging) =
+                        download_at(held.gpu(0).stream(), &combining.rhs(), (0, count), staging)?;
+                    (motion, staging) =
+                        download_at(held.gpu(0).stream(), &out.d, (0, n * n), staging)?;
                     ends.push((rhs, motion));
                 }
-                staging = upload_at(held, &dd, &mut out.d_x, 0, staging)?;
+                staging = upload_at(held.gpu(0).stream(), &dd, &mut out.d_x, 0, staging)?;
                 combining.combination_rhs(
                     manager,
                     (&s.dims, &s.basis),
@@ -1292,8 +1284,9 @@ impl Step<Run> for Probe {
                     &mut part_mut(&mut out.d, 0, n * n),
                 )?;
                 let (rhs, motion);
-                (rhs, staging) = download_at(held, &combining.rhs(), (0, count), staging)?;
-                (motion, staging) = download_at(held, &out.d, (0, n * n), staging)?;
+                (rhs, staging) =
+                    download_at(held.gpu(0).stream(), &combining.rhs(), (0, count), staging)?;
+                (motion, staging) = download_at(held.gpu(0).stream(), &out.d, (0, n * n), staging)?;
                 let [plus, minus] = <[_; 2]>::try_from(ends).expect("two steps");
                 got.tangent = Some([plus, minus, (rhs, motion)]);
             }
@@ -1303,7 +1296,7 @@ impl Step<Run> for Probe {
             for (which, tm, d_x) in list {
                 let slot = combination_slot(r, which);
                 if let Some(d_x) = &d_x {
-                    staging = upload_at(held, d_x, &mut out.d_x, 0, staging)?;
+                    staging = upload_at(held.gpu(0).stream(), d_x, &mut out.d_x, 0, staging)?;
                 }
                 let mut theta = vec![0.0; nroots * (nroots - 1) / 2];
                 let combined = combining.combination(
@@ -1327,8 +1320,9 @@ impl Step<Run> for Probe {
                     &mut part_mut(&mut out.d, 0, n * n),
                 )?;
                 let (rhs, motion);
-                (rhs, staging) = download_at(held, &combining.rhs(), (0, count), staging)?;
-                (motion, staging) = download_at(held, &out.d, (0, n * n), staging)?;
+                (rhs, staging) =
+                    download_at(held.gpu(0).stream(), &combining.rhs(), (0, count), staging)?;
+                (motion, staging) = download_at(held.gpu(0).stream(), &out.d, (0, n * n), staging)?;
                 combinations.push(GotCombination {
                     which,
                     t: tm,
@@ -1350,14 +1344,14 @@ impl Step<Run> for Probe {
         gpu.stream()
             .zero(&mut part_mut(&mut out.z_c, zero * block, block))?;
         staging = upload_at(
-            held,
+            held.gpu(0).stream(),
             &arbitrary(count, 1),
             &mut out.z_o,
             any * count,
             staging,
         )?;
         staging = upload_at(
-            held,
+            held.gpu(0).stream(),
             &arbitrary(block, 2),
             &mut out.z_c,
             any * block,
@@ -1472,8 +1466,8 @@ impl Step<Run> for Probe {
                     },
                 ),
             }?;
-            let (d, staging) = download_at(held, &out.d, (0, n * n), staging)?;
-            let (w, staging) = download_at(held, &out.w, (0, n * n), staging)?;
+            let (d, staging) = download_at(held.gpu(0).stream(), &out.d, (0, n * n), staging)?;
+            let (w, staging) = download_at(held.gpu(0).stream(), &out.w, (0, n * n), staging)?;
             let evaluated = Evaluated {
                 omega: mix.iter().sum::<f64>().round(),
                 d,
@@ -1570,26 +1564,16 @@ fn run(reference: Reference, combination: bool) -> Plan<Run> {
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
     let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = packed.to_vec();
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = fb_integrals_host::v_potential_en::point_charges(&reference.molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
     // Both are the packed lower triangle, as the metric's.
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-            h[p + n * r] = v;
-            h[r + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let e_nuc = nuclear_repulsion_energy(&reference.molecule);
     let alpha = StringSet::new(reference.n_act, reference.electrons.0).unwrap();
     let beta = StringSet::new(reference.n_act, reference.electrons.1).unwrap();
@@ -1603,9 +1587,8 @@ fn run(reference: Reference, combination: bool) -> Plan<Run> {
         fb_core_gpu::device::syevd_lwork(orders, |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -1691,7 +1674,7 @@ fn check(plan: &Plan<Run>) {
         let missed = off(&bare, &signed(&coupling.hellmann_feynman));
         println!(
             "{label}: transition terms off grad_elec_active {missed:.2e} (max {:.2e}, sign {sign})",
-            largest(&coupling.hellmann_feynman)
+            max_abs(&coupling.hellmann_feynman)
         );
         assert!(missed <= TERM_BAR, "{label}: the transition terms");
 
@@ -1704,7 +1687,7 @@ fn check(plan: &Plan<Run>) {
         assert_eq!(r.pairs.len(), pairs.count(), "every pair in the file");
         println!(
             "{label}: g^(IJ) off gen_g_hop_active {worst:.2e} (max {:.2e})",
-            largest(&coupling.b)
+            max_abs(&coupling.b)
         );
         assert!(worst <= GRADIENT_BAR, "{label}: g^(IJ)");
 
@@ -1718,7 +1701,7 @@ fn check(plan: &Plan<Run>) {
         let missed = off(&h, &signed(&coupling.h));
         println!(
             "{label}: h_IJ off the file's {missed:.2e} (max {:.2e})",
-            largest(&coupling.h)
+            max_abs(&coupling.h)
         );
         assert!(missed <= NUMERATOR_BAR, "{label}: h_IJ");
         for k in 0..3 {
@@ -1746,10 +1729,10 @@ fn check(plan: &Plan<Run>) {
         let missed = off(&pair.csf_matrix, &host);
         println!(
             "{label}: CSF matrix off the host's {missed:.2e} (max {:.2e})",
-            largest(&host)
+            max_abs(&host)
         );
         assert!(
-            missed <= CSF_MATRIX_BAR * largest(&host),
+            missed <= CSF_MATRIX_BAR * max_abs(&host),
             "{label}: the CSF matrix"
         );
         let magnitudes = |v: &[f64]| v.iter().map(|x| x.abs()).collect::<Vec<f64>>();
@@ -1763,11 +1746,11 @@ fn check(plan: &Plan<Run>) {
         let missed = off(&csf, &signed(&coupling.csf));
         println!(
             "{label}: d^CSF off PySCF's {missed:.2e} (max {:.2e}, total's {:.2e})",
-            largest(&coupling.csf),
-            largest(&coupling.total)
+            max_abs(&coupling.csf),
+            max_abs(&coupling.total)
         );
         assert!(
-            missed <= CSF_BAR * largest(&coupling.total),
+            missed <= CSF_BAR * max_abs(&coupling.total),
             "{label}: d^CSF"
         );
     }
@@ -1786,10 +1769,10 @@ fn check(plan: &Plan<Run>) {
             "{name}: root {} at z {}: the core's own part off the first's {missed:.2e} (max {:.2e})",
             at % r.weights.len(),
             at / r.weights.len(),
-            largest(first)
+            max_abs(first)
         );
         assert!(
-            missed <= SELF_BAR * largest(first),
+            missed <= SELF_BAR * max_abs(first),
             "{name}: the core-off call {at}"
         );
     }
@@ -1877,7 +1860,7 @@ fn skew_formaldehyde_upper_pair_matches_pyscfs() {
     let (h, csf, d) = coupling(s, pair);
     let dot: f64 = h.iter().zip(&want.h).map(|(x, y)| x * y).sum();
     let sign = dot.signum();
-    let size = largest(&want.total);
+    let size = max_abs(&want.total);
     for (what, got, want) in [
         ("the numerator", &h, &want.h),
         ("the CSF term", &csf, &want.csf),
@@ -1888,7 +1871,7 @@ fn skew_formaldehyde_upper_pair_matches_pyscfs() {
         println!(
             "(1, 2) at s_I s_J = {sign}: {what:13} off {missed:.2e} (max {:.2e}, the total's \
              {size:.2e})",
-            largest(want)
+            max_abs(want)
         );
         assert!(missed <= RHF_COUPLING_BAR * size, "(1, 2): {what}");
     }
@@ -2007,10 +1990,10 @@ fn check_combination(plan: &Plan<Run>) {
                 let missed = off(&scaled, &pair.g);
                 println!(
                     "{label}: right-hand side times the gap off g^(IJ) {missed:.2e} (max {:.2e})",
-                    largest(&pair.g)
+                    max_abs(&pair.g)
                 );
                 assert!(
-                    missed <= RHS_BAR * largest(&pair.g),
+                    missed <= RHS_BAR * max_abs(&pair.g),
                     "{label}: the right-hand side"
                 );
                 let missed = off(&motion, &pairs[k].1);
@@ -2021,7 +2004,7 @@ fn check_combination(plan: &Plan<Run>) {
                 println!(
                     "{label}: off the pair's d_IJ {missed:.2e} (max {:.2e}; off PySCF's total {file:.2e} \
                      up to the phases)",
-                    largest(&pairs[k].0)
+                    max_abs(&pairs[k].0)
                 );
                 assert!(missed <= PAIR_COMBINATION_BAR, "{label}: d_IJ");
             }
@@ -2036,7 +2019,7 @@ fn check_combination(plan: &Plan<Run>) {
                 let missed = off(&d, &want);
                 println!(
                     "{label}: off Σ T_MN d_MN {missed:.2e} (max {:.2e})",
-                    largest(&want)
+                    max_abs(&want)
                 );
                 assert!(missed <= RANDOM_COMBINATION_BAR, "{label}: Σ T_MN d_MN");
             }
@@ -2049,7 +2032,7 @@ fn check_combination(plan: &Plan<Run>) {
                 let missed = off(&d, &pairs[0].1);
                 println!(
                     "{label}: d[γ^IJ] off d^CSF_IJ {missed:.2e} (max {:.2e})",
-                    largest(&pairs[0].1)
+                    max_abs(&pairs[0].1)
                 );
                 assert!(missed <= DENSITY_BAR, "{label}: d[γ^IJ]");
             }
@@ -2059,13 +2042,13 @@ fn check_combination(plan: &Plan<Run>) {
                 let missed = off(&combined.rhs, &want);
                 println!("{label}: right-hand side off g^(IJ) / gap {missed:.2e}");
                 assert!(
-                    missed <= RHS_BAR * largest(&want),
+                    missed <= RHS_BAR * max_abs(&want),
                     "{label}: the right-hand side"
                 );
                 let missed = off(&response, &pairs[0].2);
                 println!(
                     "{label}: D^X's response off the pair's over its gap {missed:.2e} (max {:.2e})",
-                    largest(&pairs[0].2)
+                    max_abs(&pairs[0].2)
                 );
                 assert!(missed <= DENSITY_BAR, "{label}: D^X's response");
             }
@@ -2093,10 +2076,10 @@ fn formaldehyde_sa2_combination_rhs_is_its_tangent() {
         let missed = off(tangent, &difference);
         println!(
             "{name}: the {what}'s tangent off its central difference {missed:.2e} (max {:.2e})",
-            largest(tangent)
+            max_abs(tangent)
         );
         assert!(
-            largest(tangent) > 0.0 && missed <= TANGENT_BAR * largest(tangent),
+            max_abs(tangent) > 0.0 && missed <= TANGENT_BAR * max_abs(tangent),
             "{name}: the {what}'s tangent"
         );
     }

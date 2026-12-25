@@ -65,15 +65,17 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout, Lease, Ledger, LockId,
-    ManagerId, PinnedBuf, Span,
+    Budget, DeviceBuf, DeviceScratch, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Span,
 };
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len_with_subspaces, store_len};
@@ -367,35 +369,6 @@ fn block_columns(count: usize) -> usize {
 #[derive(Clone, Copy)]
 pub(crate) struct Probe;
 
-/// Upload `host` into the head of `device` through `staging`.
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
-/// Download the head `len` of `device` through `staging`.
-fn download(
-    held: &mut Held<'_>,
-    device: &DeviceBuf<f64>,
-    len: usize,
-    staging: PinnedBuf<f64>,
-) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
-    let staging = held
-        .gpu(0)
-        .stream()
-        .download(staging, &part(device, 0, len))?
-        .sync()?;
-    Ok((staging[..len].to_vec(), staging))
-}
-
 impl ProbeOutput {
     /// The active-space integrals and the Fock at the orbitals in `c`, the
     /// RDMs the start's; the energy and the staging back.
@@ -536,14 +509,15 @@ impl Step<Run> for Probe {
             (&r.gamma, &mut out.gamma),
             (&r.gamma2, &mut out.gamma2),
         ] {
-            staging = upload(held, host, device, staging)?;
+            staging = upload_at(held.gpu(0).stream(), host, device, 0, staging)?;
         }
         let mut got = Got::default();
         (got.energy, staging) = out.fock(s, manager, held, &mut work, staging)?;
         let f;
-        (got.gradient, staging) = download(held, &out.matrices[3], count, staging)?;
-        (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
-        got.f_scale = f.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        (got.gradient, staging) =
+            download_at(held.gpu(0).stream(), &out.matrices[3], (0, count), staging)?;
+        (f, staging) = download_at(held.gpu(0).stream(), &out.matrices[2], (0, m * m), staging)?;
+        got.f_scale = max_abs(&f);
         got.directions.clone_from(&s.directions);
 
         // The block: g, the directions, then every unit vector.
@@ -557,7 +531,7 @@ impl Step<Run> for Probe {
         for i in 0..count {
             block[count * (units + i) + i] = 1.0;
         }
-        staging = upload(held, &block, &mut out.input, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &block, &mut out.input, 0, staging)?;
         {
             let [inactive, active, generalized, gradient] = &mut out.matrices;
             let matrices = Matrices {
@@ -598,7 +572,12 @@ impl Step<Run> for Probe {
             )?;
         }
         let products;
-        (products, staging) = download(held, &out.output, count * columns, staging)?;
+        (products, staging) = download_at(
+            held.gpu(0).stream(),
+            &out.output,
+            (0, count * columns),
+            staging,
+        )?;
         got.products = (0..units)
             .map(|j| products[count * j..][..count].to_vec())
             .collect();
@@ -609,10 +588,17 @@ impl Step<Run> for Probe {
             let kappa = kappa_of(&pairs, m, &x);
             let mut pair = [Vec::new(), Vec::new()];
             for (side, t) in [STEP, -STEP].into_iter().enumerate() {
-                staging = upload(held, &rotated(&r.c, n, m, &kappa, t), &mut out.c, staging)?;
+                staging = upload_at(
+                    held.gpu(0).stream(),
+                    &rotated(&r.c, n, m, &kappa, t),
+                    &mut out.c,
+                    0,
+                    staging,
+                )?;
                 (_, staging) = out.fock(s, manager, held, &mut work, staging)?;
                 let f;
-                (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
+                (f, staging) =
+                    download_at(held.gpu(0).stream(), &out.matrices[2], (0, m * m), staging)?;
                 pair[side] = corrected(&pairs, m, &f, &kappa, t);
             }
             got.displaced.push(pair);
@@ -653,19 +639,12 @@ pub(crate) fn run(reference: Reference, directions: Vec<Vec<f64>>, displace: boo
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -690,10 +669,6 @@ pub(crate) fn run(reference: Reference, directions: Vec<Vec<f64>>, displace: boo
 
 pub(crate) fn dot(x: &[f64], y: &[f64]) -> f64 {
     x.iter().zip(y).map(|(a, b)| a * b).sum()
-}
-
-pub(crate) fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
 /// The CASSCF's two pseudo-random unit directions over its `count` pairs.
@@ -756,7 +731,7 @@ pub(crate) fn finite_and_scale(plan: &Plan<Run>) -> f64 {
     for (what, v) in [("diagonal", &got.diagonal), ("H", &got.full)] {
         assert!(v.iter().all(|x| x.is_finite()), "every element of {what}");
     }
-    let scale = largest(&got.diagonal);
+    let scale = max_abs(&got.diagonal);
     println!("max |diag H| {scale:.6e}, max |F| {:.3e}", got.f_scale);
     scale
 }

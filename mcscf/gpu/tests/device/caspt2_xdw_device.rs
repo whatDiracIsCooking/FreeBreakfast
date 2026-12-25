@@ -43,7 +43,7 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::testing::fast_tests;
+use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout as Scratch};
 use fb_core_gpu::device::{GpuResources, part, syevd_lwork};
 use fb_mcscf::caspt2::xdw::weights;
@@ -54,8 +54,7 @@ use fb_mcscf::caspt2::{
 };
 
 use crate::caspt2_fixture::{
-    Case, OnCard, device, largest, largest_basis, ledger, manifest_of, numbers, read, runs, solved,
-    strings,
+    Case, OnCard, device, largest_basis, ledger, manifest_of, numbers, read, runs, solved, strings,
 };
 use crate::nevpt2_reference::npy;
 
@@ -363,7 +362,7 @@ fn matches_the_oracle(cases: &[&'static str], key: &str) {
 
         let omega = got.omega.as_ref().expect("ω");
         let oracle = numbers(&want["omega"]);
-        let miss = largest(omega, &oracle);
+        let miss = max_abs_diff(omega, &oracle);
         println!("{name} {key}: ω off the oracle's by {miss:.2e}");
         if zeta.is_infinite() {
             assert_eq!(omega, &oracle, "{name}: RMS's ω is not the identity");
@@ -379,7 +378,7 @@ fn matches_the_oracle(cases: &[&'static str], key: &str) {
             let oracle: Vec<f64> = (0..m * m)
                 .map(|pq| all[i + n * (pq % m * m + pq / m)])
                 .collect();
-            let miss = largest(f, &oracle);
+            let miss = max_abs_diff(f, &oracle);
             assert!(
                 miss <= OMEGA,
                 "{name} {key}: state {i}'s Fock off the oracle's by {miss:e}"
@@ -388,7 +387,7 @@ fn matches_the_oracle(cases: &[&'static str], key: &str) {
 
         for ((shift, ..), (heff, coupling)) in at.iter().zip(&got.out) {
             let want = &want["shifts"][shift];
-            let miss = largest(&heff.reference, &numbers(&c["forms"][key]["h_ref"]));
+            let miss = max_abs_diff(&heff.reference, &numbers(&c["forms"][key]["h_ref"]));
             assert!(
                 miss <= REFERENCE,
                 "{name} {key} {shift}: ⟨Ĩ|H|J̃⟩ off by {miss:e}"
@@ -409,7 +408,7 @@ fn matches_the_oracle(cases: &[&'static str], key: &str) {
                     numbers(&want["energies"]),
                 ),
             ] {
-                let miss = largest(got, &want);
+                let miss = max_abs_diff(got, &want);
                 println!("{name} {key} {shift}: {what} off the oracle's by {miss:.2e}");
                 assert!(
                     miss <= HEFF,
@@ -429,7 +428,7 @@ fn matches_the_oracle(cases: &[&'static str], key: &str) {
                     "vectors_original",
                 ),
             ] {
-                let miss = largest(got, &numbers(&want[field]));
+                let miss = max_abs_diff(got, &numbers(&want[field]));
                 assert!(
                     miss <= bar,
                     "{name} {key} {shift}: H_eff's {what} off the oracle's by {miss:e}, over {bar:e}"
@@ -480,7 +479,7 @@ fn zeta_zero_is_xms(document: &str, name: &'static str) {
             ("H_eff", &x.heff, &d.heff),
             ("H_eff's eigenvalues", &x.energies, &d.energies),
         ] {
-            let miss = largest(x, d);
+            let miss = max_abs_diff(x, d);
             println!("{name} {shift}: XDW at ζ = 0 off XMS's {what} by {miss:.2e}");
             assert!(
                 miss <= ZETA0,

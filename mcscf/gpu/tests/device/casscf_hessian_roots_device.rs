@@ -68,15 +68,17 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::df_hessian::whole_terms;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
@@ -284,19 +286,6 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     );
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 /// Every step's `load` and `write`: the bus neither loads nor writes.
 macro_rules! no_files {
     () => {
@@ -386,13 +375,13 @@ impl Step<Run> for EriS {
         let s = view.shared();
         let j = &s.job;
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.metric, &mut out.metric, staging)?;
-        staging = upload(held, &s.h, &mut out.h, staging)?;
-        staging = upload(held, &j.c, &mut out.c, staging)?;
-        staging = upload(held, &j.ci, &mut out.roots, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.metric, &mut out.metric, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &j.c, &mut out.c, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &j.ci, &mut out.roots, 0, staging)?;
         let [z_o, z_c] = &mut out.z;
-        staging = upload(held, &j.z.0, z_o, staging)?;
-        out.staging = Some(upload(held, &j.z.1, z_c, staging)?);
+        staging = upload_at(held.gpu(0).stream(), &j.z.0, z_o, 0, staging)?;
+        out.staging = Some(upload_at(held.gpu(0).stream(), &j.z.1, z_c, 0, staging)?);
         out.manager.build(
             &s.dims,
             (&s.basis, &s.aux),
@@ -1034,34 +1023,22 @@ pub(crate) fn run_with((name, root): (&str, usize), edit: impl FnOnce(&mut Job))
     edit(&mut job);
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = point_charges(&molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-            h[p + n * r] = v;
-            h[r + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let sets = (
         StringSet::new(orbitals.2, electrons[0] as usize).unwrap(),
         StringSet::new(orbitals.2, electrons[1] as usize).unwrap(),
     );
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -1086,10 +1063,6 @@ pub(crate) fn run_with((name, root): (&str, usize), edit: impl FnOnce(&mut Job))
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     plan
-}
-
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
 fn gap(a: &[f64], b: &[f64]) -> f64 {
@@ -1233,7 +1206,7 @@ fn check(s: &Shared, body: &Body, cp: &Cp, got: &Hessian) {
             } else {
                 (got.to_vec(), want.clone())
             };
-            let (off, top) = (gap(&got, &want), largest(&want));
+            let (off, top) = (gap(&got, &want), max_abs(&want));
             println!(
                 "{name} root {root}: {what} {off:.3e} of max {top:.4e} (bar {bar:.0e} relative)"
             );
@@ -1267,7 +1240,7 @@ fn check(s: &Shared, body: &Body, cp: &Cp, got: &Hessian) {
             println!(
                 "{name} root {root}: {term} against `{key}` {off:.3e} of max {:.4e} (bar \
                  {TERMS_BAR:.0e})",
-                largest(&want)
+                max_abs(&want)
             );
             assert!(
                 off <= TERMS_BAR,
@@ -1282,7 +1255,7 @@ fn check(s: &Shared, body: &Body, cp: &Cp, got: &Hessian) {
     println!(
         "{name} root {root}: total {off:.3e} of max {:.4e} (bar {TOTAL_BAR:.0e}), against \
          `relaxed_fd` {off_fd:.3e} (bar {FD_BAR:.0e})",
-        largest(&total_want)
+        max_abs(&total_want)
     );
     assert!(
         off <= TOTAL_BAR,
@@ -1309,7 +1282,7 @@ fn check(s: &Shared, body: &Body, cp: &Cp, got: &Hessian) {
         let off = gap(got_exy, &exy);
         println!(
             "{name} root {root}: E_xy + its z part {off:.3e} of max {:.4e} (bar {SA_EXY_BAR:.0e})",
-            largest(&exy)
+            max_abs(&exy)
         );
         assert!(
             off <= SA_EXY_BAR,
@@ -1341,7 +1314,7 @@ fn check(s: &Shared, body: &Body, cp: &Cp, got: &Hessian) {
             let off = gap(got, want);
             println!(
                 "{name} root {root}: {what} {off:.3e} of max {:.4e} (bar {TOTAL_BAR:.0e})",
-                largest(want)
+                max_abs(want)
             );
             assert!(
                 off <= TOTAL_BAR,
@@ -1571,7 +1544,7 @@ fn the_e_rho_share_is_the_roots_response_at_one_hot_and_linear_in_rho() {
             let want: Vec<f64> = (part("root_hessian").iter().enumerate())
                 .map(|(at, root)| lxl[at] + lxl[(at % n3) * n3 + at / n3] + root)
                 .collect();
-            let off = gap(&cp.share, &want) / largest(&want);
+            let off = gap(&cp.share, &want) / max_abs(&want);
             println!("ρ = e_{root}: the share {off:.1e} off the root's response at z = 0");
             assert!(off <= SHARE_BAR, "ρ = e_{root}: {off:e} past {SHARE_BAR:e}");
         }
@@ -1584,7 +1557,7 @@ fn the_e_rho_share_is_the_roots_response_at_one_hot_and_linear_in_rho() {
     // ½ (e₀ + e₁) is the average's own weights, where the share cancels to
     // the CP solve's residual (λ = −H̃⁻¹ G at those weights): the scale is
     // the one-hot shares'.
-    let scale = largest(&shares[0]).max(largest(&shares[1]));
+    let scale = max_abs(&shares[0]).max(max_abs(&shares[1]));
     let off = gap(&shares[2], &average) / scale;
     println!("ρ = ½ (e₀ + e₁): {off:.1e} off the one-hot shares' average");
     assert!(
@@ -1643,7 +1616,7 @@ fn the_body_at_rho_is_the_roots_exy_and_affine_in_rho() {
     let off = gap(&got, &want);
     println!(
         "ρ = e_0, z = 0: E_xy {off:.2e} off the root's `exy`, max {:.3e}",
-        largest(&want)
+        max_abs(&want)
     );
     assert!(off <= SA_EXY_BAR, "ρ = e_0, z = 0: off by {off:e}");
     let with_z: Vec<Vec<f64>> = [[1.0, 0.0], [0.0, 1.0], [0.3, 0.7]]
@@ -1662,14 +1635,14 @@ fn the_body_at_rho_is_the_roots_exy_and_affine_in_rho() {
     let off = gap(&with_z[0], &want);
     println!(
         "ρ = e_0 at root 0's z: {off:.2e} off `exy + exy_z`, max {:.3e}",
-        largest(&want)
+        max_abs(&want)
     );
     assert!(off <= SA_EXY_BAR, "ρ = e_0 at z: off by {off:e}");
     let sum: Vec<f64> = (with_z[0].iter())
         .zip(&with_z[1])
         .map(|(a, b)| 0.3 * a + 0.7 * b)
         .collect();
-    let scale = largest(&with_z[0]).max(largest(&with_z[1]));
+    let scale = max_abs(&with_z[0]).max(max_abs(&with_z[1]));
     let off = gap(&with_z[2], &sum) / scale;
     println!("ρ = (0.3, 0.7) at root 0's z: {off:.2e} off the one-hot E_xy's sum, of {scale:.3e}");
     assert!(
@@ -1681,7 +1654,7 @@ fn the_body_at_rho_is_the_roots_exy_and_affine_in_rho() {
 /// Each array of `got` within `bar` of `want`'s largest element, by name.
 fn same(what: &str, got: &[Vec<f64>], want: &[Vec<f64>], bar: f64) {
     for (i, (g, w)) in got.iter().zip(want).enumerate() {
-        let off = gap(g, w) / largest(w).max(f64::MIN_POSITIVE);
+        let off = gap(g, w) / max_abs(w).max(f64::MIN_POSITIVE);
         assert!(
             off <= bar,
             "{what} {i}: {off:e} of its largest past {bar:e}"
@@ -1717,10 +1690,10 @@ fn the_body_takes_zetas_shares_and_nothing_else_sees_zeta() {
     let off = gap(skeleton, &want);
     println!(
         "{name}: ∂²T/∂R∂R from the body {off:.2e} off the difference, max {:.3e}",
-        largest(&want)
+        max_abs(&want)
     );
     assert!(
-        largest(&want) > 0.0 && off <= ZETA_BAR,
+        max_abs(&want) > 0.0 && off <= ZETA_BAR,
         "∂²T/∂R∂R: off by {off:e}"
     );
     let columns: Vec<Vec<f64>> = (case["columns"].as_array().expect("columns").iter())
@@ -1742,10 +1715,10 @@ fn the_body_takes_zetas_shares_and_nothing_else_sees_zeta() {
     let off = gap(&got, &want);
     println!(
         "{name}: ∂²T/∂R∂λ from the body {off:.2e} off the difference, max {:.3e}",
-        largest(&want)
+        max_abs(&want)
     );
     assert!(
-        largest(&want) > 0.0 && off <= ZETA_BAR,
+        max_abs(&want) > 0.0 && off <= ZETA_BAR,
         "∂²T/∂R∂λ: off by {off:e}"
     );
     let bare = run(job);
@@ -1771,9 +1744,9 @@ fn the_body_takes_zetas_shares_and_nothing_else_sees_zeta() {
         .iter()
         .zip(&zero.output(BodyS).zeta)
     {
-        println!("ζ = 0: {what} largest {:.1e}", largest(share));
+        println!("ζ = 0: {what} largest {:.1e}", max_abs(share));
         assert!(
-            !share.is_empty() && largest(share) <= EXACT,
+            !share.is_empty() && max_abs(share) <= EXACT,
             "ζ = 0: {what} not zero"
         );
     }
@@ -1795,7 +1768,7 @@ fn the_cp_columns_alone_are_the_responses_columns() {
     println!("cp_columns: λ^x within {FLOOR_BAR:e} of cp_response's, worst residual {worst:.1e}");
     assert!(worst <= RESPONSE_TOLERANCE, "a column's residual {worst:e}");
     assert!(
-        largest(&a.response) == 0.0 && largest(&a.terms) == 0.0,
+        max_abs(&a.response) == 0.0 && max_abs(&a.terms) == 0.0,
         "the columns alone summed terms"
     );
 }
@@ -1833,7 +1806,7 @@ fn the_body_in_runs_of_one_atom_is_one_run_of_every_atom() {
     let whole = arrays(&run(job));
     let ones = arrays(&run_with(job, |j| j.most = Some(1)));
     for ((what, a), (_, b)) in whole.iter().zip(&ones) {
-        let (off, top) = (gap(a, b), largest(a));
+        let (off, top) = (gap(a, b), max_abs(a));
         println!("{what}: runs of one off by {off:.3e} of max {top:.4e}");
         assert!(off <= RUNS_BAR * top, "{what}: runs of one off by {off:e}");
     }

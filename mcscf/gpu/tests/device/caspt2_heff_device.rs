@@ -46,7 +46,9 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::testing::fast_tests;
+use fb_core::dense::matmul;
+use fb_core::primitives::permuted;
+use fb_core::testing::{Seeded, fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout as Scratch};
 use fb_core_gpu::device::{GpuResources, part, syevd_lwork};
 use fb_mcscf::caspt2::{
@@ -55,8 +57,7 @@ use fb_mcscf::caspt2::{
 };
 
 use crate::caspt2_fixture::{
-    Case, OnCard, device, largest, largest_basis, ledger, manifest_of, numbers, runs, solved,
-    strings,
+    Case, OnCard, device, largest_basis, ledger, manifest_of, numbers, runs, solved, strings,
 };
 use crate::nevpt2_reference::npy;
 
@@ -84,21 +85,6 @@ const RESIDUAL: f64 = 1e-10;
 const ONE_STATE: f64 = 1e-12;
 /// The input roots' rotation.
 const SEED: u64 = 4715;
-
-/// `a b` of two `n × n` row-major matrices, `a` read transposed with
-/// `transpose`.
-fn product(n: usize, a: &[f64], b: &[f64], transpose: bool) -> Vec<f64> {
-    let at = |i: usize, k: usize| {
-        if transpose {
-            a[k * n + i]
-        } else {
-            a[i * n + k]
-        }
-    };
-    (0..n * n)
-        .map(|ij| (0..n).map(|k| at(ij / n, k) * b[k * n + ij % n]).sum())
-        .collect()
-}
 
 /// XMS's H_eff of case `name` (record `c`) over the input roots `roots`
 /// (npy order, root r at `r rows`), F_IJ `model` and R `reference`
@@ -257,12 +243,12 @@ fn heff_matches_the_oracle(document: &str, cases: &[&'static str]) {
             (&roots(name, c), &model, &reference),
             &at,
         );
-        let miss = largest(&u, &numbers(&c["rotation"]));
+        let miss = max_abs_diff(&u, &numbers(&c["rotation"]));
         assert!(miss <= REFERENCE, "{name}: U off the oracle's by {miss:e}");
         let form = &c["forms"]["xms"];
         for ((key, ..), (heff, coupling)) in at.iter().zip(&got) {
             let want = &form["shifts"][key];
-            let miss = largest(&heff.reference, &numbers(&form["h_ref"]));
+            let miss = max_abs_diff(&heff.reference, &numbers(&form["h_ref"]));
             assert!(miss <= REFERENCE, "{name} {key}: ⟨Ĩ|H|J̃⟩ off by {miss:e}");
             // The oracle's C_II is E_shift; its H_eff's diagonal, and C's
             // here, the corrected E2.
@@ -281,7 +267,7 @@ fn heff_matches_the_oracle(document: &str, cases: &[&'static str]) {
                     numbers(&want["energies"]),
                 ),
             ] {
-                let miss = largest(got, &want);
+                let miss = max_abs_diff(got, &want);
                 println!("{name} {key}: {what} off the oracle's by {miss:.2e}");
                 assert!(
                     miss <= HEFF,
@@ -301,7 +287,7 @@ fn heff_matches_the_oracle(document: &str, cases: &[&'static str]) {
                     "vectors_original",
                 ),
             ] {
-                let miss = largest(got, &numbers(&want[field]));
+                let miss = max_abs_diff(got, &numbers(&want[field]));
                 assert!(
                     miss <= bar,
                     "{name} {key}: H_eff's {what} off the oracle's by {miss:e}, over {bar:e}"
@@ -313,16 +299,11 @@ fn heff_matches_the_oracle(document: &str, cases: &[&'static str]) {
 
 /// `len` numbers in ±½ from `seed` (splitmix64).
 fn seeded(seed: u64, len: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..len)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            (z >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
-        })
+    // ±½, the references' scale: half the shared draw, exactly.
+    Seeded::splitmix64(seed)
+        .uniform(len)
+        .into_iter()
+        .map(|x| 0.5 * x)
         .collect()
 }
 
@@ -381,7 +362,15 @@ fn heff_is_invariant_to_a_rotation_of_the_roots() {
                 (0..n).map(|j| input[j * rows + x] * q[j * n + r]).sum()
             })
             .collect();
-        let qt = |m: &[f64]| product(n, &q, &product(n, m, &q, false), true);
+        let qt = |m: &[f64]| {
+            matmul(
+                &matmul(&q, m, n, n, n),
+                &permuted(&q, &[n, n], &[1, 0]),
+                n,
+                n,
+                n,
+            )
+        };
         let (_, moved) = xms(
             &budget,
             &gpu,
@@ -389,7 +378,7 @@ fn heff_is_invariant_to_a_rotation_of_the_roots() {
             (&turned, &qt(&model), &qt(&diagonal)),
             &at,
         );
-        let miss = largest(&plain[0].0.energies, &moved[0].0.energies);
+        let miss = max_abs_diff(&plain[0].0.energies, &moved[0].0.energies);
         println!("{name}: H_eff's eigenvalues moved by {miss:.2e} under the rotation");
         assert!(
             miss <= HEFF,

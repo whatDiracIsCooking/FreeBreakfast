@@ -36,15 +36,16 @@ use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_mcscf::hessian_explicit::{self, Pieces, Spans};
@@ -230,19 +231,6 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     );
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 /// Every step's `load` and `write`: the bus neither loads nor writes.
 macro_rules! no_files {
     () => {
@@ -315,10 +303,10 @@ impl Step<Run> for EriS {
     ) -> Status {
         let s = view.shared();
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.metric, &mut out.metric, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.metric, &mut out.metric, 0, staging)?;
         let mut m1 = vec![0.0; 3 * s.dims.n_aux * s.dims.n_aux];
         metric_derivative_into(&s.aux, &mut m1);
-        staging = upload(held, &m1, &mut out.m1, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &m1, &mut out.m1, 0, staging)?;
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
@@ -414,7 +402,7 @@ impl Step<Run> for RdmS {
         for &(case, root) in &JOBS {
             let case = &r.cases[case];
             let nroots = case.weights.len();
-            staging = upload(held, &case.ci, &mut out.roots, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.ci, &mut out.roots, 0, staging)?;
             let weights: Vec<f64> = (0..nroots)
                 .map(|i| f64::from(u8::from(i == root)))
                 .collect();
@@ -566,7 +554,7 @@ impl<const K: usize> Step<Run> for Probe<K> {
         };
         let mut c = out.c.take().expect("C is home");
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &case.c, &mut c, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &case.c, &mut c, 0, staging)?;
         let mut pieces = vec![vec![f64::NAN; n3 * n3]; 4];
         let mut w = vec![f64::NAN; q * q];
         {
@@ -622,7 +610,7 @@ impl<const K: usize> Step<Run> for Probe<K> {
                 }
             }
             let mut d = out.d.take().expect("D is home");
-            staging = upload(held, &density, &mut d, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &density, &mut d, 0, staging)?;
             let mut fitted = vec![0.0; q];
             eri.manager
                 .coulomb_vector(&s.dims, &s.basis, held, part(&d, 0, n * n), &mut fitted)?;
@@ -684,21 +672,14 @@ fn run() -> Plan<Run> {
     }
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let alpha = StringSet::new(reference.n_act, reference.electrons.0).unwrap();
     let beta = StringSet::new(reference.n_act, reference.electrons.1).unwrap();
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -734,14 +715,10 @@ fn run() -> Plan<Run> {
     plan
 }
 
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// `got` against `want` within `bar` of `want`'s largest element.
 fn check(what: &str, got: &[f64], want: &[f64], bar: f64) {
     assert_eq!(got.len(), want.len(), "{what}: lengths");
-    let scale = largest(want);
+    let scale = max_abs(want);
     let gap = got
         .iter()
         .zip(want)

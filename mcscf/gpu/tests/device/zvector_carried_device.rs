@@ -37,14 +37,16 @@ use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::unpack_lower;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
@@ -293,33 +295,6 @@ struct PointOutput {
 #[derive(Clone, Copy)]
 struct Point;
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
-fn download(
-    held: &mut Held<'_>,
-    device: &impl DeviceSlice<f64>,
-    len: usize,
-    staging: PinnedBuf<f64>,
-) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
-    let staging = held
-        .gpu(0)
-        .stream()
-        .download(staging, &part(device, 0, len))?
-        .sync()?;
-    Ok((staging[..len].to_vec(), staging))
-}
-
 impl Step<Run> for Point {
     const NAME: &'static str = "point";
     type Output = PointOutput;
@@ -441,9 +416,9 @@ impl Step<Run> for Point {
         }
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
-        staging = upload(held, &s.guess.0, &mut out.c, staging)?;
-        staging = upload(held, &s.guess.1, &mut out.guess, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.guess.0, &mut out.c, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.guess.1, &mut out.guess, 0, staging)?;
 
         // The CASSCF from the guess.
         let options = Options {
@@ -469,8 +444,8 @@ impl Step<Run> for Point {
         );
         let energies = solution.roots.energies.clone();
         let mut got = Got::default();
-        (got.c, staging) = download(held, &out.c, n * m, staging)?;
-        (got.roots, staging) = download(held, &out.roots, block, staging)?;
+        (got.c, staging) = download_at(held.gpu(0).stream(), &out.c, (0, n * m), staging)?;
+        (got.roots, staging) = download_at(held.gpu(0).stream(), &out.roots, (0, block), staging)?;
 
         let mut into = ActiveSpaceInto {
             h_eff: part_mut(&mut out.h_eff, 0, a * a),
@@ -488,8 +463,8 @@ impl Step<Run> for Point {
             (&mut t.work, &mut out.slab),
             &mut into,
         )?;
-        let (h_eff, back) = download(held, &into.h_eff, a * a, staging)?;
-        let (eri, back) = download(held, &into.eri, a.pow(4), back)?;
+        let (h_eff, back) = download_at(held.gpu(0).stream(), &into.h_eff, (0, a * a), staging)?;
+        let (eri, back) = download_at(held.gpu(0).stream(), &into.eri, (0, a.pow(4)), back)?;
         staging = t
             .sigma
             .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, back)?
@@ -529,7 +504,12 @@ impl Step<Run> for Point {
                 (&mut out.fock_scratch, staging),
                 &mut matrices,
             )?;
-            download(held, &matrices.gradient, count, staging)
+            download_at(
+                held.gpu(0).stream(),
+                &matrices.gradient,
+                (0, count),
+                staging,
+            )
         };
         // The columns: each root's g_I, no CI or rotation rows.
         let mut rhs = Stacks::zeros(count, block, p);
@@ -671,14 +651,9 @@ fn point(
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
     let square = |packed: &[f64], k: usize| {
-        let mut full = vec![0.0; k * k];
-        for i in 0..k {
-            for j in 0..=i {
-                let v = packed[i * (i + 1) / 2 + j];
-                full[i + k * j] = v;
-                full[j + k * i] = v;
-            }
-        }
+        let mut full = packed.to_vec();
+        full.resize(k * k, 0.0);
+        unpack_lower(k, &mut full);
         full
     };
     let metric = square(&fb_integrals_host::df_metric::metric(&aux), q);
@@ -695,9 +670,8 @@ fn point(
         fb_core_gpu::device::syevd_lwork(orders, |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             h: square(&core, n),

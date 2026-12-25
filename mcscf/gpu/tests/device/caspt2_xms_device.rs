@@ -36,10 +36,10 @@
 use fb_ci::rdm::scratch_len;
 use fb_ci::sigma::Layout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
-};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use fb_core::testing::max_abs_diff;
+use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
+use fb_core_gpu::device::{GpuResources, Stream};
+use fb_core_gpu::testing;
 use fb_mcscf::caspt2::{
     Space, average_dm1, canonicalize, canonicalize_scratch, fock, fock_host_len, fock_scratch,
     model_dm1, model_dm1_len, model_fock, rotate, rotation,
@@ -84,30 +84,6 @@ fn numbers(v: &serde_json::Value) -> Vec<f64> {
     }
 }
 
-/// The largest |x − y| over two arrays.
-fn largest(x: &[f64], y: &[f64]) -> f64 {
-    assert_eq!(x.len(), y.len());
-    x.iter()
-        .zip(y)
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0, f64::max)
-}
-
-/// `data` uploaded into a device buffer.
-fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
-    let mut d = budget.device::<f64>(0, data.len());
-    let mut p = budget.pinned::<f64>(0, data.len());
-    p.copy_from_slice(data);
-    drop(stream.upload(&mut d, p).unwrap().sync().unwrap());
-    d
-}
-
-/// `d` read back to the host, after `stream` drains.
-fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
-}
-
 /// The device copy of `set` in `table` on GPU 0, synced.
 fn strings<'a>(
     budget: &Budget<'_>,
@@ -135,7 +111,7 @@ fn fock_of(
     let host = budget.pinned::<f64>(0, fock_host_len(space));
     let up = fock(gpu, space, h, b, gamma, host, &mut f, &mut scratch).unwrap();
     drop(up.sync().unwrap());
-    let back = read(budget, gpu.stream(), &f);
+    let back = testing::download(budget, 0, gpu.stream(), &f).unwrap();
     (f, back)
 }
 
@@ -144,8 +120,7 @@ fn fock_of(
 fn model_fock_rotation_and_rotated_dm1_match_the_oracle() {
     fb_core_gpu::check_library().unwrap();
     fb_ci::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -190,12 +165,7 @@ fn model_fock_rotation_and_rotated_dm1_match_the_oracle() {
             tables.span(DeviceStringSet::staging_len(&alpha)),
             tables.span(DeviceStringSet::staging_len(&beta)),
         );
-        let held = Ledger::new(
-            Caps::read(&[0], &[None], None, Backing::Real).unwrap(),
-            Backing::Real,
-            vec![0],
-            false,
-        );
+        let held = testing::ledger(&[0]).unwrap();
         held.budget("tables")
             .scratch(0, Kind::Device, tables.bytes());
         held.finish(&["tables"], &[vec![]]).unwrap();
@@ -204,7 +174,7 @@ fn model_fock_rotation_and_rotated_dm1_match_the_oracle() {
         let dev_b = strings(&budget, on, lease.device(0, spans.1), &beta);
         let sets = (&dev_a, &dev_b);
 
-        let roots = device(&budget, on, &vectors);
+        let roots = testing::upload(&budget, 0, on, &vectors).unwrap();
         let len = model_dm1_len(n, a);
         let mut dm1 = budget.device::<f64>(0, len);
         let mut work = budget.device::<f64>(0, scratch_len(a, rows));
@@ -226,22 +196,22 @@ fn model_fock_rotation_and_rotated_dm1_match_the_oracle() {
         if let Some(beta) = c["beta"].as_f64() {
             let energies = numbers(&c["casscf_energies"]);
             let dynamic = DynamicWeights::new(beta).unwrap().weights(&energies);
-            let miss = largest(&dynamic, &weights);
+            let miss = max_abs_diff(&dynamic, &weights);
             assert!(
                 miss <= WEIGHTS,
                 "{name}: the weights off DynamicWeights' by {miss:e}"
             );
         }
         let (h, b) = (
-            device(&budget, on, &npy(&inputs, "h1")),
-            device(&budget, on, &npy(&inputs, "b")),
+            testing::upload(&budget, 0, on, &npy(&inputs, "h1")).unwrap(),
+            testing::upload(&budget, 0, on, &npy(&inputs, "b")).unwrap(),
         );
         let average = average_dm1(&pairs, &weights);
         let (f, got) = fock_of(&budget, &gpu, &space, (&h, &b), &average);
         let oracle = npy(&format!("caspt2/{name}"), "fock_xms");
         let fock_of_root =
             |of: &[f64], i: usize| -> Vec<f64> { (0..m * m).map(|pq| of[i + n * pq]).collect() };
-        let miss = largest(&got, &fock_of_root(&oracle, 0));
+        let miss = max_abs_diff(&got, &fock_of_root(&oracle, 0));
         assert!(
             miss <= ORACLE,
             "{name}: the average's f off the oracle's by {miss:e}"
@@ -250,7 +220,7 @@ fn model_fock_rotation_and_rotated_dm1_match_the_oracle() {
         // Its canonical blocks, C the identity: the case's orbitals.
         let mut identity = vec![0.0; m * m];
         (0..m).for_each(|p| identity[p * (m + 1)] = 1.0);
-        let mut cd = device(&budget, on, &identity);
+        let mut cd = testing::upload(&budget, 0, on, &identity).unwrap();
         let (mut r, mut out) = (
             budget.device::<f64>(0, m * m),
             budget.device::<f64>(0, m * m),
@@ -275,12 +245,12 @@ fn model_fock_rotation_and_rotated_dm1_match_the_oracle() {
 
         // F_IJ, its eigenpairs and UᵀFU.
         let model = model_fock(&canonical, &pairs, n);
-        let miss = largest(&model, &numbers(&c["model_fock"]));
+        let miss = max_abs_diff(&model, &numbers(&c["model_fock"]));
         assert!(miss <= ORACLE, "{name}: F_IJ off the oracle's by {miss:e}");
         let (values, u) = rotation(&model, n).unwrap();
-        let miss = largest(&values, &numbers(&c["model_fock_eigenvalues"]));
+        let miss = max_abs_diff(&values, &numbers(&c["model_fock_eigenvalues"]));
         assert!(miss <= ORACLE, "{name}: F's eigenvalues off by {miss:e}");
-        let miss = largest(&u, &numbers(&c["rotation"]));
+        let miss = max_abs_diff(&u, &numbers(&c["rotation"]));
         assert!(miss <= ORACLE, "{name}: U off the oracle's by {miss:e}");
         let off = (0..n * n)
             .filter(|ij| ij / n != ij % n)
@@ -324,7 +294,7 @@ fn model_fock_rotation_and_rotated_dm1_match_the_oracle() {
         for i in 0..n {
             let gamma = &turned[(i * n + i) * a * a..(i * n + i + 1) * a * a];
             let (_, got) = fock_of(&budget, &gpu, &space, (&h, &b), gamma);
-            let miss = largest(&got, &fock_of_root(&own, i));
+            let miss = max_abs_diff(&got, &fock_of_root(&own, i));
             assert!(
                 miss <= ORACLE,
                 "{name}: rotated state {i}'s f off by {miss:e}"

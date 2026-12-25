@@ -36,6 +36,7 @@
               not a task"
 )]
 
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Stream, syevd_lwork};
 use fb_mcscf::caspt2::Inputs;
@@ -64,20 +65,16 @@ const SYMMETRY: f64 = 1e-12;
 
 /// `len` numbers in ±½ from `seed` (splitmix64).
 fn seeded(seed: u64, len: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..len)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            (z >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
-        })
+    // ±½, the references' scale: half the shared draw, exactly.
+    Seeded::splitmix64(seed)
+        .uniform(len)
+        .into_iter()
+        .map(|x| 0.5 * x)
         .collect()
 }
 
 /// `data` on GPU 0, at least one double.
+// Stays: at least one double, where `testing::upload` gives an empty slice an empty buffer.
 fn upload(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
     let mut d = budget.device::<f64>(0, data.len().max(1));
     let mut p = budget.pinned::<f64>(0, data.len().max(1));
