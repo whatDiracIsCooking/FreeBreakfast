@@ -395,6 +395,76 @@ $B elements --samples 4 --nodes 3,7,11 --threads 2
   standard error of the mean curve says how much; it is given beside each row, and
   decides nothing.
 
+**What was measured** (2026-12-25, 2 threads, other work on the box; the places 2 to 4
+min a row, the cap of 60 half an hour and that of 100 three hours, in pieces of two
+samples by `--samples n`, and `elements` 5 min). An error is over a row's own finished
+samples; "of the draw" is what their number alone leaves:
+
+| Lever | Row | finished | at the cap | TBFs, mean | evaluations a run | S1 | of the draw | lower adiabatic | of the draw |
+|---|---|---|---|---|---|---|---|---|---|
+| none | cap 20, `shipped` | 30 of 30 | 30 | 20.0 | 16786 | 0.043 ± 0.007 | 0.019 | 0.050 ± 0.011 | 0.019 |
+| cap | 60 | 29 | 28 | 59.5 | 38456 | 0.033 ± 0.005 | 0.018 | 0.039 ± 0.008 | 0.018 |
+| cap | 100 | 29 | 25 | 95.2 | 53312 | 0.036 ± 0.004 | 0.017 | 0.048 ± 0.008 | 0.018 |
+| place | `first` | 30 | 1 | 12.6 | 6703 | 0.060 ± 0.013 | 0.026 | 0.072 ± 0.018 | 0.028 |
+| place | `second` | 30 | 30 | 20.0 | 15898 | 0.046 ± 0.008 | 0.019 | 0.058 ± 0.011 | 0.019 |
+| place | `dense` | 29 | 29 | 20.0 | 18236 | 0.097 ± 0.021 | 0.027 | 0.124 ± 0.026 | 0.031 |
+| elements | quadrature, 11 nodes | 4 bases | - | 20 | no run | moved by under 1e-4 | - | moved by under 1e-4 | - |
+
+Each lever's move, over the samples that finished in the rows it is asked of:
+
+| Row | against | samples | population | moves the error by | paired error | errors combined | accounts for a share |
+|---|---|---|---|---|---|---|---|
+| cap 100 | cap 60 | 29 | S1 | +0.0031 | 0.0031 | 0.0061 | no |
+| | | | lower | +0.0091 | 0.0070 | 0.0111 | no |
+| cap 100 | cap 20 | 29 | S1 | −0.0070 | 0.0052 | 0.0081 | no |
+| | | | lower | −0.0028 | 0.0100 | 0.0133 | no |
+| `first` | `shipped` | 30 | S1 | +0.0166 | 0.0146 | 0.0151 | no |
+| | | | lower | +0.0219 | 0.0210 | 0.0208 | no |
+| `second` | `shipped` | 30 | S1 | +0.0025 | 0.0034 | 0.0103 | no |
+| | | | lower | +0.0072 | 0.0050 | 0.0151 | no |
+| `dense` | `shipped` | 29 | S1 | +0.0515 | 0.0166 | 0.0220 | **yes**, a larger error |
+| | | | lower | +0.0708 | 0.0197 | 0.0285 | **yes**, a larger error |
+
+The elements of four samples' last bases, 840 pairs, the worst of the four:
+
+| nodes a coordinate, least | most a pair | pairs left out | their largest overlap | largest \|ΔS\| | largest \|ΔH\| | the wavefunction over 120 fs, at most |
+|---|---|---|---|---|---|---|
+| 3 | 23715 | 39 | 1.4e-4 | 1.7e-4 | 2.3e-5 | 1.7 |
+| 7 | 28875 | 40 | 1.4e-4 | 1.9e-6 | 1.4e-7 | 1.2e-2 |
+| 11 | 29887 | 98 | 2.9e-4 | 9.9e-9 | 1.0e-9 | 3.5e-5 |
+
+- **No lever takes any of what is left.** One moves the error by the criterion, `dense`,
+  and it doubles it.
+- **More TBFs than 60 are not it.** At 100 the error is no smaller than at 60 in either
+  population, and larger in both by about one paired error, for 1.4 times the evaluations and
+  2.1 times the overlaps. The 60 of this table are the ones above to the last digit. From 20
+  to 60 S1's error falls by 2.4 paired errors, 0.0100 ± 0.0042, and the lower state's
+  by 1.7, 0.0119 ± 0.0068: by this criterion the first 40 TBFs more count, in S1 alone, and the
+  next 40 not.
+- **Nor is the place, among those tried.** The shipped rule is the nearest of the four
+  in both populations. `second` is within 0.003 and 0.007 of it. `first` is 0.02
+  further off at two fifths of the evaluations, and that is not shown either. `dense`
+  puts the same 20 TBFs closer together, and its lower state is 0.07 to 0.10 under
+  `shipped`'s from 58 fs on. It was not run at a larger cap.
+- **The elements are exact here**, so no quadrature can better them. The model's
+  electronic Hamiltonian is linear in r but for a curvature its states share,
+  which is what a mode `Crude` element holds with `Basis::with_curvature`. The difference
+  is the quadrature's own and falls with its nodes; the pairs left out take more
+  than 30000 nodes or 31 a coordinate. The table's bound is over the pairs
+  integrated. On a molecule the elements are not exact, and this says nothing of them.
+- **The draw is a part of it:** 30 samples alone leave 0.02 rms, and taken out in squares
+  the error at the cap of 100 is 0.032 and 0.044.
+- **What is left to look at is the average itself**, an argument and no measurement.
+  A sample is a Gaussian of the packet's width at a point drawn from the packet's
+  Wigner distribution, so the samples together have twice the packet's variance in every
+  coordinate and momentum, and so twice its zero-point energy. Runs each exact would then still not average to the grid's curve. The same samples each run on the grid
+  would say by how much, and what the engine adds.
+
+The rows of 60 and 100 TBFs are affordable since a point's `S` is diagonalized once for the
+step, the next and every would-be child, and Jacobi's rotations run over rows: four samples at the
+cap of 20 take 8 s of CPU where they took 19, built with
+`RUSTFLAGS="-C target-cpu=native"`, and their files are the same to the byte.
+
 ## The choice of mode on the family (`bath samples --model`, #6842)
 
 Whether four more models with a bath make pyrazine's choice of mode: the drawn
