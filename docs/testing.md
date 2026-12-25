@@ -1635,7 +1635,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/cubic_exyz_rotated_device.rs`: `the_rotated_pieces_are_the_difference_of_the_build`; representatives `the_connection_terms_are_the_harness_arrays`.
 - `mcscf/gpu/tests/device/cubic_response_device.rs`: `the_block_b_and_zx_match_the_harness_at_equal_weights`; representatives `b_and_zx_match_the_harness_at_unequal_weights`.
 - `mcscf/gpu/tests/device/cubic_response_dynamic_device.rs`: `without_the_corrections_b_is_the_fixed_weights`, `the_dynamic_cubics_pieces_match_the_harness_at_beta_3`; representatives `the_dynamic_cubics_pieces_match_the_harness_at_beta_10`.
-- `mcscf/gpu/tests/device/cubic_rotation_device.rs`: `the_second_order_term_is_the_harnesss_elim_second`; representatives `the_equal_weight_blocks_cubic_records_its_phi_and_products`.
+- `mcscf/gpu/tests/device/cubic_rotation_device.rs`: `the_second_order_term_is_the_harnesss_elim_second`; representatives `the_block_and_diagonal_sums_are_the_harnesss`.
 - `mcscf/gpu/tests/device/derivative_device.rs`: `the_derivatives_are_the_fixtures`; representatives `a_state_averages_root_matches_the_fixture`.
 - `mcscf/gpu/tests/device/df_cubic_device.rs`: `the_groups_and_the_cubic_are_the_harness`; representatives `the_k3_group_is_the_harness_e3`.
 - `mcscf/gpu/tests/device/df_cubic_dynamic_device.rs`: `the_total_matches_the_harness_at_beta_10`, `the_total_matches_the_harness_at_beta_3`; representatives `the_products_match_the_harness_at_beta_10`.
@@ -1849,8 +1849,9 @@ doc comment's:
 - `steps/tests/device/casscf_gradient_device.rs`: `the_triplet_from_the_rohf_matches_pyscfs_df_casscf`, `the_stretched_water_root_matches_the_fixture`; representatives `h2o_gradient_matches_pyscfs_df_casscf`, `formaldehyde_sa2_roots_match_pyscfs_sacasscf`.
 - `steps/tests/device/casscf_gradient_files_device.rs`: `waters_casscf_gradient_round_trips_through_its_files`, `waters_casscf_nac_round_trips_through_its_files`, `waters_casscf_df_gradient_round_trips_through_its_files`; representatives `waters_casscf_response_round_trips_through_its_files`.
 - `steps/tests/device/casscf_hessian_device.rs`: `formaldehyde_hessian_along_the_direction_matches_pyscfs_difference`, `formaldehyde_sa2_hessian_along_the_direction_matches_pyscfs_difference`, `the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width`; representatives `the_stretched_waters_hessian_matches_the_fixture`, `an_equal_pairs_root_matches_the_fixture`.
-- `steps/tests/device/casscf_sa_cubic_device.rs`: `the_averaged_cubic_is_the_harnesss`; representatives `the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_trips`, `the_equal_weight_blocks_cubic_records_its_phi_and_products`.
-- `steps/tests/device/casscf_sa_cubic_directional_device.rs`: `the_skew_formaldehydes_averaged_cubic_is_the_directional_difference`; representatives `the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_trips`, `the_equal_weight_blocks_cubic_records_its_phi_and_products`.
+- `steps/tests/device/casscf_sa_cubic_device.rs`: `the_averaged_cubic_is_the_harnesss`, `the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_trips`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
+- `steps/tests/device/casscf_sa_cubic_directional_device.rs`: `the_skew_formaldehydes_averaged_cubic_is_the_directional_difference`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
+- `steps/tests/device/casscf_sa_equal_cubic_device.rs`: `the_equal_weight_blocks_cubic_records_its_phi_and_products`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
 - `steps/tests/device/casscf_start_device.rs`: `decapentaenes_extrapolated_start_converges_in_three`; representatives `waters_extrapolated_start_starts_closer`.
 - `steps/tests/device/ccsd_density_device.rs`: `two_logical_gpus_give_the_plain_runs_densities`; representatives `the_densities_round_trip_through_their_files`.
 - `steps/tests/device/ccsd_device.rs`: `two_logical_gpus_give_one_gpus_energy`, `the_least_grant_gives_the_widest_runs_energy`, `carbon_monoxide_with_its_cores_frozen_matches_pyscf`; representatives `water_with_all_electrons_matches_pyscf`.

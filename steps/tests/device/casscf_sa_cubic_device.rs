@@ -4,7 +4,7 @@
 //! z, then `df_cubic` at the relaxed density and `casscf_cubic_response`'s
 //! z^x and groups.
 //!
-//! - **The record and the round trip**, at the gate: LiH at 3.2 bohr in
+//! - **The record and the round trip**, slow: LiH at 3.2 bohr in
 //!   STO-3G / def2-universal-JKFIT (cc-pVDZ-JKFIT carries no Li), SA-2
 //!   CAS(2,2) over a core of one at (0.7, 0.3), root 1, the smallest
 //!   average whose core pairs rotate, `[casscf] response_tolerance` set
@@ -26,11 +26,12 @@
 //!   term, the harness's `residual_term` plus this run's S at the
 //!   harness's ‖A⁻¹‖ and the root's Hessian.
 //!
-//! The harness's case is the nightly's (`docs/testing.md`, "Slow cases"):
-//! k = 2 at a nonzero z holds eight active-space builds and Fock walks a
-//! coordinate, about 20 s of the harness's water a case; the gate's case,
-//! and at the block `casscf_sa_equal_cubic_device.rs`', are its fast
-//! representatives. `casscf_sa_cubic_directional_device.rs` holds the
+//! Both are the nightly's (`docs/testing.md`, "Slow cases"): k = 2 at a
+//! nonzero z holds eight active-space builds and Fock walks a coordinate,
+//! about 20 s of the harness's water a case, and the record's two chains
+//! about 6 s on the GH200 against the bar's 1.5 s. The state-specific
+//! `casscf_cubic_device.rs`' case is the cubic chain's fast
+//! representative. `casscf_sa_cubic_directional_device.rs` holds the
 //! total against the directional reference.
 
 #![allow(
@@ -153,6 +154,9 @@ fn gate_config(output: &Path, load: bool) -> Config {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_trips() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let output = common::fresh_output("casscf_sa_cubic_ran");
     let started = std::time::Instant::now();

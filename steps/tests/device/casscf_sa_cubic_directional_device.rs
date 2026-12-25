@@ -12,11 +12,9 @@
 //! largest unreduced residual.
 //!
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"), the chain from
-//! the SCF in cc-pVDZ; `casscf_sa_cubic_device.rs`'
-//! `the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_trips`
-//! and `casscf_sa_equal_cubic_device.rs`'
-//! `the_equal_weight_blocks_cubic_records_its_phi_and_products` are its
-//! fast representatives.
+//! the SCF in cc-pVDZ; `casscf_cubic_device.rs`'
+//! `the_planned_cubic_is_the_harnesss_and_round_trips` is its fast
+//! representative.
 
 #![allow(
     clippy::disallowed_macros,
