@@ -7,13 +7,13 @@ use std::ops::Range;
 
 use contracts::debug_requires;
 use fb_core::error_handling::Status;
+use fb_core::primitives::chunk_ranges;
 use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::{Layout, Lease, Span};
 use fb_core_gpu::device::{ForkStream, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 
-use super::batches;
 use crate::{GPU0, LEFT, OP_N, OP_T};
 
 /// The closing products' scratch on gpu0 for column and row batches of
@@ -157,7 +157,7 @@ impl ProductSpans {
         ] = self.oo.map(|s| scratch.device(GPU0, s));
         let [mut p_acc, mut q_acc, mut r_acc] = self.products.map(|s| scratch.device(GPU0, s));
         let mut stage = self.stage.map(|s| Some(scratch.pinned(GPU0, s)));
-        for cols in batches(n_atom, self.atoms) {
+        for cols in chunk_ranges(0..n_atom, self.atoms) {
             let (c0, wc) = (3 * cols.start, 3 * cols.len());
             let wci = wc as i32;
             let [h_u, h_s, h_f, h_g] = stage.each_mut().map(|s| s.take().expect("staged"));
@@ -182,7 +182,7 @@ impl ProductSpans {
             )?;
             let (((h_u, h_s), h_f), h_g) = turn_read!(ups)?;
             let (mut h_b, mut h_sa) = (h_u, h_s);
-            for rows in batches(n_atom, self.atoms) {
+            for rows in chunk_ranges(0..n_atom, self.atoms) {
                 let (a0, wa) = (3 * rows.start, 3 * rows.len());
                 let wai = wa as i32;
                 h_b[..wa * vo].copy_from_slice(&stationary[a0 * vo..(a0 + wa) * vo]);

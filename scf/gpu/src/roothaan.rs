@@ -4,6 +4,7 @@
 
 use fb_core::error_handling::Status;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources};
+use fb_recipes::congruence;
 
 use crate::{OP_N, OP_T};
 
@@ -40,10 +41,9 @@ where
     // In range: the layout refused an n² past i32.
     let ni = n as i32;
     // X is symmetric, so Xᵀ F X is X (F X).
-    gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, r.f, ni, r.x, ni, 0.0, r.t, ni)?;
-    gpu.gemm(
-        OP_N, OP_N, ni, ni, ni, 1.0, r.x, ni, &*r.t, ni, 0.0, r.f_ortho, ni,
-    )?;
+    let x = (OP_N, r.x);
+    congruence(gpu, (n, n, n, n), x, r.f, x, (1.0, 0.0), r.t, r.f_ortho)?;
+    // Not `fb_recipes::symmetric`'s `generalized`, which reads Xᵀ and the flag at once.
     gpu.syevd(n, r.f_ortho, r.epsilon, r.work, r.info)?;
     gpu.gemm(
         OP_N,

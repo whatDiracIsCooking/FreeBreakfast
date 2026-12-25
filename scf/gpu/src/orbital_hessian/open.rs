@@ -10,6 +10,7 @@ use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{Density, JkSum};
+use fb_recipes::congruence;
 
 use super::{Diagonal, OrbitalHessian};
 use crate::{GPU0, OP_N, OP_T};
@@ -229,12 +230,10 @@ impl<'a> OrbitalHessian<'a> {
         // In range: the caller's layout held n² to i32.
         let (ni, ci, si, vi) = (n as i32, n_beta as i32, s as i32, v as i32);
         let gpu = held.gpu(GPU0);
-        // t = δ C, then delta = F_R C, δ read.
+        // t = δ C, then delta = F_R C, δ read, and fa = Cᵀ F_R C.
         gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, delta, ni, c, ni, 0.0, t, ni)?;
-        gpu.gemm(
-            OP_N, OP_N, ni, ni, ni, 1.0, roothaan, ni, c, ni, 0.0, delta, ni,
-        )?;
-        gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, c, ni, delta, ni, 0.0, fa, ni)?;
+        let (c_t, c_n) = ((OP_T, c), (OP_N, c));
+        congruence(gpu, (n, n, n, n), c_t, roothaan, c_n, (1.0, 0.0), delta, fa)?;
         gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, c, ni, t, ni, 1.0, fa, ni)?;
         gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, c, ni, delta, ni, 0.0, fb, ni)?;
         gpu.gemm(OP_T, OP_N, ni, ni, ni, -1.0, c, ni, t, ni, 1.0, fb, ni)?;

@@ -32,7 +32,7 @@
 //! contracted, ket first.
 
 use fb_basis::Shell;
-use fb_core::primitives::factorial;
+use fb_core::primitives::{factorial, symmetrize};
 
 use crate::one_center::radial;
 
@@ -208,13 +208,7 @@ impl TwoElectron {
                         }
                     }
                 }
-                for b in 0..na {
-                    for a in 0..b {
-                        let mean = 0.5 * (out[a + (na * b)] + out[b + (na * a)]);
-                        out[a + (na * b)] = mean;
-                        out[b + (na * a)] = mean;
-                    }
-                }
+                symmetrize(&mut out, na);
                 out
             })
             .collect()

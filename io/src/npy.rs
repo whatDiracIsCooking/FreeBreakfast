@@ -43,6 +43,7 @@ use std::path::Path;
 
 use contracts::debug_ensures;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::permuted;
 
 #[cfg(doc)]
 use fb_core::error_handling::ErrorKind;
@@ -160,38 +161,6 @@ fn shape_value(header: &str) -> Result<Vec<usize>> {
     Ok(shape)
 }
 
-/// A C-order payload of `shape`, reordered into Fortran order:
-/// `c_to_fortran_order`.
-///
-/// Walks the output in Fortran order with an odometer over the
-/// multi-index, first axis fastest, carrying the matching C-order offset
-/// along with it.
-fn c_to_fortran_order(c_order: &[f64], shape: &[usize]) -> Vec<f64> {
-    let mut out = vec![0.0; c_order.len()];
-    if out.is_empty() {
-        return out;
-    }
-    let mut c_stride = vec![1_usize; shape.len()];
-    for k in (1..shape.len()).rev() {
-        c_stride[k - 1] = c_stride[k] * shape[k];
-    }
-    let mut index = vec![0_usize; shape.len()];
-    let mut c_offset = 0;
-    for element in &mut out {
-        *element = c_order[c_offset];
-        for k in 0..shape.len() {
-            c_offset += c_stride[k];
-            index[k] += 1;
-            if index[k] < shape[k] {
-                break;
-            }
-            c_offset -= c_stride[k] * shape[k];
-            index[k] = 0;
-        }
-    }
-    out
-}
-
 /// Where the header dict of a document opening with `npy_bytes` starts and
 /// where its payload does: the magic, the version and the length field
 /// checked, the payload's offset not yet checked against the bytes held.
@@ -265,7 +234,9 @@ pub fn parse_npy(npy_bytes: &[u8]) -> Result<NpyArray> {
     let data = if fortran {
         data
     } else {
-        c_to_fortran_order(&data, &shape)
+        // Fortran order is C order with the axes reversed.
+        let axes: Vec<usize> = (0..shape.len()).rev().collect();
+        permuted(&data, &shape, &axes)
     };
     Ok(NpyArray { shape, data })
 }

@@ -43,9 +43,7 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core::fits_i32;
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
-use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, split_at_mut,
-};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
@@ -54,6 +52,7 @@ use fb_integrals_host::one_electron_derivative::{
 };
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
+use fb_recipes::congruence_strided;
 
 use crate::{GPU0, OP_N, OP_T, RIGHT, System};
 
@@ -80,13 +79,6 @@ pub fn columns(highest: usize) -> usize {
     (1..=highest)
         .map(|order| fb_integrals_host::r_moment::components(order).len())
         .sum()
-}
-
-/// The batches of `atoms` atoms a batch over `n_atom`, the last shorter.
-fn batches(n_atom: usize, atoms: usize) -> impl Iterator<Item = Range<usize>> + Clone {
-    (0..n_atom)
-        .step_by(atoms)
-        .map(move |a| a..(a + atoms).min(n_atom))
 }
 
 impl ResponseTenants<'_> {
@@ -291,8 +283,28 @@ pub fn mo_stacks<'s>(
                     ni,
                 )?;
             }
-            to_mo(gpu, (n, o, len), &c, (&*sx, n2), &mut system.half, s_mo)?;
-            to_mo(gpu, (n, o, len), &c, (&*hx, n2), &mut system.half, f_mo)?;
+            let (c_t, c_o) = ((OP_T, &c), (OP_N, &c));
+            let (dims, one) = ((n, n, n, o), (1.0, 0.0));
+            congruence_strided(
+                gpu,
+                dims,
+                c_t,
+                (&*sx, n2, len),
+                c_o,
+                one,
+                &mut system.half,
+                s_mo,
+            )?;
+            congruence_strided(
+                gpu,
+                dims,
+                c_t,
+                (&*hx, n2, len),
+                c_o,
+                one,
+                &mut system.half,
+                f_mo,
+            )?;
             side.fork_from(gpu.stream())?;
             let down_s = side.stream().download(h_v, &part(s_mo, 0, nob))?;
             let mo_f = stage_mo.take().expect("staged");
@@ -308,6 +320,7 @@ pub fn mo_stacks<'s>(
                 let _whole = scope!("whole stacks");
                 for (c_i, tmp) in system.sums.iter_mut().enumerate().take(len) {
                     let at = c_i * n2;
+                    // Not `fb_recipes::congruence`: each is carried in place.
                     for ao in [&mut *sx, &mut *hx] {
                         gpu.gemm(
                             OP_N,
@@ -601,59 +614,4 @@ pub fn right_hand_sides(
     *stage = [Some(h_a), Some(h_b), Some(h_c)];
     *stage_mo = Some(mo_b);
     Ok(())
-}
-
-/// `out[.., c] = Cᵀ X_c C_o` for the first `len` matrices `X_c` of `x`, at
-/// a stride of `stride`, `half` taking each `X_c C_o`: `n_ao × n_occ len`,
-/// with `c` the SCF's C, `n_ao²`, its first `n_occ` columns occupied.
-///
-/// # Errors
-/// An enqueue's failure.
-#[requires(
-    fits_i32!(n.checked_mul(o).and_then(|no| no.checked_mul(len))),
-    "the blocks fit a 32-bit index"
-)]
-pub fn to_mo(
-    gpu: &GpuResources,
-    (n, o, len): (usize, usize, usize),
-    c: &Part<'_, f64>,
-    (x, stride): (&impl DeviceSlice<f64>, usize),
-    half: &mut DeviceScratch<'_, f64>,
-    out: &mut DeviceScratch<'_, f64>,
-) -> Status {
-    let (ni, oi, li) = (n as i32, o as i32, len as i32);
-    gpu.gemm_strided_batched(
-        OP_N,
-        OP_N,
-        ni,
-        oi,
-        ni,
-        1.0,
-        x,
-        ni,
-        stride as i64,
-        c,
-        ni,
-        0,
-        0.0,
-        half,
-        ni,
-        (n * o) as i64,
-        li,
-    )?;
-    gpu.gemm(
-        OP_T,
-        OP_N,
-        ni,
-        oi * li,
-        ni,
-        1.0,
-        c,
-        ni,
-        &*half,
-        ni,
-        0.0,
-        out,
-        ni,
-    )
 }

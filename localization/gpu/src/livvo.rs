@@ -57,6 +57,7 @@ use fb_core::le;
 use fb_core_gpu::budget::{Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_localization_sys::FB_PM_MAX_OCCUPIED;
+use fb_recipes::congruence;
 
 use crate::iao::Minimal;
 use crate::{Block, BlockInfo, BlockSpans, GPU0, LEFT, OP_N, OP_T, block_layout, localize_over};
@@ -234,12 +235,16 @@ where
     // G = Yᵀ diag(ε_vir) Y, Y = C_virᵀ (S V), and W over it.
     let (mut sv, mut y, mut ye) = (dev(spans.sv), dev(spans.y), dev(spans.ye));
     let (mut g, mut eps) = (dev(spans.g), dev(spans.eps));
-    gpu.gemm(
-        OP_N, OP_N, ni, vi, ni, 1.0, block.s, ni, &vvo, ni, 0.0, &mut sv, ni,
-    )?;
     let c_vir = part(block.c, n * k, n * r);
-    gpu.gemm(
-        OP_T, OP_N, ri, vi, ni, 1.0, &c_vir, ni, &sv, ni, 0.0, &mut y, ri,
+    congruence(
+        gpu,
+        (r, n, n, v),
+        (OP_T, &c_vir),
+        block.s,
+        (OP_N, &vvo),
+        (1.0, 0.0),
+        &mut sv,
+        &mut y,
     )?;
     let eps_vir = part(block.epsilon, k, r);
     gpu.dgmm(LEFT, ri, vi, &y, ri, &eps_vir, &mut ye, ri)?;
