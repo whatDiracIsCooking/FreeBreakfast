@@ -18,7 +18,7 @@ backend", below).
 |---|---|
 | `src/sa_casscf.py` | The PySCF call sequence, one stateless function, `include_str!`ed and loaded with `PyModule::from_code`. It makes no decision: every setting arrives from Rust |
 | `Pyscf` | The embedded interpreter with its own copy of the module loaded (`Pyscf::new`); `evaluate(problem, settings, geometry, want, start) -> Point`; `between(problem, frame, a, b) -> Overlap`, two converged points' ("Orbitals that follow the nuclei"); `calls() -> Calls` |
-| `Problem` | Symbols, basis name, `charge`, `ncas`, `nelecas`, `two_s` (held by PySCF's spin penalty, `fix_spin_`), `nstates` |
+| `Problem` | Symbols, basis name, `charge`, `ncas`, `nelecas`, `two_s` (held by PySCF's spin penalty, `fix_spin_`, and checked at every call), `nstates` |
 | `Settings` | Every solver setting, the orbital `Carry`, the `Frame` of the couplings and overlaps ("Orbitals that follow the nuclei") and PySCF's thread count, the one thread option (`lib.num_threads`). `Default` is the set below |
 | `Want` | What a call computes beyond the energies: `gradients` (states; one kernel per distinct state), `couplings` (ordered pairs `(I, J)`), `overlap` (a carried `Converged`) |
 | `Overlap` | `states`, `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`, `core_active`, the largest core–active MO overlap element, and `singular`, its singular values |
@@ -1081,7 +1081,8 @@ defaults, and what to use", says why for `mode`, `propagator`, `tested`, `flip`,
   between 5 and 2.5 ("The time step"). Under `[field]` it need not resolve the gap,
   which the substeps do ("Under a light pulse").
 - **`workers`** stays 1: two save 11 to 12 % of a single run with the box to itself,
-  and were slower beside other work ("Worker processes"). For an ensemble use
+  and were slower beside other work ("Worker processes"). At three states and
+  10 TBFs two on the same 2 threads halve a step ("What a 100 fs sample costs"). For an ensemble use
   `--jobs`: two jobs took 37 to 40 % less time than two workers over the same ten
   samples ("The ensemble again, three ways").
 - **`[dynamics.prune]`** stays off. Those ten samples say nothing for or against it:
@@ -2619,6 +2620,134 @@ With S1 flat, so that nothing parts, the same runs give 0.9965 at dt = 5 and 0.9
 from 2.5 down. With the light's element on a line across the step (before #6976)
 they were 0.398 (0.405), 0.637, 0.681, 0.726 and 0.740, and 0.535, 0.856, 0.915,
 0.976 and 0.993 flat.
+
+## What a 100 fs sample costs (`examples/ethylene_sa3.toml`, #7075)
+
+**For the ensemble: `examples/ethylene_sa3.toml` as it stands, 8 samples to t = 2070
+(50.1 fs), one at a time, about 9.7 of 12 hours.** To 100 fs the same budget buys 3.
+
+The level is SA-3-CASSCF(2,2)/6-31G*, the literature's for this molecule (Tao, Levine
+and Martinez 2009, as quoted in the round's notes; the paper was not checked). Mode
+`"crude"`, the orthonormal propagator, dt = 10, `substeps` 4. The start on S1 is the
+bright state: at sample 9 its strength from S0 is 0.57, S2's 5e-5. The normal modes are
+those of the SA-2 minimum's Hessian, so sample i is `ethylene.toml`'s. That these three
+states are singlets needed a fix: "Settings", the spin penalty.
+
+**The pieces** (2026-12-25, release, one PySCF run at a time; other work at nice 10 to
+19 held the 4 cores at a load of 4 to 13 throughout). Each is `aims run` from the start
+or by `--resume`, killed at its limit, which loses at most the interval in hand. A
+region's first child sends the run back to where it joined, so a piece's last point can
+be before one it had reached. "S1" is at the last point final then.
+
+| Settings | sample | piece, s | point reached | t, a.u. | TBFs | evaluations | S1 (S0, S2) |
+|---|---|---|---|---|---|---|---|
+| A: `cap` 20, `Λ_spawn` 1e-3, no pruning, 1 worker | 9 | 25 and 1500 | 48 | 480 | 20 | 402 | 0.9999 at t = 350 |
+| | | 1500 | 48 | 480 | 20 | 826 | 0.9998 at 380 |
+| B: `cap` 10, `Λ_spawn` 1e-3, `prune`, 1 worker | 9 | 1500 | 38 | 380 | 4 | 373 | |
+| | | 1500 | 65 | 650 | 10 | 682 | 0.9995 at 580 (3.3e-4, 1.5e-4) |
+| B from t = 650, 2 workers of 1 thread | 9 | 420 | 81 | 810 | 10 | 842 | 0.9995 at 750 |
+| B from t = 650, 2 workers of 2 threads | 9 | 420 | 80 | 800 | 10 | 832 | the same |
+| D: `cap` 10, `Λ_spawn` 5e-3, `prune`, 2 workers of 1 thread | 9 | 1500 | 96 | 960 | 10 | 498 | 0.9977 at 950 (1.5e-3, 7.7e-4) |
+| | | 720 | 122 | 1220 | 10 | 760 | 0.9979 at 1210 (1.5e-3, 5.8e-4) |
+| | 0 | 1500 | 110 | 1100 | 9 | 462 | 0.6871 at 1090 (1.2e-4, 0.3128) |
+
+No run reached 100 fs: the 2.9 hours reached 1220 a.u., 29.5 fs, at the most. **No step
+was refused**: no root flip, no CASSCF that did not converge, and one warm start retried
+cold (A). So no setting had to survive one, and none is shown to, past 30 fs.
+
+**Seconds a step.** A step that joins no child evaluates each of its n TBFs once, with a
+gradient and two couplings:
+
+    1 worker (2 threads):            4.90 n
+    2 workers (2 threads in all):    5.18 ceil(n / 2)
+
+A step that does join one goes back along the child's path and remakes the steps since,
+largely one evaluation at a time: 3.42 s an evaluation with one worker, 2.93 with two.
+Each pair of numbers is one least squares over its rows' intervals between checkpoints;
+overlaps are not told apart in it. Without the first interval, which starts PySCF:
+
+| Piece | plain steps | evaluations in the others | measured, s | fit, s | off |
+|---|---|---|---|---|---|
+| A, first | 47 | 336 | 1465 | 1443 | −1 % |
+| A, second | 0 | 361 | 1283 | 1235 | −4 % |
+| B, first | 51 | 307 | 1473 | 1364 | −7 % |
+| B, second | 16 | 145 | 1434 | 1281 | −11 % |
+| B, 2 workers of 1 | 15 | 0 | 388 | 388 | 0 |
+| B, 2 workers of 2 | 14 | 0 | 367 | 362 | −1 % |
+| D, sample 9, first | 86 | 166 | 1475 | 1454 | −1 % |
+| D, sample 9, second | 23 | 32 | 691 | 689 | 0 |
+| D, sample 0 | 102 | 121 | 1474 | 1483 | +1 % |
+
+By TBFs, the plain steps' mean and the fit, s: with one worker 5.3 and 4.9 at 1, 7.5 and
+9.8 at 2 (the one count it misses by more than 20 %, over 20 steps), 20.9 and 19.6 at 4,
+49.4 and 49.0 at 10; with two 5.2 and 5.2 at 1, 10.3 and 10.4 at 3, 15.5 and 15.5 at 6,
+26.1 and 25.9 at 10.
+
+**What each setting does:**
+
+- **`workers = 2` at the same 2 threads** takes 26 s a step at 10 TBFs where one worker
+  took 49. One evaluation takes as long at one thread as at two (5.2 and 5.3 s), so the
+  second thread buys nothing within a call and half the time between two. "Worker
+  processes" found 11 to 12 %, on a run of 2 to 5 TBFs with the machine nearly to itself. Two
+  threads each on top gained nothing (26 s). Four workers of one thread were not tried.
+- **`Λ_spawn` = 1e-3 cannot be afforded at three states.** From t = 360 to 480 S1's
+  coupling along sample 9's path passes 6.7e-3 to S2 and 5.6e-3 to S0. The children made there
+  are coupled as well and make their own, and each first child sends the run back: A
+  spent 43 minutes on it from t = 410 and was not past 490, and B 28 to get from 410 to
+  480. At t = 580 B's nine children had put 4.8e-4 of the population off S1.
+- **5e-3** made 5 children in that stretch, and took 517 s to t = 520. At t = 580 S1 is
+  0.9964 where 1e-3 gives 0.9995: 0.003 apart, and neither is known to be the better. What a
+  threshold can miss is a weak passage. For a linear crossing whose gap closes at α
+  hartree an a.u. far from it, the coupling peaks at Λ = α/4V, V half the least gap, and the
+  Landau–Zener probability is exp(−πα/8Λ²). A passage that peaks just under 5e-3 so
+  moves 3 % at α = 2.2e-4, the slope beside the seam ("Boys diabats along a passage"), and
+  18 % at half of that. At 1e-2 it would be 42 %, so the threshold is not raised further.
+- **`cap`**: 20 costs 52 s a step at two workers, 10 costs 26. Every sample here
+  came to its cap or one short of it by t = 1000, so the cap is the cost. A full one also refuses what
+  comes next: sample 9 was refused 28 spawns by it by t = 960, and its transfer later may
+  be cut short. That is the error the ensemble carries for its budget.
+- **`prune`** removed one TBF of sample 9, at t = 1060, of norm 3.5e-5; a child took the place at
+  t = 1150. It costs nothing, and it is what empties a place under a full cap.
+- **`substeps`** 4 is in every row; it makes no evaluation.
+
+**What 12 hours buy.** D's two samples, from the table: 2220 s to step 122 and 1500 s to
+step 110. From there each step is one of 10 TBFs at 25.9 s, and the second piece of sample 9, with a
+child joined and a cap full, took 717 s for its 26: 27.6 s a step.
+
+| Horizon | sample 9 | sample 0 | mean | samples in 10 h | 8 samples |
+|---|---|---|---|---|---|
+| 207 steps, 50.1 fs | 2220 + 85 × 27.6 = 4566 s | 1500 + 97 × 27.6 = 4177 s | 4372 s | 8.2 | **9.7 h** |
+| 413 steps, 99.9 fs | 2220 + 291 × 27.6 = 10252 s | 1500 + 303 × 27.6 = 9863 s | 10057 s | 3.6 | 22 h |
+
+Ten hours and not twelve: 12 / 1.2, the fit's bar of 20 % kept in hand for a busier
+machine, the steps the piece limits throw away and samples dearer than these two. If the time
+runs out, samples 0 to 7 are taken in order, so what is lost is the last one.
+
+**Why 8 to 50 fs and not 3 to 100.** The lifetime's error comes from resampling the samples:
+with 3, one resample in 27 is one sample three times, and `aims analyze` refuses a fit if any
+resample does not decay, which sample 9 alone has not in 29 fs. With 8 that is one
+resample in 1.7e7. The price: at the literature's lifetime of 110 fs S1 has fallen to
+exp(−50/110) = 0.63 by then if it starts at once, past the 20 % that the fit needs, but
+not if it waits 26 fs or more. So a fit may still be refused, and then the horizon is
+short of a lifetime.
+
+```bash
+cd examples   # the ensemble, a sample's piece 25 minutes and the step in hand; 3 is "run it again"
+while ../target/release/aims ensemble ethylene_sa3.toml --samples 8 --jobs 1 --cores 2 --wall 1500
+      [ $? -eq 3 ]; do :; done
+# the table: D is that file; time = 4130 in all of them
+sed 's/^time = 2070.0/time = 4130.0/; s/sa3"/sa3-d"/' ethylene_sa3.toml > d.toml
+sed 's/^workers = 2/workers = 1/; s/= 5e-3/= 1e-3/; s/sa3-d"/sa3-b"/' d.toml > b.toml
+sed 's/^cap = 10/cap = 20/; s/^\[dynamics.prune\]/#/; s/sa3-b"/sa3-a"/' b.toml > a.toml
+timeout 1500 ../target/release/aims run a.toml --index 9 --threads 2   # then with --resume; b, d the same
+timeout 420 ../target/release/aims run w.toml --index 9 --threads 2 --resume  # w: b with workers = 2,
+                                       # a copy of b's sample-9 in its directory; and with --threads 4
+```
+
+`--jobs 1 --cores 2` gives the run 2 threads and its two workers one each. The seconds of a
+step are the times between the checkpoint's writes (`every = 1`), its counts of TBFs and
+evaluations the checkpoint's own. The pieces were cut
+by `timeout`, which loses the step in hand; `--wall` does not.
 
 ## Build and run
 
