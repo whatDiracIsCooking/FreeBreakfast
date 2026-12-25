@@ -73,9 +73,9 @@ const OPEN_BLOCK_BETA_WEIGHT: f64 = 0.75;
 
 /// The open shell's tenants of the loop's layout, after the closed
 /// shell's: the spin Fock matrices and densities, the second density's J
-/// and K, the identity and its pinned source, and the published
-/// orbitals' open block. A caller forming spin densities from orbitals
-/// outside the loop lays them out in its own scratch the same way.
+/// and K, the identity, and the published orbitals' open block. A caller
+/// forming spin densities from orbitals outside the loop lays them out in
+/// its own scratch the same way.
 pub struct OpenSpans {
     fa: Span<f64>,
     fb: Span<f64>,
@@ -89,14 +89,13 @@ pub struct OpenSpans {
     block: Span<f64>,
     w: Span<f64>,
     info: Span<i32>,
-    h_identity: Span<f64>,
 }
 
 impl OpenSpans {
     /// The spans at `n` AOs and `m` singly occupied orbitals, placed after
-    /// what `dev` already holds, with the identity's pinned source.
+    /// what `dev` already holds.
     #[must_use]
-    pub fn new(dev: &mut Layout, h_identity: Span<f64>, n: usize, m: usize) -> OpenSpans {
+    pub fn new(dev: &mut Layout, n: usize, m: usize) -> OpenSpans {
         let n2 = n * n;
         OpenSpans {
             fa: dev.span(n2),
@@ -111,7 +110,6 @@ impl OpenSpans {
             block: dev.span(m * m),
             w: dev.span(m),
             info: dev.span(1),
-            h_identity,
         }
     }
 }
@@ -134,15 +132,11 @@ pub struct Open<'l> {
 }
 
 impl<'l> Open<'l> {
-    /// Carve `spans` from `gpu`'s lease and upload the `n × n` identity,
-    /// written on the host into its pinned tenant, on `gpu`'s stream. The
-    /// copy's `Pending` is dropped: its host end is a tenant of the lease,
-    /// whose bytes are the step's until the wrapper's step-end sync
-    /// (`docs/gpu_layer.md`, "The runtime"), and every later read of
-    /// the identity is on the same stream.
+    /// Carve `spans` from `gpu`'s lease and write the `n × n` identity on
+    /// `gpu`'s stream, where every later read of it is.
     ///
     /// # Errors
-    /// The upload's enqueue.
+    /// The identity's launch.
     pub fn carve(
         gpu: &GpuResources,
         scratch: &'l Lease<'_>,
@@ -152,11 +146,7 @@ impl<'l> Open<'l> {
         let g = gpu.gpu();
         let dev = |span| scratch.device(g, span);
         let mut identity = dev(spans.identity);
-        // Not `fb_recipes::identity`: the guess lays this pinned source out too.
-        let mut h_identity = scratch.pinned(g, spans.h_identity);
-        h_identity.fill(0.0);
-        h_identity.iter_mut().step_by(n + 1).for_each(|v| *v = 1.0);
-        drop(gpu.stream().upload(&mut identity, h_identity)?);
+        fb_recipes::identity(gpu, n, &mut identity)?;
         Ok(Open {
             fa: dev(spans.fa),
             fb: dev(spans.fb),

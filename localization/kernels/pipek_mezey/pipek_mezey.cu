@@ -457,16 +457,6 @@ __global__ void __launch_bounds__(kMaxThreads)
   }
 }
 
-__global__ void identity_kernel(const int32_t n, double *const matrix) {
-  const size_t idx = (static_cast<size_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
-  const size_t total = static_cast<size_t>(n) * static_cast<size_t>(n);
-  if (idx >= total) {
-    return;
-  }
-  // Column-major (r, c) sits at c * n + r: the diagonal is every (n + 1)th.
-  matrix[idx] = (idx % (static_cast<size_t>(n) + 1) == 0) ? 1.0 : 0.0;
-}
-
 // The population build's and the rotation's grid: atom tiles by n_occ by n_occ.
 // The C ABI spells its n_occ cap as a literal; it is the grid's y and z limit.
 static_assert(static_cast<uint32_t>(FB_PM_MAX_OCCUPIED) == kMaxBlocks,
@@ -582,18 +572,5 @@ extern "C" fb_launch_status fb_pm_functional(const wwr_stream stream, const int3
   } else {
     functional_kernel<2><<<1, kMaxThreads, 0, vendor_stream>>>(n_atoms, n_occ, pops, out);
   }
-  return launched();
-}
-
-extern "C" fb_launch_status fb_pm_identity(const wwr_stream stream, const int32_t n,
-                                           double *const matrix) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::localization::device;
-  if (counts_refused(1, n) || matrix == nullptr) {
-    return FB_LAUNCH_INVALID_ARGUMENT;
-  }
-  const size_t total = static_cast<size_t>(n) * static_cast<size_t>(n);
-  const auto blocks = static_cast<uint32_t>(math::idivup(total, size_t{kFourWarps}));
-  identity_kernel<<<blocks, kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(n, matrix);
   return launched();
 }

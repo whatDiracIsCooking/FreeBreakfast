@@ -11,7 +11,7 @@ population                        -            -        352 B
 scf                      535.58 KiB            -   357.45 KiB
 outputs (sum)            651.20 MiB   162.89 MiB   357.79 KiB
 scratch (packed)          70.97 MiB     3.51 MiB            -
-  plain sum               80.92 MiB     6.72 MiB            -
+  plain sum               80.92 MiB     6.55 MiB            -
   lower bound             70.97 MiB     3.51 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                 80.84 MiB            -            -
@@ -27,7 +27,7 @@ scratch device 0: packed 70.97 MiB, plain sum 80.92 MiB, lower bound 70.97 MiB (
   overlap                 89.75 KiB at offset 70.89 MiB
   population               1.03 MiB at offset 0 B
   scf                      5.41 MiB at offset 0 B
-scratch pinned 0: packed 3.51 MiB, plain sum 6.72 MiB, lower bound 3.51 MiB (core_hamiltonian + guess + metric + orthogonalizer)
+scratch pinned 0: packed 3.51 MiB, plain sum 6.55 MiB, lower bound 3.51 MiB (core_hamiltonian + guess + metric + orthogonalizer)
   core_hamiltonian       179.50 KiB at offset 3.16 MiB
   eri                      2.09 MiB at offset 0 B
   guess                  178.25 KiB at offset 3.33 MiB
@@ -35,7 +35,7 @@ scratch pinned 0: packed 3.51 MiB, plain sum 6.72 MiB, lower bound 3.51 MiB (cor
   orthogonalizer              256 B at offset 3.50 MiB
   overlap                 89.75 KiB at offset 3.33 MiB
   population             345.75 KiB at offset 0 B
-  scf                    715.50 KiB at offset 0 B
+  scf                    537.25 KiB at offset 0 B
 remainder device 0: EriRows, eri takes 909 of 909 units of 93248 bytes, 80.84 MiB
 heap of eri: 0 bytes, 0 B, held of a slab of 84762432, its first 909 rows on a device
 locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), population: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
