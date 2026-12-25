@@ -22,6 +22,9 @@
 //! `samples`, one TBF a run from the packet's Wigner distribution, averaged over
 //! the runs; `swarms`, the packet expanded over several TBFs
 //! (`initial::swarm`), one amplitude vector. Every setting is a constant below.
+//! `swarms` takes further `--rule span|state`, `--cut c` for the eigenvalue of `S`
+//! under which a direction is dropped, `--drawn n,...`, drawn sets of those sizes in
+//! place of its table's, and `--draw k`, the `k`-th set of a size and not the first.
 //! A row whose run is refused says so, with its curve up to there. The
 //! `samples` takes further `--elements centres` (the modes other than `Crude`),
 //! `--cap n,...` (a row for each), `--rule span|state` (mode `Crude`'s),
@@ -135,6 +138,8 @@ const CUT: f64 = 1e-6;
 /// The most TBFs of one run.
 const SAMPLE_CAP: usize = 20;
 const SWARM_CAP: usize = 60;
+/// The stream of a size's first drawn swarm; the k-th is k further.
+const DRAWN: u64 = 1 << 40;
 /// Points a population is read at: its error is about `0.5 / √n`, 0.004 in a
 /// swarm's, and in a sample's far under the samples' spread.
 const SAMPLE_POINTS: usize = 1000;
@@ -519,6 +524,7 @@ fn usage() -> ! {
          [--flip refuse|follow] [--selection energy|decoherence [--epsilon e]]\n       \
          [--place shipped|first|second|dense,...]\n       \
          bath elements [--samples n] [--cap n] [--nodes n,...] [--threads n]\n       \
+         swarms also: [--rule span|state] [--cut c] [--drawn n,...] [--draw k]\n       \
          all but family also: [--model file.toml]"
     );
     exit(2)
@@ -569,7 +575,10 @@ impl Case {
         let start = match self.swarm {
             None => format!("{} samples", self.samples),
             Some((Placement::Lattice { .. }, n)) => format!("lattice {n}"),
-            Some((Placement::Wigner { .. }, n)) => format!("Wigner {n}"),
+            Some((Placement::Wigner { index, .. }, n)) => match index - DRAWN {
+                0 => format!("Wigner {n}"),
+                k => format!("Wigner {n}, set {k}"),
+            },
         };
         let crude = self.mode == Coupling::Crude;
         let rule = match (crude, self.span) {
@@ -590,6 +599,15 @@ impl Case {
         )
     }
 
+    /// The eigenvalue of `S` under which the swarm's projection and the run drop
+    /// a direction.
+    fn cut(&self) -> f64 {
+        match self.propagator {
+            Propagator::Orthonormal { cut } => cut,
+            Propagator::Midpoint => CUT,
+        }
+    }
+
     /// What of the case is not the table's own setting.
     fn chosen(&self) -> String {
         let mut out = String::new();
@@ -601,6 +619,9 @@ impl Case {
         }
         if self.propagator == Propagator::Midpoint {
             out += ", midpoint";
+        }
+        if self.cut() != CUT {
+            out += &format!(", cut {:e}", self.cut());
         }
         match self.selection {
             Some(Selection::Energy { epsilon, .. }) => out += &format!(", energy {epsilon:e}"),
@@ -1159,7 +1180,8 @@ fn ran_to(
         None => run::alone(&mut backend, g, UPPER, masses, 2, &settings),
         Some((placement, n)) => {
             let members = placement.members(&packet, n);
-            let swarm = initial::swarm(&packet, members, CUT, 0.0).unwrap_or_else(|e| fail(e));
+            let swarm =
+                initial::swarm(&packet, members, case.cut(), 0.0).unwrap_or_else(|e| fail(e));
             run::swarm(&mut backend, &swarm, UPPER, masses, 2, &settings)
         }
     };
@@ -1573,13 +1595,19 @@ fn each(swarm: Option<(Placement, usize)>) -> Vec<Case> {
 /// and 33. The model is symmetric in v10a, which alone couples the states, so a
 /// lattice's TBFs at rest at 0 in it meet the intersection head on, one state's
 /// overlap along a step is 0, and the run is refused.
-fn swarms() -> Vec<Case> {
+///
+/// With `sizes`, drawn sets of those alone, the `draw`-th of each.
+fn swarms(sizes: &[usize], draw: u64) -> Vec<Case> {
     let lattice = Placement::Lattice { spacing: 1.0 };
     let drawn = Placement::Wigner {
         seed: SEED,
-        index: 1 << 40,
+        index: DRAWN + draw,
         scale: 0.5,
     };
+    if !sizes.is_empty() {
+        let sets = sizes.iter().map(|n| Some((drawn, *n)));
+        return sets.flat_map(each).collect();
+    }
     let sets = [
         (drawn, 9),
         (drawn, 33),
@@ -1618,6 +1646,9 @@ struct Flags {
     places: Vec<Place>,
     /// `elements`' alone.
     nodes: Vec<usize>,
+    cut: Option<f64>,
+    drawn: Vec<usize>,
+    draw: u64,
     keep: Option<PathBuf>,
     model: Option<PathBuf>,
 }
@@ -1687,6 +1718,16 @@ impl Flags {
                     let odd = |n: &usize| n % 2 == 1 && *n <= quadrature::MAX_NODES;
                     out.nodes = nodes.filter(|n| n.iter().all(odd))?;
                 }
+                ("--cut", c) => {
+                    let within = |c: &f64| *c > 0.0 && *c < 1.0;
+                    out.cut = Some(c.parse().ok().filter(within)?);
+                }
+                ("--drawn", list) => {
+                    let sizes: Option<Vec<usize>> =
+                        list.split(',').map(|n| n.parse().ok()).collect();
+                    out.drawn = sizes.filter(|s| s.iter().all(|&n| n > 0))?;
+                }
+                ("--draw", k) => out.draw = k.parse().ok().filter(|k| *k < DRAWN)?,
                 ("--keep", dir) => out.keep = Some(dir.into()),
                 ("--model", file) => out.model = Some(file.into()),
                 _ => return None,
@@ -1704,7 +1745,6 @@ impl Flags {
     fn only_samples(&self) -> bool {
         self.elements.is_some()
             || !self.caps.is_empty()
-            || self.span.is_some()
             || self.propagator.is_some()
             || self.samples.is_some()
             || self.prune
@@ -1732,6 +1772,11 @@ impl Flags {
         (*self == known && self.caps.len() < 2).then_some(case)
     }
 
+    /// Whether a flag of `swarms` alone was given, or a draw of no `--drawn`.
+    fn only_swarms(&self) -> bool {
+        self.cut.is_some() || !self.drawn.is_empty() || self.draw > 0
+    }
+
     /// Where samples are kept: `--keep`'s directory, and with `--model` the
     /// file's stem under it, since a sample's file does not name its model.
     fn kept_in(&self) -> Option<PathBuf> {
@@ -1753,7 +1798,10 @@ impl Flags {
                 caps.into_iter().map(move |cap| Case {
                     cap,
                     elements: self.elements.unwrap_or(c.elements),
-                    propagator: self.propagator.unwrap_or(c.propagator),
+                    propagator: match self.cut {
+                        Some(cut) => Propagator::Orthonormal { cut },
+                        None => self.propagator.unwrap_or(c.propagator),
+                    },
                     samples: self.samples.unwrap_or(c.samples),
                     flip: self.flip.unwrap_or(c.flip),
                     ..c
@@ -1817,10 +1865,12 @@ fn main() {
             pool(flags.threads).install(|| elements(&model().lvc, &case, nodes));
         }
         _ if !flags.nodes.is_empty() => usage(),
-        ["samples"] => run(each(None)),
+        ["samples"] if !flags.only_swarms() => run(each(None)),
         _ if flags.only_samples() => usage(),
-        ["swarms"] => run(swarms()),
-        _ if flags.mode.is_some() => usage(),
+        ["swarms"] if flags.draw == 0 || !flags.drawn.is_empty() => {
+            run(swarms(&flags.drawn, flags.draw));
+        }
+        _ if flags.mode.is_some() || flags.span.is_some() || flags.only_swarms() => usage(),
         ["grid", start @ ("frozen" | "adiabatic")] => {
             pool(flags.threads).install(|| grid(&model(), start));
         }
@@ -1920,6 +1970,32 @@ mod tests {
                 "{mode:?}: a population to compare, {exact:?}"
             );
         }
+    }
+
+    /// The flags of `swarms` give the drawn sets asked for, at the cut asked for;
+    /// without them its cases are the table's, at [`CUT`].
+    #[test]
+    fn the_flags_choose_a_swarm() {
+        let of = |args: &[&str]| -> Vec<String> {
+            let flags = Flags::read(args).expect("the flags");
+            assert!(!flags.only_samples());
+            let cases = flags.of(swarms(&flags.drawn, flags.draw));
+            cases.iter().map(Case::name).collect()
+        };
+        let table = of(&[]);
+        assert_eq!(table.len(), 22);
+        assert!(
+            table
+                .iter()
+                .all(|n| !n.contains("cut") && !n.contains("set"))
+        );
+        let args = "--mode crude --rule state --cut 1e-3 --drawn 9,17 --draw 2";
+        let args: Vec<&str> = args.split(' ').collect();
+        assert_eq!(
+            of(&args),
+            [9, 17].map(|n| format!("`Crude`, Wigner {n}, set 2, own state, cut 1e-3"))
+        );
+        assert!(Flags::read(&["--cut", "1"]).is_none());
     }
 
     /// Four samples by hand, two times: the errors, the jackknife as the
