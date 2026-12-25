@@ -107,6 +107,7 @@ mod nevpt2_cubic_qd_body_functional_device;
 mod nevpt2_cubic_qd_coupling_share_device;
 mod nevpt2_cubic_qd_doublet_b_device;
 mod nevpt2_cubic_qd_doublet_point_device;
+mod nevpt2_cubic_qd_doublet_skeleton_device;
 mod nevpt2_cubic_qd_doublet_zc_device;
 mod nevpt2_cubic_qd_dynamic_b_device;
 mod nevpt2_cubic_qd_dynamic_couplings_device;
