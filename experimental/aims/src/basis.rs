@@ -71,8 +71,8 @@ pub const CENTROID_SCREEN: f64 = 1e-3;
 
 /// The form of the derivative coupling between two TBFs on different states.
 /// A potential coupling ([`Point::potential`]) adds `S^χ W_IJ` to `H` beside
-/// modes `Vector` and `Overlap`, `W` by the [`Elements`]
-/// (`experimental/aims/note.md` §8), and is refused in mode `Crude`.
+/// modes `Vector` and `Overlap`, `W` by the [`Elements`], and beside mode
+/// `Crude` its own element, [`crude::operator`] (`experimental/aims/note.md` §8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coupling {
     /// `−S^χ Σ_k d_IJ,k(R_c) w_k / m_k`, `d` from one evaluation at the pair's centroid (`note.md` §6).
@@ -84,7 +84,8 @@ pub enum Coupling {
     /// electronic function is its state frozen at its own centre, and a pair
     /// takes the state overlap between its two centres
     /// (`experimental/aims/note.md` §1). `S` couples the states. A TBF stores
-    /// its coupling to every other state; no pair is evaluated, and no two
+    /// its coupling to every other state that has one
+    /// ([`Electronic::derivative_coupled`]); no pair is evaluated, and no two
     /// TBFs need a shared sign convention. Stepped by
     /// [`Basis::step_overlapping`].
     Crude,
@@ -140,10 +141,8 @@ pub enum Error {
     /// Under [`Propagator::Midpoint`], `S`'s smallest eigenvalue is below
     /// [`ILL_CONDITIONED`].
     IllConditioned { smallest: f64 },
-    /// Mode [`Coupling::Crude`] over a backend with a potential coupling
-    /// ([`Point::potential`]) or under a field, whose first-order element is
-    /// not derived.
-    CrudePotential,
+    /// Mode [`Coupling::Crude`] under a field, whose element is not built.
+    CrudeField,
     /// The field has this component, and the backend returned no dipole along it.
     NoDipole { component: usize },
 }
@@ -164,10 +163,7 @@ impl fmt::Display for Error {
             Error::IllConditioned { smallest } => {
                 write!(f, "S is ill-conditioned: smallest eigenvalue {smallest:e}")
             }
-            Error::CrudePotential => write!(
-                f,
-                "mode Crude has no element for a potential coupling between states or a field"
-            ),
+            Error::CrudeField => write!(f, "mode Crude has no element for a field"),
             Error::NoDipole { component } => write!(
                 f,
                 "a field along component {component}, of which the backend returned no dipole"
@@ -443,7 +439,8 @@ pub(crate) struct Pieces<C> {
     /// The pairs that skipped their centroid call here.
     pub(crate) screened: usize,
     /// The elements of `H` of the potential coupling, `⟨χ_i|W_IJ|χ_j⟩`
-    /// between states and zero elsewhere, if the backend has one.
+    /// between states and zero elsewhere, in mode `Crude`
+    /// [`crude::operator`]'s, if the backend has one.
     pub(crate) potential: Option<Matrix>,
     /// `⟨χ_i|μ_IJ|χ_j⟩` along the field, on every pair, if there is a field:
     /// `H` takes `−ε(t)` times it, at the amplitude step's own times.
@@ -1066,7 +1063,8 @@ impl<C: Clone> Basis<C> {
     /// # Panics
     ///
     /// As [`Basis::step`], and in mode [`Coupling::Crude`] if a TBF does not
-    /// store its coupling to every other state ([`crate::run::couplings`]).
+    /// store its coupling to every other state that has one
+    /// ([`crate::run::couplings`], [`Electronic::derivative_coupled`]).
     pub fn step_overlapping<E: Overlaps<Carried = C>>(
         &mut self,
         electronic: &mut E,
@@ -1261,10 +1259,19 @@ impl<C: Clone> Basis<C> {
         electronic: &mut E,
         end: End,
     ) -> Result<Pieces<C>, Error> {
-        let potential = self.tbfs.iter().any(|t| t.point().potential.is_some());
-        if potential || self.light.is_some() {
-            return Err(Error::CrudePotential);
+        if self.light.is_some() {
+            return Err(Error::CrudeField);
         }
+        for t in &self.tbfs {
+            let (i, point) = (t.state(), t.point());
+            for k in (0..point.energies.len()).filter(|&k| k != i) {
+                assert!(
+                    point.coupling(i, k).is_some() || !electronic.derivative_coupled(i, k),
+                    "a TBF on {i} stores d_{i}{k}"
+                );
+            }
+        }
+        let mut potential = no_potential(&self.tbfs);
         let n = self.tbfs.len();
         let (mut s, mut same, mut sdot, mut cross) = (
             Matrix::zeros(n),
@@ -1305,6 +1312,15 @@ impl<C: Clone> Basis<C> {
                 let e = crude::elements(bra, ket, &row, &column, m, &tj.motion());
                 let h = if si == sj { &mut same } else { &mut cross };
                 (s[(i, j)], h[(i, j)], sdot[(i, j)]) = (e.s, e.h, e.sdot);
+                if let Some(potential) = &mut potential {
+                    let [bra, ket] = [ti, tj].map(|t| {
+                        let w = t.point().potential.as_ref();
+                        &w.expect("the backend returned what was wanted")[t.state()]
+                    });
+                    let chi = Pair::new(ti.gaussian(), tj.gaussian()).overlap();
+                    let element = crude::operator(bra, ket, &row, &column, chi);
+                    hermitian(potential, (i, j), element);
+                }
                 if i != j {
                     // S and H are Hermitian; Ṡ is not.
                     (s[(j, i)], h[(j, i)]) = (e.s.conj(), e.h.conj());
@@ -1324,7 +1340,7 @@ impl<C: Clone> Basis<C> {
             quad: None,
             centroids: Centroids::new(),
             screened,
-            potential: None,
+            potential,
             dipole: None,
         })
     }
@@ -3875,11 +3891,11 @@ pub(crate) mod tests {
             let width = w.iter().map(|w| ALPHA + w).collect();
             Gaussian::new(r.to_vec(), p.collect(), 0.3 * i as f64, width)
         };
-        // The pair of states 0 and 1, if they are one block.
-        let inside = |state: usize| match state {
-            _ if mode != Coupling::Vector || !Electronic::derivative_coupled(s, 0, 1) => vec![],
-            2 => vec![],
-            _ => vec![(state, 1 - state)],
+        // The states of its own block.
+        let inside = |state: usize| {
+            let others = (0..3).filter(|&k| k != state && mode != Coupling::Overlap);
+            let coupled = others.filter(|&k| Electronic::derivative_coupled(s, state, k));
+            coupled.map(|k| (state, k)).collect::<Vec<_>>()
         };
         let stored: Vec<_> = (0..3).map(inside).collect();
         let first = Tbf::new(&mut Lit(s), draw(0), 0, &masses, stored[0].clone()).unwrap();
@@ -4012,19 +4028,22 @@ pub(crate) mod tests {
     }
 
     /// States 0 and 1 one block, 2 another, five TBFs over the three, 20 steps
-    /// of 5 a.u., both modes, every `Elements`: `H` is Hermitian within 1e-14
+    /// of 5 a.u., every mode, every `Elements` it takes: `H` is Hermitian within 1e-14
     /// of its largest element at both ends of each step, a pair inside the block
     /// has its derivative coupling, one across the potential, and no `d` across
     /// is asked for (the backend would refuse it). A checkpoint of the basis
     /// steps on to the same bits.
     #[test]
     fn h_is_hermitian_with_a_potential() {
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
             for elements in [
                 Elements::Centroid,
                 Elements::Centres,
                 Elements::Quadrature(3),
             ] {
+                if mode == Coupling::Crude && elements != Elements::Centroid {
+                    continue;
+                }
                 let mut rng = ChaCha8Rng::seed_from_u64(6830);
                 let model = diabats(&mut rng, 0.004)
                     .with_blocks(&[vec![0, 1], vec![2]])
@@ -4034,7 +4053,7 @@ pub(crate) mod tests {
                 let mut worst = 0.0_f64;
                 let mut largest = [0.0_f64; 3];
                 for _ in 0..20 {
-                    let step = basis.step(&mut s, 5.0).unwrap();
+                    let step = basis.step_overlapping(&mut s, 5.0).unwrap();
                     for h in [&step.start.h, &step.end.h] {
                         worst = worst.max(h.hermiticity() / h.max_abs());
                         for (x, ij) in largest.iter_mut().zip([(0, 1), (0, 2), (1, 2)]) {
@@ -4056,8 +4075,8 @@ pub(crate) mod tests {
                 let get = |b: &[u8]| s.carried_in(b);
                 let mut back: Basis<Vectors> =
                     checkpoint::Reader::new(&body, &get).field("basis").unwrap();
-                let again = back.step(&mut s.clone(), 5.0).unwrap();
-                assert_eq!(again, basis.step(&mut s, 5.0).unwrap());
+                let again = back.step_overlapping(&mut s.clone(), 5.0).unwrap();
+                assert_eq!(again, basis.step_overlapping(&mut s, 5.0).unwrap());
                 assert_eq!(back.amplitudes(), basis.amplitudes());
             }
         }
@@ -4069,12 +4088,15 @@ pub(crate) mod tests {
     #[test]
     fn a_constant_potential_turns_the_populations() {
         let (w, dt) = (0.01, 2.0);
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
             for elements in [
                 Elements::Centroid,
                 Elements::Centres,
                 Elements::Quadrature(3),
             ] {
+                if mode == Coupling::Crude && elements != Elements::Centroid {
+                    continue;
+                }
                 let flat = [vec![0.0; 2], vec![0.0; 2]];
                 let w0 = [vec![0.1, w], vec![w, 0.1]];
                 let model = Lvc::new(vec![1800.0], &[vec![0.0]], &w0, &[flat.to_vec()]).unwrap();
@@ -4092,7 +4114,7 @@ pub(crate) mod tests {
                 basis.add(b);
                 let mut worst = 0.0_f64;
                 for n in 1..=320 {
-                    basis.step(&mut s, dt).unwrap();
+                    basis.step_overlapping(&mut s, dt).unwrap();
                     let exact = (w * n as f64 * dt).sin().powi(2);
                     let error = (basis.populations(2)[1] - exact).abs();
                     let bar = n as f64 * (w * dt).powi(3) / 12.0;
@@ -4104,26 +4126,89 @@ pub(crate) mod tests {
         }
     }
 
-    /// Mode `Crude` over a backend with a potential is refused by name, from one TBF on.
+    /// Mode `Crude`'s matrices over three diabats with a constant `W` between them
+    /// (#7070), at 40 draws of four TBFs, their centres, momenta and widths seeded,
+    /// against `Elements::Quadrature(31)`'s `⟨χ_i|W_IJ|χ_j⟩` and energies: the
+    /// states turn between no two centres and the model's one `K` is given, so
+    /// that the crude elements are exact, and what is left is the quadrature's
+    /// error, within the issue's 1e-9. The TBFs of the crude basis each have
+    /// the signs of a call of their own, those of the other one convention; each
+    /// element differs by its two TBFs' own states' signs and no more.
     #[test]
-    fn crude_refuses_a_potential() {
-        let mut rng = ChaCha8Rng::seed_from_u64(6832);
-        let mut s = Counted::new(diabats(&mut rng, 0.0));
-        for count in [1, 2] {
-            let modes = (Coupling::Crude, Elements::Centroid);
-            let mut basis = drawn(&mut s, &mut rng, (count, false), modes);
-            for refused in [
-                basis.prepare(&mut s).unwrap_err(),
-                basis.step_overlapping(&mut s, 1.0).unwrap_err(),
-            ] {
-                assert_eq!(refused, Error::CrudePotential);
-                let text = refused.to_string();
-                assert!(
-                    text.contains("mode Crude has no element for a potential"),
-                    "{text}"
-                );
+    fn crude_potential_elements_are_the_quadratures() {
+        let mut rng = ChaCha8Rng::seed_from_u64(7070);
+        let (mut worst, mut largest) = ([0.0_f64; 3], 0.0_f64);
+        for _ in 0..40 {
+            let mut s = Counted::new(diabats(&mut rng, 0.0));
+            let modes = (Coupling::Vector, Elements::Quadrature(31));
+            let mut exact = drawn(&mut s, &mut rng, (4, false), modes);
+            let masses = s.inner.model().masses().to_vec();
+            let own = |s: &mut Counted<LvcSurrogate>, t: &Tbf<Vectors>| {
+                Tbf::new(s, t.gaussian().clone(), t.state(), &masses, vec![]).unwrap()
+            };
+            let tbfs: Vec<_> = exact.tbfs().iter().map(|t| own(&mut s, t)).collect();
+            // A block of one state is its diabatic state, times this.
+            let sign = |t: &Tbf<Vectors>| t.signs()[t.state()] * t.carried().0[4 * t.state()];
+            let signs: Vec<f64> = (exact.tbfs().iter().zip(&tbfs))
+                .map(|(a, b)| sign(a) * sign(b))
+                .collect();
+            let c = exact.amplitudes().to_vec();
+            let mut basis =
+                Basis::new(tbfs, c, Coupling::Crude).with_curvature(s.inner.model().k().to_vec());
+            let e = exact.step(&mut s, 1e-9).unwrap().start;
+            assert_eq!((exact.record().fallbacks, exact.record().unsigned), (0, 0));
+            let (total, overlaps) = (s.count.total, s.count.overlaps);
+            let m = basis.step_overlapping(&mut s, 1e-9).unwrap().start;
+            // The four TBFs' steps, and an overlap a pair at either end.
+            assert_eq!(s.count.total - total, 4);
+            assert_eq!(s.count.overlaps - overlaps, 12);
+            for (i, j) in (0..4).flat_map(|i| (0..4).map(move |j| (i, j))) {
+                let sign = signs[i] * signs[j];
+                let off = [(&e.s, &m.s), (&e.h, &m.h), (&e.sdot, &m.sdot)]
+                    .map(|(e, m)| (sign * m[(i, j)] - e[(i, j)]).norm());
+                (0..3).for_each(|k| worst[k] = worst[k].max(off[k]));
+                if exact.tbfs()[i].state() != exact.tbfs()[j].state() {
+                    largest = largest.max(e.h[(i, j)].norm());
+                }
             }
         }
+        println!("S, H, Ṡ off by {worst:?}, the potential's elements to {largest:e}");
+        assert!(worst.iter().all(|&x| x <= 1e-9), "{worst:?}");
+        assert!(largest > 1e-3, "{largest:e}");
+    }
+
+    /// A potential of zeros is none, to the bit: the same three diabats as one
+    /// block and as three, five TBFs, 20 steps in mode `Crude`.
+    #[test]
+    fn a_crude_potential_of_zeros_is_none() {
+        let w0: Vec<Vec<f64>> = (0..3)
+            .map(|i| {
+                (0..3)
+                    .map(|j| if i == j { 0.02 * i as f64 } else { 0.0 })
+                    .collect()
+            })
+            .collect();
+        let slope = |x: f64| -> Vec<Vec<f64>> {
+            let of = |i, j| if i == j { x * (i as f64 - 0.7) } else { 0.0 };
+            (0..3).map(|i| (0..3).map(|j| of(i, j)).collect()).collect()
+        };
+        let k = [vec![0.004, 0.001], vec![0.001, 0.002]];
+        let w1 = [slope(0.002), slope(-0.001)];
+        let model = Lvc::new(vec![1800.0, 600.0], &k, &w0, &w1).unwrap();
+        let ran = |blocks: &[Vec<usize>]| {
+            let s = LvcSurrogate::new(model.clone(), Signs::Seeded(7071));
+            let mut s = Counted::new(s.with_blocks(blocks).unwrap());
+            let mut rng = ChaCha8Rng::seed_from_u64(7072);
+            let modes = (Coupling::Crude, Elements::Centroid);
+            let mut basis = drawn(&mut s, &mut rng, (5, false), modes);
+            let has = basis.tbfs()[0].point().potential.is_some();
+            assert_eq!(has, blocks.len() > 1);
+            let steps: Vec<Step> = (0..20)
+                .map(|_| basis.step_overlapping(&mut s, 5.0).unwrap())
+                .collect();
+            (steps, basis.amplitudes().to_vec())
+        };
+        assert_eq!(ran(&[vec![0], vec![1], vec![2]]), ran(&[vec![0, 1, 2]]));
     }
 
     fn pulse(amplitude: f64, envelope: Envelope, omega: f64) -> Pulse {
@@ -4385,7 +4470,7 @@ pub(crate) mod tests {
         let along = [0.0, 1.0, 0.0];
         for (mode, error) in [
             (Coupling::Overlap, Error::NoDipole { component: 1 }),
-            (Coupling::Crude, Error::CrudePotential),
+            (Coupling::Crude, Error::CrudeField),
         ] {
             let pairs = crate::run::couplings(0, 2, mode);
             let lit = &mut Lit(&mut bare);
