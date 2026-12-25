@@ -60,10 +60,11 @@
 mod common;
 
 use common::{
-    EriS, GPU0, System, check_guard, guard, lock_eri_and_every_gpu, lower_pairs,
-    max_abs_difference, planned, reference_case,
+    EriS, GPU0, System, check_guard, guard, lock_eri_and_every_gpu, lower_pairs, planned,
+    reference_case,
 };
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Backing, Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, fan_out};
@@ -577,7 +578,7 @@ fn against_one_gpu(physical: &[i32]) {
         assert_eq!(many_cut, cut, "one phase for every GPU on {physical:?}");
         let what = format!("{physical:?}, pair blocks of {}, resident {}", cut.0, cut.1);
         same(&what, &many, &one);
-        let off = max_abs_difference(&many_pairs, &one_pairs);
+        let off = max_abs_diff(&many_pairs, &one_pairs);
         println!("{what}: max |pair energy against one GPU| = {off:.1e}");
         assert!(off <= PLACEMENT_BAR, "{what}: a pair energy off by {off:e}");
     }

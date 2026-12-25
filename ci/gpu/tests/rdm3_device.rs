@@ -74,29 +74,18 @@ use fb_ci::rdm::{
 };
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::ErrorKind;
-use fb_core::primitives::binomial;
-use fb_core::testing::fast_tests;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
-};
+use fb_core::primitives::{binomial, max_abs, triangle_len};
+use fb_core::testing::{Seeded, fast_tests, max_abs_diff};
+use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut};
+use fb_core_gpu::testing::{download, upload};
 use oracles::space::{RAS_SPACES, Ras};
 use oracles::{host_rdm3, host_trans_rdm1, host_trans_rdm3};
 use std::path::{Path, PathBuf};
 
-/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
 /// A random unit vector of `dim`.
-fn unit(dim: usize, state: &mut u64) -> Vec<f64> {
-    let mut x: Vec<f64> = (0..dim).map(|_| uniform(state)).collect();
+fn unit(dim: usize, rng: &mut Seeded) -> Vec<f64> {
+    let mut x = rng.uniform(dim);
     let norm = x.iter().map(|a| a * a).sum::<f64>().sqrt();
     x.iter_mut().for_each(|a| *a /= norm);
     x
@@ -104,7 +93,7 @@ fn unit(dim: usize, state: &mut u64) -> Vec<f64> {
 
 /// Random real `(tu|vw)` over `n` orbitals, `n⁴` row-major, with the
 /// eightfold symmetry real orbitals give.
-fn random_eri(n: usize, state: &mut u64) -> Vec<f64> {
+fn random_eri(n: usize, rng: &mut Seeded) -> Vec<f64> {
     let mut eri = vec![0.0; n.pow(4)];
     let at = |t: usize, u: usize, v: usize, w: usize| ((t * n + u) * n + v) * n + w;
     for t in 0..n {
@@ -114,7 +103,7 @@ fn random_eri(n: usize, state: &mut u64) -> Vec<f64> {
                     if t * n + u < v * n + w {
                         continue;
                     }
-                    let x = uniform(state);
+                    let x = rng.next_f64();
                     for (a, b) in [((t, u), (v, w)), ((v, w), (t, u))] {
                         for (p, q) in [a, (a.1, a.0)] {
                             for (r, s) in [b, (b.1, b.0)] {
@@ -190,21 +179,6 @@ fn npy(path: &Path) -> (Vec<usize>, Vec<f64>) {
     (shape, c)
 }
 
-/// `values` on GPU 0, synced.
-fn device(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(0, values.len());
-    let mut staged = budget.pinned::<f64>(0, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// `d` read back to the host, after `stream` drains.
-fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
-}
-
 /// The device copy of `set` in `table` on GPU 0, with the tables of
 /// `spaces`, a restricted space and its extended one, when it is their α
 /// set, synced.
@@ -229,8 +203,7 @@ fn strings<'a>(
 fn ledger() -> Ledger {
     fb_ci::check_library().unwrap();
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 /// A finished ledger on GPU 0 whose one step, `tables`, holds `device`'s
@@ -283,7 +256,10 @@ fn run_as(
     let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let n6 = alpha.n_orbitals().pow(6);
-    let (cd, eri_d) = (device(budget, stream, c), device(budget, stream, eri));
+    let (cd, eri_d) = (
+        upload(budget, 0, stream, c).unwrap(),
+        upload(budget, 0, stream, eri).unwrap(),
+    );
     let mut out = [0; 3].map(|_| budget.device::<f64>(0, n6));
     for o in &mut out {
         stream.fill(o, 0xff).unwrap();
@@ -302,21 +278,14 @@ fn run_as(
         &mut work,
     )
     .map_err(|e| e.kind);
-    (tiles, out.map(|o| read(budget, stream, &o)))
-}
-
-/// `max |a − b|`.
-fn off(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
+    (tiles, out.map(|o| download(budget, 0, stream, &o).unwrap()))
 }
 
 /// `max |a − b|` over `max |b|`.
+// Not `relative_diff`: an all-zero `b` is floored at the least positive double.
 fn relative(a: &[f64], b: &[f64]) -> f64 {
-    let top = b.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    off(a, b) / top.max(f64::MIN_POSITIVE)
+    let top = max_abs(b);
+    max_abs_diff(a, b) / top.max(f64::MIN_POSITIVE)
 }
 
 /// The NEVPT2 goldens' directory, `fb-mcscf`'s.
@@ -411,7 +380,7 @@ fn rdm3_matches_pyscfs_make_dm123_and_contract4pdm() {
         );
         assert_eq!(tiles, Ok(1), "{}: one tile", case.name);
         for ((g, w), what) in got.iter().zip(&case.want).zip(["dm3", "f3ca", "f3ac"]) {
-            let err = off(g, w);
+            let err = max_abs_diff(g, w);
             assert!(err < 1e-10, "{}: {what} off PySCF's by {err:e}", case.name);
         }
         if n == 4 {
@@ -499,9 +468,9 @@ fn open_shells_match_the_host_oracle() {
             StringSet::new(n, nb).unwrap(),
         );
         let n_det = alpha.count() * beta.count();
-        let mut state = 3273 + (n * 100 + na * 10 + nb) as u64;
-        let c = unit(n_det, &mut state);
-        let eri = random_eri(n, &mut state);
+        let mut rng = Seeded::splitmix64(3273 + (n * 100 + na * 10 + nb) as u64);
+        let c = unit(n_det, &mut rng);
+        let eri = random_eri(n, &mut rng);
         let (dm3, f3ca, f3ac) = host_rdm3(&alpha, &beta, &c, &eri);
         for width in [n_det, 7] {
             let scratch = rdm3_scratch_len(n, n_det, width, Parity::None);
@@ -522,8 +491,8 @@ fn open_shells_match_the_host_oracle() {
 
 /// A random unit vector over one set of `m` strings for both spins of
 /// swap parity `sign`, `c(b, a) = sign c(a, b)`: `u + sign uᵀ` normalized.
-fn of_parity(m: usize, sign: f64, state: &mut u64) -> Vec<f64> {
-    let u = unit(m * m, state);
+fn of_parity(m: usize, sign: f64, rng: &mut Seeded) -> Vec<f64> {
+    let u = unit(m * m, rng);
     let mut c: Vec<f64> = (0..m * m)
         .map(|k| u[k] + sign * u[(k % m) * m + k / m])
         .collect();
@@ -557,14 +526,14 @@ fn the_folded_builds_match_the_full_walk() {
     let set = StringSet::new(6, 3).unwrap();
     let sets = (&set, &set);
     let (n, m) = (6, set.count());
-    let (n_det, n_tri) = (m * m, m * (m + 1) / 2);
-    let mut state = 4234;
-    let even = of_parity(m, 1.0, &mut state);
-    let odd = of_parity(m, -1.0, &mut state);
-    let even2 = of_parity(m, 1.0, &mut state);
-    let odd2 = of_parity(m, -1.0, &mut state);
-    let neither = unit(n_det, &mut state);
-    let eri = random_eri(n, &mut state);
+    let (n_det, n_tri) = (m * m, triangle_len(m));
+    let mut rng = Seeded::splitmix64(4234);
+    let even = of_parity(m, 1.0, &mut rng);
+    let odd = of_parity(m, -1.0, &mut rng);
+    let even2 = of_parity(m, 1.0, &mut rng);
+    let odd2 = of_parity(m, -1.0, &mut rng);
+    let neither = unit(n_det, &mut rng);
+    let eri = random_eri(n, &mut rng);
     let check = |what: &str, got: &[Vec<f64>; 3], want: &[Vec<f64>; 3], names: [&str; 3]| {
         for ((g, w), name) in got.iter().zip(want).zip(names) {
             let err = relative(g, w);
@@ -628,7 +597,7 @@ fn the_folded_builds_match_the_full_walk() {
     // determinant: there is no swap between them.
     let (alpha, beta) = (StringSet::new(6, 3).unwrap(), StringSet::new(6, 2).unwrap());
     let n_det = alpha.count() * beta.count();
-    let c = unit(n_det, &mut state);
+    let c = unit(n_det, &mut rng);
     let scratch = rdm3_scratch_len(n, n_det, 7, Parity::None);
     let (got_tiles, _) = run_as(
         &budget,
@@ -662,9 +631,9 @@ fn a_budget_under_one_determinant_and_a_wrong_vector_are_refused() {
         StringSet::new(n, nb).unwrap(),
     );
     let n_det = alpha.count() * beta.count();
-    let mut state = 77;
-    let c = unit(n_det + 1, &mut state);
-    let eri = random_eri(n, &mut state);
+    let mut rng = Seeded::splitmix64(77);
+    let c = unit(n_det + 1, &mut rng);
+    let eri = random_eri(n, &mut rng);
     let whole = rdm3_scratch_len(n, n_det, n_det, Parity::None);
     let refusals = [
         (
@@ -697,8 +666,8 @@ fn a_budget_under_one_determinant_and_a_wrong_vector_are_refused() {
     assert_eq!(tiles, Ok(n_det));
     // Past the one-hop kernels' 16 orbitals, whatever the scratch.
     let wide = StringSet::new(17, 1).unwrap();
-    let c = unit(wide.count().pow(2), &mut state);
-    let eri = random_eri(17, &mut state);
+    let c = unit(wide.count().pow(2), &mut rng);
+    let eri = random_eri(17, &mut rng);
     let (tiles, got) = run(&budget, &gpu, (&wide, &wide), &c, &eri, 1);
     assert_eq!(tiles, Err(ErrorKind::Unsupported), "seventeen orbitals");
     assert!(
@@ -744,7 +713,10 @@ fn run_trans_as(
     let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let n = alpha.n_orbitals();
-    let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
+    let (bra_d, ket_d) = (
+        upload(budget, 0, stream, bra).unwrap(),
+        upload(budget, 0, stream, ket).unwrap(),
+    );
     let mut out = [n.pow(2), n.pow(4), n.pow(6)].map(|len| budget.device::<f64>(0, len));
     for o in &mut out {
         stream.fill(o, 0xff).unwrap();
@@ -761,7 +733,7 @@ fn run_trans_as(
         &mut work,
     )
     .map_err(|e| e.kind);
-    (tiles, out.map(|o| read(budget, stream, &o)))
+    (tiles, out.map(|o| download(budget, 0, stream, &o).unwrap()))
 }
 
 /// The scratch [`trans_rdm3`] takes over `n` orbitals and `n_det` rows of
@@ -771,7 +743,7 @@ fn run_trans_as(
 /// `n² (n² + 1) / 2` rows), then R and L2, `n² + P` doubles a determinant.
 fn trans_scratch(n: usize, n_det: usize, width: usize) -> usize {
     let strings = binomial(n as i32, (n / 2) as i32) as usize;
-    let rows = n * n * (n * n + 1) / 2;
+    let rows = triangle_len(n * n);
     n * n * n_det + 2 * n * n * strings + n * n * rows + width * (n * n + rows)
 }
 
@@ -837,7 +809,7 @@ fn trans_rdm3_matches_every_pair_of_the_qd_goldens() {
                     let what = format!("{name}, pair ({i}, {j}), width {width}");
                     assert_eq!(tiles, Ok(n_det.div_ceil(width)), "{what}");
                     for ((g, w), array) in got.iter().zip(&want).zip(["dm1", "dm2", "dm3"]) {
-                        let err = off(g, w);
+                        let err = max_abs_diff(g, w);
                         assert!(err < 1e-10, "{what}: {array} off the golden's by {err:e}");
                     }
                 }
@@ -872,8 +844,11 @@ fn run_trans_f3(
     let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let n = alpha.n_orbitals();
-    let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
-    let eri_d = device(budget, stream, eri);
+    let (bra_d, ket_d) = (
+        upload(budget, 0, stream, bra).unwrap(),
+        upload(budget, 0, stream, ket).unwrap(),
+    );
+    let eri_d = upload(budget, 0, stream, eri).unwrap();
     let mut out =
         [n.pow(2), n.pow(4), n.pow(6), n.pow(6), n.pow(6)].map(|len| budget.device::<f64>(0, len));
     for o in &mut out {
@@ -893,7 +868,7 @@ fn run_trans_f3(
         &mut work,
     )
     .map_err(|e| e.kind);
-    (tiles, out.map(|o| read(budget, stream, &o)))
+    (tiles, out.map(|o| download(budget, 0, stream, &o).unwrap()))
 }
 
 /// Against the QD-NEVPT2 goldens: on each case of `qd_nevpt2.json`, every
@@ -980,7 +955,7 @@ fn trans_rdm3_f3_matches_every_pair_of_the_qd_goldens() {
                         let (err, bar) = if array.starts_with("f3") {
                             (relative(g, w), 1e-12)
                         } else {
-                            (off(g, w), 1e-10)
+                            (max_abs_diff(g, w), 1e-10)
                         };
                         assert!(err < bar, "{what}: {array} off the golden's by {err:e}");
                     }
@@ -1088,9 +1063,9 @@ fn trans_rdm3_over_open_shells_matches_the_host_oracles() {
             StringSet::new(n, nb).unwrap(),
         );
         let n_det = alpha.count() * beta.count();
-        let mut state = 3276 + (n * 100 + na * 10 + nb) as u64;
-        let bra = unit(n_det, &mut state);
-        let ket = unit(n_det, &mut state);
+        let mut rng = Seeded::splitmix64(3276 + (n * 100 + na * 10 + nb) as u64);
+        let bra = unit(n_det, &mut rng);
+        let ket = unit(n_det, &mut rng);
         let dm1 = host_trans_rdm1(&alpha, &beta, &bra, &ket);
         let (dm2, dm3) = host_trans_rdm3(&alpha, &beta, &bra, &ket);
         for width in [n_det, 7] {
@@ -1127,8 +1102,8 @@ fn trans_rdm3_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
         StringSet::new(n, nb).unwrap(),
     );
     let n_det = alpha.count() * beta.count();
-    let mut state = 76;
-    let c = unit(n_det + 1, &mut state);
+    let mut rng = Seeded::splitmix64(76);
+    let c = unit(n_det + 1, &mut rng);
     let whole = trans_scratch(n, n_det, n_det);
     let fit = &c[..n_det];
     let refusals = [
@@ -1160,13 +1135,6 @@ fn trans_rdm3_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
         trans_scratch(n, n_det, 1),
     );
     assert_eq!(tiles, Ok(n_det));
-}
-
-/// Random real `(tu|vw)` over `n` orbitals, `n⁴`, with no symmetry: the
-/// adjoint's bar is by each stored element, so a bar landed on the wrong
-/// one of a symmetric pair shows only here.
-fn random_tensor(len: usize, state: &mut u64) -> Vec<f64> {
-    (0..len).map(|_| uniform(state)).collect()
 }
 
 /// One adjoint call's result: the tile count, or the refusal, and
@@ -1202,13 +1170,16 @@ fn run_adjoint(
     let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, None);
     let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
-    let (cd, eri_d) = (device(budget, stream, c), device(budget, stream, eri));
-    let dm3_bar = device(budget, stream, dm3_bar);
+    let (cd, eri_d) = (
+        upload(budget, 0, stream, c).unwrap(),
+        upload(budget, 0, stream, eri).unwrap(),
+    );
+    let dm3_bar = upload(budget, 0, stream, dm3_bar).unwrap();
     let f3 = f3_bars.map(|(ca, ac, built)| {
         (
-            device(budget, stream, ca),
-            device(budget, stream, ac),
-            built.map(|d| device(budget, stream, d)),
+            upload(budget, 0, stream, ca).unwrap(),
+            upload(budget, 0, stream, ac).unwrap(),
+            built.map(|d| upload(budget, 0, stream, d).unwrap()),
         )
     });
     let mut vector_bar = budget.device::<f64>(0, c.len().max(1));
@@ -1238,8 +1209,8 @@ fn run_adjoint(
     .map_err(|e| e.kind);
     (
         tiles,
-        read(budget, stream, &vector_bar),
-        read(budget, stream, &eri_bar),
+        download(budget, 0, stream, &vector_bar).unwrap(),
+        download(budget, 0, stream, &eri_bar).unwrap(),
     )
 }
 
@@ -1283,13 +1254,11 @@ fn rdm3_adjoint_matches_the_difference_along_the_vector() {
         );
         let sets = (&alpha, &beta);
         let n_det = alpha.count() * beta.count();
-        let mut state = 3311 + (n * 100 + na * 10 + nb) as u64;
-        let c = unit(n_det, &mut state);
-        let u = unit(n_det, &mut state);
-        let eri = random_tensor(n.pow(4), &mut state);
-        let bars: Vec<Vec<f64>> = (0..3)
-            .map(|_| random_tensor(n.pow(6), &mut state))
-            .collect();
+        let mut rng = Seeded::splitmix64(3311 + (n * 100 + na * 10 + nb) as u64);
+        let c = unit(n_det, &mut rng);
+        let u = unit(n_det, &mut rng);
+        let eri = rng.uniform(n.pow(4));
+        let bars: Vec<Vec<f64>> = (0..3).map(|_| rng.uniform(n.pow(6))).collect();
         let at = |s: f64| {
             let x: Vec<f64> = c.iter().zip(&u).map(|(c, u)| c + s * u).collect();
             let (tiles, got) = run(
@@ -1362,13 +1331,11 @@ fn rdm3_adjoint_matches_the_difference_along_the_integrals() {
         );
         let sets = (&alpha, &beta);
         let n_det = alpha.count() * beta.count();
-        let mut state = 33110 + (n * 100 + na * 10 + nb) as u64;
-        let c = unit(n_det, &mut state);
-        let eri = random_tensor(n.pow(4), &mut state);
-        let delta = random_tensor(n.pow(4), &mut state);
-        let bars: Vec<Vec<f64>> = (0..3)
-            .map(|_| random_tensor(n.pow(6), &mut state))
-            .collect();
+        let mut rng = Seeded::splitmix64(33110 + (n * 100 + na * 10 + nb) as u64);
+        let c = unit(n_det, &mut rng);
+        let eri = rng.uniform(n.pow(4));
+        let delta = rng.uniform(n.pow(4));
+        let bars: Vec<Vec<f64>> = (0..3).map(|_| rng.uniform(n.pow(6))).collect();
         let at = |s: f64| {
             let x: Vec<f64> = eri.iter().zip(&delta).map(|(e, d)| e + s * d).collect();
             run(
@@ -1435,12 +1402,10 @@ fn rdm3_adjoint_in_tiles_of_one_matches_one_tile() {
         );
         let sets = (&alpha, &beta);
         let n_det = alpha.count() * beta.count();
-        let mut state = 331_100 + (n * 100 + na * 10 + nb) as u64;
-        let c = unit(n_det, &mut state);
-        let eri = random_tensor(n.pow(4), &mut state);
-        let bars: Vec<Vec<f64>> = (0..3)
-            .map(|_| random_tensor(n.pow(6), &mut state))
-            .collect();
+        let mut rng = Seeded::splitmix64(331_100 + (n * 100 + na * 10 + nb) as u64);
+        let c = unit(n_det, &mut rng);
+        let eri = rng.uniform(n.pow(4));
+        let bars: Vec<Vec<f64>> = (0..3).map(|_| rng.uniform(n.pow(6))).collect();
         for f3 in [false, true] {
             let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..], None));
             let whole = rdm3_adjoint_scratch_len(n, n_det, n_det, Parity::None, f3);
@@ -1469,7 +1434,7 @@ fn rdm3_adjoint_in_tiles_of_one_matches_one_tile() {
             assert_eq!(tiles, Ok(n_det), "{what}");
             for (got, one, name) in [(&v, &v_one, "vector_bar"), (&e, &e_one, "eri_bar")] {
                 let err = if one.iter().all(|&x| x == 0.0) {
-                    off(got, one)
+                    max_abs_diff(got, one)
                 } else {
                     relative(got, one)
                 };
@@ -1498,12 +1463,10 @@ fn rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
     );
     let sets = (&alpha, &beta);
     let n_det = alpha.count() * beta.count();
-    let mut state = 3311;
-    let c = unit(n_det, &mut state);
-    let eri = random_tensor(n.pow(4), &mut state);
-    let bars: Vec<Vec<f64>> = (0..3)
-        .map(|_| random_tensor(n.pow(6), &mut state))
-        .collect();
+    let mut rng = Seeded::splitmix64(3311);
+    let c = unit(n_det, &mut rng);
+    let eri = rng.uniform(n.pow(4));
+    let bars: Vec<Vec<f64>> = (0..3).map(|_| rng.uniform(n.pow(6))).collect();
     for f3 in [false, true] {
         let f3_bars = f3.then(|| (&bars[1][..], &bars[2][..], None));
         let least = rdm3_adjoint_scratch_len(n, n_det, 1, Parity::None, f3);
@@ -1568,8 +1531,11 @@ fn run_trans_adjoint(
     let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, None);
     let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
-    let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
-    let dm3_bar = device(budget, stream, dm3_bar);
+    let (bra_d, ket_d) = (
+        upload(budget, 0, stream, bra).unwrap(),
+        upload(budget, 0, stream, ket).unwrap(),
+    );
+    let dm3_bar = upload(budget, 0, stream, dm3_bar).unwrap();
     let mut bars = [bra.len(), ket.len()].map(|len| budget.device::<f64>(0, len));
     for b in &mut bars {
         stream.fill(b, 0xff).unwrap();
@@ -1587,7 +1553,7 @@ fn run_trans_adjoint(
         &mut work,
     )
     .map_err(|e| e.kind);
-    let [bra_bar, ket_bar] = bars.map(|b| read(budget, stream, &b));
+    let [bra_bar, ket_bar] = bars.map(|b| download(budget, 0, stream, &b).unwrap());
     (tiles, bra_bar, ket_bar)
 }
 
@@ -1613,11 +1579,11 @@ fn trans_rdm3_adjoint_is_dual_to_trans_rdm3() {
         );
         let sets = (&alpha, &beta);
         let n_det = alpha.count() * beta.count();
-        let mut state = 3313 + (n * 100 + na * 10 + nb) as u64;
-        let bra = unit(n_det, &mut state);
-        let ket = unit(n_det, &mut state);
-        let d = unit(n_det, &mut state);
-        let dm3_bar = random_tensor(n.pow(6), &mut state);
+        let mut rng = Seeded::splitmix64(3313 + (n * 100 + na * 10 + nb) as u64);
+        let bra = unit(n_det, &mut rng);
+        let ket = unit(n_det, &mut rng);
+        let d = unit(n_det, &mut rng);
+        let dm3_bar = rng.uniform(n.pow(6));
         let dm3 = |(b, k): (&[f64], &[f64])| {
             let (tiles, [_, _, dm3]) =
                 run_trans(&budget, &gpu, sets, (b, k), trans_scratch(n, n_det, n_det));
@@ -1682,10 +1648,10 @@ fn trans_rdm3_adjoint_at_bra_equal_ket_sums_to_rdm3_adjoints() {
         );
         let sets = (&alpha, &beta);
         let n_det = alpha.count() * beta.count();
-        let mut state = 33130 + (n * 100 + na * 10 + nb) as u64;
-        let c = unit(n_det, &mut state);
-        let eri = random_tensor(n.pow(4), &mut state);
-        let dm3_bar = random_tensor(n.pow(6), &mut state);
+        let mut rng = Seeded::splitmix64(33130 + (n * 100 + na * 10 + nb) as u64);
+        let c = unit(n_det, &mut rng);
+        let eri = rng.uniform(n.pow(4));
+        let dm3_bar = rng.uniform(n.pow(6));
         let scratch = rdm3_adjoint_scratch_len(n, n_det, n_det, Parity::None, false);
         let (tiles, one, _) = run_adjoint(
             &budget,
@@ -1737,10 +1703,10 @@ fn trans_rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector(
     );
     let sets = (&alpha, &beta);
     let n_det = alpha.count() * beta.count();
-    let mut state = 3313;
-    let bra = unit(n_det, &mut state);
-    let ket = unit(n_det, &mut state);
-    let dm3_bar = random_tensor(n.pow(6), &mut state);
+    let mut rng = Seeded::splitmix64(3313);
+    let bra = unit(n_det, &mut rng);
+    let ket = unit(n_det, &mut rng);
+    let dm3_bar = rng.uniform(n.pow(6));
     let least = rdm3_adjoint_scratch_len(n, n_det, 1, Parity::None, false);
     for (b, k, scratch, kind) in [
         (&bra[..], &ket[..], least - 1, ErrorKind::Unsupported),
@@ -1802,21 +1768,19 @@ fn the_folded_adjoints_match_the_full_walk() {
     let set = StringSet::new(6, 3).unwrap();
     let sets = (&set, &set);
     let (n, m) = (6_usize, set.count());
-    let (n_det, n_tri) = (m * m, m * (m + 1) / 2);
-    let mut state = 4666;
-    let eri = random_tensor(n.pow(4), &mut state);
-    let bars: Vec<Vec<f64>> = (0..3)
-        .map(|_| random_tensor(n.pow(6), &mut state))
-        .collect();
+    let (n_det, n_tri) = (m * m, triangle_len(m));
+    let mut rng = Seeded::splitmix64(4666);
+    let eri = rng.uniform(n.pow(4));
+    let bars: Vec<Vec<f64>> = (0..3).map(|_| rng.uniform(n.pow(6))).collect();
     let none = (Parity::None, Parity::None);
     let check = |what: &str, got: &[f64], want: &[f64], name: &str| {
         let err = relative(got, want);
         assert!(err < 1e-10, "{what}: {name} off the full walk's by {err:e}");
     };
     for (name, sign, parity) in [("even", 1.0, Parity::Even), ("odd", -1.0, Parity::Odd)] {
-        let c = of_parity(m, sign, &mut state);
-        let c2 = of_parity(m, sign, &mut state);
-        let u = of_parity(m, sign, &mut state);
+        let c = of_parity(m, sign, &mut rng);
+        let c2 = of_parity(m, sign, &mut rng);
+        let u = of_parity(m, sign, &mut rng);
         let both = (parity, parity);
         for width in [n_det, 7] {
             let tiles = Ok(n_tri.div_ceil(width.min(n_tri)));
@@ -1955,10 +1919,13 @@ fn run_trans_f3_adjoint(
     let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, None);
     let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
-    let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
-    let eri_d = device(budget, stream, eri);
-    let [dm3_bar, ca, ac] = [0, 1, 2].map(|i| device(budget, stream, &bars[i]));
-    let built = built.map(|d| device(budget, stream, d));
+    let (bra_d, ket_d) = (
+        upload(budget, 0, stream, bra).unwrap(),
+        upload(budget, 0, stream, ket).unwrap(),
+    );
+    let eri_d = upload(budget, 0, stream, eri).unwrap();
+    let [dm3_bar, ca, ac] = [0, 1, 2].map(|i| upload(budget, 0, stream, &bars[i]).unwrap());
+    let built = built.map(|d| upload(budget, 0, stream, d).unwrap());
     let mut outs =
         [bra.len().max(1), ket.len().max(1), eri.len()].map(|len| budget.device::<f64>(0, len));
     for o in &mut outs {
@@ -1987,9 +1954,9 @@ fn run_trans_f3_adjoint(
     )
     .map_err(|e| e.kind);
     let got = [
-        read(budget, stream, &bra_bar),
-        read(budget, stream, &ket_bar),
-        read(budget, stream, &*eri_bar),
+        download(budget, 0, stream, &bra_bar).unwrap(),
+        download(budget, 0, stream, &ket_bar).unwrap(),
+        download(budget, 0, stream, &*eri_bar).unwrap(),
     ];
     (tiles, got)
 }
@@ -2021,16 +1988,14 @@ fn trans_rdm3_f3_adjoint_is_dual_to_trans_rdm3_f3() {
         );
         let sets = (&alpha, &beta);
         let n_det = alpha.count() * beta.count();
-        let mut state = 4867 + (n * 100 + na * 10 + nb) as u64;
-        let bra = unit(n_det, &mut state);
-        let ket = unit(n_det, &mut state);
-        let eri = random_tensor(n.pow(4), &mut state);
-        let bars: Vec<Vec<f64>> = (0..3)
-            .map(|_| random_tensor(n.pow(6), &mut state))
-            .collect();
-        let v_bra = unit(n_det, &mut state);
-        let v_ket = unit(n_det, &mut state);
-        let delta = random_tensor(n.pow(4), &mut state);
+        let mut rng = Seeded::splitmix64(4867 + (n * 100 + na * 10 + nb) as u64);
+        let bra = unit(n_det, &mut rng);
+        let ket = unit(n_det, &mut rng);
+        let eri = rng.uniform(n.pow(4));
+        let bars: Vec<Vec<f64>> = (0..3).map(|_| rng.uniform(n.pow(6))).collect();
+        let v_bra = unit(n_det, &mut rng);
+        let v_ket = unit(n_det, &mut rng);
+        let delta = rng.uniform(n.pow(4));
         let forward = |(b, k): (&[f64], &[f64]), e: &[f64]| {
             let scratch = rdm3_scratch_len(n, n_det, n_det, Parity::None);
             let (tiles, [_, _, dm3, f3ca, f3ac]) =
@@ -2105,13 +2070,11 @@ fn trans_rdm3_f3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vect
     );
     let sets = (&alpha, &beta);
     let n_det = alpha.count() * beta.count();
-    let mut state = 48670;
-    let bra = unit(n_det, &mut state);
-    let ket = unit(n_det, &mut state);
-    let eri = random_tensor(n.pow(4), &mut state);
-    let bars: Vec<Vec<f64>> = (0..3)
-        .map(|_| random_tensor(n.pow(6), &mut state))
-        .collect();
+    let mut rng = Seeded::splitmix64(48670);
+    let bra = unit(n_det, &mut rng);
+    let ket = unit(n_det, &mut rng);
+    let eri = rng.uniform(n.pow(4));
+    let bars: Vec<Vec<f64>> = (0..3).map(|_| rng.uniform(n.pow(6))).collect();
     let least = rdm3_adjoint_scratch_len(n, n_det, 1, Parity::None, true);
     for (b, k, scratch, kind) in [
         (&bra[..], &ket[..], least - 1, ErrorKind::Unsupported),
@@ -2153,9 +2116,10 @@ fn trans_rdm3_over_a_ras_space_matches_the_cas_sectors_products() {
         let ras = Ras::new(*spec);
         let n = spec.0;
         let (dim, ext) = (ras.space.dimension(), ras.extended.dimension());
-        let mut state = 5699 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.1.1) as u64;
-        let b = unit(dim, &mut state);
-        let k = unit(dim, &mut state);
+        let mut rng =
+            Seeded::splitmix64(5699 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.1.1) as u64);
+        let b = unit(dim, &mut rng);
+        let k = unit(dim, &mut rng);
         for (bra, ket, order) in [(&b, &k, "b, k"), (&k, &b, "k, b"), (&b, &b, "b, b")] {
             let (fb, fk) = (ras.embed(bra), ras.embed(ket));
             let (cas_a, cas_b) = (&ras.cas.0, &ras.cas.1);
@@ -2204,8 +2168,8 @@ fn trans_rdm3_over_a_ras_space_that_does_not_bind_is_the_cas_paths() {
     let (dim, ext) = (ras.space.dimension(), ras.extended.dimension());
     assert_eq!((dim, ext), (cas_det, cas_det), "the limits do not bind");
     assert!(ras.space.blocks().len() > 1, "the RAS path, not one block");
-    let mut state = 56_990;
-    let (b, k) = (unit(dim, &mut state), unit(dim, &mut state));
+    let mut rng = Seeded::splitmix64(56_990);
+    let (b, k) = (unit(dim, &mut rng), unit(dim, &mut rng));
     let none = (Parity::None, Parity::None);
     let (tiles, got) = run_trans_as(
         &budget,
@@ -2244,8 +2208,8 @@ fn dm2_with_its_intermediate_within_the_space_misses() {
     let spec = RAS_SPACES[0];
     let ras = Ras::new(spec);
     let (dim, ext) = (ras.space.dimension(), ras.extended.dimension());
-    let mut state = 56_991;
-    let c = unit(dim, &mut state);
+    let mut rng = Seeded::splitmix64(56_991);
+    let c = unit(dim, &mut rng);
     let none = (Parity::None, Parity::None);
     let scratch = trans_scratch(spec.0, ext, ext);
     let (tiles, [_, dm2, _]) = run_trans_as(&budget, &gpu, ras.device(), (&c, &c), none, scratch);
@@ -2278,9 +2242,9 @@ fn the_f3_builds_and_the_adjoints_refuse_a_ras_space() {
     assert_eq!(alpha.count(), beta.count(), "one copy for both spins");
     let n = alpha.n_orbitals();
     let (dim, ext) = (ras.space.dimension(), ras.extended.dimension());
-    let mut state = 56_992;
-    let c = device(&budget, stream, &unit(dim, &mut state));
-    let eri = device(&budget, stream, &random_eri(n, &mut state));
+    let mut rng = Seeded::splitmix64(56_992);
+    let c = upload(&budget, 0, stream, &unit(dim, &mut rng)).unwrap();
+    let eri = upload(&budget, 0, stream, &random_eri(n, &mut rng)).unwrap();
     let mut out = [0; 3].map(|_| budget.device::<f64>(0, n.pow(6)));
     let mut bars = [0; 2].map(|_| budget.device::<f64>(0, dim));
     for o in &mut out {
@@ -2331,7 +2295,10 @@ fn the_f3_builds_and_the_adjoints_refuse_a_ras_space() {
         .zip(["dm3", "f3ca", "f3ac", "bra_bar", "ket_bar"])
     {
         assert!(
-            read(&budget, stream, o).iter().all(|x| x.is_nan()),
+            download(&budget, 0, stream, o)
+                .unwrap()
+                .iter()
+                .all(|x| x.is_nan()),
             "{name} was written"
         );
     }

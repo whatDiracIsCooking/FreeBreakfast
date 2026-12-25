@@ -61,31 +61,15 @@ use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::eom::{left, solve};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, Span,
-};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
+use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Layout, Lease, Ledger, LockId, Span};
+use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, GpuStreams, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{download, ledger, upload};
 
 /// The bar, relative.
 const BAR: f64 = 1e-10;
-
-/// `values` on GPU 0, through `stream`, synced.
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(0, values.len());
-    let mut staged = budget.pinned::<f64>(0, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// `buf` on the host, synced.
-fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f64> {
-    let out = budget.pinned::<f64>(0, buf.len());
-    stream.download(out, buf).unwrap().sync().unwrap().to_vec()
-}
 
 /// The dense script's frozen-core water: σ1 and σ2 at the left probe
 /// pair against the JSON's `left` `sigma1` and `sigma2` at [`BAR`].
@@ -103,9 +87,7 @@ fn the_left_sigma_matches_the_dense_scripts() {
     assert_eq!(t2.len(), len2);
     let (l1, l2) = left_probes(o, v);
 
-    let devices = vec![0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let held = gpu.lock().unwrap();
@@ -121,7 +103,7 @@ fn the_left_sigma_matches_the_dense_scripts() {
     let (u, g, [f_ov, fp_oo, fp_vv]) = turn_blocks((f, o, v, q), &t2, &at_t[2], &fock);
     let h = h_mo(&eps, f + o, q, store);
 
-    let up = |x: &[f64]| upload(&budget, stream, x);
+    let up = |x: &[f64]| upload(&budget, 0, stream, x).unwrap();
     let (d_t1, d_t2, d_u, d_g) = (up(&t1), up(&t2), up(&u), up(&g));
     let (d_l1, d_l2) = (up(&l1), up(&l2));
     let (d_oo, d_ov, d_vo) = (up(&at_t[0]), up(&at_t[2]), up(&at_t[1]));
@@ -179,7 +161,7 @@ fn the_left_sigma_matches_the_dense_scripts() {
     ))
     .unwrap();
     drop(staging);
-    let rows = download(&budget, stream, &out);
+    let rows = download(&budget, 0, stream, &out).unwrap();
 
     // The homogeneous density phase's g1: the ladder's part of Γ̃3 at L2,
     // then Λ1's shares.
@@ -553,6 +535,7 @@ fn the_two_sigmas_are_one_jacobian() {
         l: column(left_probes(o, v)),
     };
     let devices = [0];
+    // Not fb_core_gpu::testing::ledger: every buffer NaN-filled.
     let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Pair {
         ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), true),

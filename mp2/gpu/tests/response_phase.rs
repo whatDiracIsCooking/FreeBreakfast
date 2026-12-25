@@ -14,10 +14,12 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use fb_core::testing::fast_tests;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, assert_within, fast_tests};
+use fb_core_gpu::budget::{Budget, DeviceBuf};
+use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::flow::fan_out;
+use fb_core_gpu::testing::{ledger, upload};
 use fb_mp2::{PairPhase, ResponsePhase};
 
 /// 120 auxiliary functions, 21 active occupied orbitals and 10 virtuals:
@@ -43,25 +45,6 @@ fn bar_factor() -> f64 {
     (o * o * v * v) as f64 * f64::EPSILON
 }
 
-/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
-/// `values` on GPU `gpu`'s device, through `stream`, synced.
-fn device_on(budget: &Budget<'_>, gpu: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(gpu, values.len());
-    let mut staged = budget.pinned::<f64>(gpu, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
 /// The seeded inputs.
 struct Inputs {
     /// `B_ia`, entries of order one.
@@ -79,12 +62,12 @@ struct Inputs {
 }
 
 /// `K` symmetric `n × n` matrices, column-major, in turn.
-fn symmetric(n: usize, state: &mut u64) -> Vec<f64> {
+fn symmetric(n: usize, rng: &mut Seeded) -> Vec<f64> {
     let mut f = vec![0.0; K * n * n];
     for m in f.chunks_mut(n * n) {
         for c in 0..n {
             for r in 0..=c {
-                let x = 0.5 * uniform(state);
+                let x = 0.5 * rng.next_f64();
                 m[r + n * c] = x;
                 m[c + n * r] = x;
             }
@@ -95,13 +78,13 @@ fn symmetric(n: usize, state: &mut u64) -> Vec<f64> {
 
 fn inputs() -> Inputs {
     let (q, o, v) = DIMS;
-    let mut state = 2628;
-    let b_ia = (0..q * o * v).map(|_| uniform(&mut state)).collect();
-    let eps_occ = (0..o).map(|_| -1.25 + 0.75 * uniform(&mut state)).collect();
-    let eps_vir = (0..v).map(|_| 1.75 + 1.25 * uniform(&mut state)).collect();
-    let b_x = (0..K * q * o * v).map(|_| uniform(&mut state)).collect();
-    let f_oo = symmetric(o, &mut state);
-    let f_vv = symmetric(v, &mut state);
+    let mut rng = Seeded::splitmix64(2628);
+    let b_ia = rng.uniform(q * o * v);
+    let eps_occ = (0..o).map(|_| -1.25 + 0.75 * rng.next_f64()).collect();
+    let eps_vir = (0..v).map(|_| 1.75 + 1.25 * rng.next_f64()).collect();
+    let b_x = rng.uniform(K * q * o * v);
+    let f_oo = symmetric(o, &mut rng);
+    let f_vv = symmetric(v, &mut rng);
     Inputs {
         b_ia,
         eps_occ,
@@ -291,23 +274,6 @@ fn host(inp: &Inputs) -> Host {
     }
 }
 
-/// The largest magnitude of `of`.
-fn largest(of: &[f64]) -> f64 {
-    of.iter().fold(0.0, |m, x| m.max(x.abs()))
-}
-
-/// Every element of `got` within `bar` of `expected`'s, naming the first
-/// that is not; a NaN fails.
-fn assert_close(what: &str, name: &str, got: &[f64], expected: &[f64], bar: f64) {
-    assert_eq!(got.len(), expected.len(), "{what}: {name}");
-    for (at, (g, e)) in got.iter().zip(expected).enumerate() {
-        assert!(
-            (g - e).abs() <= bar,
-            "{what}: {name}[{at}] is {g} against {e}, bar {bar:e}"
-        );
-    }
-}
-
 /// The doubles the phase takes at width `w`, `kp` perturbations a pass,
 /// in a regime, as its documentation lays the scratch out: each
 /// perturbation's two shares and Γ^x_I; `B_ia` and each `B̃^x`, whole or
@@ -413,7 +379,7 @@ fn cards<'a>(budget: &Budget<'_>, gpus: &'a [Mutex<GpuResources>], inp: &Inputs)
         .map(|(k, gpu)| {
             let held = gpu.lock().unwrap();
             let on = [&inp.eps_occ, &inp.eps_vir, &inp.f_oo, &inp.f_vv]
-                .map(|values| device_on(budget, k, held.stream(), values));
+                .map(|values| upload(budget, k, held.stream(), values).unwrap());
             (held, ForkStream::new(0), on)
         })
         .collect()
@@ -444,8 +410,7 @@ fn the_first_order_densities_match_the_hosts_resident_streamed_and_ragged() {
     let inp = inputs();
     let h = host(&inp);
 
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     fb_core_gpu::check_library().unwrap();
     fb_mp2::check_library().unwrap();
@@ -481,9 +446,9 @@ fn the_first_order_densities_match_the_hosts_resident_streamed_and_ragged() {
                 ("P^x_ij", got[1], expected[1]),
                 ("P^x_ab", got[2], expected[2]),
             ] {
-                let bar = bar_factor() * largest(expected);
+                let bar = bar_factor() * max_abs(expected);
                 assert!(bar > 0.0, "{what}: {name}");
-                assert_close(&what, name, got, expected, bar);
+                assert_within(&format!("{what}: {name}"), got, expected, bar);
             }
 
             let b_x = &inp.b_x[whole * x..][..whole];
@@ -498,13 +463,13 @@ fn the_first_order_densities_match_the_hosts_resident_streamed_and_ragged() {
 
             let trace = |p: &[f64], n: usize| (0..n).map(|d| p[d + n * d]).sum::<f64>();
             let sum = trace(got[1], o) + trace(got[2], v);
-            let scale = largest(got[1]).max(largest(got[2]));
+            let scale = max_abs(got[1]).max(max_abs(got[2]));
             assert!(
                 sum.abs() <= 1e-10 * scale,
                 "{what}: tr P^x_ij + tr P^x_ab is {sum}, largest element {scale}"
             );
             for (name, p, n) in [("P^x_ij", got[1], o), ("P^x_ab", got[2], v)] {
-                let bar = bar_factor() * largest(p);
+                let bar = bar_factor() * max_abs(p);
                 for (r, c) in (0..n).flat_map(|c| (0..c).map(move |r| (r, c))) {
                     assert!(
                         (p[r + n * c] - p[c + n * r]).abs() <= bar,
@@ -539,9 +504,7 @@ fn two_gpus_shares_give_the_one_gpu_runs_first_order_densities() {
     }
     let (q, o, v) = DIMS;
     let inp = inputs();
-    let devices = [0, 0];
-    let caps = Caps::read(&devices, &[None, None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices.to_vec(), false);
+    let ledger = ledger(&[0, 0]).unwrap();
     let budget = ledger.budget("test");
     fb_core_gpu::check_library().unwrap();
     fb_mp2::check_library().unwrap();
@@ -558,9 +521,9 @@ fn two_gpus_shares_give_the_one_gpu_runs_first_order_densities() {
             ("P^x_ij", &two.1, &one.1),
             ("P^x_ab", &two.2, &one.2),
         ] {
-            let bar = bar_factor() * largest(expected);
+            let bar = bar_factor() * max_abs(expected);
             assert!(bar > 0.0, "{what}: {name}");
-            assert_close(&what, name, got, expected, bar);
+            assert_within(&format!("{what}: {name}"), got, expected, bar);
         }
     }
 }

@@ -60,8 +60,9 @@ mod common;
 use common::{case, dims, dress, flat, store, turn_blocks};
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::eom::transition::TransitionPhase;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
+use fb_core::testing::Seeded;
+use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::testing::{download, ledger, upload};
 
 /// `n_frz`, `n_act`, `n_vir`: one frozen orbital, so its row is checked.
 const DIMS: (usize, usize, usize) = (1, 3, 5);
@@ -72,20 +73,13 @@ const TRACE_BAR: f64 = 1e-12;
 /// r0's bar, relative.
 const R0_BAR: f64 = 1e-13;
 
-/// Uniform in [-1, 1): splitmix64, so each tensor's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
 /// `n` seeded numbers in [-1, 1) times `scale`.
 fn seeded(n: usize, seed: u64, scale: f64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n).map(|_| scale * uniform(&mut state)).collect()
+    Seeded::splitmix64(seed)
+        .uniform(n)
+        .into_iter()
+        .map(|x| scale * x)
+        .collect()
 }
 
 /// `t[i, j, a, b]` at `b + v (a + v (j + o i))`.
@@ -110,21 +104,6 @@ fn symmetric(seed: u64) -> Vec<f64> {
         }
     }
     t
-}
-
-/// `values` on GPU 0, through `stream`, synced.
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(0, values.len());
-    let mut staged = budget.pinned::<f64>(0, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// `buf` on the host, synced.
-fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f64> {
-    let out = budget.pinned::<f64>(0, buf.len());
-    stream.download(out, buf).unwrap().sync().unwrap().to_vec()
 }
 
 /// `Σ x y`.
@@ -181,15 +160,13 @@ fn the_traces_are_the_reference_coefficients() {
     let scaled1: Vec<f64> = lam1.iter().map(|x| s * x).collect();
     let scaled2: Vec<f64> = lam2.iter().map(|x| s * x).collect();
 
-    let devices = vec![0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let held = gpu.lock().unwrap();
     let ring = ForkStream::new(0);
     let stream = held.stream();
-    let up = |x: &[f64]| upload(&budget, stream, x);
+    let up = |x: &[f64]| upload(&budget, 0, stream, x).unwrap();
     let (d_t1, d_t2, d_r1, d_r2) = (up(&t1), up(&t2), up(&r1), up(&r2));
     let (d_l1, d_l2, d_f_ov, d_g) = (up(&l1), up(&l2), up(&f_ov), up(&g));
 
@@ -219,8 +196,8 @@ fn the_traces_are_the_reference_coefficients() {
             .unwrap(),
         );
         (
-            download(&budget, stream, &d),
-            download(&budget, stream, &r0)[0],
+            download(&budget, 0, stream, &d).unwrap(),
+            download(&budget, 0, stream, &r0).unwrap()[0],
         )
     };
     let (biorthogonal, r0_biorthogonal) = d0k(&scaled1, &scaled2);
@@ -229,7 +206,7 @@ fn the_traces_are_the_reference_coefficients() {
     let mut d = budget.device::<f64>(0, n * n);
     stream.fill(&mut d, 0xFF).unwrap();
     (phase.dk0(&held, (&d_t1, &d_t2), (&d_l1, &d_l2), &mut d, &mut scratch)).unwrap();
-    let dk0 = download(&budget, stream, &d);
+    let dk0 = download(&budget, 0, stream, &d).unwrap();
 
     let miss_r0 = [r0_biorthogonal, r0_unscaled].map(|x| (x - r0).abs() / r0.abs());
     let (tr_0k, norm_0k) = trace_and_norm(&biorthogonal, n);
@@ -303,9 +280,7 @@ fn the_transition_densities_match_the_dense_scripts() {
     assert_eq!(case["roots"][0]["omega"].as_f64().unwrap(), omega);
     assert!(t2.len() == o * o * v * v && r2.len() == t2.len() && l2.len() == t2.len());
 
-    let devices = vec![0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let held = gpu.lock().unwrap();
@@ -320,7 +295,7 @@ fn the_transition_densities_match_the_dense_scripts() {
     dress_phase.fock(&eps, &t1, &at_t[4], &mut fock);
     let (_, g, [f_ov, _, _]) = turn_blocks((f, o, v, q), &t2, &at_t[2], &fock);
 
-    let up = |x: &[f64]| upload(&budget, stream, x);
+    let up = |x: &[f64]| upload(&budget, 0, stream, x).unwrap();
     let (d_t1, d_t2, d_lam1, d_lam2) = (up(&t1), up(&t2), up(&lam1), up(&lam2));
     let (d_r1, d_r2, d_l1, d_l2) = (up(&r1), up(&r2), up(&l1), up(&l2));
     let (d_f_ov, d_g) = (up(&f_ov), up(&g));
@@ -347,12 +322,12 @@ fn the_transition_densities_match_the_dense_scripts() {
     .unwrap();
     drop(staging);
     let (d0k, r0) = (
-        download(&budget, stream, &d),
-        download(&budget, stream, &r0)[0],
+        download(&budget, 0, stream, &d).unwrap(),
+        download(&budget, 0, stream, &r0).unwrap()[0],
     );
     stream.fill(&mut d, 0xFF).unwrap();
     (phase.dk0(&held, (&d_t1, &d_t2), (&d_l1, &d_l2), &mut d, &mut scratch)).unwrap();
-    let dk0 = download(&budget, stream, &d);
+    let dk0 = download(&budget, 0, stream, &d).unwrap();
 
     // r0's scale: its two terms' Cauchy–Schwarz bound.
     let at = |i: usize, j: usize, a: usize, b: usize| b + v * (a + v * (j + o * i));

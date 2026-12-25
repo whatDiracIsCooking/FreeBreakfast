@@ -32,10 +32,14 @@
 
 mod common;
 
-use common::upload;
 use fb_cc::ccsd::density::DensityPhase;
-use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
+use fb_core::dense::matmul;
+use fb_core::primitives::max_abs;
+use fb_core::testing::Seeded;
+use fb_core::testing::fd::extrapolated;
+use fb_core_gpu::budget::{Budget, Ledger};
 use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::testing::{ledger, upload};
 
 /// `n_aux`, `n_frz`, `n_act`, `n_vir`: a frozen orbital, so every dressed
 /// block has a frozen row.
@@ -47,20 +51,13 @@ const BAR: f64 = 1e-11;
 /// The bar of a placement against the widest run, relative.
 const PLACED: f64 = 1e-12;
 
-/// Uniform in [-1, 1): splitmix64, so each tensor's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
 /// `n` seeded numbers in [-1, 1) at `scale`.
 fn seeded(n: usize, seed: u64, scale: f64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n).map(|_| scale * uniform(&mut state)).collect()
+    Seeded::splitmix64(seed)
+        .uniform(n)
+        .into_iter()
+        .map(|x| scale * x)
+        .collect()
 }
 
 /// `n_occ` and `n_mo`.
@@ -96,32 +93,14 @@ fn pairs(seed: u64) -> Vec<f64> {
 /// `n` seeded symmetric `n_mo × n_mo` matrices.
 fn symmetric_rows(n: usize, seed: u64) -> Vec<f64> {
     let (_, m) = orbitals();
-    let s = seeded(n * m * m, seed, 1.0);
-    let mut out = vec![0.0; s.len()];
-    for r in 0..n {
-        for p in 0..m {
-            for q in 0..m {
-                let at = |p: usize, q: usize| (r * m + p) * m + q;
-                out[at(p, q)] = 0.5 * (s[at(p, q)] + s[at(q, p)]);
-            }
-        }
-    }
-    out
+    let mut rng = Seeded::splitmix64(seed);
+    (0..n).flat_map(|_| rng.symmetric(m)).collect()
 }
 
-/// `a b`, both `n_mo × n_mo` row-major.
+/// `a b`, both `n_mo × n_mo` row-major: column-major `bᵀ aᵀ`.
 fn mul(a: &[f64], b: &[f64]) -> Vec<f64> {
     let (_, m) = orbitals();
-    let mut out = vec![0.0; m * m];
-    for p in 0..m {
-        for r in 0..m {
-            let x = a[p * m + r];
-            for q in 0..m {
-                out[p * m + q] += x * b[r * m + q];
-            }
-        }
-    }
-    out
+    matmul(b, a, m, m, m)
 }
 
 /// `a + s b`.
@@ -276,9 +255,7 @@ fn cards(n: usize) -> (Ledger, Vec<std::sync::Mutex<GpuResources>>) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let devices = vec![0; n];
-    let caps = Caps::read(&devices, &vec![None; n], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&vec![0; n]).unwrap();
     (ledger, (0..n).map(|k| GpuResources::new(k, 0)).collect())
 }
 
@@ -312,7 +289,7 @@ fn g1_run(
     let mut dealt = phase.deal_lambda(n, &mut shares);
     for (k, (gpu, tasks)) in gpus.iter().zip(dealt.iter_mut()).take(n).enumerate() {
         let stream = gpu.stream();
-        let up = |y: &[f64]| upload(budget, k, stream, y);
+        let up = |y: &[f64]| upload(budget, k, stream, y).unwrap();
         let (t1, t2, l1, l2) = (up(&c.t1), up(&c.t2), up(&c.l1), up(&c.l2));
         let (t1x, t2x) = (up(&c.t1_x), up(&c.t2_x));
         let len = if tangent {
@@ -413,11 +390,11 @@ fn ccsd_g1s_tangent_in_t_is_richardsons_exact_difference() {
         let want: Vec<f64> = half
             .iter()
             .zip(&one)
-            .map(|(h, w)| (4.0 * h - w) / 3.0)
+            .map(|(h, w)| extrapolated(*h, *w))
             .collect();
         let got = g1_run(&budget, &[&*held], (phase, 1), &c, true);
         let miss = relative(&got, &want);
-        let largest = want.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+        let largest = max_abs(&want);
         println!("{what}'s tangent in t against Richardson's difference: {miss:.1e} relative");
         assert!(largest > 1.0, "{what}'s tangent is not trivial: {largest}");
         assert!(miss <= BAR, "{what}: {miss:e}");

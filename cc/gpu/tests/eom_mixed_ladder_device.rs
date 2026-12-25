@@ -34,8 +34,8 @@ use common::{case, dims, dress, flat, misses, probes, store};
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::ladder::LadderPhase;
-use fb_core_gpu::budget::{Backing, Caps, Ledger};
 use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::testing::ledger;
 
 /// The bar, relative.
 const BAR: f64 = 1e-10;
@@ -54,9 +54,7 @@ fn the_mixed_ladder_matches_the_dense_scripts() {
     let (r1, _) = probes(o, v);
 
     let dress_phase = DressPhase::new(q, (f, o, v), usize::MAX).unwrap();
-    let devices = vec![0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let held = gpu.lock().unwrap();

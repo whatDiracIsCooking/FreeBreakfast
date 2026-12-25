@@ -22,34 +22,21 @@ mod oracles;
 
 use fb_ci::sigma::{Layout, SigmaSpans, pack, unpack};
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::testing::fast_tests;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
-};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use fb_core::primitives::{max_abs, triangle_len};
+use fb_core::testing::{Seeded, fast_tests, max_abs_diff};
+use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger};
+use fb_core_gpu::device::{GpuResources, Stream};
+use fb_core_gpu::testing::{download, upload};
 use oracles::{host_diagonal, host_rdm1, host_sigma};
 use std::f64::consts::FRAC_1_SQRT_2;
-
-/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
 
 /// A seeded H over n orbitals: `h_eff` symmetric and `eri` with the
 /// 8-fold symmetry, the mean of a random array over the eight index
 /// orders, entries of order one.
 fn integrals(n: usize, seed: u64) -> (Vec<f64>, Vec<f64>) {
-    let mut state = seed;
-    let raw_h: Vec<f64> = (0..n * n).map(|_| uniform(&mut state)).collect();
-    let h = (0..n * n)
-        .map(|i| 0.5 * (raw_h[i] + raw_h[(i % n) * n + i / n]))
-        .collect();
-    let raw: Vec<f64> = (0..n.pow(4)).map(|_| uniform(&mut state)).collect();
+    let mut rng = Seeded::splitmix64(seed);
+    let h = rng.symmetric(n);
+    let raw = rng.uniform(n.pow(4));
     let at = |t: usize, u: usize, v: usize, w: usize| raw[((t * n + u) * n + v) * n + w];
     let mut eri = vec![0.0; n.pow(4)];
     for t in 0..n {
@@ -70,21 +57,6 @@ fn integrals(n: usize, seed: u64) -> (Vec<f64>, Vec<f64>) {
         }
     }
     (h, eri)
-}
-
-/// `values` on GPU 0, synced.
-fn device(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(0, values.len());
-    let mut staged = budget.pinned::<f64>(0, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// `d` read back to the host, after `stream` drains.
-fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
 }
 
 /// The device copy of `set` in `table` on GPU 0, synced.
@@ -114,6 +86,7 @@ fn tables(device: &Scratch) -> Ledger {
 
 /// The full-layout vectors of `x`, `m²` each, packed: the triangle
 /// `a ≥ b`, `(x(a, b) + x(b, a)) / √2` off the diagonal.
+// Not fb_core::primitives::pack_lower: each off-diagonal pair is summed over √2.
 fn host_pack(m: usize, x: &[f64]) -> Vec<f64> {
     x.chunks(m * m)
         .flat_map(|v| {
@@ -132,14 +105,11 @@ fn host_pack(m: usize, x: &[f64]) -> Vec<f64> {
 
 /// `max |a − b|` over `max |b|`; an all-zero `b` (an empty set's γ) wants
 /// an all-zero `a`.
+// Not `relative_diff`: an all-zero `b` is floored at the least positive double.
 fn relative(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len());
-    let top = b.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    let off = a
-        .iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    off / top.max(f64::MIN_POSITIVE)
+    let top = max_abs(b);
+    max_abs_diff(a, b) / top.max(f64::MIN_POSITIVE)
 }
 
 /// What one sigma over two sets gives, read back: σ of the block `x` in
@@ -193,7 +163,7 @@ fn run(
             .unwrap(),
     );
     let dim = sigma.dim(layout);
-    let xd = device(budget, stream, x);
+    let xd = upload(budget, 0, stream, x).unwrap();
     let mut y = budget.device::<f64>(0, x.len());
     let mut scratch = budget.device::<f64>(0, scratch_len);
     sigma
@@ -209,19 +179,19 @@ fn run(
             sigma
                 .rdm1(gpu, &dev_a, dev_b, layout, &c, &mut gamma, &mut scratch)
                 .unwrap();
-            read(budget, stream, &gamma)
+            download(budget, 0, stream, &gamma).unwrap()
         })
         .collect();
     Run {
-        sigma: read(budget, stream, &y),
-        diagonal: read(budget, stream, &diagonal),
+        sigma: download(budget, 0, stream, &y).unwrap(),
+        diagonal: download(budget, 0, stream, &diagonal).unwrap(),
         rdm1,
     }
 }
 
 /// A block of `k` random unit vectors of `dim`.
-fn unit_block(dim: usize, k: usize, state: &mut u64) -> Vec<f64> {
-    let mut x: Vec<f64> = (0..dim * k).map(|_| uniform(state)).collect();
+fn unit_block(dim: usize, k: usize, rng: &mut Seeded) -> Vec<f64> {
+    let mut x = rng.uniform(dim * k);
     for v in x.chunks_mut(dim) {
         let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
         v.iter_mut().for_each(|a| *a /= norm);
@@ -233,8 +203,7 @@ fn unit_block(dim: usize, k: usize, state: &mut u64) -> Vec<f64> {
 fn ledger() -> Ledger {
     fb_ci::check_library().unwrap();
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 /// The full layout on random integrals, a block of `k` vectors of each
@@ -253,8 +222,8 @@ fn full_layout(shapes: &[(usize, usize, usize, usize)]) {
         let (h, eri) = integrals(n, 3059 + n as u64 * 10 + na as u64);
         let e_core = -7.25;
         let dim = alpha.count() * beta.count();
-        let mut state = 7 + dim as u64;
-        let x = unit_block(dim, k, &mut state);
+        let mut rng = Seeded::splitmix64(7 + dim as u64);
+        let x = unit_block(dim, k, &mut rng);
         let got = run(
             &budget,
             &gpu,
@@ -337,9 +306,9 @@ fn the_symmetric_layout_matches_the_host_oracles() {
         let m = set.count();
         let (h, eri) = integrals(n, 1959 + n as u64);
         let e_core = 3.5;
-        let mut state = 11 + m as u64;
+        let mut rng = Seeded::splitmix64(11 + m as u64);
         // Swap-symmetric full vectors: x + xᵀ of each, normalized.
-        let mut full = unit_block(m * m, k, &mut state);
+        let mut full = unit_block(m * m, k, &mut rng);
         for v in full.chunks_mut(m * m) {
             for a in 0..m {
                 for b in 0..a {
@@ -360,7 +329,7 @@ fn the_symmetric_layout_matches_the_host_oracles() {
             &packed,
             None,
         );
-        let dim = m * (m + 1) / 2;
+        let dim = triangle_len(m);
         let what = format!("n {n}, N {e}");
         for (j, c) in full.chunks(m * m).enumerate() {
             let want = host_pack(m, &host_sigma(&set, &set, e_core, &h, &eri, c));
@@ -371,15 +340,15 @@ fn the_symmetric_layout_matches_the_host_oracles() {
         }
 
         let stream = gpu.stream();
-        let packed_d = device(&budget, stream, &packed);
+        let packed_d = upload(&budget, 0, stream, &packed).unwrap();
         let mut back = budget.device::<f64>(0, full.len());
         unpack(&gpu, m, k, &packed_d, &mut back).unwrap();
-        let err = relative(&read(&budget, stream, &back), &full);
+        let err = relative(&download(&budget, 0, stream, &back).unwrap(), &full);
         assert!(err < 1e-15, "{what}: unpack off by {err:e}");
-        let full_d = device(&budget, stream, &full);
+        let full_d = upload(&budget, 0, stream, &full).unwrap();
         let mut again = budget.device::<f64>(0, packed.len());
         pack(&gpu, m, k, &full_d, &mut again).unwrap();
-        let err = relative(&read(&budget, stream, &again), &packed);
+        let err = relative(&download(&budget, 0, stream, &again).unwrap(), &packed);
         assert!(err < 1e-15, "{what}: pack off by {err:e}");
     }
 }
@@ -416,10 +385,10 @@ fn string_blocks_equal_the_whole_g() {
         let e_core = -2.5;
         let spans = SigmaSpans::new(&mut Scratch::new(), &alpha, &beta).unwrap();
         let dim = spans.dim(layout);
-        let mut state = 13 + dim as u64;
+        let mut rng = Seeded::splitmix64(13 + dim as u64);
         // A packed vector is any vector of the triangle: the packing of a
         // swap-symmetric one.
-        let x = unit_block(dim, k, &mut state);
+        let x = unit_block(dim, k, &mut rng);
         let integrals = (e_core, h.as_slice(), eri.as_slice());
         let whole = run(&budget, &gpu, &alpha, &beta, integrals, layout, &x, None);
         for strings in [1, 2, 3] {
@@ -548,10 +517,7 @@ fn sigma_and_rdm1_match_pyscfs_roots() {
                 checked += 1;
             }
             let want = values(&average["rdm1"]);
-            let off = gamma
-                .iter()
-                .zip(&want)
-                .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+            let off = max_abs_diff(&gamma, &want);
             assert!(off < 1e-10, "{name}, roots {roots:?}: rdm1 off by {off:e}");
         }
     }

@@ -46,9 +46,12 @@
 use fb_cc::ccsd::density::DensityPhase;
 use fb_cc::ccsd::hessian::density::Tangent;
 use fb_cc::ccsd::relaxation::separable;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_core::testing::fd::extrapolated;
+use fb_core::testing::{Seeded, relative_diff};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{ForkStream, GpuResources, Stream, part};
 use fb_core_gpu::flow::fan_out;
+use fb_core_gpu::testing::ledger;
 
 /// 14 auxiliary functions, one frozen and three active occupied orbitals
 /// and five virtuals: every block of Γ3 has a frozen row.
@@ -76,16 +79,6 @@ impl Dims {
     }
 }
 
-/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
 /// The seeded operands: B and X, `n_aux × n_mo × n_mo` symmetric in their
 /// orbitals; t, λ and the perturbation `t^x` at a tenth, t2, λ2 and `t2^x`
 /// with the pair symmetry; the ladder's rows and first-order rows; and
@@ -107,13 +100,13 @@ struct Inputs {
 
 fn inputs(dims: Dims, seed: u64) -> Inputs {
     let (q, f, o, v, n) = (dims.q, dims.f, dims.o, dims.v, dims.n());
-    let mut state = seed;
+    let mut rng = Seeded::splitmix64(seed);
     let mut rows = || {
         let mut b = vec![0.0; q * n * n];
         for qq in 0..q {
             for p in 0..n {
                 for r in 0..=p {
-                    let x = uniform(&mut state);
+                    let x = rng.next_f64();
                     b[(qq * n + p) * n + r] = x;
                     b[(qq * n + r) * n + p] = x;
                 }
@@ -122,9 +115,8 @@ fn inputs(dims: Dims, seed: u64) -> Inputs {
         b
     };
     let (b, x_b) = (rows(), rows());
-    let mut seeded = |len: usize, scale: f64| -> Vec<f64> {
-        (0..len).map(|_| scale * uniform(&mut state)).collect()
-    };
+    let mut seeded =
+        |len: usize, scale: f64| -> Vec<f64> { (0..len).map(|_| scale * rng.next_f64()).collect() };
     let pair = |t: Vec<f64>| -> Vec<f64> {
         let mut out = t.clone();
         for i in 0..o {
@@ -187,10 +179,6 @@ fn axpy(a: &[f64], s: f64, b: &[f64]) -> Vec<f64> {
     a.iter().zip(b).map(|(x, y)| x + s * y).collect()
 }
 
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0f64, |m, x| m.max(x.abs()))
-}
-
 /// The largest gap of `got` from `want` over `want`'s largest element,
 /// every element finite, held under `bar`.
 fn within(what: &str, got: &[f64], want: &[f64], bar: f64) -> f64 {
@@ -199,11 +187,7 @@ fn within(what: &str, got: &[f64], want: &[f64], bar: f64) -> f64 {
         got.iter().all(|g| g.is_finite()),
         "{what}: an element is not finite"
     );
-    let gap = got
-        .iter()
-        .zip(want)
-        .fold(0.0f64, |m, (g, w)| m.max((g - w).abs()));
-    let rel = gap / largest(want);
+    let rel = relative_diff(got, want);
     assert!(rel <= bar, "{what}: {rel:e} relative, past the bar {bar:e}");
     eprintln!("{what}: {rel:e} relative, the bar {bar:e}");
     rel
@@ -212,6 +196,7 @@ fn within(what: &str, got: &[f64], want: &[f64], bar: f64) -> f64 {
 // ---- The device runs ------------------------------------------------------
 
 /// `values` on GPU `gpu`'s device, through `stream`, synced.
+// Not fb_core_gpu::testing::upload: an empty slice still gets one element.
 fn device_on(budget: &Budget<'_>, gpu: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
     let mut buf = budget.device::<f64>(gpu, values.len().max(1));
     let mut staged = budget.pinned::<f64>(gpu, values.len().max(1));
@@ -226,9 +211,7 @@ fn two_gpus() -> (Ledger, [std::sync::Mutex<GpuResources>; 2]) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let devices = [0, 0];
-    let caps = Caps::read(&devices, &[None, None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices.to_vec(), false);
+    let ledger = ledger(&[0, 0]).unwrap();
     (ledger, [GpuResources::new(0, 0), GpuResources::new(1, 0)])
 }
 
@@ -511,7 +494,7 @@ fn the_tangent_is_richardsons_central_difference_of_the_densities() {
     let (d1, g1) = central(1e-3);
     let (d2, g2) = central(2e-3);
     let richardson = |a: &[f64], b: &[f64]| -> Vec<f64> {
-        a.iter().zip(b).map(|(x, y)| (4.0 * x - y) / 3.0).collect()
+        a.iter().zip(b).map(|(x, y)| extrapolated(*x, *y)).collect()
     };
     let (want_d, want_g) = (richardson(&d1, &d2), richardson(&g1, &g2));
     let amps = [&inp.t1[..], &inp.t2, &inp.l1, &inp.l2, &inp.t1x, &inp.t2x];
@@ -557,11 +540,11 @@ fn the_tangent_is_richardsons_central_difference_of_the_densities() {
     // B_vv recomputed at each point, its first-order rows at B̃_vv's
     // tangent in t1^x.
     let n = dims.n();
-    let mut state = 4908;
+    let mut rng = Seeded::splitmix64(4908);
     let mut hm = vec![0.0; n * n];
     for p in 0..n {
         for r in 0..=p {
-            let x = uniform(&mut state);
+            let x = rng.next_f64();
             (hm[p * n + r], hm[r * n + p]) = (x, x);
         }
     }
@@ -594,7 +577,7 @@ fn the_tangent_is_richardsons_central_difference_of_the_densities() {
         energy(&run)
     };
     let mut central = |h: f64| (at(h) - at(-h)) / (2.0 * h);
-    let want = (4.0 * central(1e-3) - central(2e-3)) / 3.0;
+    let want = extrapolated(central(1e-3), central(2e-3));
     let b_vv = dressed_vv(dims, &inp.b, &inp.t1, true);
     let b_vv_x = dressed_vv(dims, &inp.b, &inp.t1x, false);
     let ladder_amps = (&inp.t2[..], &inp.l2[..]);

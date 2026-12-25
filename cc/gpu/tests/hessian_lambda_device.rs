@@ -63,15 +63,20 @@
 
 mod common;
 
-use common::{turn_blocks, upload};
+use common::turn_blocks;
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::density::DensityPhase;
 use fb_cc::ccsd::hessian::lambda;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
+use fb_core::dense::matmul;
+use fb_core::primitives::max_abs;
+use fb_core::testing::Seeded;
+use fb_core::testing::fd::extrapolated;
+use fb_core_gpu::budget::{Budget, Ledger};
+use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::testing::{download, ledger, upload};
 
 /// `n_aux`, `n_act`, `n_vir`: three occupied orbitals, so a block of two
 /// leaves a ragged last one, and five virtuals, so a virtual block of two
@@ -84,22 +89,6 @@ const BAR: f64 = 1e-11;
 /// The bar of a placement against the widest run, relative.
 const PLACED: f64 = 1e-12;
 
-/// Uniform in [-1, 1): splitmix64, so each tensor's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
-/// `n` seeded numbers in [-1, 1).
-fn seeded(n: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n).map(|_| uniform(&mut state)).collect()
-}
-
 /// `t[i, j, a, b]` at `b + v (a + v (j + o i))`.
 fn at(i: usize, j: usize, a: usize, b: usize) -> usize {
     let (_, o, v) = DIMS;
@@ -110,7 +99,7 @@ fn at(i: usize, j: usize, a: usize, b: usize) -> usize {
 /// magnitude a quarter.
 fn symmetric(seed: u64) -> Vec<f64> {
     let (_, o, v) = DIMS;
-    let s = seeded(o * o * v * v, seed);
+    let s = Seeded::splitmix64(seed).uniform(o * o * v * v);
     let mut t = vec![0.0; s.len()];
     for i in 0..o {
         for j in 0..o {
@@ -144,8 +133,8 @@ impl Integrals {
         let (q, o, v) = DIMS;
         let lens = [o * o * q, o * v * q, o * v * q, v * v * q];
         Integrals {
-            blocks: [0, 1, 2, 3].map(|k| seeded(lens[k], seed + k as u64)),
-            fock: seeded((o + v) * (o + v), seed + 4),
+            blocks: [0, 1, 2, 3].map(|k| Seeded::splitmix64(seed + k as u64).uniform(lens[k])),
+            fock: Seeded::splitmix64(seed + 4).uniform((o + v) * (o + v)),
         }
     }
 
@@ -159,20 +148,12 @@ impl Integrals {
     }
 }
 
-/// `buf` on the host, from logical GPU `k`, synced.
-fn download(budget: &Budget<'_>, k: usize, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f64> {
-    let out = budget.pinned::<f64>(k, buf.len());
-    stream.download(out, buf).unwrap().sync().unwrap().to_vec()
-}
-
 /// The guards of `n` logical GPUs of card 0 and their ledger.
 fn cards(n: usize) -> (Ledger, Vec<std::sync::Mutex<GpuResources>>) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let devices = vec![0; n];
-    let caps = Caps::read(&devices, &vec![None; n], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&vec![0; n]).unwrap();
     (ledger, (0..n).map(|k| GpuResources::new(k, 0)).collect())
 }
 
@@ -216,7 +197,7 @@ fn g2_at(
 ) -> Vec<f64> {
     let (q, o, v) = DIMS;
     let (ring, stream) = (ForkStream::new(0), gpu.stream());
-    let up = |y: &[f64]| upload(budget, 0, stream, y);
+    let up = |y: &[f64]| upload(budget, 0, stream, y).unwrap();
     let [b_oo, b_ov, b_vo, b_vv] = &x.blocks;
     let (u, g, [f_ov, fp_oo, fp_vv]) = turn_blocks((0, o, v, q), &amps.t2, b_ov, &x.fock);
     let (t2, u, l1, l2, g) = (up(&amps.t2), up(&u), up(&amps.l1), up(&amps.l2), up(&g));
@@ -244,7 +225,7 @@ fn g2_at(
         .unwrap(),
     );
     let mut rows = vec![0.0; phase.out_len()];
-    phase.gather(&[download(budget, 0, stream, &out)], &mut rows);
+    phase.gather(&[download(budget, 0, stream, &out).unwrap()], &mut rows);
 
     let ladder = LadderPhase::new(q, o, v, usize::MAX).unwrap();
     let mut slices = vec![f64::NAN; ladder.slices_len()];
@@ -307,7 +288,7 @@ fn tangent(
     let mut shares = Vec::new();
     for (k, (gpu, tasks)) in gpus.iter().zip(dealt.iter_mut()).take(n).enumerate() {
         let stream = gpu.stream();
-        let up = |y: &[f64]| upload(budget, k, stream, y);
+        let up = |y: &[f64]| upload(budget, k, stream, y).unwrap();
         let (t2, d_u, l1, l2) = (up(&amps.t2), up(&u), up(&amps.l1), up(&amps.l2));
         let (oo, ov, vo) = (up(b_oo), up(b_ov), up(b_vo));
         let (gx, oox, ovx, vox) = (up(&g_x), up(x_oo), up(x_ov), up(x_vo));
@@ -335,7 +316,7 @@ fn tangent(
             )
             .unwrap(),
         );
-        shares.push(download(budget, k, stream, &out));
+        shares.push(download(budget, k, stream, &out).unwrap());
 
         // The ladder's share: the mixed walk over the exchanged slabs.
         let mut scratch = budget.device::<f64>(k, ladder.device_len());
@@ -370,7 +351,11 @@ fn tangent(
 /// The seeded case: t2, λ, the integrals at t and their tangent.
 fn case() -> (Amplitudes, Integrals, Integrals) {
     let (_, o, v) = DIMS;
-    let l1 = seeded(o * v, 7).iter().map(|x| 0.5 * x).collect();
+    let l1 = Seeded::splitmix64(7)
+        .uniform(o * v)
+        .iter()
+        .map(|x| 0.5 * x)
+        .collect();
     let amps = Amplitudes {
         t2: symmetric(5),
         l1,
@@ -418,7 +403,7 @@ fn the_tangent_is_g2s_central_difference_in_its_integrals() {
         }
         let got = tangent(&budget, &[&*held], (cut, ladder, n), (&amps, &x, &dx));
         let miss = relative(&got, &want);
-        let largest = want.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+        let largest = max_abs(&want);
         println!("{what}'s tangent against its central difference: {miss:.1e} relative");
         assert!(largest > 1.0, "{what}'s tangent is not trivial: {largest}");
         assert!(miss <= BAR, "{what}: {miss:e}");
@@ -494,7 +479,7 @@ fn t2_tangent(
     let mut shares = Vec::new();
     for (k, gpu) in gpus.iter().enumerate().take(n) {
         let stream = gpu.stream();
-        let up = |y: &[f64]| upload(budget, k, stream, y);
+        let up = |y: &[f64]| upload(budget, k, stream, y).unwrap();
         let (t2x, ux, l1, l2, gd) = (up(t2_x), up(&u_x), up(&amps.l1), up(&amps.l2), up(&g));
         let (oo, vv) = (up(&phi_oo), up(&phi_vv));
         let mut scratch = budget.device::<f64>(k, phase.device_len());
@@ -518,7 +503,7 @@ fn t2_tangent(
             )
             .unwrap(),
         );
-        shares.push(download(budget, k, stream, &out));
+        shares.push(download(budget, k, stream, &out).unwrap());
     }
     let mut rows = vec![0.0; phase.out_len()];
     phase.gather(&shares, &mut rows);
@@ -558,7 +543,7 @@ fn g2s_t2_tangent_is_its_central_difference_in_t2() {
     }
     let got = t2_tangent(&budget, &[&*held], (plain, 1), (&amps, &x, &dt));
     let miss = relative(&got, &want);
-    let largest = want.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    let largest = max_abs(&want);
     println!("g2's tangent in t2 against its central difference: {miss:.1e} relative");
     assert!(largest > 1.0, "the tangent is not trivial: {largest}");
     assert!(miss <= BAR, "{miss:e}");
@@ -623,9 +608,10 @@ fn orbitals() -> (usize, usize) {
 }
 
 /// `n` seeded `n_mo × n_mo` matrices, each symmetric, at `scale`.
+// Not `Seeded::symmetric`: the scale is folded into the half, `(½ scale)(x + xᵀ)`.
 fn symmetric_rows(n: usize, seed: u64, scale: f64) -> Vec<f64> {
     let (_, m) = orbitals();
-    let s = seeded(n * m * m, seed);
+    let s = Seeded::splitmix64(seed).uniform(n * m * m);
     let mut out = vec![0.0; s.len()];
     for r in 0..n {
         for p in 0..m {
@@ -638,19 +624,10 @@ fn symmetric_rows(n: usize, seed: u64, scale: f64) -> Vec<f64> {
     out
 }
 
-/// `a b`, both `n_mo × n_mo` row-major.
+/// `a b`, both `n_mo × n_mo` row-major: column-major `bᵀ aᵀ`.
 fn mul(a: &[f64], b: &[f64]) -> Vec<f64> {
     let (_, m) = orbitals();
-    let mut out = vec![0.0; m * m];
-    for p in 0..m {
-        for r in 0..m {
-            let x = a[p * m + r];
-            for q in 0..m {
-                out[p * m + q] += x * b[r * m + q];
-            }
-        }
-    }
-    out
+    matmul(b, a, m, m, m)
 }
 
 /// `a + s b`.
@@ -810,7 +787,13 @@ struct Case1 {
 
 fn case1() -> Case1 {
     let (q, o, v) = DIMS;
-    let tenth = |seed| seeded(o * v, seed).iter().map(|x| 0.1 * x).collect();
+    let tenth = |seed| {
+        Seeded::splitmix64(seed)
+            .uniform(o * v)
+            .iter()
+            .map(|x| 0.1 * x)
+            .collect()
+    };
     Case1 {
         t1: tenth(61),
         t1_x: tenth(67),
@@ -818,8 +801,8 @@ fn case1() -> Case1 {
         b_x: symmetric_rows(q, 73, 1.0),
         h: symmetric_rows(1, 79, 1.0),
         h_x: symmetric_rows(1, 83, 1.0),
-        lad: seeded(q * v * v, 89),
-        lad_x: seeded(q * v * v, 97),
+        lad: Seeded::splitmix64(89).uniform(q * v * v),
+        lad_x: Seeded::splitmix64(97).uniform(q * v * v),
     }
 }
 
@@ -844,7 +827,7 @@ fn g1_run(
     let mut dealt = phase.deal_lambda(n, &mut shares);
     for (k, (gpu, tasks)) in gpus.iter().zip(dealt.iter_mut()).take(n).enumerate() {
         let stream = gpu.stream();
-        let up = |y: &[f64]| upload(budget, k, stream, y);
+        let up = |y: &[f64]| upload(budget, k, stream, y).unwrap();
         let (t1, t2, l1, l2) = (up(t1), up(&amps.t2), up(&amps.l1), up(&amps.l2));
         let mut scratch = budget.device::<f64>(k, phase.device_len());
         stream.fill(&mut scratch, 0xFF).unwrap();
@@ -949,7 +932,7 @@ fn g1s_tangent_is_its_central_difference_in_its_integrals() {
             Some((&rows_x, &c.lad_x, &h_x)),
         );
         let miss = relative(&got, &want);
-        let largest = want.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+        let largest = max_abs(&want);
         println!("{what}'s tangent against its central difference: {miss:.1e} relative");
         assert!(largest > 1.0, "{what}'s tangent is not trivial: {largest}");
         assert!(miss <= BAR, "{what}: {miss:e}");
@@ -1002,7 +985,7 @@ fn the_whole_gs_tangent_is_the_second_difference_of_l_omega() {
     let (ledger, gpus) = cards(1);
     let budget = ledger.budget("test");
     let held = gpus[0].lock().unwrap();
-    let r1 = seeded(o * v, 101);
+    let r1 = Seeded::splitmix64(101).uniform(o * v);
     let r2 = symmetric(103);
     let plain = LambdaPhase::new(q, o, v, usize::MAX).unwrap().homogeneous();
     let density = widest_density().homogeneous();
@@ -1027,7 +1010,7 @@ fn the_whole_gs_tangent_is_the_second_difference_of_l_omega() {
     let difference = |h: f64| {
         (pairing(&axpy(&c.t1, h, &c.t1_x)) - pairing(&axpy(&c.t1, -h, &c.t1_x))) / (2.0 * h)
     };
-    let want = (4.0 * difference(1e-3) - difference(2e-3)) / 3.0;
+    let want = extrapolated(difference(1e-3), difference(2e-3));
 
     let zero_b = vec![0.0; c.b.len()];
     let (rows, rows_x) = dressed(&c.t1, &c.b, Some((&zero_b, &c.t1_x)));

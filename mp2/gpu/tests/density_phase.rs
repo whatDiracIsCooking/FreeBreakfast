@@ -13,10 +13,12 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use fb_core::testing::fast_tests;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, assert_within, fast_tests};
+use fb_core_gpu::budget::{Budget, DeviceBuf};
+use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::flow::fan_out;
+use fb_core_gpu::testing::{download, ledger, upload};
 use fb_mp2::{DensityPhase, PairPhase, sum};
 
 /// 480 auxiliary functions, 7 active occupied orbitals and 130 virtuals:
@@ -37,34 +39,15 @@ fn bar_factor() -> f64 {
     (o * o * v * v) as f64 * f64::EPSILON
 }
 
-/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
-/// `values` on GPU `gpu`'s device, through `stream`, synced.
-fn device_on(budget: &Budget<'_>, gpu: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(gpu, values.len());
-    let mut staged = budget.pinned::<f64>(gpu, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
 /// The seeded inputs: `B_ia` with entries of order one, the occupied
 /// energies in [-2, -0.5] and the virtual ones in [0.5, 3], so every
 /// denominator is at most -2.
 fn inputs() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let (q, o, v) = DIMS;
-    let mut state = 2593;
-    let b_ia = (0..q * o * v).map(|_| uniform(&mut state)).collect();
-    let eps_occ = (0..o).map(|_| -1.25 + 0.75 * uniform(&mut state)).collect();
-    let eps_vir = (0..v).map(|_| 1.75 + 1.25 * uniform(&mut state)).collect();
+    let mut rng = Seeded::splitmix64(2593);
+    let b_ia = rng.uniform(q * o * v);
+    let eps_occ = (0..o).map(|_| -1.25 + 0.75 * rng.next_f64()).collect();
+    let eps_vir = (0..v).map(|_| 1.75 + 1.25 * rng.next_f64()).collect();
     (b_ia, eps_occ, eps_vir)
 }
 
@@ -168,23 +151,6 @@ fn host_densities(
     (gamma, p_ij, p_ab)
 }
 
-/// The largest magnitude of `of`.
-fn largest(of: &[f64]) -> f64 {
-    of.iter().fold(0.0, |m, x| m.max(x.abs()))
-}
-
-/// Every element of `got` within `bar` of `expected`'s, naming the first
-/// that is not; a NaN fails.
-fn assert_close(what: &str, name: &str, got: &[f64], expected: &[f64], bar: f64) {
-    assert_eq!(got.len(), expected.len(), "{what}: {name}");
-    for (at, (g, e)) in got.iter().zip(expected).enumerate() {
-        assert!(
-            (g - e).abs() <= bar,
-            "{what}: {name}[{at}] is {g} against {e}, bar {bar:e}"
-        );
-    }
-}
-
 /// The three grants of the cases below, in bytes, with the width and the
 /// regime each gives: everything, so `B_ia` is resident and the walk one
 /// block; `B_ia` beside two orbitals' Γ and row, resident in blocks of
@@ -271,11 +237,10 @@ fn dealt(
                 &mut blocks,
             )?;
             drop(home);
-            let out = budget.pinned::<f64>(k, 2 * o * o);
-            let read = held.stream().download(out, &pairs)?.sync()?;
+            let read = download(budget, k, held.stream(), &pairs)?;
             // The scratch is freed after the stream's last work on it.
             held.stream().sync()?;
-            Ok(read.to_vec())
+            Ok(read)
         },
     )
     .unwrap();
@@ -330,8 +295,8 @@ fn cards<'a>(
     (gpus.iter().enumerate())
         .map(|(k, gpu)| {
             let held = gpu.lock().unwrap();
-            let d_occ = device_on(budget, k, held.stream(), eps_occ);
-            let d_vir = device_on(budget, k, held.stream(), eps_vir);
+            let d_occ = upload(budget, k, held.stream(), eps_occ).unwrap();
+            let d_vir = upload(budget, k, held.stream(), eps_vir).unwrap();
             (held, ForkStream::new(0), d_occ, d_vir)
         })
         .collect()
@@ -367,11 +332,10 @@ fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
     let (q, o, v) = DIMS;
     let (b_ia, eps_occ, eps_vir) = inputs();
     let (gamma, p_ij, p_ab) = host_densities(&b_ia, &eps_occ, &eps_vir);
-    let bars = [&gamma, &p_ij, &p_ab].map(|of| bar_factor() * largest(of));
+    let bars = [&gamma, &p_ij, &p_ab].map(|of| bar_factor() * max_abs(of));
     assert!(bars.iter().all(|&bar| bar > 0.0), "{bars:?}");
 
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     fb_core_gpu::check_library().unwrap();
     fb_mp2::check_library().unwrap();
@@ -399,10 +363,9 @@ fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
             )
             .unwrap();
         drop(staging);
-        let out = budget.pinned::<f64>(0, 2 * o * o);
-        let got = held.stream().download(out, &pairs).unwrap().sync().unwrap();
+        let got = download(&budget, 0, held.stream(), &pairs).unwrap();
         let [e_os, e_ss] = sum(&got, o);
-        (got.to_vec(), e_os + e_ss)
+        (got, e_os + e_ss)
     };
     assert!(e_corr < -1.0, "E_corr = {e_corr}");
 
@@ -414,9 +377,9 @@ fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
         assert!(phase.device_len() * words <= grant, "{what}");
 
         let (got_gamma, got_ij, got_ab, got_pairs) = dealt(&phase, &budget, &mut cards, 1, &b_ia);
-        assert_close(&what, "Γ", &got_gamma, &gamma, bars[0]);
-        assert_close(&what, "P_ij", &got_ij, &p_ij, bars[1]);
-        assert_close(&what, "P_ab", &got_ab, &p_ab, bars[2]);
+        assert_within(&format!("{what}: Γ"), &got_gamma, &gamma, bars[0]);
+        assert_within(&format!("{what}: P_ij"), &got_ij, &p_ij, bars[1]);
+        assert_within(&format!("{what}: P_ab"), &got_ab, &p_ab, bars[2]);
 
         let energy: f64 = got_gamma.iter().zip(&b_ia).map(|(g, b)| g * b).sum();
         assert!(
@@ -472,9 +435,7 @@ fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
 fn two_gpus_shares_give_the_one_gpu_runs_gamma_and_densities() {
     let (q, o, v) = DIMS;
     let (b_ia, eps_occ, eps_vir) = inputs();
-    let devices = [0, 0];
-    let caps = Caps::read(&devices, &[None, None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices.to_vec(), false);
+    let ledger = ledger(&[0, 0]).unwrap();
     let budget = ledger.budget("test");
     fb_core_gpu::check_library().unwrap();
     fb_mp2::check_library().unwrap();
@@ -491,9 +452,9 @@ fn two_gpus_shares_give_the_one_gpu_runs_gamma_and_densities() {
             ("P_ij", &two.1, &one.1),
             ("P_ab", &two.2, &one.2),
         ] {
-            let bar = bar_factor() * largest(expected);
+            let bar = bar_factor() * max_abs(expected);
             assert!(bar > 0.0, "{what}: {name}");
-            assert_close(&what, name, got, expected, bar);
+            assert_within(&format!("{what}: {name}"), got, expected, bar);
         }
         let bar = bar_factor() * largest_pair(&one.3);
         assert!(bar > 0.0, "{what}: the pair energies");

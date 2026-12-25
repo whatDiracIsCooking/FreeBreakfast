@@ -54,12 +54,14 @@ use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::testing::fast_tests;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, Span};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
+use fb_core::primitives::max_abs;
+use fb_core::testing::{fast_tests, max_abs_diff};
+use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Lease, Ledger, LockId, Span};
+use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, GpuStreams, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{download, ledger, upload};
 use fb_core_gpu::turn_read;
 
 /// What a run reads: the row's cut, the orbital energies, the MO store,
@@ -216,6 +218,7 @@ impl Step<Run> for Xi {
 /// Each coordinate's ξ over `gpus` logical GPUs of card 0.
 fn run(case: Case, gpus: usize) -> Vec<f64> {
     let devices = vec![0; gpus];
+    // Not fb_core_gpu::testing::ledger: every buffer NaN-filled.
     let caps = Caps::read(&devices, &vec![None; gpus], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, devices.clone(), true),
@@ -274,15 +277,8 @@ fn case(row: &str, name: &str, limit: u64) -> (Case, Vec<f64>) {
 
 /// The largest magnitude of `a − b`, every element of `a` finite.
 fn largest(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
     assert!(a.iter().all(|x| x.is_finite()), "an element not written");
-    (a.iter().zip(b)).fold(0.0, |m: f64, (x, y)| m.max((x - y).abs()))
-}
-
-/// `buf` on the host, synced.
-fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f64> {
-    let out = budget.pinned::<f64>(0, buf.len());
-    stream.download(out, buf).unwrap().sync().unwrap().to_vec()
+    max_abs_diff(a, b)
 }
 
 /// Ω `[Ω2, Ω1]` at `case`'s t, the store `B + s Bˣ` and `h + s hˣ`
@@ -292,14 +288,12 @@ fn omega_at(case: &Case, (b_x, h_x): (&[Vec<f64>; 3], &[f64]), s: f64) -> Vec<f6
     let c = case.cut;
     let (q, f, o, v) = (c.q, c.f, c.o, c.v);
     let n = f + o + v;
-    let devices = vec![0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let guard = GpuResources::new(0, 0);
     let gpu = guard.lock().unwrap();
     let (ring, stream) = (ForkStream::new(0), gpu.stream());
-    let up = |y: &[f64]| common::upload(&budget, 0, stream, y);
+    let up = |y: &[f64]| upload(&budget, 0, stream, y).unwrap();
     let store: Vec<Vec<f64>> = (0..3)
         .map(|k| {
             (case.store[k].iter().zip(&b_x[k]))
@@ -366,7 +360,7 @@ fn omega_at(case: &Case, (b_x, h_x): (&[Vec<f64>; 3], &[f64]), s: f64) -> Vec<f6
         ))
         .unwrap(),
     );
-    let rows = download(&budget, stream, &out);
+    let rows = download(&budget, 0, stream, &out).unwrap();
     let ladder = LadderPhase::new(q, o, v, usize::MAX).unwrap();
     let mut slices = vec![f64::NAN; ladder.slices_len()];
     let mut dealt = ladder.deal(1, &mut slices);
@@ -451,7 +445,7 @@ fn xi_is_omegas_central_difference_and_the_harness_tangent() {
             stencil.extend(plus.iter().zip(&minus).map(|(p, m)| 0.5 * (p - m)));
         }
         let got = run(case, 2);
-        let scale = stencil.iter().fold(0.0, |m: f64, x| m.max(x.abs()));
+        let scale = max_abs(&stencil);
         let (exact, convention) = (
             largest(&got, &stencil) / scale,
             largest(&got, &harness) / scale,

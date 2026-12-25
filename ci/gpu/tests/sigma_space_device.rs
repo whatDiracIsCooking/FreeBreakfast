@@ -22,31 +22,19 @@ mod oracles;
 
 use fb_ci::sigma::{Layout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
-};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part};
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, max_abs_diff};
+use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger};
+use fb_core_gpu::device::{GpuResources, Stream, part};
+use fb_core_gpu::testing::{download, upload};
 use oracles::space::{host_diagonal_space, host_rdm1_space, host_sigma_space};
-
-/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
 
 /// A seeded H over n orbitals: `h_eff` symmetric and `eri` with the
 /// 8-fold symmetry, entries of order one.
 fn integrals(n: usize, seed: u64) -> (Vec<f64>, Vec<f64>) {
-    let mut state = seed;
-    let raw_h: Vec<f64> = (0..n * n).map(|_| uniform(&mut state)).collect();
-    let h = (0..n * n)
-        .map(|i| 0.5 * (raw_h[i] + raw_h[(i % n) * n + i / n]))
-        .collect();
-    let raw: Vec<f64> = (0..n.pow(4)).map(|_| uniform(&mut state)).collect();
+    let mut rng = Seeded::splitmix64(seed);
+    let h = rng.symmetric(n);
+    let raw = rng.uniform(n.pow(4));
     let at = |t: usize, u: usize, v: usize, w: usize| raw[((t * n + u) * n + v) * n + w];
     let mut eri = vec![0.0; n.pow(4)];
     for t in 0..n {
@@ -70,8 +58,8 @@ fn integrals(n: usize, seed: u64) -> (Vec<f64>, Vec<f64>) {
 }
 
 /// A block of `k` random unit vectors of `dim`.
-fn unit_block(dim: usize, k: usize, state: &mut u64) -> Vec<f64> {
-    let mut x: Vec<f64> = (0..dim * k).map(|_| uniform(state)).collect();
+fn unit_block(dim: usize, k: usize, rng: &mut Seeded) -> Vec<f64> {
+    let mut x = rng.uniform(dim * k);
     for v in x.chunks_mut(dim) {
         let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
         v.iter_mut().for_each(|a| *a /= norm);
@@ -80,37 +68,18 @@ fn unit_block(dim: usize, k: usize, state: &mut u64) -> Vec<f64> {
 }
 
 /// `max |a − b|` over `max |b|`.
+// Not `relative_diff`: an all-zero `b` is floored at the least positive double.
 fn relative(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len());
-    let top = b.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    let off = a
-        .iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    off / top.max(f64::MIN_POSITIVE)
+    let top = max_abs(b);
+    max_abs_diff(a, b) / top.max(f64::MIN_POSITIVE)
 }
 
 /// The ledger's budget on GPU 0, the library checked.
 fn ledger() -> Ledger {
     fb_ci::check_library().unwrap();
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
-
-/// `values` on GPU 0, synced.
-fn device(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(0, values.len());
-    let mut staged = budget.pinned::<f64>(0, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// `d` read back to the host, after `stream` drains.
-fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 /// A restricted space: its two sets, built at one more hole and electron
@@ -212,7 +181,7 @@ fn run(
             .unwrap(),
     );
     let dim = sigma.dim(Layout::Full);
-    let xd = device(budget, stream, x);
+    let xd = upload(budget, 0, stream, x).unwrap();
     let mut y = budget.device::<f64>(0, x.len());
     let mut scratch = budget.device::<f64>(0, sigma.scratch_len(Layout::Full));
     sigma
@@ -236,12 +205,12 @@ fn run(
                     &mut scratch,
                 )
                 .unwrap();
-            read(budget, stream, &gamma)
+            download(budget, 0, stream, &gamma).unwrap()
         })
         .collect();
     Run {
-        sigma: read(budget, stream, &y),
-        diagonal: read(budget, stream, &diagonal),
+        sigma: download(budget, 0, stream, &y).unwrap(),
+        diagonal: download(budget, 0, stream, &diagonal).unwrap(),
         rdm1,
     }
 }
@@ -331,8 +300,8 @@ fn the_restricted_space_matches_the_host_oracles() {
     for (name, r, (e_core, h, eri)) in &cases {
         let dim = r.space.dimension();
         assert!(r.space.blocks().len() > 1, "{name}: a space of one block");
-        let mut state = 17 + dim as u64;
-        let x = unit_block(dim, 2, &mut state);
+        let mut rng = Seeded::splitmix64(17 + dim as u64);
+        let x = unit_block(dim, 2, &mut rng);
         let got = run(
             (&budget, &gpu),
             (&r.alpha, &r.beta),
@@ -392,16 +361,11 @@ fn sigma_matches_the_masked_fci() {
             (0.0, &h, &eri),
             &vectors,
         );
-        let off = |a: &[f64], b: &[f64]| {
-            a.iter()
-                .zip(b)
-                .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
-        };
-        let err = off(&got.diagonal, &gather(&values(&case["hdiag"])));
+        let err = max_abs_diff(&got.diagonal, &gather(&values(&case["hdiag"])));
         assert!(err < 1e-10, "{name}: diagonal off by {err:e}");
         let dim = dets.len();
         for (j, sigma) in case["sigmas"].as_array().unwrap().iter().enumerate() {
-            let err = off(&got.sigma[j * dim..(j + 1) * dim], &gather(&values(sigma)));
+            let err = max_abs_diff(&got.sigma[j * dim..(j + 1) * dim], &gather(&values(sigma)));
             assert!(err < 1e-10, "{name}, vector {j}: sigma off by {err:e}");
             checked += 1;
         }
@@ -447,8 +411,8 @@ fn a_space_no_limit_restricts_is_the_cas() {
         }
         let (h, eri) = integrals(n, 5531 + n as u64 + na as u64);
         let e_core = 1.75;
-        let mut state = 29 + dim as u64;
-        let x = unit_block(dim, 2, &mut state);
+        let mut rng = Seeded::splitmix64(29 + dim as u64);
+        let x = unit_block(dim, 2, &mut rng);
         // The same vectors in the CAS's order.
         let mut x_cas = vec![0.0; x.len()];
         for (j, c) in x.chunks(dim).enumerate() {

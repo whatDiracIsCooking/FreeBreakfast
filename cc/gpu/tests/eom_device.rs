@@ -223,6 +223,7 @@ fn formaldehyde_with_its_cores_frozen_matches_pyscf() {
         },
     };
     let devices = [0];
+    // Not fb_core_gpu::testing::ledger: every buffer NaN-filled.
     let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), true),
