@@ -54,7 +54,7 @@ the propagator, and a file names another.
 | `Propagator` | `Midpoint` | `Orthonormal { cut: 1e-6 }` with `Crude` | Keeps the norm to rounding and runs a near-dependent basis. `Midpoint` loses 1.3e-4 of the norm on the wide cut at dt = 2, and 6.4 % on ethylene at dt = 10 (`experimental/aims-pyscf/README.md`, "Mode `Crude`"). No table shows a better population from one TBF. A swarm wants a cut of 1e-3: at 1e-6 the cuts' lattices of 33 fail, at 1e-3 they are within 0.010 of the grid ("Where a refusal looks, and why 33 fails") |
 | Refusal rule, `Spawning::span` | on | on | From one TBF the two rules are within a standard error ("The engine on pyrazine"). For a swarm it is the wrong one; off, with the cut above, is the one that settled |
 | `Spawning::tested` | `Spawn` | `Spawn` | On the cuts `Path` changes 1 row of 24, and `Entry` lowers the largest error on one and raises it on the other, at up to 1.5 times the evaluations ("Where a refusal looks, and why 33 fails") |
-| `Spawning::cap` | 20 | 20; 40 or 60 where the evaluations can be paid | Pyrazine's samples fill it at 20, 40 and 60. From 20 to 60 the error falls by a quarter, 0.043 to 0.033 and 0.050 to 0.039, for 2.3 times the evaluations, and is not shown to have settled ("The modes at the TBFs' own centres, and the cap") |
+| `Spawning::cap` | 20 | 20; 40 or 60 where the evaluations can be paid | Pyrazine's samples fill it at 20, 40 and 60. From 20 to 60 the error falls by a quarter, 0.043 to 0.033 and 0.050 to 0.039, for 2.3 times the evaluations ("The modes at the TBFs' own centres, and the cap"). At 100 it is no smaller than at 60, for 1.4 times those ("What the rest of the samples' error is") |
 | `Selection` | none | none | On pyrazine in mode `Crude` it saves 3 to 24 % of the evaluations and needs 1.6 to 3.5 times the samples, whatever the `epsilon` ("Selection in mode `Crude`"); on the cone 20 to 27 % for 1.7 times ("Selection on the cone") |
 | `Settings::prune` | none | none | On pyrazine it finds two dead TBFs in 30 samples and saves nothing ("Pruning dead TBFs"). On ethylene to t = 400 none could be removed at its default `time` (`experimental/aims-pyscf/README.md`, "The ensemble again, three ways") |
 | `Settings::flip` | `Refuse` | `Refuse` for samples; `Follow` to run a lattice on the symmetry plane | It removes the refusal and not the error: followed, the cone's lattices of 1, 3 and 5 put everything below, 0.41 to 0.42 over the grid ("A state that exchanges whole"). On two drawn models every sample then finishes, and the errors with the lost ones in are smaller in eleven comparisons of twelve and larger by a tenth of a standard error in one, where the rule asked for none ("The flips followed, on models 0 and 3") |
@@ -117,12 +117,12 @@ and what would move it:
   the state spawned to, and with it off a cut of 1e-6 keeps directions of `S` so
   near dependent that 33 TBFs fail. With `span` off and the cut at 1e-3 the lattices
   of 9 to 33 are within 0.010 of the grid on the two cuts that chose it; nothing
-  else was tried. Raising the cap on a sample's TBFs lowers the error, and has not
-  been shown to settle it.
+  else was tried. Raising the cap on a sample's TBFs lowers the error up to 60 and no
+  further at 100.
 - **Its error differs from model to model**, and is known on five.
   On pyrazine the lower state stays 0.06 to 0.12 short from 58 fs on, five standard
-  errors or more, so more samples do not help; a cap of 60 leaves about three
-  quarters of the error. On two of the drawn models it is 0.09 to 0.13 short, and it
+  errors or more, so more samples do not help; a cap of 60 or 100 leaves about three
+  quarters of the error or more. On two of the drawn models it is 0.09 to 0.13 short, and it
   misses a packet that comes back: on model 0 at 77 fs S1 is 0.61 to 0.64 in the
   three modes where the grid's is 0.24. A lifetime from it wants that beside it.
 - **One child, the default, is too few for a slow crossing by a potential:** 0.419
@@ -139,8 +139,12 @@ and what would move it:
 
 **What is not known**, in order of value:
 
-1. What the rest of the error of independent samples is: more TBFs than 60, the
-   one place and time a spawn is made at, or the elements.
+1. What the rest of the error of independent samples is. On pyrazine it is not more
+   TBFs than 60, not the elements, exact there, and none of three other rules for
+   where and when children are made lowers it ("What the rest of the samples' error
+   is"). Not measured is the average itself: Gaussians of the packet's width drawn from
+   its Wigner distribution have together twice its variance, so exact runs would not
+   average to the grid either. The same samples each on the grid would part the two.
 2. Why no mode follows a packet that comes back. The one such model of five is the
    one undecided, at 2.13 and 1.96 standard errors over 50 samples, and the samples
    a root flip takes are not what is missing: followed, S1 at 77 fs is still 0.61 to
@@ -272,7 +276,7 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 224 tests, 8 min in debug on 2 shared cores
+cargo test --locked                                # 227 tests, 8 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
@@ -282,7 +286,7 @@ cargo run --release --locked --bin <name>
 | `cut` | the 1D cuts against the grid, gated: its 78 lines are the toy's; `--model crossing`, two diabats a potential couples; `--field`, the wide cut under a pulse |
 | `cone` | the 2D cone; `--substeps`, `--selection`, `--crude` |
 | `saddle` | the toy's saddle-point rows |
-| `bath` | pyrazine, or another model by `--model`: `grid`, `starts`, `samples`, `swarms`; `family` draws the family |
+| `bath` | pyrazine, or another model by `--model`: `grid`, `starts`, `samples`, `swarms`, `elements`; `family` draws the family |
 | `converge` | swarms of growing size against the grid; `--tested`, `--track`, `--drop`, `--cut` |
 
 ## Masses: one per coordinate
@@ -742,6 +746,16 @@ at the region's start (refused under `Entry` and `Path`) and one midway (under
 On the cuts neither `Entry` nor `Path` is better by the criterion set, and `Path` is
 all but the spawn's test (`measurements.md`, "Where a refusal looks, and why 33
 fails"); `parent_floor` is not measured.
+
+**How many a region makes** (#7072). Two settings, unset by default, bound the
+children from the other side. `Spawning::repeats` is the most repeated ones a parent
+makes in one coupling region: 0 is `repeated` off, 1 a second child displaced in time
+from the first by as much as the overlap asks. `Spawning::overlap_cap` stands for the
+0.6 in every test above: nearer 1, the children come closer together. On pyrazine,
+at 20 TBFs, neither does better than the defaults (`measurements.md`, "What the
+rest of the samples' error is").
+`run::tests::a_region_makes_as_many_repeats_as_asked` has both, and a restart after
+the last child asked for.
 
 ## Refused steps retried finer (`refine`, `run::Settings::refine`)
 
