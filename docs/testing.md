@@ -1728,6 +1728,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_b_device.rs`: `the_qd_lagrangian_gradient_is_the_difference_at_the_check_geometries`; representatives `the_qd_unequal_b_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_b_shares_device.rs`: `the_qd_unequal_shares_are_their_terms_differences_and_hold_the_guard`; representatives `the_qd_unequal_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_couplings_device.rs`: `the_qd_unequal_couplings_are_the_numerators`; representatives `the_qd_unequal_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_invariant_device.rs`: `the_qd_body_meets_the_energies_at_unequal_weights_sc_and_pc`; representatives `the_committed_qd_unequal_total_meets_the_reference_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_lx_device.rs`: `the_qd_lagrangian_gradient_is_the_difference_term_by_term`; representatives `the_qd_unequal_lx_guard_fails_on_a_changed_term`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_multiplier_device.rs`: `the_qd_unequal_terms_hold_their_guard`; representatives `the_committed_qd_unequal_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_point_device.rs`: `the_qd_unequal_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_qd_unequal_guard_fails_on_a_changed_input`.

@@ -727,7 +727,7 @@ fn array(file: &str) -> Vec<f64> {
 
 /// Every unit Cartesian's stacks at `p` (the module's "The inputs"): ḣ,
 /// Ḃ, every root's raw ċ, κ the total and κ_nr.
-fn stacks(p: &Point) -> [Vec<f64>; 5] {
+pub(crate) fn stacks(p: &Point) -> [Vec<f64>; 5] {
     let w = &p.water;
     let m = w.n_mo;
     let pairs = Pairs::new(m, w.n_core, w.n_act).expect("the pairs");
@@ -756,7 +756,7 @@ fn stacks(p: &Point) -> [Vec<f64>; 5] {
 }
 
 /// T_abc of `t` (`n³` at `(A n + B) n + C`) along `(a, b, c)`.
-fn contract(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
+pub(crate) fn contract(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
     let n = a.len();
     let mut sum = 0.0;
     for i in 0..n {
@@ -808,31 +808,48 @@ impl Group {
     }
 }
 
+/// The plan at `p`'s state `qd` over `stacks` ([`stacks`]'), z^c,C
+/// `prefix`'s: `skeleton_second`, `rotation`, `product` and
+/// `multiplier_zc`, each `n³`, and the stencil's relative miss (the
+/// module's "The inputs", "The stencil").
+pub(crate) fn probe(
+    p: &Point,
+    qd: &Qd,
+    prefix: &str,
+    stacks: &[Vec<f64>; 5],
+) -> ([Vec<f64>; 4], f64) {
+    let n = p.coordinates();
+    let tag = match qd.contraction {
+        Contraction::Sc => "sc",
+        Contraction::Pc => "pc",
+    };
+    let zcx = array(&format!("{prefix}zcx_{tag}.npy"));
+    let extra = Extra {
+        contraction: qd.contraction,
+        weights: p.weights.clone(),
+        w: qd.w.clone(),
+        h_mo: p.h_mo.clone(),
+        b_mo: p.b_mo.clone(),
+        roots: p.roots.clone(),
+        zc: qd.zc.clone(),
+        stacks: stacks.clone(),
+        zcs: zcx[..zcx.len() / 2].to_vec(),
+    };
+    let water = p.water_at(&vec![0.0; n], p.water.c.clone());
+    let plan = water::run_on(water, p.case.bases, Probe, extra);
+    let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
+    got.expect("the probe ran")
+}
+
 /// Check (a) at `p` (the module's), its sets' files under `prefix`.
 fn check(p: &Point, prefix: &str) {
-    let n = p.coordinates();
     let dirs = directions(p);
     let one = |v: &[f64]| v.iter().map(|x| x.abs()).sum::<f64>();
     let stacks = stacks(p);
     for (qd, tag) in p.qd.iter().zip(["sc", "pc"]) {
         let qd: &Qd = qd;
         let start = std::time::Instant::now();
-        let zcx = array(&format!("{prefix}zcx_{tag}.npy"));
-        let extra = Extra {
-            contraction: qd.contraction,
-            weights: p.weights.clone(),
-            w: qd.w.clone(),
-            h_mo: p.h_mo.clone(),
-            b_mo: p.b_mo.clone(),
-            roots: p.roots.clone(),
-            zc: qd.zc.clone(),
-            stacks: stacks.clone(),
-            zcs: zcx[..zcx.len() / 2].to_vec(),
-        };
-        let water = p.water_at(&vec![0.0; n], p.water.c.clone());
-        let plan = water::run_on(water, p.case.bases, Probe, extra);
-        let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
-        let ([skeleton, rotation, product, multiplier_zc], stencil) = got.expect("the probe ran");
+        let ([skeleton, rotation, product, multiplier_zc], stencil) = probe(p, qd, prefix, &stacks);
         let at = format!("{prefix}{tag}");
         println!("{at}: the plan in {:.1} s", start.elapsed().as_secs_f64());
 
