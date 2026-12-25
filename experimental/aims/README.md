@@ -51,13 +51,14 @@ the propagator, and a file names another.
 |---|---|---|---|
 | Mode | none | `Crude` | On pyrazine it is 0.047 and 0.061 from the grid in the two populations (rms over 120 fs), and over the same samples at the same evaluations to 2 % `Vector` 0.147 and 0.228 and `Overlap` 0.180 and 0.278 ("The modes at the TBFs' own centres, and the cap"). Three of four drawn models with a bath side with it over both, and the fourth is undecided ("The choice of mode on the family"). On the cuts it is no better than they are, and on the cone its lead is under two standard errors |
 | `Elements` | `Centroid` | `Centres` where `Vector` or `Overlap` is run on a real backend | 6.3 and 3.5 times fewer evaluations on the cone for 2e-4 in the population, and no nearer or further on pyrazine by more than a standard error in `Vector` ("Elements from the TBFs' own centres"). `Crude` has its own |
-| `Propagator` | `Midpoint` | `Orthonormal { cut: 1e-6 }` with `Crude` | Keeps the norm to rounding and runs a near-dependent basis. `Midpoint` loses 1.3e-4 of the norm on the wide cut at dt = 2, and 6.4 % on ethylene at dt = 10 (`experimental/aims-pyscf/README.md`, "Mode `Crude`"). No table shows a better population |
-| Refusal rule, `Spawning::span` | on | on | From one TBF the two rules are within a standard error ("The engine on pyrazine"). For a swarm it is the wrong one, and the other is less wrong, not right |
+| `Propagator` | `Midpoint` | `Orthonormal { cut: 1e-6 }` with `Crude` | Keeps the norm to rounding and runs a near-dependent basis. `Midpoint` loses 1.3e-4 of the norm on the wide cut at dt = 2, and 6.4 % on ethylene at dt = 10 (`experimental/aims-pyscf/README.md`, "Mode `Crude`"). No table shows a better population from one TBF. A swarm wants a cut of 1e-3: at 1e-6 the cuts' lattices of 33 fail, at 1e-3 they are within 0.010 of the grid ("Where a refusal looks, and why 33 fails") |
+| Refusal rule, `Spawning::span` | on | on | From one TBF the two rules are within a standard error ("The engine on pyrazine"). For a swarm it is the wrong one; off, with the cut above, is the one that settled |
+| `Spawning::tested` | `Spawn` | `Spawn` | On the cuts `Path` changes 1 row of 24, and `Entry` lowers the largest error on one and raises it on the other, at up to 1.5 times the evaluations ("Where a refusal looks, and why 33 fails") |
 | `Spawning::cap` | 20 | 20; 40 or 60 where the evaluations can be paid | Pyrazine's samples fill it at 20, 40 and 60. From 20 to 60 the error falls by a quarter, 0.043 to 0.033 and 0.050 to 0.039, for 2.3 times the evaluations, and is not shown to have settled ("The modes at the TBFs' own centres, and the cap") |
 | `Selection` | none | none | On pyrazine in mode `Crude` it saves 3 to 24 % of the evaluations and needs 1.6 to 3.5 times the samples, whatever the `epsilon` ("Selection in mode `Crude`"); on the cone 20 to 27 % for 1.7 times ("Selection on the cone") |
 | `Settings::prune` | none | none | On pyrazine it finds two dead TBFs in 30 samples and saves nothing ("Pruning dead TBFs") |
 | `Settings::substeps` | 1 | 1; 4 where the electronic step is dear | "What the amplitude step costs" |
-| Start | one TBF | independent samples | No swarm tried on pyrazine is nearer in both populations, and none converges ("Does the basis converge to the grid?") |
+| Start | one TBF | independent samples | No swarm tried on pyrazine is nearer in both populations, and none converges there; on the cuts' lattices one does, at a cut of 1e-3 ("Where a refusal looks, and why 33 fails") |
 
 **What the choice rests on.** Five models with a bath carry the choice of mode:
 pyrazine and the four drawn ones, 0 to 3. Pyrazine and three of the four side with
@@ -72,11 +73,13 @@ over the samples that reach the end, which up to 9 of 50 on a drawn model do not
 
 **What it does not do.**
 
-- **It does not converge to the grid as initial TBFs are added**, in any mode, on
-  any model tried: a swarm is no route to convergence. For one, `span`, the
-  default refusal rule, is the wrong rule (it starves the state spawned to) and
-  its other setting fails at 33 TBFs. Raising the cap on a sample's TBFs lowers
-  the error, and has not been shown to settle it.
+- **With the settings above it does not converge to the grid as initial TBFs are
+  added**, in any mode, on any model tried. `span`, the default refusal rule, starves
+  the state spawned to, and with it off a cut of 1e-6 keeps directions of `S` so
+  near dependent that 33 TBFs fail. With `span` off and the cut at 1e-3 the lattices
+  of 9 to 33 are within 0.010 of the grid on the two cuts that chose it; nothing
+  else was tried. Raising the cap on a sample's TBFs lowers the error, and has not
+  been shown to settle it.
 - **Its error differs from model to model**, and is known on five.
   On pyrazine the lower state stays 0.06 to 0.12 short from 58 fs on, five standard
   errors or more, so more samples do not help; a cap of 60 leaves about three
@@ -96,16 +99,18 @@ over the samples that reach the end, which up to 9 of 50 on a drawn model do not
 
 1. What the rest of the error of independent samples is: more TBFs than 60, the
    one place and time a spawn is made at, or the elements.
-2. Why a swarm fails at 33 TBFs with `span` off. `S` is near-dependent there and up
-   to 7e-2 of the norm is projected out; whether that is the cause, the lattice's
-   outer TBFs or the step is open.
-3. How much of the swarms' error is the step's: half of dt took one narrow-cut row
-   of 15 from −0.108 to −0.011, and 33 was not tried.
+2. Whether `span` off and the cut at 1e-3, which settles the cuts' lattices of 9 to
+   33, does the same for drawn sets, the cone and pyrazine, and which cut to take. At
+   33 it was neither the step nor the outer TBFs ("Where a refusal looks, and why 33
+   fails").
+3. How much of a drawn set's error is the step's. A lattice of 15's is all but
+   0.005 (−0.108 to −0.004 at dt/4 on the narrow cut); at 33, at the cut 1e-6, a
+   smaller step did not help.
 4. Whether a cap above 60 changes the cone, most of whose swarms from 3 TBFs on
    reach it.
-5. Whether a refusal that looks at more of the child's path than the spawn does
-   better than either rule: `Spawning::tested` and `Spawning::parent_floor` below
-   are built and not measured.
+5. Whether a child tested at its entry helps where little is spawned: on the cuts
+   `Tested::Entry` takes the narrow lattice of 3 from −0.488 to +0.006 and is no
+   better at the largest. `Spawning::parent_floor` is not measured.
 6. Whether the choice of mode holds on the samples that are lost to a root flip,
    and where the packet comes back: the one such model of five is the one
    undecided, and no mode follows the return.
@@ -194,7 +199,7 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 199 tests, 10 min in debug on 2 shared cores
+cargo test --locked                                # 200 tests, 10 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
@@ -205,7 +210,7 @@ cargo run --release --locked --bin <name>
 | `cone` | the 2D cone; `--substeps`, `--selection`, `--crude` |
 | `saddle` | the toy's saddle-point rows |
 | `bath` | pyrazine, or another model by `--model`: `grid`, `starts`, `samples`, `swarms`; `family` draws the family |
-| `converge` | swarms of growing size against the grid |
+| `converge` | swarms of growing size against the grid; `--tested`, `--track`, `--drop`, `--cut` |
 
 ## Masses: one per coordinate
 
@@ -510,7 +515,9 @@ which is not divided back in. It works in every coupling mode and with every
 the checkpoint.
 
 A basis with directions near the cut takes 1e-6 or 1e-4 rather than 1e-8: the
-rounding left in the norm grows as the cut shrinks. On the cone the drift is
+rounding left in the norm grows as the cut shrinks. A swarm takes 1e-3: what is kept
+near 1e-6 carries the elements' errors into the amplitudes (`measurements.md`,
+"Where a refusal looks, and why 33 fails"). On the cone the drift is
 4e-13 against `Midpoint`'s 3.8e-5, at the same order in the amplitudes
 (`measurements.md`, the same title).
 
@@ -603,7 +610,9 @@ forward it returns to those points to rounding only.
 `run::tests::a_child_is_tested_where_it_is_asked_to_be` has a TBF the child crosses
 at the region's start (refused under `Entry` and `Path`) and one midway (under
 `Path` alone), with the counts; `a_resumed_run_repeats_its_refusals` the restart.
-Neither setting is measured on a model yet.
+On the cuts neither `Entry` nor `Path` is better by the criterion set, and `Path` is
+all but the spawn's test (`measurements.md`, "Where a refusal looks, and why 33
+fails"); `parent_floor` is not measured.
 
 ## Refused steps retried finer (`refine`, `run::Settings::refine`)
 

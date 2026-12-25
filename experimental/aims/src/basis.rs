@@ -231,6 +231,11 @@ impl Matrix {
         worst
     }
 
+    /// The eigenvalues of the Hermitian part, ascending.
+    pub fn eigenvalues(&self) -> Vec<f64> {
+        Spectrum::new(self).values
+    }
+
     /// The largest `|A_ij|`.
     pub fn max_abs(&self) -> f64 {
         self.data.iter().map(|x| x.norm()).fold(0.0, f64::max)
@@ -1003,7 +1008,7 @@ impl<C: Clone> Basis<C> {
 
     /// `S` at the current points, 0 between states but in mode
     /// [`Coupling::Crude`]; panics as [`Basis::populations`].
-    pub(crate) fn overlap(&self) -> Cow<'_, Matrix> {
+    pub fn overlap(&self) -> Cow<'_, Matrix> {
         if self.mode == Coupling::Crude {
             return self.coupled();
         }

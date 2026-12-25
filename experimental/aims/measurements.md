@@ -7,8 +7,9 @@ it says otherwise. `note.md §n` is the toy's note, as in the README.
 
 **In one paragraph.** From independent samples mode `Crude` is the nearest to the
 grid on pyrazine and no better than the others on the cuts ("The engine on
-pyrazine", "Does the basis converge to the grid?"). No mode converges as initial
-TBFs are added. The amplitude step, the kept evaluations, a restart and a refined
+pyrazine", "Does the basis converge to the grid?"). As initial
+TBFs are added no mode converges at the shipped cut of `S`; at 1e-3 mode `Crude`
+settles on the cuts' lattices ("Where a refusal looks, and why 33 fails"). The amplitude step, the kept evaluations, a restart and a refined
 interval are each held to an identity or an order by a test.
 
 ## The linear-vibronic model and the grid
@@ -713,7 +714,9 @@ projected out.
 
 **What it shows.**
 
-- **No mode converges to the grid as TBFs are added.** On the cuts, where no row
+- **No mode converges to the grid as TBFs are added**, at this cut of `S` (at 1e-3
+  `Crude` under `state` does on the cuts' lattices: "Where a refusal looks, and why
+  33 fails"). On the cuts, where no row
   reaches the cap, the error does not settle with the size in any mode, it is
   largest at 33 lattice TBFs in `Crude` under both rules, and every mode is
   further off at 15 Wigner TBFs than at 1.
@@ -889,7 +892,133 @@ at the same step.
   them at the start does; the projection's otherwise. If both do, both are named.
 - **The outer TBFs** are the members that hold less than 1e-3 of the packet each,
   `|⟨χ_i|ψ_0⟩|² < 1e-3`. Their amplitudes cannot say: the packet is itself a
-  member, and starts with all of it. On this lattice they are the 12 farthest.
+  member, and starts with all of it but for what the cut spreads. On this lattice they are the 12 farthest.
+
+```bash
+C="cargo run --release --locked --bin converge -- --threads 3 --mode crude --placement lattice"
+$C --model wide --size 33 --rule state --tested entry            # a row: 5 min; narrow 3; sizes to 15 under 25 s
+$C --model wide --size 33 --rule state --tested spawn --track 50 # by time; --dt 0.5 9 min, --dt 0.25 23 min
+$C --model wide --size 33 --rule state --tested spawn --track 50 --drop 1e-3   # 1 min
+$C --model wide --size 33 --rule state --tested spawn --track 50 --cut 1e-3    # 5 min
+```
+
+The times are with other builds on the 4 cores. A row is one thread's work.
+
+**Where a refusal looks.** Departure from the grid, then the children made. The
+spawn's rows at 15 and 33 under `span` are the earlier section's.
+
+| model | initial TBFs | span: spawn | entry | path | state: spawn | entry | path |
+|---|---|---|---|---|---|---|---|
+| wide | 1 | +0.0948, 1 | +0.0948, 1 | as spawn | +0.0948, 1 | +0.0948, 1 | as spawn |
+| wide | 3 | −0.1338, 2 | +0.0109, 3 | as spawn | +0.0109, 3 | +0.0109, 3 | as spawn |
+| wide | 5 | −0.0694, 3 | −0.0026, 4 | as spawn | −0.0026, 4 | −0.0026, 4 | as spawn |
+| wide | 9 | −0.3833, 3 | −0.1814, 4 | as spawn | −0.0142, 6 | −0.0142, 6 | as spawn |
+| wide | 15 | −0.3771, 4 | −0.2421, 6 | as spawn | +0.0052, 10 | +0.0052, 10 | as spawn |
+| wide | 33 | −0.5091, 4 | −0.4850, 7 | −0.5067, 4 | −0.1356, 20 | −0.1210, 18 | as spawn |
+| narrow | 1 | +0.0106, 1 | +0.0106, 1 | as spawn | +0.0106, 1 | +0.0106, 1 | as spawn |
+| narrow | 3 | −0.3446, 2 | +0.0059, 3 | as spawn | −0.4878, 2 | +0.0059, 3 | as spawn |
+| narrow | 5 | −0.2674, 3 | −0.0310, 4 | as spawn | −0.0310, 4 | −0.0310, 4 | as spawn |
+| narrow | 9 | −0.7842, 2 | −0.2685, 4 | as spawn | +0.0001, 6 | −0.0201, 7 | as spawn |
+| narrow | 15 | −0.8297, 4 | −0.6767, 6 | as spawn | −0.1077, 11 | −0.1589, 11 | as spawn |
+| narrow | 33 | −0.9631, 3 | −0.9692, 5 | as spawn | −0.6239, 20 | −0.7082, 21 | as spawn |
+| wide | largest | 0.5091 | 0.4850 | 0.5067 | 0.1356 | 0.1210 | 0.1356 |
+| narrow | largest | 0.9631 | 0.9692 | 0.9631 | 0.6239 | 0.7082 | 0.6239 |
+
+No row was refused and every one kept the norm's bar. First children refused, over
+the rows of one test: with n initial TBFs `Spawn` refuses about n at the spawn (1,
+3, 5, 9, 15 or 16, 30), `Entry` as many at the entry, `Path` the spawn's own and in
+all 24 rows one more, on the path (wide, 33, `span`).
+
+- **By the criterion no test is better**, under either rule: `Entry` lowers the
+  wide cut's largest departure and raises the narrow's, and `Path` moves one row.
+- **`Path` is the spawn's test here:** a child the spawn admits is met by nothing on
+  the way back.
+- **`Entry` admits one to three children more under `span`**, and to 15 is the nearer on
+  both cuts from 3 on: the spike is where neighbours' upper states span the lower
+  one, and the region's start is not. It does not mend the rule: from 9 on it is
+  still 0.18 or more low. Under `state` it mends the narrow lattice of 3 and is
+  further off on that cut from 9 on.
+- **It costs** the back-propagation of each child it refuses: 35375 evaluations for
+  29336 at the wide lattice of 15 under `state`, for the same children; with the
+  further children under `span` up to 1.5 times.
+
+**The step's share** (`state`, tested at the spawn): departure, fidelity, norm off.
+
+| model | initial TBFs | dt = 1 | 1/2 | 1/4 |
+|---|---|---|---|---|
+| wide | 15 | +0.0052, 0.975, 4e−11 | +0.0025, 0.996, 8e−11 | +0.0006, 0.999, 1.5e−10 FAIL |
+| narrow | 15 | −0.1077, 0.897, 4e−11 | −0.0114, 0.993, 8e−11 | −0.0044, 0.999, 1.5e−10 FAIL |
+| wide | 33 | −0.1356, 0.031, 9e−11 | −0.1570, 0.109, 1.9e−10 FAIL | −0.1216, 0.084, 3.4e−10 FAIL |
+| narrow | 33 | −0.6239, 0.077, 7e−11 | −0.7554, 0.009, 1.5e−10 FAIL | −0.7209, 0.125, 3.6e−10 FAIL |
+
+FAIL is the norm's bar, 1e-10: what is off doubles as the steps do. **At 15 the
+error is the step's; at 33 it is not.**
+
+**33 by time,** dt = 1. `lower` is read off the wavefunction, then the grid's; the
+engine's share of near-cancelling TBFs says nothing on the way (28 on the narrow cut
+at t = 450). `least` is the least eigenvalue of `S` above the cut, `outer` the
+Mulliken share of the 12 outer TBFs.
+
+| t | wide: lower, grid | fidelity | projected | least | outer | narrow: lower, grid | fidelity | projected | least | outer |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0.0000, 0.0000 | 1.0000 | 0 | 3.9e−6 | −8.6e−5 | 0.0000, 0.0000 | 1.0000 | 0 | 1.6e−6 | −7.9e−5 |
+| 50 | 0.0139, 0.0001 | 0.9790 | 0 | 1.6e−6 | −9.4e−3 | 0.0000, 0.0000 | 1.0000 | 2.5e−8 | 1.9e−6 | +6.3e−4 |
+| 100 | 0.0117, 0.0001 | 0.9779 | 0 | 1.2e−6 | +1.5e−2 | 0.0007, 0.0000 | 0.9989 | 9.1e−8 | 1.8e−6 | −1.9e−3 |
+| 150 | 0.0226, 0.0007 | 0.9666 | 2.1e−4 | 2.5e−6 | −6.4e−3 | 0.0033, 0.0003 | 0.9938 | 9.1e−8 | 4.0e−6 | +2.7e−2 |
+| 200 | 0.0593, 0.0043 | 0.9021 | 2.1e−4 | 3.8e−6 | −4.9e−4 | 0.0101, 0.0039 | 0.9847 | 3.7e−3 | 1.1e−6 | −2.8e−3 |
+| 250 | 0.2647, 0.0221 | 0.5679 | 5.4e−4 | 2.0e−6 | +5.2e−1 | 0.1119, 0.0294 | 0.8399 | 3.7e−3 | 1.3e−6 | −2.0e−1 |
+| 300 | 0.3856, 0.0818 | 0.2967 | 1.5e−3 | 6.1e−6 | +4.4e−1 | 0.2018, 0.1345 | 0.7891 | 3.7e−3 | 3.7e−6 | −3.5e−1 |
+| 350 | 0.4915, 0.2089 | 0.2050 | 6.5e−3 | 4.8e−6 | +2.0e0 | 0.2911, 0.3769 | 0.6611 | 4.1e−3 | 1.5e−6 | −1.1e0 |
+| 400 | 0.5044, 0.3709 | 0.0655 | 6.5e−3 | 3.0e−6 | +2.5e0 | 0.6178, 0.6827 | 0.1594 | 2.2e−2 | 1.4e−6 | +1.6e0 |
+| 450 | 0.4766, 0.4847 | 0.0455 | 9.2e−3 | 5.1e−6 | +1.4e0 | 0.6094, 0.8883 | 0.1853 | 2.3e−2 | 1.4e−6 | −2.0e0 |
+| 500 | 0.5248, 0.5203 | 0.0307 | 9.2e−3 | 1.5e−6 | +1.1e0 | 0.3289, 0.9603 | 0.0671 | 2.5e−2 | 4.4e−6 | +2.6e−1 |
+| 550 | 0.4819, 0.5185 | 0.0185 | 9.2e−3 | 2.5e−6 | +2.1e0 | 0.4465, 0.9728 | 0.0857 | 3.3e−2 | 1.1e−6 | −3.3e0 |
+| 600 | 0.5071, 0.5151 | 0.0203 | 9.2e−3 | 6.0e−6 | +7.4e−2 | 0.5673, 0.9737 | 0.0705 | 3.9e−2 | 3.9e−6 | −1.6e0 |
+| 650 | 0.5294, 0.5149 | 0.0294 | 9.2e−3 | 5.9e−6 | +1.9e−1 | 0.5215, 0.9738 | 0.0684 | 4.1e−2 | 1.9e−6 | −1.0e0 |
+| 700 | 0.5236, 0.5149 | 0.0303 | 9.7e−3 | 1.5e−6 | −2.1e−1 | 0.5371, 0.9738 | 0.0735 | 5.2e−2 | 2.8e−6 | −1.7e0 |
+| 750 | 0.4972, 0.5149 | 0.0312 | 2.2e−2 | 1.4e−6 | −5.6e−1 | 0.4618, 0.9738 | 0.0744 | 5.2e−2 | 1.3e−6 | +1.7e0 |
+| 800 | 0.4758, 0.5149 | 0.0310 | 2.2e−2 | 5.0e−6 | +3.0e−1 | 0.4337, 0.9738 | 0.0761 | 7.5e−2 | 1.8e−6 | −9.3e−2 |
+| 850 | 0.4615, 0.5149 | 0.0308 | 2.2e−2 | 4.0e−6 | −1.4e0 | 0.4143, 0.9738 | 0.0762 | 7.5e−2 | 1.2e−6 | −2.7e0 |
+| 900 | 0.4565, 0.5149 | 0.0308 | 2.2e−2 | 4.3e−6 | +2.9e−1 | 0.4072, 0.9738 | 0.0765 | 7.5e−2 | 1.0e−6 | +1.6e0 |
+
+**The outer TBFs dropped** leaves 21 of 33, and 34 TBFs at the end: the departure is
+−0.2954 on the wide cut and −0.4214 on the narrow (fidelity 0.076 and 0.596), with
+no direction under the cut and nothing projected out at any time.
+
+**What fails at 33.**
+
+- **By the criterion it is the projection's, on both cuts:** neither dt/4 nor the
+  drop comes within 0.03. That is by elimination, and the rows do not bear the name
+  out: the 21 fail with nothing projected out, and at 33 on the wide cut the
+  fidelity has fallen to 0.98 by t = 50 and 100, before anything has been.
+- **It looks to be the directions kept, not those dropped.** The kept ones reach down
+  to 1e-6, and an element's error comes into the amplitudes over the eigenvalue. So the
+  cut was raised, **chosen after all the rows above had been
+  read**:
+
+| model | initial TBFs | cut 1e-6 | 1e-4 | 1e-3 | projected at 1e-3 |
+|---|---|---|---|---|---|
+| wide | 3 | +0.0109, 0.987 | – | the same | 0 |
+| wide | 5 | −0.0026, 0.906 | – | the same | 0 |
+| wide | 9 | −0.0142, 0.969 | the same | −0.0099, 0.968 | 3e−6 |
+| wide | 15 | +0.0052, 0.975 | +0.0076, 0.993 | +0.0024, 0.999 | 1.1e−3 |
+| wide | 33 | −0.1356, 0.031 | +0.0029, 0.985 | +0.0029, 0.999 | 9e−4 |
+| narrow | 3 | −0.4878, 0.479 | – | the same | 0 |
+| narrow | 5 | −0.0310, 0.906 | – | the same | 0 |
+| narrow | 9 | +0.0001, 0.997 | the same | −0.0003, 0.996 | 1e−8 |
+| narrow | 15 | −0.1077, 0.897 | −0.1050, 0.899 | −0.0049, 0.991 | 6.5e−3 |
+| narrow | 33 | −0.6239, 0.077 | −0.0943, 0.905 | −0.0069, 0.997 | 8e−4 |
+
+Departure and fidelity, `state`, tested at the spawn, dt = 1; every row kept the
+norm's bar.
+
+- **At a cut of 1e-3 the lattices of 9, 15 and 33 are within 0.010 of the grid on
+  both cuts**, with fidelities of 0.97 to 0.999, for the same evaluations and up to
+  6.5e-3 of the norm. The cut dropped more directions and lost less of the packet:
+  at 33, 9e-4 and 8e-4 against 2e-2 and 7e-2 at 1e-6.
+- **Not shown:** that 1e-3 serves another model, a drawn set or a Wigner start (the
+  cuts are one coordinate, and chose it), that it is the best, or that anything
+  settles past 33.
 
 ## Mode `Crude` on the cone (`cone --crude`)
 
