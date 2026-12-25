@@ -54,6 +54,7 @@ use std::time::Instant;
 use common::fd;
 use common::qd_point::{Bars, OnCard, Point, RDMS, bar_buffers, direction, ledger, load, terms};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
@@ -489,20 +490,17 @@ fn writes_the_difference_references() {
         base.kept
     );
     let five = |h: f64| -> f64 {
-        let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-            .iter()
-            .map(|t| {
-                let (v, walked) = tangent_at(t * h);
-                assert_eq!(
-                    walked.dropped,
-                    base.dropped,
-                    "the cut's dropped counts move at s = {:e}",
-                    t * h
-                );
-                v
-            })
-            .collect();
-        (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)
+        FIRST_5.accumulate(h, |k| {
+            let t = f64::from(k);
+            let (v, walked) = tangent_at(t * h);
+            assert_eq!(
+                walked.dropped,
+                base.dropped,
+                "the cut's dropped counts move at s = {:e}",
+                t * h
+            );
+            [v]
+        })[0]
     };
     for e in 13..=20 {
         eprintln!(

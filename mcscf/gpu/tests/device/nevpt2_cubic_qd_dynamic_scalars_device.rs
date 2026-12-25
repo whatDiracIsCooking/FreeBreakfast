@@ -59,6 +59,7 @@
 
 use std::collections::BTreeMap;
 
+use fb_core::testing::fd::extrapolated;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use serde_json::{Value, json};
 
@@ -274,7 +275,8 @@ impl Ladder {
     /// Component `i` from D(h), D(2h), D(4h), D(h)'s rounding `round` and
     /// R's `r_round`; the ratio checked where it resolves.
     fn take(&mut self, i: usize, [d1, d2, d4]: [f64; 3], (round, r_round): (f64, f64), at: &str) {
-        let (r1, r2) = ((4.0 * d1 - d2) / 3.0, (4.0 * d2 - d4) / 3.0);
+        // R's rounding comes in whole and the ratio reads past ten bars: not fd's.
+        let (r1, r2) = (extrapolated(d1, d2), extrapolated(d2, d4));
         self.value[i] = r1;
         self.bar[i] = (r1 - r2).abs() + r_round;
         if r1.abs() > 10.0 * self.bar[i] {

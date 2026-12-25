@@ -56,6 +56,7 @@ use common::fd;
 use common::qd_point::{OnCard, Point, RDMS, direction, ledger, load};
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, PartMut, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
@@ -577,7 +578,14 @@ fn writes_the_difference_references() {
                 .iter()
                 .map(|t| tangent_at(t * h))
                 .collect::<std::result::Result<_, _>>()?;
-            Ok((f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h))
+            Ok(FIRST_5.accumulate(h, |k| {
+                [match k {
+                    -2 => f[0],
+                    -1 => f[1],
+                    1 => f[2],
+                    _ => f[3],
+                }]
+            })[0])
         };
         let ladder: Vec<_> = (13..=20).map(|e| five(0.5_f64.powi(e))).collect();
         for (e, d) in (13..=20).zip(&ladder) {

@@ -57,6 +57,7 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -114,6 +115,7 @@ fn unit(seed: u64, n: usize) -> Vec<f64> {
 
 /// `x` symmetrized as an `m × m` matrix over its last `q` axis.
 fn symmetric(x: &[f64], m: usize, q: usize) -> Vec<f64> {
+    // Over a trailing q axis and out of place, which `symmetrize` is not.
     (0..m * m * q)
         .map(|k| {
             let (pq, l) = (k / q, k % q);
@@ -253,6 +255,8 @@ fn model_w(n: usize) -> Vec<f64> {
 /// The eigenvectors of the symmetric `n × n` `h` by cyclic Jacobi, column
 /// k at `[r n + k]`.
 fn eigenvectors(h: &[f64], n: usize) -> Vec<f64> {
+    // atan2 rotations over 64 fixed sweeps, not `dense::jacobi`'s: the point's
+    // frame, its vectors' signs and order, rests on these.
     let mut a = h.to_vec();
     let mut v: Vec<f64> = (0..n * n)
         .map(|k| f64::from(u8::from(k / n == k % n)))
@@ -466,10 +470,7 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
             )
             .0)
         };
-        let (e0, e1, e2, e3) = (e(-2.0 * STEP), e(-STEP), e(STEP), e(2.0 * STEP));
-        (0..e0.len())
-            .map(|k| (e0[k] - 8.0 * e1[k] + 8.0 * e2[k] - e3[k]) / (12.0 * STEP))
-            .collect()
+        FIRST_5.accumulate(STEP, |k| e(f64::from(k) * STEP))
     };
     let h_dots: Vec<Vec<f64>> = seeded.iter().map(off_rate).collect();
     // The null vector of the 3 × 4 matrix of ḣ_rs over four seeded
@@ -753,10 +754,18 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
             let g = |s: &Gradient| -> f64 {
                 dot(ha, &s.0) + dot(ba, &s.1) + dot(ca, &s.2) + dot(wa, &s.3)
             };
-            let fine = (g(&along[0]) - 8.0 * g(&along[1]) + 8.0 * g(&along[2]) - g(&along[3]))
-                / (12.0 * STEP);
-            let coarse = (g(&along[4]) - 8.0 * g(&along[0]) + 8.0 * g(&along[3]) - g(&along[5]))
-                / (24.0 * STEP);
+            // `along`'s points at -2, -1, 1 and 2 steps of `h`.
+            let five = |h: f64, [m2, m1, p1, p2]: [usize; 4]| {
+                FIRST_5.accumulate(h, |k| {
+                    [g(&along[match k {
+                        -2 => m2,
+                        -1 => m1,
+                        1 => p1,
+                        _ => p2,
+                    }])]
+                })[0]
+            };
+            let (fine, coarse) = (five(STEP, [0, 1, 2, 3]), five(2.0 * STEP, [4, 0, 3, 5]));
             // ½ Σ_r ⟨{K_a, K_b} c_r, ȳ_r⟩, with ċ ⊥ every root.
             let curvature: f64 = (0..n)
                 .flat_map(|r| (0..n).map(move |s| (r, s)))

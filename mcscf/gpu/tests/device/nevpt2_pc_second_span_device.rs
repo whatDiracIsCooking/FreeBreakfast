@@ -50,6 +50,7 @@ use std::time::Instant;
 
 use common::fd;
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -274,13 +275,8 @@ fn writes_the_difference_references() {
                 "{class:?} line {line} at {floor:e}: one first tangent in {:.2} s",
                 started.elapsed().as_secs_f64()
             );
-            let five = |h: f64| -> f64 {
-                let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-                    .iter()
-                    .map(|t| tangent_at(t * h))
-                    .collect();
-                (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)
-            };
+            let five =
+                |h: f64| -> f64 { FIRST_5.accumulate(h, |k| [tangent_at(f64::from(k) * h)])[0] };
             let [one, half, twice] = [1.0, 0.5, 2.0].map(|k| five(k * TAKEN.h));
             eprintln!(
                 "{class:?} line {line} at {floor:e}: dropped {}, the difference {one:.12e}, at h / 2 \

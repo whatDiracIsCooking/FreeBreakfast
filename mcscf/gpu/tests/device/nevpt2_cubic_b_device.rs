@@ -384,6 +384,8 @@ fn writes_the_difference_references() {
 
 /// The generator cases' shared body, so the stencil stays in a generator.
 pub(crate) mod generator {
+    use fb_core::stencil::FIRST_5;
+
     use super::{
         BAR, COORDINATE, DIRECTIONS, EPSILON, Evaluated, Ladder, Manifest, Point, RATIO_WINDOW,
         SCHEMES, STEPS, Stencil, b, directions, each, fd, guard, json, max_abs, moves,
@@ -439,12 +441,18 @@ pub(crate) mod generator {
             e.values
                 .chunks(offsets.len())
                 .map(|at| match stencil {
-                    Stencil::Five(_) => (
-                        std::array::from_fn(|k| {
-                            (at[0][k] - 8.0 * at[1][k] + 8.0 * at[2][k] - at[3][k]) / (12.0 * t)
-                        }),
-                        f64::NAN,
-                    ),
+                    Stencil::Five(_) => {
+                        let d = FIRST_5.accumulate(t, |k| {
+                            &at[match k {
+                                -2 => 0,
+                                -1 => 1,
+                                1 => 2,
+                                _ => 3,
+                            }][..6]
+                        });
+                        (d.try_into().expect("six terms"), f64::NAN)
+                    }
+                    // Paired antisymmetric sums, not `FIRST_7`'s term order.
                     Stencil::Seven(_) => {
                         let seven = |k: usize, m: f64| {
                             let value = |o: f64| {
@@ -481,12 +489,19 @@ pub(crate) mod generator {
             for (((ladder, d), (_, key)), kept) in
                 ladders.iter_mut().zip(&d).zip(SCHEMES).zip(&kept)
             {
+                let (values, bars) = fb_core::testing::fd::Ladder {
+                    d: [&d[0][..], &d[1][..], &d[2][..]],
+                    h,
+                    derivative: 1,
+                    sigma: &[EPSILON],
+                }
+                .richardson();
+                // The ratio's window, and its reading only past ten bars, are not fd's.
                 for (i, ((&d1, &d2), &d4)) in d[0].iter().zip(&d[1]).zip(&d[2]).enumerate() {
                     if !kept[i] {
                         continue;
                     }
-                    let (r1, r2) = ((4.0 * d1 - d2) / 3.0, (4.0 * d2 - d4) / 3.0);
-                    let bar = (r1 - r2).abs() + 1.5 * EPSILON / h;
+                    let (r1, bar) = (values[i], bars[i]);
                     ladder.value[i * n3 + x] = r1;
                     ladder.bar[i * n3 + x] = bar;
                     if r1.abs() > 10.0 * bar {

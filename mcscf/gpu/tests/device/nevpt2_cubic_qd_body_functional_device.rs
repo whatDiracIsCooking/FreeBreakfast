@@ -426,6 +426,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let product_host = download(held, &mut bufs.host, &bufs.first, len)?;
             for c in 0..k {
                 let mut tangent = [vec![0.0; m2], vec![0.0; qm2], vec![0.0; ny]];
+                // Stays: its terms run +h, −h, +2h, −2h, not `FIRST_5`'s ascending sum.
                 for (s, wt) in [
                     (STEP, 8.0),
                     (-STEP, -8.0),

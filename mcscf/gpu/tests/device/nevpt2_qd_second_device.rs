@@ -52,6 +52,7 @@ use common::qd_point::{
     Bars, OnCard, Point, RDMS, bar_buffers, direction, forward, functional, ledger, load, terms,
 };
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
@@ -399,13 +400,7 @@ fn writes_the_difference_references() {
         "one first tangent in {:.2} s",
         started.elapsed().as_secs_f64()
     );
-    let five = |h: f64| -> f64 {
-        let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-            .iter()
-            .map(|t| tangent_at(t * h))
-            .collect();
-        (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)
-    };
+    let five = |h: f64| -> f64 { FIRST_5.accumulate(h, |k| [tangent_at(f64::from(k) * h)])[0] };
     for h in (0..8).map(|k| 2.0_f64.powi(-12 - k)) {
         eprintln!("(a): the difference at {h:e}: {:.12e}", five(h));
     }
@@ -421,6 +416,7 @@ fn writes_the_difference_references() {
     );
     let e = |t: f64| functional(&forward(&budget, &gpu, &c, &at.moved(&u, t)), &w);
     let nine = |h: f64| -> f64 {
+        // THIRD_9's weights in paired antisymmetric sums, descending: kept.
         let f: Vec<f64> = [4.0, 3.0, 2.0, 1.0, -1.0, -2.0, -3.0, -4.0]
             .iter()
             .map(|t| e(t * h))

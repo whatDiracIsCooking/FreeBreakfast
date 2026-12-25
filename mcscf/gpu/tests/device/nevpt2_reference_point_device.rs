@@ -39,6 +39,7 @@ use std::collections::BTreeMap;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease};
 use fb_core_gpu::device::{part, part_mut, split_at_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -270,10 +271,12 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 let h = TAKEN.h;
                 for j in 0..rows.len() {
                     let mut d = vec![0.0; off_diagonal(&got.f_core, &got.f_virt, (nc, nv)).len()];
-                    for (o, weight) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
+                    // Each term over W h as it lands, not accumulate's one division.
+                    for &(o, weight) in FIRST_5.points() {
+                        let (o, weight) = (f64::from(o), f64::from(weight));
                         let (core, virt) = f_at(held, j, o * h)?;
                         for (d, x) in d.iter_mut().zip(off_diagonal(&core, &virt, (nc, nv))) {
-                            *d += weight * x / (12.0 * h);
+                            *d += weight * x / (f64::from(FIRST_5.denominator()) * h);
                         }
                     }
                     got.difference.push(d);

@@ -54,6 +54,7 @@ use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions, key};
+use fb_core::testing::fd::extrapolated;
 
 use common::fd;
 use common::nevpt2_cubic::qd::b as qd_b;
@@ -62,6 +63,7 @@ use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 
 /// The set.
 const SET: &str = "qd_unequal_b";
@@ -95,7 +97,6 @@ pub(crate) fn steps_v(c: Contraction) -> (&'static [f64], [usize; 6], usize) {
         Contraction::Pc => (&[T11, T15, 0.000_976_562_5], [2, 1, 0, 0, 0, 0], 0),
     }
 }
-pub(crate) const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
 /// L_x's own rounding, hartree: under SC `qd_unequal_lx`'s bound on L_x's
 /// rows at the point, ε over the Fock builds' sums of about n_mo² terms of
 /// order the core's 20 Eh (two plans at one geometry agree within 2e-13);
@@ -167,9 +168,12 @@ pub(crate) fn sc_step(w: f64) -> f64 {
 pub(crate) fn check_moves(vs: &[Vec<f64>], steps: &'static [f64]) -> Vec<(Vec<f64>, f64)> {
     vs.iter()
         .flat_map(|v| {
-            steps
-                .iter()
-                .flat_map(move |t| STENCIL.iter().map(move |(o, _)| (v.clone(), o * t)))
+            steps.iter().flat_map(move |t| {
+                FIRST_5
+                    .points()
+                    .iter()
+                    .map(move |&(o, _)| (v.clone(), f64::from(o) * t))
+            })
         })
         .collect()
 }
@@ -373,13 +377,14 @@ pub(crate) fn check_a(
     let lhs_bar: f64 = (v.iter().enumerate())
         .map(|(i, vi)| vi.abs() * ladder.bar[i * n3 + x])
         .sum();
+    // Each term's R, the bar the sum's spread: not fd's per-element bar.
     let richardson = |a: usize, b: usize| -> [f64; 6] {
-        std::array::from_fn(|j| (4.0 * g[a][j] - g[b][j]) / 3.0)
+        std::array::from_fn(|j| extrapolated(g[a][j], g[b][j]))
     };
     let (r1, r2) = (richardson(0, 1), richardson(1, 2));
     let rhs: f64 = r1.iter().sum();
     let spread = (rhs - r2.iter().sum::<f64>()).abs();
-    let e_cas_ladder = (r1[0] - (4.0 * g_next[0] - g_next[1]) / 3.0).abs();
+    let e_cas_ladder = (r1[0] - extrapolated(g_next[0], g_next[1])).abs();
     json!({
         "lhs": lhs,
         "lhs_bar": lhs_bar,
@@ -404,18 +409,20 @@ fn writes_the_difference_references() {
     /// Each of L's terms' five-point difference along each direction, at its
     /// step in `steps`, from the values at [`check_moves`].
     fn along_v(values: &[[f64; 7]], (all, steps): (&[f64], [usize; 6])) -> Vec<[f64; 6]> {
-        let per = all.len() * STENCIL.len();
+        let per = all.len() * FIRST_5.points().len();
         values
             .chunks(per)
             .map(|at| {
                 std::array::from_fn(|j| {
                     let step = steps[j];
                     let t = all[step];
-                    let at = &at[step * STENCIL.len()..(step + 1) * STENCIL.len()];
-                    (STENCIL.iter().zip(at))
-                        .map(|((_, w), v)| w * v[j + 1])
+                    let at =
+                        &at[step * FIRST_5.points().len()..(step + 1) * FIRST_5.points().len()];
+                    // The table alone: `Sum` starts from −0.0, `accumulate` from +0.0.
+                    (FIRST_5.points().iter().zip(at))
+                        .map(|(&(_, w), v)| f64::from(w) * v[j + 1])
                         .sum::<f64>()
-                        / (12.0 * t)
+                        / (f64::from(FIRST_5.denominator()) * t)
                 })
             })
             .collect()
@@ -521,9 +528,16 @@ fn writes_the_difference_references() {
                     }
                 }
             }
+            let (values, bars) = fb_core::testing::fd::Ladder {
+                d: [&d[0][..], &d[1][..], &d[2][..]],
+                h,
+                derivative: 1,
+                sigma: &[eps],
+            }
+            .richardson();
+            // The ratio's window, and its reading only past ten bars, are not fd's.
             for (i, ((&d1, &d2), &d4)) in d[0].iter().zip(&d[1]).zip(&d[2]).enumerate() {
-                let (r1, r2) = ((4.0 * d1 - d2) / 3.0, (4.0 * d2 - d4) / 3.0);
-                let bar = (r1 - r2).abs() + 1.5 * eps / h;
+                let (r1, bar) = (values[i], bars[i]);
                 ladder.value[i * n3 + x] = r1;
                 ladder.bar[i * n3 + x] = bar;
                 if r1.abs() > 10.0 * bar {

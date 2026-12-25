@@ -52,6 +52,7 @@ use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::stencil::FIRST_5;
 use fb_core::testing::Seeded;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -75,14 +76,6 @@ use crate::common::pyscf_rows;
 const CASE: &str = "h2o_631g_sa2_unequal";
 /// The polarization's step in t, of order one (module docs).
 const H: f64 = 0.25;
-/// The five-point polarization's offsets and weights, times `1 / h`
-/// (`cubic_densities_device.rs`).
-const FIVE: [(f64, f64); 4] = [
-    (-2.0, 1.0 / 12.0),
-    (-1.0, -8.0 / 12.0),
-    (1.0, 8.0 / 12.0),
-    (2.0, -1.0 / 12.0),
-];
 /// The seed of γ, Γ and K.
 const SEED: u64 = 0x4942;
 /// The largest centres' term an element's atomic adds carry over the
@@ -656,7 +649,12 @@ impl Step<Run> for Probe {
                 // The polarization's sums, and in the last element of each
                 // `Σ_k |w_k| max|f_k| / h`, which its bar reads.
                 let (mut pass, mut fit) = (vec![0.0; n33 + 1], vec![0.0; n33 + 1]);
-                for (offset, weight) in FIVE {
+                // Each weight over W before the step, as each term lands.
+                for &(offset, weight) in FIRST_5.points() {
+                    let (offset, weight) = (
+                        f64::from(offset),
+                        f64::from(weight) / f64::from(FIRST_5.denominator()),
+                    );
                     let (p, f) = at_step(offset * H)?;
                     for (sum, x) in [(&mut pass, &p), (&mut fit, &f)] {
                         for (y, v) in sum.iter_mut().zip(x) {

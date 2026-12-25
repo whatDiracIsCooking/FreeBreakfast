@@ -497,6 +497,7 @@ fn symmetric_and_the_second_difference(
     }
     let value =
         |got: &[ClassEnergies]| -> f64 { got.iter().zip(&w).map(|(e, w)| w * e.total).sum() };
+    // Stays: over (12 h) h, not `SECOND_5.accumulate`'s 12 h², other last bits.
     let second = |v: &[Vec<ClassEnergies>], h: f64| {
         let f: Vec<f64> = v.iter().map(|g| value(g)).collect();
         (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h)

@@ -91,6 +91,7 @@ use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::unpack_lower;
+use fb_core::stencil::FIRST_5;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
@@ -1886,7 +1887,16 @@ fn writes_the_difference_references() {
         let difference = st
             .energies
             .iter()
-            .map(|f| vec![(f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)])
+            .map(|f| {
+                FIRST_5.accumulate(h, |k| {
+                    [match k {
+                        -2 => f[0],
+                        -1 => f[1],
+                        1 => f[2],
+                        _ => f[3],
+                    }]
+                })
+            })
             .collect();
         cases.insert(
             key(st.frozen),
@@ -1900,7 +1910,14 @@ fn writes_the_difference_references() {
             orbitals_key(st.frozen),
             fd::Case {
                 value: st.value.clone(),
-                difference: vec![vec![(f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)]],
+                difference: vec![FIRST_5.accumulate(h, |k| {
+                    [match k {
+                        -2 => f[0],
+                        -1 => f[1],
+                        1 => f[2],
+                        _ => f[3],
+                    }]
+                })],
             },
         );
     }

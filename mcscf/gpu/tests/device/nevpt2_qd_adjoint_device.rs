@@ -123,6 +123,7 @@ use common::qd_point::{
 };
 use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
@@ -1364,11 +1365,7 @@ fn writes_the_difference_references() {
             .iter()
             .map(|&seed| {
                 let d = direction(seed, &at);
-                let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-                    .iter()
-                    .map(|t| l(&at.moved(&d, t * h)))
-                    .collect();
-                vec![(f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)]
+                FIRST_5.accumulate(h, |k| [l(&at.moved(&d, f64::from(k) * h))])
             })
             .collect();
         cases.insert(
@@ -1388,15 +1385,12 @@ fn writes_the_difference_references() {
         let base = pc_forward(&budget, &gpu, &c, &at, floor);
         let counts = dropped(&base, at.n);
         let l_along = |curve: &dyn Fn(f64) -> Point| -> f64 {
-            let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-                .iter()
-                .map(|t| {
-                    let e = pc_forward(&budget, &gpu, &c, &curve(t * h), floor);
-                    assert_eq!(dropped(&e, at.n), counts, "{name}: the cut moved at {t} h");
-                    pc_functional(&e, &w)
-                })
-                .collect();
-            (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)
+            FIRST_5.accumulate(h, |k| {
+                let t = f64::from(k);
+                let e = pc_forward(&budget, &gpu, &c, &curve(t * h), floor);
+                assert_eq!(dropped(&e, at.n), counts, "{name}: the cut moved at {t} h");
+                [pc_functional(&e, &w)]
+            })[0]
         };
         let difference = TAKEN
             .directions

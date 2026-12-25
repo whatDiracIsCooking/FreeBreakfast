@@ -48,6 +48,7 @@ use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 
 /// The set.
 const SET: &str = "qd_unequal_lx";
@@ -82,7 +83,6 @@ const GUARD: f64 = 1e-9;
 /// (`docs/measured/nevpt2_cubic.md`): its curvature amplitude in E_corr
 /// and its least width w, bohr.
 const FEATURE: (f64, f64) = (8e-4, 1.31e-4);
-const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
 
 /// The contraction's prefix.
 pub(crate) fn key(c: Contraction) -> &'static str {
@@ -303,7 +303,12 @@ fn writes_the_difference_references() {
         let mut moves = vec![(vec![0.0; lx::n_param(&p)], 0.0)];
         for v in &vs {
             for t in STEPS {
-                moves.extend(STENCIL.iter().map(|&(o, _)| (v.clone(), o * t)));
+                moves.extend(
+                    FIRST_5
+                        .points()
+                        .iter()
+                        .map(|&(o, _)| (v.clone(), f64::from(o) * t)),
+                );
             }
         }
         let start = std::time::Instant::now();
@@ -315,7 +320,7 @@ fn writes_the_difference_references() {
             start.elapsed().as_secs_f64()
         );
         terms.push((qd.contraction, e.values[0]));
-        let mut values = e.values[1..].chunks(STENCIL.len());
+        let mut values = e.values[1..].chunks(FIRST_5.points().len());
         let mut differences = Vec::new();
         let mut estimates = Vec::new();
         let mut rounding = Vec::new();
@@ -323,15 +328,8 @@ fn writes_the_difference_references() {
             let per: Vec<Vec<f64>> = STEPS
                 .iter()
                 .map(|&t| {
-                    let at = values.next().expect("a step's stencil");
-                    (0..7)
-                        .map(|k| {
-                            (STENCIL.iter().zip(at))
-                                .map(|((_, w), v)| w * v[k])
-                                .sum::<f64>()
-                                / (12.0 * t)
-                        })
-                        .collect()
+                    let mut at = values.next().expect("a step's stencil").iter();
+                    FIRST_5.accumulate(t, |_| &at.next().expect("a value at each offset")[..7])
                 })
                 .collect();
             estimates.push(

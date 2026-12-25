@@ -74,6 +74,7 @@ use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::stencil::FIRST_5;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -1675,7 +1676,10 @@ fn writes_the_difference_references() {
     let r = &plan.bus().shared.reference;
     let probe = plan.output(Probe);
     let h = TAKEN.h;
-    let five = |f: &[f64; 4]| (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h);
+    let five = |f: &[f64; 4]| {
+        let mut at = f.iter();
+        FIRST_5.accumulate(h, |_| [*at.next().expect("a value at each offset")])[0]
+    };
     let mut cases = BTreeMap::new();
     for adj in &probe.adjoints {
         cases.insert(

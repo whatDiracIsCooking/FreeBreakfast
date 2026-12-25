@@ -60,6 +60,7 @@ use std::path::{Path, PathBuf};
 
 use common::fd;
 use fb_core::primitives::permuted;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
@@ -820,11 +821,7 @@ fn writes_the_difference_references() {
                 .iter()
                 .map(|&seed| {
                     let d = direction(seed, &at);
-                    let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-                        .iter()
-                        .map(|t| e(&at.moved(&d, t * h)))
-                        .collect();
-                    vec![(f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)]
+                    FIRST_5.accumulate(h, |k| [e(&at.moved(&d, f64::from(k) * h))])
                 })
                 .collect();
             cases.insert(

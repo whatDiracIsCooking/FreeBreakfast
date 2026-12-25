@@ -73,6 +73,7 @@ use crate::nevpt2_sc_cubic_product_device::{
     BAR, BATCH, GUARD, NAMES, Point, dot, functional, key, ledger, multipliers, set,
 };
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::testing::{download, upload};
 
@@ -493,6 +494,7 @@ pub(crate) fn evaluate(
             .unwrap();
             let w_now = download(&budget, 0, stream, &part(&w_act, 0, a * a)).unwrap();
             let mut w_tangent = vec![0.0; a * a];
+            // FIRST_5's weights over 12, paired and folded into the multipliers: kept.
             for (k, weight) in [(1.0, 2.0 / 3.0), (2.0, -1.0 / 12.0)] {
                 for sign in [1.0, -1.0] {
                     let s = sign * k * PHI_STEP;
@@ -674,15 +676,7 @@ fn writes_the_difference_references() {
             );
             got.outputs.concat()
         };
-        let five = |h: f64| -> Vec<f64> {
-            let f: Vec<Vec<f64>> = [-2.0, -1.0, 1.0, 2.0]
-                .iter()
-                .map(|t| tangent(t * h))
-                .collect();
-            (0..f[0].len())
-                .map(|i| (f[0][i] - 8.0 * f[1][i] + 8.0 * f[2][i] - f[3][i]) / (12.0 * h))
-                .collect()
-        };
+        let five = |h: f64| -> Vec<f64> { FIRST_5.accumulate(h, |k| tangent(f64::from(k) * h)) };
         let (one, half, twice) = (five(TAKEN.h), five(TAKEN.h / 2.0), five(2.0 * TAKEN.h));
         eprintln!(
             "line {k} (a): the difference's largest {:.3e}, moved at h / 2 by {:.1e}, at 2h by \

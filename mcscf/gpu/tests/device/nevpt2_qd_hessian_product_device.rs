@@ -122,6 +122,7 @@ use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core::testing::{Seeded, max_abs_diff, relative_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
@@ -881,9 +882,11 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 };
                 for (step, into) in [(TAKEN.h, 0), (TAKEN.h / 2.0, 1)] {
                     let mut d = vec![0.0; got.base.flat().len()];
-                    for (o, wt) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
+                    // Each term over W h as it lands, not accumulate's one division.
+                    for &(o, wt) in FIRST_5.points() {
+                        let (o, wt) = (f64::from(o), f64::from(wt));
                         for (d, x) in d.iter_mut().zip(at(o * step)?) {
-                            *d += wt * x / (12.0 * step);
+                            *d += wt * x / (f64::from(FIRST_5.denominator()) * step);
                         }
                     }
                     match into {

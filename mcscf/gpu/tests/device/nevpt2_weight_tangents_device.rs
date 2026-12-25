@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 
+use fb_core::stencil::FIRST_5;
 use fb_core::testing::{Seeded, relative_diff};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::hessian_tangents::weight_tangents;
@@ -98,10 +99,7 @@ fn writes_the_difference_references() {
                 let moved: Vec<f64> = (0..ROOTS).map(|r| e[r] + s * along[r]).collect();
                 dw.weights(&moved)
             };
-            let (m2, m1, p1, p2) = (at(-2.0 * h), at(-h), at(h), at(2.0 * h));
-            (0..ROOTS)
-                .map(|r| (m2[r] - 8.0 * m1[r] + 8.0 * p1[r] - p2[r]) / (12.0 * h))
-                .collect()
+            FIRST_5.accumulate(h, |k| at(f64::from(k) * h))
         })
         .collect();
     let mut cases = BTreeMap::new();

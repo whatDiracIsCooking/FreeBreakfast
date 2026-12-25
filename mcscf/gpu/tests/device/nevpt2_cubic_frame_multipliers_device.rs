@@ -203,6 +203,7 @@ fn over_a_state_average_the_frame_is_the_difference_of_e_sa() {
         .enumerate()
     {
         let e = |j: usize| terms[1 + 4 * k + j][1];
+        // Two central rungs against the analytic tangent, not fd's three-rung ladder.
         let d1 = (e(0) - e(1)) / (2.0 * STEP);
         let d2 = (e(2) - e(3)) / (4.0 * STEP);
         let bar = 2.0 * (d1 - d2).abs() + sigma / STEP;

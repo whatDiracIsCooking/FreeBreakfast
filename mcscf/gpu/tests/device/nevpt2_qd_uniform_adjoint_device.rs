@@ -57,6 +57,7 @@
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -615,7 +616,8 @@ fn uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_
             let analytic: f64 = terms.iter().sum();
             let e = |k: usize| e_w(&stencil[k], w);
             let five = |o: usize, step: f64| {
-                (e(o) - 8.0 * e(o + 1) + 8.0 * e(o + 2) - e(o + 3)) / (12.0 * step)
+                let mut at = (o..o + 4).map(&e);
+                FIRST_5.accumulate(step, |_| [at.next().expect("a value at each offset")])[0]
             };
             let diff = five(0, STEP);
             let coarse = five(4, 2.0 * STEP);

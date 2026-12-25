@@ -202,6 +202,7 @@ fn writes_the_difference_references() {
             [T, 2.0 * T].map(|t| {
                 let k = if t == T { 0 } else { 5 };
                 let e = &e[k..k + 5];
+                // Stays: over (12 h) h, not `SECOND_5.accumulate`'s 12 h², other last bits.
                 (-e[0] + 16.0 * e[1] - 30.0 * e[2] + 16.0 * e[3] - e[4]) / (12.0 * t * t)
             })
         })

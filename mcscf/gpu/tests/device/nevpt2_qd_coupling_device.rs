@@ -83,6 +83,7 @@ use std::collections::BTreeMap;
 
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
+use fb_core::stencil::FIRST_5;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part_mut};
@@ -869,9 +870,12 @@ fn writes_the_difference_references() {
             .stencil
             .iter()
             .map(|e| {
-                (0..7)
-                    .map(|k| (e[0][k] - 8.0 * e[1][k] + 8.0 * e[2][k] - e[3][k]) / (12.0 * h))
-                    .collect()
+                FIRST_5.accumulate(h, |k| match k {
+                    -2 => e[0],
+                    -1 => e[1],
+                    1 => e[2],
+                    _ => e[3],
+                })
             })
             .collect();
         cases.insert(

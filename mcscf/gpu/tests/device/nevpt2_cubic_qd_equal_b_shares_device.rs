@@ -34,6 +34,7 @@ use crate::nevpt2_cubic_qd_unequal_b_device::{
 };
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::{TERM_NAMES, bars, check_a, held, sum_off};
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions, key};
+use fb_core::testing::fd::extrapolated;
 
 use common::fd;
 use common::nevpt2_cubic::qd::b as qd_b;
@@ -244,14 +245,19 @@ fn writes_the_difference_references() {
                     values.extend(held(&plus, &vs));
                 }
             }
-            let rich = |d1: f64, d2: f64| (4.0 * d1 - d2) / 3.0;
             for i in 0..rows {
                 let at_i = i * n3 + x;
-                b_run[at_i] = rich(d_total[0][i], d_total[1][i]);
+                b_run[at_i] = extrapolated(d_total[0][i], d_total[1][i]);
                 for q in 0..4 {
                     let (d1, d2, d4) = (d[0][q][i], d[1][q][i], d[2][q][i]);
-                    let (r1, r2) = (rich(d1, d2), rich(d2, d4));
-                    let b = (r1 - r2).abs() + 1.5 * eps / h;
+                    let (r, bars) = fb_core::testing::fd::Ladder {
+                        d: [&[d1], &[d2], &[d4]],
+                        h,
+                        derivative: 1,
+                        sigma: &[eps],
+                    }
+                    .richardson();
+                    let (r1, b) = (r[0], bars[0]);
                     value[q][at_i] = r1;
                     bar[q][at_i] = b;
                     if r1.abs() > 10.0 * b {

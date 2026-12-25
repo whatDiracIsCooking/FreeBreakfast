@@ -57,6 +57,7 @@ use std::collections::BTreeMap;
 
 use fb_ci::strings::StringSet;
 use fb_core::dense::jacobi;
+use fb_core::stencil::FIRST_5;
 use fb_mcscf::orbital_pairs::Pairs;
 use serde_json::json;
 
@@ -518,9 +519,9 @@ fn writes_the_difference_references() {
     let mut per = Vec::new();
     for seed in PARAMETERS {
         let (kappa, c_dot) = kept_parameter(&p, seed);
-        let stencil = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
+        let stencil = FIRST_5.points();
         let at: Vec<(Vec<f64>, Vec<f64>)> = (stencil.iter())
-            .map(|&(o, _)| moved_by(&p, (&kappa, &c_dot), o * STEP))
+            .map(|&(o, _)| moved_by(&p, (&kappa, &c_dot), f64::from(o) * STEP))
             .collect();
         if per.is_empty() {
             let one = std::time::Instant::now();
@@ -529,9 +530,10 @@ fn writes_the_difference_references() {
         }
         let values = p.lagrangian(qd, &zero, &at);
         let mut d = [0.0; 7];
-        for ((_, weight), v) in stencil.iter().zip(&values) {
+        // Each term over W h as it lands, not accumulate's one division.
+        for (&(_, weight), v) in stencil.iter().zip(&values) {
             for (d, v) in d.iter_mut().zip(v) {
-                *d += weight * v / (12.0 * STEP);
+                *d += f64::from(weight) * v / (f64::from(FIRST_5.denominator()) * STEP);
             }
         }
         per.push(d.to_vec());

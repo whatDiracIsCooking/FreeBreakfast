@@ -79,6 +79,7 @@ use common::fd;
 use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::DeviceBuf;
 use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut};
@@ -790,9 +791,9 @@ fn writes_the_difference_references() {
         .directions
         .map(|s| physical(&budget, &gpu, &ci, (s, false), &at));
     // The five-point first and second differences of `f` at step `h`.
-    let first = |f: &dyn Fn(f64) -> f64, h: f64| {
-        (f(-2.0 * h) - 8.0 * f(-h) + 8.0 * f(h) - f(2.0 * h)) / (12.0 * h)
-    };
+    let first =
+        |f: &dyn Fn(f64) -> f64, h: f64| FIRST_5.accumulate(h, |k| [f(f64::from(k) * h)])[0];
+    // Over (12 h) h, not SECOND_5's 12 h²: kept for its rounding.
     let second = |f: &dyn Fn(f64) -> f64, h: f64| {
         (-f(-2.0 * h) + 16.0 * f(-h) - 30.0 * f(0.0) + 16.0 * f(h) - f(2.0 * h)) / (12.0 * h * h)
     };

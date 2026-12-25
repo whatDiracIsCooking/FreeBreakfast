@@ -94,6 +94,7 @@ use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -1543,9 +1544,12 @@ fn writes_the_difference_references() {
         .stencil
         .iter()
         .map(|[a, b, c, d]| {
-            (0..NAMES.len())
-                .map(|k| (a[k] - 8.0 * b[k] + 8.0 * c[k] - d[k]) / (12.0 * h))
-                .collect()
+            FIRST_5.accumulate(h, |k| match k {
+                -2 => a,
+                -1 => b,
+                1 => c,
+                _ => d,
+            })
         })
         .collect();
     let mut cases = BTreeMap::new();
@@ -1560,9 +1564,12 @@ fn writes_the_difference_references() {
         let difference = probe.qd_stencil[case]
             .iter()
             .map(|[a, b, c, d]| {
-                (0..a.len())
-                    .map(|k| (a[k] - 8.0 * b[k] + 8.0 * c[k] - d[k]) / (12.0 * h))
-                    .collect()
+                FIRST_5.accumulate(h, |k| match k {
+                    -2 => a,
+                    -1 => b,
+                    1 => c,
+                    _ => d,
+                })
             })
             .collect();
         cases.insert(

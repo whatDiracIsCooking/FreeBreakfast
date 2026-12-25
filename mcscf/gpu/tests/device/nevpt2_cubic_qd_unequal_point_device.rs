@@ -73,6 +73,7 @@ use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, UNEQUAL, turned};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::{self, Contraction};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 
 /// The set.
 const SET: &str = "qd_unequal_point";
@@ -245,14 +246,16 @@ pub(crate) fn lens(h: usize, b: usize, c: usize) -> [usize; 3] {
 pub(crate) fn difference(p: &Point, d: &[f64]) -> Vec<f64> {
     let x = p.along(d);
     let mut out: Vec<f64> = Vec::new();
-    for (o, weight) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
+    // Each term over W h as it lands, not accumulate's one division.
+    for &(o, weight) in FIRST_5.points() {
+        let (o, weight) = (f64::from(o), f64::from(weight));
         let s = o * H;
         let scale = |v: &[f64]| v.iter().map(|x| s * x).collect::<Vec<f64>>();
         let at = p.inputs_at(&scale(d), (&scale(&x.kappa), &scale(&x.c_dot)));
         let v = stacked(&at.h_mo, &at.b_mo, &at.root);
         out.resize(v.len(), 0.0);
         for (o, v) in out.iter_mut().zip(v) {
-            *o += weight * v / (12.0 * H);
+            *o += weight * v / (f64::from(FIRST_5.denominator()) * H);
         }
     }
     out
@@ -524,15 +527,16 @@ fn writes_the_difference_references() {
         let mut per = Vec::new();
         for seed in PARAMETERS {
             let (kappa, c_dot) = parameter(&p, seed);
-            let stencil = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
+            let stencil = FIRST_5.points();
             let at: Vec<(Vec<f64>, Vec<f64>)> = (stencil.iter())
-                .map(|&(o, _)| moved_by(&p, (&kappa, &c_dot), o * STEP))
+                .map(|&(o, _)| moved_by(&p, (&kappa, &c_dot), f64::from(o) * STEP))
                 .collect();
             let values = p.lagrangian(qd, &zero, &at);
             let mut d = [0.0; 7];
-            for ((_, weight), v) in stencil.iter().zip(&values) {
+            // Each term over W h as it lands, not accumulate's one division.
+            for (&(_, weight), v) in stencil.iter().zip(&values) {
                 for (d, v) in d.iter_mut().zip(v) {
-                    *d += weight * v / (12.0 * STEP);
+                    *d += f64::from(weight) * v / (f64::from(FIRST_5.denominator()) * STEP);
                 }
             }
             per.push(d.to_vec());

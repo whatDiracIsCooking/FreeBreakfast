@@ -83,6 +83,7 @@ use std::path::{Path, PathBuf};
 use common::fd;
 use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::permuted;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
@@ -970,10 +971,7 @@ fn writes_the_difference_references() {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let h = TAKEN.h;
-    let five = |f: &dyn Fn(f64) -> f64| {
-        let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0].iter().map(|t| f(t * h)).collect();
-        vec![(f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)]
-    };
+    let five = |f: &dyn Fn(f64) -> f64| FIRST_5.accumulate(h, |k| [f(f64::from(k) * h)]);
     let mut cases = BTreeMap::new();
     for v in &ALONE {
         let (c, at) = load(v);

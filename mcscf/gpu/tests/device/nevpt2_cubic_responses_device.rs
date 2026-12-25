@@ -406,6 +406,7 @@ pub(crate) mod generator {
                         .to_vec();
                     let at = b::evaluate(&[&p], (0.0, &zeros), point::PC_FLOOR, &moves);
                     let e: Vec<f64> = at[0].values.iter().map(|terms| terms[1]).collect();
+                    // Stays: over (12 h) h, not `SECOND_5.accumulate`'s 12 h², other last bits.
                     ladder.push(
                         (-e[0] + 16.0 * e[1] - 30.0 * e[2] + 16.0 * e[3] - e[4]) / (12.0 * t * t),
                     );

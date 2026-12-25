@@ -50,6 +50,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::common;
+use fb_core::testing::fd::extrapolated;
 
 use common::fd;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
@@ -272,7 +273,8 @@ pub(crate) fn the_sum_is_the_gradient(
             });
             *d = (plus - minus) / (2.0 * step * H.0);
         }
-        let (r1, r2) = ((4.0 * d[0] - d[1]) / 3.0, (4.0 * d[1] - d[2]) / 3.0);
+        // Its bar is twice the spread plus the solves', not fd's rounding term.
+        let (r1, r2) = (extrapolated(d[0], d[1]), extrapolated(d[1], d[2]));
         let want: f64 = dir.iter().zip(&p.qd[k].gradient).map(|(a, b)| a * b).sum();
         let off = (r1 - want).abs();
         let allowed = 2.0 * (r1 - r2).abs() + SOLVES;

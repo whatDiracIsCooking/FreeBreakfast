@@ -334,6 +334,7 @@ fn the_uniform_pair_folds_tangent_is_the_five_point_stencil() {
             assert!(largest > 0.0, "{name}: {what} moved");
             let worst = (0..lens[k]).fold(0.0_f64, |worst, i| {
                 let [p, m, p2, m2] = [0, 1, 2, 3].map(|s| stencil[s][k][i]);
+                // Paired as 8 (p − m) − (p₂ − m₂), not FIRST_5's term order: kept.
                 let fd = (8.0 * (p - m) - (p2 - m2)) / (12.0 * STEP);
                 worst.max((fd - tangent[i]).abs())
             });

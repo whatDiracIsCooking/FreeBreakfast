@@ -93,6 +93,7 @@ use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::testing::Seeded;
+use fb_core::testing::fd::extrapolated;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part};
@@ -720,8 +721,9 @@ fn writes_the_difference_references() {
                 .collect()
         };
         let (d1, d2, d4) = (slope(H), slope(2.0 * H), slope(4.0 * H));
-        let r1: Vec<f64> = (0..n3 * n3).map(|e| (4.0 * d1[e] - d2[e]) / 3.0).collect();
-        let r2: Vec<f64> = (0..n3 * n3).map(|e| (4.0 * d2[e] - d4[e]) / 3.0).collect();
+        // Its bar is a fifteenth of the spread, its ratio floor 100 roundings: not fd's.
+        let r1: Vec<f64> = (0..n3 * n3).map(|e| extrapolated(d1[e], d2[e])).collect();
+        let r2: Vec<f64> = (0..n3 * n3).map(|e| extrapolated(d2[e], d4[e])).collect();
         let rounding = 1.5 * epsilon / H;
         let bar: Vec<f64> = (0..n3 * n3)
             .map(|e| (r1[e] - r2[e]).abs() / 15.0 + rounding)
