@@ -296,8 +296,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 
@@ -311,7 +311,6 @@ use super::pc_adjoint::{
 use super::sc::{Batch, Class, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
 use super::sc_hvp::{LINE, line_step, metric_step, moved, shift, shifted_lens};
-use crate::{OP_N, OP_T};
 
 /// The classes [`class_energy_hvp_at`] takes: every class with a solve.
 const TAKEN: [Class; 7] = [
@@ -1040,7 +1039,7 @@ where
         )?;
         // Ū's rows' first term, `Vᵀ K U (M + Mᵀ)`; the probe adds the
         // leak's, `Σ_rows (Vᵀ b) ȳᵀ`, a batch at a time.
-        gpu.geam(OP_N, OP_T, mi, mi, 1.0, &mb, mi, 1.0, &mb, mi, &mut t1, mi)?;
+        fb_recipes::symmetrize(gpu, m, (1.0, fb_recipes::Parity::Symmetric), &mb, &mut t1)?;
         gpu.gemm(
             OP_N,
             OP_N,
@@ -1810,6 +1809,7 @@ where
                 &mut region,
                 (&mut *host, &mut *host_info),
             )?;
+            // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
             let n = i32::try_from(big2).map_err(|_| {
                 Error::config(format!(
                     "{what}: a stack of {big2} doubles passes a 32-bit count"
@@ -1826,8 +1826,12 @@ where
     let span = if rotation == Rotation::In && m < big {
         let nd = big - m;
         put(gpu, host, &mut vb, &base.v)?;
-        gpu.geam(
-            OP_N, OP_T, bigi, bigi, 0.5, &s_dot, bigi, 0.5, &s_dot, bigi, &mut sym, bigi,
+        fb_recipes::symmetrize(
+            gpu,
+            big,
+            (0.5, fb_recipes::Parity::Symmetric),
+            &s_dot,
+            &mut sym,
         )?;
         let (sp, theta_host) = span_turn(
             gpu,
@@ -1868,7 +1872,7 @@ where
         }
         // Ū's rows' first term, `Vᵀ A U (M + Mᵀ)`.
         put(gpu, host, &mut t2, &base.m)?;
-        gpu.geam(OP_N, OP_T, mi, mi, 1.0, &t2, mi, 1.0, &t2, mi, &mut t1, mi)?;
+        fb_recipes::symmetrize(gpu, m, (1.0, fb_recipes::Parity::Symmetric), &t2, &mut t1)?;
         gpu.gemm(
             OP_N,
             OP_N,
@@ -1934,8 +1938,12 @@ where
     };
     // Ṡ′ = Uᵀ Ṡ U and K̇′ = Uᵀ Ȧ U, each symmetrized as the pencil read it.
     for (dot, to) in [(&s_dot, &mut s_prime), (&a_dot, &mut k_prime)] {
-        gpu.geam(
-            OP_N, OP_T, bigi, bigi, 0.5, dot, bigi, 0.5, dot, bigi, &mut sym, bigi,
+        fb_recipes::symmetrize(
+            gpu,
+            big,
+            (0.5, fb_recipes::Parity::Symmetric),
+            dot,
+            &mut sym,
         )?;
         let mut z = part_mut(&mut work, 0, big * m);
         gpu.gemm(
@@ -2403,7 +2411,7 @@ impl FrameTurn {
         let mean = (0..n).map(|k| h_dot[k * (n + 1)]).sum::<f64>() / n as f64;
         let g = sandwich(h_dot);
         let e_dot = (0..n).map(|k| g[k * (n + 1)] - mean).collect();
-        let scale = e.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
+        let scale = fb_core::primitives::max_abs(&e);
         let cut = relative_cut(n, 0.0) * scale;
         let mut omega = vec![0.0; n * n];
         for k in 0..n {
@@ -3011,6 +3019,7 @@ pub(super) fn add(
     one: &impl DeviceSlice<f64>,
     y: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    // Not fb_recipes::axpy: the BLAS's epilogue need not round c x + y as one fma.
     gpu.gemm(OP_N, OP_N, n, 1, 1, c, x, n, one, 1, 1.0, y, n)
 }
 
@@ -3023,6 +3032,7 @@ pub(super) fn put<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     dst: &mut impl DeviceSliceMut<f64>,
     from: &[f64],
 ) -> Status {
+    // Not Ring::upload_chunked: that copies on a fork stream, this on the GPU's own.
     let mut at = 0;
     while at < from.len() {
         let mut end = crate::home(host, "nevpt2 PC Hessian-vector product's");

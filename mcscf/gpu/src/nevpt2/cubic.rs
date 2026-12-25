@@ -56,7 +56,8 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
+    split_at_mut,
 };
 
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
@@ -65,7 +66,6 @@ use crate::nevpt2::adjoint::{Functional, read};
 use crate::nevpt2::hessian::{rotation_scratch, rotation_terms};
 use crate::nevpt2::hessian_product::{phi_tangent, phi_tangent_scratch};
 use crate::nevpt2::zc;
-use crate::{OP_N, OP_T};
 
 /// One root's cubic from its parts (`docs/nevpt2_cubic.md`, "One root,
 /// assembled"), each `x³` at `(A x + B) x + C` over the x = 3 n_atom
@@ -270,6 +270,7 @@ pub fn phi_parts<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ) -> Status {
     let n = block.len().isqrt();
     let (bq, dim) = (point.1.len(), vector.len());
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(

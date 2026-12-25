@@ -54,13 +54,12 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 
 use crate::nevpt2::adjoint::{Functional, read};
-use crate::{OP_N, OP_T};
 
 /// How far the roots may be from orthonormal, each element of CᵀC − 1:
 /// the QD product's.
@@ -177,6 +176,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(

@@ -25,7 +25,7 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSliceMut, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, HostSliceMut, OP_N, OP_T, Part, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
@@ -38,7 +38,6 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use crate::adjoint_xy::{Skeleton, Tenants};
 use crate::gradient::MoAdjoint;
 use crate::nevpt2::adjoint::{Functional, read};
-use crate::{OP_N, OP_T};
 
 /// The GPU the one-index terms run on, the build's.
 const GPU0: usize = 0;
@@ -155,6 +154,7 @@ pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(

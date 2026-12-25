@@ -325,10 +325,11 @@ use fb_ci::rdm::{
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::stencil::FIRST_5;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -371,7 +372,6 @@ use super::tangent::{
 };
 use super::zc;
 use super::{pc, pc_adjoint, pc_hvp, sc_hvp};
-use crate::{OP_N, OP_T};
 
 use Field as F;
 
@@ -630,6 +630,7 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             scratch.len()
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let n_det32 = i32::try_from(n_det).map_err(|_| {
         Error::config(format!(
             "nevpt2 adjoint tangent: {n_det} determinants are past the BLAS's 32-bit dispatch"
@@ -654,6 +655,7 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     let mut steps = Vec::with_capacity(count);
     for k in 0..count {
         let cd = part(&c_dot, k * n_det, n_det);
+        // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
         gpu.gemv(OP_T, n_det32, 1, 1.0, &cd, n_det32, &cd, 0.0, &mut norm)?;
         let squared = read(gpu, host, &norm)?[0];
         steps.push((squared > 0.0).then(|| 1.0 / squared.sqrt()));
@@ -1494,6 +1496,7 @@ where
             scratch.len()
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let n_det32 = i32::try_from(n_det).map_err(|_| {
         Error::config(format!(
             "{QD_WHO}: {n_det} determinants are past the BLAS's 32-bit dispatch"
@@ -1516,6 +1519,7 @@ where
     let mut steps = Vec::with_capacity(count * n);
     for k in 0..count * n {
         let cd = part(&c_dot, k * n_det, n_det);
+        // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
         gpu.gemv(OP_T, n_det32, 1, 1.0, &cd, n_det32, &cd, 0.0, &mut norm)?;
         let squared = read(gpu, host, &norm)?[0];
         steps.push((squared > 0.0).then(|| 1.0 / squared.sqrt()));
@@ -1682,8 +1686,7 @@ fn add_onto(
     from: &impl DeviceSlice<f64>,
     onto: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let whole = Block::whole(&[from.len()]);
-    permute(gpu, 1.0, (from, &whole), 1.0, (onto, &whole))
+    fb_recipes::axpy(gpu, 1.0, from, &mut part_mut(onto, 0, from.len()))
 }
 
 /// The tangent of [`qd_adjoint::uniform_pair_fold`] (the module's "The QD
@@ -2488,6 +2491,7 @@ where
             scratch.len()
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let n_det32 = i32::try_from(n_det).map_err(|_| {
         Error::config(format!(
             "{UNIFORM_WHO}: {n_det} determinants are past the BLAS's 32-bit dispatch"
@@ -2515,6 +2519,7 @@ where
     let mut steps = Vec::with_capacity(count * n);
     for k in 0..count * n {
         let cd = part(&c_dot, k * n_det, n_det);
+        // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
         gpu.gemv(OP_T, n_det32, 1, 1.0, &cd, n_det32, &cd, 0.0, &mut norm)?;
         let squared = read(gpu, host, &norm)?[0];
         steps.push((squared > 0.0).then(|| 1.0 / squared.sqrt()));
@@ -3321,6 +3326,7 @@ fn phi_tangent_at<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -3355,6 +3361,7 @@ fn phi_tangent_at<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut h_s, mut rest) = split_at_mut(&mut rest, m * m);
     let (mut w_s, mut rest) = split_at_mut(&mut rest, a * a);
     let (mut dot, mut work_d) = split_at_mut(&mut rest, 1);
+    // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
     let mut norm = |v: &Part<'_, f64>, n: i32| -> Result<f64> {
         gpu.gemv(OP_T, n, 1, 1.0, v, n, v, 0.0, &mut dot)?;
         Ok(read(gpu, host, &dot)?[0].sqrt())
@@ -3377,7 +3384,8 @@ fn phi_tangent_at<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         let (bd, cd) = (part(&b_dot, k * bq, bq), part(&c_dot, k * n_det, n_det));
         let mut lambda_k = part_mut(lambda_t, k * bq, bq);
         let mut y_k = part_mut(y_t, k * n_det, n_det);
-        for (o, weight) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
+        for &(o, weight) in FIRST_5.points() {
+            let (o, weight) = (f64::from(o), f64::from(weight));
             let at: Vec<f64> = match rate(k) {
                 [] => weights.to_vec(),
                 wd => weights.iter().zip(wd).map(|(w, d)| w + o * s * d).collect(),
@@ -3401,7 +3409,7 @@ fn phi_tangent_at<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 (&mut *host, &mut *work),
                 &mut work_d,
             )?;
-            let scale = weight / (12.0 * s);
+            let scale = weight / (f64::from(FIRST_5.denominator()) * s);
             let w_at = read(gpu, host, &w_s)?;
             for (d, w) in w_dot_act[k * a * a..(k + 1) * a * a].iter_mut().zip(w_at) {
                 *d += scale * w;
@@ -3464,6 +3472,7 @@ pub fn source_tangent(
 ) -> Status {
     let (m, q) = (f.n_mo(), f.counts.aux);
     let (m2, bq) = (m * m, q * m * m);
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -3916,6 +3925,7 @@ fn chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     let count = directions.0.len() / m2;
     let partnered = !partners.0.is_empty();
     let n_p = usize::from(partnered) * count;
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let ni = i32::try_from(n_det).map_err(|_| {
         Error::config(format!(
             "{who}: {n_det} determinants are past the BLAS's 32-bit dispatch"
@@ -3936,6 +3946,7 @@ fn chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     let (mut p_u, mut rest) = split_at_mut(&mut rest, n_p * n_det);
     let (mut w_act, mut rest) = split_at_mut(&mut rest, a * a);
     let (mut dot, mut work_d) = split_at_mut(&mut rest, 1);
+    // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
     let mut inner = |x: &Part<'_, f64>, v: &Part<'_, f64>| -> Result<f64> {
         gpu.gemv(OP_T, ni, 1, 1.0, x, ni, v, 0.0, &mut dot)?;
         Ok(read(gpu, host, &dot)?[0])
@@ -4063,6 +4074,7 @@ fn chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     )?;
 
     // The sphere's terms: ẏ ← P ẏ − u (c·y) − c (u·y) − (c·ċ) P y.
+    // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
     let mut inner = |x: &Part<'_, f64>, v: &Part<'_, f64>| -> Result<f64> {
         gpu.gemv(OP_T, ni, 1, 1.0, x, ni, v, 0.0, &mut dot)?;
         Ok(read(gpu, host, &dot)?[0])
@@ -4597,6 +4609,7 @@ fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
     let count = directions.0.len() / m2;
     let partnered = !partners.0.is_empty();
     let n_p = usize::from(partnered) * count;
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -6317,6 +6330,7 @@ fn qd_uniform_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
     let (m2, bq, ny) = (m * m, q * m * m, vectors.len());
     let n_det = ny / n;
     let count = directions.0.len() / m2;
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -6957,6 +6971,7 @@ where
 {
     let n = counts.act;
     let n_det = u.len();
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let ni = i32::try_from(n_det).map_err(|_| {
         Error::config(format!(
             "{PC_WHO}: {n_det} determinants are past the BLAS's 32-bit dispatch"
@@ -6966,6 +6981,7 @@ where
     let (mut g1, mut rest) = split_at_mut(&mut rest, n.pow(2));
     let (mut g2, mut rest) = split_at_mut(&mut rest, n.pow(4));
     let (mut g3, mut work) = split_at_mut(&mut rest, n.pow(6));
+    // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
     gpu.gemv(OP_T, ni, 1, 1.0, &u, ni, &u, 0.0, &mut norm)?;
     let norm2 = read(gpu, host, &norm)?[0];
     trans_rdm3(

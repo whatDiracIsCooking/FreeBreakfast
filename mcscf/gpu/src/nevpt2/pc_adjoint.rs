@@ -229,8 +229,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{HeapBuf, widest};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, Stream,
-    part, part_mut, split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    Stream, part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
@@ -252,7 +252,6 @@ use super::sc_adjoint::{
     self, EnergyBars, Seed, builds_adjoint, einsum_adjoint, einsum_adjoint_scratch, joined,
     offsets, rows_adjoint_scratch, transition_len, whole_mut,
 };
-use crate::{OP_N, OP_T};
 
 /// A class's reverse walk: its step and its scratch.
 #[derive(Clone, Copy)]
@@ -2615,8 +2614,12 @@ where
 
         // K̄ and S̄ symmetrized, and S̄₁, back through the regrouping onto
         // the blocks' bars.
-        gpu.geam(
-            OP_N, OP_T, di, di, 0.5, &k_bar, di, 0.5, &k_bar, di, &mut sym, di,
+        fb_recipes::symmetrize(
+            gpu,
+            d,
+            (0.5, fb_recipes::Parity::Symmetric),
+            &k_bar,
+            &mut sym,
         )?;
         dyall_back(
             gpu,
@@ -2626,8 +2629,12 @@ where
             (built, &lens),
             &mut made_bar,
         )?;
-        gpu.geam(
-            OP_N, OP_T, di, di, 0.5, &s_bar, di, 0.5, &s_bar, di, &mut sym, di,
+        fb_recipes::symmetrize(
+            gpu,
+            d,
+            (0.5, fb_recipes::Parity::Symmetric),
+            &s_bar,
+            &mut sym,
         )?;
         metric_back(
             gpu,
@@ -2937,15 +2944,12 @@ where
 {
     let gpu = walk.gpu;
     let d = sizes(class, walk.counts).0;
-    let di = dispatch(class, d)?;
+    // A d past i32 refused as a value, before symmetrize's contract.
+    dispatch(class, d)?;
     let (mut tmp, mut work) = split_at_mut(work, d * d);
     walk.regroup(class, get, true, (raw_s, raw_k, s1), &mut tmp, &mut work)?;
-    gpu.geam(
-        OP_N, OP_T, di, di, 0.5, &*raw_s, di, 0.5, &*raw_s, di, s, di,
-    )?;
-    gpu.geam(
-        OP_N, OP_T, di, di, 0.5, &*raw_k, di, 0.5, &*raw_k, di, k, di,
-    )
+    fb_recipes::symmetrize(gpu, d, (0.5, fb_recipes::Parity::Symmetric), &*raw_s, s)?;
+    fb_recipes::symmetrize(gpu, d, (0.5, fb_recipes::Parity::Symmetric), &*raw_k, k)
 }
 
 /// The fixed walk's span bar Y (the module's "The fixed walk"): the kept
@@ -3270,7 +3274,8 @@ where
 {
     let gpu = walk.gpu;
     let d = sizes(class, walk.counts).0;
-    let di = dispatch(class, d)?;
+    // A d past i32 refused as a value, before symmetrize's contract.
+    dispatch(class, d)?;
     let d2 = d * d;
     let (mut s, mut rest) = split_at_mut(basis, d2);
     let (mut k, mut rest) = split_at_mut(&mut rest, d2);
@@ -3286,12 +3291,8 @@ where
         &mut v,
         &mut work,
     )?;
-    gpu.geam(
-        OP_N, OP_T, di, di, 0.5, &raw_s, di, 0.5, &raw_s, di, &mut s, di,
-    )?;
-    gpu.geam(
-        OP_N, OP_T, di, di, 0.5, &raw_k, di, 0.5, &raw_k, di, &mut k, di,
-    )?;
+    fb_recipes::symmetrize(gpu, d, (0.5, fb_recipes::Parity::Symmetric), &raw_s, &mut s)?;
+    fb_recipes::symmetrize(gpu, d, (0.5, fb_recipes::Parity::Symmetric), &raw_k, &mut k)?;
     gpu.stream().copy_device(&mut v, &s)?;
     walk.eigensolve(class, d, &mut v, &mut sigma, &mut work, info)?;
     walk.eigen(class, "metric", &sigma, info)
@@ -4056,6 +4057,7 @@ fn up<H: HostSlice<f64>>(
     if len == 0 {
         return Ok(src);
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let n = i32::try_from(len).map_err(|_| {
         Error::config(format!(
             "nevpt2 PC reverse: a run of {len} doubles up passes a 32-bit count"
@@ -5239,8 +5241,12 @@ where
         gpu.gemm(
             OP_N, OP_T, bigi, bigi, mi, 1.0, &z, bigi, &u, bigi, 0.0, &mut g, bigi,
         )?;
-        gpu.geam(
-            OP_N, OP_T, bigi, bigi, 0.5, &g, bigi, 0.5, &g, bigi, &mut a_bar, bigi,
+        fb_recipes::symmetrize(
+            gpu,
+            big,
+            (0.5, fb_recipes::Parity::Symmetric),
+            &g,
+            &mut a_bar,
         )?;
         gpu.gemm(
             OP_N, OP_N, bigi, mi, mi, 1.0, &u, bigi, &mgg_delta, mi, 0.0, &mut z, bigi,
@@ -5264,8 +5270,12 @@ where
                 held.v.onto(gpu, &mut *walk.host, &mut vs)?;
                 held.sigma.clone()
             } else {
-                gpu.geam(
-                    OP_N, OP_T, bigi, bigi, 0.5, &s_all, bigi, 0.5, &s_all, bigi, &mut vs, bigi,
+                fb_recipes::symmetrize(
+                    gpu,
+                    big,
+                    (0.5, fb_recipes::Parity::Symmetric),
+                    &s_all,
+                    &mut vs,
                 )?;
                 walk.eigensolve(class, big, &mut vs, &mut sigma, &mut work, info)?;
                 walk.eigen(class, "stacked metric", &sigma, info)?
@@ -5308,8 +5318,12 @@ where
             )?;
         }
     }
-    gpu.geam(
-        OP_N, OP_T, bigi, bigi, 0.5, &b_bar, bigi, 0.5, &b_bar, bigi, &mut s_bar, bigi,
+    fb_recipes::symmetrize(
+        gpu,
+        big,
+        (0.5, fb_recipes::Parity::Symmetric),
+        &b_bar,
+        &mut s_bar,
     )?;
     // B̄ = U T̄_rᵀ over B's column block r (row-major B's column-major
     // view, rows r d on, is the block's transpose), and S₁'s slab r's

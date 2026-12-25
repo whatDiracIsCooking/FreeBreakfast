@@ -157,7 +157,7 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, Part, PartMut, part, part_mut,
     split_at_mut,
 };
 use fb_core_gpu::{scope, turn_read};
@@ -172,7 +172,6 @@ use super::sc_adjoint::{
     EnergyBars, Report, Seed, adjoint_scratch, fixed, fixed_into, reverse, sijrs_along,
     sijrs_along_scratch,
 };
-use crate::OP_N;
 
 /// The rungs k and their weights w_k: Σ_k w_k (A(k s) − A(−k s)) / 2ks is
 /// A's derivative, exact for A a polynomial of degree at most six.
@@ -1896,6 +1895,7 @@ fn group_squares<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     for (v, gs) in groups.iter().enumerate() {
         for (g, xs) in gs.iter().enumerate() {
             for x in xs.iter().filter(|x| x.len() > 0) {
+                // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
                 let k = i32::try_from(x.len()).map_err(|_| {
                     Error::config(format!(
                         "nevpt2 SC Hessian-vector product: an input of {} is past the BLAS's \
@@ -1904,6 +1904,7 @@ fn group_squares<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     ))
                 })?;
                 let mut to = part_mut(&mut acc, 3 * v + g, 1);
+                // Not fb_recipes::dot: the gemm adds onto `to` and sums in the BLAS's order.
                 gpu.gemm(OP_N, OP_N, 1, 1, k, 1.0, x, 1, x, k, 1.0, &mut to, 1)?;
             }
         }
@@ -1932,6 +1933,7 @@ mod tests {
         reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
     )]
 
+    use fb_core::testing::{Seeded, bits};
     use fb_core_gpu::budget::{Backing, Caps, Ledger};
     use fb_core_gpu::device::GpuResources;
 
@@ -1940,7 +1942,7 @@ mod tests {
         partner_scores_into, rungs, rungs_into,
     };
     use crate::nevpt2::sc::{Batch, Class, perturbers, walked};
-    use crate::nevpt2::sc_adjoint::tests::{COUNTS, Point, bits, uniform, with_bars};
+    use crate::nevpt2::sc_adjoint::tests::{COUNTS, Point, with_bars};
     use crate::nevpt2::sc_adjoint::{Report, Seed, fixed};
 
     /// The rows forms against the `Vec` forms at one seeded random point
@@ -1993,7 +1995,7 @@ mod tests {
         let mut lines = Vec::new();
         for (class, k) in classes.zip(0_u64..) {
             let count = perturbers(class, c);
-            let at = |j: u64| uniform(4863 + 100 * (k + 1) + j, count);
+            let at = |j: u64| Seeded::splitmix64(4863 + 100 * (k + 1) + j).uniform(count);
             let (p, q) = (at(0), at(1));
             let multipliers = Some((&p[..], &q[..], (0.4, -0.3)));
 
@@ -2131,7 +2133,7 @@ mod tests {
             .map(|(_, l)| vec![1.0; l.base.norm.len()])
             .collect();
         let h_u: Vec<Vec<f64>> = (lines.iter().zip(0_u64..))
-            .map(|((_, l), k)| uniform(7863 + k, l.base.norm.len()))
+            .map(|((_, l), k)| Seeded::splitmix64(7863 + k).uniform(l.base.norm.len()))
             .collect();
         let scale = 1e-6;
         let pair = ((&dot_blocks, &dot_inputs), (&v_blocks, &v_inputs));

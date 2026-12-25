@@ -181,7 +181,7 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_T, Part, PartMut, part, part_mut,
     split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
@@ -220,7 +220,6 @@ use super::tangent::{
     builders_second, builders_tangent, qd_builders_second, qd_builders_tangent, qd_outputs_len,
 };
 use super::{pc, pc_adjoint, pc_second, sc_hvp, zc};
-use crate::OP_T;
 
 /// [`sc_cubic_product`]'s name in its errors.
 const WHO: &str = "nevpt2::sc_cubic_product";
@@ -962,6 +961,7 @@ fn line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             scratch.len()
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -1350,6 +1350,7 @@ fn inner_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     dot: &mut PartMut<'_, f64>,
     host: &mut Option<H>,
 ) -> Result<f64> {
+    // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
     gpu.gemv(OP_T, n, 1, 1.0, x, n, v, 0.0, dot)?;
     Ok(read(gpu, host, &*dot)?[0])
 }
@@ -2191,6 +2192,7 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
             None => weights.to_vec(),
         }
     };
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(

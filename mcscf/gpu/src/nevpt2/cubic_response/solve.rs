@@ -23,7 +23,9 @@ use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::device::{DeviceSlice, HostSliceMut, Part, PartMut, part, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, HostSliceMut, OP_N, OP_T, Part, PartMut, part, split_at_mut,
+};
 use fb_core_gpu::flow::Held;
 
 use super::super::adjoint::{Functional, put, read};
@@ -34,7 +36,6 @@ use super::zc_response::zc_response;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::zvector::{BlockTenants, Lambda};
-use crate::{OP_N, OP_T};
 
 /// What [`solve`] returns, each a coordinate's column after another.
 #[derive(Clone, Debug, PartialEq)]
@@ -174,6 +175,7 @@ pub fn solve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut lambda, mut rest) = split_at_mut(&mut rest, qm2);
     let (mut y, mut rest) = split_at_mut(&mut rest, l);
     let (mut w_act, mut rest) = split_at_mut(&mut rest, a2);
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let (mi, qmi) = (
         i32::try_from(m).map_err(|_| Error::config("nevpt2 cubic response: n_mo past i32"))?,
         i32::try_from(c.aux * m)
