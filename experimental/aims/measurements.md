@@ -449,6 +449,34 @@ Over the samples that finished in both:
 - Not measured: the flips followed (`Settings::flip`), the other refusal rule, and a
   cap over 20, which every run but a few of model 2's fills.
 
+### The flips followed, on models 0 and 3 (`bath samples --flip follow`, #7073)
+
+The rows above once more where they are weakest, with the samples a flip took:
+model 0, the undecided one, and model 3, which of the others lost the most (20 of its
+150 runs, model 1 18, model 2 4). Every command is the one above but for the flag
+(and two threads, which changes no number):
+
+```bash
+B="cargo run --release --locked --bin bath -- samples --samples 50 --threads 2 --keep DIR --flip follow"
+$B --model models/family/0.toml --mode crude --rule span          # and 3
+$B --model models/family/0.toml --mode vector --elements centres  # and overlap
+$B --model models/family/0.toml --rule span --elements centres    # the tables below
+```
+
+**Written before a row was run:**
+
+- **The criterion is the one above,** unchanged: a margin and its combined error over
+  the samples that finished in both, a model with `Crude` over another mode if both
+  populations' margins exceed two standard errors, against it if either is under minus
+  two, undecided otherwise. Model 0's S1 over `Vector` is what it is asked for.
+- **All 50 samples count.** Where a mode still refuses one, how many is given, and the
+  comparison is over the common ones, which is then said.
+- **`Follow` becomes the advice for samples** if no error of the six rows, in either
+  population, is larger than the same row's above without the lost samples: twelve
+  comparisons, each as it falls. The default stays `Refuse` either way.
+- **The return** of model 0's packet is read at 77 fs, where the grid's S1 is 0.24: a
+  mode follows it if its S1 there comes within two standard errors.
+
 ## Pruning dead TBFs (`bath samples --prune`, #6830)
 
 `Prune::default()` (a population under 1e-3 and no overlap over 1e-3 for 200 a.u.)

@@ -27,7 +27,8 @@
 //! `--cap n,...` (a row for each), `--rule span|state` (mode `Crude`'s),
 //! `--propagator midpoint`, `--samples n` (the first n), `--prune` (after each
 //! row the same one under `run::Prune`'s defaults, and what that took from the
-//! norm), `--selection energy|decoherence [--epsilon e]` (after each row the same
+//! norm), `--flip refuse|follow` (a TBF whose state turns whole in a step:
+//! `Settings::flip`), `--selection energy|decoherence [--epsilon e]` (after each row the same
 //! one under that `Selection`, its draws on the sample's stream; both flags give
 //! the four rows, and [`paid`]'s table), and `--keep dir`, which
 //! writes each finished sample there and reads the ones it finds: a command
@@ -60,6 +61,7 @@ use fb_aims::model::Lvc;
 use fb_aims::run::{self, Counted, Draws, Prune, Settings, pool};
 use fb_aims::selection::Selection;
 use fb_aims::spawn::{Direction, Refusal, Spawning};
+use fb_aims::trajectory::Flip;
 use num_complex::Complex64;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -498,7 +500,7 @@ fn usage() -> ! {
          bath samples | swarms [--mode crude|vector|overlap] [--threads n]\n       \
          samples also: [--elements centroid|centres] [--cap n,...] [--rule span|state]\n       \
          [--propagator orthonormal|midpoint] [--samples n] [--prune] [--keep dir]\n       \
-         [--selection energy|decoherence [--epsilon e]]\n       \
+         [--flip refuse|follow] [--selection energy|decoherence [--epsilon e]]\n       \
          all but family also: [--model file.toml]"
     );
     exit(2)
@@ -523,6 +525,8 @@ struct Case {
     prune: bool,
     /// The selection, on stream 0: a sample's own is its index's.
     selection: Option<Selection>,
+    /// What becomes of a TBF whose state turns whole in a step.
+    flip: Flip,
     /// The runs averaged; a swarm's is one.
     samples: u64,
 }
@@ -575,6 +579,9 @@ impl Case {
         if self.prune {
             out += ", pruned";
         }
+        if self.flip == Flip::Follow {
+            out += ", followed";
+        }
         out
     }
 
@@ -609,7 +616,7 @@ impl Case {
             selection: self.selection,
             propagator: self.propagator,
             prune: self.prune.then(Prune::default),
-            flip: Default::default(),
+            flip: self.flip,
             field: None,
         }
     }
@@ -1324,6 +1331,7 @@ fn each(swarm: Option<(Placement, usize)>) -> Vec<Case> {
         propagator: Propagator::Orthonormal { cut: CUT },
         prune: false,
         selection: None,
+        flip: Flip::Refuse,
         samples: swarm.map_or(SAMPLES, |_| 1),
     };
     let crude = [true, false].map(|span| case(Coupling::Crude, span));
@@ -1378,6 +1386,7 @@ struct Flags {
     /// The selection, at [`EPSILON`] whatever `epsilon`.
     selection: Option<Selection>,
     epsilon: Option<f64>,
+    flip: Option<Flip>,
     keep: Option<PathBuf>,
     model: Option<PathBuf>,
 }
@@ -1429,6 +1438,8 @@ impl Flags {
                 ("--epsilon", e) => {
                     out.epsilon = Some(e.parse().ok().filter(|e: &f64| *e >= 0.0)?);
                 }
+                ("--flip", "refuse") => out.flip = Some(Flip::Refuse),
+                ("--flip", "follow") => out.flip = Some(Flip::Follow),
                 ("--keep", dir) => out.keep = Some(dir.into()),
                 ("--model", file) => out.model = Some(file.into()),
                 _ => return None,
@@ -1451,6 +1462,7 @@ impl Flags {
             || self.samples.is_some()
             || self.prune
             || self.selection.is_some()
+            || self.flip.is_some()
             || self.keep.is_some()
     }
 
@@ -1477,6 +1489,7 @@ impl Flags {
                     elements: self.elements.unwrap_or(c.elements),
                     propagator: self.propagator.unwrap_or(c.propagator),
                     samples: self.samples.unwrap_or(c.samples),
+                    flip: self.flip.unwrap_or(c.flip),
                     ..c
                 })
             })
@@ -1562,6 +1575,7 @@ mod tests {
                     propagator: Propagator::Orthonormal { cut: CUT },
                     prune: false,
                     selection: None,
+                    flip: Flip::Refuse,
                     samples: 1,
                 };
                 let settings = Settings {
@@ -1730,6 +1744,21 @@ mod tests {
             ]
         );
         assert!(Flags::read(&["--epsilon", "1e-5"]).is_none());
+
+        let args = ["--mode", "crude", "--rule", "span", "--flip"];
+        for (value, file) in [
+            ("refuse", "crude-span-0.txt"),
+            ("follow", "crude-span-followed-0.txt"),
+        ] {
+            let cases = Flags::read(&[&args[..], &[value]].concat())
+                .unwrap()
+                .of(each(None));
+            assert_eq!(cases.len(), 1);
+            assert_eq!(cases[0].file(0), file);
+            let follows = cases[0].settings().flip == Flip::Follow;
+            assert_eq!(follows, value == "follow");
+        }
+        assert!(Flags::read(&["--flip", "whole"]).is_none());
     }
 
     /// `ensemble` over the model gives each of `case`'s samples to the bit: the
