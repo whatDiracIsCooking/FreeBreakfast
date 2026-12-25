@@ -158,9 +158,17 @@ fn the_skeleton_and_k3_at_the_harness_point_are_its_arrays() {
 
 /// The round trip: the first run writes the two files, a second loads
 /// both steps from them beside the run directory's.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 2.7 s alone
+/// on the GH200, against the bar's 1.5 s;
+/// [`the_skeleton_and_k3_at_the_harness_point_are_its_arrays`] is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skeleton_and_k3_round_trip_through_their_files() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let first = common::fresh_output("nevpt2_cubic_skeleton_ran");
     let mut writing = config("write = true\n");

@@ -87,6 +87,10 @@ fn bitwise(case: &str, want: &[(&str, Vec<f64>)], got: &[(&str, Vec<f64>)]) {
     println!("{case}: bit for bit but y and ȳ");
 }
 
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 1.9 s alone
+/// on the GH200, against the bar's 1.5 s; `nevpt2_adjoint_device.rs`'
+/// `the_streamed_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits`
+/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 #[allow(
@@ -94,6 +98,9 @@ fn bitwise(case: &str, want: &[(&str, Vec<f64>)], got: &[(&str, Vec<f64>)]) {
     reason = "the inputs, then SC's and QD's runs at each set of pieces, in order"
 )]
 fn the_streamed_adjoints_over_bs_pieces_are_the_host_routes_bit_for_bit() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let books = ledger();
     let budget = books.budget("test");
     let gpu = GpuResources::new(0, 0);

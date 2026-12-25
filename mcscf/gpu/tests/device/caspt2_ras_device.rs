@@ -203,9 +203,16 @@ fn ras_couplings_match_the_goldens() {
 }
 
 /// The coupled solve over every RAS case's inputs at every shift.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 2.1 s alone
+/// on the GH200, against the bar's 1.5 s; [`ras_xms_matches_the_goldens`]
+/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ras_coupled_totals_match_the_goldens() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     coupled_totals_match(cases());
 }
 
