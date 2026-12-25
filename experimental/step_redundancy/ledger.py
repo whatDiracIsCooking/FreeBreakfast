@@ -1029,6 +1029,9 @@ X86_RUNS = ("cold", "step")
 # measured step is read against.
 X86_PROJECTED = {"decapentaene": (8.779, 9.261), "lrsb": (203.914, 216.349)}
 X86_COMMIT = "5097e8f39"
+# The GH200's columns: #7006's runs (`runs/`), at one commit on main with
+# `scopes_5410.patch`, every config under the 80 GB card's cap.
+GH200_RUNS = "#7006, at 53394ceed + scopes_5410.patch, `device_cap_mib = 77466`"
 X86_PATCH = HERE / "scopes_5410.patch"
 # #4986 kept no `gradient.npy`, so #5936 ran the GH200's `cold` again at
 # 5097e8f39 + scopes_5410.patch (one GH200 480GB, under the card's lock):
@@ -1368,7 +1371,7 @@ def x86_table(name: str, system: str, body: str) -> tuple[list[str], list[str]]:
         "of `earlier`, `previous`, `step` and "
         "`cold` under the card's lock with no build or other job on the box "
         "(`baseline_6010.json`), beside the GH200's `cold` and `step` above "
-        f"(#4986, at 5097e8f39). The host: {host_line(b['host'])}. "
+        f"({GH200_RUNS}). The host: {host_line(b['host'])}. "
         "A row's mark says what its seconds are: device (synced under "
         "`sync_stages`), pinned copy (a wait on a host-device copy), host "
         "loop, or mixed (opened below, or in walks.md). Waits are the row's "
@@ -1711,8 +1714,10 @@ their seconds are the device's. A probe column has no scope: its seconds
 are its call's, at its share of the call's products, and a run whose ρ is
 carried or probed already runs none.
 
-#4986's runs: one GH200 480GB (an H100 96GB HBM3 behind a Grace CPU), the
-card's lock held, the release binary at 5097e8f39. #4981's and #4860's
+#7006's runs: one GH200 480GB (an H100 96GB HBM3 behind a Grace CPU), the
+card's lock held, the release binary at 53394ceed + `scopes_5410.patch`,
+every config at `[resources] device_cap_mib = 77466` (the 80 GB card's
+cap, so `finish` grants what it would on the x86 H100 PCIe). #4981's and #4860's
 numbers are one H100 80GB HBM3 behind an x86 host, so a saving against
 them holds the card's change with the ports'; `cold` is this card's
 like-for-like reference. Each system closes on #6010's x86 column: the
@@ -2110,8 +2115,9 @@ slab and drain scopes do not cover: its kernels and their host waits.
 `ket backwards`' own row is the walk's framing beside its classes, the pair
 bars' zero and the bras' weights; the pairs' hand-off is a row of its own.
 
-#4986's runs: one GH200 480GB, #4981's one H100 80GB HBM3 (`README.md`,
-"The verdict"). Each system closes on #6010's x86 column, the path again
+#7006's runs: one GH200 480GB at 53394ceed + `scopes_5410.patch` under
+the 80 GB card's cap, #4981's one H100 80GB HBM3 (`README.md`, "The
+verdict"). Each system closes on #6010's x86 column, the path again
 at one commit on one H100 PCIe 80GB behind an x86 host
 (`baseline_6010.json`), its `cold` and `step` a mark a row."""
 
