@@ -10,8 +10,8 @@
 //! between the two centres, and of it only row `I_i` and column `I_j`.
 //! [`elements`] then has `S`, `H` and `Ṡ` in closed form: nothing is
 //! evaluated at a centroid. What couples the states beside `Ĥ_el`'s own
-//! diagonal, as a potential between blocks of them, is one element more
-//! ([`operator`], §8).
+//! diagonal, as a potential between blocks of them or a field's dipole, is one
+//! element more ([`operator`], §8 and §9).
 
 use num_complex::Complex64;
 

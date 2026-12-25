@@ -371,7 +371,8 @@ const LIT_BAR: f64 = 0.03;
 /// under a sin² pulse over t = 0 to [`PULSE`] resonant with the gap at the
 /// packet's centre: the upper adiabatic population once the pulse is over, and
 /// after the crossing at x = 0 too, 50 samples against the grid's. The rows at
-/// the pulse's end at the gated threshold are held to the issue's bar.
+/// the pulse's end at the gated threshold are held to the issue's bar, in mode
+/// `Crude` too (#7076), whose elements are its own whichever are named.
 fn lit(threads: usize) {
     let pool = pool(threads);
     let centre = f64::hypot(Cut::WIDE.cone.kappa * 4.0, 0.5 * Cut::WIDE.gap());
@@ -413,7 +414,12 @@ fn lit(threads: usize) {
         potential_threshold: Some(threshold),
         ..Spawning::new(direction)
     };
-    let modes = [Coupling::Vector, Coupling::Overlap];
+    let modes = [Coupling::Vector, Coupling::Overlap, Coupling::Crude];
+    // Mode `Crude` has its own elements, under the default's name.
+    let own = |mode, elements| match mode {
+        Coupling::Crude => Elements::Centroid,
+        _ => elements,
+    };
     let of = |mode, time, elements| Settings {
         time,
         field: Some((pulse, [1.0, 0.0, 0.0])),
@@ -427,6 +433,9 @@ fn lit(threads: usize) {
             "\nt = {PULSE}, {elements:?}: grid upper-state population {reference:.4}\n{HEADER}"
         );
         for mode in modes {
+            if own(mode, elements) != elements {
+                continue;
+            }
             let s = of(mode, PULSE, elements);
             for threshold in [LIT / 4.0, LIT, 2.5 * LIT, 5.0 * LIT] {
                 let spawning = spawning(threshold, Direction::Momentum);
@@ -449,7 +458,7 @@ fn lit(threads: usize) {
         let reference = lit_grid(pulse, TIME);
         println!("\nt = {TIME}, {QUADRATURE:?}, {name}: grid {reference:.4}\n{HEADER}");
         for mode in modes {
-            let mut s = of(mode, TIME, QUADRATURE);
+            let mut s = of(mode, TIME, own(mode, QUADRATURE));
             s.field = s.field.map(|(_, along)| (pulse, along));
             row(
                 &LIT.to_string(),
@@ -506,7 +515,7 @@ fn lit_samples(s: &Settings) -> Ensemble<Vectors> {
             let e = LvcSurrogate::new(Lvc::from(Cut::WIDE), signs);
             let mut e = Counted::new(e.with_dipole(&[dipole()]).expect("the dipole"));
             let basis = alone(&mut e, g, p.state, &[Cut::WIDE.mass()], 2, s).expect("the TBF");
-            let o = run(&mut e, basis, 2, s).expect("the run");
+            let o = run_overlapping(&mut e, basis, 2, s).expect("the run");
             (o, e.count)
         })
         .unzip();

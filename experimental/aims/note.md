@@ -704,6 +704,25 @@ H_ij(t) = H_ij − ε(t) D_ij,        D_ij = ⟨χ_i|μ_{I_i I_j}|χ_j⟩
 with `D` taken as `H^W` is in §8, for a pair on one state too. `H(t)` is Hermitian
 at every t, as `D` is and `ε` is real.
 
+**In mode `Crude` (#7076)** `S` and `Ṡ` gain nothing either, and `D` is §8's element
+for another operator, `−ε(t) μ̂` for `Ŵ`: TBF i holds its state's row `μ_{I_i K}(R_i)`
+over all K, its own moment `μ_{I_i I_i}` in it, and
+
+```
+D_ij = S^χ_ij ½ [ Σ_K μ_{I_i K}(R_i) O_{K I_j} + Σ_K O_{I_i K} μ_{K I_j}(R_j) ]
+```
+
+- **Every pair, every block.** The dipole couples any two states, those of one block
+  of §1's `Ĥ_b` and those of two, so K runs over all N. The overlaps are the pair's one.
+- **The moments enter twice:** on the diagonal, where `O = 1` and `D_ii = μ_II(R_i)`,
+  and between two TBFs as `μ_II O_IJ` and `O_IJ μ_JJ`, on two states too: these are no
+  longer orthogonal, and a moment common to all states is then `μ S_ij` and moves
+  nothing but a phase, as it should.
+- **Exact** where the electronic operator does not depend on r (Condon in a fixed
+  basis, a constant dipole between diabats), at any separation and however the
+  adiabatic states turn. `μ_IJ(r)` does depend on r there: `Centres`' mean of it misses
+  the turn. What is left out else is `(r − R)·⟨φ_I(R)|∇μ̂|φ_K(R)⟩`.
+
 - **The step.** Substep j of n over a step from t to `t + Δt`, its midpoint at
   `s_j = (j + ½)/n`, takes `H` interpolated linearly between the step's ends at
   `s_j`, `D` without its turn (below) and `ε` at `t + s_j Δt` itself. `D` changes
@@ -755,9 +774,15 @@ at every t, as `D` is and `ε` is real.
   parent's momentum the two are the same.
 - **In the generator's coordinates.** `D(s)`'s first term takes the start's own
   (`S⁻¹`, or §2's `X`) and its second the end's (`S⁻¹`, or `X T`), as `H`'s two ends do.
-  These hold `S` alone, of one state's pairs, and so do not turn with the gap. In
+  These hold `S` alone, of one state's pairs, and so do not turn with the gap; mode
+  `Crude`'s `S` has `O_IJ S^χ_ij` between states too, which does (below). In
   the orthonormal coordinates both terms are Hermitian; the step is then unitary
   under a field too.
+- **What mode `Crude` leaves on a line.** `D_ij` is a real number times `S^χ_ij` there
+  as well, so its turn is the same `θ_ij` and is taken out. The generator's `S⁻¹` or `X`
+  is each end's own, and turns by `O_IJ` of itself between two states. So does
+  `H − iṠ` with no field, in this mode: both are interpolated as they stand. `O_IJ` is
+  0 for a child at its parent's centre and `d_IJ·(R_j − R_i)` to first order after.
 - **Two TBFs at one centre** on flat surfaces stay one Gaussian, and the two
   amplitudes are Rabi's two-level problem exactly.
 - **The child.** Absorption changes the state and not the nuclei: the photon's

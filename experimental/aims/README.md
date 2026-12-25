@@ -1219,7 +1219,7 @@ start, and refused by the same tests. `Spawning::beside` makes others with it. A
 `Settings::field` is a `field::Pulse` and its polarisation, one number per
 component of the backend's dipoles, from the run's t = 0. `H` gains
 `−Σ_c ε_c(t) ⟨χ_i|μ^c_IJ|χ_j⟩` on every pair of TBFs, on one state too, by the
-run's `Elements`; each amplitude substep reads `ε` at its own midpoint
+run's `Elements` or mode `Crude`'s own; each amplitude substep reads `ε` at its own midpoint
 (`note.md`, "A field"). `None`, the default, is no field.
 
 - **The dipoles:** `Want::dipoles` asks, and `Point::dipoles` is one symmetric
@@ -1249,7 +1249,10 @@ run's `Elements`; each amplitude substep reads `ε` at its own midpoint
   does not follow the field, and `norm_bound` reads it at the steps' ends only.
 - **A state followed through an exchange** (`Settings::flip`) keeps the pulse's
   region and its one child, by the new label.
-- **Mode `Crude`** under a field is refused, `basis::Error::CrudeField`.
+- **Mode `Crude`** (#7076) takes each TBF's own row of the dipole, its state's moment
+  in it, through the overlap the pair has anyway, `crude::operator`: no evaluation
+  and no overlap more. It is exact for a dipole constant between diabats, however the
+  states turn. On the pulse above its upper population is 0.1283 where the grid has 0.1308.
 
 ## Boys diabats (`boys`, #6844)
 

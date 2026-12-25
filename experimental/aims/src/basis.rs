@@ -73,7 +73,8 @@ pub const CENTROID_SCREEN: f64 = 1e-3;
 /// The form of the derivative coupling between two TBFs on different states.
 /// A potential coupling ([`Point::potential`]) adds `S^χ W_IJ` to `H` beside
 /// modes `Vector` and `Overlap`, `W` by the [`Elements`], and beside mode
-/// `Crude` its own element, [`crude::operator`] (`experimental/aims/note.md` §8).
+/// `Crude` its own element, [`crude::operator`] (`experimental/aims/note.md` §8),
+/// which a field's dipole takes too (§9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coupling {
     /// `−S^χ Σ_k d_IJ,k(R_c) w_k / m_k`, `d` from one evaluation at the pair's centroid (`note.md` §6).
@@ -142,8 +143,6 @@ pub enum Error {
     /// Under [`Propagator::Midpoint`], `S`'s smallest eigenvalue is below
     /// [`ILL_CONDITIONED`].
     IllConditioned { smallest: f64 },
-    /// Mode [`Coupling::Crude`] under a field, whose element is not built.
-    CrudeField,
     /// The field has this component, and the backend returned no dipole along it.
     NoDipole { component: usize },
 }
@@ -164,7 +163,6 @@ impl fmt::Display for Error {
             Error::IllConditioned { smallest } => {
                 write!(f, "S is ill-conditioned: smallest eigenvalue {smallest:e}")
             }
-            Error::CrudeField => write!(f, "mode Crude has no element for a field"),
             Error::NoDipole { component } => write!(
                 f,
                 "a field along component {component}, of which the backend returned no dipole"
@@ -446,7 +444,8 @@ pub(crate) struct Pieces<C> {
     /// between states and zero elsewhere, in mode `Crude`
     /// [`crude::operator`]'s, if the backend has one.
     pub(crate) potential: Option<Matrix>,
-    /// `⟨χ_i|μ_IJ|χ_j⟩` along the field, on every pair, if there is a field:
+    /// `⟨χ_i|μ_IJ|χ_j⟩` along the field, on every pair, in mode `Crude`
+    /// [`crude::operator`]'s, if there is a field:
     /// `H` takes `−ε(t)` times it, at the amplitude step's own times.
     pub(crate) dipole: Option<Matrix>,
 }
@@ -1279,9 +1278,8 @@ impl<C: Clone> Basis<C> {
         electronic: &mut E,
         end: End,
     ) -> Result<Pieces<C>, Error> {
-        if self.light.is_some() {
-            return Err(Error::CrudeField);
-        }
+        let light = self.light.as_ref();
+        let mut dipole = no_dipole(&self.tbfs, light)?;
         for t in &self.tbfs {
             let (i, point) = (t.state(), t.point());
             for k in (0..point.energies.len()).filter(|&k| k != i) {
@@ -1332,14 +1330,24 @@ impl<C: Clone> Basis<C> {
                 let e = crude::elements(bra, ket, &row, &column, m, &tj.motion());
                 let h = if si == sj { &mut same } else { &mut cross };
                 (s[(i, j)], h[(i, j)], sdot[(i, j)]) = (e.s, e.h, e.sdot);
+                let chi = Pair::new(ti.gaussian(), tj.gaussian()).overlap();
                 if let Some(potential) = &mut potential {
                     let [bra, ket] = [ti, tj].map(|t| {
                         let w = t.point().potential.as_ref();
                         &w.expect("the backend returned what was wanted")[t.state()]
                     });
-                    let chi = Pair::new(ti.gaussian(), tj.gaussian()).overlap();
                     let element = crude::operator(bra, ket, &row, &column, chi);
                     hermitian(potential, (i, j), element);
+                }
+                if let (Some(dipole), Some(light)) = (&mut dipole, light) {
+                    // Each TBF's own row of `μ`, its state's moment in it.
+                    let [bra, ket] = [ti, tj].map(|t| {
+                        let mu = |k| light.dipole(t.point(), t.state(), k);
+                        let row = (0..row.len()).map(|k| mu(k).expect("a TBF's dipoles"));
+                        row.collect::<Vec<f64>>()
+                    });
+                    let element = crude::operator(&bra, &ket, &row, &column, chi);
+                    hermitian(dipole, (i, j), element);
                 }
                 if i != j {
                     // S and H are Hermitian; Ṡ is not.
@@ -1361,7 +1369,7 @@ impl<C: Clone> Basis<C> {
             centroids: Centroids::new(),
             screened,
             potential,
-            dipole: None,
+            dipole,
         })
     }
 
@@ -4325,7 +4333,7 @@ pub(crate) mod tests {
             .and_then(|s| s.with_dipole(mu))
             .unwrap();
         let pairs = |i: usize| match mode {
-            Coupling::Vector if !apart => vec![(i, 1 - i)],
+            Coupling::Vector | Coupling::Crude if !apart => vec![(i, 1 - i)],
             _ => vec![],
         };
         let g = gaussian(0.2, 15.0);
@@ -4367,6 +4375,12 @@ pub(crate) mod tests {
                 Elements::Centroid,
                 Propagator::Orthonormal { cut: 1e-8 },
             ),
+            (Coupling::Crude, Elements::Centroid, Propagator::Midpoint),
+            (
+                Coupling::Crude,
+                Elements::Centroid,
+                Propagator::Orthonormal { cut: 1e-8 },
+            ),
         ];
         let of = |of| [(20_000, 1), (4, 5_000)].map(|steps| (of, steps));
         for ((mode, elements, propagator), (steps, substeps)) in modes.into_iter().flat_map(of) {
@@ -4375,7 +4389,7 @@ pub(crate) mod tests {
             let mut basis = basis.with_propagator(propagator).with_substeps(substeps);
             let (mut worst, mut top) = (0.0_f64, 0.0_f64);
             for n in 1..=steps {
-                basis.step(&mut s, dt).unwrap();
+                basis.step_overlapping(&mut s, dt).unwrap();
                 let exact = (2.0 * v / rabi * (0.5 * rabi * f64::from(n) * dt).sin()).powi(2);
                 let p = basis.populations(2);
                 worst = worst
@@ -4463,19 +4477,22 @@ pub(crate) mod tests {
         };
         let apart = (area(1).sin().powi(2) - area(4).sin().powi(2)).abs();
         assert!(apart > 1e-3, "{apart:e}");
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
             for elements in [
                 Elements::Centroid,
                 Elements::Centres,
                 Elements::Quadrature(3),
             ] {
+                if mode == Coupling::Crude && elements != Elements::Centroid {
+                    continue;
+                }
                 for propagator in [Propagator::Midpoint, Propagator::Orthonormal { cut: 1e-8 }] {
                     for substeps in [1, 4] {
                         let of = (mode, elements);
                         let (mut s, basis) = flat(0.0, &mu, true, of, (light, [1.0, 0.0, 0.0]));
                         let mut basis = basis.with_substeps(substeps).with_propagator(propagator);
                         for _ in 0..11 {
-                            basis.step(&mut s, dt).unwrap();
+                            basis.step_overlapping(&mut s, dt).unwrap();
                         }
                         let (got, exact) = (basis.populations(2)[1], area(substeps).sin().powi(2));
                         let error = (got - exact).abs();
@@ -4592,8 +4609,108 @@ pub(crate) mod tests {
         assert!(worst <= 1e-14, "{worst:e}");
     }
 
+    /// What a field adds to `H` in mode `Crude` (#7076), `−ε(t)` times the integral
+    /// of a constant dipole with a moment of each state and two components: five
+    /// TBFs' centres, momenta, widths and signs seeded, 40 draws, over three states
+    /// in blocks of three, of two and of one, at both ends' own times. Against
+    /// Gauss–Hermite nodes over each pair's product, the two states frozen at their
+    /// own centres, within the issue's 1e-9: the element is exact, two TBFs on one
+    /// state and one with itself among them. `H` stays Hermitian, `S` and `Ṡ` are
+    /// the run's without the field to the bit, and so are the calls. Not the
+    /// centres' mean of `μ_IJ`, which leaves out the turn between them, nor the
+    /// states' own moments left out.
+    #[test]
+    fn a_crude_basis_under_a_field_is_the_quadratures() {
+        use crate::quadrature::nodes;
+        let mu = [
+            vec![
+                vec![0.5, 0.1, -0.7],
+                vec![0.1, -0.2, 0.3],
+                vec![-0.7, 0.3, 0.9],
+            ],
+            vec![
+                vec![0.1, 0.4, 0.2],
+                vec![0.4, -0.6, 0.3],
+                vec![0.2, 0.3, 0.6],
+            ],
+        ];
+        let along = [0.6, -0.8, 0.0];
+        let light = Pulse {
+            phase: 0.4,
+            ..pulse(0.05, Envelope::Constant, 0.3)
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(7076);
+        let (mut worst, mut mean, mut moments) = (0.0_f64, 0.0_f64, 0.0_f64);
+        for trial in 0..40 {
+            let blocks = [
+                vec![vec![0, 1, 2]],
+                vec![vec![0, 1], vec![2]],
+                vec![vec![0], vec![1], vec![2]],
+            ][trial % 3]
+                .clone();
+            let model = diabats(&mut rng, 0.004)
+                .with_blocks(&blocks)
+                .and_then(|s| s.with_dipole(&mu))
+                .unwrap();
+            let mut s = Counted::new(model);
+            let modes = (Coupling::Crude, Elements::Centroid);
+            let mut dark = drawn(&mut s, &mut rng, (5, false), modes);
+            let mut lit = dark.clone().with_field((light, along));
+            lit.stand(7.0);
+            let before = lit.tbfs().to_vec();
+            let mut other = s.clone();
+            let with = lit.step_overlapping(&mut s, 2.0).unwrap();
+            let without = dark.step_overlapping(&mut other, 2.0).unwrap();
+            assert_eq!(s.count, other.count);
+            for (tbfs, m, m0, t) in [
+                (&before[..], &with.start, &without.start, 7.0),
+                (lit.tbfs(), &with.end, &without.end, 9.0),
+            ] {
+                assert!(m.h.hermiticity() <= 1e-14 * m.h.max_abs());
+                assert_eq!((&m.s.data, &m.sdot.data), (&m0.s.data, &m0.sdot.data));
+                // A TBF's state K in the model's basis, with the TBF's sign.
+                let state = |t: &Tbf<Vectors>, k: usize| -> [f64; 3] {
+                    std::array::from_fn(|a| t.signs()[k] * t.carried().0[3 * a + k])
+                };
+                // `Σ_c e_c ⟨u|μ^c|v⟩` over the diabatic components.
+                let moment = |u: &[f64; 3], v: &[f64; 3]| -> f64 {
+                    (0..18)
+                        .map(|n| (n / 9, n / 3 % 3, n % 3))
+                        .map(|(c, a, b)| along[c] * u[a] * mu[c][a][b] * v[b])
+                        .sum()
+                };
+                for (a, ta) in tbfs.iter().enumerate() {
+                    for (b, tb) in tbfs.iter().enumerate() {
+                        let (i, j) = (ta.state(), tb.state());
+                        let (u, v) = (state(ta, i), state(tb, j));
+                        let chi: Complex64 = nodes(ta.gaussian(), tb.gaussian(), 31)
+                            .expect("the pairs overlap")
+                            .weights
+                            .iter()
+                            .sum();
+                        let field = -light.at(t) * chi;
+                        let added = m.h[(a, b)] - m0.h[(a, b)];
+                        worst = worst.max((added - field * moment(&u, &v)).norm());
+                        let centres = 0.5 * (moment(&u, &state(ta, j)) + moment(&state(tb, i), &v));
+                        mean = mean.max((added - field * centres).norm());
+                        let none = |t: &Tbf<Vectors>| {
+                            let own = state(t, t.state());
+                            0.5 * moment(&own, &own)
+                                * u.iter().zip(&v).map(|(x, y)| x * y).sum::<f64>()
+                        };
+                        moments = moments.max((field * (none(ta) + none(tb))).norm());
+                    }
+                }
+            }
+        }
+        println!("{worst:e} off, by the centres' mean {mean:e}, without the moments {moments:e}");
+        assert!(worst <= 1e-9, "{worst:e}");
+        assert!(mean > 1e-4, "the states turn: {mean:e}");
+        assert!(moments > 1e-3, "{moments:e}");
+    }
+
     /// A field along a component the backend has no dipole of is refused by
-    /// name, with none at all too; mode `Crude` refuses any; a pulse of no
+    /// name, with none at all too, in mode `Crude` as well; a pulse of no
     /// duration panics.
     #[test]
     fn a_field_needs_its_dipoles() {
@@ -4608,7 +4725,7 @@ pub(crate) mod tests {
         let along = [0.0, 1.0, 0.0];
         for (mode, error) in [
             (Coupling::Overlap, Error::NoDipole { component: 1 }),
-            (Coupling::Crude, Error::CrudeField),
+            (Coupling::Crude, Error::NoDipole { component: 1 }),
         ] {
             let pairs = crate::run::couplings(0, 2, mode);
             let lit = &mut Lit(&mut bare);
