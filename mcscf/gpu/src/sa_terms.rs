@@ -731,7 +731,7 @@ impl Tenants<'_> {
             start = run.end;
         }
         if let Some(rhs) = rhs {
-            self.add(rhs, op.weights(), out);
+            self.add(rhs, (op.rotations(), op.weights()), out);
         }
         Ok(())
     }
@@ -797,7 +797,7 @@ impl Tenants<'_> {
         }
         self.apply(held, op, out)?;
         if let Some(rhs) = rhs {
-            self.add(rhs, op.weights(), out);
+            self.add(rhs, (op.rotations(), op.weights()), out);
         }
         Ok(())
     }
@@ -834,8 +834,9 @@ impl Tenants<'_> {
     }
 
     /// `rhs` added to every coordinate's column of `out` in the operator's
-    /// layout at the average's `weights`, the module's Θ rule.
-    fn add(&self, rhs: &Rhs<'_>, weights: &[f64], out: &mut [f64]) {
+    /// layout, Θ at the pairs `rotations` makes parameters at its
+    /// `weights`, the module's Θ rule.
+    fn add(&self, rhs: &Rhs<'_>, (rotations, weights): (Rotations, &[f64]), out: &mut [f64]) {
         let Shape {
             count,
             dim,
@@ -856,7 +857,7 @@ impl Tenants<'_> {
             }
             let from = &rhs.theta[x * own..][..own];
             let (mut slot, mut at) = (0, 0);
-            let slots = self.shape.rotations.pairs(weights);
+            let slots = rotations.pairs(weights);
             for (average, mix) in slots.zip(rotating_pairs(rhs.weights)) {
                 if average && mix {
                     theta_rows[slot] += from[at];

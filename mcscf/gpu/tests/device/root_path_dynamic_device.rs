@@ -43,7 +43,7 @@ use fb_mcscf::df_hessian::path_hessian;
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 
 use crate::casscf_dw_plan::{
-    BodyS, CpS, RootBodyS, RootPathS, TOLERANCE, ZS, ZxS, case_of, hessian, paths_at,
+    BodyS, CpS, TOLERANCE, ZS, ZxS, case_of, hessian, paths_at, root_bodies, root_paths,
 };
 
 /// The harness.
@@ -98,26 +98,17 @@ fn the_roots_paths_match_the_harness(beta: f64) {
 
     // Each root's stacks from its two bodies and its terms.
     let zero = vec![0.0; x2];
-    let bodies = [
-        &plan.output(RootBodyS::<0>).body,
-        &plan.output(RootBodyS::<1>).body,
-        &plan.output(RootBodyS::<2>).body,
-        &plan.output(RootBodyS::<3>).body,
-    ];
-    let paths = [
-        &plan.output(RootPathS::<0>).terms,
-        &plan.output(RootPathS::<1>).terms,
-    ];
+    let (bodies, paths) = (root_bodies(&plan), root_paths(&plan));
     let (mut de_xy, mut a_xy, mut a_x) = (vec![0.0; r * x2], vec![0.0; r * x2], vec![0.0; r * n3]);
     let mut z_g_xy = vec![0.0; r * x2];
     for root in 0..r {
-        let e0 = hessian(&plan, bodies[2 * root], &zero);
-        let ez = hessian(&plan, bodies[2 * root + 1], &zero);
+        let e0 = hessian(&plan, &bodies[2 * root].body, &zero);
+        let ez = hessian(&plan, &bodies[2 * root + 1].body, &zero);
         let g_s = &z.gradients[root * count..][..count];
         let zx_g: Vec<f64> = (0..n3)
             .map(|x| dot(&zx.zx[0][x * count..][..count], g_s))
             .collect();
-        let [g, lxl, third, square] = paths[root];
+        let [g, lxl, third, square] = &paths[root].terms;
         path_hessian(
             root,
             (&e0, &ez),
@@ -143,7 +134,7 @@ fn the_roots_paths_match_the_harness(beta: f64) {
         h["z_error_bar"].as_f64().expect("z") + 2.0 * h["zx_error_bar"].as_f64().expect("z^x");
     let mut covector = 0.0_f64;
     for root in 0..r {
-        let stacks = &bodies[2 * root + 1].stacks;
+        let stacks = &bodies[2 * root + 1].body.stacks;
         let (o, c, t) = (&stacks[4], &stacks[5], &stacks[6]);
         for y in 0..n3 {
             let part = |v: &[f64]| one_norm(&v[y * (v.len() / (n3 + 3))..][..v.len() / (n3 + 3)]);

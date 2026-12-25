@@ -1806,6 +1806,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_uniform_hvp_frame_device.rs`: `at_a_turning_frame_every_classs_uniform_product_is_symmetric_and_the_second_difference`; representatives `at_one_root_the_uniform_walk_is_the_class_energy`.
 - `mcscf/gpu/tests/device/root_i_dynamic_device.rs`: `root_is_term_matches_the_harness_at_beta_10_over_two_coordinates`, `root_is_term_matches_the_harness_at_beta_10`, `root_is_term_matches_the_harness_at_beta_3`; representatives `root_is_term_matches_the_harness_at_beta_10_at_one_coordinate`.
 - `mcscf/gpu/tests/device/root_path_dynamic_device.rs`: `the_roots_paths_match_the_harness_at_beta_3`; representatives `the_roots_paths_match_the_harness_at_beta_10`.
+- `mcscf/gpu/tests/device/root_path_three_roots_device.rs`: `each_of_three_roots_path_hessian_is_the_scalars_second_difference`; representatives `the_roots_paths_match_the_harness_at_beta_10`.
 - `mcscf/gpu/tests/device/root_rotation_device.rs`: `the_eliminated_pairs_term_is_the_fixtures`; representatives `an_equal_pairs_root_matches_the_fixture`.
 - `mcscf/gpu/tests/device/root_third_dynamic_device.rs`: `the_second_roots_third_matches_the_harness_at_beta_10_over_two_coordinates`, `the_roots_thirds_match_the_harness_at_beta_10`, `the_roots_thirds_match_the_harness_at_beta_3`; representatives `the_second_roots_third_matches_the_harness_at_beta_10_at_one_coordinate`.
 - `mcscf/gpu/tests/device/rotation_device.rs`: `the_rotations_are_their_central_differences`; representatives `lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights`.

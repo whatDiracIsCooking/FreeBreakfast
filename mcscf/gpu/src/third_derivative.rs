@@ -772,6 +772,11 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         self.weights
     }
 
+    /// The pairs the operator makes parameters at its weights.
+    pub(crate) fn rotations(&self) -> Rotations {
+        self.slots
+    }
+
     /// A column's doubles: the packed pairs, `L R` of the roots' d, and a
     /// Θ a pair the operator's [`Rotations`] makes a parameter.
     #[must_use]

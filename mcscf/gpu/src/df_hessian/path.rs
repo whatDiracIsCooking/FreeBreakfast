@@ -16,6 +16,19 @@
 //! terms at e_s without and with z, and [`root_path`] the response's,
 //! `casscf_hessian_response`'s root terms at e_s over the columns
 //! [Λ, Z^x]; [`path_hessian`] sums them on the host.
+//!
+//! Θ at e_s is laid by the average's pairs, every pair r < s at dynamic
+//! weights, so Y's columns enter as they are. At three or more roots a
+//! pair (r, t) of two other roots weighs 0 at e_s, and E_s is root s's
+//! alone. Its second-order terms are exactly zero: G_s^x's Θ_rt row is
+//! 2 (w_r − w_t) H_rt(I^x) and ∇²E_s's 2 (δ_sr − δ_st) times the
+//! products (`docs/casscf_hessian.md`, "Root rotations"), both 0 at e_s,
+//! and so its column. Its third-order ones are not: along the roots'
+//! exponential, c_s gains ½ Θ_rt Θ_ts c_r at second order, so T_s couples
+//! Θ_rt to Θ_ts, Θ_rs and the orbitals, and the operator at e_s takes
+//! every pair as a parameter ([`Rotations::Every`]).
+//!
+//! [`Rotations::Every`]: crate::third_derivative::Rotations::Every
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Status};
@@ -29,7 +42,8 @@ use crate::zvector::rotating_pairs;
 /// Root e_s's response terms along the columns `y`, Λ's `3 n_atom` first
 /// and then any others (Z^x's), with `x.one_hot` the root's one-hot
 /// weights e_s and `x.stacks.root_rhs` its own right-hand sides G_s^x from
-/// `df_hessian` at e_s; no CP column is solved, so `t` is [`cp_layout`]
+/// `df_hessian` at e_s, its Θ stack sized for every pair ([`BodyOut`]'s);
+/// no CP column is solved, so `t` is [`cp_layout`]
 /// at the average's weights, fixed, in a batch of every column of `y`.
 /// Into `[g, lxl, third, square]`: G_s^x·Y_j, `3 n_atom × n_y` at
 /// `x n_y + j`, n_y Y's columns; L_xλ Λ at z, (G_s^x + z·A_s^x)·λ^y, and
@@ -37,11 +51,12 @@ use crate::zvector::rotating_pairs;
 /// Yᵀ ∇²E_s Y, `n_y` squared.
 ///
 /// [`cp_layout`]: super::cp_layout
+/// [`BodyOut`]: super::BodyOut
 ///
 /// # Errors
-/// `Unsupported` where a pair rotates at the average's weights and not at
-/// e_s (two roots past root s of equal, zero, weight), before any device
-/// work; `InvalidConfig` with no z; the point's and the terms' failures.
+/// `Unsupported` where a pair does not rotate at the average's weights, a
+/// degenerate pair, before any device work; `InvalidConfig` with no z;
+/// the point's and the terms' failures.
 #[debug_requires(
     eq!(into[1].len(), (3 * x.n_atom).pow(2)) && eq!(into[2].len(), into[1].len()),
     "the Λ blocks are 3 n_atom squared"
@@ -59,10 +74,10 @@ pub fn root_path(
     y: [&[f64]; 3],
     into: [&mut [f64]; 4],
 ) -> Status {
-    if !rotating_pairs(x.one_hot).eq(rotating_pairs(x.weights)) {
+    if !rotating_pairs(x.weights).all(|p| p) {
         return Err(Error::unsupported(
-            "a root's path terms at its one-hot weights: a pair that rotates at the \
-             average's weights does not at the root's (two other roots of zero weight)",
+            "a root's path terms at its one-hot weights: a pair of roots whose weights \
+             agree at the average's dynamic weights, a degenerate pair",
         ));
     }
     let n3 = 3 * x.n_atom;
@@ -71,8 +86,8 @@ pub fn root_path(
     let [orbital, ci, theta] = x.stacks.root_rhs;
     let [g, lxl, third, square] = into;
     // G_s^x·Y on the host: the right-hand side is L_xλ at z = 0, added to
-    // the operator's covector as it is (`sa_terms`' Θ rule, every pair
-    // rotating at e_s).
+    // the operator's covector as it is, Θ over every pair (`df_hessian::
+    // body`'s at e_s, sized for every pair).
     let (rows, pairs) = (y[1].len() / n_y, y[2].len() / n_y);
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>();
     for c in 0..n3 {

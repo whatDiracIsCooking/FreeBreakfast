@@ -62,7 +62,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
-    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Read, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
@@ -217,9 +217,9 @@ pub(crate) struct Run {
     cp: Slot<Cp>,
     zx: Slot<Zx>,
     /// [`RootBodyS`]' runs, root s's without z at `2 s` and with it at
-    /// `2 s + 1`.
-    root_bodies: [Slot<RootBody>; 4],
-    root_paths: [Slot<RootPath>; 2],
+    /// `2 s + 1`, of up to three roots.
+    root_bodies: [Slot<RootBody>; 6],
+    root_paths: [Slot<RootPath>; 3],
     root_cubics: [Slot<RootCubic>; 2],
     root_stores: [Slot<RootStore>; 2],
     /// [`RootThirdS`]' runs, root s's by `k3` at `s` and by
@@ -1328,7 +1328,14 @@ pub(crate) struct RootBody {
 pub(crate) struct RootBodyS<const RUN: usize>;
 
 impl<const RUN: usize> Step<Run> for RootBodyS<RUN> {
-    const NAME: &'static str = ["root_body_0", "root_body_0z", "root_body_1", "root_body_1z"][RUN];
+    const NAME: &'static str = [
+        "root_body_0",
+        "root_body_0z",
+        "root_body_1",
+        "root_body_1z",
+        "root_body_2",
+        "root_body_2z",
+    ][RUN];
     type Output = RootBody;
     type Reads = (EriS, ZS);
     type Request = ();
@@ -1494,14 +1501,14 @@ pub(crate) struct RootPath {
 
 /// `casscf_hessian_response`'s root terms of root `S` at its one-hot
 /// weights over [`CpS`]'s Λ and [`ZxS`]'s Z^x, at [`BODY_ROOT`]'s mix's z,
-/// G_S^x [`RootBodyS`]' run of root `S` with z.
+/// G_S^x [`RootBodyS`]' run `RUN`, root `S`'s with z (`2 S + 1`).
 #[derive(Clone, Copy)]
-pub(crate) struct RootPathS<const S: usize>;
+pub(crate) struct RootPathS<const S: usize, const RUN: usize>;
 
-impl<const S: usize> Step<Run> for RootPathS<S> {
-    const NAME: &'static str = ["root_path_0", "root_path_1"][S];
+impl<const S: usize, const RUN: usize> Step<Run> for RootPathS<S, RUN> {
+    const NAME: &'static str = ["root_path_0", "root_path_1", "root_path_2"][S];
     type Output = RootPath;
-    type Reads = (EriS, ZS, CpS, ZxS, RootBodyS<1>, RootBodyS<3>);
+    type Reads = (EriS, ZS, CpS, ZxS, RootBodyS<RUN>);
     type Request = ();
 
     fn slot(bus: &Run) -> &Slot<RootPath> {
@@ -1553,10 +1560,7 @@ impl<const S: usize> Step<Run> for RootPathS<S> {
             view.read(CpS),
             view.read(ZxS),
         );
-        let root = match S {
-            0 => &view.read(RootBodyS::<1>).body,
-            _ => &view.read(RootBodyS::<3>).body,
-        };
+        let root = &view.read(RootBodyS::<RUN>).body;
         let (n, n_atom, r) = (s.dims.n_ao, s.n_atom(), s.roots());
         let (count, block, n3) = (s.count(), s.dim() * r, 3 * n_atom);
         let mut one_hot = vec![0.0; r];
@@ -2863,8 +2867,6 @@ fn plan(
     (basis, harness): (&str, Option<(&str, Weighting)>),
     past: Past,
 ) -> Plan<Run> {
-    let paths = matches!(past, Past::Paths | Past::Thirds(_, Thirds::Whole));
-    fb_core_gpu::check_library().unwrap();
     let (file, case) = case_of(name, beta);
     let atoms = (file["atoms"].as_array().expect("atoms").iter())
         .map(|a| {
@@ -2880,10 +2882,6 @@ fn plan(
         })
         .collect();
     let molecule = Molecule::new(atoms, 0, 1);
-    let place =
-        |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&molecule).unwrap();
-    let basis = place(fb_io::basis::resolve_basis(basis).unwrap());
-    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     // The sizes and the point: the harness's case's, else the file's.
     let (sized, case, arrays, from) = match harness {
         Some((harness, _)) => {
@@ -2900,10 +2898,6 @@ fn plan(
         Some(both) => both as usize / 2,
         None => floats(&sized["nelecas"])[0] as usize,
     };
-    let sets = (
-        StringSet::new(orbitals.2, electrons).unwrap(),
-        StringSet::new(orbitals.2, electrons).unwrap(),
-    );
     let beside = data()
         .join(from)
         .parent()
@@ -2920,6 +2914,68 @@ fn plan(
             .flat_map(rows)
             .collect(),
     };
+    let at = At {
+        molecule,
+        basis,
+        orbitals,
+        electrons,
+        c,
+        ci,
+        weights: floats(&case["weights"]),
+    };
+    let cubic = harness.map(|(_, weighting)| weighting);
+    run(at, beta, (cubic, harness.is_some()), past)
+}
+
+/// A plan's point: the molecule, the orbital set's name (cc-pVDZ-JKFIT
+/// fits it), `(n_mo, n_core, n_act)`, the active electrons of each spin
+/// of a singlet, C (`n_ao × n_mo` in the tree's AO order, column-major),
+/// the roots (full layout, one root's after another) and the weights,
+/// which lay out the spans.
+pub(crate) struct At<'a> {
+    pub(crate) molecule: Molecule,
+    pub(crate) basis: &'a str,
+    pub(crate) orbitals: (usize, usize, usize),
+    pub(crate) electrons: usize,
+    pub(crate) c: Vec<f64>,
+    pub(crate) ci: Vec<f64>,
+    pub(crate) weights: Vec<f64>,
+}
+
+/// [`paths_at`] at the point `at` and the dynamic weights at `beta`, with
+/// no harness: [`ZxS`]'s z^x at [`Weighting::Dynamic`].
+pub(crate) fn paths_on(at: At<'_>, beta: f64) -> Plan<Run> {
+    run(at, beta, (Some(Weighting::Dynamic), false), Past::Paths)
+}
+
+/// The plan at `at` and `beta`, [`ZxS`] at `cubic`'s weighting, at a
+/// harness's point when `harness` is set, then `past`'s steps.
+fn run(
+    at: At<'_>,
+    beta: f64,
+    (cubic, harness): (Option<Weighting>, bool),
+    past: Past,
+) -> Plan<Run> {
+    let paths = matches!(past, Past::Paths | Past::Thirds(_, Thirds::Whole));
+    fb_core_gpu::check_library().unwrap();
+    let At {
+        molecule,
+        basis,
+        orbitals,
+        electrons,
+        c,
+        ci,
+        weights,
+    } = at;
+    let roots = weights.len();
+    let place =
+        |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&molecule).unwrap();
+    let basis = place(fb_io::basis::resolve_basis(basis).unwrap());
+    let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
+    let sets = (
+        StringSet::new(orbitals.2, electrons).unwrap(),
+        StringSet::new(orbitals.2, electrons).unwrap(),
+    );
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
     assert_eq!(c.len(), n * orbitals.0, "C is n_ao × n_mo");
@@ -2957,11 +3013,11 @@ fn plan(
             beta,
             c,
             ci,
-            weights: floats(&case["weights"]),
+            weights,
             lwork,
             pool: HostPool::new(2).unwrap(),
-            columns_only: harness.is_some() && !paths,
-            cubic: harness.map(|(_, weighting)| weighting),
+            columns_only: harness && !paths,
+            cubic,
             coordinates: match &past {
                 Past::Thirds(coordinates, _) => coordinates.clone(),
                 _ => Vec::new(),
@@ -2987,7 +3043,7 @@ fn plan(
         past,
         Past::Thirds(_, Thirds::One | Thirds::Every | Thirds::Rho)
     );
-    if harness.is_some() && zx {
+    if cubic.is_some() && zx {
         dag.add(ZxS);
     }
     match past {
@@ -3021,7 +3077,11 @@ fn plan(
     if paths {
         dag.add(RootBodyS::<0>).add(RootBodyS::<1>);
         dag.add(RootBodyS::<2>).add(RootBodyS::<3>);
-        dag.add(RootPathS::<0>).add(RootPathS::<1>);
+        dag.add(RootPathS::<0, 1>).add(RootPathS::<1, 3>);
+        if roots == 3 {
+            dag.add(RootBodyS::<4>).add(RootBodyS::<5>);
+            dag.add(RootPathS::<2, 5>);
+        }
     }
     let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
@@ -3088,16 +3148,7 @@ pub(crate) fn scalars(plan: &Plan<Run>) -> Scalars {
     let x2 = n3 * n3;
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let zero = vec![0.0; x2];
-    let bodies = [
-        &plan.output(RootBodyS::<0>).body,
-        &plan.output(RootBodyS::<1>).body,
-        &plan.output(RootBodyS::<2>).body,
-        &plan.output(RootBodyS::<3>).body,
-    ];
-    let paths = [
-        &plan.output(RootPathS::<0>).terms,
-        &plan.output(RootPathS::<1>).terms,
-    ];
+    let (bodies, paths) = (root_bodies(plan), root_paths(plan));
     let (mut energy_xy, mut a_xy, mut a_x) =
         (vec![0.0; r * x2], vec![0.0; r * x2], vec![0.0; r * n3]);
     let z_o = &z.mixes[BODY_ROOT].1[0];
@@ -3105,12 +3156,12 @@ pub(crate) fn scalars(plan: &Plan<Run>) -> Scalars {
     for root in 0..r {
         let g_s = &z.gradients[root * count..][..count];
         a[root] = dot(z_o, g_s);
-        let e0 = hessian(plan, bodies[2 * root], &zero);
-        let ez = hessian(plan, bodies[2 * root + 1], &zero);
+        let e0 = hessian(plan, &bodies[2 * root].body, &zero);
+        let ez = hessian(plan, &bodies[2 * root + 1].body, &zero);
         let zx_g: Vec<f64> = (0..n3)
             .map(|x| dot(&zx.zx[0][x * count..][..count], g_s))
             .collect();
-        let [g, lxl, third, square] = paths[root];
+        let [g, lxl, third, square] = &paths[root].terms;
         path_hessian(
             root,
             (&e0, &ez),
@@ -3128,6 +3179,34 @@ pub(crate) fn scalars(plan: &Plan<Run>) -> Scalars {
         a_x,
         a_xy,
     }
+}
+
+/// Each root's [`RootBodyS`] runs, root s's without z at `2 s` and with
+/// it at `2 s + 1`, from a plan with each root's path.
+pub(crate) fn root_bodies(plan: &Plan<Run>) -> Vec<Read<'_, RootBody>> {
+    let mut bodies = Vec::from([
+        plan.output(RootBodyS::<0>),
+        plan.output(RootBodyS::<1>),
+        plan.output(RootBodyS::<2>),
+        plan.output(RootBodyS::<3>),
+    ]);
+    if plan.bus().shared.roots() == 3 {
+        bodies.push(plan.output(RootBodyS::<4>));
+        bodies.push(plan.output(RootBodyS::<5>));
+    }
+    bodies
+}
+
+/// Each root's [`RootPathS`] terms, from a plan with each root's path.
+pub(crate) fn root_paths(plan: &Plan<Run>) -> Vec<Read<'_, RootPath>> {
+    let mut paths = Vec::from([
+        plan.output(RootPathS::<0, 1>),
+        plan.output(RootPathS::<1, 3>),
+    ]);
+    if plan.bus().shared.roots() == 3 {
+        paths.push(plan.output(RootPathS::<2, 5>));
+    }
+    paths
 }
 
 /// The Hessian of `body`'s explicit pieces with `response`, `3 n_atom`
