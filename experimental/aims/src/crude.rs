@@ -9,7 +9,9 @@
 //! pair needs one thing more, the state overlap `O_KL = ⟨φ_K(R_i)|φ_L(R_j)⟩`
 //! between the two centres, and of it only row `I_i` and column `I_j`.
 //! [`elements`] then has `S`, `H` and `Ṡ` in closed form: nothing is
-//! evaluated at a centroid.
+//! evaluated at a centroid. What couples the states beside `Ĥ_el`'s own
+//! diagonal, as a potential between blocks of them, is one element more
+//! ([`operator`], §8).
 
 use num_complex::Complex64;
 
@@ -29,7 +31,9 @@ pub struct Expansion<'a> {
     /// `∇E_I`.
     pub gradient: &'a [f64],
     /// `(I, K, d_IK)` for every other state K, in any order, as
-    /// [`crate::electronic::Point::couplings`] holds them.
+    /// [`crate::electronic::Point::couplings`] holds them. A K left out has
+    /// none with I: a state of another block, where the backend leaves states
+    /// undiagonalised ([`crate::electronic::Electronic::derivative_coupled`]).
     pub couplings: &'a [(usize, usize, Vec<f64>)],
     /// `K`, row-major D × D: the curvature every state is taken to have,
     /// `½ (r − R)ᵀ K (r − R)` beside the expansion on the row's own state
@@ -68,18 +72,14 @@ impl<'a> Expansion<'a> {
         }
     }
 
-    /// `d_IK`, K ≠ I.
-    fn coupling(&self, k: usize) -> &[f64] {
-        self.couplings
-            .iter()
-            .find(|(a, b, _)| (*a, *b) == (self.state, k))
-            .map(|(_, _, d)| d.as_slice())
-            .unwrap_or_else(|| panic!("a TBF on {0} stores d_{0}{k}", self.state))
-    }
-
-    /// The states other than I.
-    fn others(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.energies.len()).filter(|&k| k != self.state)
+    /// `(K, d_IK)` of the states K ≠ I that have one, ascending.
+    fn couplings(&self) -> impl Iterator<Item = (usize, &'a [f64])> + '_ {
+        let others = (0..self.energies.len()).filter(|&k| k != self.state);
+        others.filter_map(|k| {
+            let mut held = self.couplings.iter();
+            let (.., d) = held.find(|(a, b, _)| (*a, *b) == (self.state, k))?;
+            Some((k, d.as_slice()))
+        })
     }
 
     /// `Σ_K ⟨χ_i|row_K|χ_j⟩ o_K`, `row_K(r)` this TBF's first-order
@@ -91,9 +91,9 @@ impl<'a> Expansion<'a> {
         let mut v = overlap * (self.energies[self.state] * o[self.state]);
         for (k, (x, r)) in position.iter().zip(&self.gaussian.centre).enumerate() {
             let mut slope = self.gradient[k] * o[self.state];
-            for other in self.others() {
+            for (other, d) in self.couplings() {
                 let gap = self.energies[other] - self.energies[self.state];
-                slope += gap * self.coupling(other)[k] * o[other];
+                slope += gap * d[k] * o[other];
             }
             v += (x - overlap * r) * slope;
         }
@@ -124,8 +124,7 @@ impl<'a> Expansion<'a> {
 /// # Panics
 ///
 /// If a length is not that of the coordinates or the states (a curvature's,
-/// the coordinates' squared), or a TBF does not
-/// hold its coupling to one of the other states.
+/// the coordinates' squared).
 pub fn elements(
     bra: Expansion<'_>,
     ket: Expansion<'_>,
@@ -143,9 +142,8 @@ pub fn elements(
         0.5 * (bra.potential(&pair, &position, column) + ket.potential(&pair, &position, row));
     // ⟨φ_I(R_i)|∂_t φ_J(R_j)⟩ = Σ_K O_IK d_KJ·Ṙ_j, and the ket holds d_JK = −d_KJ.
     let turning: f64 = ket
-        .others()
-        .map(|k| {
-            let d = ket.coupling(k);
+        .couplings()
+        .map(|(k, d)| {
             let tau: f64 = d.iter().zip(&motion.velocity).map(|(d, v)| d * v).sum();
             -row[k] * tau
         })
@@ -155,6 +153,33 @@ pub fn elements(
         h: o * pair.kinetic(masses) + potential,
         sdot: o * pair.time_derivative(motion) + overlap * turning,
     }
+}
+
+/// `⟨χ_i φ_I(R_i)|Â(r)|χ_j φ_J(R_j)⟩` of a Hermitian operator of the electrons,
+/// real on the states, at zeroth order about each centre and averaged over the
+/// two (§8): `S^χ ½ [Σ_K A_IK(R_i) O_KJ + Σ_K O_IK A_KJ(R_j)]`.
+///
+/// `bra[K] = A_IK(R_i)` and `ket[K] = A_JK(R_j)` are the two TBFs' own rows,
+/// K = I and J included, each in its TBF's convention; `row` and `column` are
+/// [`elements`]', `overlap` the Gaussians' `S^χ_ij`. The pair's other triangle
+/// takes all four swapped and is this one's conjugate. A TBF with itself has
+/// `A_II(R_i)`.
+///
+/// # Panics
+///
+/// If the four are not of one length.
+pub fn operator(
+    bra: &[f64],
+    ket: &[f64],
+    row: &[f64],
+    column: &[f64],
+    overlap: Complex64,
+) -> Complex64 {
+    let through = |own: &[f64], o: &[f64]| -> f64 {
+        assert_eq!(own.len(), o.len(), "one element per state");
+        own.iter().zip(o).map(|(a, o)| a * o).sum()
+    };
+    0.5 * (through(bra, column) + through(ket, row)) * overlap
 }
 
 #[cfg(test)]
@@ -174,6 +199,9 @@ mod tests {
         constant: Mat,
         slopes: [Mat; D],
         curved: [Vec<f64>; N],
+        /// A constant `Ŵ` between two blocks of states, in none of the above, for
+        /// [`Held::potential`].
+        across: Option<Mat>,
     }
 
     /// `K r`.
@@ -244,6 +272,8 @@ mod tests {
         motion: Motion,
         /// The `K` its expansion is given.
         curvature: Option<Vec<f64>>,
+        /// `W_IK` over K, if the model has an [`Linear::across`].
+        potential: Option<Vec<f64>>,
     }
 
     impl Linear {
@@ -252,7 +282,23 @@ mod tests {
                 constant: symmetric(rng),
                 slopes: std::array::from_fn(|_| symmetric(rng)),
                 curved: std::array::from_fn(|_| vec![0.0; D * D]),
+                across: None,
             }
+        }
+
+        /// The same model with diabatic state 2 a block apart from 0 and 1, what
+        /// was between the two blocks taken out of `W` and a constant put in.
+        fn in_blocks(mut self, rng: &mut ChaCha8Rng) -> Self {
+            let mut across = [[0.0; N]; N];
+            for a in 0..2 {
+                for m in self.slopes.iter_mut().chain([&mut self.constant]) {
+                    (m[a][2], m[2][a]) = (0.0, 0.0);
+                }
+                across[a][2] = rng.random_range(-1.0..1.0);
+                across[2][a] = across[a][2];
+            }
+            self.across = Some(across);
+            self
         }
 
         /// The TBF at `gaussian`, each state's sign the one that overlaps
@@ -282,13 +328,17 @@ mod tests {
                     .iter()
                     .map(move |m| bilinear(&states[a], m, &states[b]))
             };
+            // A TBF asks for no coupling across the blocks.
+            let block = |k: usize| self.across.is_some() && states[k][2].abs() > 0.5;
             Held {
                 gaussian,
                 state,
                 energies: energies.to_vec(),
                 gradient: element(state, state).collect(),
+                potential: (self.across.as_ref())
+                    .map(|w| states.map(|v| bilinear(&states[state], w, &v)).to_vec()),
                 couplings: (0..N)
-                    .filter(|&k| k != state)
+                    .filter(|&k| k != state && block(k) == block(state))
                     .map(|k| {
                         let gap = energies[k] - energies[state];
                         (state, k, element(state, k).map(|x| x / gap).collect())
@@ -354,7 +404,8 @@ mod tests {
                 add(u[a] * v[a] * pair.kinetic(&MASSES));
                 add(0.5 * u[a] * v[a] * pair.quadratic(&[0.0; D], &self.curved[a]));
                 for b in 0..N {
-                    add(u[a] * v[b] * self.constant[a][b] * pair.overlap());
+                    let across = self.across.map_or(0.0, |w| w[a][b]);
+                    add(u[a] * v[b] * (self.constant[a][b] + across) * pair.overlap());
                     for (x, m) in pair.position().iter().zip(&self.slopes) {
                         add(u[a] * v[b] * m[a][b] * x);
                     }
@@ -362,6 +413,16 @@ mod tests {
             }
             (s, h, largest)
         }
+    }
+
+    /// Seeded pairs, each on a model of its own whose states are in two blocks.
+    fn pairs_in_blocks(seed: u64, count: usize) -> impl Iterator<Item = (Linear, Held, Held)> {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        (0..count).map(move |_| {
+            let model = Linear::draw(&mut rng).in_blocks(&mut rng);
+            let (i, j) = (model.tbf(&mut rng), model.tbf(&mut rng));
+            (model, i, j)
+        })
     }
 
     fn dot(a: &[f64; N], b: &[f64; N]) -> f64 {
@@ -380,7 +441,7 @@ mod tests {
             }
         }
 
-        /// [`elements`] of this bra and `ket`.
+        /// [`elements`] of this bra and `ket`, `H` with the potential's [`operator`].
         fn with(&self, ket: &Held) -> Elements {
             let row: Vec<f64> = (0..N)
                 .map(|k| dot(&self.states[self.state], &ket.states[k]))
@@ -388,14 +449,19 @@ mod tests {
             let column: Vec<f64> = (0..N)
                 .map(|k| dot(&self.states[k], &ket.states[ket.state]))
                 .collect();
-            elements(
+            let mut e = elements(
                 self.expansion(),
                 ket.expansion(),
                 &row,
                 &column,
                 &MASSES,
                 &ket.motion,
-            )
+            );
+            if let (Some(bra), Some(own)) = (&self.potential, &ket.potential) {
+                let chi = Pair::new(&self.gaussian, &ket.gaussian).overlap();
+                e.h += operator(bra, own, &row, &column, chi);
+            }
+            e
         }
 
         /// The same TBF with state K multiplied by `signs[K]`.
@@ -406,6 +472,9 @@ mod tests {
             }
             for (a, b, d) in &mut t.couplings {
                 d.iter_mut().for_each(|x| *x *= signs[*a] * signs[*b]);
+            }
+            for (w, s) in t.potential.iter_mut().flatten().zip(signs) {
+                *w *= signs[t.state] * s;
             }
             t
         }
@@ -561,6 +630,49 @@ mod tests {
         println!("hermiticity {herm:e}, diagonal {diagonal:e}");
         assert!(herm < 1e-14, "H_ij and H_ji* differ by {herm:e}");
         assert!(diagonal < 1e-14, "the diagonal is off by {diagonal:e}");
+    }
+
+    /// Three states in two blocks with a constant `Ŵ` between them (#7070): `H` is
+    /// the exact integral within 1e-12 of its largest term, as without one, though
+    /// the states of the block of two turn between the centres, by the overlaps the
+    /// potential goes through. `S^χ` times the mean of the two centres' `W_IJ`,
+    /// which leaves the turn out, is not. `H_ij = H_ji*` within 1e-14 of the largest
+    /// term, the diagonal and `S` and `Ṡ` are the pair's without the potential, and
+    /// the states' signs enter as the two TBFs' own alone, to the bit.
+    #[test]
+    fn a_constant_potential_is_exact_where_the_states_turn() {
+        let signs = [[1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, -1.0, 1.0]];
+        let (mut worst, mut herm, mut mean, mut without) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+        for (model, i, j) in pairs_in_blocks(7070, 400) {
+            let (_, h, largest) = model.closed(&i, &j);
+            let (ij, ji) = (i.with(&j), j.with(&i));
+            worst = worst.max((ij.h - h).norm() / largest);
+            herm = herm.max((ij.h - ji.h.conj()).norm() / largest);
+            let [a, b] = [&i, &j].map(|t| Held {
+                potential: None,
+                ..t.clone()
+            });
+            let bare = a.with(&b);
+            assert_eq!((ij.s, ij.sdot), (bare.s, bare.sdot));
+            assert!((i.with(&i).h - a.with(&a).h).norm() <= 1e-14);
+            without = without.max((bare.h - h).norm() / largest);
+            // Both `W_IJ` in the bra's convention, for the pairs across the blocks.
+            let s = |k: usize| dot(&i.states[k], &j.states[k]).signum();
+            let own = i.potential.as_ref().unwrap()[j.state];
+            let other = j.potential.as_ref().unwrap()[i.state] * s(i.state) * s(j.state);
+            let chi = Pair::new(&i.gaussian, &j.gaussian).overlap();
+            let centres = bare.h + 0.5 * s(j.state) * (own + other) * chi;
+            mean = mean.max((centres - h).norm() / largest);
+            for (a, b) in signs.iter().flat_map(|a| signs.map(|b| (*a, b))) {
+                let want = a[i.state] * b[j.state] * ij.h;
+                assert_eq!(i.flipped(a).with(&j.flipped(b)).h, want);
+            }
+        }
+        println!("H {worst:e}, hermiticity {herm:e}; by the mean {mean:e}, without {without:e}");
+        assert!(worst < 1e-12, "H off by {worst:e}");
+        assert!(herm < 1e-14, "H_ij and H_ji* differ by {herm:e}");
+        assert!(mean > 0.1, "the states turn: {mean:e}");
+        assert!(without > 0.1, "the potential is there: {without:e}");
     }
 
     /// Each of the 8 × 8 choices of the two TBFs' state signs multiplies

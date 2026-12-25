@@ -1266,6 +1266,43 @@ in orthonormal coordinates; one child is by the midpoint.
 - **The rest of the acceptance holds:** the first child's energy is its parent's within
   5.6e-17 (those beside it have their own), no `d_IJ` is asked, no sample reaches the cap.
 
+**In mode `Crude`** (#7070), the same command's rows, `W = 0.005`, the grid's
+population 0.4848; not gated, 2026-12-25, two threads of four shared cores.
+"Evaluations" are a sample's. With seven, `Vector` is from the centres, and at 0.1 the
+centroid's row is the same.
+
+| threshold | one child, `Vector` | `Crude` | evaluations | seven, `Vector` | Δ grid | `Crude` | Δ grid | evaluations, both |
+|---|---|---|---|---|---|---|---|---|
+| 0.02 | | | | 0.4846 | −0.0002 | 0.4811 | −0.0036 | 16780, 16736 |
+| 0.05 | 0.4198 | 0.4198 | 5105, 4182 | 0.4846 | −0.0002 | 0.4811 | −0.0036 | 16425 |
+| 0.07 | | | | 0.4827 | −0.0021 | 0.4814 | −0.0034 | 14296 |
+| 0.1 | 0.4193 | 0.4193 | 3674, 2937 | 0.4584 | −0.0264 | 0.4872 | +0.0024 | 11312 |
+| 0.15 | | | | 0.5723 | +0.0876 | 0.5075 | +0.0227 | 8975 |
+| 0.2 | 0.4263 | 0.4263 | 2787, 2163 | 0.5404 | +0.0556 | 0.4775 | −0.0072 | 7835 |
+| 0.5 | 0.2631 | 0.2631 | 2271, 1712 | 0.2910 | −0.1938 | 0.3180 | −0.1668 | 5826 |
+| 1 | 0.1858 | 0.1858 | 2101, 1564 | 0.2150 | −0.2698 | 0.2548 | −0.2300 | 5167 |
+
+- **By one child the modes are one row.** The two TBFs are on two states, `W` is
+  constant and both elements are `S^χ W`.
+- **By seven they part at the elements of a pair on one state,** not at the
+  potential's. The seven differ in momentum, and on a straight line
+  `⟨χ_i|E|χ_j⟩ = S^χ E(z)` at the pair's complex centre: `Crude` has the imaginary part,
+  `−F ΔP/4α`, and the centroid and the centres do not. `Vector` by `Quadrature(7)`, which
+  has it too, is `Crude`'s row at the threshold 0.1 to every digit, 0.4872 ± 0.0014, for
+  259740 evaluations a sample to its 11312.
+- **So most of that row's −0.026 is the zeroth-order energies' and not the
+  threshold's.** With exact elements the seven are within 0.0072 of the grid at 0.2 and
+  under but for +0.0227 at 0.15, where from the centres they swing by 0.09.
+- **At a tenth of the coupling,** grid 0.0066, seven give 0.0065, 0.0065, 0.0065,
+  0.0067, 0.0069, 0.0063, 0.0039 and 0.0030 at 0.002, 0.005, 0.007, 0.01, 0.015, 0.02,
+  0.05 and 0.1; one child gives `Vector`'s 0.0050, 0.0050, 0.0051, 0.0030 and 0.0020 from 0.005 on.
+- **The element itself** (`cargo test --locked --lib potential -- --nocapture`): against
+  `Elements::Quadrature(31)` over 40 draws of four TBFs on three diabats, `S`, `H` and `Ṡ`
+  are 1.2e-16 off at most, of elements up to 7.8e-3. Where the states of a block turn
+  between the centres it is the closed-form integral to 1.3e-15 of the largest term, over
+  400 pairs, where the mean of the two centres' `W_IJ` is off by up to 2.6 of it, and
+  `H_ij − H_ji*` is 3.0e-15 of it.
+
 ## Evaluations kept across a rebuild
 
 `run::tests::kept_evaluations_are_not_repeated` holds it on the wide cut and

@@ -6651,6 +6651,16 @@ mod tests {
         }
     }
 
+    impl Overlaps for Asked {
+        fn between(
+            &mut self,
+            a: &Vectors,
+            b: &Vectors,
+        ) -> Result<Vec<Vec<f64>>, electronic::Error> {
+            self.inner.between(a, b)
+        }
+    }
+
     /// `models/crossing.toml`'s diabats, a block each, and the settings of a
     /// run past their crossing with children made by the potential.
     fn diabats(mode: Coupling, elements: Elements) -> (LvcSurrogate, Settings) {
@@ -6684,8 +6694,8 @@ mod tests {
         alone(s, g, 1, &[2000.0], 2, settings).unwrap()
     }
 
-    /// #6839: children are made by a potential, in modes `Vector` and `Overlap`
-    /// and by every pair element. The first is made at the step where the
+    /// #6839: children are made by a potential, in every mode (`Crude`, #7070)
+    /// and by every pair element it takes. The first is made at the step where the
     /// parent's gap `0.02 |x|` is least, `x = −4 + 0.01 t + t²/400000` (Verlet
     /// is exact on a line), and joins where `0.005 / gap` first passed 0.1;
     /// every child's energy is its parent's within 1e-12 and no `d_IJ` is asked
@@ -6698,12 +6708,16 @@ mod tests {
             Elements::Centres,
             Elements::Quadrature(5),
         ] {
-            for mode in [Coupling::Vector, Coupling::Overlap] {
+            for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
+                if mode == Coupling::Crude && elements != Elements::Centroid {
+                    continue;
+                }
                 let (s, settings) = diabats(mode, elements);
                 let ran = |settings: &Settings, keep| {
                     let mut s = Counted::new(s.clone());
                     let basis = towards(&mut s, settings);
-                    let o = run_kept(&mut s, None, basis, 2, settings, keep).unwrap();
+                    let between = Some(Overlaps::between as Between<_>);
+                    let o = run_kept(&mut s, between, basis, 2, settings, keep).unwrap();
                     (o, s.count)
                 };
                 let (o, count) = ran(&settings, true);
@@ -6807,6 +6821,7 @@ mod tests {
         for (mode, elements) in [
             (Coupling::Vector, Elements::Centroid),
             (Coupling::Overlap, Elements::Centres),
+            (Coupling::Crude, Elements::Centroid),
         ] {
             let (s, mut settings) = diabats(mode, elements);
             settings.time = 900.0;
@@ -6817,7 +6832,8 @@ mod tests {
                 settings.spawning.beside = beside;
                 let mut s = Counted::new(s.clone());
                 let basis = towards(&mut s, &settings);
-                run_kept(&mut s, None, basis, 2, &settings, keep).unwrap()
+                let between = Some(Overlaps::between as Between<_>);
+                run_kept(&mut s, between, basis, 2, &settings, keep).unwrap()
             };
             let six = Some(Beside {
                 each_side: 3,
@@ -6887,8 +6903,8 @@ mod tests {
         }
     }
 
-    /// #6839: of three states in two blocks, {0, 1} and {2}, a run in mode
-    /// `Vector` asks for the `d` of 0 and 1 and for none across the blocks, and
+    /// #6839: of three states in two blocks, {0, 1} and {2}, a run in modes
+    /// `Vector` and `Crude` (#7070) asks for the `d` of 0 and 1 and for none across the blocks, and
     /// makes children by both couplings, each by its own threshold: with either
     /// shut, the other's alone. State 2 meets the pair at x = 0, where their gap is
     /// 0.01, with a potential of 0.003 to each.
@@ -6912,7 +6928,7 @@ mod tests {
             };
             let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
             let basis = alone(&mut s, g, 1, &[2000.0], 3, settings).unwrap();
-            let o = run(&mut s, basis, 3, settings).unwrap();
+            let o = run_overlapping(&mut s, basis, 3, settings).unwrap();
             assert_eq!(s.pairs, HashSet::from([(0, 1), (1, 0)]));
             let of = |i: usize| o.basis.tbfs()[i].state();
             let across = |s: &&Spawn| (s.state == 2) != (of(s.parent) == 2);
@@ -6922,16 +6938,19 @@ mod tests {
             let n = o.spawns.iter().filter(across).count();
             (n, o.spawns.len() - n)
         };
-        let (across, inside) = ran(&settings);
-        assert!(across > 0 && inside > 0, "{across} {inside}");
-        let mut shut = settings;
-        shut.spawning.potential_threshold = None;
-        let (across, inside) = ran(&shut);
-        assert!(across == 0 && inside > 0, "{across} {inside}");
-        let mut shut = settings;
-        shut.spawning.threshold = 1e3;
-        let (across, inside) = ran(&shut);
-        assert!(across > 0 && inside == 0, "{across} {inside}");
+        for mode in [Coupling::Vector, Coupling::Crude] {
+            settings.mode = mode;
+            let (across, inside) = ran(&settings);
+            assert!(across > 0 && inside > 0, "{across} {inside}");
+            let mut shut = settings;
+            shut.spawning.potential_threshold = None;
+            let (across, inside) = ran(&shut);
+            assert!(across == 0 && inside > 0, "{across} {inside}");
+            let mut shut = settings;
+            shut.spawning.threshold = 1e3;
+            let (across, inside) = ran(&shut);
+            assert!(across > 0 && inside == 0, "{across} {inside}");
+        }
     }
 
     /// #6839: a run whose children a potential makes, stopped within the region
@@ -6956,6 +6975,8 @@ mod tests {
             (Coupling::Overlap, Some(quarter), None),
             (Coupling::Vector, None, six),
             (Coupling::Overlap, Some(quarter), six),
+            (Coupling::Crude, None, None),
+            (Coupling::Crude, Some(quarter), six),
         ] {
             let (s, mut settings) = diabats(mode, Elements::Centroid);
             settings.refine = refine;
@@ -6972,7 +6993,7 @@ mod tests {
                     every: 0,
                     stop,
                 };
-                let ended = start(&mut s, basis, 2, &settings, &files).unwrap();
+                let ended = start_overlapping(&mut s, basis, 2, &settings, &files).unwrap();
                 (ended, s.count, files)
             };
             let (Ended::Done(whole), count, _) = begin("whole", None) else {
@@ -6988,7 +7009,7 @@ mod tests {
                 let model = s.model().clone();
                 let other = LvcSurrogate::new(model, Signs::Seeded(1));
                 let mut other = Counted::new(other.with_blocks(&[vec![0], vec![1]]).unwrap());
-                let (ended, _) = resume(&mut other, &files).unwrap();
+                let (ended, _) = resume_overlapping(&mut other, &files).unwrap();
                 let Ended::Done(cut) = ended else {
                     panic!("no stop")
                 };

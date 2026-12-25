@@ -186,7 +186,7 @@ and what would move it:
 | `Persist` | a checkpoint | the carried point as bytes, and the backend's own state |
 | `Electronic::evaluate_batch` | speed alone | a step's independent evaluations at once; by default one after another |
 | `Point::dipoles` | a field, modes `Vector` and `Overlap` | the N × N dipole matrices, in the signs of the states as returned |
-| `Point::potential`, `derivative_coupled` | states left undiagonalised against each other, modes `Vector` and `Overlap` | a real symmetric `W_IJ`, and which pairs have a `d_IJ` |
+| `Point::potential`, `derivative_coupled` | states left undiagonalised against each other, every mode | a real symmetric `W_IJ`, and which pairs have a `d_IJ` |
 
 **A step**, M TBFs on N states, P_s pairs on one state and P_x on two, less the
 pairs under the screen. An evaluation is one call of `evaluate`, so one CASSCF;
@@ -1045,7 +1045,7 @@ couples them as a potential: `Want::potential` asks, and `Point::potential` is
 backend but the one below answers. In modes `Vector` and `Overlap` a pair of
 TBFs on two states then has `⟨χ_i|W_IJ|χ_j⟩` in `H` beside its derivative
 coupling, by the run's `Elements` (`note.md`, "A potential coupling between
-states").
+states"), and mode `Crude` has an element of its own.
 
 - **The model:** `LvcSurrogate::with_blocks` takes a partition of the diabatic
   states, diagonalises `W` inside each block, and returns the rest as the
@@ -1059,7 +1059,11 @@ states").
 - **What it asks:** under `Centroid` a pair on two states is one evaluation in
   mode `Overlap` too, where it was none; one skipped by the screen takes the mean
   of the two centres. Under `Centres` none.
-- **Mode `Crude`** with a potential is refused, `basis::Error::CrudePotential`.
+- **Mode `Crude`** (#7070) takes each TBF's own row of `W` through the overlap the
+  pair has anyway, `crude::operator`: no evaluation, no overlap more, and no
+  `Elements` to choose. It is exact where the operator does not depend on r, though the
+  states turn between the two centres. A TBF there stores its `d_IJ` within its
+  block, all of them.
 - **Not here:** its gradient makes no force.
 
 ## Children made by a potential (`Spawning::potential_threshold`, #6839)
@@ -1076,7 +1080,7 @@ start, and refused by the same tests. `Spawning::beside` makes others with it. A
 - **The momentum is rescaled whole,** `Direction::Momentum`: there is no coupling
   vector. With the threshold set, a run over blocks along another direction is
   refused before its first step, `run::Error::Direction`.
-- **Modes** `Vector` and `Overlap`, any `Elements`; the region is read at the TBF's
+- **Modes:** every one, any `Elements` it takes; the region is read at the TBF's
   centre under a quadrature too. No `d_IJ` is asked across the blocks.
 - **The strength is infinite at a crossing,** so a threshold sets the region's
   length and not whether a child is made, unless it is so high that no step's end
@@ -1108,7 +1112,11 @@ start, and refused by the same tests. `Spawning::beside` makes others with it. A
     there, hardly feels.
   - **Take `Propagator::Orthonormal`:** they are near-dependent by design. `Midpoint`
     gives the same population and lets the norm go by 2.5e-7.
-- **Not here:** an ab initio spin-orbit coupling, a triplet's components, mode `Crude`.
+  - **In mode `Crude`** (#7070) the seven put 0.487 across at the threshold 0.1 for the
+    evaluations of `Centres`, where the centroid and the centres put 0.458: what those
+    leave out there is the energy between children of different momenta, which
+    `Quadrature(7)` has for 23 times the evaluations (`measurements.md`, the same title).
+- **Not here:** an ab initio spin-orbit coupling, a triplet's components.
 
 ## Under a light pulse (`Settings::field`, #6840)
 
@@ -1144,7 +1152,7 @@ run's `Elements`; each amplitude substep reads `ε` at its own midpoint
   it at the steps' ends only.
 - **A state followed through an exchange** (`Settings::flip`) keeps the pulse's
   region and its one child, by the new label.
-- **Mode `Crude`** under a field is refused, `basis::Error::CrudePotential`.
+- **Mode `Crude`** under a field is refused, `basis::Error::CrudeField`.
 
 ## Boys diabats (`boys`, #6844)
 

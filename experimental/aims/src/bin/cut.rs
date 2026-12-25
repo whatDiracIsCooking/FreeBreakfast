@@ -22,7 +22,9 @@ use fb_aims::gaussian::Gaussian;
 use fb_aims::grid::{Axis, Packet, Snapshot, Wavepacket};
 use fb_aims::lvc::{LvcSurrogate, Vectors};
 use fb_aims::model::{Cut, Diabatic, Lvc};
-use fb_aims::run::{Counted, Ensemble, Settings, alone, ensemble, pool, run, wigner};
+use fb_aims::run::{
+    Counted, Ensemble, Settings, alone, ensemble, pool, run, run_overlapping, wigner,
+};
 use fb_aims::spawn::{Beside, Direction, Spawning};
 
 /// The issue's sample count and the run's one seed.
@@ -191,7 +193,8 @@ const CROSSING_BAR: f64 = 0.03;
 /// child a crossing, and by [`BESIDE`] in orthonormal coordinates. The second's
 /// rows at the gated threshold are held to the issue's bars; those at others, with
 /// other children beside the first, and at a tenth of the coupling, with the
-/// Landau-Zener value, are not.
+/// Landau-Zener value, are not, nor is any row in mode `Crude` (#7070), one beside
+/// each of mode `Vector`'s by the threshold, or mode `Vector`'s by the quadrature.
 fn crossing(threads: usize) {
     let pool = pool(threads);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/crossing.toml");
@@ -265,9 +268,11 @@ fn crossing(threads: usize) {
         let (vector, centroid) = (Coupling::Vector, Elements::Centroid);
         let orthonormal = Propagator::Orthonormal { cut: 1e-6 };
         println!("one child, by the threshold:");
-        for x in thresholds {
-            let case = (vector, centroid, x, None, Propagator::Midpoint);
-            row(&format!("{x}"), case, false);
+        for mode in [vector, Coupling::Crude] {
+            for x in thresholds {
+                let case = (mode, centroid, x, None, Propagator::Midpoint);
+                row(&format!("{x}"), case, false);
+            }
         }
         println!("{BESIDE:?}, orthonormal, by the threshold:");
         let centres = Elements::Centres;
@@ -285,6 +290,14 @@ fn crossing(threads: usize) {
                 run(Coupling::Overlap, centroid);
             }
         }
+        for x in thresholds.into_iter().chain(extra) {
+            let case = (Coupling::Crude, centroid, x, Some(BESIDE), orthonormal);
+            row(&format!("{x}"), case, false);
+        }
+        // Mode `Crude`'s elements are exact on straight lines, energies too; mode
+        // `Vector`'s are by the quadrature, and the two are to be one row.
+        let case = (vector, QUADRATURE, thresholds[0], Some(BESIDE), orthonormal);
+        row(&format!("{}", thresholds[0]), case, false);
         if name != "the coupling" {
             continue;
         }
@@ -329,7 +342,7 @@ fn crossings(model: &Lvc, s: &Settings) -> Ensemble<Vectors> {
             let e = LvcSurrogate::new(model.clone(), Signs::Seeded(SEED + 1 + k as u64));
             let mut e = Counted::new(e.with_blocks(&[vec![0], vec![1]]).expect("two blocks"));
             let basis = alone(&mut e, g, p.state, model.masses(), 2, s).expect("the TBF");
-            let o = run(&mut e, basis, 2, s).expect("the run");
+            let o = run_overlapping(&mut e, basis, 2, s).expect("the run");
             (o, e.count)
         })
         .unzip();

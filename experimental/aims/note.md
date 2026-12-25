@@ -648,9 +648,48 @@ zero at one momentum. No gradient of `W` is asked for.
   Their classical energies differ from the parent's. That is no error: the wave
   packet that crosses has a spread of them, and what the equations conserve is
   `c†Hc`.
-- **Mode `Crude`** has no such element. Its rows (§1) expand `Ĥ_el` to first
-  order about a centre, and the potential's row would need `∇W`; at zeroth order
-  beside first it would be neither form. It is refused.
+- **Mode `Crude`** has its own element, below.
+
+**In mode `Crude` (#7070).** Write `Ĥ_el(r) = Ĥ_b(r) + Ŵ(r)`: `Ĥ_b` has no element
+between two blocks and `Ŵ` none within one, so the states diagonalise `Ĥ_b`. `Ĥ_b` is
+§1's, its rows short of the K of other blocks: there `⟨φ_I|∇Ĥ_b|φ_K⟩ = 0`, and no
+`d_IK` is asked for. TBF i holds one row of `Ŵ` at its centre, `W_{I_i K}(R_i)` over all K.
+The electronic function is frozen there, so §1's identity over the N states goes beside
+either of the two:
+
+```
+⟨φ_{I_i}(R_i)|Ŵ(r)|φ_{I_j}(R_j)⟩ = Σ_K ⟨φ_{I_i}(R_i)|Ŵ(r)|φ_K(R_i)⟩ O_{K I_j}  ≈  Σ_K W_{I_i K}(R_i) O_{K I_j}
+                                 = Σ_K O_{I_i K} ⟨φ_K(R_j)|Ŵ(r)|φ_{I_j}(R_j)⟩  ≈  Σ_K O_{I_i K} W_{K I_j}(R_j)
+```
+
+and, by the mean of the two as in §1,
+
+```
+H^W_ij = S^χ_ij ½ [ Σ_K W_{I_i K}(R_i) O_{K I_j} + Σ_K O_{I_i K} W_{K I_j}(R_j) ]
+```
+
+- **Which side `O` is on.** A row is known on its own centre's states, so the sum
+  over K runs over the bra's states in the first term (`O`'s column `I_j`) and over the
+  ket's in the second (its row `I_i`). They are the row and the column that §1 takes;
+  no other overlap is made.
+- **The order.** Zeroth in `r − R` for `Ŵ` beside first for `Ĥ_b`. What is left out is
+  `(r − R)·⟨φ_I(R)|∇Ŵ|φ_K(R)⟩`, the operator's own gradient with the states held. It is
+  not `∇W_IK`, which has the turn of the states in it too: that turn is in `O`, which
+  the element does have. So a `Ŵ` that does not depend on r is exact at any
+  separation, however the states turn within their blocks, where
+  `½ [W_IJ(R_i) + W_IJ(R_j)]` is not. With states that do not turn and a linear
+  `W = w_0 + w·r` the element is `Centres`' one, short by
+  `S^χ_ij w·(z − ½(R_i + R_j))`.
+- **Hermitian.** Swapping i and j transposes `O`, conjugates `S^χ` and exchanges the
+  two terms, as `W_IK = W_KI` is real: `H^W_ji = (H^W_ij)*`. One term alone is not.
+- **On the diagonal** `O = 1` and `W_II = 0`: nothing. Between two TBFs on one state,
+  and between two of one block, it is `W` to another block times `O` back from it,
+  zero where the blocks' states are of fixed separate spaces, as two spins' are.
+- **Signs.** `W_IK` and `O_KJ` both change with the bra's K and the product does not;
+  what is left is the two TBFs' own states' signs, as §1's.
+- **`S` and `Ṡ`** are §1's, with no `d` across the blocks in `Ṡ`.
+- **Another operator** of which each TBF holds its own state's row takes the same form,
+  `A` for `W` with its diagonal (`crude::operator`): on the diagonal `A_II(R_i)`.
 
 ## 9. A field (#6840)
 
