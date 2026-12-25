@@ -57,7 +57,7 @@ the propagator, and a file names another.
 | `Spawning::cap` | 20 | 20; 40 or 60 where the evaluations can be paid | Pyrazine's samples fill it at 20, 40 and 60. From 20 to 60 the error falls by a quarter, 0.043 to 0.033 and 0.050 to 0.039, for 2.3 times the evaluations, and is not shown to have settled ("The modes at the TBFs' own centres, and the cap") |
 | `Selection` | none | none | On pyrazine in mode `Crude` it saves 3 to 24 % of the evaluations and needs 1.6 to 3.5 times the samples, whatever the `epsilon` ("Selection in mode `Crude`"); on the cone 20 to 27 % for 1.7 times ("Selection on the cone") |
 | `Settings::prune` | none | none | On pyrazine it finds two dead TBFs in 30 samples and saves nothing ("Pruning dead TBFs"). On ethylene to t = 400 none could be removed at its default `time` (`experimental/aims-pyscf/README.md`, "The ensemble again, three ways") |
-| `Settings::flip` | `Refuse` | `Refuse` for samples; `Follow` to run a lattice on the symmetry plane | It removes the refusal and not the error: followed, the cone's lattices of 1, 3 and 5 put everything below, 0.41 to 0.42 over the grid ("A state that exchanges whole"). Not measured on the samples a flip takes |
+| `Settings::flip` | `Refuse` | `Refuse` for samples; `Follow` to run a lattice on the symmetry plane | It removes the refusal and not the error: followed, the cone's lattices of 1, 3 and 5 put everything below, 0.41 to 0.42 over the grid ("A state that exchanges whole"). On two drawn models every sample then finishes, and the errors with the lost ones in are smaller in eleven comparisons of twelve and larger by a tenth of a standard error in one, where the rule asked for none ("The flips followed, on models 0 and 3") |
 | `Settings::substeps` | 1 | 1; 4 where the electronic step is dear | "What the amplitude step costs" |
 | `Spawning::potential_threshold` | none | 0.05 or less for a crossing by a potential, with `beside`; for a pulse an eighth or less of its coupling's peak over the gap | With children beside the first the population that crosses is the grid's to 0.003 at 0.07 and under, and swings by up to 0.09 from 0.1 to 0.2 ("A crossing by a potential"). A child of the pulse joins where the threshold is passed and loses the pulse before it (`experimental/aims-pyscf/README.md`, "Under a light pulse") |
 | `Spawning::beside` | none | three each side at an overlap of 0.85, for a crossing by a potential | One child leaves the population 0.065 short of the grid, seven 0.0002 at a threshold of 0.05; at 0.1, by the same elements, for 8.7 times the evaluations ("A crossing by a potential"). One crossing of one coordinate, no other |
@@ -66,13 +66,16 @@ the propagator, and a file names another.
 **What the choice rests on.** Five models with a bath carry the choice of mode:
 pyrazine and the four drawn ones, 0 to 3. Pyrazine and three of the four side with
 `Crude` over both other modes, by 2.9 standard errors or more in both populations.
-Model 0, whose packet comes back to the upper state, is undecided: `Crude` leads
-there too, but over `Vector` by 1.99 standard errors in S1 where the criterion
-asked for more than 2. None is against it. It is the best of the three and not near:
+Model 0, whose packet comes back to the upper state, is undecided, with the samples
+a flip took or without: `Crude` leads there too, but over `Vector` by 2.13 standard
+errors in S1 and 1.96 in the lower state over all 50 samples, and by 1.99 and 2.02
+over the 40 that finish unfollowed, where the criterion asks for more than 2 in both.
+None is against it. It is the best of the three and not near:
 0.05 to 0.06 rms remains on pyrazine, of which raising the cap from 20 to 60 takes
 a quarter, 0.06 to 0.10 on 1 to 3, and 0.20 and 0.12 on 0. The comparison is
-over the samples that reach the end, which up to 9 of 50 on a drawn model do not
-("The choice of mode on the family").
+over the samples that reach the end, which up to 9 of 50 on a drawn model do not;
+on models 0 and 3 it is made again with the flips followed, over all 50, and says the
+same ("The choice of mode on the family", "The flips followed, on models 0 and 3").
 
 **The fourth round (milestone 143) changed no default.** It built `flip`, `tested`,
 `parent_floor`, `prune`, `potential_threshold`, a field and a batch of evaluations,
@@ -80,11 +83,11 @@ and measured them, the selections and the choice of mode. What kept each as it w
 and what would move it:
 
 - **Mode `Crude`** stands on more than it did: three drawn models of four beside
-  pyrazine, and none against. What could weaken it is the samples a flip takes: the
-  family's rows again with `flip` followed, over all 50, which `bath samples` has no
-  flag for.
-- **`flip`** would be `Follow` for samples if those rows' errors were no larger with
-  the lost samples in than the ones above without them.
+  pyrazine, and none against. The samples a flip takes do not weaken it: with `flip`
+  followed on models 0 and 3 (`bath samples --flip follow`, #7073), over all 50, 3
+  sides with it as before and 0 stays undecided at the bar.
+- **`flip`** would be `Follow` for samples if no error of those rows were larger with
+  the lost samples in than without them. One of twelve is, by 0.0007, so it stays.
 - **`tested`** failed the criterion set before its rows were run, a lower largest
   error on both cuts. `Entry` is worth another look only with the cut below settled.
 - **The cut of 1e-3** with `span` off mends both cuts' lattices, but it was picked
@@ -137,10 +140,11 @@ and what would move it:
 
 1. What the rest of the error of independent samples is: more TBFs than 60, the
    one place and time a spawn is made at, or the elements.
-2. What any mode does on the samples a root flip takes, 22 of 200 in each mode on
-   the drawn models, and where the packet comes back: the one such model of five is
-   the one undecided, and no mode follows the return ("The choice of mode on the
-   family").
+2. Why no mode follows a packet that comes back. The one such model of five is the
+   one undecided, at 2.13 and 1.96 standard errors over 50 samples, and the samples
+   a root flip takes are not what is missing: followed, S1 at 77 fs is still 0.61 to
+   0.64 where the grid's is 0.24 ("The flips followed, on models 0 and 3"). More
+   samples would decide the mode there and not mend that.
 3. Whether `span` off and the cut at 1e-3, which settles the cuts' lattices of 9 to
    33, does the same for drawn sets, the cone and pyrazine, and which cut to take. At
    33 it was neither the step nor the outer TBFs ("Where a refusal looks, and why 33
