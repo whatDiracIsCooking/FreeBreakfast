@@ -72,14 +72,14 @@ const SET: &str = "qd_dynamic_b";
 /// PC's least step, bohr: 2⁻¹¹ (the module's doc).
 const H_PC: f64 = 1.0 / 2048.0;
 /// L's terms: `QdTerms::all`'s six less L, then the weights' term.
-const TERMS: [&str; 7] = [
+pub(crate) const TERMS: [&str; 7] = [
     "e_cas", "e_corr", "orbital", "ci", "pairs", "phi", "weights",
 ];
 
 /// A contraction's steps along v, each of L's terms' ([`TERMS`]) among them
 /// along each of [`DIRECTIONS`], and E_cas's ladder's next one (the
 /// module's doc).
-fn steps_v(c: Contraction) -> (&'static [f64], [[usize; 7]; 2], usize) {
+pub(crate) fn steps_v(c: Contraction) -> (&'static [f64], [[usize; 7]; 2], usize) {
     const T9: f64 = 0.001_953_125;
     const T10: f64 = 0.000_976_562_5;
     const T11: f64 = 0.000_488_281_25;
@@ -108,7 +108,7 @@ fn point() -> Point {
 }
 
 /// The seeded unit directions over the dynamic rows (the module's doc).
-fn directions(p: &Point) -> Vec<Vec<f64>> {
+pub(crate) fn directions(p: &Point) -> Vec<Vec<f64>> {
     let w = &p.water;
     let (alpha, beta) = (
         StringSet::new(w.n_act, w.electrons.0).unwrap(),
@@ -130,7 +130,7 @@ fn directions(p: &Point) -> Vec<Vec<f64>> {
 }
 
 /// Check (a)'s moves along each direction: each of `steps`' stencils.
-fn check_moves(vs: &[Vec<f64>], steps: &'static [f64]) -> Vec<(Vec<f64>, f64)> {
+pub(crate) fn check_moves(vs: &[Vec<f64>], steps: &'static [f64]) -> Vec<(Vec<f64>, f64)> {
     vs.iter()
         .flat_map(|v| {
             steps
