@@ -1,7 +1,8 @@
 //! State-averaged CASSCF energies, the asked states' gradients, derivative
 //! couplings and the state overlap with a carried point from PySCF, run
 //! in-process through PyO3; and over them `fb_aims`' `Electronic`
-//! ([`electronic::SaCasscf`]).
+//! ([`electronic::SaCasscf`]), or over worker processes that each hold one
+//! ([`pool::Pool`]).
 //!
 //! The conventions are `experimental/aims`': states are numbered from 0 in
 //! ascending energy, the derivative coupling is `d_IJ = ⟨φ_I|∇φ_J⟩` (so
@@ -30,6 +31,7 @@ pub mod electronic;
 pub mod ensemble;
 pub mod ethylene;
 pub mod hessian;
+pub mod pool;
 pub mod spawning;
 pub mod spectrum;
 pub mod trajectory;
@@ -250,6 +252,9 @@ pub enum Error {
     NotConverged { iterations: usize },
     /// An argument does not fit the problem.
     Input(String),
+    /// A worker process of [`pool::Pool`] could not be started, died or
+    /// answered out of protocol; the message names it.
+    Worker(String),
 }
 
 impl fmt::Display for Error {
@@ -263,6 +268,7 @@ impl fmt::Display for Error {
                 )
             }
             Self::Input(what) => write!(f, "input: {what}"),
+            Self::Worker(what) => write!(f, "{what}"),
         }
     }
 }

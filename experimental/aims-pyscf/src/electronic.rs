@@ -87,7 +87,9 @@ impl From<Error> for electronic::Error {
     fn from(e: Error) -> Self {
         match e {
             Error::NotConverged { iterations } => electronic::Error::NotConverged { iterations },
-            Error::Python(what) | Error::Input(what) => electronic::Error::Backend(what),
+            Error::Python(what) | Error::Input(what) | Error::Worker(what) => {
+                electronic::Error::Backend(what)
+            }
         }
     }
 }
@@ -203,50 +205,73 @@ impl Overlaps for SaCasscf {
 /// a state of the word alone was written before the frame, in
 /// [`Frame::Space`]. A byte of 1 is [`Frame::Follow`] with the orbitals' axes
 /// left in the laboratory (before #6836), which no longer exists: refused.
+/// `crate::pool` writes and reads the same bytes.
 impl Persist for SaCasscf {
     fn state_out(&self) -> Vec<u8> {
-        let mut out = (self.retries as u64).to_le_bytes().to_vec();
-        out.push(match self.settings.frame {
-            Frame::Space => 0,
-            Frame::Follow => 2,
-        });
-        out
+        state_bytes(self.retries, self.settings.frame)
     }
 
     fn state_in(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let refused = || format!("{} bytes of state, not 8 or 9", bytes.len());
-        let (&word, rest) = bytes.split_first_chunk::<8>().ok_or_else(refused)?;
-        self.settings.frame = match rest {
-            [] | [0] => Frame::Space,
-            [2] => Frame::Follow,
-            [1] => {
-                return Err("a run whose followed orbitals kept the laboratory's axes \
-                            (before #6836), not this frame's"
-                    .to_owned());
-            }
-            [other] => return Err(format!("a frame of {other}, not 0 or 2")),
-            _ => return Err(refused()),
-        };
-        self.retries = u64::from_le_bytes(word) as usize;
+        (self.retries, self.settings.frame) = read_state(bytes)?;
         Ok(())
     }
 
     fn carried_out(&self, carried: &Converged) -> Vec<u8> {
+        carried.bytes()
+    }
+
+    fn carried_in(&self, bytes: &[u8]) -> Result<Converged, String> {
+        Converged::read(bytes)
+    }
+}
+
+/// [`Persist::state_out`]'s bytes.
+pub(crate) fn state_bytes(retries: usize, frame: Frame) -> Vec<u8> {
+    let mut out = (retries as u64).to_le_bytes().to_vec();
+    out.push(match frame {
+        Frame::Space => 0,
+        Frame::Follow => 2,
+    });
+    out
+}
+
+/// The retries and the frame [`state_bytes`] wrote.
+pub(crate) fn read_state(bytes: &[u8]) -> Result<(usize, Frame), String> {
+    let refused = || format!("{} bytes of state, not 8 or 9", bytes.len());
+    let (&word, rest) = bytes.split_first_chunk::<8>().ok_or_else(refused)?;
+    let frame = match rest {
+        [] | [0] => Frame::Space,
+        [2] => Frame::Follow,
+        [1] => {
+            return Err("a run whose followed orbitals kept the laboratory's axes \
+                        (before #6836), not this frame's"
+                .to_owned());
+        }
+        [other] => return Err(format!("a frame of {other}, not 0 or 2")),
+        _ => return Err(refused()),
+    };
+    Ok((u64::from_le_bytes(word) as usize, frame))
+}
+
+impl Converged {
+    /// [`Persist::carried_out`]'s bytes.
+    pub(crate) fn bytes(&self) -> Vec<u8> {
         fn matrix(words: &mut Vec<u64>, m: &Matrix) {
             words.extend([m.rows as u64, m.cols as u64]);
             words.extend(m.data.iter().map(|x| x.to_bits()));
         }
-        let mut words = vec![carried.geometry.len() as u64];
-        words.extend(carried.geometry.iter().map(|x| x.to_bits()));
-        matrix(&mut words, &carried.mo);
-        words.push(carried.ci.len() as u64);
-        for c in &carried.ci {
+        let mut words = vec![self.geometry.len() as u64];
+        words.extend(self.geometry.iter().map(|x| x.to_bits()));
+        matrix(&mut words, &self.mo);
+        words.push(self.ci.len() as u64);
+        for c in &self.ci {
             matrix(&mut words, c);
         }
         words.into_iter().flat_map(u64::to_le_bytes).collect()
     }
 
-    fn carried_in(&self, bytes: &[u8]) -> Result<Converged, String> {
+    /// The point [`Converged::bytes`] wrote.
+    pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
         let mut words = Words(bytes);
         let n = words.count()?;
         let geometry = words.floats(n)?;
@@ -262,20 +287,20 @@ impl Persist for SaCasscf {
     }
 }
 
-/// [`Persist::carried_in`]'s reader: the bytes not yet read.
-struct Words<'a>(&'a [u8]);
+/// [`Converged::read`]'s reader, and `crate::pool`'s: the bytes not yet read.
+pub(crate) struct Words<'a>(pub(crate) &'a [u8]);
 
 impl Words<'_> {
-    fn word(&mut self) -> Result<u64, String> {
+    pub(crate) fn word(&mut self) -> Result<u64, String> {
         let Some((head, rest)) = self.0.split_first_chunk::<8>() else {
-            return Err("the carried point ends inside a word".to_owned());
+            return Err("the bytes end inside a word".to_owned());
         };
         self.0 = rest;
         Ok(u64::from_le_bytes(*head))
     }
 
     /// A length, no longer than the words left.
-    fn count(&mut self) -> Result<usize, String> {
+    pub(crate) fn count(&mut self) -> Result<usize, String> {
         let n = self.word()?;
         usize::try_from(n)
             .ok()
@@ -283,7 +308,7 @@ impl Words<'_> {
             .ok_or_else(|| format!("a length of {n} with {} bytes left", self.0.len()))
     }
 
-    fn floats(&mut self, n: usize) -> Result<Vec<f64>, String> {
+    pub(crate) fn floats(&mut self, n: usize) -> Result<Vec<f64>, String> {
         (0..n).map(|_| self.word().map(f64::from_bits)).collect()
     }
 

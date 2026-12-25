@@ -30,6 +30,10 @@
 //! absorption band, each transition a Gaussian of standard deviation `W`
 //! hartree (`fb_aims_pyscf::spectrum`).
 //!
+//! With `[system] workers = k` each run spreads its evaluations over `k`
+//! processes, this binary's `aims worker` (`fb_aims_pyscf::pool`), its
+//! threads divided among them.
+//!
 //! With `[sampling] window`, `run` first solves the start's vertical
 //! excitation: a sample the window does not take leaves `rejected.txt` in
 //! its directory and is not run, and `ensemble` counts it and goes on.
@@ -47,6 +51,7 @@ use fb_aims_pyscf::Settings;
 use fb_aims_pyscf::analysis::{self, OUTCOME};
 use fb_aims_pyscf::config::{self, Begin, Config};
 use fb_aims_pyscf::ensemble;
+use fb_aims_pyscf::pool;
 use fb_aims_pyscf::spectrum::{self, Choice};
 
 /// The file a run started by `ensemble` writes its output to.
@@ -71,6 +76,8 @@ fn main() -> ExitCode {
         Some("average") => mean(&args[1..]),
         Some("analyze") => analyze(&args[1..]),
         Some("spectrum") => spectrum(&args[1..]),
+        // What a pool starts; not for a person.
+        Some("worker") => pool::serve().map_err(|e| format!("worker: {e}")),
         _ => Err(format!(
             "a subcommand: run, ensemble, average, analyze or spectrum\n{USAGE}"
         )),
@@ -130,6 +137,7 @@ fn single(args: &[String]) -> Result<(), String> {
     if threads == 0 {
         return Err("--threads 0".into());
     }
+    let each = config.share(threads, 1).map_err(|e| e.to_string())?;
     let dir = config.run_dir(index);
     println!(
         "sample {index} of seed {} from {} at {} K, frozen modes {:?}, on state {}, mode {:?}, \
@@ -167,6 +175,12 @@ fn single(args: &[String]) -> Result<(), String> {
         println!(
             "a first child tested {:?}, parent floor {:?}, root flips {:?}, pruning {:?}",
             d.tested, d.parent_floor, d.flip, d.prune
+        );
+    }
+    if config.system.workers > 1 {
+        println!(
+            "{} workers, {each} PySCF threads each",
+            config.system.workers
         );
     }
     let _ = fs::remove_file(dir.join(OUTCOME));
@@ -329,6 +343,7 @@ fn many(args: &[String]) -> Result<(), String> {
         ));
     }
     let threads = cores / jobs;
+    config.share(threads, jobs).map_err(|e| e.to_string())?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     println!(
         "samples {first} to {}, {jobs} at a time, {threads} PySCF threads each, into {}",
