@@ -44,8 +44,9 @@ use fb_mcscf::nevpt2::sc_adjoint::{
 };
 
 use crate::common::fd;
-use crate::common::qd_point::{download, ledger, upload};
+use crate::common::qd_point::ledger;
 use crate::nevpt2_adjoint_device::{same_split, split_inputs};
+use fb_core_gpu::testing::{download, upload};
 
 const AUX: usize = 10;
 const CORE: usize = 5;
@@ -122,9 +123,9 @@ fn the_streamed_adjoints_over_bs_pieces_are_the_host_routes_bit_for_bit() {
     };
     let roots: Vec<f64> = root.iter().copied().chain(other).collect();
     let (h_dev, b_dev, roots_dev) = (
-        upload(&budget, stream, &h),
-        upload(&budget, stream, &b),
-        upload(&budget, stream, &roots),
+        upload(&budget, 0, stream, &h).unwrap(),
+        upload(&budget, 0, stream, &b).unwrap(),
+        upload(&budget, 0, stream, &roots).unwrap(),
     );
     let (n, weights) = (2, [0.6, 0.4]);
     let u = [0.8, 0.6];
@@ -145,7 +146,7 @@ fn the_streamed_adjoints_over_bs_pieces_are_the_host_routes_bit_for_bit() {
         };
         let counts = f.counts;
         let store = corners(&b, m, frozen);
-        let store_dev = upload(&budget, stream, &store);
+        let store_dev = upload(&budget, 0, stream, &store).unwrap();
         let cv_row = counts.virt * AUX;
         let sets: [(&str, [Option<Part<'_, f64>>; 2]); 4] = [
             (
@@ -226,8 +227,14 @@ fn the_streamed_adjoints_over_bs_pieces_are_the_host_routes_bit_for_bit() {
                 ("E", vec![energies.0.total]),
                 ("ε", energies.1),
                 ("Λ", lambda),
-                ("h̄", download(&budget, stream, &part(&h_bar, 0, m * m))),
-                ("y", download(&budget, stream, &part(&y, 0, dim))),
+                (
+                    "h̄",
+                    download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
+                ),
+                (
+                    "y",
+                    download(&budget, 0, stream, &part(&y, 0, dim)).unwrap(),
+                ),
             ]
         };
         let want = sc(None);
@@ -292,8 +299,14 @@ fn the_streamed_adjoints_over_bs_pieces_are_the_host_routes_bit_for_bit() {
                 ("H_MN", got.walked.iter().map(|c| c.total).collect()),
                 ("ε_SA", got.epsilon),
                 ("Λ", lambda),
-                ("h̄", download(&budget, stream, &part(&h_bar, 0, m * m))),
-                ("ȳ", download(&budget, stream, &part(&y, 0, n * dim))),
+                (
+                    "h̄",
+                    download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
+                ),
+                (
+                    "ȳ",
+                    download(&budget, 0, stream, &part(&y, 0, n * dim)).unwrap(),
+                ),
                 ("γ̄_SA", got.gamma_bar),
                 ("∂E/∂w", got.weight_bars),
             ]

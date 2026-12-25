@@ -18,6 +18,7 @@
     reason = "a test's own small host arrays"
 )]
 
+use fb_core::{dense, testing};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::cubic::dynamic::{Roots, dynamic_third};
 use fb_mcscf::nevpt2::hessian::dynamic_first;
@@ -39,16 +40,11 @@ const NEWTON: usize = 12;
 const CASES: [(u64, f64); 2] = [(19, 0.5), (23, 1.0)];
 
 /// splitmix64's stream, each number in ±√3 (unit variance).
-struct Seeded(u64);
+struct Seeded(testing::Seeded);
 
 impl Seeded {
     fn next(&mut self) -> f64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        3f64.sqrt() * (2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0)
+        3f64.sqrt() * self.0.next_f64()
     }
 }
 
@@ -199,35 +195,7 @@ impl Poly {
 /// Gaussian elimination with partial pivoting.
 fn solve(a: &[f64], b: &[f64]) -> Vec<f64> {
     let n = a.len().isqrt();
-    let cols = b.len() / n;
-    let (mut a, mut b) = (a.to_vec(), b.to_vec());
-    for k in 0..n {
-        let p = (k..n)
-            .max_by(|&i, &j| a[i + n * k].abs().total_cmp(&a[j + n * k].abs()))
-            .unwrap();
-        for j in 0..n {
-            a.swap(k + n * j, p + n * j);
-        }
-        for j in 0..cols {
-            b.swap(k + n * j, p + n * j);
-        }
-        for i in k + 1..n {
-            let f = a[i + n * k] / a[k + n * k];
-            for j in k..n {
-                a[i + n * j] -= f * a[k + n * j];
-            }
-            for j in 0..cols {
-                b[i + n * j] -= f * b[k + n * j];
-            }
-        }
-    }
-    for j in 0..cols {
-        for k in (0..n).rev() {
-            let s: f64 = (k + 1..n).map(|i| a[k + n * i] * b[i + n * j]).sum();
-            b[k + n * j] = (b[k + n * j] - s) / a[k + n * k];
-        }
-    }
-    b
+    dense::solve(a, b, n, b.len() / n).expect("the model's matrix is regular")
 }
 
 fn transposed(a: &[f64]) -> Vec<f64> {
@@ -255,7 +223,7 @@ struct Model {
 
 impl Model {
     fn new(seed: u64, beta: f64) -> Self {
-        let mut rng = Seeded(seed);
+        let mut rng = Seeded(testing::Seeded::splitmix64(seed));
         let weights = DynamicWeights::new(beta).unwrap();
         let mut roots: Vec<Poly> = (0..R)
             .map(|r| Poly::new(&mut rng, DV, 0.4 * r as f64, 0.3))
@@ -615,7 +583,7 @@ fn the_corrections_close_the_dynamically_weighted_third_difference() {
         let without: Vec<f64> = (got.cubic.iter().zip(&got.w_third))
             .map(|(a, b)| a - b)
             .collect();
-        let mut rng = Seeded(seed ^ 0x5217);
+        let mut rng = Seeded(testing::Seeded::splitmix64(seed ^ 0x5217));
         let (mut worst, mut bar, mut off, mut size) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
         for _ in 0..DIRECTIONS {
             let d: Vec<f64> = (0..N).map(|_| rng.next()).collect();

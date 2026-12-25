@@ -46,8 +46,10 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::dense::jacobi;
 use fb_core::error_handling::Result;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{DeviceBuf, Kind, Layout, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::testing::download_at;
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::zc;
@@ -128,10 +130,6 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
 impl Dense {
     /// A_cas v over the (κ_nr, c) rows.
     pub fn apply(&self, v: &[f64]) -> Vec<f64> {
@@ -195,7 +193,7 @@ pub fn dense_operator(case: &'static Case, contraction: Contraction) -> (Point, 
     dense.reduced = columns.concat();
     let a = &dense.reduced;
     let skew = (0..r * r).fold(0.0_f64, |l, k| l.max((a[k] - a[k / r + r * (k % r)]).abs()));
-    dense.asymmetry = skew / largest(a);
+    dense.asymmetry = skew / max_abs(a);
     // σ_min² = λ_min(AᵀA).
     let mut gram = vec![0.0; r * r];
     for i in 0..r {
@@ -325,8 +323,7 @@ pub fn phi_gradient(point: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
                len: usize|
      -> Result<Vec<f64>> {
         let end = host.take().expect("the host end is home");
-        let end = stream.download(end, &part(from, 0, len))?.sync()?;
-        let v = end[..len].to_vec();
+        let (v, end) = download_at(stream, from, (0, len), end)?;
         *host = Some(end);
         Ok(v)
     };
@@ -466,7 +463,7 @@ pub fn responses(
                 bar[i] += phi[k][i].abs() * zb;
             }
         }
-        out.phi_largest = out.phi_largest.max(largest(&f_z));
+        out.phi_largest = out.phi_largest.max(max_abs(&f_z));
         rhs.iter_mut().zip(&f_z).for_each(|(r, f)| *r -= f);
         let reduced = dense.reduce(&rhs);
         let back = dense.expand(&reduced);

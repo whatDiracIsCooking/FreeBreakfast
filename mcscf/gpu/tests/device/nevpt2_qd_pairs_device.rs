@@ -32,7 +32,9 @@ use fb_mcscf::nevpt2::sc::Batch;
 use fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_scratch;
 
 use crate::common::fd;
-use crate::common::qd_point::{download, ledger, permuted, upload};
+use crate::common::qd_point::ledger;
+use fb_core::primitives::permuted;
+use fb_core_gpu::testing::{download, upload};
 
 const AUX: usize = 10;
 const CORE: usize = 5;
@@ -112,9 +114,9 @@ fn each_reversed_pair_is_the_directly_built_one() {
         })
         .collect();
     let (h_dev, b_dev, roots_dev) = (
-        upload(&budget, stream, &h),
-        upload(&budget, stream, &b),
-        upload(&budget, stream, &roots),
+        upload(&budget, 0, stream, &h).unwrap(),
+        upload(&budget, 0, stream, &b).unwrap(),
+        upload(&budget, 0, stream, &roots).unwrap(),
     );
     let whole = AUX * m * m;
     let gpu = &*gpu;
@@ -164,7 +166,7 @@ fn each_reversed_pair_is_the_directly_built_one() {
                 &mut part_mut(&mut tile, 0, dim * (a2 + a4)),
             )
             .unwrap();
-            download(&budget, stream, &part(&out[2], 0, a6))
+            download(&budget, 0, stream, &part(&out[2], 0, a6)).unwrap()
         })
         .collect();
 
@@ -174,7 +176,7 @@ fn each_reversed_pair_is_the_directly_built_one() {
             for ket in 0..bra {
                 let case = format!("{name}: ({bra}, {ket})");
                 let (ji, ij) = (&pairs[bra * ROOTS + ket], &pairs[ket * ROOTS + bra]);
-                let get = |p| download(&budget, stream, &p);
+                let get = |p| download(&budget, 0, stream, &p).unwrap();
                 same(
                     &format!("{case}'s dm3 against trans_rdm3's"),
                     &direct[bra * ROOTS + ket],

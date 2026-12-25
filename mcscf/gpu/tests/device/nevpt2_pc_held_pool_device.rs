@@ -23,9 +23,10 @@ use std::ops::Deref;
 use crate::common;
 
 use common::fd;
-use common::qd_point::{OnCard, bar_buffers, ledger, load, upload};
+use common::qd_point::{OnCard, bar_buffers, ledger, load};
 use fb_core_gpu::budget::DeviceBuf;
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::upload;
 use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_pool;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc_adjoint::{
@@ -131,8 +132,8 @@ fn the_pooled_report_is_the_vec_report_to_the_bit() {
     let slabs = pool.free();
     let (mut bufs, lens) = bar_buffers(&budget, stream, &at);
     let (mut core, mut virt) = (vec![0.0; c.core], vec![0.0; c.virt]);
-    let mut pair_bars = upload(&budget, stream, &vec![0.0; (n - 1) * plen]);
-    let mut lambda = upload(&budget, stream, &vec![0.0; at.b.len()]);
+    let mut pair_bars = upload(&budget, 0, stream, &vec![0.0; (n - 1) * plen]).unwrap();
+    let mut lambda = upload(&budget, 0, stream, &vec![0.0; at.b.len()]).unwrap();
     let j = 0;
     let bras: Vec<_> = (0..n)
         .filter(|&i| i != j)

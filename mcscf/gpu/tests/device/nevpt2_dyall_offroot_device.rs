@@ -35,7 +35,8 @@ use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut};
 use fb_mcscf::nevpt2::intermediates::{Intermediate as I, make, make_transition};
 use fb_mcscf::nevpt2::sc::EnergyInputs;
 
-use crate::common::qd_point::{download, ledger, must, upload};
+use crate::common::qd_point::{ledger, must};
+use fb_core_gpu::testing::{download, upload};
 
 /// The bar on every element, the module's analysis.
 const BAR: f64 = 1e-12;
@@ -108,7 +109,7 @@ fn build(
 /// `which`'s elements among `made`, read back.
 fn fetch(budget: &Budget<'_>, stream: &Stream, made: &[(I, DeviceBuf<f64>)], which: I) -> Vec<f64> {
     let (_, buf) = made.iter().find(|(b, _)| *b == which).unwrap();
-    download(budget, stream, &part(buf, 0, which.len(N)))
+    download(budget, 0, stream, &part(buf, 0, which.len(N))).unwrap()
 }
 
 fn data(dir: &str) -> PathBuf {
@@ -160,14 +161,14 @@ fn every_class_is_the_inner_products_over_every_ordered_pair() {
     let delta: Vec<f64> = (0..N * N)
         .map(|k| f64::from(u8::from(k / N == k % N)))
         .collect();
-    let delta = upload(&budget, stream, &delta);
-    let empty = upload(&budget, stream, &[]);
+    let delta = upload(&budget, 0, stream, &delta).unwrap();
+    let empty = upload(&budget, 0, stream, &[]).unwrap();
     let classes = ["Sr", "Si", "Sijr", "Srsi", "Srs", "Sij", "Sir"];
     let mut worst = 0.0f64;
     let mut largest = 0.0f64;
     for (k_dir, in_dir) in CASES {
         let inputs = data(in_dir);
-        let load = |dir: &Path, name: &str| upload(&budget, stream, &must(dir, name).1);
+        let load = |dir: &Path, name: &str| upload(&budget, 0, stream, &must(dir, name).1).unwrap();
         let (h1e, h2e) = (load(&inputs, "h1e"), load(&inputs, "h2e"));
         let roots = must(&inputs, "ci").0[0];
         for (i, j) in (0..roots).flat_map(|i| (0..roots).map(move |j| (i, j))) {
@@ -236,7 +237,7 @@ fn a25_has_no_transition_form() {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let stream = gpu.stream();
-    let zeros = upload(&budget, stream, &vec![0.0; N.pow(6)]);
+    let zeros = upload(&budget, 0, stream, &vec![0.0; N.pow(6)]).unwrap();
     let p = |rank: u32| part(&zeros, 0, N.pow(rank));
     let energy = EnergyInputs {
         h1e: p(2),

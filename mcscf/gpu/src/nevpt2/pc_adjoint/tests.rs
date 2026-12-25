@@ -20,14 +20,14 @@
 )]
 
 use fb_ci::srsi;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
+use fb_core::testing::{Seeded, bits};
+use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::testing::{download, upload};
 
 use super::{Terms, deltas};
 use crate::nevpt2::integrals::Counts;
 use crate::nevpt2::pc::{Poles, finish_over};
 use crate::nevpt2::sc::Class;
-use crate::nevpt2::sc_adjoint::tests::{bits, uniform};
 
 /// The unit round-off.
 const U: f64 = f64::EPSILON / 2.0;
@@ -35,30 +35,10 @@ const U: f64 = f64::EPSILON / 2.0;
 /// The virtual orbitals a batch walks.
 const WIDTH: usize = 3;
 
-/// `values` on GPU 0.
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// The first `len` doubles of `of`, read back.
-fn read(budget: &Budget<'_>, stream: &Stream, of: &DeviceBuf<f64>, len: usize) -> Vec<f64> {
-    let end = budget.pinned::<f64>(0, len.max(1));
-    let end = stream
-        .download(end, &part(of, 0, len))
-        .unwrap()
-        .sync()
-        .unwrap();
-    end[..len].to_vec()
-}
-
 /// `n` seeded doubles in `[lo, hi)`.
 fn within(seed: u64, n: usize, (lo, hi): (f64, f64)) -> Vec<f64> {
-    uniform(seed, n)
+    Seeded::splitmix64(seed)
+        .uniform(n)
         .into_iter()
         .map(|x| lo + (hi - lo) * (x + 1.0) / 2.0)
         .collect()
@@ -90,8 +70,7 @@ fn rows_of(seed: u64, (count, m, nbra): (usize, usize, usize), dead: bool) -> Ve
 fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
     fb_core_gpu::check_library().unwrap();
     fb_ci::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -111,13 +90,13 @@ fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
         let ev = within(salt + 1, nv, (0.0686, 3.363));
         let lambda = within(salt + 2, m, (-0.568, 0.209));
         let (ec_d, ev_d, lambda_d) = (
-            upload(&budget, stream, &ec),
-            upload(&budget, stream, &ev),
-            upload(&budget, stream, &lambda),
+            upload(&budget, 0, stream, &ec).unwrap(),
+            upload(&budget, 0, stream, &ev).unwrap(),
+            upload(&budget, 0, stream, &lambda).unwrap(),
         );
         let terms = 1 + nbra;
         let sums_len = srsi::sums_len((nc, nv), nbra);
-        let mut sums = upload(&budget, stream, &vec![0.0; sums_len]);
+        let mut sums = upload(&budget, 0, stream, &vec![0.0; sums_len]).unwrap();
         let mut partials = budget.device::<f64>(0, srsi::finish_workspace_len((nc, nv), WIDTH));
         let mut fields = budget.device::<f64>(0, srsi::FINISH_FIELDS);
         let (mut core_bar, mut virt_bar) = (vec![0.0; terms * nc], vec![0.0; terms * nv]);
@@ -137,7 +116,7 @@ fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
                     }
                 };
                 let y = rows_of(salt + 10 + b0 as u64, (count, m, 0), dead);
-                let y_d = upload(&budget, stream, &y);
+                let y_d = upload(&budget, 0, stream, &y).unwrap();
                 let (mut energy, mut host) = (0.0, poles_of());
                 let energies = (&ec[..], &ev[..]);
                 let batch = (b0, b1);
@@ -176,7 +155,8 @@ fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
                     &mut fields,
                 )
                 .unwrap();
-                let f = read(&budget, stream, &fields, srsi::FINISH_FIELDS);
+                let f =
+                    download(&budget, 0, stream, &part(&fields, 0, srsi::FINISH_FIELDS)).unwrap();
                 let mut device = poles_of();
                 device.merge((f[3], f[4]), (f[5], f[6]), f[7]);
                 let bar = 2.0 * f[2] * U * f[1];
@@ -197,7 +177,10 @@ fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
             // The terms over the batch's rows and each bra's.
             let all = rows_of(salt + 20 + b0 as u64, (count, m, nbra), false);
             let (y, ys) = all.split_at(2 * rows);
-            let (y_d, ys_d) = (upload(&budget, stream, y), upload(&budget, stream, ys));
+            let (y_d, ys_d) = (
+                upload(&budget, 0, stream, y).unwrap(),
+                upload(&budget, 0, stream, ys).unwrap(),
+            );
             let (mut g, mut gb) = (vec![0.0; rows], vec![0.0; nbra * rows]);
             let (mut p, mut q, mut w) = (vec![0.0; rows], vec![0.0; nbra * rows], vec![0.0; rows]);
             Terms {
@@ -241,7 +224,7 @@ fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
                 ("w", &w_d, rows, &w),
                 ("Δ", &delta_d, count, &delta),
             ] {
-                let got = read(&budget, stream, of, len);
+                let got = download(&budget, 0, stream, &part(of, 0, len)).unwrap();
                 assert_eq!(bits(&got), bits(want), "{at}: {what} on the device");
             }
             b0 = b1;
@@ -249,7 +232,7 @@ fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
 
         // The walk's sums: core i adds nv² tuples, virtual v 2 nv nc and
         // a coupling every one, nv² nc.
-        let got = read(&budget, stream, &sums, sums_len);
+        let got = download(&budget, 0, stream, &part(&sums, 0, sums_len)).unwrap();
         let (signed, scale) = got.split_at(sums_len / 2);
         let want: Vec<f64> = core_bar
             .iter()

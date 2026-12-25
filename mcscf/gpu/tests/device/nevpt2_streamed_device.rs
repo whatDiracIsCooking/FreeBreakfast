@@ -30,9 +30,10 @@
 
 use crate::common;
 
-use common::qd_point::{OnCard, Point, bar_buffers, download, ledger, load, upload};
+use common::qd_point::{OnCard, Point, bar_buffers, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, PartMut, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::integrals::{
     BHost, BlockSource, Counts, HostBlock, LambdaTarget, Streamed, streamed_scratch,
 };
@@ -110,9 +111,11 @@ fn end_data(
         End::Whole => p.b.clone(),
         End::Own => download(
             budget,
+            0,
             gpu.stream(),
             &part(&card.blocks.cv, 0, card.blocks.cv.len()),
-        ),
+        )
+        .unwrap(),
     }
 }
 
@@ -353,9 +356,9 @@ fn onto_whole(
     add: impl FnOnce((&mut PartMut<'_, f64>, usize)),
 ) -> Vec<f64> {
     let len = c.aux * (frozen + c.core + c.act + c.virt).pow(2);
-    let mut lambda = upload(budget, gpu.stream(), &vec![0.0; len]);
+    let mut lambda = upload(budget, 0, gpu.stream(), &vec![0.0; len]).unwrap();
     add((&mut part_mut(&mut lambda, 0, len), frozen));
-    download(budget, gpu.stream(), &part(&lambda, 0, len))
+    download(budget, 0, gpu.stream(), &part(&lambda, 0, len)).unwrap()
 }
 
 /// Slow: `nevpt2_streamed_bars_device.rs`'s

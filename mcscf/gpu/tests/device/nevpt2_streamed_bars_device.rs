@@ -45,9 +45,10 @@
 
 use crate::common;
 
-use common::qd_point::{OnCard, Point, bar_buffers, download, ledger, load, upload};
+use common::qd_point::{OnCard, Point, bar_buffers, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 use fb_mcscf::nevpt2::integrals::{
     BHost, BlockSource, Counts, ExtBlock, HostBlock, LambdaTarget, MoBlocks, Streamed,
@@ -135,7 +136,7 @@ fn backward(
         let bar: Vec<f64> = (0..n)
             .map(|k| ((k * 7919) % 211) as f64 / 105.0 - 1.0)
             .collect();
-        let bar = upload(budget, stream, &bar);
+        let bar = upload(budget, 0, stream, &bar).unwrap();
         let mut scratch = budget.device::<f64>(0, n);
         h2e_adjoint(gpu, c, blocks, &bar, target, &mut scratch).unwrap();
         return;
@@ -207,7 +208,7 @@ fn onto_whole(
 ) -> Vec<f64> {
     let c = on.0;
     let len = c.aux * (frozen + c.core + c.act + c.virt).pow(2);
-    let mut lambda = upload(budget, gpu.stream(), &vec![0.0; len]);
+    let mut lambda = upload(budget, 0, gpu.stream(), &vec![0.0; len]).unwrap();
     backward(
         budget,
         gpu,
@@ -216,7 +217,7 @@ fn onto_whole(
         which,
         (&mut part_mut(&mut lambda, 0, len), frozen),
     );
-    download(budget, gpu.stream(), &part(&lambda, 0, len))
+    download(budget, 0, gpu.stream(), &part(&lambda, 0, len)).unwrap()
 }
 
 /// Λ over `frozen` frozen orbitals from `which` onto the streamed bars
@@ -235,7 +236,7 @@ fn onto_streamed(
     let len = c.aux * (frozen + c.core + c.act + c.virt).pow(2);
     let mut lambda = vec![0.0; len];
     let lens = c.lens();
-    let zeros = |n: usize| upload(budget, stream, &vec![0.0; n]);
+    let zeros = |n: usize| upload(budget, 0, stream, &vec![0.0; n]).unwrap();
     let (mut aa, mut ca, mut va) = (zeros(lens.aa), zeros(lens.ca), zeros(lens.va));
     {
         let (slots, host) = staging.parts();
@@ -253,7 +254,7 @@ fn onto_streamed(
         backward(budget, gpu, on, blocks, which, &mut bars);
         bars.flush(gpu).unwrap();
     }
-    let mut whole = upload(budget, stream, &lambda);
+    let mut whole = upload(budget, 0, stream, &lambda).unwrap();
     let none = part(&aa, 0, 0);
     let resident: MoBlocks<Part<'_, f64>> = MoBlocks {
         aa: part(&aa, 0, lens.aa),
@@ -271,7 +272,7 @@ fn onto_streamed(
         (&mut part_mut(&mut whole, 0, len), frozen),
     )
     .unwrap();
-    download(budget, stream, &part(&whole, 0, len))
+    download(budget, 0, stream, &part(&whole, 0, len)).unwrap()
 }
 
 /// The largest difference of `got` from `want` over the largest of
@@ -326,9 +327,11 @@ fn streamed_bars_are_the_whole_lambda(frozen: &[usize]) {
     );
     let data = download(
         &budget,
+        0,
         gpu.stream(),
         &part(&card.blocks.cv, 0, c.lens().cv),
-    );
+    )
+    .unwrap();
     let mut source_staging = Staging::new(&budget, len);
     let b = &card.blocks;
     let (source_slots, source_host) = source_staging.parts();
@@ -390,7 +393,7 @@ fn a_run_wider_than_its_slot_is_refused_naming_the_cap() {
     );
     let mut staging = Staging::new(&budget, len);
     let lens = c.lens();
-    let zeros = |n: usize| upload(&budget, gpu.stream(), &vec![0.0; n]);
+    let zeros = |n: usize| upload(&budget, 0, gpu.stream(), &vec![0.0; n]).unwrap();
     let (mut aa, mut ca, mut va) = (zeros(lens.aa), zeros(lens.ca), zeros(lens.va));
     let mut lambda = vec![0.0; c.aux * (c.core + c.act + c.virt).pow(2)];
     let (slots, host) = staging.parts();

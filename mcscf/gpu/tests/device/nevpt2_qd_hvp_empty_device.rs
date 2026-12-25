@@ -49,11 +49,12 @@ use std::time::Instant;
 
 use common::fd;
 use common::qd_point::{
-    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, direction, download, forward,
-    functional, ledger, must, terms, upload,
+    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, direction, forward, functional,
+    ledger, must, terms,
 };
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, part, part_mut};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::nevpt2::qd_hvp::{
@@ -173,7 +174,7 @@ fn product(
         (0..n).map(|_| bar_buffers(budget, stream, p)).collect();
     let mut cores = vec![vec![0.0; c.core]; n];
     let mut virts = vec![vec![0.0; c.virt]; n];
-    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
     let (dev, pinned) = sc_effective_hamiltonian_hvp_scratch(c, Batch::Width(0)).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
@@ -217,7 +218,10 @@ fn product(
         let len = p.b.len();
         let mut lambdas = [part_mut(&mut lambda, 0, len)];
         let transition = |_, bra, ket, rdms: [Part<'_, f64>; 3]| {
-            let got: Vec<Vec<f64>> = rdms.iter().map(|r| download(budget, stream, r)).collect();
+            let got: Vec<Vec<f64>> = rdms
+                .iter()
+                .map(|r| download(budget, 0, stream, r).unwrap())
+                .collect();
             assert!(
                 handed.insert((bra, ket), got).is_none(),
                 "({bra}, {ket}) twice"
@@ -262,13 +266,14 @@ fn product(
     let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
     let (shared, _) = &sets[0];
     for (f, field) in fields.iter_mut().enumerate().take(5) {
-        *field = download(budget, stream, &part(&shared[f], 0, p.fields[f].len()));
+        *field = download(budget, 0, stream, &part(&shared[f], 0, p.fields[f].len())).unwrap();
     }
     fields[5].clone_from(&cores[0]);
     fields[6].clone_from(&virts[0]);
     for (j, (bufs, lens)) in sets.iter().enumerate() {
         for k in 0..RDMS.len() {
-            fields[p.rdm(j, j, k)] = download(budget, stream, &part(&bufs[5 + k], 0, lens[5 + k]));
+            fields[p.rdm(j, j, k)] =
+                download(budget, 0, stream, &part(&bufs[5 + k], 0, lens[5 + k])).unwrap();
         }
     }
     assert_eq!(handed.len(), n * (n - 1), "every ordered pair handed once");
@@ -277,7 +282,7 @@ fn product(
             fields[p.rdm(bra, ket, k)].clone_from(bar);
         }
     }
-    let lambda = download(budget, stream, &part(&lambda, 0, p.b.len()));
+    let lambda = download(budget, 0, stream, &part(&lambda, 0, p.b.len())).unwrap();
     assert_eq!(reports.len(), 1, "one report for one direction");
     (elements, Bars { fields, lambda }, reports.remove(0))
 }

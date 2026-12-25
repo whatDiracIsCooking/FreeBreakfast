@@ -29,30 +29,17 @@
 
 #![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, max_abs_diff};
 use fb_mcscf::dynamic_weights::{DynamicWeights, Jet};
 
 /// The ladder's steps in x = β (E − E_0).
 const STEPS: [f64; 3] = [0.02, 0.01, 0.005];
 
-/// splitmix64's stream from `seed`, uniform in [-1, 1).
-fn seeded(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-        })
-        .collect()
-}
-
 /// `n` roots' energies from `seed` at β, hartree, the least at a seeded
 /// place and the rest at least 0.2/β above it.
 fn energies(seed: u64, n: usize, beta: f64) -> Vec<f64> {
-    let u = seeded(seed, n + 1);
+    let u = Seeded::splitmix64(seed).uniform(n + 1);
     let least = ((u[n] + 1.0) / 2.0 * n as f64) as usize % n;
     (0..n)
         .map(|r| {
@@ -63,19 +50,6 @@ fn energies(seed: u64, n: usize, beta: f64) -> Vec<f64> {
             }
         })
         .collect()
-}
-
-/// The largest |a|.
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
-/// The largest |a − b|.
-fn missed(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
 }
 
 /// The ladder's verdict on `analytic` against `difference(h)` at each of
@@ -91,7 +65,7 @@ fn ladder(
     difference: impl Fn(f64) -> Vec<f64>,
 ) {
     let d: Vec<Vec<f64>> = STEPS.iter().map(|c| difference(c / beta)).collect();
-    let misses: Vec<f64> = d.iter().map(|d| missed(d, analytic)).collect();
+    let misses: Vec<f64> = d.iter().map(|d| max_abs_diff(d, analytic)).collect();
     for pair in misses.windows(2) {
         let ratio = pair[0] / pair[1];
         assert!(
@@ -106,9 +80,9 @@ fn ladder(
             .collect()
     };
     let (coarse, fine) = (richardson(&d[1], &d[0]), richardson(&d[2], &d[1]));
-    let got = missed(&fine, analytic);
+    let got = max_abs_diff(&fine, analytic);
     let floor = 10.0 * f64::EPSILON * size / (STEPS[2] / beta).powi(order);
-    let bar = 0.2 * missed(&coarse, &fine) + floor;
+    let bar = 0.2 * max_abs_diff(&coarse, &fine) + floor;
     assert!(
         got <= bar,
         "{what}: Richardson misses by {got:e}, over {bar:e}"
@@ -137,7 +111,7 @@ fn the_third_derivative_matches_the_difference_of_the_hessian() {
         let dw = DynamicWeights::new(beta).unwrap();
         let w3 = dw.third(&e);
         assert_eq!(w3.len(), n.pow(4));
-        let size = largest(&dw.hessian(&e));
+        let size = max_abs(&dw.hessian(&e));
         ladder(
             &format!("W‴ at β {beta} {e:?}"),
             beta,
@@ -167,7 +141,7 @@ fn the_jets_match_the_differences_of_the_weights_along_a_path() {
     for (beta, e, seed) in cases() {
         let n = e.len();
         let dw = DynamicWeights::new(beta).unwrap();
-        let s = seeded(100 + seed, 7 * n);
+        let s = Seeded::splitmix64(100 + seed).uniform(7 * n);
         let part = |k: usize| &s[k * n..(k + 1) * n];
         let scalars = Jet {
             x: part(0),

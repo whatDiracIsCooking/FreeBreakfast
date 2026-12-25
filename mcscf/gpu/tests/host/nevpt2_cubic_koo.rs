@@ -26,6 +26,7 @@
     reason = "a test's own small host arrays"
 )]
 
+use fb_core::{dense, testing};
 use fb_mcscf::nevpt2::cubic::koo::koo_rows;
 
 /// Orbitals and coordinates.
@@ -41,16 +42,11 @@ const LINES: usize = 10;
 type Mat = Vec<f64>;
 
 /// splitmix64's stream, each number in ±√3 (unit variance).
-struct Seeded(u64);
+struct Seeded(testing::Seeded);
 
 impl Seeded {
     fn next(&mut self) -> f64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        3f64.sqrt() * (2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0)
+        3f64.sqrt() * self.0.next_f64()
     }
 
     fn many(&mut self, n: usize, scale: f64) -> Vec<f64> {
@@ -367,29 +363,10 @@ fn gradient(f: &dyn Fn(&[f64]) -> f64, mask: fn(usize, usize) -> bool, h: f64) -
 }
 
 /// `a x = b` by Gaussian elimination with partial pivoting, `a` row-major.
-fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
+fn solve(a: Vec<Vec<f64>>, b: Vec<f64>) -> Vec<f64> {
     let n = b.len();
-    for c in 0..n {
-        let pivot = (c..n)
-            .max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))
-            .expect("a row");
-        a.swap(c, pivot);
-        b.swap(c, pivot);
-        let row = a[c].clone();
-        for i in c + 1..n {
-            let f = a[i][c] / row[c];
-            for (x, y) in a[i][c..].iter_mut().zip(&row[c..]) {
-                *x -= f * y;
-            }
-            b[i] -= f * b[c];
-        }
-    }
-    let mut x = vec![0.0; n];
-    for i in (0..n).rev() {
-        let s: f64 = (i + 1..n).map(|j| a[i][j] * x[j]).sum();
-        x[i] = (b[i] - s) / a[i][i];
-    }
-    x
+    let columns: Vec<f64> = (0..n * n).map(|e| a[e % n][e / n]).collect();
+    dense::solve(&columns, &b, n, 1).expect("the model's matrix is regular")
 }
 
 /// The page's model, with each coordinate's κ_nr^A, κ_oo^A and λ^A.
@@ -406,7 +383,7 @@ struct Model {
 
 impl Model {
     fn new(seed: u64, h: f64) -> Self {
-        let mut rng = Seeded(seed);
+        let mut rng = Seeded(testing::Seeded::splitmix64(seed));
         let energy = Invariant::new(&mut rng, false);
         let mut f = Invariant::new(&mut rng, true);
         // Orbital levels, so the CP condition is well posed on every nr pair.
@@ -598,7 +575,7 @@ fn the_rows_close_the_third_difference_of_the_invariant_model() {
             let rows = koo_rows(M, &x_n, (&model.p.concat(), &model.q.concat()), &w);
             (model, rows)
         });
-        let mut rng = Seeded(seed ^ 0x5214);
+        let mut rng = Seeded(testing::Seeded::splitmix64(seed ^ 0x5214));
         let (mut bars, mut without) = (0.0_f64, 0.0_f64);
         for i in 0..LINES {
             let alpha = rng.many(N, 1.0);

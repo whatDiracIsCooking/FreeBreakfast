@@ -51,6 +51,7 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, Kind, Layout, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::download_at;
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::sc::{Class, perturbers, transition_norms};
@@ -376,8 +377,7 @@ pub fn evaluate(
             Some(l) => {
                 let mut read = |from: &DeviceBuf<f64>, len: usize| {
                     let end = host.take().expect("the host end is home");
-                    let end = stream.download(end, &part(from, 0, len))?.sync()?;
-                    let v = end[..len].to_vec();
+                    let (v, end) = download_at(stream, from, (0, len), end)?;
                     host = Some(end);
                     Result::Ok(v)
                 };

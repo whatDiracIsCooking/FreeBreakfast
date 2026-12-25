@@ -224,6 +224,7 @@ pub(super) fn energy(
 
 /// `A⁻¹ B` of the square `m × m` A and B, by Gauss's elimination with
 /// partial pivoting.
+// Its back substitution runs by columns, not fb_core::dense::solve's dot form: kept.
 pub fn solve(a: &[f64], b: &[f64], m: usize) -> Vec<f64> {
     let (mut a, mut x) = (a.to_vec(), b.to_vec());
     for col in 0..m {

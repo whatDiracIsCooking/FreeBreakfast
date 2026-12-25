@@ -32,6 +32,7 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, part_mut, split_at_mut, syevd_lwork};
+use fb_core_gpu::testing::download_at;
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES, sc_adjoint};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::tangent::builders_tangent;
@@ -184,8 +185,7 @@ pub fn evaluate(point: &Point, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<At> {
         )?;
         let mut read = |from: &fb_core_gpu::budget::DeviceBuf<f64>, len: usize| {
             let end = host.take().expect("the host end is home");
-            let end = stream.download(end, &part(from, 0, len))?.sync()?;
-            let v = end[..len].to_vec();
+            let (v, end) = download_at(stream, from, (0, len), end)?;
             host = Some(end);
             Result::Ok(v)
         };
@@ -235,8 +235,7 @@ pub fn evaluate(point: &Point, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<At> {
         )?;
         let mut down = |from: &fb_core_gpu::device::Part<'_, f64>, len: usize| {
             let end = host.take().expect("the host end is home");
-            let end = stream.download(end, &part(from, 0, len))?.sync()?;
-            let v = end[..len].to_vec();
+            let (v, end) = download_at(stream, from, (0, len), end)?;
             host = Some(end);
             Result::Ok(v)
         };

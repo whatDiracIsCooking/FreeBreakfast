@@ -50,10 +50,12 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy, nuclear_repulsion_gradient};
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::Result;
+use fb_core::primitives::unpack_lower;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::EriManager;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
@@ -151,14 +153,9 @@ impl Golden {
         let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
         let charges = point_charges(&molecule);
         let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-        let mut h = vec![0.0; n * n];
-        for p in 0..n {
-            for r in 0..=p {
-                let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-                h[p + n * r] = v;
-                h[r + n * p] = v;
-            }
-        }
+        let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+        h.resize(n * n, 0.0);
+        unpack_lower(n, &mut h);
         let coordinates = &doc["coordinates"];
         let strings = |v: &Value| -> Vec<String> {
             (v.as_array().expect("an array").iter())
@@ -391,12 +388,7 @@ impl Physical {
         len: usize,
     ) -> Result<Vec<f64>> {
         let end = host.take().expect("the host end is home");
-        let end = held
-            .gpu(0)
-            .stream()
-            .download(end, &part(from, 0, len))?
-            .sync()?;
-        let got = end[..len].to_vec();
+        let (got, end) = download_at(held.gpu(0).stream(), from, (0, len), end)?;
         *host = Some(end);
         Ok(got)
     }
@@ -407,13 +399,8 @@ impl Physical {
         from: &[f64],
         to: &mut DeviceBuf<f64>,
     ) -> Result<()> {
-        let mut end = host.take().expect("the host end is home");
-        end[..from.len()].copy_from_slice(from);
-        let end = held
-            .gpu(0)
-            .stream()
-            .upload(&mut part_mut(to, 0, from.len()), end)?
-            .sync()?;
+        let end = host.take().expect("the host end is home");
+        let end = upload_at(held.gpu(0).stream(), from, to, 0, end)?;
         *host = Some(end);
         Ok(())
     }

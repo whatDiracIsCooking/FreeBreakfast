@@ -1976,7 +1976,8 @@ fn the_streamed_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits(
     use fb_mcscf::nevpt2::adjoint::sc_adjoint_streamed;
     use fb_mcscf::nevpt2::integrals::{LambdaRows, streamed_scratch};
 
-    use common::qd_point::{download, ledger, upload};
+    use common::qd_point::ledger;
+    use fb_core_gpu::testing::{download, upload};
 
     const AUX: usize = 10;
     const CORE: usize = 5;
@@ -2004,7 +2005,10 @@ fn the_streamed_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits(
         drop(copy.upload(stream, &set, staging).unwrap().sync().unwrap());
     }
     let (h, b, root) = split_inputs(m, AUX, CORE, ACT, dim);
-    let (h_dev, root_dev) = (upload(&budget, stream, &h), upload(&budget, stream, &root));
+    let (h_dev, root_dev) = (
+        upload(&budget, 0, stream, &h).unwrap(),
+        upload(&budget, 0, stream, &root).unwrap(),
+    );
     let (whole, row) = (AUX * m * m, AUX * m);
     let gpu = &*gpu;
     for frozen in FROZEN {
@@ -2085,17 +2089,15 @@ fn the_streamed_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits(
                 lambda[..k * row].iter().all(|v| v.is_nan()),
                 "{frozen} frozen, split {k1} + {k2}: the host's device rows are written"
             );
-            lambda[..k1 * row].copy_from_slice(&download(&budget, stream, &part(&d0, 0, k1 * row)));
-            lambda[k1 * row..k * row].copy_from_slice(&download(
-                &budget,
-                stream,
-                &part(&d1, 0, k2 * row),
-            ));
+            lambda[..k1 * row]
+                .copy_from_slice(&download(&budget, 0, stream, &part(&d0, 0, k1 * row)).unwrap());
+            lambda[k1 * row..k * row]
+                .copy_from_slice(&download(&budget, 0, stream, &part(&d1, 0, k2 * row)).unwrap());
             runs.push((
                 [k1, k2],
                 lambda,
-                download(&budget, stream, &part(&h_bar, 0, m * m)),
-                download(&budget, stream, &part(&y, 0, dim)),
+                download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
+                download(&budget, 0, stream, &part(&y, 0, dim)).unwrap(),
             ));
         }
         let (_, want, want_h, want_y) = &runs[0];

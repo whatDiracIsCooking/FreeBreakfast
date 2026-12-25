@@ -71,11 +71,10 @@ use fb_mcscf::nevpt2::qd_adjoint::{
 use fb_mcscf::nevpt2::sc::Batch;
 
 use crate::common::qd_point::rotation;
-use crate::common::qd_point::{
-    OnCard, Point, RDMS, SHARED, case_dir, download, ledger, must, upload,
-};
+use crate::common::qd_point::{OnCard, Point, RDMS, SHARED, case_dir, ledger, must};
 use crate::common::{fd, singlet, spin_square};
 use crate::nevpt2_qd_device::uniform_eigenvalues;
+use fb_core_gpu::testing::{download, upload};
 
 /// The goldens' cases, each SA-3 at equal weights: two closed shells
 /// and the open shell.
@@ -414,7 +413,8 @@ fn uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_
         let slot = fb_mcscf::nevpt2::integrals::streamed_scratch(&counts, f.tile_bytes);
         let (qa, qb) = streamed_lens(&f, n);
         let adjoint = |w: &[f64]| -> Result<Adjoint> {
-            let at_dev: [DeviceBuf<f64>; 2] = [&h[..], &c[..]].map(|x| upload(&budget, stream, x));
+            let at_dev: [DeviceBuf<f64>; 2] =
+                [&h[..], &c[..]].map(|x| upload(&budget, 0, stream, x).unwrap());
             let mut b_end = Some(budget.pinned::<f64>(0, bq));
             b_end.as_mut().unwrap()[..bq].copy_from_slice(&b);
             let mut arrays = budget.device::<f64>(0, qa);
@@ -461,8 +461,8 @@ fn uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_
                 (&mut part_mut(&mut stage, 0, 4 * slot), [end, bars_end]),
                 &mut scratch,
             )?;
-            let h_bar = download(&budget, stream, &part(&h_bar, 0, m2));
-            let y = download(&budget, stream, &part(&y, 0, vl));
+            let h_bar = download(&budget, 0, stream, &part(&h_bar, 0, m2)).unwrap();
+            let y = download(&budget, 0, stream, &part(&y, 0, vl)).unwrap();
             Ok((got, h_bar, lambda, y))
         };
 
@@ -480,7 +480,7 @@ fn uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_
         let mut host_info = Some(budget.pinned::<i32>(0, 1));
         let mut info = budget.device::<i32>(0, 1);
         let mut forward = |h: &[f64], b: &[f64], c: &[f64]| -> (Vec<pc::ClassEnergies>, Vec<f64>) {
-            let at: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, stream, x));
+            let at: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, 0, stream, x).unwrap());
             let mut arrays = budget.device::<f64>(0, arrays_len(&f, n).0);
             let mut f3s = budget.device::<f64>(0, 2 * n * (n - 1) * counts.act.pow(6));
             let qd = builders(

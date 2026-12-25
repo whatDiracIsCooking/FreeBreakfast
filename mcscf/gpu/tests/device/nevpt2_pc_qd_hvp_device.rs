@@ -56,11 +56,10 @@ use crate::common;
 use std::collections::BTreeMap;
 
 use common::fd;
-use common::qd_point::{
-    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, download, ledger, load, terms, upload,
-};
+use common::qd_point::{Bars, OnCard, Point, RDMS, SHARED, bar_buffers, ledger, load, terms};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::pc::ClassEnergies;
 use fb_mcscf::nevpt2::pc_adjoint::{
@@ -186,13 +185,14 @@ fn read_back(
     let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
     let (shared, _) = &sets[0];
     for f in 0..5 {
-        fields[f] = download(budget, stream, &part(&shared[f], 0, p.fields[f].len()));
+        fields[f] = download(budget, 0, stream, &part(&shared[f], 0, p.fields[f].len())).unwrap();
     }
     fields[5] = cores[0].clone();
     fields[6] = virts[0].clone();
     for (j, (bufs, lens)) in sets.iter().enumerate() {
         for k in 0..RDMS.len() {
-            fields[p.rdm(j, j, k)] = download(budget, stream, &part(&bufs[5 + k], 0, lens[5 + k]));
+            fields[p.rdm(j, j, k)] =
+                download(budget, 0, stream, &part(&bufs[5 + k], 0, lens[5 + k])).unwrap();
         }
     }
     assert_eq!(handed.len(), n * (n - 1), "every ordered pair handed once");
@@ -201,7 +201,7 @@ fn read_back(
             fields[p.rdm(row, col, k)] = bar.clone();
         }
     }
-    let lambda = download(budget, stream, &part(lambda, 0, p.b.len()));
+    let lambda = download(budget, 0, stream, &part(lambda, 0, p.b.len())).unwrap();
     Bars { fields, lambda }
 }
 
@@ -218,7 +218,7 @@ fn zeroed(
         vec![vec![0.0; c.core]; count],
         vec![vec![0.0; c.virt]; count],
         (0..lambdas)
-            .map(|_| upload(budget, stream, &vec![0.0; p.b.len()]))
+            .map(|_| upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap())
             .collect(),
     )
 }
@@ -261,7 +261,10 @@ fn adjoint(
             &mut bars,
             (&mut lambdas[0], 0),
             |row, col, rdms| {
-                let got: Vec<Vec<f64>> = rdms.iter().map(|r| download(budget, stream, r)).collect();
+                let got: Vec<Vec<f64>> = rdms
+                    .iter()
+                    .map(|r| download(budget, 0, stream, r).unwrap())
+                    .collect();
                 assert!(
                     handed.insert((row, col), got).is_none(),
                     "({row}, {col}) twice"
@@ -346,7 +349,7 @@ fn bases(
             let mut host_info = Some(budget.pinned::<i32>(0, 1));
             let (mut sets, mut cores, mut virts, mut lambdas) =
                 zeroed(budget, stream, (c, p), (1, 1));
-            let mut pair = upload(budget, stream, &vec![0.0; ((n - 1) * plen).max(1)]);
+            let mut pair = upload(budget, 0, stream, &vec![0.0; ((n - 1) * plen).max(1)]).unwrap();
             let mut bars = energy_bars(&mut sets[0], &mut cores[0], &mut virts[0]);
             let (_, _, got) = class_couplings_walk(
                 gpu,
@@ -424,7 +427,10 @@ fn hvp(
             &mut bars,
             (&mut lambdas[..], 0),
             |u, row, col, rdms: [Part<'_, f64>; 3]| {
-                let got: Vec<Vec<f64>> = rdms.iter().map(|r| download(budget, stream, r)).collect();
+                let got: Vec<Vec<f64>> = rdms
+                    .iter()
+                    .map(|r| download(budget, 0, stream, r).unwrap())
+                    .collect();
                 assert!(
                     handed[u].insert((row, col), got).is_none(),
                     "({u}, {row}, {col}) twice"

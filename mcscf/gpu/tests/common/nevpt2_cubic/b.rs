@@ -59,6 +59,7 @@ use std::sync::Mutex;
 use fb_ci::rdm::{self, Parity};
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::StringSet;
+use fb_core::dense::matmul;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
@@ -428,16 +429,7 @@ fn antisymmetric(f: &[f64], m: usize) -> Vec<f64> {
 
 /// `a b`, both `n × n`, column-major.
 pub(super) fn product(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
-    let mut out = vec![0.0; n * n];
-    for j in 0..n {
-        for k in 0..n {
-            let bkj = b[k + n * j];
-            for i in 0..n {
-                out[i + n * j] += a[i + n * k] * bkj;
-            }
-        }
-    }
-    out
+    matmul(a, b, n, n, n)
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {

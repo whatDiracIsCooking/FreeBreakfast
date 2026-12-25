@@ -41,9 +41,10 @@
 
 use crate::common;
 
-use common::qd_point::{OnCard, Point, bar_buffers, corner, download, ledger, load, upload};
+use common::qd_point::{OnCard, Point, bar_buffers, corner, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::integrals::{
     Counts, ExtBlock, LambdaTarget, MoBlocks, h2e, h2e_adjoint, h2e_scratch, mo_blocks_adjoint,
     mo_blocks_adjoint_rows, slab, slab_adjoint,
@@ -113,7 +114,7 @@ fn n_mo(c: &Counts, frozen: usize) -> usize {
 }
 
 fn zeros(budget: &Budget<'_>, gpu: &GpuResources, len: usize) -> DeviceBuf<f64> {
-    upload(budget, gpu.stream(), &vec![0.0; len])
+    upload(budget, 0, gpu.stream(), &vec![0.0; len]).unwrap()
 }
 
 /// Zeroed bars on the five blocks, each `Counts::lens`' length.
@@ -151,7 +152,7 @@ fn onto_whole(
     let len = c.aux * n_mo(c, frozen).pow(2);
     let mut lambda = zeros(budget, gpu, len);
     add((&mut part_mut(&mut lambda, 0, len), frozen));
-    download(budget, gpu.stream(), &part(&lambda, 0, len))
+    download(budget, 0, gpu.stream(), &part(&lambda, 0, len)).unwrap()
 }
 
 /// The bars `add` adds onto the five blocks.
@@ -208,7 +209,7 @@ fn in_runs(
             run[0]..run[1],
         )
         .unwrap();
-        lambda.extend(download(budget, gpu.stream(), &part(&rows, 0, len)));
+        lambda.extend(download(budget, 0, gpu.stream(), &part(&rows, 0, len)).unwrap());
     }
     lambda
 }
@@ -249,7 +250,7 @@ fn blocks_of(
     let on = (c, n_mo(c, frozen));
     let (core, act, virt) = (frozen, frozen + c.core, frozen + c.core + c.act);
     let (nc, na, nv) = (c.core, c.act, c.virt);
-    let up = |v: Vec<f64>| upload(budget, gpu.stream(), &v);
+    let up = |v: Vec<f64>| upload(budget, 0, gpu.stream(), &v).unwrap();
     MoBlocks {
         aa: up(corner(b, on, (act, na), (act, na), false)),
         ca: up(corner(b, on, (core, nc), (act, na), false)),
@@ -281,7 +282,7 @@ fn forward(
             slab(gpu, c, &blocks, block, 0..extent, &mut to, &mut scratch).unwrap();
         }
     }
-    download(budget, gpu.stream(), &part(&out, 0, len))
+    download(budget, 0, gpu.stream(), &part(&out, 0, len)).unwrap()
 }
 
 /// A map's whole bar's length and its scratch's.
@@ -339,7 +340,7 @@ fn each_adjoint_onto_the_block_bars_is_onto_the_whole_lambda_and_its_forwards_du
             let what = format!("frame {seed} {map:?}");
             let (n, _) = map_lens(map, &c);
             let values = random.values(n);
-            let bar = upload(&budget, stream, &values);
+            let bar = upload(&budget, 0, stream, &values).unwrap();
             let bar = (map, &part(&bar, 0, n));
             let whole = onto_whole(&budget, &gpu, frame, |lambda| {
                 adjoint(&gpu, &budget, &c, &blocks, bar, lambda);
@@ -370,7 +371,7 @@ fn each_adjoint_onto_the_block_bars_is_onto_the_whole_lambda_and_its_forwards_du
         // The builders' bars, B_cc's and B_vv's diagonal's with them, by
         // rows against mo_blocks_adjoint whole.
         let lens = c.lens();
-        let mut up = |n: usize| upload(&budget, stream, &random.values(n));
+        let mut up = |n: usize| upload(&budget, 0, stream, &random.values(n)).unwrap();
         let bars = MoBlocks {
             aa: up(lens.aa),
             ca: up(lens.ca),

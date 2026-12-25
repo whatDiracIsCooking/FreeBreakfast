@@ -11,6 +11,7 @@
 //! backend's eigensolver or RNG.
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::max_abs;
 use fb_mcscf::nevpt2::hessian::eigenvector_response;
 
 /// States.
@@ -137,6 +138,7 @@ fn energy(p: usize, d: &[f64; K], t: f64) -> f64 {
 /// f′(0) and f″(0) by the five-point stencils at [`H`]: the model's
 /// differences, all of them, taken each run (microseconds of host
 /// arithmetic, no step's quantity differenced).
+// Summed from +2h down, not fb_core::stencil's ascending offsets: kept.
 fn five_point(f: impl Fn(f64) -> f64) -> (f64, f64) {
     let (a, b, c, d, e) = (f(2.0 * H), f(H), f(0.0), f(-H), f(-2.0 * H));
     let first = (-a + 8.0 * b - 8.0 * d + e) / (12.0 * H);
@@ -147,10 +149,6 @@ fn five_point(f: impl Fn(f64) -> f64) -> (f64, f64) {
 /// dᵀ (d²E_P) d.
 fn curvature(p: usize, d: &[f64; K]) -> f64 {
     five_point(|t| energy(p, d, t)).1
-}
-
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
 /// Every state's term (ii) is the five-point Hessian of its eigenvalue,
@@ -178,7 +176,7 @@ fn term_ii_is_the_eigenvalues_second_difference() {
                 };
             }
         }
-        let scale = largest(&want);
+        let scale = max_abs(&want);
         assert!(
             scale > 1e-3,
             "state {p}: the model's curvature is {scale:e}"
@@ -189,7 +187,7 @@ fn term_ii_is_the_eigenvalues_second_difference() {
                 "state {p}, element {x}: term (ii) {g:e}, the difference {w:e}, of {scale:e}"
             );
         }
-        assert_eq!(got.largest, largest(&got.term));
+        assert_eq!(got.largest, max_abs(&got.term));
         assert_eq!(got.qd_gap, (e[1] - e[0]).min(e[2] - e[1]));
     }
 }
@@ -209,7 +207,7 @@ fn dr_is_the_eigenvectors_difference_in_its_gauge() {
             };
             let want: Vec<f64> = (0..N).map(|x| five_point(|t| at(t)[x + N * p]).0).collect();
             let column = &got.dr[N * i..][..N];
-            let scale = largest(&want);
+            let scale = max_abs(&want);
             assert!(scale > 1e-3, "state {p}, coordinate {i}: dR is {scale:e}");
             for (x, (g, w)) in column.iter().zip(&want).enumerate() {
                 assert!(
@@ -246,9 +244,9 @@ fn the_terms_sum_to_zero_over_the_states() {
         );
     }
     assert!(
-        largest(&sum) <= 1e-12 * scale,
+        max_abs(&sum) <= 1e-12 * scale,
         "Σ_P term_P is {:e} of {scale:e}",
-        largest(&sum)
+        max_abs(&sum)
     );
 }
 

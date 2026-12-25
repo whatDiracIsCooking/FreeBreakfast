@@ -24,7 +24,9 @@
 use fb_basis::BasisSet;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::dense::matmul;
 use fb_core::error_handling::Result;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -135,18 +137,7 @@ pub fn kappa_of(pairs: &Pairs, m: usize, x: &[f64]) -> Vec<f64> {
 /// `C exp(t κ)` on the host, `c` `n × m`, by the series, which at
 /// `‖t κ‖ ≤ 1e-3` is converged in a handful of terms.
 pub fn rotated(c: &[f64], n: usize, m: usize, kappa: &[f64], t: f64) -> Vec<f64> {
-    let multiply = |a: &[f64], rows: usize, b: &[f64]| -> Vec<f64> {
-        let mut out = vec![0.0; rows * m];
-        for j in 0..m {
-            for k in 0..m {
-                let bkj = b[k + m * j];
-                for i in 0..rows {
-                    out[i + rows * j] += a[i + rows * k] * bkj;
-                }
-            }
-        }
-        out
-    };
+    let multiply = |a: &[f64], rows: usize, b: &[f64]| matmul(a, b, rows, m, m);
     let mut exp: Vec<f64> = (0..m * m)
         .map(|at| if at % m == at / m { 1.0 } else { 0.0 })
         .collect();
@@ -156,7 +147,7 @@ pub fn rotated(c: &[f64], n: usize, m: usize, kappa: &[f64], t: f64) -> Vec<f64>
             .into_iter()
             .map(|v| v * t / f64::from(k))
             .collect();
-        let size = term.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let size = max_abs(&term);
         for (e, v) in exp.iter_mut().zip(&term) {
             *e += v;
         }

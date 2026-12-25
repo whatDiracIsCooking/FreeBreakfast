@@ -58,7 +58,8 @@ use fb_mcscf::nevpt2::sc_adjoint::{
 };
 
 use crate::common::fd;
-use crate::common::qd_point::{download, ledger, upload};
+use crate::common::qd_point::ledger;
+use fb_core_gpu::testing::{download, upload};
 
 /// The aux functions, the core (the frozen among it), active and virtual
 /// orbitals.
@@ -159,10 +160,10 @@ fn builders_by_core_rows_are_the_resident_builders() {
     // QD's two roots side by side, root 0 the SC case's.
     let roots: Vec<f64> = root.iter().copied().chain(unit(40_723)).collect();
     let (h_dev, b_dev, root_dev, roots_dev) = (
-        upload(&budget, stream, &h),
-        upload(&budget, stream, &b),
-        upload(&budget, stream, &root),
-        upload(&budget, stream, &roots),
+        upload(&budget, 0, stream, &h).unwrap(),
+        upload(&budget, 0, stream, &b).unwrap(),
+        upload(&budget, 0, stream, &root).unwrap(),
+        upload(&budget, 0, stream, &roots).unwrap(),
     );
     // A state's W, u uᵀ, and a coupling's, ½ (u vᵀ + v uᵀ), u ⊥ v.
     let (u, v) = ([0.8, 0.6], [-0.6, 0.8]);
@@ -234,7 +235,8 @@ fn builders_by_core_rows_are_the_resident_builders() {
         // The forward: h1e, every h1e_v_* and ε.
         let outputs = |built: &fb_mcscf::nevpt2::adjoint::Built<'_>| {
             let inputs = built.inputs();
-            let get = |p: fb_core_gpu::device::Part<'_, f64>| download(&budget, stream, &p);
+            let get =
+                |p: fb_core_gpu::device::Part<'_, f64>| download(&budget, 0, stream, &p).unwrap();
             (
                 [
                     get(inputs.h1e),
@@ -327,8 +329,8 @@ fn builders_by_core_rows_are_the_resident_builders() {
         .0
         .total;
         let want = (
-            download(&budget, stream, &part(&h_bar, 0, m * m)),
-            download(&budget, stream, &part(&y, 0, dim)),
+            download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
+            download(&budget, 0, stream, &part(&y, 0, dim)).unwrap(),
         );
         let mut streamed = vec![f64::NAN; whole];
         let e_got = {
@@ -374,13 +376,13 @@ fn builders_by_core_rows_are_the_resident_builders() {
             &case,
             "h̄",
             &want.0,
-            &download(&budget, stream, &part(&h_bar, 0, m * m)),
+            &download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
         );
         same(
             &case,
             "y",
             &want.1,
-            &download(&budget, stream, &part(&y, 0, dim)),
+            &download(&budget, 0, stream, &part(&y, 0, dim)).unwrap(),
         );
 
         // QD's two roots, forward and backwards at a state's W and a
@@ -419,7 +421,8 @@ fn builders_by_core_rows_are_the_resident_builders() {
         let vectors = part(&roots_dev, 0, n * dim);
         let qd_outputs = |qd: &QdBuilt<'_>| {
             let inputs = qd.pairs()[0];
-            let get = |p: fb_core_gpu::device::Part<'_, f64>| download(&budget, stream, &p);
+            let get =
+                |p: fb_core_gpu::device::Part<'_, f64>| download(&budget, 0, stream, &p).unwrap();
             (
                 [
                     get(inputs.h1e),
@@ -519,8 +522,8 @@ fn builders_by_core_rows_are_the_resident_builders() {
             }
             .unwrap();
             let want = (
-                download(&budget, stream, &part(&h_bar, 0, m * m)),
-                download(&budget, stream, &part(&y, 0, n * dim)),
+                download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
+                download(&budget, 0, stream, &part(&y, 0, n * dim)).unwrap(),
             );
             let mut streamed = vec![f64::NAN; whole];
             let got_qd = {
@@ -576,13 +579,13 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 &case,
                 "h̄",
                 &want.0,
-                &download(&budget, stream, &part(&h_bar, 0, m * m)),
+                &download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
             );
             same(
                 &case,
                 "ȳ",
                 &want.1,
-                &download(&budget, stream, &part(&y, 0, n * dim)),
+                &download(&budget, 0, stream, &part(&y, 0, n * dim)).unwrap(),
             );
             same(&case, "γ̄_SA", &want_qd.gamma_bar, &got_qd.gamma_bar);
             same(&case, "∂E/∂w", &want_qd.weight_bars, &got_qd.weight_bars);

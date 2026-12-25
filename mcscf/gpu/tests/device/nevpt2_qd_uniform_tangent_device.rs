@@ -73,8 +73,9 @@ use fb_mcscf::nevpt2::sc::{Batch, Class, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 use fb_mcscf::nevpt2::tangent::qd_uniform_outputs_len;
 
-use crate::common::qd_point::{case_dir, download, ledger, must, upload};
+use crate::common::qd_point::{case_dir, ledger, must};
 use crate::common::{fd, spin_square};
+use fb_core_gpu::testing::{download, upload};
 
 /// The open-shell cation SA-3.
 const CASE: &str = "h2o_skew_cation_sto3g_sa3";
@@ -347,7 +348,7 @@ fn with_bars<R>(
             ];
             let bufs = lens
                 .iter()
-                .map(|&l| upload(budget, stream, &vec![0.0; l.max(1)]))
+                .map(|&l| upload(budget, 0, stream, &vec![0.0; l.max(1)]).unwrap())
                 .collect();
             (bufs, lens)
         })
@@ -445,7 +446,7 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
         let (dev, pinned) = f.builders_scratch(n_det).unwrap();
         let mut scratch = budget.device::<f64>(0, dev);
         let mut host = Some(budget.pinned::<f64>(0, pinned.max(a.pow(4))));
-        let at: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, stream, x));
+        let at: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, 0, stream, x).unwrap());
         let mut arrays = budget.device::<f64>(0, arrays_len(&f, n).0);
         let qd = builders(
             &gpu,
@@ -573,7 +574,7 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
             uniform_streamed_scratch(&f, n, (n_det, Parity::None), (walk_dev, walk_pinned))?;
         let slot = fb_mcscf::nevpt2::integrals::streamed_scratch(&counts, f.tile_bytes);
         let (qa, qb) = streamed_lens(&f, n);
-        let at_dev: [DeviceBuf<f64>; 2] = [h, c].map(|x| upload(&budget, stream, x));
+        let at_dev: [DeviceBuf<f64>; 2] = [h, c].map(|x| upload(&budget, 0, stream, x).unwrap());
         let mut b_end = Some(budget.pinned::<f64>(0, bq));
         b_end.as_mut().unwrap()[..bq].copy_from_slice(b);
         let mut arrays = budget.device::<f64>(0, qa);
@@ -620,8 +621,8 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
             (&mut part_mut(&mut stage, 0, 4 * slot), [end, bars_end]),
             &mut scratch,
         )?;
-        let h_bar = download(&budget, stream, &part(&h_bar, 0, m2));
-        let y = download(&budget, stream, &part(&y, 0, ny));
+        let h_bar = download(&budget, 0, stream, &part(&h_bar, 0, m2)).unwrap();
+        let y = download(&budget, 0, stream, &part(&y, 0, ny)).unwrap();
         Ok((got.walked, (h_bar, lambda, y)))
     };
     let dropped = |e: &[pc::ClassEnergies]| -> Vec<usize> {
@@ -634,8 +635,9 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
     let count = combined.len();
     let joined = |k: usize| -> Vec<f64> { combined.iter().flat_map(|d| d[k].clone()).collect() };
     let dirs: [DeviceBuf<f64>; 3] =
-        [joined(0), joined(1), joined(2)].map(|x| upload(&budget, stream, &x));
-    let at_dev: [DeviceBuf<f64>; 3] = [&h[..], &b[..], &c[..]].map(|x| upload(&budget, stream, x));
+        [joined(0), joined(1), joined(2)].map(|x| upload(&budget, 0, stream, &x).unwrap());
+    let at_dev: [DeviceBuf<f64>; 3] =
+        [&h[..], &b[..], &c[..]].map(|x| upload(&budget, 0, stream, x).unwrap());
     let walks = (
         walk_dev.max(hvp_dev),
         walk_pinned.max(hvp_pinned).max(a.pow(4)),
@@ -687,7 +689,7 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
                         .collect();
                     let refs: Vec<&EnergyInputs<'_>> = pairs.iter().collect();
                     let mut h_bar = vec![0.0; n * n];
-                    let mut spare = upload(&budget, stream, &vec![0.0; bq]);
+                    let mut spare = upload(&budget, 0, stream, &vec![0.0; bq]).unwrap();
                     let held = with_bars(&budget, stream, pairs, |own| {
                         Class::ALL
                             .iter()
@@ -762,12 +764,12 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
     assert_eq!(reports.len(), count, "a report a direction");
     assert_eq!(pool.free(), slabs.len(), "every slab is back in the pool");
     let got: Vec<Vec<f64>> = (0..3)
-        .map(|k| download(&budget, stream, &part(&adjoint[k], 0, [m2, bq, ny][k])))
+        .map(|k| download(&budget, 0, stream, &part(&adjoint[k], 0, [m2, bq, ny][k])).unwrap())
         .collect();
     let tangent: Vec<Vec<f64>> = (0..3)
         .map(|k| {
             let l = [m2, bq, ny][k];
-            download(&budget, stream, &part(&product[k], 0, count * l))
+            download(&budget, 0, stream, &part(&product[k], 0, count * l)).unwrap()
         })
         .collect();
     drop((value, tangents, bars, bar_dot, scratch, host));

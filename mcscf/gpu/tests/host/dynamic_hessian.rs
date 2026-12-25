@@ -7,6 +7,7 @@
 //! scalars over the 12 coordinates and the three field components, and the
 //! W′ and W″ terms the prototype assembles from them term by term.
 
+use fb_core::testing::relative_diff;
 use fb_mcscf::dynamic_hessian::{Roots, corrections, right_hand_side};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use serde_json::Value;
@@ -49,16 +50,6 @@ fn flat(case: &Value, key: &str) -> Vec<f64> {
             row_major[from]
         })
         .collect()
-}
-
-/// The largest |a − b| over the largest |b|.
-fn relative(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    let scale = b.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
-        / scale
 }
 
 /// Each case's per-root scalars, and the weights at its β.
@@ -107,24 +98,24 @@ fn the_corrections_match_the_prototypes() {
         let jacobian = dw.jacobian(energies);
         let hessian = dw.hessian(energies);
         for (got, key) in [(&jacobian, "jacobian"), (&hessian, "second_derivative")] {
-            let off = relative(got, &flat(&case, key));
+            let off = relative_diff(got, &flat(&case, key));
             assert!(off <= 1e-12, "{name}: {key} {off:e}");
         }
         let rhs = right_hand_side(dw, energies, &arrays[1]);
-        let off = relative(&rhs, &flat(&case, "rhs"));
+        let off = relative_diff(&rhs, &flat(&case, "rhs"));
         assert!(off <= 1e-12, "{name}: rhs {off:e}");
         let h = corrections(dw, &roots(&arrays));
         for (got, key) in [
             (&h.w_prime, "w_prime"),
             (&h.w_double_prime, "w_double_prime"),
         ] {
-            let off = relative(got, &flat(&case, key));
+            let off = relative_diff(got, &flat(&case, key));
             assert!(off <= 1e-12, "{name}: {key} {off:e}");
         }
         let u: Vec<f64> = (0..r)
             .map(|s| (0..r).map(|k| jacobian[k + r * s] * arrays[2][k]).sum())
             .collect();
-        let off = relative(&u, &flat(&case, "u"));
+        let off = relative_diff(&u, &flat(&case, "u"));
         assert!(off <= 1e-12, "{name}: u {off:e}");
     }
 }

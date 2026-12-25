@@ -17,6 +17,7 @@
     reason = "a test's own small host arrays"
 )]
 
+use fb_core::testing;
 use fb_mcscf::nevpt2::cubic::eigenvalue::eigenvalue_third;
 
 /// States and coordinates.
@@ -30,16 +31,11 @@ const DIRECTIONS: usize = 8;
 const STATE: usize = 1;
 
 /// splitmix64's stream, each number in ±√3 (unit variance).
-struct Seeded(u64);
+struct Seeded(testing::Seeded);
 
 impl Seeded {
     fn next(&mut self) -> f64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        3f64.sqrt() * (2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0)
+        3f64.sqrt() * self.0.next_f64()
     }
 }
 
@@ -95,7 +91,7 @@ fn symmetrized(raw: &[Vec<f64>], order: u32) -> Vec<Vec<f64>> {
 
 impl Model {
     fn new(seed: u64) -> Self {
-        let mut rng = Seeded(seed);
+        let mut rng = Seeded(testing::Seeded::splitmix64(seed));
         let mut sym = |scale: f64| -> Vec<f64> {
             let a: Vec<f64> = (0..M * M).map(|_| scale * rng.next()).collect();
             (0..M * M)
@@ -276,7 +272,7 @@ fn the_terms_close_the_eigenvalues_third_difference() {
         })
         .unzip();
     let scale = e.iter().fold(0.0_f64, |m, x| m.max(x.abs())) + 1.0;
-    let mut rng = Seeded(17 ^ 0x5216);
+    let mut rng = Seeded(testing::Seeded::splitmix64(17 ^ 0x5216));
     let (mut worst, mut bar, mut off, mut size) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     for _ in 0..DIRECTIONS {
         let d: Vec<f64> = (0..N).map(|_| rng.next()).collect();

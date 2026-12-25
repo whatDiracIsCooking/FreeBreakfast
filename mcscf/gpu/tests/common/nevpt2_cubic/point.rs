@@ -42,12 +42,14 @@ use std::path::{Path, PathBuf};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::Atom;
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
-use fb_core::dense::jacobi;
+use fb_core::dense::{jacobi, matmul};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{permuted, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::gradient;
 
@@ -251,7 +253,13 @@ impl Case {
             &l0_inv,
             (q, q),
             false,
-            &mul(&moved, (q, q), false, &transpose(&l0_inv, q), q),
+            &mul(
+                &moved,
+                (q, q),
+                false,
+                &permuted(&l0_inv, &[q, q], &[1, 0]),
+                q,
+            ),
             q,
         );
         let gauge = mul(
@@ -306,31 +314,20 @@ impl Case {
 
 /// The lower triangle of a symmetric matrix, packed by rows, square.
 fn square(packed: &[f64], n: usize) -> Vec<f64> {
-    let mut out = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            out[p + n * r] = v;
-            out[r + n * p] = v;
-        }
-    }
+    let mut out = packed.to_vec();
+    out.resize(n * n, 0.0);
+    unpack_lower(n, &mut out);
     out
 }
 
 /// `op(A) B`, A `rows × inner` (transposed when `t`, then stored `inner ×
 /// rows`), B `inner × cols`, column-major.
 fn mul(a: &[f64], (rows, inner): (usize, usize), t: bool, b: &[f64], cols: usize) -> Vec<f64> {
-    let mut out = vec![0.0; rows * cols];
-    for j in 0..cols {
-        for k in 0..inner {
-            let bkj = b[k + inner * j];
-            for i in 0..rows {
-                let aik = if t { a[k + inner * i] } else { a[i + rows * k] };
-                out[i + rows * j] += aik * bkj;
-            }
-        }
+    if t {
+        matmul(&permuted(a, &[rows, inner], &[1, 0]), b, rows, inner, cols)
+    } else {
+        matmul(a, b, rows, inner, cols)
     }
-    out
 }
 
 /// `a^{-1/2}` of the symmetric positive `n × n` `a`.
@@ -343,11 +340,7 @@ fn inverse_sqrt(a: &[f64], n: usize) -> Vec<f64> {
         let f = d[j + n * j].sqrt().recip();
         scaled[n * j..n * (j + 1)].iter_mut().for_each(|v| *v *= f);
     }
-    mul(&scaled, (n, n), false, &transpose(&u, n), n)
-}
-
-fn transpose(a: &[f64], n: usize) -> Vec<f64> {
-    (0..n * n).map(|at| a[at / n + n * (at % n)]).collect()
+    mul(&scaled, (n, n), false, &permuted(&u, &[n, n], &[1, 0]), n)
 }
 
 /// The lower Cholesky factor of the symmetric positive `n × n` `a`.
@@ -728,10 +721,7 @@ impl Step<Run<ProbeOutput, Columns>> for Probe {
                 p.staging,
             )?;
             let end = p.staging.take().expect("the staging is home");
-            let end = (held.gpu(0).stream())
-                .download(end, &part(&p.roots, 0, dim))?
-                .sync()?;
-            let root = end[..dim].to_vec();
+            let (root, end) = download_at(held.gpu(0).stream(), &p.roots, (0, dim), end)?;
             *p.staging = Some(end);
             let mut products = Vec::new();
             let [x_o, x_c, y_o, y_c] = columns;
@@ -741,10 +731,7 @@ impl Step<Run<ProbeOutput, Columns>> for Probe {
                     (&v[..count], &mut *x_o),
                     (&v[count..count + dim], &mut *x_c),
                 ] {
-                    end[..from.len()].copy_from_slice(from);
-                    end = (held.gpu(0).stream())
-                        .upload(&mut part_mut(to, 0, from.len()), end)?
-                        .sync()?;
+                    end = upload_at(held.gpu(0).stream(), from, to, 0, end)?;
                 }
                 p.relaxed.apply_coupled(
                     held,

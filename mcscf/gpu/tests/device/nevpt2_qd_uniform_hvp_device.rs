@@ -59,8 +59,9 @@ use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common::fd;
 use crate::common::qd_point::{
-    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, download, ledger, load, terms, upload,
+    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, ledger, load, terms,
 };
+use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
 /// The open-shell cation SA-3.
@@ -269,7 +270,7 @@ fn with_bars<R>(
         .map(|_| (vec![0.0; c.core], vec![0.0; c.virt]))
         .collect();
     let mut lambdas: Vec<DeviceBuf<f64>> = (0..sets)
-        .map(|_| upload(budget, stream, &vec![0.0; p.b.len()]))
+        .map(|_| upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap())
         .collect();
     let mut h_bar = vec![0.0; nn];
     let got = {
@@ -310,7 +311,7 @@ fn with_bars<R>(
             for at in u * nn..(u + 1) * nn {
                 let ((bufs, lens), (e_core, e_virt)) = (&bufs[at], &energies[at]);
                 for (f, (b, &l)) in bufs.iter().zip(lens).enumerate() {
-                    let got = download(budget, stream, &part(b, 0, l));
+                    let got = download(budget, 0, stream, &part(b, 0, l)).unwrap();
                     if f < 5 {
                         for (to, x) in fields[f].iter_mut().zip(&got) {
                             *to += x;
@@ -328,7 +329,7 @@ fn with_bars<R>(
             }
             fields.extend(rdms);
             assert_eq!(fields.len(), SHARED.len() + nn * RDMS.len());
-            let lambda = download(budget, stream, &part(&lambdas[u], 0, p.b.len()));
+            let lambda = download(budget, 0, stream, &part(&lambdas[u], 0, p.b.len())).unwrap();
             Bars { fields, lambda }
         })
         .collect();

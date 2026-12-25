@@ -74,8 +74,9 @@ use fb_mcscf::nevpt2::qd_adjoint::{
 use fb_mcscf::nevpt2::sc::{Batch, Class};
 use fb_mcscf::nevpt2::zc;
 
-use crate::common::qd_point::{case_dir, download, ledger, must, upload};
+use crate::common::qd_point::{case_dir, ledger, must};
 use crate::common::{fd, spin_square};
+use fb_core_gpu::testing::{download, upload};
 
 /// The open-shell cation SA-3.
 const CASE: &str = "h2o_skew_cation_sto3g_sa3";
@@ -400,7 +401,7 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
         let (dev, pinned) = f.builders_scratch(n_det).unwrap();
         let mut scratch = budget.device::<f64>(0, dev);
         let mut host = Some(budget.pinned::<f64>(0, pinned.max(a.pow(4))));
-        let at: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, stream, x));
+        let at: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, 0, stream, x).unwrap());
         let mut arrays = budget.device::<f64>(0, arrays_len(&f, n).0);
         let qd = builders(
             &gpu,
@@ -416,7 +417,7 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
         .unwrap();
         let pairs = qd.pairs();
         let gammas = (0..n)
-            .map(|r| download(&budget, stream, &pairs[r * (n + 1)].dm1))
+            .map(|r| download(&budget, 0, stream, &pairs[r * (n + 1)].dm1).unwrap())
             .collect();
         (active_hamiltonian(&gpu, &pairs, &mut host).unwrap(), gammas)
     };
@@ -529,7 +530,7 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
             uniform_streamed_scratch(&f, n, (n_det, Parity::None), (walk_dev, walk_pinned))?;
         let slot = fb_mcscf::nevpt2::integrals::streamed_scratch(&counts, f.tile_bytes);
         let (qa, qb) = streamed_lens(&f, n);
-        let at_dev: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, stream, x));
+        let at_dev: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, 0, stream, x).unwrap());
         let mut b_end = Some(budget.pinned::<f64>(0, bq));
         b_end.as_mut().unwrap()[..bq].copy_from_slice(b);
         let mut arrays = budget.device::<f64>(0, qa);
@@ -577,9 +578,9 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
             &mut scratch,
         )?;
         // Φ^SA's adjoint onto zeroed bars, then summed on the host.
-        let z_dev = upload(&budget, stream, &z);
+        let z_dev = upload(&budget, 0, stream, &z).unwrap();
         let mut phi: [DeviceBuf<f64>; 4] =
-            [m2, bq, ny, a * a].map(|l| upload(&budget, stream, &vec![0.0; l]));
+            [m2, bq, ny, a * a].map(|l| upload(&budget, 0, stream, &vec![0.0; l]).unwrap());
         let mut work = vec![0.0; zc_lens.2];
         {
             let [ph, pl, py, pw] = &mut phi;
@@ -598,13 +599,19 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
         let phi: Vec<Vec<f64>> = [m2, bq, ny, a * a]
             .iter()
             .zip(&phi)
-            .map(|(&l, x)| download(&budget, stream, &part(x, 0, l)))
+            .map(|(&l, x)| download(&budget, 0, stream, &part(x, 0, l)).unwrap())
             .collect();
         let sum =
             |x: Vec<f64>, y: &[f64]| -> Vec<f64> { x.iter().zip(y).map(|(x, y)| x + y).collect() };
-        let h_bar = sum(download(&budget, stream, &part(&h_bar, 0, m2)), &phi[0]);
+        let h_bar = sum(
+            download(&budget, 0, stream, &part(&h_bar, 0, m2)).unwrap(),
+            &phi[0],
+        );
         let lambda = sum(lambda, &phi[1]);
-        let y = sum(download(&budget, stream, &part(&y, 0, ny)), &phi[2]);
+        let y = sum(
+            download(&budget, 0, stream, &part(&y, 0, ny)).unwrap(),
+            &phi[2],
+        );
         drop((scratch, host));
         let (_, gammas) = model(h, b, c, weights);
         let p = (0..n)
@@ -621,10 +628,10 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
     // The product along the three directions, in one chunk.
     let joined = |k: usize| -> Vec<f64> { combined.iter().flat_map(|d| d[k].clone()).collect() };
     let dirs: [DeviceBuf<f64>; 3] =
-        [joined(0), joined(1), joined(2)].map(|x| upload(&budget, stream, &x));
+        [joined(0), joined(1), joined(2)].map(|x| upload(&budget, 0, stream, &x).unwrap());
     let w_dots = joined(3);
     let at_dev: [DeviceBuf<f64>; 4] =
-        [&h[..], &b[..], &c[..], &z[..]].map(|x| upload(&budget, stream, x));
+        [&h[..], &b[..], &c[..], &z[..]].map(|x| upload(&budget, 0, stream, x).unwrap());
     let per = product_len(&f, ny);
     let mut product = budget.device::<f64>(0, count * per);
     let mut host = Some(budget.pinned::<f64>(0, product_pinned));
@@ -658,7 +665,7 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
     assert_eq!(pool.free(), slabs.len(), "every slab is back in the pool");
     assert_eq!(got.lifts.len(), count, "a lift set a direction");
     assert_eq!(got.p_dot.len(), count * n, "ṗ, n numbers a direction");
-    let all = download(&budget, stream, &part(&product, 0, count * per));
+    let all = download(&budget, 0, stream, &part(&product, 0, count * per)).unwrap();
     let field = |k: usize, at: usize, len: usize| -> &[f64] {
         let start = at * count;
         &all[start + k * len..start + (k + 1) * len]

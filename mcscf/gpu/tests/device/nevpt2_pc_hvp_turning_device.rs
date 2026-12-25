@@ -47,8 +47,9 @@ use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common::fd;
 use crate::common::qd_point::{
-    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, download, ledger, load, terms, upload,
+    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, ledger, load, terms,
 };
+use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
 /// The lines' seed.
@@ -147,7 +148,7 @@ fn with_bars<R>(
     let stream = gpu.stream();
     let (mut bufs, lens) = bar_buffers(budget, stream, p);
     let (mut e_core, mut e_virt) = (vec![0.0; c.core], vec![0.0; c.virt]);
-    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
     let got = {
         let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] = &mut bufs[..] else {
             unreachable!()
@@ -171,13 +172,13 @@ fn with_bars<R>(
     let mut fields: Vec<Vec<f64>> = bufs
         .iter()
         .zip(&lens)
-        .map(|(b, &l)| download(budget, stream, &part(b, 0, l)))
+        .map(|(b, &l)| download(budget, 0, stream, &part(b, 0, l)).unwrap())
         .collect();
     let rdms = fields.split_off(5);
     fields.push(e_core);
     fields.push(e_virt);
     fields.extend(rdms);
-    let lambda = download(budget, stream, &part(&lambda, 0, p.b.len()));
+    let lambda = download(budget, 0, stream, &part(&lambda, 0, p.b.len())).unwrap();
     (got, Bars { fields, lambda })
 }
 
