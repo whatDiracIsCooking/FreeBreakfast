@@ -10,8 +10,12 @@
 //! two CASSCFs of one process may pick apart. The whole run writes its
 //! `nevpt2_response` files, and a load of them (`[nevpt2_response] load =
 //! true`) gives the step again. Decapentaene's is x₁'s carried step from
-//! x₀'s files; water's, the gate's representative, one cold point with no
-//! core run. A NEVPT2 Hessian's plan claims no row:
+//! x₀'s files; water's, one cold point with no core run. The gate's
+//! representative takes its runs but the load from
+//! `common::qd_water::resident`, which
+//! `qd_nevpt2_gamma_stores_resident_device.rs`' and
+//! `qd_nevpt2_b_mo_resident_device.rs`' share: its prep a CASSCF alone,
+//! its host run every claim's at none. A NEVPT2 Hessian's plan claims no row:
 //! `steps/tests/data/dry/nevpt2_hessian.budget.txt` holds no claim of the
 //! step's.
 //!
@@ -52,13 +56,13 @@
 
 use crate::common;
 
-use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
+use common::qd_water::{Said, apart, gather, granted};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Casscf, CasscfStep, Config, Gradient, LAMBDA_ROWS, Nac, Nevpt2, run};
+use fb_steps::{CasscfStep, Config, LAMBDA_ROWS, run};
 
 /// Λ's two files.
 const LAMBDA: [&str; 2] = ["nevpt2_adjoint_lambda.npy", "nevpt2_hpq_adjoint_lambda.npy"];
@@ -77,15 +81,6 @@ struct Case<'a> {
     casscf: &'a str,
     core: usize,
     carried: bool,
-}
-
-/// What a run says: the gradients, the coupling, H_eff's gap and the
-/// budget table.
-struct Said {
-    gradient: Vec<f64>,
-    coupling: Vec<f64>,
-    gap: f64,
-    table: String,
 }
 
 /// The largest |a − b| over the largest |b|, or over 1 with `absolute`.
@@ -138,7 +133,7 @@ fn resident(case: &Case<'_>) {
     // CASSCF its own (carried from x₀ where the case is), each compared
     // run's loaded from it, so every one is at the same orbitals, whose
     // phases two CASSCFs of one process may pick apart.
-    let (mixed, reload) = (dir.join("mixed"), dir.join("reload"));
+    let mixed = dir.join("mixed");
     let step = |label: &str, rows: usize, out: Option<&Path>, first: bool| {
         let start = "start = \"input\"\n";
         let carried = case.carried && first;
@@ -169,40 +164,65 @@ fn resident(case: &Case<'_>) {
     let mut runs = Vec::from([("whole", &whole)]);
     let core = case.carried.then(|| step("core", case.core, None, false));
     runs.extend(core.as_ref().map(|c| ("core", c)));
-    // The whole run's files loaded beside the prep's CASSCF, Λ resident
-    // whole.
-    gather(&reload, &[(&prep_dir, false), (&whole_dir, true)]);
-    let mut loading = point(x, "");
+    let loaded = load(case.name, &dir, &prep_dir, &whole_dir, point(x, ""));
+    runs.push(("loaded", &loaded));
+    LAMBDA_ROWS.store(usize::MAX, Ordering::Relaxed);
+    holds(
+        case.name,
+        &host,
+        &runs,
+        [&whole_dir, &host_dir],
+        &dir.join("rewritten"),
+    );
+    if let Some(core) = &core {
+        assert_eq!(
+            granted(&core.table, "LambdaRest", "nevpt2_response").1,
+            0,
+            "the core run claims no other row"
+        );
+    }
+}
+
+/// `name`'s step from `prep`'s CASSCF beside the whole run's files in
+/// `whole` (gathered into `dir`'s `reload`), `loading` its config at the
+/// point, Λ resident whole, rewriting its files into `dir`'s `rewritten`:
+/// what it says.
+fn load(name: &str, dir: &Path, prep: &Path, whole: &Path, mut loading: Config) -> Said {
+    let reload = dir.join("reload");
+    gather(&reload, &[(prep, false), (whole, true)]);
     loading.options_mut::<CasscfStep>().active.clear();
     loading.options_mut::<CasscfStep>().load = true;
     loading.options_mut::<CasscfStep>().write = Some(false);
-    loading.input = Some(reload.clone());
-    let rewritten = dir.join("rewritten");
-    loading.output = Some(rewritten.clone());
+    loading.input = Some(reload);
+    loading.output = Some(dir.join("rewritten"));
     loading
         .set_table(
             "nevpt2_response",
-            &format!("{gate}load = true\nwrite = true\n"),
+            "symmetry_gate = false\nload = true\nwrite = true\n",
         )
         .unwrap();
-    let loaded = said(case, "loaded", usize::MAX, loading);
-    runs.push(("loaded", &loaded));
     LAMBDA_ROWS.store(usize::MAX, Ordering::Relaxed);
+    common::qd_water::said(&format!("{name} loaded"), loading)
+}
+
+/// The module's bars on `name`'s `runs` against `host`, the whole and
+/// host runs' files in `[whole, host]` and the load's rewrite of them in
+/// `rewritten`, the whole run first among `runs`.
+fn holds(
+    name: &str,
+    host: &Said,
+    runs: &[(&str, &Said)],
+    [whole_dir, host_dir]: [&Path; 2],
+    rewritten: &Path,
+) {
     let mut failed = Vec::new();
-    for (label, run) in &runs {
-        let dot: f64 = (run.coupling.iter().zip(&host.coupling))
-            .map(|(a, b)| a * b)
-            .sum();
-        let aligned: Vec<f64> = (run.coupling.iter()).map(|x| x * dot.signum()).collect();
-        let (gradient, coupling) = (
-            worst(&run.gradient, &host.gradient, true),
-            worst(&aligned, &host.coupling, true),
-        );
+    for (label, run) in runs {
+        let (gradient, coupling) = apart(run, host);
         let bar = APART / host.gap;
         println!(
-            "{} {label}: the gradients max |d| {gradient:.1e} (bar {APART:.0e}), the coupling \
-             {coupling:.1e} (bar {bar:.1e}, gap {:.3e})",
-            case.name, host.gap,
+            "{name} {label}: the gradients max |d| {gradient:.1e} (bar {APART:.0e}), the coupling \
+             {coupling:.1e} (bar {bar:.1e}, gap {:.3e}); products {}",
+            host.gap, run.products,
         );
         if gradient > APART || coupling > bar {
             failed.push(format!(
@@ -212,93 +232,74 @@ fn resident(case: &Case<'_>) {
     }
     for file in LAMBDA {
         let read = |d: &Path| fb_io::npy::read_npy(&d.join(file)).unwrap();
-        let (a, b) = (read(&whole_dir), read(&host_dir));
+        let (a, b) = (read(whole_dir), read(host_dir));
         assert_eq!(a.shape, b.shape, "{file}'s shape");
         let d = worst(&a.data, &b.data, false);
-        println!("{} {file}: max |d| {d:.1e} of its largest", case.name);
+        println!("{name} {file}: max |d| {d:.1e} of its largest");
         if d > APART {
             failed.push(format!("{file}: |d| = {d:e}"));
         }
         let bytes = |d: &Path| std::fs::read(d.join(file)).unwrap();
-        if bytes(&whole_dir) != bytes(&rewritten) {
+        if bytes(whole_dir) != bytes(rewritten) {
             failed.push(format!(
                 "{file}: the load's rewrite is not the whole run's bytes"
             ));
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
-    // A claim's granted units and its units; a claim of none has no line.
-    let granted = |table: &str, rank: &str| {
-        let Some(line) =
-            (table.lines()).find(|l| l.contains(&format!("{rank}, nevpt2_response takes")))
-        else {
-            return (0, 0);
-        };
-        println!("{} {line}", case.name);
-        let units: Vec<usize> = (line.split_whitespace())
-            .filter_map(|w| w.parse().ok())
-            .collect();
-        (units[0], units[1])
-    };
-    let (taken, of) = granted(&whole.table, "LambdaCore");
-    assert!(taken == of && of > 0, "LambdaCore takes {taken} of {of}");
-    let (taken, of) = granted(&whole.table, "LambdaRest");
-    assert!(taken == of && of > 0, "LambdaRest takes {taken} of {of}");
-    if let Some(core) = &core {
-        assert_eq!(
-            granted(&core.table, "LambdaRest").1,
-            0,
-            "the core run claims no other row"
-        );
-    }
-}
-
-/// `into` made of each of `dirs`' files, in order, each `(dir, every)`'s
-/// every file, else its files but `nevpt2_*`.
-fn gather(into: &Path, dirs: &[(&Path, bool)]) {
-    std::fs::create_dir_all(into).unwrap();
-    for (from, every) in dirs.iter().filter(|(d, _)| d.is_dir()) {
-        for entry in std::fs::read_dir(from).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            if *every || !name.starts_with("nevpt2_") {
-                std::fs::copy(&path, into.join(&name)).unwrap();
-            }
-        }
+    let whole = runs[0].1;
+    for rank in ["LambdaCore", "LambdaRest"] {
+        let (taken, of) = granted(&whole.table, rank, "nevpt2_response");
+        println!("{name}: {rank} takes {taken} of {of}");
+        assert!(taken == of && of > 0, "{rank} takes {taken} of {of}");
     }
 }
 
 /// A run of `config` at `rows` of Λ claimed: what it says.
 fn said(case: &Case<'_>, label: &str, rows: usize, config: Config) -> Said {
     LAMBDA_ROWS.store(rows, Ordering::Relaxed);
-    let (started, writes) = (std::time::Instant::now(), config.output.is_some());
-    let ran = run(config, Backing::Real).unwrap_or_else(|e| panic!("{} {label}: {e}", case.name));
-    if writes {
-        ran.write().unwrap();
-    }
-    println!(
-        "{} {label}: ran in {:.1} s",
-        case.name,
-        started.elapsed().as_secs_f64()
+    common::qd_water::said(&format!("{} {label}", case.name), config)
+}
+
+/// [`common::qd_water::resident`]'s C1 water at its cold point, its prep a
+/// CASSCF alone, the host run every claim's at none, with no core run,
+/// and a load of the whole run's files: [`holds`]. The gate's
+/// representative of the family, its runs shared with
+/// `qd_nevpt2_gamma_stores_resident_device.rs`' and
+/// `qd_nevpt2_b_mo_resident_device.rs`'.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn lambda_resident_gives_the_host_steps_shared_water() {
+    let runs = common::qd_water::resident();
+    let dir = common::fresh_output("qd_nevpt2_lambda_resident_shared_water");
+    let loaded = load(
+        "shared water",
+        &dir,
+        &runs.prep,
+        &runs.whole_dir,
+        common::qd_water::resident_step(&runs.prep, ""),
     );
-    let nac = ran.plan.output(Nac::<Nevpt2>(PhantomData));
-    let response = ran.plan.output(fb_steps::Nevpt2ResponseStep);
-    let gap = (response.coupling_report().map(|r| r.0.abs())).unwrap_or(1.0);
-    println!("{} {label}: products {}", case.name, response.products());
-    Said {
-        gradient: (ran.plan.output(Gradient::<Casscf>(PhantomData)).total()).to_vec(),
-        coupling: nac.total().to_vec(),
-        gap,
-        table: ran.table.clone(),
-    }
+    holds(
+        "shared water",
+        &runs.host,
+        &[("whole", &runs.whole), ("loaded", &loaded)],
+        [&runs.whole_dir, &runs.host_dir],
+        &dir.join("rewritten"),
+    );
 }
 
 /// C1 water's SA(3)-CAS(4,4) at unequal weights at one cold point, both
 /// O-H bonds stretched: [`resident`]. No symmetry, so h_PQ's right-hand
-/// side is not cancelled by it to its terms' rounding.
+/// side is not cancelled by it to its terms' rounding. A slow case, the
+/// nightly's (`docs/testing.md`, "Slow cases"), the shared water's its
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lambda_resident_gives_the_host_steps_water() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     resident(&Case {
         name: "water",
         xyz: Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_skew.xyz"),
@@ -311,7 +312,8 @@ fn lambda_resident_gives_the_host_steps_water() {
 
 /// Decapentaene's SA(2)-CAS(10,10) over its π orbitals, x₁'s carried step,
 /// its first C moved: [`resident`]. A slow case, the nightly's
-/// (`docs/testing.md`, "Slow cases"), the water's its representative.
+/// (`docs/testing.md`, "Slow cases"), the shared water's its
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lambda_resident_gives_the_host_steps_decapentaene() {

@@ -52,6 +52,7 @@ use fb_steps::{
 pub mod centres;
 pub mod dimer;
 pub mod fd;
+pub mod qd_water;
 
 /// The allocation record: every body the wrapper calls in this binary is
 /// watched.

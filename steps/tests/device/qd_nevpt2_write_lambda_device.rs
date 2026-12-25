@@ -6,7 +6,11 @@
 //! writing its `nevpt2_response` files but Λ's two, then x₁'s carried
 //! step (`[casscf]` and `[nevpt2_response] start = "input"`) from that
 //! directory and from it with Λ's two files added, in one process. The
-//! points are x₀ and x₁, one atom moved +0.02 bohr along x.
+//! points are x₀ and x₁, one atom moved +0.02 bohr along x. The gate's
+//! representative takes x₀ and x₁ from the lean set from
+//! `common::qd_water::carried`, in its shape (SC, `[gradient] root = 1`,
+//! the gate and `response_tolerance` at their defaults), and runs x₁ from
+//! the full set; the water's full case is the nightly's.
 //!
 //! **The bars, by analysis, one run.**
 //! - **The write's files**: every `nevpt2_response` file of the config
@@ -32,12 +36,12 @@
 
 use crate::common;
 
-use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use common::qd_water::{Said, apart, said};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::DeviceSlice;
-use fb_steps::{Casscf, CasscfStep, Gradient, Nac, Nevpt2, Nevpt2ResponseStep, run};
+use fb_steps::{CasscfStep, Nevpt2ResponseStep, run};
 
 /// Λ's two files, which the write leaves out.
 const LAMBDA: [&str; 2] = ["nevpt2_adjoint_lambda.npy", "nevpt2_hpq_adjoint_lambda.npy"];
@@ -72,11 +76,6 @@ struct Case<'a> {
 /// The gradient's bar, and the coupling's numerator's (the module's).
 const APART: f64 = 1e-8;
 
-/// The largest |a − b|.
-fn worst(a: &[f64], b: &[f64]) -> f64 {
-    (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
-}
-
 /// `case`'s step: x₀ written without Λ, then x₁ carried from that
 /// directory and from it with NaN Λ files beside; the bars (the module's).
 // FULL CHAIN: x₀ runs from its SCF; x₁'s CASSCF starts from x₀'s files.
@@ -105,7 +104,7 @@ fn carries_without_lambda(case: &Case<'_>) {
             ),
         )
     };
-    let (lean, full) = (dir.join("lean"), dir.join("full"));
+    let lean = dir.join("lean");
     let mut first = point(0, "");
     first.output = Some(lean.clone());
     first
@@ -122,15 +121,40 @@ fn carries_without_lambda(case: &Case<'_>) {
         host.len() + device.iter().flatten().map(|p| p.len()).sum::<usize>()
     };
     drop(ran);
+    let full = full_set(&dir, &lean, state);
+    let carried = "start = \"input\"\n";
+    let at_x1 = |input: &Path| {
+        let mut config = point(1, carried);
+        config.options_mut::<CasscfStep>().active.clear();
+        config.input = Some(input.to_path_buf());
+        config
+            .set_table(
+                "nevpt2_response",
+                &format!("symmetry_gate = false\n{carried}"),
+            )
+            .unwrap();
+        said(
+            &format!("{} x1 from {}", case.name, input.display()),
+            config,
+        )
+    };
+    let (from_lean, from_full) = (at_x1(&lean), at_x1(&full));
+    same(case.name, &from_lean, &from_full);
+}
+
+/// The full write's set beside `lean` in `dir`: `lean`'s files, which
+/// [`LAMBDA`]'s are not among and [`KEPT`]'s all are, and Λ's two of a
+/// full write's shapes, `state` doubles, all NaN.
+fn full_set(dir: &Path, lean: &Path, state: usize) -> PathBuf {
     for file in LAMBDA {
         assert!(!lean.join(file).exists(), "{file} is not written");
     }
     for file in KEPT {
         assert!(lean.join(file).is_file(), "{file} is written");
     }
-    // The full write's set: the lean one's files and Λ's two, all NaN.
+    let full = dir.join("full");
     std::fs::create_dir_all(&full).unwrap();
-    for entry in std::fs::read_dir(&lean).unwrap() {
+    for entry in std::fs::read_dir(lean).unwrap() {
         let path = entry.unwrap().path();
         std::fs::copy(&path, full.join(path.file_name().unwrap())).unwrap();
     }
@@ -146,61 +170,61 @@ fn carries_without_lambda(case: &Case<'_>) {
         let len = dims.iter().product();
         fb_io::npy::write_npy(&full.join(file), &dims, &vec![f64::NAN; len]).unwrap();
     }
-    let carried = "start = \"input\"\n";
-    let at_x1 = |input: &Path| {
-        let mut config = point(1, carried);
-        config.options_mut::<CasscfStep>().active.clear();
-        config.input = Some(input.to_path_buf());
-        config
-            .set_table(
-                "nevpt2_response",
-                &format!("symmetry_gate = false\n{carried}"),
-            )
-            .unwrap();
-        let started = std::time::Instant::now();
-        let ran = run(config, Backing::Real)
-            .unwrap_or_else(|e| panic!("{} x1 from {}: {e}", case.name, input.display()));
-        println!(
-            "{} x1 from {}: ran in {:.1} s",
-            case.name,
-            input.display(),
-            started.elapsed().as_secs_f64()
+    full
+}
+
+/// The module's bars on `name`'s x₁ from the lean set and from the full one.
+fn same(name: &str, from_lean: &Said, from_full: &Said) {
+    for (label, run) in [("lean", from_lean), ("full", from_full)] {
+        let finite = run
+            .gradient
+            .iter()
+            .chain(&run.coupling)
+            .all(|x| x.is_finite());
+        assert!(
+            finite,
+            "x1 from {label}: {:?} {:?}",
+            run.gradient, run.coupling
         );
-        let gradient = (ran.plan.output(Gradient::<Casscf>(PhantomData)).total()).to_vec();
-        let nac = ran.plan.output(Nac::<Nevpt2>(PhantomData));
-        let spectrum = nac.nevpt2().expect("NEVPT2's record").spectrum().0.to_vec();
-        (gradient, nac.total().to_vec(), spectrum)
-    };
-    let (from_lean, from_full) = (at_x1(&lean), at_x1(&full));
-    for (label, (gradient, coupling, _)) in [("lean", &from_lean), ("full", &from_full)] {
-        let finite = gradient.iter().chain(coupling).all(|x| x.is_finite());
-        assert!(finite, "x1 from {label}: {gradient:?} {coupling:?}");
     }
-    let gap = (from_full.2[1] - from_full.2[0]).abs();
-    // The coupling's overall sign is each run's root gauge: aligned first.
-    let dot: f64 = (from_full.1.iter().zip(&from_lean.1))
-        .map(|(a, b)| a * b)
-        .sum();
-    let aligned: Vec<f64> = (from_lean.1.iter()).map(|x| x * dot.signum()).collect();
-    let (gradient, coupling) = (
-        worst(&from_full.0, &from_lean.0),
-        worst(&from_full.1, &aligned),
-    );
+    let gap = from_full.gap;
+    let (gradient, coupling) = apart(from_lean, from_full);
     println!(
-        "{}: the gradients max |d| {gradient:.1e} (bar {APART:.0e}), the coupling {coupling:.1e} \
+        "{name}: the gradients max |d| {gradient:.1e} (bar {APART:.0e}), the coupling {coupling:.1e} \
          (bar {:.1e}, gap {gap:.3e})",
-        case.name,
         APART / gap
     );
     assert!(gradient <= APART, "the gradients: |d| = {gradient:e}");
     assert!(coupling <= APART / gap, "the coupling: |d| = {coupling:e}");
 }
 
+/// [`common::qd_water::carried`]'s Cs water, x₀ its lean write and x₁
+/// from it its carried step, then x₁ from the full set beside it:
+/// [`same`]. The gate's representative of the family, its x₀ and x₁
+/// shared with `qd_nevpt2_carried_start_device.rs`'.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_step_without_lambda_carries_as_a_full_write_shared_water() {
+    let runs = common::qd_water::carried();
+    let full = full_set(&runs.dir, &runs.lean, runs.lambda);
+    let from_full = said(
+        "shared water x1 from full",
+        common::qd_water::carried_step(&runs.dir, &full, true),
+    );
+    same("shared water", &runs.carried, &from_full);
+}
+
 /// Skew water's SA(2)-CAS(4,4), its first H moved:
-/// [`carries_without_lambda`].
+/// [`carries_without_lambda`]. A slow case, the nightly's
+/// (`docs/testing.md`, "Slow cases"), the shared water's its
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_step_without_lambda_carries_as_a_full_write_water() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     carries_without_lambda(&Case {
         name: "water",
         xyz: Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_cs.xyz"),
@@ -211,7 +235,7 @@ fn a_step_without_lambda_carries_as_a_full_write_water() {
 
 /// Decapentaene's SA(2)-CAS(10,10) over its π orbitals, its first C
 /// moved, `step.toml`'s own: [`carries_without_lambda`]. A slow case, the
-/// nightly's (`docs/testing.md`, "Slow cases"), the water's its
+/// nightly's (`docs/testing.md`, "Slow cases"), the shared water's its
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
