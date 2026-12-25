@@ -574,6 +574,8 @@ The run's own shape bounds the gain: 40 of its 93 evaluations come one at a time
 of the threads, and the other 53 in 14 batches of 2 to 5. Two workers take those
 in 30 rounds, so the run is 70 calls long instead of 93, a quarter less at best. A
 swarm, whose batches are wider from the start, has more to gain; none was timed.
+Over an ensemble `--jobs` is the faster use of the cores ("The ensemble again, three
+ways").
 
 ```bash
 cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode crude \
@@ -1155,28 +1157,71 @@ run, before the fix.
 To rerun it: `aims run examples/ethylene.toml --index 8`, with `mode =
 "vector"` and `substeps = 1` in the file, then with `--resume` after a stop.
 
-**The ensemble again, three ways** (#6847). Fixed before any of the runs, which
-are not in yet: `examples/ethylene.toml` as it stands (mode `"crude"`, the
-orthonormal propagator, seed 5191, dt = 10 to t = 400), samples 0 to 9 in every
-row, but for `every = 1`, so that a cut loses at most the step in hand. One
-release binary, built at 1aefc437, runs every row, on 4 PySCF threads in all:
+**The ensemble again, three ways** (#6847; 2026-12-25). Samples 0 to 9 of
+`examples/ethylene.toml` as it stands (mode `"crude"`, the orthonormal propagator,
+seed 5191, dt = 10 to t = 400), but for `every = 1`, so that a cut loses at most the
+step in hand. One release binary, the code of 114832fb, on 4 PySCF threads in all
+and two a process. The settings and what would be compared were committed before the
+runs. Round 2's row is the ensemble above, in mode `"vector"`:
 
-| row | `[system] workers` | `--jobs` | threads a process | `[dynamics.prune]` |
-|---|---|---|---|---|
-| jobs | 1 | 2 | 2 | none |
-| workers | 2 | 1 | 2 | none |
-| pruned | the faster row's | the faster row's | 2 | its defaults, 1e-3 and 200 a.u. |
+| row | `--jobs` | `workers` | wall (s) | evaluations | overlaps | spawned | refused or stalled | S0 at t = 400 |
+|---|---|---|---|---|---|---|---|---|
+| round 2 | 2 | 1 | about 3100 | not kept for all | | 3 | sample 8, a stall since fixed | 0.0457 ± 0.0457 (9 runs) |
+| jobs | 2 | 1 | 1294 | 766 | 399 | 3 | none | 0.0540 ± 0.0528 |
+| workers | 1 | 2 | 2162 | 766 | 399 | 3 | none | 0.0540 ± 0.0528 |
+| pruned | 2 | 1 | 1355 | 766 | 399 | 3 | none | 0.0540 ± 0.0528 |
 
-- **Pieces:** at most 20 minutes each, one PySCF run at a time on the box, the
-  first two rows' pieces in turn, so that a drift of the box falls on both. A
-  row's wall is its pieces' sum, with what the cuts threw away beside it.
-- **Compared:** the first two rows' walls, whose evaluations and populations
-  should agree; the pruned row's evaluations, overlaps, removals and S0 with the
-  row it repeats. A TBF is removed after 200 a.u. of carrying nothing, so only one
-  dead by t = 200 can go by t = 400: if none is, the third row is the faster one
-  timed twice, and says how far one timing can be trusted.
-- **A sample that fails** is resumed once, by the next piece; if it fails again it
-  is a row by its name and counts in the average until it stopped.
+All 30 runs reached t = 400 and wrote their `outcome.txt`. By sample, the same in
+the three rows but for the seconds, which are a sample's own with another beside it
+under `--jobs 2`:
+
+| sample | evaluations | overlaps | spawns | children refused | TBFs | S0 at t = 400 | jobs (s) | workers (s) | pruned (s) |
+|---|---|---|---|---|---|---|---|---|---|
+| 0, 1, 3 to 7, each | 41 | 0 | 0 | 0 | 1 | 0 | 123 to 144 | 125 to 143 | 147 to 162 |
+| 2 | 165 | 135 | 6 | 5 | 7 | 0.0054 | 438 | 399 | 498 |
+| 8 | 157 | 126 | 8 | 4 | 9 | 0.0062 | 502 | 388 | 507 |
+| 9 | 157 | 138 | 7 | 9 | 8 | 0.5288 | 574 | 449 | 548 |
+
+The spawns are the same lines in the three rows, and no sample's S0 differs by more
+than 1e-9. No step was refused. Samples 5 and 7 each had one call retried cold in
+every row, and sample 9 one in the two rows that cut and resumed it.
+
+- **Jobs, not workers.** The same work took 1.67 times as long by two workers as by
+  two jobs, and 1.60 times against the pruned row, which did the jobs row's work
+  again: jobs save 37 to 40 %. Seven samples of ten never spawn, and one TBF keeps one
+  worker busy, so each takes as long as it does under `--jobs 2`, where a second
+  sample runs beside it. On the three that spawn two workers save 9 to 23 % of the
+  sample's time, less than the half they would need to break even. They are for a
+  single run, or for an ensemble's last one.
+- **Pruning changed nothing**: no TBF was removed, and none could be by its
+  defaults. The first child joins at t = 300, and a TBF is removed after 200 a.u. of
+  carrying nothing. By their populations alone, three children were under 1e-3 for
+  as long as 90 a.u. to t = 400, so a shorter `time`, or a longer run, is where it
+  could act; neither was run. Its 1355 s beside 1294 is the spread of one timing, 5 %.
+- **100 fs of 30 samples, extrapolated, not run**: 11 to 12 hours here by `--jobs 2`
+  at the two rows' 13.4 and 14.0 s per femtosecond of a sample (19 hours by two
+  workers). That is a floor, since three quarters of these 9.7 fs are one TBF each.
+  In the pruned row the last 100 a.u. cost about 25 s per femtosecond of a sample,
+  21 hours, and its three spawning samples 67 s over them, 56 hours if every
+  sample were like those, before their 7 to 9 TBFs grow toward the cap of 20.
+
+One timing a row. A wall is the sum of its pieces, 1200 s and the rest, each under the
+one PySCF lock, the jobs and workers rows' in turn. The cuts threw away 16 s of
+a sample in jobs, 0.2 in workers, 30 and 21 in pruned, all within the walls. Other
+processes took 0.01 to 0.06 cores on average during a piece, and over half a core in
+at most 5 of its 120 ten-second readings.
+
+```bash
+cd examples
+sed 's/^every = 5 /every = 1 /; s/"ethylene-runs"/"ethylene-runs\/jobs"/' ethylene.toml > jobs.toml
+sed 's/^states = 2$/&\nworkers = 2/; s/runs\/jobs/runs\/workers/' jobs.toml > workers.toml
+sed 's/^# \[dynamics.prune\]/[dynamics.prune]/; s/runs\/jobs/runs\/pruned/' jobs.toml > pruned.toml
+# each again, until every sample is done:
+timeout 1200 ../target/release/aims ensemble jobs.toml --samples 10 --jobs 2 --cores 4
+timeout 1200 ../target/release/aims ensemble workers.toml --samples 10 --jobs 1 --cores 4
+timeout 1200 ../target/release/aims ensemble pruned.toml --samples 10 --jobs 2 --cores 4
+../target/release/aims average ethylene-runs/jobs   # and the others
+```
 
 Ten femtoseconds is the start of ethylene's S1 dynamics, not its decay:
 the transfer is one sample's (sample 9), so the standard error is the
