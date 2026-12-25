@@ -157,5 +157,6 @@ code, what verifies what, and how to read a test run.
 
 MIT; see [`LICENSE`](LICENSE). [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)
 records the basis-set data compiled into the binary and the attribution it
-asks for. Bugs and questions go to the
+asks for, and the one file under another licence in `experimental/`, the
+LGPL's D3 tables. Bugs and questions go to the
 [issue tracker](https://github.com/whatDiracIsCooking/FreeBreakfast/issues).

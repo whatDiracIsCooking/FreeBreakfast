@@ -6,7 +6,7 @@ attribution each one's licence asks for. It is not a dependency list: the
 build's own libraries are in the last section, and the reference codebases read
 during development are not here at all, because nothing was taken from them.
 
-Everything below is one of four kinds:
+Everything below is one of five kinds:
 
 - **Data compiled into the binary** — `data/basis/*.json`, which
   `fb_io::basis` (`io/src/basis/`) `include_str!`s verbatim into its tables.
@@ -15,6 +15,9 @@ Everything below is one of four kinds:
 - **Code derived from a third-party implementation** — one module, which
   stayed with the C++ tree at tag `cpp-final`: its entry covers that tag, and
   any binary built from it.
+- **Data compiled into a prototype** — the D3 dispersion tables of
+  `experimental/grid`, under the LGPL. The `free-breakfast` binary does not
+  contain them; a program built on that prototype does.
 - **A crate carried patched** — `vendor/contracts/`, the `contracts`
   crate's source with one change, built in place of the published crate.
 - **Acknowledgements with no obligation attached**, kept so this file and the
@@ -226,6 +229,35 @@ expansion's context (#2539); `vendor/contracts/README.md` says why. The
 manifest carries the library alone. The files stay under the MPL 2.0, whose
 full text is `vendor/contracts/LICENSE`; the modified file is available in
 source form here, as its section 3.1 asks.
+
+## simple-dftd3 — GNU Lesser General Public License 3.0 or later
+
+simple-dftd3 (<https://github.com/dftd3/simple-dftd3>) is the `s-dftd3`
+library and its Python package `dftd3`. Its sources carry the
+LGPL-3.0-or-later notice and no copyright line.
+
+`experimental/grid/src/dispersion/tables.rs` is derived from version 1.7.0:
+the covalent radii, the `⟨r⁴⟩/⟨r²⟩` factors, and the reference systems'
+coordination numbers and C6 coefficients. **It is not under this project's
+MIT licence:** it stays under the LGPL, version 3 or, at your option, any
+later version. The full texts are beside it,
+`experimental/grid/src/dispersion/COPYING.LESSER` and, since the LGPL is
+written as additions to the GPL, `COPYING`. The code that reads the tables,
+`experimental/grid/src/dispersion.rs`, is this project's own, under the MIT
+licence.
+
+**Changes made:** `tools/grid/d3_reference.py` reads the numbers out of the
+package, keeps H to Kr, and writes them as Rust arrays. The values are
+unchanged.
+
+**Who it reaches:** any program built on `fb-grid` contains the tables, so
+distributing one owes the LGPL's terms for them. The packages that depend on
+it are all under `experimental/`; no member of the workspace does.
+
+The numbers were published by S. Grimme, J. Antony, S. Ehrlich and H. Krieg,
+J. Chem. Phys. **132**, 154104 (2010). The reference values in
+`experimental/grid/tests/data/d3.json` are the package's results, written by
+`tools/grid/reference_ks_breadth.py`.
 
 ## Build and link dependencies
 

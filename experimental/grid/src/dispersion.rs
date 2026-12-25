@@ -37,7 +37,8 @@
 //! `∂w_i/∂CN = 8 w_i (CN_i − Σ_k w_k CN_k)`.
 //!
 //! **The numbers**, `dispersion/tables.rs`, are the `dftd3` package's
-//! (simple-dftd3), copied by `tools/grid/d3_reference.py`, H to Kr.
+//! (simple-dftd3), copied by `tools/grid/d3_reference.py`, H to Kr, and stay under
+//! its LGPL (`THIRD-PARTY-NOTICES.md`).
 
 use crate::radial::MAX_Z;
 

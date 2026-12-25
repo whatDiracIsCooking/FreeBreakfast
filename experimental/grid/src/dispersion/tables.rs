@@ -2,7 +2,8 @@
 // LGPL-3.0-or-later, https://github.com/dftd3/simple-dftd3) by
 // tools/grid/d3_reference.py; not edited by hand. The numbers are those of
 // S. Grimme, J. Antony, S. Ehrlich and H. Krieg, J. Chem. Phys. 132, 154104
-// (2010), H to Kr.
+// (2010), H to Kr. This file stays under that licence: COPYING.LESSER and
+// COPYING beside it, and THIRD-PARTY-NOTICES.md.
 
 /// The covalent radii of the coordination number, by `Z - 1`, bohr: Pyykkö
 /// and Atsumi's by the D3 paper's 4/3, a metal's less a tenth.
