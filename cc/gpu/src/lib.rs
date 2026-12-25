@@ -6,9 +6,6 @@
 //! and the Jacobi step divides by `fb_recipes`' `divide_t1` and
 //! `divide_t2`: hoisted from here, so NEVPT2 shares them.
 //!
-//! - **The unpack** ([`unpack`]): packed lower triangles of symmetric
-//!   matrices, the MO store's `(ij|Q)` and `(ab|Q)` rows, into both
-//!   triangles of a block, so the store crosses the link packed.
 //! - **The dressing** ([`dress`]): a batch of rows `B_Q` carried to
 //!   `(1 − t) B_Q (1 + t)` by its blocks, a row's arithmetic the same in
 //!   any batch.
@@ -47,7 +44,7 @@ pub mod eom;
 mod launch;
 
 pub use bindings::*;
-pub use launch::{dress, unpack};
+pub use launch::dress;
 
 use fb_kernel_abi::Backend;
 
