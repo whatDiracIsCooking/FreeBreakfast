@@ -696,18 +696,21 @@ mod through_the_trait {
     }
 }
 
-/// One TBF on S1 of ethylene from its S0 minimum (#5189, README, "One
-/// TBF"): energy conservation against Verlet's estimate, its `dt²` law, and
-/// no root flip.
+/// One TBF on S1 of ethylene (#5189, README, "One TBF") and of methaniminium
+/// (#7078, "A second molecule"), from the S0 minimum: energy conservation
+/// against Verlet's estimate, its `dt²` law, and no root flip.
 mod one_tbf {
+    use std::path::Path;
+
     use fb_aims::gaussian::Gaussian;
     use fb_aims::initial::Widths;
     use fb_aims::trajectory::Tbf;
 
     use super::{backend, settings};
+    use crate::config::Config;
     use crate::electronic::SaCasscf;
     use crate::trajectory::{Record, advance, begin, momentum, per_coordinate};
-    use crate::{Converged, ethylene, hessian};
+    use crate::{Converged, Problem, Pyscf, Want, ethylene, hessian};
 
     /// S1, the ππ* state, as the issue asks.
     const STATE: usize = 1;
@@ -723,12 +726,13 @@ mod one_tbf {
     /// No root flip on this path: every step's `U_JJ` is above this.
     const OVERLAP_BAR: f64 = 0.9;
 
-    /// What a step leaves for the checks: its record, the centre and the
-    /// gradient of the TBF's state.
+    /// What a step leaves for the checks: its record, the centre, the
+    /// gradient of the TBF's state and the converged point.
     struct Taken {
         record: Record,
         centre: Vec<f64>,
         gradient: Vec<f64>,
+        converged: Converged,
     }
 
     fn taken(tbf: &Tbf<Converged>, record: Record) -> Taken {
@@ -736,6 +740,7 @@ mod one_tbf {
             record,
             centre: tbf.gaussian().centre.clone(),
             gradient: tbf.point().gradient(STATE).unwrap().to_vec(),
+            converged: tbf.carried().clone(),
         }
     }
 
@@ -794,28 +799,24 @@ mod one_tbf {
         2.0 * dt * dt * h2
     }
 
-    /// From the S0 minimum ([`hessian::ethylene_s0`]) with the seeded
+    /// From the S0 minimum `x0` of `problem` with the seeded
     /// momentum of [`KINETIC`] hartree, on S1: at Δt = 10 the total
-    /// energy's largest excursion over [`STEPS`] steps is within
-    /// [`verlet_estimate`]; at Δt = 5 over the same 120 a.u. it is smaller
+    /// energy's largest excursion over `steps` steps is within
+    /// [`verlet_estimate`]; at Δt = 5 over the same time it is smaller
     /// by `(10/5)² = 4` to the next order (3 to 5, the issue's band); and
     /// every step's overlap diagonal exceeds [`OVERLAP_BAR`] at both steps.
-    #[test]
-    fn energy_is_conserved_on_s1_of_ethylene() {
-        let Some(pyscf) = backend("energy_is_conserved_on_s1_of_ethylene") else {
-            return;
-        };
-        let problem = ethylene::problem();
+    /// Returns the Δt = 10 path.
+    fn conserved(pyscf: Pyscf, problem: Problem, x0: Vec<f64>, steps: usize) -> Vec<Taken> {
         let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols).unwrap());
         let widths = Widths::default().per_coordinate(&problem.symbols).unwrap();
         let p0 = momentum(&masses, KINETIC, SEED);
         let mut backend_ = SaCasscf::new(pyscf, problem, settings());
-        let gaussian = Gaussian::new(hessian::ethylene_s0(), p0, 0.0, widths);
+        let gaussian = Gaussian::new(x0, p0, 0.0, widths);
         let (tbf, first) = begin(&mut backend_, gaussian, STATE, &masses).unwrap();
         assert!((first.kinetic - KINETIC).abs() <= 1e-12 * KINETIC);
 
-        let coarse = path(&mut backend_, tbf.clone(), &first, DT, STEPS);
-        let fine = path(&mut backend_, tbf, &first, DT / 2.0, 2 * STEPS);
+        let coarse = path(&mut backend_, tbf.clone(), &first, DT, steps);
+        let fine = path(&mut backend_, tbf, &first, DT / 2.0, 2 * steps);
         for (dt, path) in [(DT, &coarse), (DT / 2.0, &fine)] {
             for (n, t) in path.iter().enumerate().skip(1) {
                 for (j, u) in t.record.overlap.iter().enumerate() {
@@ -859,6 +860,75 @@ mod one_tbf {
             "dt² law: excursions {e10:e} at dt {DT}, {e5:e} at dt {}, ratio {ratio}",
             DT / 2.0
         );
+        coarse
+    }
+
+    #[test]
+    fn energy_is_conserved_on_s1_of_ethylene() {
+        let Some(pyscf) = backend("energy_is_conserved_on_s1_of_ethylene") else {
+            return;
+        };
+        conserved(pyscf, ethylene::problem(), hessian::ethylene_s0(), STEPS);
+    }
+
+    /// The least share of either active orbital in the π p functions of C and
+    /// N: over half, so neither is more a σ orbital than a π one.
+    const PI_BAR: f64 = 0.5;
+
+    /// `examples/methaniminium.toml`'s molecule at its S0 minimum.
+    fn methaniminium() -> (Problem, Vec<f64>) {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        let c = Config::load(&examples.join("methaniminium.toml")).unwrap();
+        (c.problem(), c.geometry().unwrap())
+    }
+
+    /// Methaniminium for 200 a.u., to ethylene's bar; its active orbitals are
+    /// π and π* at every step.
+    #[test]
+    fn energy_is_conserved_on_s1_of_methaniminium() {
+        let Some(pyscf) = backend("energy_is_conserved_on_s1_of_methaniminium") else {
+            return;
+        };
+        let (problem, x0) = methaniminium();
+        let path = conserved(pyscf.again(), problem.clone(), x0, 20);
+        let mut least = f64::INFINITY;
+        for (n, t) in path.iter().enumerate() {
+            let (a, _) = pyscf.pi_share(&problem, &t.converged, &[0, 1]).unwrap();
+            assert!(a > PI_BAR, "step {n}: {a} of an active orbital is pi");
+            least = least.min(a);
+        }
+        println!("least pi share of an active orbital over the path: {least:.4}");
+    }
+
+    /// `Pyscf::pi_share` tells π from σ. At the minima of ethylene, turned out
+    /// of every plane of the axes, and of methaniminium both active orbitals
+    /// are π; with a σ orbital of the core in the place of either, the least
+    /// share is 0 and the most still a π orbital's.
+    #[test]
+    fn the_active_orbitals_are_pi_and_a_sigma_one_is_seen() {
+        let Some(pyscf) = backend("the_active_orbitals_are_pi_and_a_sigma_one_is_seen") else {
+            return;
+        };
+        let turned = ethylene::turned(&hessian::ethylene_s0(), &[1.0, 2.0, -0.5], 40.0);
+        for (problem, x) in [(ethylene::problem(), turned), methaniminium()] {
+            let made = pyscf.evaluate(&problem, &settings(), &x, &Want::default(), None);
+            let mut point = made.unwrap().converged;
+            let (least, most) = pyscf.pi_share(&problem, &point, &[0, 1]).unwrap();
+            println!("{:?}: pi shares {least:.4} to {most:.4}", problem.symbols);
+            assert!(least > 0.9 && most < 1.0 + 1e-12, "{least} {most}");
+            // 16 electrons: orbitals 0 to 6 doubly occupied, 7 and 8 active.
+            for active in [7, 8] {
+                let mut mixed = point.clone();
+                for row in mixed.mo.data.chunks_exact_mut(point.mo.cols) {
+                    row.swap(6, active);
+                }
+                let (least, most) = pyscf.pi_share(&problem, &mixed, &[0, 1]).unwrap();
+                assert!(least < 1e-6 && most > 0.9, "{active}: {least} {most}");
+            }
+            assert!(pyscf.pi_share(&problem, &point, &[0, 6]).is_err());
+            point.geometry.truncate(3);
+            assert!(pyscf.pi_share(&problem, &point, &[0, 1]).is_err());
+        }
     }
 }
 

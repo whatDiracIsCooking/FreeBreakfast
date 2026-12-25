@@ -1,5 +1,5 @@
-//! Spawning on ethylene, SA-2-CASSCF(2,2)/6-31G*: one TBF on S1 from
-//! `spawning::beside_seam`, run by `fb_aims::run::start`, its elements at
+//! Spawning on ethylene, SA-2-CASSCF(2,2)/6-31G*, or with `--system` on a
+//! config file's molecule: one TBF on S1 from `spawning::beside_seam`, run by `fb_aims::run::start`, its elements at
 //! the centroid or the TBFs' centres (README, "Spawning on ethylene").
 //!
 //! ```text
@@ -13,6 +13,7 @@
 //!     [--tested spawn] [--parent-floor X] [--flip refuse] [--prune-population 1e-3]
 //!     [--prune-time 200]
 //!     [--workers 1] [--wall S] [--stop-file F] [--norm-step X] [--norm-run X]
+//!     [--system CONFIG] [--index I]
 //! ```
 //!
 //! `--mode` is `vector`, `overlap` or `crude`, `--direction` `coupling`,
@@ -52,6 +53,13 @@
 //! by default). `--siblings` and `--siblings-overlap` (`spawning::siblings`) are
 //! refused: this run has no potential for them to go with.
 //!
+//! `--system CONFIG` takes the molecule from an `aims` config's `[system]`, and
+//! the start, its state and its masses from its `[sampling]` and `[dynamics]`:
+//! sample `--index`, the file's by default, as `aims run` starts it (README, "A
+//! second molecule"). Every other setting stays this binary's own flag. A
+//! resumed run names it again, and is refused another molecule than `--out`'s
+//! `system.txt`.
+//!
 //! The run writes into `--out`: `populations.txt` (per point `t`, the norm
 //! and each state's population over it), `tbfs.txt` and `amplitudes.txt`
 //! (per point and TBF) and a checkpoint every `--every` points; `--resume`
@@ -74,11 +82,14 @@ use fb_aims::run::{self, Counted, Ended, Files, Prune, StoppedBy};
 use fb_aims::selection::Selection;
 use fb_aims::spawn::{Direction, Spawning, Tested};
 use fb_aims::trajectory::Flip;
-use fb_aims_pyscf::config;
+use fb_aims_pyscf::config::{self, Config, Start};
 use fb_aims_pyscf::pool::{self, Backend};
-use fb_aims_pyscf::spawning::{self, STATES};
+use fb_aims_pyscf::spawning;
 use fb_aims_pyscf::trajectory::per_coordinate;
 use fb_aims_pyscf::{Converged, Frame, Pyscf, Settings, ethylene, hessian};
+
+/// The file in `--out` that says whose run it is.
+const SYSTEM: &str = "system.txt";
 
 struct Args {
     dt: f64,
@@ -111,6 +122,8 @@ struct Args {
     stop_file: Option<PathBuf>,
     norm_step: Option<f64>,
     norm_run: Option<f64>,
+    system: Option<PathBuf>,
+    index: Option<u64>,
 }
 
 const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap|crude] \
@@ -120,7 +133,8 @@ const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap|cru
     [--seed S] [--substeps N] [--no-repeated] [--propagator midpoint|orthonormal] [--cut C] \
     [--frame space|follow] [--curvature HESSIAN] [--refuse-by basis|state] [--swarm N] [--swarm-scale X] [--stop P] \
     [--tested spawn|entry|path] [--parent-floor X] [--flip refuse|follow] [--prune-population X] [--prune-time T] \
-    [--workers K] [--wall S] [--stop-file F] [--norm-step X] [--norm-run X]";
+    [--workers K] [--wall S] [--stop-file F] [--norm-step X] [--norm-run X] \
+    [--system CONFIG] [--index I]";
 
 fn parse() -> Result<Args, String> {
     let mut args = Args {
@@ -154,6 +168,8 @@ fn parse() -> Result<Args, String> {
         stop_file: None,
         norm_step: None,
         norm_run: None,
+        system: None,
+        index: None,
     };
     let mut siblings = None;
     let (mut selection, mut epsilon) = ("none".to_owned(), spawning::SELECTION_EPSILON);
@@ -220,6 +236,8 @@ fn parse() -> Result<Args, String> {
             "--prune-time" => {
                 args.prune.get_or_insert_default().time = value.parse().map_err(|e| bad(&e))?;
             }
+            "--system" => args.system = Some(PathBuf::from(value)),
+            "--index" => args.index = Some(value.parse().map_err(|e| bad(&e))?),
             "--workers" => args.workers = value.parse().map_err(|e| bad(&e))?,
             "--wall" => args.wall = Some(value.parse().map_err(|e| bad(&e))?),
             "--stop-file" => args.stop_file = Some(PathBuf::from(value)),
@@ -269,6 +287,9 @@ fn parse() -> Result<Args, String> {
     spawning::siblings(siblings, false).map_err(flag)?;
     config::deadline(args.wall, Instant::now()).map_err(flag)?;
     pool::share(args.threads, args.workers, 1, pool::cores()).map_err(flag)?;
+    if args.index.is_some() && args.system.is_none() {
+        return Err("--index is a sample of --system's file".to_owned());
+    }
     if args.swarm == 0 {
         return Err("--swarm 0: no TBF".to_owned());
     }
@@ -307,12 +328,13 @@ fn main() -> ExitCode {
     }
 }
 
-/// `args.swarm` TBFs on S1 about `packet`, which is projected onto them, at
+/// `args.swarm` TBFs on `state` of `states` about `packet`, which is projected onto them, at
 /// the run's cut.
 fn swarm(
     args: &Args,
     counted: &mut Counted<Backend>,
     packet: &Gaussian,
+    (state, states): (usize, usize),
     masses: &[f64],
     settings: &run::Settings,
 ) -> Result<Basis<Converged>, Box<dyn std::error::Error>> {
@@ -336,15 +358,65 @@ fn swarm(
         swarm.captured,
         swarm.amplitudes
     );
-    let basis = run::swarm(counted, &swarm, 1, masses, STATES, settings)?;
+    let basis = run::swarm(counted, &swarm, state, masses, states, settings)?;
     Ok(basis.with_screen(CENTROID_SCREEN))
 }
 
 fn go(args: &Args, start: Instant) -> Result<u8, Box<dyn std::error::Error>> {
-    let problem = ethylene::problem();
+    let config = args.system.as_deref().map(Config::load).transpose()?;
+    let problem = config
+        .as_ref()
+        .map_or_else(ethylene::problem, Config::problem);
+    let (symbols, states) = (problem.symbols.clone(), problem.nstates);
+    let kept = args.out.join(SYSTEM);
+    let system = format!("{problem:?}\n");
+    if args.resume {
+        // The checkpoint fits any molecule of as many atoms and basis functions.
+        // A run made before this file was has none.
+        if let Ok(held) = std::fs::read_to_string(&kept)
+            && held != system
+        {
+            let kept = kept.display();
+            return Err(format!("--resume: {kept} is a run of {held}, not of {system}").into());
+        }
+    }
+    let (name, state, drawn) = match (&args.system, &config) {
+        (Some(path), Some(c)) => {
+            let (index, state) = (
+                args.index.unwrap_or(c.sampling.index),
+                c.dynamics.initial_state,
+            );
+            let name = format!(
+                "{}, {}, sample {index} on S{state}",
+                path.display(),
+                problem.level()
+            );
+            (name, state, Some(c.start(index)?))
+        }
+        _ => {
+            let name = format!(
+                "ethylene SA-2-CASSCF(2,2)/6-31G*, one TBF on S1 beside the seam (twist {}°, \
+                 pyramidalisation {}°, at {} and {} °/a.u.)",
+                spawning::TWIST,
+                spawning::PYRAMIDALISATION,
+                spawning::TWIST_RATE,
+                spawning::PYRAMIDALISATION_RATE
+            );
+            (name, 1, None)
+        }
+    };
     let pyscf = Pyscf::new()?;
-    let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols)?);
-    let widths = Widths::default().per_coordinate(&problem.symbols)?;
+    let (gaussian, masses) = match drawn {
+        Some(Start {
+            gaussian, masses, ..
+        }) => (gaussian, masses),
+        None => {
+            let masses = per_coordinate(&hessian::masses(&pyscf, &symbols)?);
+            let widths = Widths::default().per_coordinate(&symbols)?;
+            let (x0, p0) = spawning::beside_seam(&masses);
+            (Gaussian::new(x0, p0, 0.0, widths), masses)
+        }
+    };
     let settings = spawning::settings(args.dt, args.time, args.mode, args.direction);
     let settings = run::Settings {
         elements: args.elements,
@@ -384,14 +456,9 @@ fn go(args: &Args, start: Instant) -> Result<u8, Box<dyn std::error::Error>> {
         stop_file: args.stop_file.clone(),
     };
     println!(
-        "ethylene SA-2-CASSCF(2,2)/6-31G*, one TBF on S1 beside the seam (twist {}°, \
-         pyramidalisation {}°, at {} and {} °/a.u.), mode {:?}, direction {:?}, elements {:?}, \
-         dt {} a.u. to t = {}, refinement {:?}, selection {:?}, {} amplitude substeps, \
+        "{name}, mode {:?}, direction {:?}, elements {:?}, dt {} a.u. to t = {}, \
+         refinement {:?}, selection {:?}, {} amplitude substeps, \
          repeated spawning {}, {} PySCF threads, into {}",
-        spawning::TWIST,
-        spawning::PYRAMIDALISATION,
-        spawning::TWIST_RATE,
-        spawning::PYRAMIDALISATION_RATE,
         args.mode,
         args.direction,
         args.elements,
@@ -433,21 +500,23 @@ fn go(args: &Args, start: Instant) -> Result<u8, Box<dyn std::error::Error>> {
         }
         ended
     } else {
-        let (x0, p0) = spawning::beside_seam(&masses);
-        let gaussian = Gaussian::new(x0, p0, 0.0, widths);
+        let on = (state, states);
         let mut basis = if args.swarm == 1 {
-            spawning::basis(&mut counted, gaussian, 1, &masses, &settings)?
+            run::alone(&mut counted, gaussian, state, &masses, states, &settings)?
+                .with_screen(CENTROID_SCREEN)
         } else {
-            swarm(args, &mut counted, &gaussian, &masses, &settings)?
+            swarm(args, &mut counted, &gaussian, on, &masses, &settings)?
         };
         if let Some(path) = &args.curvature {
             let k = Hessian::load(path)?;
-            if k.symbols != ethylene::problem().symbols {
+            if k.symbols != symbols {
                 return Err(format!("--curvature {}: another molecule's", path.display()).into());
             }
             basis = basis.with_curvature(k.matrix);
         }
-        run::start_overlapping(&mut counted, basis, STATES, &settings, &files)?
+        std::fs::create_dir_all(&args.out)?;
+        std::fs::write(&kept, system)?;
+        run::start_overlapping(&mut counted, basis, states, &settings, &files)?
     };
     let wall = began.elapsed().as_secs_f64();
     let outcome = match ended {
@@ -510,7 +579,7 @@ fn go(args: &Args, start: Instant) -> Result<u8, Box<dyn std::error::Error>> {
         outcome.basis.norm(),
         outcome.norm_drift,
         outcome.norm_bound,
-        outcome.populations(STATES)
+        outcome.populations(states)
     );
     println!(
         "largest centroid |d| {:.3e}; smallest eigenvalue of S {:.3e}",

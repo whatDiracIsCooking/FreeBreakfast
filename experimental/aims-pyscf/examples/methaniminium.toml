@@ -1,0 +1,37 @@
+# Methaniminium, CH2NH2+, from S1, SA-2-CASSCF(2,2)/6-31G* (README, "A second
+# molecule"). The active pair is pi and pi* at the minimum and in 4 of the first
+# 10 samples, sigma and pi* in the other 6: S1 is that pair's state. Atomic units; paths are relative to this
+# file's directory.
+
+[system]
+atoms = ["C", "N", "H", "H", "H", "H"]   # the first two hydrogens on carbon
+charge = 1
+basis = "6-31g*"
+ncas = 2
+nelecas = 2
+two_s = 0
+states = 2
+geometry = "methaniminium-s0.geometry"   # `aims minimum` writes it, `aims hessian` reads it
+
+[minimum]
+start = "methaniminium-start.geometry"
+state = 0
+
+[dynamics]             # in mode "crude" by the orthonormal propagator, the defaults
+initial_state = 1      # S1, the vertical excitation of each S0 sample
+dt = 10.0
+time = 2480.0          # 60 fs
+
+[sampling]
+hessian = "methaniminium-s0.hessian"     # `aims hessian` writes it
+seed = 7078
+index = 4              # the first that keeps pi and pi* to its first child
+
+[output]
+dir = "methaniminium-runs"
+every = 5
+
+[analysis]
+bonds = [[0, 1]]
+dihedrals = [[2, 0, 1, 4]]
+pyramidalisations = [[0, 1, 2, 3], [1, 0, 4, 5]]

@@ -31,10 +31,11 @@ backend", below).
 | `ethylene` | The probe's and the tests' molecule: SA-2-CASSCF(2,2)/6-31G*, D2h geometry, seeded displacements |
 | `src/bin/probe.rs` | The timings below: `cargo run --release --locked --bin probe [threads]` |
 | `trajectory` | One TBF on one state over `SaCasscf`: `momentum` (the seeded start), `begin`, `advance`, each giving a `Record` ("One TBF") |
-| `src/bin/trajectory.rs` | One TBF on ethylene, a line per step ("One TBF") |
+| `src/bin/trajectory.rs` | One TBF on ethylene, a line per step ("One TBF"), or with `--system` on a config file's molecule ("A second molecule") |
+| `Pyscf::pi_share` | How far a point's active orbitals are the π ones of given atoms ("A second molecule") |
 | `spawning` | `fb_aims::run` over `SaCasscf`: `settings` (in a mode, along a direction, `mode` and `direction` reading them by name; `elements` reading the elements), `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
 | `ethylene::pyramidalised` | The twisted and pyramidalised geometry the start is beside |
-| `src/bin/spawn.rs` | The spawning run, into a directory: populations and TBFs per point, checkpoints ("Spawning on ethylene") |
+| `src/bin/spawn.rs` | The spawning run, into a directory: populations and TBFs per point, checkpoints ("Spawning on ethylene"), or with `--system` on a config file's molecule ("A second molecule") |
 | `spawning::{frame, propagator, own_elements, curvature, refuse_by}` | The settings mode `"crude"` brings, each read by name and refused by name where it does not apply ("Mode `Crude`") |
 | `spawning::members` | A swarm about the packet, for `spawn --swarm` ("Mode `Crude`") |
 | `spawning::refine` | A step refinement checked, for `[dynamics.refine]` and `spawn --refine-*` ("Step refinement") |
@@ -2748,6 +2749,120 @@ timeout 420 ../target/release/aims run w.toml --index 9 --threads 2 --resume  # 
 step are the times between the checkpoint's writes (`every = 1`), its counts of TBFs and
 evaluations the checkpoint's own. The pieces were cut
 by `timeout`, which loses the step in hand; `--wall` does not.
+
+## A second molecule (`examples/methaniminium.toml`, `--system`, #7078)
+
+Methaniminium, CH2NH2⁺, SA-2-CASSCF(2,2)/6-31G*, charge +1: ethylene's electrons with
+another nucleus.
+
+**S1 at this level is not one state.** At the S0 minimum it is ππ*, from the RHF's
+highest occupied and lowest empty orbitals, which are π and π*. But a σπ* state lies
+below it in this molecule, and a CASSCF over σ and π* averages lower than one over π and
+π*. At the committed minimum, orbitals by their parity in the molecular plane (PySCF
+directly):
+
+| Average, active orbitals | mean, hartree | excitations, eV (oscillator strength from S0) |
+|---|---|---|
+| SA-2-CAS(2,2), π and π* | −94.205163 | ππ* 10.46 (0.496) |
+| SA-2-CAS(2,2), σ and π* | −94.216475 | σπ* 8.93 (0) |
+| SA-3-CAS(4,3), σ, π and π* | −94.152939 | σπ* 9.49 (0), ππ* 10.61 (0.500) |
+
+The plane keeps the first where it is at the minimum. A sample is off the plane, and the CASSCF goes
+where the average is lower. Of samples 0 to 9 at t = 0, four are ππ* (1, 4, 5 and 7, their
+gaps 8.8 to 10.4 eV) and six σπ* (0, 2, 3, 6, 8 and 9, 7.6 to 9.2 eV). Each comes to the same
+energies, to 1e-6 hartree, from the RHF, from the minimum's orbitals carried there, and from those carried in
+8 steps: it is the space and not the start. So an ensemble of this file mixes two photoreactions
+by the draw, and is not one to read. A level that has both states is the third row's, with
+ππ* its S2; it converges from the RHF at all ten samples. It is not run here.
+
+`Pyscf::pi_share` says which: each active orbital's share in the p functions of C and
+N along the normal of the atom's three nearest, in Löwdin-orthonormal AOs, the least
+and the largest over every rotation of the active pair. At the minimum 0.966 and
+0.986 (ethylene 0.970 and 0.986); with σ in the pair the least is near 0.
+`trajectory --pi 0,1` prints both a step.
+
+**The minimum and the Hessian** (2026-12-25, 2 PySCF threads): `aims minimum` from
+`methaniminium-start.geometry`, off every symmetry, 18 gradient calls, 36 s, to 7.6e-9
+hartree/bohr on an atom; planar within 7e-9 bohr, E₀ = −94.397439. `aims hessian`, 37 calls,
+60 s, asymmetry 1.08e-5: **12 real modes**, 1036, 1059, 1331, 1464, 1560, 1718, 1914,
+2491, 3367, 3495, 3707 and 3813 cm⁻¹, the six rigid motions within 6 cm⁻¹ of 0.
+
+**One TBF on S1 for 200 a.u.** (`tests::one_tbf::energy_is_conserved_on_s1_of_methaniminium`,
+in the default run) is "One TBF"'s test at this minimum, its bar and its checks: the largest
+excursion of the total energy at dt = 10 is 7.56e-5 hartree against Verlet's estimate 1.08e-4 (0.70
+of it), at dt = 5 1.89e-5, ratio 4.00; smallest overlap diagonal 0.9937. The active
+pair is π and π* at every step, least share 0.951.
+
+**The runs to the first child**, `aims run`, mode `"crude"`, dt = 10, `Λ_spawn` 1e-3,
+stopped every 5 points (2026-12-25, release, one PySCF run at a time, tests beside it):
+
+| | sample 4, S1 ππ* | sample 0, S1 σπ* |
+|---|---|---|
+| least π share, t = 0 to the spawn | 0.947 | 0.0000 to 0.15 |
+| **first child** made at t, a.u. | **380** (9.2 fs) | **440** (10.6 fs) |
+| between states | S1 → S0 | S1 → S0 |
+| joined at t; steps back | 280; 10 | 350; 9 |
+| excursion going back, and Verlet's estimate | 2.19e-4, 3.47e-4 | 3.40e-4, 7.97e-4 |
+| S1 − S0 where it joined and at the spawn, eV | 3.39, 0.90 | 4.93, 3.57 |
+| evaluations, with a coupling, overlaps | 202, 168, 216 | 159, 123, 71 |
+| warm starts retried cold | 0 | 0 |
+| TBFs at the stop | 9 | 7 |
+| population of S0, at the last point final | 0.227 at t = 380 | 0 at t = 390 |
+| wall, s | 541 | 466 |
+
+The evaluations are up to the stop, points 40 and 45, so they hold the children made in the rebuilt
+interval as well: before the first one a step is one evaluation, and 5 points take 15 to 23 s. On
+sample 4 all the evaluations but some 40 were made in the last interval, 421 s of the
+541. Beside the seam S0 and S1 come to 0.90 eV on sample 4's S1 path at t = 380 and
+part again.
+
+```bash
+cd examples; aims=../target/release/aims      # OMP_NUM_THREADS=2
+$aims minimum methaniminium.toml; $aims hessian methaniminium.toml
+for i in 4 0; do                              # each piece 7 minutes at most
+  $aims run methaniminium.toml --index $i --stop 5
+  for p in 10 15 20 25 30 35 40; do $aims run methaniminium.toml --index $i --stop $p --resume; done
+  ../target/release/trajectory --system methaniminium.toml --index $i --pi 0,1 --steps 60
+done; $aims run methaniminium.toml --index 0 --stop 45 --resume
+```
+
+**What nothing refuses**: sample 1 is ππ* at t = 0 (least share 0.92) and σπ* one step later
+(0.001). S1 falls 0.052 hartree in it and the total energy 0.050, a state's overlap over the
+step is 0.19, and neither `trajectory` nor `aims run` stops: only `[dynamics.refine]` looks
+at a step's energy (`trajectory --index 1 --pi 0,1 --steps 3`).
+
+**`--system <config>`** gives `spawn` and `trajectory` the molecule of an `aims` file;
+ethylene is what they run without it. `trajectory` starts at `system.geometry` with
+its seeded momentum on `dynamics.initial_state`, or with `--index I` at sample `I` as
+`aims run` does, which it follows to the first child. `spawn` starts at sample `--index`
+(the file's by default); its other settings stay its own flags, `--curvature` among
+them. It writes the molecule to `<out>/system.txt` and refuses to resume another's.
+
+**What was ethylene's in the backend:**
+
+- *The start*: `spawning::beside_seam`, `spawning::STATES`, `hessian::ethylene_s0` and
+  the atom counts in `spawn` and `trajectory`. Fixed by `--system`. There is no start
+  beside this molecule's seam.
+- *The active orbitals' choice*: none is made. They are the RHF's highest occupied and
+  lowest empty, and then the lowest average's. It is right for ethylene, which has no σ this
+  near, and not here. **Not fixed**: with two states no start tried holds π (above).
+  `pi_share` shows it, and no run checks it.
+- *The energy estimate of a back-propagation* (`fb_aims::spawn`'s `shadow_term`) made its two
+  gradients beside each point cold. Sample 0's first child, going back from t = 440, failed on it:
+  `back-propagation of the child of t = 440: evaluation refused: electronic structure
+  not converged in 101 iterations`, every time, at `max_cycle_macro` 100. There (t = 350, bohr:
+  C −0.015398 −0.031056 −1.257323, N 0.045388 0.068134 1.324940, H −0.387943 1.756828
+  −2.486725, −0.219920 −1.604984 −3.292943, −0.646782 1.808338 2.506035, −0.194858
+  −1.399905 2.359814) the call from the RHF heads for the π pair (share 0.89) and stands still, while
+  the child's own warm call takes 5 iterations. **Fixed in a line**: the two are warm
+  from the point. The cold call there still does not converge.
+- *The frame* that follows the nuclei, the masses, the charge and the widths (N 19.0 bohr⁻²
+  is in `fb_aims`' table) needed nothing.
+- `probe`, `follow`, `diabats` and `hessian` still are ethylene's alone, and
+  `spawning::basis` is SA-2's.
+
+`tests/methaniminium.rs`: the twelve modes, the refusals by name (neither needs PySCF), and two steps of
+`spawn --system` beside the same two of `aims run`, every number within 1e-7.
 
 ## Build and run
 
