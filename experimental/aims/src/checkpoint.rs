@@ -37,7 +37,7 @@ use crate::gaussian::Gaussian;
 use crate::refine::{Refine, Rejections, Trigger};
 use crate::run::{Prune, Removed};
 use crate::selection::{Selected, Selection};
-use crate::spawn::{Back, Direction, Refusal, Spawn, Spawning, Tested};
+use crate::spawn::{Back, Beside, Direction, Refusal, Spawn, Spawning, Tested};
 use crate::trajectory::{Flip, Tbf};
 
 /// The latest generation's file name in a run's directory.
@@ -577,8 +577,10 @@ fields!(Spawning {
     span,
     tested,
     parent_floor;
-    potential_threshold
+    potential_threshold,
+    beside
 });
+fields!(Beside { each_side, overlap });
 fields!(Back {
     steps,
     energy_excursion,
@@ -592,7 +594,8 @@ fields!(Spawn {
     state,
     energy_error,
     back,
-    decoherence
+    decoherence;
+    beside
 });
 fields!(Record {
     largest_coupling,
@@ -929,6 +932,10 @@ mod tests {
         trip(Refusal::Apart(0.25));
         trip(Spawning {
             potential_threshold: Some(0.1),
+            beside: Some(Beside {
+                each_side: 3,
+                overlap: 0.85,
+            }),
             ..Spawning::new(Direction::Momentum)
         });
         for envelope in [Envelope::Constant, Envelope::SinSquared { duration: 50.0 }] {

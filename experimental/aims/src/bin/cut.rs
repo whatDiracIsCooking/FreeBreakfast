@@ -15,7 +15,7 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
 
-use fb_aims::basis::{Coupling, Elements};
+use fb_aims::basis::{Coupling, Elements, Propagator};
 use fb_aims::electronic::{Eigenvectors, Signs, Surrogate};
 use fb_aims::field::{Envelope, Pulse};
 use fb_aims::gaussian::Gaussian;
@@ -23,7 +23,7 @@ use fb_aims::grid::{Axis, Packet, Snapshot, Wavepacket};
 use fb_aims::lvc::{LvcSurrogate, Vectors};
 use fb_aims::model::{Cut, Diabatic, Lvc};
 use fb_aims::run::{Counted, Ensemble, Settings, alone, ensemble, pool, run, wigner};
-use fb_aims::spawn::{Direction, Spawning};
+use fb_aims::spawn::{Beside, Direction, Spawning};
 
 /// The issue's sample count and the run's one seed.
 const SAMPLES: usize = 50;
@@ -169,17 +169,29 @@ fn main() {
     }
 }
 
+/// How one row of [`crossing`] is run: the mode and its elements, the threshold, the
+/// children beside the first and the propagator.
+type Case = (Coupling, Elements, f64, Option<Beside>, Propagator);
+
 /// The crossing's gated `Spawning::potential_threshold`.
 const MIXING: f64 = 0.1;
+/// Its gated `Spawning::beside`: #6839's seven children, 0.8 apart in momentum,
+/// `exp(−0.8²/8α)` at the packet's width of 0.5.
+const BESIDE: Beside = Beside {
+    each_side: 3,
+    overlap: 0.85,
+};
 /// The issue's bar beyond three standard errors on the population that crosses,
 /// an estimate: the size of the cuts' own departures.
 const CROSSING_BAR: f64 = 0.03;
 
 /// `models/crossing.toml`, whose coupling is a potential between its two
 /// diabats, a block each: the population of state 0 after one passage, 50
-/// samples from state 1, against the grid's of the same model whole. The rows
-/// at the gated threshold are held to the issue's bars; those at others and at
-/// a tenth of the coupling, with the Landau-Zener value, are not.
+/// samples from state 1, against the grid's of the same model whole: by one
+/// child a crossing, and by [`BESIDE`] in orthonormal coordinates. The second's
+/// rows at the gated threshold are held to the issue's bars; those at others, with
+/// other children beside the first, and at a tenth of the coupling, with the
+/// Landau-Zener value, are not.
 fn crossing(threads: usize) {
     let pool = pool(threads);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/crossing.toml");
@@ -197,9 +209,9 @@ fn crossing(threads: usize) {
     let mut all = true;
     let thresholds = [MIXING, 0.05, 0.2, 0.5, 1.0];
     let tenths = thresholds.map(|x| x / 10.0);
-    for (name, model, thresholds) in [
-        ("the coupling", &whole, thresholds),
-        ("a tenth of it", &tenth, tenths),
+    for (name, model, thresholds, extra) in [
+        ("the coupling", &whole, thresholds, [0.02, 0.07, 0.15]),
+        ("a tenth of it", &tenth, tenths, [0.002, 0.007, 0.015]),
     ] {
         let s = pool.install(|| readout(model));
         let reference = s.diabatic[LOWER] / s.norm;
@@ -208,48 +220,91 @@ fn crossing(threads: usize) {
             model.w0()[1],
             landau_zener(model)
         );
-        println!("{HEADER}   d asked  capped  verdict");
-        for (n, threshold) in thresholds.into_iter().enumerate() {
-            let gated = name == "the coupling" && n == 0;
-            for mode in [Coupling::Vector, Coupling::Overlap] {
-                for elements in [Elements::Centroid, Elements::Centres] {
-                    // The rest at one row each: the four agree to the digits printed.
-                    if !gated && (mode, elements) != (Coupling::Vector, Elements::Centroid) {
-                        continue;
-                    }
-                    let spawning = Spawning {
-                        potential_threshold: Some(threshold),
-                        ..Spawning::new(Direction::Momentum)
-                    };
-                    let s = settings(mode, spawning, DT, elements);
-                    let e = pool.install(|| crossings(model, &s));
-                    let r = summarize(&e);
-                    let asked: usize = e.evaluations.iter().map(|c| c.coupling).sum();
-                    let outcomes = e.outcomes.iter();
-                    let capped = outcomes
-                        .filter(|o| o.basis.tbfs().len() == spawning.cap)
-                        .count();
-                    let pass = (r.mean - reference).abs() <= 3.0 * r.stderr + CROSSING_BAR
-                        && r.energy <= 1e-12
-                        && asked == 0;
-                    all &= pass || !gated;
-                    let verdict = match (gated, pass) {
-                        (false, _) => "(not gated)",
-                        (true, true) => "PASS",
-                        (true, false) => "FAIL",
-                    };
-                    let label = format!("{threshold}");
-                    println!(
-                        "{} {asked:>9} {capped:>7}  {verdict} {elements:?}",
-                        line(mode, &label, &r, reference)
-                    );
-                }
+        println!("{HEADER}   d asked  capped  evals  verdict");
+        let mut row = |label: &str, rule: Case, gated: bool| {
+            let (mode, elements, threshold, beside, propagator) = rule;
+            let spawning = Spawning {
+                potential_threshold: Some(threshold),
+                beside,
+                ..Spawning::new(Direction::Momentum)
+            };
+            let s = Settings {
+                propagator,
+                ..settings(mode, spawning, DT, elements)
+            };
+            let e = pool.install(|| crossings(model, &s));
+            // Those beside a first child have not its energy.
+            let first = (e.outcomes.iter().flat_map(|o| &o.spawns))
+                .filter(|s| s.beside.is_none())
+                .map(|s| s.energy_error.abs())
+                .fold(0.0, f64::max);
+            let r = Row {
+                energy: first,
+                ..summarize(&e)
+            };
+            let asked: usize = e.evaluations.iter().map(|c| c.coupling).sum();
+            let evaluations: usize = e.evaluations.iter().map(|c| c.total).sum();
+            let capped = (e.outcomes.iter())
+                .filter(|o| o.basis.tbfs().len() == spawning.cap)
+                .count();
+            let pass = (r.mean - reference).abs() <= 3.0 * r.stderr + CROSSING_BAR
+                && r.energy <= 1e-12
+                && asked == 0;
+            all &= pass || !gated;
+            let verdict = match (gated, pass) {
+                (false, _) => "(not gated)",
+                (true, true) => "PASS",
+                (true, false) => "FAIL",
+            };
+            println!(
+                "{} {asked:>9} {capped:>7} {:>6}  {verdict} {elements:?}",
+                line(mode, label, &r, reference),
+                evaluations / SAMPLES,
+            );
+        };
+        let (vector, centroid) = (Coupling::Vector, Elements::Centroid);
+        let orthonormal = Propagator::Orthonormal { cut: 1e-6 };
+        println!("one child, by the threshold:");
+        for x in thresholds {
+            let case = (vector, centroid, x, None, Propagator::Midpoint);
+            row(&format!("{x}"), case, false);
+        }
+        println!("{BESIDE:?}, orthonormal, by the threshold:");
+        let centres = Elements::Centres;
+        for x in thresholds.into_iter().chain(extra) {
+            let gated = name == "the coupling" && x == thresholds[0];
+            let mut run = |mode, elements| {
+                let case = (mode, elements, x, Some(BESIDE), orthonormal);
+                row(&format!("{x}"), case, gated);
+            };
+            run(vector, centres);
+            // The rest at one row each: the four agree to the digits printed.
+            if gated {
+                run(vector, centroid);
+                run(Coupling::Overlap, centres);
+                run(Coupling::Overlap, centroid);
             }
         }
+        if name != "the coupling" {
+            continue;
+        }
+        // The region is open at the start there, so that no child joins late.
+        let early = thresholds[1];
+        println!("others beside it at the threshold {early}, each side and overlap:");
+        for overlap in [0.6, 0.85] {
+            for each_side in 1..=3 {
+                let beside = Some(Beside { each_side, overlap });
+                let case = (vector, centres, early, beside, orthonormal);
+                row(&format!("{each_side} {overlap}"), case, false);
+            }
+        }
+        println!("{BESIDE:?} at the threshold {early}, midpoint:");
+        let case = (vector, centres, early, Some(BESIDE), Propagator::Midpoint);
+        row("mid", case, false);
     }
     println!(
-        "\nbar: |Δ grid| <= 3 stderr + {CROSSING_BAR} at the threshold {MIXING}, child energy \
-         within 1e-12, no d asked: {}",
+        "\nbar: |Δ grid| <= 3 stderr + {CROSSING_BAR} with {BESIDE:?} at the threshold {MIXING}, a first \
+         child's energy within 1e-12, no d asked: {}",
         if all { "PASS" } else { "FAIL" }
     );
 }

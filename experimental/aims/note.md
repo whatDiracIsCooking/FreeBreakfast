@@ -642,6 +642,12 @@ zero at one momentum. No gradient of `W` is asked for.
   with `P_LZ` the integral without the fading, what the whole wavefunction
   gives. The rest needs child Gaussians at other momenta: it is the basis's
   error, not the element's, which is exact for a constant `W`.
+- **Children beside the first (#6927)** are those: at its centre and phase where it is
+  made, at `P + kΔ û`, `û` along the difference of the two forces, in which the pair
+  parts, and `Δ` from the overlap of neighbours, `|S^χ| = exp(−Δ² Σ_k û_k²/8α_k)`.
+  Their classical energies differ from the parent's. That is no error: the wave
+  packet that crosses has a spread of them, and what the equations conserve is
+  `c†Hc`.
 - **Mode `Crude`** has no such element. Its rows (§1) expand `Ĥ_el` to first
   order about a centre, and the potential's row would need `∇W`; at zeroth order
   beside first it would be neither form. It is refused.

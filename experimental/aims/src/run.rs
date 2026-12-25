@@ -347,7 +347,9 @@ struct Watch {
 
 /// Per TBF, per state (empty towards its own); under a field that makes
 /// children, per state again by the field, state J's at `states + J`: its
-/// child's [`Key::Spawn`], [`Made`] and [`Regions`] are then no coupling's.
+/// child's [`Key::Spawn`], [`Made`] and [`Regions`] are then no coupling's. The
+/// numbers from `2 states` on are no watch's: [`decided`] and [`Made`] use them for
+/// the children made beside another.
 type History = Vec<Vec<Watch>>;
 
 /// The watch that is `j` ([`History`]) once two of the `states` have exchanged.
@@ -459,6 +461,14 @@ fn record_light<C: Clone>(
 
 /// The coupling regions whose first child is made: (parent, state, entry).
 type Regions = HashSet<(usize, usize, Tick)>;
+
+/// Whether the region of TBF `i`'s watch `j` that began at `entry` is decided in
+/// `first`: it has its first child, or holds the time `i` itself was made beside
+/// another ([`Spawning::beside`]), marked by a watch past the last ([`History`]).
+fn decided(first: &Regions, (i, j, entry): (usize, usize, Tick), states: usize) -> bool {
+    first.contains(&(i, j, entry))
+        || (first.iter()).any(|&(k, l, made)| (k, l) == (i, j + 2 * states) && entry <= made)
+}
 
 /// The basis, the watches, the regions and the TBFs' identities at one
 /// point, after that point's spawns.
@@ -1036,7 +1046,9 @@ fn back_reach<C: Clone, E: Electronic<Carried = C>>(
 /// runs on from there; what the run had made after `t_0` is made again. With
 /// [`Spawning::repeated`], the parent then spawns at each later point of the
 /// same region where no TBF on the state overlaps the would-be child above
-/// [`spawn::OVERLAP_CAP`], the child joining there.
+/// [`spawn::OVERLAP_CAP`], the child joining there. Where the coupling is a
+/// potential, [`Spawning::beside`] makes more with the first, spread in momentum;
+/// they make none at the crossing they were made at.
 ///
 /// With [`Refine::coupling`] above 0, an interval with a region open at its
 /// start (any TBF's `Λ` towards any state above the threshold) is taken at
@@ -1220,6 +1232,12 @@ impl<C: Clone> State<C> {
             "the settings' field is the basis's"
         );
         check_overlaps(settings.mode, memo);
+        if let Some(beside) = settings.spawning.beside {
+            assert!(
+                beside.overlap > 0.0 && beside.overlap < 1.0,
+                "the overlap of children beside each other is between 0 and 1"
+            );
+        }
         let direction = settings.spawning.direction;
         if settings.spawning.potential_threshold.is_some()
             && direction != Direction::Momentum
@@ -1534,9 +1552,10 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     let from = s.basis.tbfs()[i].state();
                     spawning.threshold_of(!memo.derivative_coupled(from, j))
                 };
-                if !spawn::is_maximum(last, threshold) || !s.first.insert((i, j, entry)) {
+                if !spawn::is_maximum(last, threshold) || decided(&s.first, (i, j, entry), states) {
                     continue;
                 }
+                s.first.insert((i, j, entry));
                 let start = if spawning.back_propagation {
                     entry.min(from)
                 } else {
@@ -1571,13 +1590,22 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                         continue;
                     }
                 };
-                let energy_error = child.energy() - parent.energy();
-                let decoherence = selection::decoherence_time(
-                    &parent.motion().force,
-                    &child.motion().force,
-                    &parent.gaussian().width,
-                );
-                let id = memo.child(parent_id, j, (from, made_in), start);
+                // Its neighbours in momentum, where the coupling is a potential.
+                let beside = match spawning.beside {
+                    Some(rule) if !lit && !memo.derivative_coupled(parent.state(), j) => {
+                        rule.of(parent, &child)
+                    }
+                    _ => vec![],
+                };
+                let refuse_beside = |child: &Gaussian| {
+                    let x = spawn::nearest(&on(at, j), child);
+                    if !later && x > spawn::OVERLAP_CAP {
+                        return Some(spawn::Refusal::Overlapped(x));
+                    }
+                    let x = Pair::new(parent.gaussian(), child).overlap().norm();
+                    (spawning.parent_floor.is_some_and(|floor| x < floor))
+                        .then_some(spawn::Refusal::Apart(x))
+                };
                 // The run's own steps from `start` to `from`, latest first:
                 // each from its end, at the finer of its two ends' levels.
                 let points: Vec<Tick> = s
@@ -1586,73 +1614,127 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     .map(|x| x.0)
                     .filter(|&p| start <= p && p <= from)
                     .collect();
-                let back: Vec<(f64, usize)> = points
+                let steps: Vec<(f64, usize)> = points
                     .windows(2)
                     .rev()
                     .map(|w| (w[1].time(dt), w[0].level.max(w[1].level)))
                     .collect();
-                memo.scope(Some(Key::Back {
-                    child: id,
-                    point: from,
-                }));
+                let family = std::iter::once((None, child))
+                    .chain(beside.into_iter().map(|(q, child)| (Some(q), child)));
+                let mut made = vec![];
+                let mut refused = vec![];
                 let mut rejected = Rejections::default();
-                let mut path = vec![];
-                let back = spawn::back_refined(
-                    memo,
-                    child,
-                    &back,
-                    dt,
-                    (settings.refine.as_ref(), settings.flip),
-                    &mut rejected,
-                    |t| {
-                        if spawning.tested == Tested::Path {
-                            path.push(t.clone());
-                        }
-                    },
-                );
-                memo.scope(None);
-                let (child, back) = back.map_err(|halt| match halt {
-                    Halt::Failed(error) => Error::Back { time: t, error },
-                    Halt::Floor(f) => Error::Floor(f),
-                })?;
-                if later {
-                    path.push(child.clone());
-                }
-                if !path.is_empty() {
-                    let first = s.snapshots.partition_point(|x| x.0 < start);
-                    let passed = &s.snapshots[first..][..path.len()];
-                    let x = back_reach(memo, passed, &path, id, &settings);
-                    let x = x.map_err(|e| Error::Spawn {
-                        time: t,
-                        error: e.into(),
-                    })?;
-                    if x > spawn::OVERLAP_CAP {
-                        let refusal = if later {
-                            spawn::Refusal::AtEntry(x)
+                for (member, (offset, child)) in family.enumerate() {
+                    if offset.is_some() {
+                        let full = joining + made.len();
+                        let refusal = if full >= spawning.cap {
+                            Some(spawn::Refusal::Capped(full))
                         } else {
-                            spawn::Refusal::OnPath(x)
+                            refuse_beside(child.gaussian())
                         };
-                        s.refusals.push((t, refusal));
-                        s.track.rejections += rejected;
-                        continue;
+                        if let Some(refusal) = refusal {
+                            refused.push(refusal);
+                            continue;
+                        }
                     }
+                    let energy_error = child.energy() - parent.energy();
+                    let decoherence = selection::decoherence_time(
+                        &parent.motion().force,
+                        &child.motion().force,
+                        &parent.gaussian().width,
+                    );
+                    // Labels from `2 states` on are the neighbours': under it
+                    // are the states', and a field's.
+                    let label = if member == 0 {
+                        j
+                    } else {
+                        j + states * (member + 1)
+                    };
+                    let id = memo.child(parent_id, label, (from, made_in), start);
+                    memo.scope(Some(Key::Back {
+                        child: id,
+                        point: from,
+                    }));
+                    let mut path = vec![];
+                    let back = spawn::back_refined(
+                        memo,
+                        child,
+                        &steps,
+                        dt,
+                        (settings.refine.as_ref(), settings.flip),
+                        &mut rejected,
+                        |t| {
+                            if spawning.tested == Tested::Path {
+                                path.push(t.clone());
+                            }
+                        },
+                    );
+                    memo.scope(None);
+                    let (child, back) = back.map_err(|halt| match halt {
+                        Halt::Failed(error) => Error::Back { time: t, error },
+                        Halt::Floor(f) => Error::Floor(f),
+                    })?;
+                    if later {
+                        path.push(child.clone());
+                    }
+                    if !path.is_empty() {
+                        let first = s.snapshots.partition_point(|x| x.0 < start);
+                        let passed = &s.snapshots[first..][..path.len()];
+                        let x = back_reach(memo, passed, &path, id, &settings);
+                        let x = x.map_err(|e| Error::Spawn {
+                            time: t,
+                            error: e.into(),
+                        })?;
+                        if x > spawn::OVERLAP_CAP {
+                            refused.push(if later {
+                                spawn::Refusal::AtEntry(x)
+                            } else {
+                                spawn::Refusal::OnPath(x)
+                            });
+                            // None is made beside a first child that is refused.
+                            if member == 0 {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                    let spawn = Spawn {
+                        time: t,
+                        joined: start.time(dt),
+                        parent: i,
+                        child: joining + made.len(),
+                        state: j % states,
+                        energy_error,
+                        back,
+                        decoherence,
+                        beside: offset,
+                    };
+                    made.push((spawn, child, id));
+                }
+                if made.is_empty() {
+                    s.refusals.extend(refused.into_iter().map(|r| (t, r)));
+                    s.track.rejections += rejected;
+                    continue;
                 }
                 s.back_to(memo, start);
                 s.track.rejections += rejected;
                 s.first.insert((i, region, entry));
-                s.spawns.push(Spawn {
-                    time: t,
-                    joined: start.time(dt),
-                    parent: i,
-                    child: s.basis.tbfs().len(),
-                    state: j % states,
-                    energy_error,
-                    back,
-                    decoherence,
-                });
-                s.basis.add(child);
-                s.history.push(watches(states, &settings));
-                memo.ids.push(id);
+                // At the time the others joined, which a later rebuild that keeps
+                // those keeps too.
+                let joined = start.time(dt);
+                s.refusals.extend(refused.into_iter().map(|r| (joined, r)));
+                for (spawn, child, id) in made {
+                    // It crosses as its parent does and where it was made: with
+                    // children of its own there it would fill the basis.
+                    if spawn.beside.is_some() {
+                        let back_to = s.basis.tbfs()[i].state();
+                        s.first.insert((spawn.child, back_to + 2 * states, from));
+                    }
+                    s.spawns.push(spawn);
+                    s.basis.add(child);
+                    s.history.push(watches(states, &settings));
+                    memo.ids.push(id);
+                }
                 s.prepare(memo, start)?;
                 let last = s.snapshots.len() - 1;
                 s.snapshots[last].2 = (
@@ -1711,6 +1793,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                                     &child.motion().force,
                                     &parent.gaussian().width,
                                 ),
+                                beside: None,
                             });
                             s.basis.add(child);
                             s.history.push(watches(states, &settings));
@@ -1760,7 +1843,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             let entries = history.iter().enumerate().flat_map(|(i, h)| {
                 (h.iter().enumerate()).filter_map(move |(j, w)| Some((i, j, w.entry?)))
             });
-            (entries.filter(|r| !first.contains(r)).map(|r| r.2)).min()
+            (entries.filter(|&r| !decided(first, r, states)).map(|r| r.2)).min()
         };
         let grid = |t: Tick| Tick::grid(t.n);
         let mut frontier = grid(undecided(&s.history, &s.first).unwrap_or(next));
@@ -1887,7 +1970,8 @@ fn prune<C: Clone, E: Electronic>(
     let shares = mark_dead(&mut s.track, &s.basis, point, rule);
     let time = point.time(s.settings.dt);
     let undecided = s.history.iter().enumerate().any(|(i, h)| {
-        (h.iter().enumerate()).any(|(j, w)| w.entry.is_some_and(|e| !s.first.contains(&(i, j, e))))
+        (h.iter().enumerate())
+            .any(|(j, w)| (w.entry).is_some_and(|e| !decided(&s.first, (i, j, e), s.states)))
     });
     // A spawn's indices are those of the basis it joined, so that a removal
     // at the same time would leave in doubt which came first.
@@ -3162,6 +3246,7 @@ mod tests {
     use crate::initial::{self, Placement};
     use crate::lvc::Vectors;
     use crate::model::Cut;
+    use crate::spawn::Beside;
 
     /// The issue's gated bars other than the population, on a reduced
     /// ensemble (4 samples, the binary's seed, dt = 2 to t = 900) so that it
@@ -6414,6 +6499,7 @@ mod tests {
                 verlet_bar: 0.0,
             },
             decoherence: 0.0,
+            beside: None,
         });
         assert_eq!(left(&mut state, at), both, "a child joined there");
         assert_eq!(left(&mut state, Tick::grid(2)), (1, vec![1]));
@@ -6710,6 +6796,77 @@ mod tests {
         assert!((seven - exact).abs() < 0.01, "{seven} {exact}");
     }
 
+    /// #6927: the children beside the first are made with it, the nearest first:
+    /// at the same times, their momenta at the spawn the steps of their overlap
+    /// apart and their energies not the parent's. They make none of their own at
+    /// the crossing, the basis's cap takes the outer ones first, and one refused is
+    /// told at the time they joined. They give more of the population than the
+    /// one child, in every mode, and none is made without a potential.
+    #[test]
+    fn children_are_made_beside_a_potentials_first() {
+        for (mode, elements) in [
+            (Coupling::Vector, Elements::Centroid),
+            (Coupling::Overlap, Elements::Centres),
+        ] {
+            let (s, mut settings) = diabats(mode, elements);
+            settings.time = 900.0;
+            settings.propagator = Propagator::Orthonormal { cut: 1e-6 };
+            let ran = |cap, beside, keep| {
+                let mut settings = settings;
+                settings.spawning.cap = cap;
+                settings.spawning.beside = beside;
+                let mut s = Counted::new(s.clone());
+                let basis = towards(&mut s, &settings);
+                run_kept(&mut s, None, basis, 2, &settings, keep).unwrap()
+            };
+            let six = Some(Beside {
+                each_side: 3,
+                overlap: 0.85,
+            });
+            let (one, seven) = (ran(20, None, true), ran(20, six, true));
+            assert_eq!((one.spawns.len(), seven.spawns.len()), (1, 7));
+            let first = &seven.spawns[0];
+            assert_eq!(first, &one.spawns[0]);
+            assert!(first.beside.is_none() && first.energy_error.abs() <= 1e-12);
+            // exp(−Δ²/8α) at α = 0.5.
+            let step = (-4.0 * 0.85_f64.ln()).sqrt();
+            for (k, s) in seven.spawns[1..].iter().enumerate() {
+                let q = [-1.0, 1.0, -2.0, 2.0, -3.0, 3.0][k] * step;
+                assert!((s.beside.unwrap() - q).abs() <= 1e-12, "{s:?}");
+                assert_eq!((s.time, s.joined), (first.time, first.joined));
+                assert_eq!((s.parent, s.child, s.state), (0, k + 2, 0));
+                assert!(s.energy_error.abs() > 1e-3, "{s:?}");
+            }
+            let [one, more] = [&one, &seven].map(|o| o.populations(2)[0]);
+            assert!(more > one + 0.03, "{mode:?}: {one} {more}");
+
+            let again = ran(20, six, false);
+            assert_eq!(again.spawns, seven.spawns);
+            assert_eq!(again.basis.amplitudes(), seven.basis.amplitudes());
+
+            let capped = ran(4, six, true);
+            assert_eq!(capped.spawns, seven.spawns[..3]);
+            let full = (first.joined, spawn::Refusal::Capped(4));
+            let told = capped.refusals.iter().filter(|r| **r == full).count();
+            assert_eq!(told, 4, "{:?}", capped.refusals);
+        }
+        // A pair with a d_IJ keeps its one.
+        let model = diabats(Coupling::Vector, Elements::Centroid)
+            .0
+            .model()
+            .clone();
+        let (_, mut settings) = diabats(Coupling::Vector, Elements::Centroid);
+        settings.spawning.beside = Some(Beside {
+            each_side: 3,
+            overlap: 0.85,
+        });
+        let mut s = LvcSurrogate::new(model, Signs::Seeded(6927));
+        let basis = towards(&mut s, &settings);
+        let o = run(&mut s, basis, 2, &settings).unwrap();
+        assert!(!o.spawns.is_empty());
+        assert!(o.spawns.iter().all(|s| s.beside.is_none()));
+    }
+
     /// #6839: another direction than the momentum is refused by its name where a
     /// potential makes children, before any step, and only there.
     #[test]
@@ -6788,17 +6945,30 @@ mod tests {
             coupling: 2,
             ..Refine::default()
         };
-        for (mode, refine) in [Coupling::Vector, Coupling::Overlap]
-            .into_iter()
-            .flat_map(|m| [None, Some(quarter)].map(|r| (m, r)))
-        {
+        let six = Some(Beside {
+            each_side: 3,
+            overlap: 0.85,
+        });
+        for (mode, refine, beside) in [
+            (Coupling::Vector, None, None),
+            (Coupling::Vector, Some(quarter), None),
+            (Coupling::Overlap, None, None),
+            (Coupling::Overlap, Some(quarter), None),
+            (Coupling::Vector, None, six),
+            (Coupling::Overlap, Some(quarter), six),
+        ] {
             let (s, mut settings) = diabats(mode, Elements::Centroid);
             settings.refine = refine;
+            settings.spawning.beside = beside;
             let begin = |name: &str, stop| {
                 let mut s = Counted::new(s.clone());
                 let basis = towards(&mut s, &settings);
                 let files = Files {
-                    dir: root.join(format!("{mode:?}-{}-{name}", refine.is_some())),
+                    dir: root.join(format!(
+                        "{mode:?}-{}-{}-{name}",
+                        refine.is_some(),
+                        beside.is_some()
+                    )),
                     every: 0,
                     stop,
                 };
