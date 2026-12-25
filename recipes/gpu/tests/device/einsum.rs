@@ -5,8 +5,9 @@
 //! `beta = 1` among them; the amplitudes' division by their denominators;
 //! the contraction over every spec the CCSD prototype's `ccsd.rs` writes,
 //! an outer product with no summed index (`"ia,jb->ijab"`) among them, and
-//! over block operands and a block target; and a scratch a byte short of
-//! `contract_bytes` refused.
+//! over block operands and a block target; a scratch a byte short of
+//! `contract_bytes` refused; and `most_bytes` over seeded lists of
+//! contractions, the most of their `contract_bytes` or the first refusal.
 
 #![allow(
     clippy::disallowed_methods,
@@ -15,26 +16,11 @@
 )]
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
-use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
+use fb_recipes::einsum::{Block, contract, contract_bytes, most_bytes, permute};
 use fb_recipes::{divide_t1, divide_t2};
-
-/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
-/// `n` seeded numbers in [-1, 1).
-fn seeded(n: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n).map(|_| uniform(&mut state)).collect()
-}
 
 /// `values` on GPU 0, through `stream`, synced; one element for none, so
 /// an empty tensor still has an address.
@@ -89,7 +75,7 @@ impl Host {
             whole: whole.to_vec(),
             at: at.to_vec(),
             dims: dims.to_vec(),
-            data: seeded(whole.iter().product(), seed),
+            data: Seeded::splitmix64(seed).uniform(whole.iter().product()),
         }
     }
 
@@ -226,10 +212,18 @@ fn the_divisions_match_the_hosts_within_a_rounding() {
     let held = gpu.lock().unwrap();
     let stream = held.stream();
     let (o, v) = (5, 7);
-    let eps_occ: Vec<f64> = seeded(o, 3).iter().map(|x| -1.25 + 0.75 * x).collect();
-    let eps_vir: Vec<f64> = seeded(v, 5).iter().map(|x| 1.75 + 1.25 * x).collect();
-    let t1 = seeded(o * v, 7);
-    let t2 = seeded(o * o * v * v, 11);
+    let eps_occ: Vec<f64> = Seeded::splitmix64(3)
+        .uniform(o)
+        .iter()
+        .map(|x| -1.25 + 0.75 * x)
+        .collect();
+    let eps_vir: Vec<f64> = Seeded::splitmix64(5)
+        .uniform(v)
+        .iter()
+        .map(|x| 1.75 + 1.25 * x)
+        .collect();
+    let t1 = Seeded::splitmix64(7).uniform(o * v);
+    let t2 = Seeded::splitmix64(11).uniform(o * o * v * v);
     let d_occ = upload(&budget, stream, &eps_occ);
     let d_vir = upload(&budget, stream, &eps_vir);
     let mut d_t1 = upload(&budget, stream, &t1);
@@ -564,4 +558,70 @@ fn a_spec_that_is_no_pairwise_contraction_is_refused() {
         assert_eq!(refused.kind, ErrorKind::InvalidConfig, "{spec}: {refused}");
     }
     assert_eq!(contract_bytes("ia,ja->ij", &ov, &ov, &oo).unwrap(), 8 * 12);
+}
+
+/// One seeded pairwise contraction: up to two free letters of each
+/// operand and two summed, each of extent 1 to 4, each term's letters in
+/// a drawn order, each block whole or a block of a larger tensor; one in
+/// eight has a target of the wrong rank, which `contract_bytes` refuses.
+fn drawn(seeded: &mut Seeded) -> (String, [Block; 3]) {
+    let mut draw = |n: u64| (seeded.next_u64() % n) as usize;
+    let (free_a, summed, free_b) = (draw(3), draw(3), draw(3));
+    let letters: Vec<(char, usize)> = ('a'..='z')
+        .take(free_a + summed + free_b)
+        .map(|c| (c, 1 + draw(4)))
+        .collect();
+    let (fa, rest) = letters.split_at(free_a);
+    let (k, fb) = rest.split_at(summed);
+    let mut term = |parts: &[&[(char, usize)]]| {
+        let mut t: Vec<(char, usize)> = parts.concat();
+        for i in (1..t.len()).rev() {
+            t.swap(i, draw(i as u64 + 1));
+        }
+        let dims: Vec<usize> = t.iter().map(|x| x.1).collect();
+        let block = if draw(2) == 0 {
+            Block::whole(&dims)
+        } else {
+            let whole: Vec<usize> = dims.iter().map(|d| d + 1).collect();
+            Block::of(&whole, &vec![1; dims.len()], &dims)
+        };
+        (t.iter().map(|x| x.0).collect::<String>(), block)
+    };
+    let (sa, a) = term(&[fa, k]);
+    let (sb, b) = term(&[k, fb]);
+    let (so, mut out) = term(&[fa, fb]);
+    if draw(8) == 0 {
+        out = Block::whole(&[1; 5][..so.len() + 1]);
+    }
+    (format!("{sa},{sb}->{so}"), [a, b, out])
+}
+
+/// `most_bytes` over a seeded list of contractions is the most of their
+/// `contract_bytes`, 0 for none, and the first one's refusal when any
+/// refuses: 512 lists of up to six.
+#[test]
+fn most_bytes_is_the_most_contract_bytes_over_seeded_lists() {
+    let mut seeded = Seeded::splitmix64(6865);
+    for _ in 0..512 {
+        let len = (seeded.next_u64() % 7) as usize;
+        let list: Vec<(String, [Block; 3])> = (0..len).map(|_| drawn(&mut seeded)).collect();
+        let specs = list.iter().map(|(s, [a, b, out])| (s.as_str(), a, b, out));
+        let each: Result<Vec<usize>, _> = specs
+            .clone()
+            .map(|(s, a, b, out)| contract_bytes(s, a, b, out))
+            .collect();
+        match (most_bytes(specs), each) {
+            (Ok(most), Ok(each)) => {
+                assert_eq!(most, each.into_iter().max().unwrap_or(0), "{list:?}");
+            }
+            (Err(got), Err(want)) => {
+                assert_eq!(
+                    (got.kind, got.message),
+                    (want.kind, want.message),
+                    "{list:?}"
+                );
+            }
+            (got, want) => panic!("{list:?}: most_bytes {got:?}, each {want:?}"),
+        }
+    }
 }

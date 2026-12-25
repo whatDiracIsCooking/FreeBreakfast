@@ -17,7 +17,8 @@
 //!   `[M, K]` and `[K, N]` by the permute unless it already lies so, one
 //!   gemm, and the product added into the target in the target's order, by
 //!   the gemm itself when that order is the product's. Its scratch is the
-//!   caller's, sized by [`contract_bytes`] at budgeting.
+//!   caller's, sized by [`contract_bytes`] at budgeting, and by
+//!   [`most_bytes`] for a list of contractions run in turn in one scratch.
 //!
 //! Every call runs on the caller's guard and its stream, over
 //! `fb_core_gpu::budget`'s buffers or slices cut from them, and only
@@ -38,4 +39,4 @@ mod contraction;
 pub use crate::bindings::FB_RECIPES_PERMUTE_MAX_RANK;
 pub use crate::launch::einsum::permute;
 pub use block::Block;
-pub use contraction::{contract, contract_bytes};
+pub use contraction::{contract, contract_bytes, most_bytes};

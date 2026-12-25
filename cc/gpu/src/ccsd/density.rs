@@ -31,7 +31,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
-use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
+use fb_recipes::einsum::{Block, contract, most_bytes, permute};
 
 /// The closed-shell DF-CCSD gradient's density phase, cut from the device
 /// bytes its caller grants: the ladder family's virtual block width and
@@ -2158,16 +2158,14 @@ fn slot<'s, 'p>(
         .ok_or_else(|| Error::config(format!("the density phase's slot {k} is in use")))
 }
 
-/// The largest scratch, in doubles, any of `ops`' contractions takes;
-/// `None` when one is no contraction of its blocks.
+/// [`most_bytes`] over `ops`' contractions, in doubles; `None` when one is
+/// no contraction of its blocks.
 fn scratch_len(ops: &[Op]) -> Option<usize> {
-    ops.iter().try_fold(0, |most, op| match op {
-        Op::Contract(_, spec, (_, a), (_, b), _, (_, _, out)) => {
-            let bytes = contract_bytes(spec, a, b, out).ok()?;
-            Some(most.max(bytes / size_of::<f64>()))
-        }
-        _ => Some(most),
-    })
+    let contractions = ops.iter().filter_map(|op| match op {
+        Op::Contract(_, spec, (_, a), (_, b), _, (_, _, out)) => Some((*spec, a, b, out)),
+        _ => None,
+    });
+    Some(most_bytes(contractions).ok()? / size_of::<f64>())
 }
 
 /// Enqueue `ops` on `gpu`'s stream in order over `slots` and `inputs`
