@@ -49,7 +49,7 @@ the propagator, and a file names another.
 
 | Setting | Default | Use | Why (sections of `measurements.md`) |
 |---|---|---|---|
-| Mode | none | `Crude` | On pyrazine, the one model with a bath, it is 0.047 and 0.061 from the grid in the two populations (rms over 120 fs), and over the same samples at the same evaluations to 2 % `Vector` 0.147 and 0.228 and `Overlap` 0.180 and 0.278 ("The modes at the TBFs' own centres, and the cap"). On the cuts it is no better than they are, and on the cone its lead is under two standard errors: one model carries the choice |
+| Mode | none | `Crude` | On pyrazine it is 0.047 and 0.061 from the grid in the two populations (rms over 120 fs), and over the same samples at the same evaluations to 2 % `Vector` 0.147 and 0.228 and `Overlap` 0.180 and 0.278 ("The modes at the TBFs' own centres, and the cap"). Three of four drawn models with a bath side with it over both, and the fourth is undecided ("The choice of mode on the family"). On the cuts it is no better than they are, and on the cone its lead is under two standard errors |
 | `Elements` | `Centroid` | `Centres` where `Vector` or `Overlap` is run on a real backend | 6.3 and 3.5 times fewer evaluations on the cone for 2e-4 in the population, and no nearer or further on pyrazine by more than a standard error in `Vector` ("Elements from the TBFs' own centres"). `Crude` has its own |
 | `Propagator` | `Midpoint` | `Orthonormal { cut: 1e-6 }` with `Crude` | Keeps the norm to rounding and runs a near-dependent basis. `Midpoint` loses 1.3e-4 of the norm on the wide cut at dt = 2, and 6.4 % on ethylene at dt = 10 (`experimental/aims-pyscf/README.md`, "Mode `Crude`"). No table shows a better population |
 | Refusal rule, `Spawning::span` | on | on | From one TBF the two rules are within a standard error ("The engine on pyrazine"). For a swarm it is the wrong one, and the other is less wrong, not right |
@@ -59,9 +59,16 @@ the propagator, and a file names another.
 | `Settings::substeps` | 1 | 1; 4 where the electronic step is dear | "What the amplitude step costs" |
 | Start | one TBF | independent samples | No swarm tried on pyrazine is nearer in both populations, and none converges ("Does the basis converge to the grid?") |
 
-**What the choice rests on.** One model with a bath carries the choice of mode. On
-it about 0.05 to 0.06 rms remains in mode `Crude`, and raising the cap from 20 to
-60 takes a quarter of that.
+**What the choice rests on.** Five models with a bath carry the choice of mode:
+pyrazine and the four drawn ones, 0 to 3. Pyrazine and three of the four side with
+`Crude` over both other modes, by 2.9 standard errors or more in both populations.
+Model 0, whose packet comes back to the upper state, is undecided: `Crude` leads
+there too, but over `Vector` by 1.99 standard errors in S1 where the criterion
+asked for more than 2. None is against it. It is the best of the three and not near:
+0.05 to 0.06 rms remains on pyrazine, of which raising the cap from 20 to 60 takes
+a quarter, 0.06 to 0.10 on 1 to 3, and 0.20 and 0.12 on 0. The comparison is
+over the samples that reach the end, which up to 9 of 50 on a drawn model do not
+("The choice of mode on the family").
 
 **What it does not do.**
 
@@ -70,17 +77,20 @@ it about 0.05 to 0.06 rms remains in mode `Crude`, and raising the cap from 20 t
   default refusal rule, is the wrong rule (it starves the state spawned to) and
   its other setting fails at 33 TBFs. Raising the cap on a sample's TBFs lowers
   the error, and has not been shown to settle it.
-- **Its error is known on one model.** On pyrazine the lower state stays 0.06 to
-  0.12 short from 58 fs on, five standard errors or more, so more samples do not
-  help; a cap of 60 leaves about three quarters of the error. A lifetime from it
-  wants that beside it.
+- **Its error differs from model to model**, and is known on five.
+  On pyrazine the lower state stays 0.06 to 0.12 short from 58 fs on, five standard
+  errors or more, so more samples do not help; a cap of 60 leaves about three
+  quarters of the error. On two of the drawn models it is 0.09 to 0.13 short, and it
+  misses a packet that comes back: on model 0 at 77 fs S1 is 0.64 where the grid's
+  is 0.24. A lifetime from it wants that beside it.
 - **It gives no coherence.** Independent samples have none, and a swarm's
   `⟨ψ(0)|Ψ(t)⟩` and its density's node behind an intersection are not to be
   relied on.
 - **A TBF that runs through the intersection itself is refused** (a root flip)
   unless asked otherwise: its state exchanges whole in one step. Independent
-  samples lose 1 to 3 in 100 to it on pyrazine, a lattice centred on the symmetry
-  plane every run. `Settings::flip` follows it ("A state that exchanges whole").
+  samples lose 1 to 3 in 100 to it on pyrazine and 1 to 9 in 50 on the drawn models,
+  whose intersections are nearer; a lattice centred on the symmetry plane, every
+  run. `Settings::flip` follows it ("A state that exchanges whole").
 
 **What is not known**, in order of value:
 
@@ -96,8 +106,9 @@ it about 0.05 to 0.06 rms remains in mode `Crude`, and raising the cap from 20 t
 5. Whether a refusal that looks at more of the child's path than the spawn does
    better than either rule: `Spawning::tested` and `Spawning::parent_floor` below
    are built and not measured.
-6. Whether a second model with a bath makes the same choice of mode; four are drawn
-   for it, with their grids ("A family of drawn models").
+6. Whether the choice of mode holds on the samples that are lost to a root flip,
+   and where the packet comes back: the one such model of five is the one
+   undecided, and no mode follows the return.
 7. The spread of a pyrazine swarm, one draw a row.
 8. Whether a selection pays on a system that comes apart. On pyrazine, which is
    bound, it does not, up to an `epsilon` of 1e-3.
@@ -319,7 +330,8 @@ cut in momentum:** each axis's momenta past 7 are taken out by the factor
 `exp(−(p/7)⁸)` and the rest normalized (`banded` in `bin/bath.rs`). The seam is so
 near that the state's jump behind it puts more than 1e-8 at the edge of any box
 tried within 2 fs, and what the cut takes is 3e-4 to 1.2e-3 of the norm.
-Convergence and the curves: `measurements.md`, "The family's grids".
+Convergence and the curves: `measurements.md`, "The family's grids". What the three
+modes give on them: "The choice of mode on the family", there.
 
 ## Evaluations kept across a rebuild
 
@@ -858,7 +870,7 @@ bit), openfms's `remove_dead`; `Prune::default()` is a `population` of 1e-3 and 
 - **With a selection** the selection goes first, and scales to the norm as pruned.
 - A checkpoint holds the clocks, the sum and the removals.
 
-**It buys nothing on pyrazine**, the one model with a bath: over 30 samples in mode
+**It buys nothing on pyrazine**, the one model it was tried on: over 30 samples in mode
 `Crude` it removes two TBFs in all, and the evaluations and both populations are
 what they are without it. The model is bound, so its TBFs stay within reach of each
 other. It is for a system that comes apart, and none has been measured

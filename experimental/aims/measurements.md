@@ -378,6 +378,74 @@ $B --model models/family/0.toml --rule span --elements centres    # the tables b
   modes finished, so it says nothing of the hard ones. How many each mode lost is
   given, and `Crude`'s error with and without the samples the other lost.
 
+**What was measured** (2026-12-24 and 25; 50 to 270 s a row on 3 threads, other work
+on the box). A run's mean over the samples that finished; an error is against the
+mode's own start's grid:
+
+| Model | Run | finished | evaluations | overlaps | S1 | lower adiabatic |
+|---|---|---|---|---|---|---|
+| 0 | `Crude`, span | 42 of 50 | 17632 | 145776 | 0.196 ± 0.009 | 0.118 ± 0.008 |
+| | `Vector`, centres | 43 | 17901 | 0 | 0.221 ± 0.010 | 0.139 ± 0.008 |
+| | `Overlap`, centres | 41 | 17925 | 0 | 0.233 ± 0.009 | 0.142 ± 0.009 |
+| 1 | `Crude`, span | 44 | 17160 | 142436 | 0.057 ± 0.011 | 0.084 ± 0.014 |
+| | `Vector`, centres | 44 | 17453 | 0 | 0.140 ± 0.021 | 0.238 ± 0.034 |
+| | `Overlap`, centres | 44 | 17464 | 0 | 0.133 ± 0.019 | 0.232 ± 0.032 |
+| 2 | `Crude`, span | 49 | 15632 | 122111 | 0.089 ± 0.010 | 0.095 ± 0.010 |
+| | `Vector`, centres | 48 | 15860 | 0 | 0.148 ± 0.018 | 0.218 ± 0.024 |
+| | `Overlap`, centres | 49 | 15881 | 0 | 0.183 ± 0.015 | 0.265 ± 0.022 |
+| 3 | `Crude`, span | 43 | 18701 | 164279 | 0.055 ± 0.004 | 0.086 ± 0.012 |
+| | `Vector`, centres | 43 | 18823 | 0 | 0.125 ± 0.014 | 0.316 ± 0.038 |
+| | `Overlap`, centres | 44 | 18879 | 0 | 0.124 ± 0.014 | 0.319 ± 0.039 |
+
+Over the samples that finished in both:
+
+| Model | beside | samples | population | `Crude` | the other | margin | errors combined | margin over it | paired error |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | `Vector` | 40 | S1 | 0.1930 ± 0.0089 | 0.2204 ± 0.0106 | 0.0274 | 0.0138 | **1.99** | 0.0081 |
+| | | | lower | 0.1157 ± 0.0077 | 0.1383 ± 0.0081 | 0.0226 | 0.0112 | 2.02 | 0.0079 |
+| | `Overlap` | 38 | S1 | 0.1910 ± 0.0088 | 0.2336 ± 0.0097 | 0.0426 | 0.0131 | 3.3 | 0.0095 |
+| | | | lower | 0.1137 ± 0.0076 | 0.1422 ± 0.0089 | 0.0285 | 0.0117 | 2.4 | 0.0092 |
+| 1 | `Vector` | 44 | S1 | 0.0567 ± 0.0111 | 0.1398 ± 0.0206 | 0.0830 | 0.0234 | 3.5 | 0.0175 |
+| | | | lower | 0.0844 ± 0.0135 | 0.2377 ± 0.0343 | 0.1533 | 0.0368 | 4.2 | 0.0288 |
+| | `Overlap` | 43 | S1 | 0.0558 ± 0.0113 | 0.1327 ± 0.0189 | 0.0769 | 0.0220 | 3.5 | 0.0177 |
+| | | | lower | 0.0836 ± 0.0137 | 0.2304 ± 0.0326 | 0.1469 | 0.0353 | 4.2 | 0.0286 |
+| 2 | `Vector` | 48 | S1 | 0.0888 ± 0.0100 | 0.1478 ± 0.0179 | 0.0590 | 0.0205 | 2.9 | 0.0143 |
+| | | | lower | 0.0956 ± 0.0104 | 0.2181 ± 0.0242 | 0.1225 | 0.0263 | 4.7 | 0.0185 |
+| | `Overlap` | 49 | S1 | 0.0887 ± 0.0098 | 0.1831 ± 0.0148 | 0.0944 | 0.0178 | 5.3 | 0.0137 |
+| | | | lower | 0.0952 ± 0.0102 | 0.2645 ± 0.0216 | 0.1692 | 0.0239 | 7.1 | 0.0184 |
+| 3 | `Vector` | 41 | S1 | 0.0574 ± 0.0045 | 0.1229 ± 0.0140 | 0.0655 | 0.0147 | 4.5 | 0.0126 |
+| | | | lower | 0.0894 ± 0.0127 | 0.3106 ± 0.0391 | 0.2212 | 0.0411 | 5.4 | 0.0320 |
+| | `Overlap` | 41 | S1 | 0.0563 ± 0.0045 | 0.1200 ± 0.0144 | 0.0637 | 0.0151 | 4.2 | 0.0133 |
+| | | | lower | 0.0886 ± 0.0128 | 0.3067 ± 0.0407 | 0.2181 | 0.0427 | 5.1 | 0.0338 |
+
+- **Three of the four side with `Crude`** (1, 2 and 3), over both other modes, by 2.9
+  to 7.1 standard errors, for the same evaluations to 2 %. **None is against it, and
+  model 0 is undecided:** it sides over `Overlap`, and over `Vector` its margin in S1
+  is 1.99 standard errors where the criterion asks for more than 2. All sixteen
+  margins are positive; by the paired error, which was not the criterion, model
+  0's are 2.8 to 4.5 of it.
+- **What sets model 0 apart**, one model and so no more than a description: its
+  packet comes back. After 39 fs the grid's lower adiabatic population falls again to
+  0.43, where on 1, 2 and 3 it stays over 0.84, and at 77 fs its S1 is 0.24 where
+  the three modes give 0.61 to 0.64. All three miss that return, so all three
+  are far off and the margin is a small part of the error. It also has the smallest
+  coupling and gap of the four and the nearest seam (0.117 and 0.633 eV, 2.35
+  widths).
+- **`Crude` itself is not near the grid.** Its rms is 0.055 to 0.196 in S1 and 0.084
+  to 0.118 in the lower state, pyrazine's 0.047 and 0.061. On 1 and 2 its lower state
+  is 0.09 to 0.13 short from 58 fs on, five standard errors or so and more.
+- **The samples lost.** 1 to 9 of 50 a row, 22 of 200 in each mode, all of them root
+  flips, where pyrazine, whose seam is further, lost 1 to 3 of 100. No mode loses
+  more than another in all, and 14 samples are lost in all three, most as the
+  initial TBF's own state turns. **The comparison is biased towards the easy
+  samples**, and what the modes do on the others is not known. Two looks
+  at it: `Crude`'s error without the samples the other mode lost differs by at most
+  0.005 from its error with them; and with every sample counted for as long as it
+  ran in both, all sixteen margins stay positive, 0.019 to 0.215, none lower by
+  more than 0.012.
+- Not measured: the flips followed (`Settings::flip`), the other refusal rule, and a
+  cap over 20, which every run but a few of model 2's fills.
+
 ## Pruning dead TBFs (`bath samples --prune`, #6830)
 
 `Prune::default()` (a population under 1e-3 and no overlap over 1e-3 for 200 a.u.)
