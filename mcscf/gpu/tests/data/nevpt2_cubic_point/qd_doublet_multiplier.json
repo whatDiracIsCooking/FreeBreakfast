@@ -1,0 +1,94 @@
+{
+  "guard": {
+    "sc": [
+      0.18160477000451072,
+      -0.00001608856370599268
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_doublet_multiplier_sc.npy": "dc3c20c0b79f226845f006d8b7a9387355accc586c1251b60026de4d82a15a99",
+    "tests/data/nevpt2_cubic_point/qd_doublet_point.json": "1dabc5bd9b47f75103cd3f24691d96bda1dbeab82684670cf3a7a885ccca32dd",
+    "tests/data/nevpt2_cubic_point/qd_doublet_responses.json": "51fa2f3447d3e9ece94d7ff678390a23aef5056934a89698ea44926dda20fff9",
+    "tests/data/nevpt2_cubic_point/qd_doublet_responses_zetax_sc.npy": "d7ec29c7cb9e84ffc6e2276dc62cb9a8e0e888bbbf4fe4a0fffd75429848c59e",
+    "tests/data/nevpt2_cubic_point/qd_doublet_responses_zx_sc.npy": "736aa53c430c6a8723bc31784cf5426ad106fea0cc7d561b9c03bcc0beb6e253",
+    "tests/data/nevpt2_cubic_point/qd_doublet_zc.json": "cdea4cf1a841651ed0228981f8303123d9d8ae59a69506f5263d8e7e5f747346",
+    "tests/data/nevpt2_cubic_point/qd_doublet_zcx_sc.npy": "c58f023452a0cf37b04aaf2f70c2bee979f0ffd206cfdadcd99d313c74613d4f"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_doublet_multiplier_device::writes_the_difference_references --test-threads=1",
+    "revision": "b367170b4ee1-dirty"
+  },
+  "record": {
+    "layout": {
+      "columns": [
+        "value",
+        "error",
+        "difference_error",
+        "cas",
+        "cas_error",
+        "f",
+        "f_error",
+        "ratio",
+        "d_h",
+        "d_2h",
+        "d_4h"
+      ],
+      "guard": "SC's own multipliers along the pair (0, 1): g_cas's share, f's",
+      "rows": "the straight set's triples",
+      "rungs": [
+        1.0,
+        2.0,
+        4.0
+      ],
+      "seeds": [
+        52270,
+        52271,
+        52272
+      ],
+      "triples": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ]
+      ]
+    },
+    "sc": {
+      "h": 0.0009765625,
+      "path_over_bar": [
+        4.170532072887386e-6,
+        3.2125112435067705e-6,
+        2.300504917711868e-6
+      ],
+      "reach": {
+        "bar": 0.00625,
+        "largest": 0.005633051004251635
+      },
+      "visibility": [
+        [
+          3271.3739740652672,
+          130255.00348781669
+        ],
+        [
+          3470.2596677051793,
+          155664.87303548248
+        ],
+        [
+          3152.9403395203462,
+          147459.2713560414
+        ]
+      ]
+    }
+  }
+}
