@@ -48,10 +48,10 @@ SAMPLE_S = 0.1
 # (GPU_POLL_SECONDS, devtools/config.sh, 5 s), or the next run retakes the
 # lock before another session sees it free.
 YIELD_S = 1.5 * float(os.environ.get("GPU_POLL_SECONDS", "5")) + 1
-# `[resources] device_cap_mib` a system's runs take without `--cap`: the
+# `[resources] device_cap_mib` a system's runs on a card take without `--cap`: the
 # 3080's default cap is the free memory less 4 GiB, under what the L-RSB
 # geometry's plans hold.
-CAPS = {"lrsb-cas10": 8000, "lrsb-cas8": 8000}
+CAPS = {("lrsb-cas10", "cuda"): 8000, ("lrsb-cas8", "cuda"): 8000}
 
 
 # ---------------------------------------------------------------- the runs
@@ -205,12 +205,16 @@ def definition(system: str, lrsb: str | None) -> dict:
 
 
 def configs(
-    system: str, lrsb: str | None, into: Path, cap: int | None = None
+    system: str,
+    lrsb: str | None,
+    into: Path,
+    cap: int | None = None,
+    card: str = "cuda",
 ) -> list[tuple[str, dict]]:
     """The converged run's config and the path's, in run order, each output
     under `into`. `cap` is every run's `[resources] device_cap_mib`, the
     system's in CAPS when None."""
-    cap = cap or CAPS.get(system)
+    cap = cap or CAPS.get((system, card))
     into.mkdir(parents=True, exist_ok=True)
     d = definition(system, lrsb)
     first = d["converged"]
@@ -265,17 +269,26 @@ def locked(card: str, command: list[str]) -> list[str]:
     return ["bash", "-c", inner]
 
 
-def run_config(card: str, binary: Path, config: Path, log: Path) -> None:
+def head() -> str:
+    """This checkout's commit."""
+    ask = ["git", "-C", str(ROOT), "rev-parse", "--short=9", "HEAD"]
+    return subprocess.check_output(ask, text=True).strip()
+
+
+def run_config(
+    card: str, binary: Path, config: Path, log: Path, commit: str | None = None
+) -> None:
     """One run of `config` under the card's lock, its log and its
-    `.meta.json` beside it; exits when it fails."""
+    `.meta.json` beside it; exits when it fails. `commit` is the binary's,
+    the checkout's when None."""
     print(f"running {config} -> {log}", flush=True)
-    me = [sys.executable, str(HERE / "ledger.py"), "exec", card]
+    me = [sys.executable, str(HERE / "ledger.py"), "exec", commit or head(), card]
     code = locked_call(card, [*me, str(binary), str(config), str(log)]).returncode
     if code != 0:
         sys.exit(f"{config} failed ({code}); see {log}")
 
 
-def exec_one(card: str, binary: Path, config: Path, log: Path) -> int:
+def exec_one(commit: str, card: str, binary: Path, config: Path, log: Path) -> int:
     """`run_config`'s inside, the lock held: the run, and its memory
     sampled every SAMPLE_S."""
     base = peak = vram_mib(card)
@@ -297,10 +310,9 @@ def exec_one(card: str, binary: Path, config: Path, log: Path) -> int:
     finally:
         done.set()
         sampler.join()
-    head = ["git", "-C", str(ROOT), "rev-parse", "--short=9", "HEAD"]
     meta = {
         "card": CARDS[card],
-        "commit": subprocess.check_output(head, text=True).strip(),
+        "commit": commit,
         "binary": str(binary),
         "began": began,
         "seconds": time.time() - began,
@@ -318,7 +330,7 @@ def cmd_run(args) -> None:
     into = run_dir(args.system, args.card)
     binary = Path(args.binary).resolve() if args.binary else binary_of(args.card)
     only = {"converged", *(args.only.split(",") if args.only else PATH)}
-    for name, config in configs(args.system, args.lrsb, into, args.cap):
+    for name, config in configs(args.system, args.lrsb, into, args.cap, args.card):
         if name not in only:
             continue
         if (into / name / "timing.json").exists():
@@ -328,7 +340,7 @@ def cmd_run(args) -> None:
         path.write_text(
             ledger.toml_text(config, f"# {name} of {args.system}: written by ledger.py")
         )
-        run_config(args.card, binary, path, into / f"{name}.log")
+        run_config(args.card, binary, path, into / f"{name}.log", args.commit)
 
 
 # ---------------------------------------------------------------- reading
@@ -345,6 +357,10 @@ PAGES = {
 READ = ("cold", "step")
 SIGMAS = re.compile(r"sigmas (\d+) in the solves \+ (\d+) for")
 USED = re.compile(r"^cap used +(\S+ \S+)", re.M)
+CLAIM = re.compile(
+    r"remainder device 0: (\w+), (\w+) takes (\d+) of (\d+) units(?: of (\d+) bytes)?"
+    r"[^,]*, (.+)"
+)
 TOTAL = re.compile(r"^total +(\S+ \S+)", re.M)
 
 
@@ -386,6 +402,10 @@ class Run:
             "products": products,
             "planned": TOTAL.search(budget).group(1),
             "cap": USED.search(budget).group(1),
+            "claims": [
+                [rank, int(got), int(most), size]
+                for rank, _, got, most, _, size in CLAIM.findall(budget)
+            ],
             **{
                 k: self.meta[k]
                 for k in ("commit", "load_start", "vram_before_mib", "vram_peak_mib")
@@ -468,6 +488,29 @@ def checks(runs: list[Run]) -> list[str]:
     return ledger.acceptance(got, tuple(r.name for r in runs))
 
 
+def across(system: str) -> list[str]:
+    """The gfx1200's `cold` and `step` against the 3080's same run: the
+    gradients and the coupling at `ledger.acceptance`'s bars (#7115)."""
+    lines = []
+    for n in READ:
+        a, b = (run_dir(system, card) / n for card in ("cuda", "hip"))
+        de = ledger.largest_delta(ledger.qd_energies(a), ledger.qd_energies(b))
+        dg = ledger.largest_delta(
+            *(ledger.read_npy(r / "gradient.npy") for r in (a, b))
+        )
+        d0, d = (ledger.read_npy(r / "nac.npy") for r in (a, b))
+        sign = 1.0 if sum(x * y for x, y in zip(d, d0, strict=True)) >= 0 else -1.0
+        dd = ledger.largest_delta([sign * x for x in d], d0) / max(map(abs, d0))
+        ok = dg <= ledger.GRADIENT_BAR and dd <= ledger.COUPLING_BAR
+        lines.append(
+            f"- `{n}`, gfx1200 against RTX 3080: max |Δg| {dg:.2e} hartree/bohr "
+            f"against {ledger.GRADIENT_BAR:.0e}, the coupling's largest |Δ| "
+            f"{dd:.2e} of its largest component against {ledger.COUPLING_BAR:.0e}"
+            f"; max |ΔE| {de:.2e} hartree, not gated: {'pass' if ok else 'FAIL'}"
+        )
+    return lines
+
+
 # ---------------------------------------------------------------- the pages
 
 
@@ -545,6 +588,10 @@ SUMMARY = (
     ("J/K passes, the whole run", lambda c: str(c["jk_total"])),
     ("Syncs, the whole run", lambda c: str(c["syncs"])),
     ("Load average at the start", lambda c: f"{c['load_start']:.1f}"),
+    (
+        "Claims granted, of the units asked",
+        lambda c: "<br>".join(f"`{r}` {g} of {m}, {b}" for r, g, m, b in c["claims"]),
+    ),
     ("Commit", lambda c: f"`{c['commit']}`"),
 )
 
@@ -588,13 +635,16 @@ def cmd_page(page: str, args) -> None:
         if page == "table":
             got["counts"] = {r.name: r.counts() for r in runs}
             got["acceptance"] = checks(runs)
-    cards = {c: got[page] for c, got in mine.items() if page in got}
+    both = [run_dir(args.system, c) / n for c in CARDS for n in READ]
+    if page == "table" and all((r / "timing.json").exists() for r in both):
+        mine["hip"]["acceptance"] += across(args.system)
+    cards = {c: mine[c][page] for c in CARDS if page in mine.get(c, {})}
     if not cards:
         sys.exit(f"{args.system}: no `cold` and `step` in {run_dir(args.system)}")
     # One row a line, so a card's column is a readable diff.
     text = json.dumps(record, indent=1, ensure_ascii=False)
     text = re.sub(
-        r"\[\s+(\"[^\"]*\"),\s+([-\d.e]+),\s+([-\d.e]+),\s+([-\d.e]+)\s+\]",
+        r"\[\s+(\"[^\"]*\"),\s+([-\d.e]+),\s+([-\d.e]+),\s+([-\d.e]+|\"[^\"]*\")\s+\]",
         r"[\1, \2, \3, \4]",
         text,
     )
@@ -617,10 +667,6 @@ def cmd_page(page: str, args) -> None:
 
 # Full L-RSB's step: (card, device_cap_mib or None for the default).
 PLANS = (("cuda", None), ("cuda", 8000), ("hip", None), ("hip", 8000))
-CLAIM = re.compile(
-    r"remainder device 0: (\w+), (\w+) takes (\d+) of (\d+) units(?: of (\d+) bytes)?"
-    r"[^,]*, (.+)"
-)
 
 
 def plan_text(card: str, cap: int | None, source: dict, into: Path) -> str:

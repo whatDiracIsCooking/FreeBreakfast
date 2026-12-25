@@ -49,6 +49,7 @@ harness, `ledger.py`'s `--system`. Full L-RSB is only planned there.
 | `psb3_converged.toml`, `psb3_step.toml` | PSB3's converged run and carried step; the L-RSB stand-ins' configs come from `--lrsb`'s `261213/probe/` |
 | [`workstation.md`](workstation.md) | One step a stand-in on the 3080: seconds, device peak, counts, stages, acceptance; and full L-RSB's plan on both cards |
 | [`workstation_walks.md`](workstation_walks.md), [`workstation_rhs.md`](workstation_rhs.md), [`workstation_solves.md`](workstation_solves.md) | The stand-ins' class walks, right-hand sides and solves inside, a section a system and a column a card |
+| [`hip.md`](hip.md) | The step on the gfx1200 against the 3080 (#7115): the gradients and couplings, the claims, the rows, the cross-backend check |
 | `workstation.json` | The rows those four pages are written from, a system and a card each, so a card's column outlives its `runs/` |
 | [`redundancy.md`](redundancy.md) | The step's stages beside #4981's, what each port took off, and the acceptance lines |
 | [`walks.md`](walks.md) | The class walks backwards inside, the seven classes' rows (#4951) |
@@ -145,7 +146,9 @@ python3 ledger.py plans --lrsb ../../.temp/nevpt2/rsb/sim
 The systems are `decapentaene`, `lrsb-cas10`, `lrsb-cas8` and `psb3`; only
 the two L-RSB ones need `--lrsb`. `--card hip` runs `target/hip`'s binary
 into `runs/<system>/hip/` and adds a gfx1200 column to the same pages.
-`--cap` is `[resources] device_cap_mib` (the L-RSB systems' default is 8000).
+`--cap` is `[resources] device_cap_mib` (the L-RSB systems' default is 8000 on the
+3080; every other run takes the card's own). `--commit` records the binary's
+commit where the checkout has moved on.
 `plans` needs both cards' binaries, or one's with `--card`; its table is
 written from every plan in `runs/plans/`. `table` exits 1 on a failed acceptance
 line. Each run leaves `<run>.meta.json` beside its log: the commit, the
