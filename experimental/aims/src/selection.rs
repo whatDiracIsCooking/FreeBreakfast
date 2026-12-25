@@ -307,6 +307,8 @@ mod tests {
             prune: None,
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         }
     }
 

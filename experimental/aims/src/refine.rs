@@ -11,10 +11,11 @@
 //! is refused by the backend's [`electronic::Error::NotConverged`] (after its
 //! own retry, for a backend that has one), by an overlap diagonal under
 //! [`ROOT_FLIP`] (a TBF's step or a centroid's history, where it is not
-//! followed, [`crate::trajectory::Flip`]), or by a TBF whose
+//! followed, [`crate::trajectory::Flip`]), by a TBF whose
 //! classical energy changes over the substep by more than
 //! [`Refine::energy`] times velocity Verlet's leading-order estimate
-//! ([`estimate`]). On a refusal the interval's start is restored, the
+//! ([`estimate`]), or by a norm that changes over it by more than
+//! [`crate::run::Settings::norm_step`], if there is one. On a refusal the interval's start is restored, the
 //! basis as it was with every TBF's and centroid's `Carried`, and the
 //! interval is retaken one level finer; at [`Refine::levels`] the run stops
 //! with [`Floor`].
@@ -70,6 +71,8 @@ pub enum Trigger {
     /// An interval taken outside a coupling region that ends in one
     /// ([`Refine::coupling`]).
     Coupling,
+    /// The norm's change over [`crate::run::Settings::norm_step`] (#7068).
+    Norm,
 }
 
 impl fmt::Display for Trigger {
@@ -79,6 +82,7 @@ impl fmt::Display for Trigger {
             Trigger::Overlap => "an overlap diagonal under ROOT_FLIP",
             Trigger::Energy => "a TBF's energy change over its Verlet estimate",
             Trigger::Coupling => "a coupling region opened within the interval",
+            Trigger::Norm => "the norm's change over the step's bound",
         })
     }
 }
@@ -90,6 +94,7 @@ pub struct Rejections {
     pub overlap: usize,
     pub energy: usize,
     pub coupling: usize,
+    pub norm: usize,
 }
 
 impl std::ops::AddAssign for Rejections {
@@ -98,13 +103,14 @@ impl std::ops::AddAssign for Rejections {
         self.overlap += other.overlap;
         self.energy += other.energy;
         self.coupling += other.coupling;
+        self.norm += other.norm;
     }
 }
 
 impl Rejections {
     /// Every refusal.
     pub fn total(&self) -> usize {
-        self.not_converged + self.overlap + self.energy + self.coupling
+        self.not_converged + self.overlap + self.energy + self.coupling + self.norm
     }
 
     pub(crate) fn add(&mut self, trigger: Trigger) {
@@ -113,6 +119,7 @@ impl Rejections {
             Trigger::Overlap => &mut self.overlap,
             Trigger::Energy => &mut self.energy,
             Trigger::Coupling => &mut self.coupling,
+            Trigger::Norm => &mut self.norm,
         } += 1;
     }
 }

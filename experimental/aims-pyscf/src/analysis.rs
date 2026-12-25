@@ -1088,6 +1088,8 @@ mod tests {
             prune: None,
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let (mut dirs, mut runs, mut found) = (vec![], vec![], 0);
         for k in 0..4_u64 {

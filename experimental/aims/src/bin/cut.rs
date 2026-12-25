@@ -131,6 +131,8 @@ fn settings(mode: Coupling, spawning: Spawning, dt: f64, elements: Elements) -> 
         prune: None,
         flip: Default::default(),
         field: None,
+        norm_step: None,
+        norm_run: None,
     }
 }
 

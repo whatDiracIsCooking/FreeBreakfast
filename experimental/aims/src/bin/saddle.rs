@@ -133,6 +133,8 @@ fn main() {
             prune: None,
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let basis = Basis::new(
             vec![parent.clone()],
