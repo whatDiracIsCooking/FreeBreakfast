@@ -141,12 +141,15 @@ and what would move it:
 
 **What is not known**, in order of value:
 
-1. What the rest of the error of independent samples is. On pyrazine it is not more
-   TBFs than 60, not the elements, exact there, and none of three other rules for
-   where and when children are made lowers it ("What the rest of the samples' error
-   is"). Not measured is the average itself: Gaussians of the packet's width drawn from
-   its Wigner distribution have together twice its variance, so exact runs would not
-   average to the grid either. The same samples each on the grid would part the two.
+1. What the engine's own part of the error of independent samples is. On pyrazine the same
+   samples each run exactly are 0.030 and 0.029 from the packet's grid, since together
+   they have twice its variance (`note.md` §10), and the engine is 0.040 and 0.036 from
+   them, 0.035 and 0.028 at a cap of 60 ("What the samples' average can reach"). That
+   part is not more TBFs than 60, not the elements, exact there, and none of three
+   other rules for where and when children are made lowers the whole ("What the rest of
+   the samples' error is"). Those were read against the packet, where the two parts
+   can cancel, and not against the exact samples. A start that averages to the packet
+   is not known either: no draw of single Gaussians of its width does.
 2. Why no mode follows a packet that comes back. The one such model of five is the
    one undecided, at 2.13 and 1.96 standard errors over 50 samples, and the samples
    a root flip takes are not what is missing: followed, S1 at 77 fs is still 0.61 to
@@ -382,8 +385,10 @@ reference:** its start's state jumps behind the intersection seam, and past
 0.046, and past 23 fs by 0.014.
 
 `bath samples` and `bath swarms` run the engine from the same excitation and
-set it beside both curves. Every number: `measurements.md`, "Pyrazine on the
-grid" and "The engine on pyrazine".
+set it beside both curves, and `bath exact` runs the samples each on the grid,
+which is what an exact engine would average to. Every number: `measurements.md`,
+"Pyrazine on the grid", "The engine on pyrazine" and "What the samples' average can
+reach".
 
 ## A family of drawn models (`bath family`, `models/family/`)
 
