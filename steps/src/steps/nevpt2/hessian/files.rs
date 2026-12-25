@@ -104,6 +104,10 @@ pub struct Report {
     /// far under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zeta_shares: Option<f64>,
+    /// Under the coupling pairs, each pair's h^AB_PQ's asymmetry `max |H −
+    /// Hᵀ|` before it is symmetrized, row order, hartree/bohr².
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coupling_asymmetry: Option<Vec<f64>>,
 }
 
 /// Every NEVPT2 part of the Hessian but the skeleton, `3 n_atom × 3
@@ -132,6 +136,8 @@ pub struct Nevpt2HessianResponseOutput {
     pub(super) rho_pairs: Option<HeapBuf<f64>>,
     /// [`Nevpt2HessianResponseOutput::product_pairs`].
     pub(super) product_pairs: Option<HeapBuf<f64>>,
+    /// [`Nevpt2HessianResponseOutput::couplings`].
+    pub(super) couplings: Option<HeapBuf<f64>>,
 }
 
 impl Nevpt2HessianResponseOutput {
