@@ -100,7 +100,7 @@ only in review. Each library exports two entries,
 `core/kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_CORE_ABI_VERSION` is 2, `FB_RECIPES_ABI_VERSION` is 21,
+reaches (`FB_CORE_ABI_VERSION` is 2, `FB_RECIPES_ABI_VERSION` is 22,
 `FB_INTEGRALS_ABI_VERSION` is 38, `FB_LOCALIZATION_ABI_VERSION` is 1,
 `FB_MP2_ABI_VERSION` is 3, `FB_CI_ABI_VERSION` is 24 and
 `FB_CC_ABI_VERSION` is 3; what each bump changed is git's; `fb-doc-check`'s
@@ -935,8 +935,9 @@ GPUs onto one of them.
   to and from `f32` and a half (`wwr_half`), the pair a sealed trait,
   `Cast`, `fb_recipes::axpy` and `axpby` the recipes' `y ← alpha x +
   beta y` with `x` an `f32` or an `f64` and `y` an `f64`, one fma an
-  element, and `fb_recipes::dot` and `column_dots` a device slot's dot
-  product a column, the read-back the caller's.
+  element, `fb_recipes::dot` and `column_dots` a device slot's dot
+  product a column, the read-back the caller's, and
+  `fb_recipes::identity` the recipes' n × n identity, written whole.
   `fb_recipes::jacobi` is the recipes' eigensolve of a small symmetric
   matrix, so a loop that needs a projected problem's eigenpairs need not
   read it to the host: the order at most `JACOBI_MAX_ORDER` (64), cyclic
@@ -1091,7 +1092,7 @@ comment:
   `fb_cholesky_diagonal`, `fb_trsm_diagonal_f64`, `fb_jacobi`,
   `fb_hessenberg_qr`, `fb_hessenberg_qr_workspace_bytes`,
   `fb_orient_columns`, `fb_cast_*`, `fb_axpby_*`, `fb_column_dots_f64`,
-  `fb_diis_solve`, `fb_ediis_solve`, `fb_recipes_permute`,
+  `fb_identity_f64`, `fb_diis_solve`, `fb_ediis_solve`, `fb_recipes_permute`,
   `fb_recipes_divide_t1`, `fb_recipes_divide_t2`;
 - `libfb_integrals_kernels.so`: `fb_mmd_records`, `fb_ordered_pair_bound`,
   `fb_three_center_*`, `fb_packed_gather`, `fb_packed_gather_f32`,
