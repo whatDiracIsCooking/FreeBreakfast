@@ -150,6 +150,7 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
+use fb_core::dense::jacobi;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::widest;
@@ -158,7 +159,6 @@ use fb_core_gpu::device::{
     syevd_lwork,
 };
 use fb_core_gpu::{scope, turn_read};
-use fb_recipes::davidson::jacobi;
 use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{BlockSource, Counts, ExtBlock, slab};

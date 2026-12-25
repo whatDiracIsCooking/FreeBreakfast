@@ -69,13 +69,14 @@
 //! (a shifted one is the Davidson's own, an iteration).
 
 use contracts::debug_requires;
+use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_recipes::LinearOperator;
-use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start, ascending, jacobi};
+use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
 
 use crate::{GPU0, OP_N, OP_T};
 

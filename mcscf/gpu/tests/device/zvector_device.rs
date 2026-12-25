@@ -65,6 +65,7 @@ use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Solver as CiSolver, Solving};
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -81,7 +82,6 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_mcscf::solve::{self, Options};
 use fb_mcscf::zvector::{self, Solved, response_tolerance_for};
-use fb_recipes::davidson::{ascending, jacobi};
 
 use crate::common;
 use common::pyscf_rows;

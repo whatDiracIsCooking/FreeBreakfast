@@ -42,6 +42,7 @@ use std::path::{Path, PathBuf};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::Atom;
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
+use fb_core::dense::jacobi;
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, Span};
@@ -49,7 +50,6 @@ use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::gradient;
-use fb_recipes::davidson::jacobi;
 
 use super::super::point_lagrangian::{self, Multipliers, PointLagrangian};
 use super::super::reference_point::{self, GAUGE, Inputs as Responses, Physical, Tangent};

@@ -32,6 +32,7 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
+use fb_core::dense::jacobi;
 use fb_core::error_handling::{ErrorKind, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, PartMut, part, part_mut, syevd_lwork};
@@ -43,7 +44,6 @@ use fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_uniform;
 use fb_mcscf::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_hvp_pool;
 use fb_mcscf::nevpt2::sc::{Batch, Class, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
-use fb_recipes::davidson::jacobi;
 
 use crate::common::fd;
 use crate::common::qd_point::{

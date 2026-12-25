@@ -50,6 +50,7 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
+use fb_core::dense::jacobi;
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -67,7 +68,6 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::adjoint_xyz;
 use fb_mcscf::gradient::MoAdjoint;
-use fb_recipes::davidson::jacobi;
 
 use crate::common::fd;
 

@@ -63,10 +63,10 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
+use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part};
-use fb_recipes::davidson::{ascending, jacobi};
 
 use super::integrals::{BlockSource, Counts};
 use super::pc;

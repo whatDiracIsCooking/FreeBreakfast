@@ -92,8 +92,9 @@
 //! [`Eigensolver::combine`] forms `V y` for the caller's coefficients y,
 //! host scalars, while V is still the last solve's. The host's own
 //! pieces of the projected problem are public for such a caller too:
-//! [`jacobi`], the cyclic Jacobi on the host (not the device recipe of
-//! the crate's root), and [`ascending`], the order of its eigenvalues.
+//! [`fb_core::dense::jacobi`], the cyclic Jacobi on the host (not the
+//! device recipe of the crate's root), and [`fb_core::dense::ascending`],
+//! the order of its eigenvalues.
 //!
 //! **The nonsymmetric solve** is the same iteration over an operator that
 //! need not be symmetric, in a layout of its own
@@ -109,6 +110,7 @@
 #![forbid(unsafe_code)]
 
 use contracts::{debug_requires, requires};
+use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
@@ -1219,68 +1221,6 @@ fn new_block(
     (candidates, b)
 }
 
-/// The indices of the diagonal of the `n × n` `a` in ascending order of
-/// value, a stable sort.
-#[debug_requires(eq!(a.len(), n * n), "a is n × n")]
-#[must_use]
-pub fn ascending(a: &[f64], n: usize) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&p, &q| a[p + n * p].total_cmp(&a[q + n * q]));
-    order
-}
-
-/// The eigendecomposition of the symmetric `n × n` column-major `a` in
-/// place by cyclic Jacobi, to round-off: its diagonal the eigenvalues,
-/// unordered, and `vectors`' column j the eigenvector of `a[j + n j]`.
-/// The projected problem is a few tens of vectors, where Jacobi needs no
-/// LAPACK; the rotations are `fb-stamps`' atomic SCF's.
-#[debug_requires(eq!(a.len(), n * n) && eq!(vectors.len(), n * n), "a and vectors are n × n")]
-pub fn jacobi(a: &mut [f64], vectors: &mut [f64], n: usize) {
-    vectors.fill(0.0);
-    for i in 0..n {
-        vectors[i + n * i] = 1.0;
-    }
-    let scale: f64 = a.iter().map(|e| e * e).sum::<f64>().max(f64::MIN_POSITIVE);
-    for _sweep in 0..100 {
-        let mut off = 0.0;
-        for j in 0..n {
-            for i in 0..j {
-                off += a[i + n * j] * a[i + n * j];
-            }
-        }
-        if off <= 1e-32 * scale {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                let apq = a[p + n * q];
-                if apq.abs() < 1e-300 {
-                    continue;
-                }
-                let theta = (a[q + n * q] - a[p + n * p]) / (2.0 * apq);
-                let t = 1.0_f64.copysign(theta) / (theta.abs() + theta.hypot(1.0));
-                let c = 1.0 / t.hypot(1.0);
-                let s = t * c;
-                for r in 0..n {
-                    let (arp, arq) = (a[r + n * p], a[r + n * q]);
-                    a[r + n * p] = c * arp - s * arq;
-                    a[r + n * q] = s * arp + c * arq;
-                }
-                for r in 0..n {
-                    let (apr, aqr) = (a[p + n * r], a[q + n * r]);
-                    a[p + n * r] = c * apr - s * aqr;
-                    a[q + n * r] = s * apr + c * aqr;
-                }
-                for r in 0..n {
-                    let (vrp, vrq) = (vectors[r + n * p], vectors[r + n * q]);
-                    vectors[r + n * p] = c * vrp - s * vrq;
-                    vectors[r + n * q] = s * vrp + c * vrq;
-                }
-            }
-        }
-    }
-}
-
 /// `into[i] = u_i · u_i` for the `m` columns of order `n` of `u`, side by
 /// side: one batched GEMM of `1 × 1` products.
 fn dots(
@@ -1366,43 +1306,6 @@ fn corrections(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Jacobi's eigenpairs of a small symmetric matrix: `A v = λ v` for
-    /// each, to round-off, and the vectors orthonormal.
-    #[test]
-    fn jacobi_diagonalizes_a_symmetric_matrix() {
-        let n = 5;
-        let mut a = [0.0; 25];
-        for c in 0..n {
-            for r in 0..n {
-                a[r + n * c] = 1.0 / (1.0 + r as f64 + c as f64) + f64::from(u8::from(r == c));
-            }
-        }
-        let original = a;
-        let mut v = [0.0; 25];
-        jacobi(&mut a, &mut v, n);
-        for j in 0..n {
-            let lambda = a[j + n * j];
-            for r in 0..n {
-                let av: f64 = (0..n).map(|c| original[r + n * c] * v[c + n * j]).sum();
-                assert!(
-                    (av - lambda * v[r + n * j]).abs() < 1e-14,
-                    "pair {j}, row {r}"
-                );
-            }
-            for q in 0..n {
-                let dot: f64 = (0..n).map(|r| v[r + n * j] * v[r + n * q]).sum();
-                let want = f64::from(u8::from(j == q));
-                assert!((dot - want).abs() < 1e-14, "columns {j} and {q}");
-            }
-        }
-        let order = ascending(&a, n);
-        assert!(
-            order
-                .windows(2)
-                .all(|p| a[p[0] * (n + 1)] <= a[p[1] * (n + 1)])
-        );
-    }
 
     /// The new block keeps the unconverged pairs' corrections, normalized
     /// and orthonormal in their Gram metric, and drops a converged pair's,

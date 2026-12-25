@@ -16,6 +16,8 @@
 //! - [`constants`]: the physical constants the readers convert with.
 //! - [`primitives`]: the combinatorics a Gaussian basis is normalized with,
 //!   and the packed lower triangle.
+//! - [`dense`]: the small dense linear algebra on the host: the cyclic
+//!   Jacobi eigensolver, a product and a pivoted solve.
 //! - [`pack`]: step scratch packed into one slab by the step DAG's
 //!   transitive closure.
 //! - `testing`, in a test build alone (`cfg(test)`, or the crate's
@@ -27,6 +29,7 @@
 //! "Capabilities are enforced by lints").
 
 pub mod constants;
+pub mod dense;
 pub mod error_handling;
 pub mod log;
 pub mod pack;

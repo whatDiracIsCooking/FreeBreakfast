@@ -44,6 +44,7 @@
 
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::dense::jacobi;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, Kind, Layout, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
@@ -51,7 +52,6 @@ use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::zc;
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_recipes::davidson::jacobi;
 
 use super::super::qd_point::ledger;
 use super::super::singlet;

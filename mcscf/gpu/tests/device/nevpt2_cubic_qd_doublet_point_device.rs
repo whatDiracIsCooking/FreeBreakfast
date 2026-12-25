@@ -56,8 +56,8 @@
 use std::collections::BTreeMap;
 
 use fb_ci::strings::StringSet;
+use fb_core::dense::jacobi;
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_recipes::davidson::jacobi;
 use serde_json::json;
 
 use crate::common;

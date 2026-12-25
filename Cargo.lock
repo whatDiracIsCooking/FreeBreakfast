@@ -288,6 +288,7 @@ name = "fb-core"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "fb-core",
  "jiff",
  "libc",
  "log",

@@ -49,6 +49,7 @@ use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::dense::jacobi;
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -75,7 +76,6 @@ use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_explicit::{self, Pieces};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zeta_terms::{self, Polarized, xyz};
-use fb_recipes::davidson::jacobi;
 
 use crate::common;
 use common::{fd, pyscf_rows};
