@@ -1014,8 +1014,8 @@ fn absolute(module: &[String], segs: &[&str]) -> Option<Vec<String>> {
 
 /// The names a file's `use` declarations bind within its own crate, each
 /// to the absolute path it names (its item last): `use crate::a::b as c;`
-/// binds `c` to `[a, b]`. A glob and an external crate's path bind
-/// nothing.
+/// binds `c` to `[a, b]`. A glob, an external crate's path and an
+/// `impl Trait + use<…>` bound bind nothing.
 fn uses(code: &str, module: &[String]) -> BTreeMap<String, Vec<String>> {
     fn expand(prefix: &[&str], tree: &str, out: &mut Vec<(Vec<String>, String)>) {
         let tree = tree.trim();
@@ -1067,10 +1067,10 @@ fn uses(code: &str, module: &[String]) -> BTreeMap<String, Vec<String>> {
     }
     let mut out = Vec::new();
     for (at, w) in words(code) {
-        if w != "use" {
+        let from = at + w.len();
+        if w != "use" || code[from..].trim_start().starts_with('<') {
             continue;
         }
-        let from = at + w.len();
         let Some(end) = code[from..].find(';') else {
             continue;
         };
@@ -1391,6 +1391,27 @@ fn a_wrapper_links_what_it_calls_or_what_its_helper_does() {
     assert_eq!(f.len(), 2, "{f:#?}");
     assert!(f[0].starts_with("lib.rs:10: b calls `fb_b`"), "{f:#?}");
     assert!(f[1].starts_with("lib.rs:12: c reaches `fb_b`"), "{f:#?}");
+}
+
+#[test]
+fn a_precise_capturing_bound_is_no_use_item() {
+    let src = concat!(
+        "use crate::a::b;\n",
+        "fn f(&self) -> impl Iterator<Item = (usize, usize)> + use<> {\n",
+        "    g(0..self.n, self.w).map(|r| (r.start, r.len()))\n",
+        "}\n",
+        "fn h(&self) -> impl Iterator<Item = (usize, usize)> + use<> {\n",
+        "    g(0..self.m, self.w).map(|r| (r.start, r.len()))\n",
+        "}\n",
+        "fn k(n: usize, lens: impl Iterator<Item = usize>) {\n",
+        "    let (a, b) = (n, 1);\n",
+        "}\n",
+    );
+    let bound = uses(&code_only(src), &module_of("x/gpu/src/c.rs"));
+    assert_eq!(
+        bound.into_iter().collect::<Vec<_>>(),
+        [("b".to_string(), vec!["a".to_string(), "b".to_string()])]
+    );
 }
 
 #[test]
