@@ -10,6 +10,19 @@
 //! Both run over one layout ([`spans`]): the averaged one at the point's
 //! weights, which `df_cubic`'s z entries take, `cas` at z = z^x = 0.
 //!
+//! **An equal pair's θ is no parameter of these parts.** [`groups`] takes
+//! λ^x and z at every pair's rotation, as k = 1 and 0 lay them out, and
+//! hands k = 2 its own layout at the weights, Θ at the rotating pairs
+//! alone. k = 2 has no slot for an equal pair's θ, and
+//! k = 1 and 0 are given it zero, so the three agree. At an equal-weight
+//! state average the energy E_SA, and with it g_SA, is invariant under a
+//! rotation among the equal-weight roots: the rotation is no CASSCF
+//! parameter, g_SA has no row for it, and Z's terms along it vanish. The
+//! QD coupling across such a pair is ζ's, the multiplier of its
+//! ⟨c_s|H|c_r⟩, whose shares are `qd_body::casscf`'s
+//! (`docs/nevpt2_cubic.md`, "A QD state", "The κ_oo rows at third order":
+//! the equal pairs' multiplier ζ unturned).
+//!
 //! Eq. koo3's Ψ^nr is in the own frame; its difference from the two is
 //! the multiplier term at ½ λ_M^C ([`frame_multipliers`]). The rest of
 //! eq. koo3 is the multiplier term at λ̃^C = λ^C + ([κ_oo^C, Z], 0) +
@@ -72,8 +85,9 @@ pub fn spans(
 
 /// `cas` and `z_terms` (the module's) added into `into`, at `input`'s
 /// point and CP columns and the Lagrangian's multiplier `z` in the
-/// operator's layout at the point's weights (the packed pairs, every
-/// root's CI rows, then Θ at the rotating pairs), `zero` the null z^x: on
+/// operator's layout at every pair's rotation (the packed pairs, every
+/// root's CI rows, then Θ at every pair r < s; an equal pair's taken as
+/// zero, the module's), `zero` the null z^x: on
 /// gpu0 under the manager's lock and every GPU's, `sigma` and `sets` the
 /// roots' CI tables, the tenants [`spans`]' carved. At a state average
 /// the point is the average's and `cas`, root I's own terms at I's
@@ -113,16 +127,32 @@ pub fn groups(
 ) -> Status {
     let n3 = input.lambda.len() / z.len();
     let [cas, z_terms] = into;
-    let one_root = input.point.weights.len() == 1;
-    for (multiplier, own) in [(&zero[..z.len()], true), (z, false)] {
+    let weights = input.point.weights;
+    let one_root = weights.len() == 1;
+    let size = z.len();
+    // k = 1 and 0 at every pair, an equal pair's Θ zero; k = 2 at the
+    // weights' rotating pairs.
+    let ((lambda_every, lambda_weights), (z_every, z_weights)) = (
+        at_weights(input.lambda, size, weights),
+        at_weights(z, size, weights),
+    );
+    let (zero_every, zero_weights) = (&zero[..lambda_every.len()], &zero[..lambda_weights.len()]);
+    let narrowed = K2Inputs {
+        lambda: &lambda_weights,
+        ..*input
+    };
+    let null = (&zero_every[..size], &zero_weights[..z_weights.len()]);
+    for ((multiplier_every, multiplier_weights), own) in
+        [(null, true), ((&z_every[..], &z_weights[..]), false)]
+    {
         if own && !one_root {
             continue;
         }
         let average = K2Average {
             point: input.point,
             rdms: input.rdms,
-            z: multiplier,
-            zx: zero,
+            z: multiplier_weights,
+            zx: zero_weights,
         };
         let operators = K10Inputs {
             basis: input.basis,
@@ -130,9 +160,10 @@ pub fn groups(
             roots: input.point.roots,
             first: input.first,
             m1: input.fit.1,
-            lambda: input.lambda,
-            z: Some((multiplier, zero)),
+            lambda: &lambda_every,
+            z: Some((multiplier_every, zero_every)),
         };
+        let input = &narrowed;
         let k2_tenants = (&mut *k2, &mut *sigma, sets);
         match own {
             true => {
@@ -173,6 +204,40 @@ pub fn groups(
         }
     }
     Ok(())
+}
+
+/// `columns`, each `size` long at every pair's rotation of `weights`, as
+/// [`groups`]' consumers take them (the module's): at every pair with an
+/// equal pair's Θ zero, and at the weights' rotating pairs alone.
+fn at_weights(columns: &[f64], size: usize, weights: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let r = weights.len();
+    let head = size - r * (r - 1) / 2;
+    let kept = head + rotating_pairs(weights).filter(|&p| p).count();
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "a column a coordinate in each layout, small host stacks"
+    )]
+    let (mut every, mut narrow) = (
+        vec![0.0; columns.len()],
+        vec![0.0; columns.len() / size * kept],
+    );
+    for ((from, to), short) in columns
+        .chunks_exact(size)
+        .zip(every.chunks_exact_mut(size))
+        .zip(narrow.chunks_exact_mut(kept))
+    {
+        to[..head].copy_from_slice(&from[..head]);
+        short[..head].copy_from_slice(&from[..head]);
+        let mut slot = head;
+        for (at, rotates) in rotating_pairs(weights).enumerate() {
+            if rotates {
+                to[head + at] = from[head + at];
+                short[slot] = from[head + at];
+                slot += 1;
+            }
+        }
+    }
+    (every, narrow)
 }
 
 /// Each coordinate's frame multiplier λ_M^C (`docs/nevpt2_cubic.md`, "The
@@ -402,8 +467,24 @@ pub fn rows(
 mod tests {
     use fb_ci::strings::StringSet;
 
-    use super::{excite, frame_multipliers};
+    use super::{at_weights, excite, frame_multipliers};
     use crate::orbital_pairs::Pairs;
+
+    /// At an equal pair the column's Θ is zero at every pair and gone at
+    /// the weights'; the rotating pairs' and the head pass through, and one
+    /// root's columns are left as they are.
+    #[test]
+    fn an_equal_pairs_theta_is_zero_at_every_pair_and_gone_at_the_weights() {
+        // Two columns: a head of two, then Θ at (0, 1), (0, 2), (1, 2).
+        let columns = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+        let (every, narrow) = at_weights(&columns, 5, &[0.4, 0.4, 0.2]);
+        assert_eq!(every, [1.0, 2.0, 0.0, 4.0, 5.0, 6.0, 7.0, 0.0, 9.0, 10.0]);
+        assert_eq!(narrow, [1.0, 2.0, 4.0, 5.0, 6.0, 7.0, 9.0, 10.0]);
+        let (every, narrow) = at_weights(&columns, 5, &[0.5, 0.3, 0.2]);
+        assert_eq!((&every[..], &narrow[..]), (&columns[..], &columns[..]));
+        let (every, narrow) = at_weights(&columns[..4], 2, &[1.0]);
+        assert_eq!((&every[..], &narrow[..]), (&columns[..4], &columns[..4]));
+    }
 
     /// At one root the frame's CI rows are X̂ c₀ itself, ⟨c₀|X̂|c₀⟩ = 0 (X
     /// antisymmetric), within 1e-14 of the largest: the one-root output.
