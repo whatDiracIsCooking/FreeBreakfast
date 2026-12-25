@@ -450,7 +450,9 @@ pub(crate) fn child_apart<C, E: Electronic<Carried = C>>(
 /// Velocity Verlet's `|H₂|` at `tbf`'s point (`note.md` §4), in [`adjust`]'s
 /// mass ratios: `|ṽᵀ∇∇E ṽ|/(12m₀²) + Σ_k r_k (∂_k E)²/(24m₀)`, `ṽ_k = r_k P_k`
 /// (so `ṽ = m₀ v`), which at one mass is `|Pᵀ∇∇E P|/(12m²) + |∇E|²/(24m)`
-/// operation for operation.
+/// operation for operation. The two gradients beside the point are warm from
+/// it: a cold SCF may land on another solution than the TBF's, or on none
+/// (#7078).
 fn shadow_term<C, E: Electronic<Carried = C>>(
     electronic: &mut E,
     tbf: &Tbf<C>,
@@ -483,7 +485,7 @@ fn shadow_term<C, E: Electronic<Carried = C>>(
                 .zip(&v)
                 .map(|(r, v)| r + sign * H * v / norm)
                 .collect();
-            let (point, _) = electronic.evaluate(&q, &want, None)?;
+            let (point, _) = electronic.evaluate(&q, &want, Some(tbf.carried()))?;
             let gq = point.gradient(tbf.state()).expect("the wanted gradient");
             Ok(gq.iter().zip(&v).map(|(x, v)| x * v / norm).sum())
         };

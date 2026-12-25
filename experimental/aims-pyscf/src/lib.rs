@@ -70,6 +70,16 @@ pub struct Problem {
     pub nstates: usize,
 }
 
+impl Problem {
+    /// The level by name: `SA-2-CASSCF(2,2)/6-31g*`, electrons then orbitals.
+    pub fn level(&self) -> String {
+        format!(
+            "SA-{}-CASSCF({},{})/{}",
+            self.nstates, self.nelecas, self.ncas, self.basis
+        )
+    }
+}
+
 /// How a start's orbitals are carried onto a new geometry's basis, before
 /// they are orthonormalised in its metric (README, "The start").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -459,6 +469,54 @@ impl Pyscf {
                 );
                 let between = self.module.bind(py).getattr("between")?;
                 overlap_from_python(&between.call1(args)?)
+            };
+            call().map_err(|e| python(py, e))
+        })
+    }
+
+    /// Whether `point`'s active orbitals are the π ones of the atoms `centres`
+    /// (from 0): the least and the largest share an orbital of the active space
+    /// has in those atoms' p functions along the normal of the plane through each
+    /// one's three nearest atoms, in Löwdin-orthonormal AOs. Near 1 both for a π
+    /// and its π*; the least near 0 once a σ or σ* orbital is among them. No
+    /// rotation among the active orbitals changes either.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Input`] for a point that does not fit the problem, a centre it
+    /// does not have or a molecule of fewer than four atoms;
+    /// [`Error::Python`] for anything PySCF raises.
+    pub fn pi_share(
+        &self,
+        problem: &Problem,
+        point: &Converged,
+        centres: &[usize],
+    ) -> Result<(f64, f64), Error> {
+        fits(problem, point)?;
+        let natom = problem.symbols.len();
+        if natom < 4 || centres.iter().any(|&a| a >= natom) {
+            return Err(Error::Input(format!(
+                "the pi orbitals of atoms {centres:?} of {natom}: each needs three neighbours"
+            )));
+        }
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        Python::attach(|py| {
+            let call = || {
+                let args = (
+                    problem.symbols.clone(),
+                    problem.basis.as_str(),
+                    problem.charge,
+                    problem.ncas,
+                    problem.nelecas,
+                    PyArray1::from_slice(py, &point.geometry).reshape([natom, 3])?,
+                    to_numpy(py, &point.mo)?,
+                    centres.to_vec(),
+                );
+                self.module
+                    .bind(py)
+                    .getattr("pi_share")?
+                    .call1(args)?
+                    .extract()
             };
             call().map_err(|e| python(py, e))
         })

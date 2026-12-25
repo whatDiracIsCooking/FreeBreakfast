@@ -417,6 +417,34 @@ def _check_spins(ci, ncas, nelec, two_s):
             raise RuntimeError(f"state {i} has <S²> = {ss:.6f}, not {want}")
 
 
+def pi_share(symbols, basis, charge, ncas, nelecas, geometry, mo, centres):
+    """The least and the largest share any orbital of the active space has in the
+    π p functions of the atoms centres: per centre and p shell, the one along the
+    normal of the plane through its three nearest atoms.
+
+    The eigenvalues of C^T P C, C the active orbitals in the Löwdin-orthonormal
+    AOs and P the projector on those functions, so no rotation among the active
+    orbitals changes them.
+    """
+    mol = _molecule(symbols, geometry, basis, charge)
+    ncore = (mol.nelectron - nelecas) // 2
+    c = _root_overlap(mol)[0] @ mo[:, ncore : ncore + ncas]
+    x, at = mol.atom_coords(), mol.ao_loc_nr()
+    found = np.zeros((ncas, ncas))
+    for a in centres:
+        near = x[np.argsort(np.linalg.norm(x - x[a], axis=1))[1:4]]
+        n = np.cross(near[1] - near[0], near[2] - near[0])
+        n = n / np.linalg.norm(n)
+        for i in range(mol.nbas):
+            if mol.bas_atom(i) == a and mol.bas_angular(i) == 1:
+                # PySCF orders a p shell x, y, z, contraction by contraction.
+                v = c[at[i] : at[i + 1]].reshape(mol.bas_nctr(i), 3, ncas)
+                v = np.einsum("x,cxp->cp", n, v)
+                found += v.T @ v
+    w = np.linalg.eigvalsh(found)
+    return float(w[0]), float(w[-1])
+
+
 def evaluate(
     symbols,
     basis,
