@@ -637,6 +637,11 @@ pub struct Cas {
 /// packed pairs on the host; H̃ at the root's RDMs; a spare sigma over the
 /// strings, the test's own; the integrals on the host; and the staging.
 pub struct Point<'p, 'a, 't> {
+    /// The canonical C, the water's own canonicalized at this run's root:
+    /// at a C already canonical, its core and virtual columns' signs are
+    /// the eigensolver's and change from run to run, so a quantity in the
+    /// water's own orbitals (an adjoint computed at them) takes them, not
+    /// these.
     pub c: Part<'p, f64>,
     pub h_mo: Part<'p, f64>,
     pub b_mo: Part<'p, f64>,
