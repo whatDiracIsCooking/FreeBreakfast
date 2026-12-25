@@ -1,6 +1,6 @@
 //! Ethylene's S0 Hessian in SA-2-CASSCF(2,2)/6-31G* at its PySCF minimum,
 //! by central differences of the gradient, written as a Hessian file
-//! (README, "The Hessian").
+//! (README, "The Hessian"); `aims hessian` is the same for any `[system]`.
 //!
 //! With `--mean-beside-seam`, instead the Hessian of the two states' mean
 //! energy at `spawning::beside_seam`, the common curvature of `spawn --mode
@@ -10,10 +10,11 @@
 //! `cargo run --release --locked --bin hessian -- <out> [threads]
 //! [--mean-beside-seam]`, threads 2 by default.
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use fb_aims_pyscf::hessian::{self, STEP, ethylene_s0, mass_weighted_eigenvalues, of_mean};
+use fb_aims_pyscf::hessian::{self, STEP, ethylene_s0, of_mean};
 use fb_aims_pyscf::trajectory::per_coordinate;
 use fb_aims_pyscf::{Pyscf, Settings, ethylene, spawning};
 
@@ -61,16 +62,12 @@ fn run(out: &str, threads: usize, mean: bool) -> Result<(), Box<dyn std::error::
     let began = Instant::now();
     let differenced = of_mean(&pyscf, &problem, &settings, &x, &states, STEP)?;
     let wall = began.elapsed().as_secs_f64();
-    differenced.hessian.save(out)?;
-    println!("wall {wall:.1} s; written to {out}");
-    println!(
-        "asymmetry before symmetrising: {:.2e} hartree/bohr²",
-        differenced.asymmetry
-    );
-    println!("mass-weighted eigenvalues (ω², hartree²), ascending:");
-    for w2 in mass_weighted_eigenvalues(&differenced.hessian) {
-        let wavenumber = w2.signum() * w2.abs().sqrt() * 219_474.631_363;
-        println!("  {w2:>12.4e}   {wavenumber:>9.1} cm⁻¹");
+    print!("wall {wall:.1} s\n{}", differenced.report());
+    if mean {
+        differenced.hessian.save(out)?;
+    } else {
+        differenced.save(Path::new(out))?;
     }
+    println!("written to {out}");
     Ok(())
 }

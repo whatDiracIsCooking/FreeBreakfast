@@ -18,7 +18,7 @@ backend", below).
 |---|---|
 | `src/sa_casscf.py` | The PySCF call sequence, one stateless function, `include_str!`ed and loaded with `PyModule::from_code`. It makes no decision: every setting arrives from Rust |
 | `Pyscf` | The embedded interpreter with its own copy of the module loaded (`Pyscf::new`); `evaluate(problem, settings, geometry, want, start) -> Point`; `between(problem, frame, a, b) -> Overlap`, two converged points' ("Orbitals that follow the nuclei"); `calls() -> Calls` |
-| `Problem` | Symbols, basis name, `ncas`, `nelecas`, `two_s` (held by PySCF's spin penalty, `fix_spin_`), `nstates` |
+| `Problem` | Symbols, basis name, `charge`, `ncas`, `nelecas`, `two_s` (held by PySCF's spin penalty, `fix_spin_`), `nstates` |
 | `Settings` | Every solver setting, the orbital `Carry`, the `Frame` of the couplings and overlaps ("Orbitals that follow the nuclei") and PySCF's thread count, the one thread option (`lib.num_threads`). `Default` is the set below |
 | `Want` | What a call computes beyond the energies: `gradients` (states; one kernel per distinct state), `couplings` (ordered pairs `(I, J)`), `overlap` (a carried `Converged`) |
 | `Overlap` | `states`, `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`, `core_active`, the largest core–active MO overlap element, and `singular`, its singular values |
@@ -43,7 +43,8 @@ backend", below).
 | `analysis` | `report`: internal coordinates by state, the spawns' places and the lifetime, from the output files ("Analysis") |
 | `spectrum` | `Pyscf::dipoles`, `dipoles_following` and `transition_dipoles` ("The dipole matrices"), `vertical` (a geometry's excitation energies and oscillator strengths), `band` and `report` ("Spectrum") |
 | `src/bin/diabats.rs` | How fast the Boys diabats turn along a TBF beside the seam, against `d · v` and the step overlap ("Boys diabats along a passage") |
-| `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`, `aims analyze`, `aims spectrum`; the ethylene config and its S0 Hessian ("The `aims` binary"), and ethylene under a pulse ("Under a light pulse") |
+| `geometry`, `minimum` | The geometry file, and one state's stationary point by geomeTRIC ("A minimum and its Hessian for any `[system]`") |
+| `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`, `aims analyze`, `aims spectrum`, `aims minimum`, `aims hessian`; the ethylene config and its S0 Hessian ("The `aims` binary"), and ethylene under a pulse ("Under a light pulse") |
 
 Calls are made one at a time: `evaluate` holds a process-wide mutex across
 the PySCF call, since PySCF releases the GIL inside its C code. Nothing wraps
@@ -660,7 +661,8 @@ coordinates (the carbons' `z`, the hydrogens' `y` and `z`) from
 `ethylene::geometry()`, PySCF's state-0 SA-CASSCF gradient chained onto
 them, at this crate's default tolerances, to a largest Cartesian gradient
 of 7.9e-12 hartree/bohr (E₀ = −78.049758024570 hartree, 8 gradient calls).
-There is no optimiser here; the caller supplies the geometry.
+`aims minimum` finds it again (below); the constant is what the tests and
+binaries start from.
 
 **Checked (2026-12-23)**, `PYO3_PYTHON=<root>/.venv/bin/python`,
 `OMP_NUM_THREADS=2`:
@@ -692,6 +694,67 @@ probe's 2 s; an idle machine should take about 75 s.
 
 The binary's `ω` for the record, cm⁻¹: 887, 1264, 1343, 1441, 1473, 1606,
 1775, 2684, 3321, 3341, 3399, 3425 (SA-CASSCF(2,2), no scaling).
+
+### A minimum and its Hessian for any `[system]` (`aims minimum`, `aims hessian`, #7074)
+
+```text
+aims minimum <config> [--threads N] [--out FILE]   # minimum.start -> system.geometry
+aims hessian <config> [--threads N] [--out FILE]   # system.geometry -> sampling.hessian
+```
+
+From a molecule in a config file and a rough geometry to the Hessian its samples
+are drawn from, both for the state `[minimum] state` of the average (0, the ground
+state). `--threads` is 2 by default; `--out` writes elsewhere. Either overwrites its
+file. The `hessian` binary is the same code at ethylene's fixed geometry, and has
+`--mean-beside-seam` beside it.
+
+**The geometry file** (`geometry`): a `<symbol> <x> <y> <z>` line per atom, bohr,
+`#` a comment, the atoms `system.atoms` in their order.
+
+**`aims minimum`** (`minimum::of_state`) is PySCF's geomeTRIC driver over
+`Pyscf::evaluate`'s gradient, the call a run makes: cold first, each later one from
+the last, a stalled one again cold. It ends when all five of geomeTRIC's criteria
+hold, each its default over a thousand (`minimum::Tolerance`: 1e-9 hartree, 3e-7 and
+4.5e-7 hartree/bohr, rms and largest over the atoms, 1.2e-6 and 1.8e-6 Å). The end is
+then computed from the RHF, as `aims hessian` and every sample will be, and a
+gradient over the bar there is an error: the calls had followed another CASSCF
+solution. 100 geometries without an end is an error too.
+
+**`aims hessian`** (`hessian::of_state`) is the 1 + 6N gradient calls above at h =
+5e-3 bohr, in one process whatever `workers` says. It prints the gradient at the
+geometry, the asymmetry and all `ω²`, writes the file, and fails if a mode is
+imaginary, with the sampler's words: `normal mode 0 has an imaginary frequency: ω² =
+…: the geometry is no minimum`. The file is there to be looked at; the sampler
+refuses it by the same name. An optimisation keeps a symmetry its start has, so a
+start on a saddle's plane or line ends there: move the start off it.
+
+**What goes through**: any atoms PySCF's mass table has, the charge
+(`[system] charge`, which every call and every worker now takes) and an even number of
+electrons; PySCF refuses an odd one by name. The active orbitals are the RHF's
+highest occupied and lowest empty ones, whatever they are. A sample drawn afterwards
+needs a width for each element (`[dynamics] widths`), refused by name without one.
+
+**Checked (2026-12-25)**, `tests/minimum.rs`, each command run as the binary, 2 PySCF
+threads:
+
+- `the_file_is_refused_before_pyscf_is_missed` (no PySCF needed): with none to be
+  found, a wrong charge, key, state, geometry or output path of either command is
+  what it reports, by name, and the missing PySCF only once the file has no fault.
+- `ethylene_from_a_displaced_start` (`#[ignore]`d: `cargo test --release --locked --test
+  minimum -- --ignored --nocapture`, 94 s): `examples/ethylene.toml` from
+  `examples/ethylene-start.geometry`, up to 0.15 bohr off a coordinate and off every
+  symmetry. 20 gradient calls in 36.6 s to a largest gradient on an atom of 1.5e-7
+  hartree/bohr (bar 4.5e-7), then the Hessian in 54.8 s, asymmetry 7.24e-6. Its 18
+  `ω²` are `examples/ethylene-s0.hessian`'s within 9.1e-11 hartree², 0.001 cm⁻¹ at
+  most. The bar is 7.5e-8: the 1e-5 hartree/bohr² the differences are held to, on
+  every entry, and what that moves an eigenvalue of the mass-weighted matrix by.
+- `a_cation_s_minimum_and_its_one_mode`, HeH⁺ in SA-2-CASSCF(2,2)/6-31G, about 7 s: 12
+  calls to 1.4e-12 hartree/bohr at 1.4658 bohr, one mode, its `ω²` the second
+  difference of the energy along the bond over the reduced mass within 3.5e-5 of it
+  (bar 1e-4).
+- `a_saddle_s_imaginary_mode_is_named`: linear H₃⁺ converges in 9 calls, and its Hessian
+  is refused by name, by the command and by the sampler.
+
 
 ## One TBF (`trajectory`, `cargo run --release --locked --bin trajectory`, #5189)
 
@@ -952,10 +1015,12 @@ aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
 aims average <dir>...
 aims analyze <config> [<dir>...]     # "Analysis"
 aims spectrum <config> --samples N [--first I] [--threads T] [--broadening W]   # "Spectrum"
+aims minimum <config> [--threads N] [--out FILE]   # "A minimum and its Hessian for any `[system]`"
+aims hessian <config> [--threads N] [--out FILE]   # the same
 ```
 
 **The file** (`config::Config`, the example `examples/ethylene.toml`):
-six tables, every key under its table, an unknown key or table refused by
+seven tables, every key under its table, an unknown key or table refused by
 name (serde's `deny_unknown_fields`: ``unknown field `timestep`, expected
 one of `initial_state`, `dt`, …``), and every value checked before any
 call, naming the key (`dynamics.initial_state = 2: not below system.states
@@ -963,7 +1028,8 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 
 | Table | Keys |
 |---|---|
-| `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states`, `workers` (1; "Worker processes") |
+| `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states`, `workers` (1; "Worker processes"), `charge` (0), `geometry` (a geometry file, read by `aims hessian` alone) |
+| `[minimum]` | optional, read by `aims minimum` and `aims hessian` alone: `start` (a geometry file), `state` (0): "A minimum and its Hessian for any `[system]`" |
 | `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"`, `"overlap"` or `"crude"`; `"crude"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`; any but the default refused in mode `"crude"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`), `coupling` (0, none; at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
 | `[dynamics]`, crude | `propagator` (`"midpoint"` or `"orthonormal"`; the mode's, `"orthonormal"` in mode `"crude"`, else `"midpoint"`) and `cut` (`spawning::CUT`, 1e-6; refused with the midpoint) in any mode, `frame` (`"space"` or `"follow"`; the mode's, `"follow"` in mode `"crude"`, which refuses `"space"`), and in mode `"crude"` alone `curvature` (`true`: the sampling Hessian) and `refuse_by` (`"basis"` or `"state"`; `"basis"`): "Mode `Crude`" |

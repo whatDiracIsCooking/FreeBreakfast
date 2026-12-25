@@ -7,6 +7,8 @@
 //! aims average <dir>...
 //! aims analyze <config> [<dir>...]
 //! aims spectrum <config> --samples N [--first I] [--threads T] [--broadening W]
+//! aims minimum <config> [--threads N] [--out FILE]
+//! aims hessian <config> [--threads N] [--out FILE]
 //! ```
 //!
 //! `run` runs one initial condition, sample `I` (the file's
@@ -30,6 +32,12 @@
 //! absorption band, each transition a Gaussian of standard deviation `W`
 //! hartree (`fb_aims_pyscf::spectrum`).
 //!
+//! `minimum` optimises state `minimum.state` from the geometry
+//! `minimum.start` and writes `system.geometry` (`fb_aims_pyscf::minimum`),
+//! and `hessian` differences that state's gradient there and writes
+//! `sampling.hessian`, a mode with `ω² ≤ 0` an error naming it
+//! (`fb_aims_pyscf::hessian`); `--out` writes elsewhere.
+//!
 //! With `[system] workers = k` each run spreads its evaluations over `k`
 //! processes, this binary's `aims worker` (`fb_aims_pyscf::pool`), its
 //! threads divided among them.
@@ -51,6 +59,9 @@ use fb_aims_pyscf::Settings;
 use fb_aims_pyscf::analysis::{self, OUTCOME};
 use fb_aims_pyscf::config::{self, Begin, Config};
 use fb_aims_pyscf::ensemble;
+use fb_aims_pyscf::geometry;
+use fb_aims_pyscf::hessian;
+use fb_aims_pyscf::minimum::{self, Tolerance};
 use fb_aims_pyscf::pool;
 use fb_aims_pyscf::spectrum::{self, Choice};
 
@@ -66,7 +77,9 @@ const USAGE: &str = "usage:
   aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
   aims average <dir>...
   aims analyze <config> [<dir>...]
-  aims spectrum <config> --samples N [--first I] [--threads T] [--broadening W]";
+  aims spectrum <config> --samples N [--first I] [--threads T] [--broadening W]
+  aims minimum <config> [--threads N] [--out FILE]
+  aims hessian <config> [--threads N] [--out FILE]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -76,10 +89,12 @@ fn main() -> ExitCode {
         Some("average") => mean(&args[1..]),
         Some("analyze") => analyze(&args[1..]),
         Some("spectrum") => spectrum(&args[1..]),
+        Some("minimum") => stationary(&args[1..]),
+        Some("hessian") => curvature(&args[1..]),
         // What a pool starts; not for a person.
         Some("worker") => pool::serve().map_err(|e| format!("worker: {e}")),
         _ => Err(format!(
-            "a subcommand: run, ensemble, average, analyze or spectrum\n{USAGE}"
+            "a subcommand: run, ensemble, average, analyze, spectrum, minimum or hessian\n{USAGE}"
         )),
     };
     match done {
@@ -326,6 +341,119 @@ fn spectrum(args: &[String]) -> Result<(), String> {
     };
     let text = spectrum::report(&config, &settings, first, samples, broadening)?;
     print!("{text}");
+    Ok(())
+}
+
+/// The config of `minimum` or `hessian`, PySCF's threads and `--out`.
+fn on_a_geometry(args: &[String]) -> Result<(Config, usize, Option<PathBuf>), String> {
+    let (path, flags) = flags(args, &["--threads=", "--out="])?;
+    let config = Config::load(Path::new(path)).map_err(|e| e.to_string())?;
+    let (mut threads, mut out) = (2, None);
+    for (flag, value) in flags {
+        match flag {
+            "--threads" => threads = number(flag, value)?,
+            _ => out = value.map(PathBuf::from),
+        }
+    }
+    if threads == 0 {
+        return Err("--threads 0".into());
+    }
+    Ok((config, threads, out))
+}
+
+/// Refuses an `out` whose directory is not there, before the work for it.
+fn writable(out: &Path) -> Result<(), String> {
+    let dir = out.parent().filter(|d| !d.as_os_str().is_empty());
+    if dir.is_some_and(|d| !d.is_dir()) || out.is_dir() {
+        return Err(format!("{}: no file can be written there", out.display()));
+    }
+    Ok(())
+}
+
+/// `minimum` and `hessian`'s first line.
+fn on_state(config: &Config, threads: usize) -> String {
+    let s = &config.system;
+    format!(
+        "state {} of {}, charge {}, SA-{}-CASSCF({},{})/{}, {threads} PySCF threads",
+        config.minimum.state,
+        s.atoms.concat(),
+        s.charge,
+        s.states,
+        s.nelecas,
+        s.ncas,
+        s.basis
+    )
+}
+
+fn stationary(args: &[String]) -> Result<(), String> {
+    let (config, threads, out) = on_a_geometry(args)?;
+    let start = config.minimum_start().map_err(|e| e.to_string())?;
+    let out = out
+        .or_else(|| config.system.geometry.clone())
+        .ok_or("system.geometry is needed, or --out: the file the minimum is written to")?;
+    writable(&out)?;
+    let pyscf = Pyscf::new().map_err(|e| format!("PySCF: {e}"))?;
+    let settings = Settings {
+        threads,
+        ..Settings::default()
+    };
+    let on = on_state(&config, threads);
+    let tolerance = Tolerance::default();
+    println!("{on}, to {tolerance:?}");
+    println!("call, energy (hartree), largest gradient on an atom (hartree/bohr):");
+    let began = Instant::now();
+    let state = config.minimum.state;
+    let each = |n: usize, e: f64, g: f64| println!("{n:>4} {e:>18.10} {g:>10.2e}");
+    let problem = config.problem();
+    let found = minimum::of_state(&pyscf, &problem, &settings, &start, state, tolerance, each)
+        .map_err(|e| e.to_string())?;
+    let at = format!(
+        "energies {:?} hartree, largest gradient on an atom {:.2e} hartree/bohr",
+        found.energies, found.gradient
+    );
+    let comment = format!("aims minimum: {on}\n{at}\nbohr");
+    let text = geometry::write(&config.system.atoms, &found.geometry, &comment);
+    fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!(
+        "from the RHF there: {at}\n{} gradient calls, wall {:.1} s; written to {}",
+        found.calls,
+        began.elapsed().as_secs_f64(),
+        out.display()
+    );
+    Ok(())
+}
+
+fn curvature(args: &[String]) -> Result<(), String> {
+    let (config, threads, out) = on_a_geometry(args)?;
+    let at = config.geometry().map_err(|e| e.to_string())?;
+    let out = out.unwrap_or_else(|| config.sampling.hessian.clone());
+    writable(&out)?;
+    let pyscf = Pyscf::new().map_err(|e| format!("PySCF: {e}"))?;
+    let settings = Settings {
+        threads,
+        ..Settings::default()
+    };
+    println!(
+        "{}, h = {:e} bohr, {} gradient calls",
+        on_state(&config, threads),
+        hessian::STEP,
+        1 + 2 * at.len()
+    );
+    let began = Instant::now();
+    let (problem, state) = (config.problem(), config.minimum.state);
+    let made = hessian::of_state(&pyscf, &problem, &settings, &at, state, hessian::STEP)
+        .map_err(|e| e.to_string())?;
+    print!(
+        "wall {:.1} s\n{}",
+        began.elapsed().as_secs_f64(),
+        made.report()
+    );
+    let modes = made.save(&out)?;
+    println!(
+        "{} real modes; written to {}",
+        modes.frequencies().len(),
+        out.display()
+    );
     Ok(())
 }
 

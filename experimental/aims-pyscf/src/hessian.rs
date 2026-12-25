@@ -9,14 +9,18 @@
 //! hartree/bohr².
 
 use std::ffi::CString;
+use std::fmt::Write as _;
+use std::path::Path;
 
 use fb_aims::hessian::Hessian;
+use fb_aims::initial::{self, NormalModes};
 use numpy::PyReadonlyArray1;
 use pyo3::prelude::*;
 
-use crate::{Error, Problem, Pyscf, Settings, Want};
+use crate::{Error, Problem, Pyscf, Settings, Want, minimum};
 
-/// The masses, and the RHF gradient and Hessian of the check, compiled in.
+/// The masses, the optimiser, and the RHF gradient and Hessian of the check,
+/// compiled in.
 const MODULE: &str = include_str!("hessian.py");
 
 /// Electron masses per dalton, `m_u / m_e`: CODATA 2018's electron mass,
@@ -35,7 +39,13 @@ pub struct Differenced {
     pub hessian: Hessian,
     /// `max |H_ij − H_ji|` of the differences, hartree/bohr².
     pub asymmetry: f64,
+    /// The largest length of the gradient on an atom at the geometry itself,
+    /// hartree/bohr ([`of_mean`]'s; `None` where no one took it).
+    pub gradient: Option<f64>,
 }
+
+/// Wavenumbers per hartree, cm⁻¹.
+const WAVENUMBER: f64 = 219_474.631_363;
 
 /// The 3N × 3N matrix whose row `i` is `(g(x + h e_i) − g(x − h e_i)) / 2h`,
 /// `∂g_j/∂x_i` at `[i·3N + j]`, unsymmetrised: 6N calls of `gradient`, which
@@ -96,7 +106,51 @@ impl Differenced {
                 matrix,
             },
             asymmetry,
+            gradient: None,
         }
+    }
+
+    /// The gradient, the asymmetry and every mass-weighted eigenvalue, as text.
+    pub fn report(&self) -> String {
+        let mut out = String::new();
+        if let Some(g) = self.gradient {
+            let _ = writeln!(
+                out,
+                "largest gradient on an atom at the geometry: {g:.2e} hartree/bohr"
+            );
+        }
+        let _ = writeln!(
+            out,
+            "asymmetry before symmetrising: {:.2e} hartree/bohr²\n\
+             mass-weighted eigenvalues (ω², hartree²), ascending:",
+            self.asymmetry
+        );
+        for w2 in mass_weighted_eigenvalues(&self.hessian) {
+            let wavenumber = w2.signum() * w2.abs().sqrt() * WAVENUMBER;
+            let _ = writeln!(out, "  {w2:>12.4e}   {wavenumber:>9.1} cm⁻¹");
+        }
+        out
+    }
+
+    /// The normal modes the sampler would draw from, or its own refusal of an
+    /// imaginary one, naming it: the geometry is then no minimum.
+    pub fn modes(&self) -> Result<NormalModes, initial::Error> {
+        NormalModes::new(&self.hessian)
+    }
+
+    /// The Hessian written to `path`, whatever its modes, then [`modes`]: a
+    /// file with an imaginary mode is there to be looked at, refused here by
+    /// name and by the sampler again.
+    ///
+    /// [`modes`]: Self::modes
+    pub fn save(&self, path: &Path) -> Result<NormalModes, String> {
+        self.hessian.save(path).map_err(|e| e.to_string())?;
+        self.modes().map_err(|e| {
+            format!(
+                "{}: {e}: the geometry is no minimum, and no sample is drawn from this file",
+                path.display()
+            )
+        })
     }
 }
 
@@ -153,12 +207,13 @@ pub fn of_mean(
             |k: usize| point.gradients.iter().map(|(_, g)| g[k]).sum::<f64>() / states.len() as f64;
         Ok::<_, Error>((0..x.len()).map(mean).collect())
     })?;
-    Ok(Differenced::new(
-        problem.symbols.clone(),
-        masses,
-        geometry.to_vec(),
-        &raw,
-    ))
+    let at: Vec<f64> = (0..geometry.len())
+        .map(|k| reference.gradients.iter().map(|(_, g)| g[k]).sum::<f64>() / states.len() as f64)
+        .collect();
+    Ok(Differenced {
+        gradient: Some(minimum::largest(&at)),
+        ..Differenced::new(problem.symbols.clone(), masses, geometry.to_vec(), &raw)
+    })
 }
 
 /// Each atom's mass in electron masses: PySCF's isotope-averaged
@@ -251,15 +306,19 @@ fn eigenvalues(mut a: Vec<f64>, n: usize) -> Vec<f64> {
 /// [`Pyscf::evaluate`]). The module is compiled on each call: it is small,
 /// and this makes no PySCF call in the hot loop.
 fn call<T>(f: impl FnOnce(&Bound<'_, PyModule>) -> PyResult<T>) -> Result<T, Error> {
-    let code = CString::new(MODULE).expect("the module holds no NUL");
     let _one = crate::ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     Python::attach(|py| {
-        PyModule::from_code(py, &code, c"hessian.py", c"fb_aims_pyscf_hessian")
+        module(py)
             .and_then(|module| f(&module))
             .map_err(|e| crate::python(py, e))
     })
+}
+
+pub(crate) fn module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
+    let code = CString::new(MODULE).expect("the module holds no NUL");
+    PyModule::from_code(py, &code, c"hessian.py", c"fb_aims_pyscf_hessian")
 }
 
 /// Ethylene's S0 minimum in SA-2-CASSCF(2,2)/6-31G* at
@@ -289,7 +348,6 @@ pub fn ethylene_s0() -> Vec<f64> {
 mod tests {
     use std::time::Instant;
 
-    use fb_aims::initial::NormalModes;
     use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray2};
     use pyo3::types::PyDict;
 

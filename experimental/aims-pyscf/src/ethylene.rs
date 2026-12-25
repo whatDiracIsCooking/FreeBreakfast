@@ -15,6 +15,7 @@ pub fn problem() -> Problem {
     Problem {
         symbols: ["C", "C", "H", "H", "H", "H"].map(str::to_owned).to_vec(),
         basis: "6-31g*".to_owned(),
+        charge: 0,
         ncas: 2,
         nelecas: 2,
         two_s: 0,
