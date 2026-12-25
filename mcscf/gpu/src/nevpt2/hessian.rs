@@ -170,10 +170,11 @@ use contracts::debug_requires;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::primitives::strict_index;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -190,7 +191,6 @@ use super::sc::Batch;
 use super::sc_hvp::{EmptyReport, POPULATED};
 use crate::dynamic_weights::DynamicWeights;
 use crate::root_rotation::GAP_FLOOR as ROOT_GAP_FLOOR;
-use crate::{OP_N, OP_T};
 
 /// The coordinates' rows are orthonormal to this (Q Qᵀ = 1), so that
 /// Q H Qᵀ is the Hessian in them.
@@ -382,6 +382,7 @@ pub fn accumulate(
     if count == 0 || k == 0 {
         return Ok(());
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -636,6 +637,7 @@ pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             k * k
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -910,6 +912,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -1262,6 +1265,7 @@ where
             held.len()
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -1303,6 +1307,7 @@ where
         *host = Some(turn_read!(gpu.stream().upload(&mut ud, end)?)?);
         let (u, direction) = (part(&ud, 0, m2), part(&ud, m2, m2));
         // (Uᵀ h U, Uᵀ B_Q U): B U as rows (Q, p), then each r slab by U.
+        // Not fb_recipes::congruence: (Uᵀ h) U associates the other way.
         gpu.gemm(
             OP_T, OP_N, mi, mi, mi, 1.0, &u, mi, &h_mo, mi, 0.0, &mut w, mi,
         )?;
@@ -1399,6 +1404,7 @@ where
         }
         // U · Uᵀ on h̄'s and each Λ_Q's change, into the point's place; ẏ
         // as it stands beside them.
+        // Not fb_recipes::congruence: (U h̄) Uᵀ associates the other way.
         gpu.gemm(
             OP_N, OP_N, mi, mi, mi, 1.0, &u, mi, &product, mi, 0.0, &mut w, mi,
         )?;
@@ -1646,10 +1652,7 @@ pub fn eigenvector_response(
         }
     }
     // Pair (lo, hi)'s place in row order.
-    let pair = |a: usize, b: usize| {
-        let (lo, hi) = (a.min(b), a.max(b));
-        lo * n - lo * (lo + 1) / 2 + (hi - lo - 1)
-    };
+    let pair = |a: usize, b: usize| strict_index(n, a.min(b), a.max(b));
     #[allow(clippy::disallowed_macros, reason = "k² and n k doubles on the host")]
     let (mut term, mut dr, mut sum) = (vec![0.0; k * k], vec![0.0; n * k], vec![0.0; k * k]);
     #[allow(clippy::disallowed_macros, reason = "one state's k² on the host")]
@@ -1678,11 +1681,10 @@ pub fn eigenvector_response(
             *s += t;
         }
     }
-    let max = |v: &[f64]| v.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     Ok(EigenvectorResponse {
-        sum_rule: max(&sum),
+        sum_rule: fb_core::primitives::max_abs(&sum),
         qd_gap,
-        largest: max(&term),
+        largest: fb_core::primitives::max_abs(&term),
         term,
         dr,
     })

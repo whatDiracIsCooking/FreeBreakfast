@@ -16,8 +16,7 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_core::testing::Seeded;
-pub(in crate::nevpt2) use fb_core::testing::bits;
+use fb_core::testing::{Seeded, bits};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut};
 use fb_core_gpu::testing::upload;
@@ -35,11 +34,6 @@ pub(in crate::nevpt2) const COUNTS: Counts = Counts {
 };
 /// The point's seed.
 const SEED: u64 = 4862;
-
-/// `n` draws of `seed`'s splitmix64 stream: `sc_hvp`'s tests' name for it.
-pub(in crate::nevpt2) fn uniform(seed: u64, n: usize) -> Vec<f64> {
-    Seeded::splitmix64(seed).uniform(n)
-}
 
 /// The lengths of `EnergyInputs`' ten device fields, in its order.
 fn field_lens(c: &Counts) -> [usize; 10] {

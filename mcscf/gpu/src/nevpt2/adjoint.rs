@@ -153,9 +153,10 @@ use fb_ci::rdm::{Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scra
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
+use fb_core_gpu::budget::rows_under;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -171,7 +172,6 @@ use super::sc::{Batch, ClassEnergies, EnergyInputs, class_energies, class_energi
 use super::sc_adjoint::{
     EnergyBars, einsum_adjoint, einsum_adjoint_scratch, term_adjoint, term_adjoint_scratch,
 };
-use crate::{OP_N, OP_T};
 
 /// The compiled default of the tile cap, `[nevpt2] tile_mib` unset: the
 /// most bytes of a tile a declared scratch holds, of determinants for
@@ -197,15 +197,14 @@ pub const TILE_BYTES: usize = 1 << 28;
 /// declares.
 pub(super) fn capped(cap: usize, n_det: usize, len: impl Fn(usize) -> usize) -> usize {
     let per = len(1) - len(0);
-    let width = cap / size_of::<f64>() / per.max(1);
-    len(width.clamp(1, n_det.max(1)))
+    len(rows_under(cap, per.max(1) * size_of::<f64>(), n_det))
 }
 
 /// The widest batch of `total` rows of `per` doubles each whose bytes are
 /// under `cap`, at most `total` and at least one: an `n_aux n_mo²`
 /// tensor's batch of aux rows or orbital columns.
 pub(super) fn rows(cap: usize, per: usize, total: usize) -> usize {
-    (cap / size_of::<f64>() / per.max(1)).clamp(1, total.max(1))
+    rows_under(cap, per.max(1) * size_of::<f64>(), total)
 }
 
 /// The front of `scratch` an RDM build or adjoint over `n_det`
@@ -2415,8 +2414,7 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 (out, &Block::whole(&[cw, q])),
             )?;
         }
-        let identity = |n: usize| (0..n * n).map(move |k| f64::from(u8::from(k / n == k % n)));
-        put(gpu, host, &mut runs[F::DeltaA as usize], identity(s.a))?;
+        fb_recipes::identity(gpu, s.a, &mut runs[F::DeltaA as usize])?;
         match streamed {
             true => put(
                 gpu,
@@ -2424,7 +2422,7 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 &mut runs[F::DeltaC as usize],
                 (0..cw).map(|_| 1.0),
             )?,
-            false => put(gpu, host, &mut runs[F::DeltaC as usize], identity(cw))?,
+            false => fb_recipes::identity(gpu, cw, &mut runs[F::DeltaC as usize])?,
         }
 
         // 2. h2e over the walk's blocks, and (tu|vw) its permute.
@@ -3655,6 +3653,7 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(

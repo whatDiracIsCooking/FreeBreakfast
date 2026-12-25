@@ -687,8 +687,7 @@ fn add(
     from: &impl DeviceSlice<f64>,
     onto: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let whole = Block::whole(&[from.len()]);
-    permute(gpu, 1.0, (from, &whole), 1.0, (onto, &whole))
+    fb_recipes::axpy(gpu, 1.0, from, &mut part_mut(onto, 0, from.len()))
 }
 
 /// dm2 and dm1, dm3's traces `/ N`, into `dm12`'s head (`a²`, dm1) and

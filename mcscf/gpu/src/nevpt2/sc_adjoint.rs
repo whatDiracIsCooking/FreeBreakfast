@@ -103,8 +103,8 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::divide_t1;
@@ -121,7 +121,6 @@ use super::sc::{
     norm_builds, norm_terms, one_function, perturbers, reads_state, slab_dims, slabs, src_dims,
     table_count, walked, whole_count, without_overlap,
 };
-use crate::{OP_N, OP_T};
 
 /// The bars on one state's [`EnergyInputs`], each the field's layout and
 /// length, every one **added onto**: the caller zeroes them, and a class's
@@ -2705,6 +2704,7 @@ fn missing(class: Class, which: Intermediate) -> Error {
 
 /// A BLAS extent, or `InvalidConfig` past its 32-bit dispatch.
 fn dispatch(what: &str, extent: usize) -> Result<i32> {
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     i32::try_from(extent).map_err(|_| {
         Error::config(format!(
             "nevpt2 SC reverse: {what} of {extent} is past the BLAS's 32-bit dispatch"

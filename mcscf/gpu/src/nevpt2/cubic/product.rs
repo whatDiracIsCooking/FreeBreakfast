@@ -31,15 +31,15 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    blas_extent, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 
+use crate::home;
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::hessian_product::product_len;
 use crate::nevpt2::sc_hvp::{EmptyReport, POPULATED};
-use crate::{OP_N, OP_T, home};
 
 /// [`product_terms`]' name in its errors.
 const WHO: &str = "nevpt2::cubic::product_terms";
@@ -167,13 +167,8 @@ where
             scratch.len()
         )));
     }
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::unsupported(format!(
-                "{WHO}: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
-    };
+    let blas =
+        |what: &str, extent: usize| blas_extent(what, extent).map_err(|e| e.with_context(WHO));
     let (ni, pi) = (blas("n", n)?, blas("a product", plen)?);
     let fields = [
         (&stacks.0, 0, blas("n_mo²", m2)?),

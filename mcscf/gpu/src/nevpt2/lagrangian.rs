@@ -196,10 +196,12 @@ use fb_ci::rdm::{self, Parity};
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::stencil::FIRST_5;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -218,12 +220,12 @@ use super::zc;
 use crate::coupled;
 use crate::fock::{self, Matrices};
 use crate::gradient::split_pairs;
+use crate::home;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::{RelaxedHessian, ResponseCounts};
 use crate::zvector::{
     BlockSpans, BlockTenants, Dynamic, Lambda, ROTATION_WEIGHT_TOLERANCE, rotating_pairs,
 };
-use crate::{OP_N, OP_T, home};
 
 /// The GPU the Lagrangian runs on: the privileged one.
 const GPU0: usize = 0;
@@ -255,9 +257,6 @@ fn log_zvector(what: &str, products: usize, before: ResponseCounts, after: Respo
 const ASYMMETRY: f64 = 1e-8;
 /// W's symmetry, and its trace's distance from 1 or 0, is held to this.
 const W_SYMMETRY: f64 = 1e-12;
-/// The five-point stencil's offsets and weights, d/dε F = Σ_k w_k F(o_k s)
-/// / (12 s), exact for a polynomial of degree 4.
-const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
 /// The stencil's step: max |s κ| this.
 const REACH: f64 = 0.1;
 /// The gate's six blocks, (rows, columns) of the spaces 0 core, 1 active
@@ -2363,7 +2362,7 @@ impl<'a> Tenants<'a> {
         let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
         let end = turn_read!(stream.download(end, &part(&self.y, y_at, len))?)?;
         b_c.copy_from_slice(&end[..len]);
-        let scale = b_c.iter().fold(0.0_f64, |m, y| m.max(y.abs()));
+        let scale = fb_core::primitives::max_abs(b_c);
         let tau_scaled = if dropped > 0.0 { dropped / scale } else { 0.0 };
         let end = turn_read!(stream.download(end, &roots)?)?;
         for r in 0..n {
@@ -3568,12 +3567,13 @@ impl Gate<'_> {
 
         // F′ along C (1 + ε κ(Z)) at the weighted RDMs, by the stencil.
         f_prime.fill(0.0);
-        let largest = z_o.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let largest = fb_core::primitives::max_abs(z_o);
         let pairs = Pairs::new(m, nc, act)?;
         if largest > 0.0 {
             pairs.unpack(held.gpu(GPU0), &part(dz_o, 0, count), kappa)?;
             let step = REACH / largest;
             // `Pairs::new` held n_mo² within an i32, and n_ao ≤ n_mo² here.
+            // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
             let blas = |what: &str, extent: usize| {
                 i32::try_from(extent).map_err(|_| {
                     Error::config(format!(
@@ -3582,7 +3582,8 @@ impl Gate<'_> {
                 })
             };
             let (ni, mi) = (blas("n_ao", n)?, blas("n_mo", m)?);
-            for (offset, weight) in STENCIL {
+            for &(offset, weight) in FIRST_5.points() {
+                let (offset, weight) = (f64::from(offset), f64::from(weight));
                 let e = offset * step;
                 let gpu = held.gpu(GPU0);
                 gpu.stream().copy_device(moved, &c)?;
@@ -3600,7 +3601,7 @@ impl Gate<'_> {
                     room,
                 )?;
                 for (p, v) in f_prime.iter_mut().zip(&*f_k) {
-                    *p += weight * v / (12.0 * step);
+                    *p += weight * v / (f64::from(FIRST_5.denominator()) * step);
                 }
             }
             // The frame term's G = 2 (F − Fᵀ) at the weighted RDMs at C,

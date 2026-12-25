@@ -230,8 +230,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::scope;
 
@@ -265,7 +265,6 @@ use super::sc_hvp::{
     DEFECT, EmptyReport, LINE, Line, POPULATED, Rounding, class_energies_hvp_scratch, line_step,
     moved, partner_scores_into, rungs_into, shift, shifted_lens,
 };
-use crate::{OP_N, OP_T};
 
 const WHO: &str = "nevpt2::sc_effective_hamiltonian_hvp";
 
@@ -2368,6 +2367,7 @@ where
     let lens = [act * act, act.pow(4), act.pow(6)];
     let rdms: usize = lens.iter().sum();
     let at = |i: usize, j: usize| i * n + j;
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let fits = |x: usize| {
         i32::try_from(x).map_err(|_| {
             Error::config(format!(
@@ -2638,6 +2638,7 @@ where
     let act = counts.act;
     let lens = [act * act, act.pow(4), act.pow(6)];
     let rdms: usize = lens.iter().sum();
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     let fits = |x: usize| {
         i32::try_from(x).map_err(|_| {
             Error::config(format!(
