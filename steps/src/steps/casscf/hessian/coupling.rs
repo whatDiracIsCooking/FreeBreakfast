@@ -24,6 +24,10 @@
 //! rebuilt the same way at its ρ, (Z, z, Θ) and ζ
 //! ([`DfHessianOutput::coupling_state`]), which its own pass gives
 //! directly.
+//!
+//! At dynamic weights the same with each pair's kept mix v in ρ's
+//! place, and each pair's z·G_s^x kept beside its parts
+//! ([`super::coupling_dw`]).
 
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, PinnedBuf};
@@ -34,8 +38,8 @@ use fb_mcscf::df_hessian::{BodyTenants, ResponseZ};
 use fb_mcscf::nevpt2::hessian_share;
 
 use super::body::{pass, zeta_of};
+use super::coupling_dw::{self, Dynamic};
 use crate::bus::MainBus;
-use crate::files::{File, HostArray};
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Casscf;
@@ -99,6 +103,8 @@ pub(crate) struct Coupling {
     /// Θ at the one-hot passes, zero every pair.
     theta: HeapBuf<f64>,
     staging: Option<PinnedBuf<f64>>,
+    /// At dynamic weights each pair's z·G_s^x and the state's.
+    pub(super) dynamic: Option<Dynamic>,
 }
 
 /// The [`Coupling`] of `pairs` pairs beside `out`, whose shapes it
@@ -130,17 +136,18 @@ pub(super) fn new(
         z: [count, ci].map(|len| budget.device(GPU0, len)),
         theta: budget.heap(pairs),
         staging: Some(budget.pinned(GPU0, count.max(ci))),
+        dynamic: coupling_dw::new(budget, out, pairs),
     }
 }
 
 /// The refusal of [`CouplingPairs`] where it has no pairs.
 ///
 /// # Errors
-/// `Unsupported` beside no QD `[nevpt2]` and with dynamic weights.
-pub(super) fn refused(qd: bool, dynamic: bool) -> Status {
-    if !qd || dynamic {
+/// `Unsupported` beside no QD `[nevpt2]`.
+pub(super) fn refused(qd: bool) -> Status {
+    if !qd {
         return Err(Error::unsupported(format!(
-            "the {} step: the coupling pairs' parts are a QD [nevpt2] state's at fixed weights",
+            "the {} step: the coupling pairs' parts are a QD [nevpt2] state's",
             DfHessian::<Casscf>::NAME
         )));
     }
@@ -197,7 +204,9 @@ fn pairs(
             device: (&c.z[0], &c.z[1]),
             theta: &c.theta,
         };
-        pass(out, view, held, tenants, (Some(z), None, None))?;
+        // At dynamic weights the pass's mix is its weights (else unread).
+        let e = out.one_hot.to_vec();
+        pass(out, view, held, tenants, (Some(z), None, Some(&e)))?;
         for (hot, part) in c.hot.iter_mut().zip(pieces(out)) {
             hot[s * part.len()..(s + 1) * part.len()].copy_from_slice(part);
         }
@@ -217,6 +226,7 @@ fn pairs(
         let rho: Vec<f64> = (0..r)
             .map(|s| vectors[s + r * p] * vectors[s + r * q])
             .collect();
+        let rho = coupling_dw::rho_of(&ev, at, rho);
         upload(c, held, [pair.z, pair.z_ci])?;
         out.one_hot.copy_from_slice(w);
         let zeta = zeta_of(pair.zeta, r);
@@ -224,7 +234,8 @@ fn pairs(
             device: (&c.z[0], &c.z[1]),
             theta: pair.theta,
         };
-        pass(out, view, held, tenants, (Some(z), Some(&zeta), None))?;
+        pass(out, view, held, tenants, (Some(z), Some(&zeta), Some(w)))?;
+        coupling_dw::keep(&mut c.dynamic, Some(at), &out.z_g_x);
         for (k, part) in parts_of(out).into_iter().enumerate() {
             let len = part.len();
             c.pairs[k][at * len..(at + 1) * len].copy_from_slice(part);
@@ -248,7 +259,8 @@ fn pairs(
         device: l.multipliers(),
         theta: l.theta(0),
     };
-    pass(out, view, held, tenants, (Some(z), Some(&zeta), None))?;
+    pass(out, view, held, tenants, (Some(z), Some(&zeta), Some(w)))?;
+    coupling_dw::keep(&mut c.dynamic, None, &out.z_g_x);
     for (into, part) in c.state.iter_mut().zip(pieces(out)) {
         into.copy_from_slice(part);
     }
@@ -346,36 +358,6 @@ fn upload(c: &mut Coupling, held: &mut Held<'_>, from: [&[f64]; 2]) -> Status {
         c.staging = Some(turn_read!(on.upload(&mut part_mut(buf, 0, len), end)?)?);
     }
     Ok(())
-}
-
-/// Each pair's parts' files, kept at the request ([`File::kept`]), at
-/// `pairs` pairs of `lens`' lengths.
-pub(super) fn files(lens: [usize; FILES.len()], pairs: usize) -> Vec<File<DfHessianOutput>> {
-    let arrays: [HostArray<DfHessianOutput>; FILES.len()] = [
-        (|o| part(o, 0), |o| part_mut_of(o, 0)),
-        (|o| part(o, 1), |o| part_mut_of(o, 1)),
-        (|o| part(o, 2), |o| part_mut_of(o, 2)),
-        (|o| part(o, 3), |o| part_mut_of(o, 3)),
-        (|o| part(o, 4), |o| part_mut_of(o, 4)),
-        (|o| part(o, 5), |o| part_mut_of(o, 5)),
-        (|o| part(o, 6), |o| part_mut_of(o, 6)),
-        (|o| part(o, 7), |o| part_mut_of(o, 7)),
-    ];
-    (FILES.into_iter().zip(lens).zip(arrays))
-        .map(|((name, len), array)| {
-            File::host(name, Vec::from([pairs, len]), true, array).kept(|o| o.coupling.is_some())
-        })
-        .collect()
-}
-
-/// Every pair's part `k`, empty without [`CouplingPairs`].
-fn part(o: &DfHessianOutput, k: usize) -> &[f64] {
-    o.coupling.as_ref().map_or(&[], |c| &c.pairs[k])
-}
-
-/// [`part`] to load into.
-fn part_mut_of(o: &mut DfHessianOutput, k: usize) -> &mut [f64] {
-    o.coupling.as_mut().map_or(&mut [], |c| &mut c.pairs[k])
 }
 
 impl DfHessianOutput {
