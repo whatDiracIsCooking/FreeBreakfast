@@ -2,9 +2,10 @@
 //! `docs/nevpt2_cubic.md`, "A QD state", "The κ_oo rows at third order",
 //! "One root, assembled", "The bars"), SC and PC, at the harness's
 //! unequal-weight QD point (`qd::point::Point::unequal`), every pair
-//! rotating, both contractions' W in one plan there.
+//! rotating, and at its equal-weight one (`Point::equal`), every pair an
+//! equal one, both contractions' W in one plan at each.
 //!
-//! **Check (a)**, along the straight set's seeded triples (its `SEEDS`
+//! **Check (a) at unequal weights**, along the straight set's seeded triples (its `SEEDS`
 //! and `TRIPLES`, full directions: the skew H₂CO is C₁): the six parts,
 //! E_ρ's k = 2, 1 and 0 at ρ = diag W^P, `z_terms`, `koo_rows` and
 //! `multiplier_z`, symmetrized and contracted along the triple, plus the
@@ -18,14 +19,29 @@
 //! largest summand (`directional.json`'s `qd_unequal_pc` kept span).
 //! Each part's share is printed, not held: the κ_oo rows span the third
 //! terms and the multiplier term, so the side is checked as a sum.
+//! `zeta_hessian` is zero there, every ζ^C zero.
 //!
-//! **Inputs**, plain stacks along the fixtures' own: the CP columns x^A
-//! and the tangents' κ, the point's; the Lagrangian's (Z, {z_r}, Θ), X_N
-//! and W^P, each contraction's `Qd`; (Z, {z_r}, Θ)^C,
-//! `qd_unequal_responses_zx_<sc|pc>.npy`; and b^A's E_ρ, Z and pairs
-//! shares, `qd_unequal_b_shares_<sc|pc>.npy`'s orbital rows. Each root's
-//! one-hot inputs are its RDMs and Fock at its one-hot weights, built in
-//! the plan.
+//! **Check (a) at equal weights**, along the same triples: `zeta_hessian`
+//! contracted along the triple against the harness's multiplier term at
+//! λ^C zero but its pairs' rows ζ^C (`qd_equal_responses_zetax_<sc|pc>`):
+//! `qd::multiplier::second`'s D_ab g, each pair's row ⟨c_s|H|c_r⟩, by
+//! `Second::term` summed over the triple's three pairings, live. Its path
+//! is the point's with κ_oo taken out of the tangents: the side's ζ is
+//! unturned, so its share is D_AB (ζ^C·T) along (κ_nr, c) alone, and the
+//! κ_oo products of T are `koo_rows`' through G. The bar: twice the
+//! term's Richardson bar, plus ζ^C's bars through |R_ab g|. A triple
+//! whose term is within its bar is printed and not counted.
+//!
+//! **Inputs**, plain stacks along the fixtures' own at each point
+//! (`<qd_unequal|qd_equal>`): the CP columns x^A, Θ at every pair
+//! (`qd::share::columns`), and the tangents' κ, the point's; the
+//! Lagrangian's (Z, {z_r}, Θ), X_N and W^P, each contraction's `Qd`; (Z,
+//! {z_r}, Θ)^C, `<point>_responses_zx_<sc|pc>.npy`; ζ^C,
+//! `qd_equal_responses_zetax_<sc|pc>.npy` at equal weights and zero at
+//! unequal; and b^A's E_ρ, Z and pairs shares,
+//! `<point>_b_shares_<sc|pc>.npy`'s orbital rows. Each root's one-hot
+//! inputs are its RDMs and Fock at its one-hot weights, built in the
+//! plan.
 //!
 //! Slow: the point's plan and this one.
 
@@ -35,6 +51,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -54,30 +71,36 @@ use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::nevpt2::cubic::qd_body::casscf::{self, Spans};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
 use crate::common;
 
 use common::nevpt2_cubic::Manifest;
+use common::nevpt2_cubic::multiplier::{Second, Term};
+use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
+use common::nevpt2_cubic::qd::share;
 use common::nevpt2_cubic::total::Reference;
 use common::pass::{download, upload};
 use common::reference_point::{self, GAUGE};
 use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
+use super::nevpt2_cubic_multiplier_device::{Along, pairs};
 use super::nevpt2_cubic_qd_unequal_straight_device::directions;
 use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::read_in;
 use common::nevpt2_cubic::straight::TRIPLES;
 
 /// The parts `casscf` returns, in its order.
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
     "e_rho_2",
     "e_rho_1",
     "e_rho_0",
     "z_terms",
     "koo_rows",
     "multiplier_z",
+    "zeta_hessian",
 ];
 /// `qd_unequal_third`'s rows the parts are: e_rho, orbital, ci and pairs,
 /// of its seven terms, each value then its bar.
@@ -90,35 +113,39 @@ const CAS: (usize, usize, usize) = (3, 4, 11);
 /// The response's residual τ, every column's (the one-root
 /// `nevpt2_cubic_multiplier_z_device`'s).
 const TAU: f64 = 1e-10;
+/// The harness's step at equal weights, bohr: `qd_equal_multiplier`'s,
+/// 2⁻⁹.
+const H: f64 = 1.0 / 512.0;
 
 /// One contraction's W and multipliers: W^P (`n_roots²`), the
-/// Lagrangian's (Z, {z_r}, Θ) packed, (Z, {z_r}, Θ)^C, b^A's shares and
-/// X_N.
+/// Lagrangian's (Z, {z_r}, Θ) packed, (Z, {z_r}, Θ)^C, ζ^C, b^A's shares
+/// and X_N.
 struct Side {
     w: Vec<f64>,
     z: Vec<f64>,
     lambdas: Vec<f64>,
+    zetas: Vec<f64>,
     shares: Vec<f64>,
     x_n: Vec<f64>,
 }
 
 /// What the probe takes, every stack a column a coordinate: C₀, the
-/// weights, the CP columns apart and packed, (κ_nr, κ_oo), and each of
-/// [`CONTRACTIONS`]' sides.
+/// weights, the CP columns apart at the weights and packed at every
+/// pair's rotation, (κ_nr, κ_oo), and each of [`CONTRACTIONS`]' sides.
 struct Extra {
     c: Vec<f64>,
     weights: Vec<f64>,
     columns: [Vec<f64>; 3],
-    lambda: Vec<f64>,
+    every: Vec<f64>,
     kappa: (Vec<f64>, Vec<f64>),
     sides: [Side; 2],
 }
 
-/// What the probe saw: the roots, and each contraction's six parts.
+/// What the probe saw: the roots, and each contraction's seven parts.
 #[derive(Default)]
 struct Got {
     roots: Vec<f64>,
-    parts: [[Vec<f64>; 6]; 2],
+    parts: [[Vec<f64>; 7]; 2],
 }
 
 /// gpu0's buffers: the metric and M¹, the active space's four, each
@@ -328,7 +355,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 })
                 .collect();
             macro_rules! inputs {
-                ($point:expr, $rdms:expr) => {
+                ($point:expr, $rdms:expr, $lambda:expr) => {
                     K2Inputs {
                         basis: (&s.basis, &s.aux),
                         charges: &charges,
@@ -337,12 +364,12 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                         rdms: $rdms,
                         fit,
                         first: (&s_x, &h_x),
-                        lambda: &e.lambda,
+                        lambda: $lambda,
                     }
                 };
             }
             let each: Vec<K2Inputs<'_>> = (points.iter().zip(&host_rdms))
-                .map(|(point, (g1, g2))| inputs!(point, (g1, g2)))
+                .map(|(point, (g1, g2))| inputs!(point, (g1, g2), &e.every))
                 .collect();
             let average_point = DerivativePoint {
                 c: p.c,
@@ -353,15 +380,15 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 roots: part(&p.roots, 0, lr),
                 weights: &e.weights,
             };
-            let average = inputs!(&average_point, (&p.gamma_sa, &gamma2_sa));
+            let average = inputs!(&average_point, (&p.gamma_sa, &gamma2_sa), &e.every);
             let [o, c, t] = &e.columns;
             let columns = Columns::new((o, c, t), (count, lr), x);
             let mut tenants = spans.take().expect("laid out once").carve(lease);
-            let mut parts: [[Vec<f64>; 6]; 2] =
+            let mut parts: [[Vec<f64>; 7]; 2] =
                 std::array::from_fn(|_| std::array::from_fn(|_| vec![0.0; x.pow(3)]));
             for (side, parts) in e.sides.iter().zip(&mut parts) {
                 let start = Instant::now();
-                let [e2, e1, e0, z_terms, koo, mz] = parts;
+                let [e2, e1, e0, z_terms, koo, mz, zeta] = parts;
                 casscf::casscf(
                     manager,
                     &s.dims,
@@ -371,11 +398,12 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     (&side.w, &side.z),
                     (
                         &side.lambdas,
+                        &side.zetas,
                         (&e.kappa.0, &e.kappa.1),
                         &side.shares,
                         &side.x_n,
                     ),
-                    [e2, e1, e0, z_terms, koo, mz],
+                    [e2, e1, e0, z_terms, koo, mz, zeta],
                 )?;
                 println!("one call: {:.1} s", start.elapsed().as_secs_f64());
             }
@@ -426,8 +454,9 @@ fn tag(c: Contraction) -> &'static str {
     }
 }
 
-/// The probe's plan at the point `p` (the module's "Inputs").
-fn probe_at(p: &Point) -> Got {
+/// The probe's plan at the point `p`, its fixtures' prefix `at` (the
+/// module's "Inputs").
+fn probe_at(p: &Point, at: &str) -> Got {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let pairs = Pairs::new(m, nc, a).expect("the pairs");
@@ -435,27 +464,28 @@ fn probe_at(p: &Point) -> Got {
     let r = &p.responses;
     let columns = Columns::new((&r.z_o, &r.z_c, &r.theta), (count, lr), n);
     let size = columns.size();
-    let mut lambda = vec![0.0; n * size];
-    for (i, column) in lambda.chunks_mut(size).enumerate() {
-        columns.pack(i, column);
+    let x = share::columns(p);
+    let every = Columns::new((&x.orbital, &x.ci, &x.theta), (count, lr), n);
+    let mut packed = vec![0.0; n * every.size()];
+    for (i, column) in packed.chunks_mut(every.size()).enumerate() {
+        every.pack(i, column);
     }
+    let n_pairs = every.pairs;
     let sides = [0, 1].map(|k| {
         let qd = &p.qd[k];
         let t = tag(qd.contraction);
-        let (_, zx) = read_in(
-            "qd_unequal_responses",
-            &format!("qd_unequal_responses_zx_{t}.npy"),
-        );
-        let (shape, b) = read_in(
-            "qd_unequal_b_shares",
-            &format!("qd_unequal_b_shares_{t}.npy"),
-        );
+        let responses = format!("{at}_responses");
+        let (_, zx) = read_in(&responses, &format!("{responses}_zx_{t}.npy"));
+        let zetas = match rotating_pairs(&p.weights).all(|rotates| rotates) {
+            true => vec![0.0; n * n_pairs],
+            false => {
+                read_in(&responses, &format!("{responses}_zetax_{t}.npy")).1[..n * n_pairs].to_vec()
+            }
+        };
+        let b_shares = format!("{at}_b_shares");
+        let (shape, b) = read_in(&b_shares, &format!("{b_shares}_{t}.npy"));
         let n_param = shape[1];
-        assert_eq!(
-            shape,
-            [4, n_param, n],
-            "qd_unequal_b_shares_{t}.npy's shape"
-        );
+        assert_eq!(shape, [4, n_param, n], "{b_shares}_{t}.npy's shape");
         let mut shares = vec![0.0; n * count];
         for c in 0..n {
             for at in 0..count {
@@ -467,6 +497,7 @@ fn probe_at(p: &Point) -> Got {
             w: qd.w.clone(),
             z: [&qd.z_o[..], &qd.z_c[..], &qd.theta[..]].concat(),
             lambdas: zx[..n * size].to_vec(),
+            zetas,
             shares,
             x_n: qd.x.clone(),
         }
@@ -475,7 +506,7 @@ fn probe_at(p: &Point) -> Got {
         c: w.c.clone(),
         weights: p.weights.clone(),
         columns: [r.z_o.clone(), r.z_c.clone(), r.theta.clone()],
-        lambda,
+        every: packed,
         kappa: split(&p.tangents.kappa, &pairs, m),
         sides,
     };
@@ -529,7 +560,7 @@ fn the_qd_casscf_side_is_the_whole_paths_at_unequal_weights_sc_and_pc() {
     let start = Instant::now();
     let p = Point::unequal();
     println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
-    let got = probe_at(&p);
+    let got = probe_at(&p, "qd_unequal");
     println!("the probe: {:.1} s", start.elapsed().as_secs_f64());
     let dim = p.roots.len() / p.weights.len();
     for (k, (mine, theirs)) in got.roots.chunks(dim).zip(p.roots.chunks(dim)).enumerate() {
@@ -606,6 +637,119 @@ fn the_qd_casscf_side_is_the_whole_paths_at_unequal_weights_sc_and_pc() {
                  {miss:e}, past {bar:e}"
             );
         }
+    }
+    println!("done in {:.1} s", start.elapsed().as_secs_f64());
+}
+
+/// λ^d's pairs' rows alone along `d`: ζ^d = Σ_C d_C ζ^C and its bar Σ_C
+/// |d_C| bar^C from `zetax` (`[2][3 n_atom][pairs]`, value then bar), every
+/// other row zero.
+fn zeta_along(p: &Point, zetax: &[f64], d: &[f64]) -> Along {
+    let (n3, pairs) = (p.coordinates(), p.qd[0].zeta.len());
+    let count = p.responses.z_o.len() / n3;
+    // The CI rows zero, then the pairs'.
+    let combine = |half: usize, abs: bool| -> Vec<f64> {
+        let mut out = vec![0.0; p.roots.len() + pairs];
+        for (x, w) in d.iter().enumerate() {
+            let w = if abs { w.abs() } else { *w };
+            let at = (half * n3 + x) * pairs;
+            (out[p.roots.len()..].iter_mut())
+                .zip(&zetax[at..at + pairs])
+                .for_each(|(o, v)| *o += w * v);
+        }
+        out
+    };
+    let zeros = |len: usize| vec![0.0; len];
+    Along {
+        z_o: zeros(count),
+        z_c: combine(0, false),
+        zc: zeros(p.h_mo.len()),
+        bar: [zeros(count), combine(1, true), zeros(p.h_mo.len())],
+    }
+}
+
+/// Check (a) at equal weights (the module's doc), SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_casscf_sides_zeta_hessian_is_the_pairs_multiplier_term_at_equal_weights_sc_and_pc() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let start = Instant::now();
+    let mut p = Point::equal();
+    println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
+    assert!(
+        rotating_pairs(&p.weights).all(|rotates| !rotates),
+        "every pair is an equal one"
+    );
+    let got = probe_at(&p, "qd_equal");
+    println!("the probe: {:.1} s", start.elapsed().as_secs_f64());
+    let dim = p.roots.len() / p.weights.len();
+    for (k, (mine, theirs)) in got.roots.chunks(dim).zip(p.roots.chunks(dim)).enumerate() {
+        let overlap: f64 = mine.iter().zip(theirs).map(|(u, v)| u * v).sum();
+        assert!(
+            (overlap - 1.0).abs() < 1e-8,
+            "root {k}: the plan's is not the point's, overlap {overlap}"
+        );
+    }
+    // The reference's path along (κ_nr, c) alone.
+    let w = &p.water;
+    let orbital_pairs = Pairs::new(w.n_mo, w.n_core, w.n_act).expect("the pairs");
+    p.tangents.kappa = split(&p.tangents.kappa, &orbital_pairs, w.n_mo).0;
+    let dirs = directions(&p);
+    let seconds: HashMap<(usize, usize), Second> = (pairs().into_iter())
+        .map(|(i, j)| {
+            let begun = Instant::now();
+            let second = qd_multiplier::second(&p, (&dirs[i], &dirs[j]), H);
+            println!(
+                "D_ab g along ({i}, {j}): {:.1} s",
+                begun.elapsed().as_secs_f64()
+            );
+            ((i, j), second)
+        })
+        .collect();
+    let second = |i: usize, j: usize| &seconds[&(i.min(j), i.max(j))];
+    for (k, contraction) in CONTRACTIONS.into_iter().enumerate() {
+        let t = tag(contraction);
+        let (_, zetax) = read_in(
+            "qd_equal_responses",
+            &format!("qd_equal_responses_zetax_{t}.npy"),
+        );
+        let along_d: Vec<Along> = dirs.iter().map(|d| zeta_along(&p, &zetax, d)).collect();
+        let mut counted = 0;
+        for triple in TRIPLES {
+            let [i, j, l] = triple;
+            let term = [(i, j, l), (j, l, i), (i, l, j)]
+                .iter()
+                .map(|&(a, b, c)| second(a, b).term(&along_d[c].value(), Some(&along_d[c].bar())))
+                .fold(Term::default(), |s, t| s.plus(&t));
+            let (want, richardson) = term.richardson(2);
+            let propagated = term.propagated.iter().sum::<f64>();
+            let bar = 2.0 * (richardson - propagated) + propagated;
+            let analytic = along(&got.parts[k][6], triple.map(|i| &dirs[i][..]));
+            let (miss, visible) = ((analytic - want).abs(), want.abs() > bar);
+            println!(
+                "{contraction:?} {triple:?}: zeta_hessian {analytic:+.10e} against \
+                 {want:+.10e} ± {bar:.3e} (ζ^C's {propagated:.1e}); miss {miss:.3e}, {:.3} of the \
+                 bar{}",
+                miss / bar,
+                if visible {
+                    ""
+                } else {
+                    "; within its bar, not counted"
+                }
+            );
+            if visible {
+                counted += 1;
+                assert!(
+                    miss <= bar,
+                    "{contraction:?} {triple:?}: ζ's Hessian share {analytic:e} against \
+                     {want:e}, off {miss:e}, past {bar:e}"
+                );
+            }
+        }
+        assert!(counted > 0, "{contraction:?}: no triple's term is visible");
     }
     println!("done in {:.1} s", start.elapsed().as_secs_f64());
 }
