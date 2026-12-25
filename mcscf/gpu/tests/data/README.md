@@ -1414,8 +1414,9 @@ config fragment to its case.
 
 ## `qd_nevpt2_nac/`
 
-The QD-NEVPT2 derivative coupling's oracle, d_PQ = ⟨Ψ_P|∇Ψ_Q⟩ (Park
-2020, Eqs. 45–54), SC and PC, carried unedited from
+The QD-NEVPT2 derivative coupling's oracle, d_PQ =
+½ [⟨Ψ⁽⁰⁾_P|∇Ψ̃_Q⟩ + ⟨Ψ̃_P|∇Ψ⁽⁰⁾_Q⟩] (`docs/nevpt2_gradient.md`, "The
+coupling"; Park 2020, Eqs. 45–54), SC and PC, carried unedited from
 `cpp-final:test/gtest/data/qd_nevpt2_nac/` (its README there is the long
 form: the noise measurements, the ladder ratios, the visibility tables and
 the cross-backend study). Neither generator is ported: the data is frozen,
@@ -1425,7 +1426,9 @@ its bytes pinned. Two directories, two oracles:
   (PySCF, one thread): the first-order wave functions Ψ⁽¹⁾_M built
   explicitly in the full determinant space, the PT2 transition density, and
   central differences of the **whole** coupling and of d^PT2 = Σ_MN T^PQ_MN
-  ⟨Ψ⁽¹⁾_M|∇N⟩ alone (Park Eq. 49), which no zeroth-order overlap sees.
+  ⟨Ψ⁽¹⁾_M|∇N⟩ alone (Park Eq. 49), which no zeroth-order overlap sees. The
+  differences are of that definition's terms, its ½ written in the
+  generator, so they check the terms and not the choice of definition.
 - `coupling/`, written by `cpp-final:tools/qd_nevpt2_gradient/`
   (`free-breakfast-qd-nevpt2-gradient --coupling`, C++ over the C++ tree's
   pipeline on a GPU): central differences of h_PQ (reference and PT2 parts
