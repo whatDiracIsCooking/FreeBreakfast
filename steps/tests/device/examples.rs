@@ -1151,7 +1151,7 @@ fn rasci_example() {
 /// 1e-10.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `rasscf_device.rs`' `the_rasscf_reaches_the_references_roots_and_restarts_from_its_files`
+/// `rasscf_device.rs`' `the_rasscf_from_the_references_minimum_holds_its_roots_and_restarts_from_its_files`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1597,7 +1597,8 @@ fn raspt2_example() {
 /// check, over this example.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `caspt2_ras_xms_device.rs`' `the_xms_raspt2_example_is_the_goldens` is
+/// `caspt2_ras_xms_start_device.rs`'
+/// `the_xms_raspt2_example_from_the_references_minimum_is_the_goldens` is
 /// its fast representative, and [`rhf_example`] the gate's run of an
 /// example.
 #[test]

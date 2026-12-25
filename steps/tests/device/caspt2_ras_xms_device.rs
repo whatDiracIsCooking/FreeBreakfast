@@ -38,10 +38,10 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Caspt2Step, Config, RasscfStep, run};
+use fb_steps::{Caspt2Step, Config, RasscfStep, Run, run};
 
 /// The bar on each energy, hartree (the module doc).
 const BAR: f64 = 1e-10;
@@ -51,13 +51,22 @@ const CASE: &str = "nh3_str2_631g_ras121_sa2_multistate";
 /// The XMS-RASPT2 example's chain reaches the goldens' case: its space,
 /// weights and form the multistate case's, then each RASSCF root's energy
 /// and each of H_eff's eigenvalues within [`BAR`].
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the RASSCF's route from the
+/// RHF, 2.6 s on the GH200;
+/// `caspt2_ras_xms_start_device.rs`'
+/// `the_xms_raspt2_example_from_the_references_minimum_is_the_goldens` is
+/// its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: the case is the example's own DF-RHF and SA-RASSCF reaching
 // the goldens' reference; in 6-31G over fifteen orbitals they are a few
 // seconds, less than a run directory's guard would cost.
 fn the_xms_raspt2_example_is_the_goldens() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    let root = root();
     let read = |path: &str| -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(root.join(path)).unwrap()).unwrap()
     };
@@ -101,9 +110,30 @@ fn the_xms_raspt2_example_is_the_goldens() {
             assert_eq!(got, want.as_f64().unwrap(), "{line}");
         }
     }
-    let mut config = Config::read(&root.join("examples/xms_raspt2.toml")).unwrap();
+    holds_the_goldens(&run(example(), Backing::Real).expect("the chain runs"));
+}
+
+/// The repository root.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// `examples/xms_raspt2.toml`, writing nothing.
+pub(crate) fn example() -> Config {
+    let mut config = Config::read(&root().join("examples/xms_raspt2.toml")).unwrap();
     config.output = None;
-    let ran = run(config, Backing::Real).expect("the chain runs");
+    config
+}
+
+/// Each RASSCF root's energy and each of H_eff's eigenvalues of `ran`
+/// within [`BAR`] of the goldens' case's.
+pub(crate) fn holds_the_goldens(ran: &Run) {
+    let manifest: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join("mcscf/gpu/tests/data/caspt2/raspt2/raspt2.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let case = &manifest["cases"][CASE];
     let numbers = |v: &serde_json::Value| -> Vec<f64> {
         (v.as_array().unwrap().iter())
             .map(|x| x.as_f64().unwrap())
