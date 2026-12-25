@@ -29,7 +29,7 @@ what `run` writes into the issues it files along the way.
 
 - `/milestone create [path/to/plan.md]` → **Part A**. No path means "the plan
   is this conversation".
-- `/milestone run <milestone URL|#N|N> [max=N] [both] [dry-run]` → **Part B**.
+- `/milestone run <milestone URL|#N|N> [max=N] [threads=N] [both] [dry-run]` → **Part B**.
 - **No mode word.** A `.md` path or no argument at all → `create`. A milestone
   URL or number → the user almost certainly means `run`, but running is a
   merge grant, so ask in one line before starting rather than inferring one.
@@ -398,12 +398,16 @@ decides on its own.
 
 - **Milestone** — a URL (`…/milestone/<N>`), `#N`, or a bare number. The
   number is all you need.
-- **`max=N`** — the most subagents in flight at once. Default **3**. Every
+- **`max=N`** — the most subagents in flight at once. Default **4**. Every
   agent builds the CMake project (WarpWraps' modules and the kernel
   libraries) and its crates in its own worktree, and a module build is
   memory-hungry per job, so the box, not GitHub, is the limit: past ~4, warn
   in the status line that builds will thrash and GPU runs will queue, then
   honour the number given.
+- **`threads=N`** — the CPU threads all agents share, `T` in B4.1. Default:
+  `nproc`, or a quarter of `free -g`'s available GiB when that is less (a
+  module build is memory-hungry per job), minus what other sessions'
+  builds are using (`uptime`).
 - **`both`** — require every PR that touches the workspace to pass tier 4
   on **both** cards: the push gate on its card, and `devtools/test.py pr`
   by hand on the other (`--preset default` = CUDA, `--preset hip` = HIP).
@@ -411,7 +415,9 @@ decides on its own.
   on its card, and the other backend gets only `cross-backend-check.sh`'s
   compile check (when a `.cu` is touched) — **nothing on the server builds
   the CMake project or runs a device test**. Use `both` only when the user
-  asked for it.
+  asked for it. An issue whose Scope or Acceptance names a backend, or both,
+  overrides the default for that issue alone: launch it on that card, or
+  give it both runs.
 - **`dry-run`** — do B1–B2, print the schedule, and stop. No worktree, no
   agent, no `gh` write.
 
@@ -456,9 +462,9 @@ it and stop.
 
 ## B2. Show the schedule, then start
 
-Print the wave table (issue, title, blockers, state), the ready set, `max`, and
-whether `both` is on. On `dry-run`, stop here. Otherwise start without waiting
-for a reply — the invocation was the go-ahead. An issue that looks bigger
+Print the wave table (issue, title, blockers, state), the ready set, `max`,
+the live cards, the thread budget `T`, and whether `both` is on. On
+`dry-run`, stop here. Otherwise start without waiting for a reply — the invocation was the go-ahead. An issue that looks bigger
 than one PR is split by you, not asked about: file the pieces into the
 milestone (B5), wire them, and close the original as superseded with a
 comment naming them.
@@ -585,8 +591,8 @@ with the cards that pass, and says so in every status line and in the
 final report.
 
 Then make and warm the **pool** (B4.1): `max` worktrees
-`.claude/worktrees/pool-<k>`, each bound to one live card, in turn
-(`pool-1` the 3080, `pool-2` the gfx1200, `pool-3` the 3080, …; every one
+`.claude/worktrees/pool-<k>`, each bound to one live card, in turn, so the
+agents share every live card evenly (`pool-1` the 3080, `pool-2` the gfx1200, `pool-3` the 3080, …; every one
 on the live card when only one passed). A pool worktree that already exists
 from an earlier run is reused: bring it to a clean `origin/main` as B4.1's
 teardown does. Each new one, one at a time:
@@ -600,8 +606,8 @@ and each is built for its card, the CMake project and every crate's test
 binaries, with tier 4's own build directory, target directory
 and environment (`devtools/test.py`'s `cargo_tier4`), so an agent's first
 gate compiles only what its issue changed. `<backend>` is `cuda` for the
-3080 (`--preset default`) and `hip` for the gfx1200; `<J>` is B4.1's job
-count. Run the warm builds in the background, all at once (they take no
+3080 (`--preset default`) and `hip` for the gfx1200; `<J>` is `T / max`
+here (B4.1). Run the warm builds in the background, all at once (they take no
 card lock), and launch B4.1's first agents as each lands:
 
 ```bash
@@ -717,11 +723,21 @@ While any issue is ready or in flight:
      when the code needs a pattern the design page already describes but
      does not list for this site. An issue written before a crate or path
      moved needs the new paths spelled out in the prompt.
-   - **a job count** `J = BUILD_JOBS / max` (default 12, `max=3` → `-j 4`).
-     Not `nproc / max`: `BUILD_JOBS` is already capped below the core count
-     because module builds OOM, and an OOM-killed compiler surfaces as a bare
-     `ninja: build stopped`. When the user gives each agent its own thread
-     count instead (say 8), pass it whole: `BUILD_JOBS=8` and `-j 8`.
+   - **a thread share** `J`, its part of the thread budget `T`
+     (`threads=N`). Start from `T / agents in flight`, then weight it by how
+     well the issue's work parallelizes: more for wide builds (a kernel
+     family, a crate most others depend on) and PySCF generators, less for
+     a leaf crate, about 2 for docs or Python. The shares in flight sum to at
+     most `T`: with `T = 24`, four alike get 6 each; a kernel issue, two
+     crate issues and a docs issue get 10, 6, 6 and 2. When few issues are
+     ready, the agents running get the idle threads. After a launch or a
+     hand-back, `SendMessage` each agent whose share changed; it applies
+     from its next command. `J` goes on every command: `BUILD_JOBS=<J>` on
+     gates and pushes (without it each takes `config.sh`'s 12), `-j <J>` on
+     cargo and cmake, `-n <J>` on pytest, `OMP_NUM_THREADS=<J>` on
+     generators. An OOM-killed compiler surfaces as a bare
+     `ninja: build stopped`: lower `T`. When the user gives each agent its
+     own count (say 8), use that.
 
    Then spawn a **background** subagent with the prompt in "Subagent prompt"
    below, its `subagent_type` picked by the issue's area labels. Each agent's
@@ -738,7 +754,7 @@ While any issue is ready or in flight:
      containers are `devops`'s, the crates `rust`'s.
 
    Record
-   `issue → {wt, pool worktree, card, agent id, files}`.
+   `issue → {wt, pool worktree, card, J, agent id, files}`.
 
    Keep the run's standing rules in one **rules file** in the scratchpad
    (`<scratchpad>/m<N>-rules.md`) that every prompt points to, and grow it as
@@ -925,7 +941,8 @@ gh pr checks <M> --required --watch          # lint, link-free, test (3.11), tes
   description quoted with the gate's `tier 4 skipped …` list (or, where
   the agent's token could not post it, its `test.py push PASS … ran=tier4
   preset=…` line and tier 4's counts) — one card, or **both** under
-  `both` (the other card's by `test.py pr`). A tier 4 whose device cases
+  `both` or when the issue asks for both (the other card's by
+  `test.py pr`). A tier 4 whose device cases
   were all ignored ("no device visible") is not a GPU test, however green;
   a push gate that said `ran=none` on a PR touching the workspace ran
   nothing; `cross-backend-check.sh` exit 2 is not a pass;
@@ -1115,8 +1132,8 @@ Fill in `<…>`. Keep it self-contained — the agent has none of your context.
 `<preset>` is the agent's card, its pool worktree's (B4.1): `default` for
 the 3080, `hip` for the gfx1200. Under `both`, give
 the two runs `--preset default` (CUDA) and `--preset hip` (HIP) and drop the
-fallback line. `<J>` is the job count from B4.1 (with a per-agent thread
-count, prefix the gate with `BUILD_JOBS=<J>`). `<email>` is
+fallback line, and the same for an issue that names both backends.
+`<J>` is the agent's thread share from B4.1. `<email>` is
 `git log -1 --format=%ae origin/main`, the GitHub noreply address.
 
 ```
@@ -1162,6 +1179,23 @@ Rules:
   than doing it. A timing run is 3–4 SCF iterations, never a full
   convergence. Slower than a "no slower" bar → ship it behind an option,
   default off, with the bench in the PR; that is not STUCK.
+- CPU: your share is <J> threads until the orchestrator sends another. Put
+  it on every command: BUILD_JOBS=<J> on test.py and git push, -j <J> on
+  cargo and cmake, -n <J> on pytest, OMP_NUM_THREADS=<J> on Python/PySCF
+  generators. Never run two heavy builds at once.
+- GPU: siblings share your card, one run at a time. Build first, then hold
+  the card for the run only. test.py and the push gate take its lock
+  themselves; put every other GPU process (a hand-run device test,
+  free-breakfast, a bench) under
+  `bash -c '. devtools/lib.sh && with_gpu_card <cuda|hip> <cmd>'`. A number
+  measured without the lock does not count.
+- Waiting for the card is not idle time. Start GPU runs in the background
+  and meanwhile read, think, edit, build, or draft the PR body. One limit:
+  do not change what the queued run will read. A gate (push or test.py pr)
+  runs cargo again once it holds the card, so until it finishes, leave this
+  worktree's workspace files alone and draft further edits in the
+  scratchpad. A hand-run test on a copy of the built binary leaves you free
+  to edit and rebuild.
 - CI runs lint (with cargo-lint), tiers 1 to 3 (`link-free`) and the fast
   pytest tier; nothing on the server builds the crates that link or runs a
   device case. The push gate's tier 4 on your card is the only evidence the
@@ -1174,8 +1208,8 @@ Rules:
   status on your head; quote its description (or, if its "push: status"
   line says it was not posted, that line and the PASS line with tier 4's
   counts) and the "tier 4 skipped …" list in the PR. While iterating,
-  `devtools/test.py pr --preset <preset> -j <J>` runs the same tier 4 over
-  your uncommitted tree; nothing requires it, and never run it on top of
+  `BUILD_JOBS=<J> devtools/test.py pr --preset <preset>` runs the same
+  tier 4 over your uncommitted tree; nothing requires it, and never run it on top of
   the push. `devtools/test.py link-free` runs tiers 1 to 3 as CI does, if
   you want them before CI.
   Bash needs dangerouslyDisableSandbox to see the GPU. With --preset auto the
@@ -1187,12 +1221,11 @@ Rules:
   rocminfo) — rerun on the other preset and say so in the PR. If the issue
   touches code the slow cases validate, also run them unskipped: run the
   affected crates' cargo test by hand without FREE_BREAKFAST_FAST_TESTS.
+  One backend is enough unless the issue says otherwise.
   Say in the PR which backend you did NOT run. If you touched a .cu, also run
   devtools/cross-backend-check.sh (exit 2 means it could not run — not a
   pass).
-- Python changes: pytest -m "not slow" -n auto -rs, and read the skip reasons.
-  Siblings are building: run any Python/PySCF generator with
-  OMP_NUM_THREADS=<J> unless it pins its own threads.
+- Python changes: pytest -m "not slow" -n <J> -rs, and read the skip reasons.
 - Name every scratch or log file you write in the shared scratchpad
   issue<n>-… : sibling agents share it, and a bare tier.log gets overwritten.
 - Before committing: devtools/format.sh --check (devtools/format.sh fixes) and
@@ -1225,6 +1258,6 @@ Rules:
 - Rebase onto origin/main right before you push: the push gate's tier 4
   tests the rebased branch for a push touching the workspace.
 - When you were given a card, push with its preset:
-  `CMAKE_PRESET=<preset> git -C <wt> push …`. The push gate's tier 4
-  otherwise takes `auto`, the least-loaded card, which may be your sibling's.
+  `BUILD_JOBS=<J> CMAKE_PRESET=<preset> git -C <wt> push …`. The push gate's
+  tier 4 otherwise takes `auto`, the least-loaded card, which may be your sibling's.
 ```
