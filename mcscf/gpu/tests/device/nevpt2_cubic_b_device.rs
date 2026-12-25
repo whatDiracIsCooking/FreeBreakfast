@@ -82,7 +82,7 @@ const BARS: [(&str, f64); 2] = [("directional_pc", 1e-9), ("directional_sc", 1e-
 const SCHEMES: [(Contraction, &str); 2] = [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
 
 /// The two points, timed.
-fn points() -> (Point, Point) {
+fn points() -> (&'static Point, &'static Point) {
     let start = std::time::Instant::now();
     let sc = Point::build(Contraction::Sc);
     println!("the SC point: {:.1} s", start.elapsed().as_secs_f64());
@@ -218,7 +218,7 @@ fn the_gradient_is_the_difference_and_zero_at_the_point() {
         return;
     }
     let (sc, pc) = points();
-    the_gradient_is_the_difference_and_zero_at(PREFIX, (&sc, &pc), H, &whole);
+    the_gradient_is_the_difference_and_zero_at(PREFIX, (sc, pc), H, &whole);
 }
 
 /// The slow case over the set `<prefix>b` at a case's two points and its
@@ -379,7 +379,7 @@ fn writes_the_difference_references() {
         return;
     }
     let (sc, pc) = points();
-    generator::writes_the_difference_references(PREFIX, (&sc, &pc), (H, CHECK_A), &whole);
+    generator::writes_the_difference_references(PREFIX, (sc, pc), (H, CHECK_A), &whole);
 }
 
 /// The generator cases' shared body, so the stencil stays in a generator.

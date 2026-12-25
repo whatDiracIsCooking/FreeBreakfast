@@ -415,7 +415,7 @@ fn the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc() {
         let start = Instant::now();
         let p = Point::build(contraction);
         let n = p.coordinates();
-        let mut got = probe_at(&p);
+        let mut got = probe_at(p);
         let overlap: f64 = got.root.iter().zip(&p.root).map(|(u, v)| u * v).sum();
         println!(
             "{contraction:?}: the point and the plan, {:.1} s; the roots' overlap {overlap}",
@@ -440,7 +440,7 @@ fn the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc() {
             for x in 0..n {
                 let mut e = vec![0.0; n];
                 e[x] = 1.0;
-                for (y, v) in total::in_plane(&p, &e).into_iter().enumerate() {
+                for (y, v) in total::in_plane(p, &e).into_iter().enumerate() {
                     proj[y * n + x] = v;
                 }
             }
@@ -459,7 +459,7 @@ fn the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc() {
         let reduction = (n_ao * n_ao * n_aux) as f64;
         let largest_summand = summands.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         let z_bar = 2.0 * reduction * f64::EPSILON / 2.0 * largest_summand;
-        let want = assembly(&p);
+        let want = assembly(p);
         println!(
             "{contraction:?}: the assembly, {:.1} s",
             start.elapsed().as_secs_f64()

@@ -82,7 +82,7 @@ fn the_multiplier_z_terms_are_the_fixtures_share_and_the_hessians_z_terms_sc_and
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
         let (_, zx) = read(&format!("responses_zx_{tag}.npy"));
-        let got = probe_at(&p, &zx);
+        let got = probe_at(p, &zx);
         let n = p.coordinates();
         let w = &p.water;
         let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
@@ -130,7 +130,7 @@ fn the_multiplier_z_terms_are_the_fixtures_share_and_the_hessians_z_terms_sc_and
             }
             (nr, oo)
         };
-        let dirs = directions(&p);
+        let dirs = directions(p);
         let kappas: Vec<(Vec<f64>, Vec<f64>)> =
             dirs.iter().map(|d| split(&p.along(d).kappa)).collect();
         let hat = |d: &[f64]| -> Vec<f64> {

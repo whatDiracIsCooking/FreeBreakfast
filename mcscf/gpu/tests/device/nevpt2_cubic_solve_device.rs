@@ -203,8 +203,8 @@ fn the_solve_is_the_harnesss_dense_solve_sc_and_pc() {
     for (contraction, tag) in [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let n = straight::n_share_at(&p);
-        let (z, _) = b_shares::z_share_at(&p);
+        let n = straight::n_share_at(p);
+        let (z, _) = b_shares::z_share_at(p);
         let extra = Extra {
             c: p.water.c.clone(),
             b: source(n, &z),
@@ -230,7 +230,7 @@ fn the_solve_is_the_harnesss_dense_solve_sc_and_pc() {
         assert_eq!(shape, [2, n3, count + dim], "{tag}: the layout");
         let (want, bar) = zx.split_at(n3 * (count + dim));
         let inverse_norm = record[tag]["inverse_norm"].as_f64().expect("‖A⁻¹‖");
-        let cross = b::cross_irrep(&p);
+        let cross = b::cross_irrep(p);
         let skipped: Vec<bool> = (0..count + dim)
             .map(|i| contraction == Contraction::Sc && i < count && cross[i])
             .collect();

@@ -38,6 +38,7 @@
 )]
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::Atom;
@@ -415,12 +416,16 @@ pub struct Inputs {
 
 impl Point {
     /// The point under `contraction`: one plan, the manager's step and a
-    /// probe (the module's doc).
+    /// probe (the module's doc), built once a process and shared by every
+    /// case that asks (`docs/testing.md`, "Levels: how much of the DAG a
+    /// test covers"): host arrays alone, no device memory held.
     ///
     /// # Panics
     /// If the plan fails, the Lagrangian or a CP solve among it.
-    pub fn build(contraction: Contraction) -> Point {
-        Point::on(&WATER, contraction, &[]).0
+    pub fn build(contraction: Contraction) -> &'static Point {
+        static POINTS: [OnceLock<Point>; 2] = [OnceLock::new(), OnceLock::new()];
+        POINTS[usize::from(contraction == Contraction::Pc)]
+            .get_or_init(|| Point::on(&WATER, contraction, &[]).0)
     }
 
     /// The point under `contraction` and the coupled CASSCF operator's

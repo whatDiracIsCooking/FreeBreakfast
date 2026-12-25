@@ -115,7 +115,7 @@ fn n_share_is_the_harnesss_b_n_sc_and_pc() {
     for contraction in [Contraction::Sc, Contraction::Pc] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let share = straight::n_share_at(&p);
+        let share = straight::n_share_at(p);
         let (rows, koo) = (&share.rows, &share.koo);
         println!(
             "{contraction:?}: the point and the share, {:.1} s",
@@ -127,10 +127,10 @@ fn n_share_is_the_harnesss_b_n_sc_and_pc() {
         let m = w.n_mo;
         let oo = inactive_pairs(m, (w.n_core, w.n_act));
         let per = n_param - oo.len();
-        assert_eq!(n_param, b::n_param(&p), "{contraction:?}: the shares' rows");
+        assert_eq!(n_param, b::n_param(p), "{contraction:?}: the shares' rows");
         assert_eq!(rows.len(), per * n3, "{contraction:?}: the (κ_nr, c) rows");
         let kept: Vec<bool> = match contraction {
-            Contraction::Sc => b::cross_irrep(&p).iter().map(|c| !c).collect(),
+            Contraction::Sc => b::cross_irrep(p).iter().map(|c| !c).collect(),
             Contraction::Pc => vec![true; n_param],
         };
         let (mut worst, mut worst_oo, mut checked) = (0.0_f64, 0.0_f64, 0);

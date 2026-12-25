@@ -154,7 +154,7 @@ pub(crate) fn rows(prefix: &str, c: Contraction) -> Vec<Third> {
 }
 
 /// The two points, timed.
-fn points() -> (Point, Point) {
+fn points() -> (&'static Point, &'static Point) {
     let start = std::time::Instant::now();
     let sc = Point::build(Contraction::Sc);
     let pc = Point::build(Contraction::Pc);
@@ -187,7 +187,7 @@ fn straight_thirds_are_the_difference_of_the_hessian_product() {
         return;
     }
     let (sc, pc) = points();
-    the_thirds_are_the_difference_at(PREFIX, (&sc, &pc), H);
+    the_thirds_are_the_difference_at(PREFIX, (sc, pc), H);
 }
 
 /// The slow case's checks over the set `<prefix>straight` at a case's two
@@ -310,7 +310,7 @@ fn writes_the_difference_references() {
         return;
     }
     let (sc, pc) = points();
-    generator::writes_the_difference_references(PREFIX, (&sc, &pc), H);
+    generator::writes_the_difference_references(PREFIX, (sc, pc), H);
 }
 
 /// The generator cases' shared body.

@@ -133,7 +133,7 @@ fn difference(p: &Point, d: &[f64]) -> Vec<f64> {
 }
 
 /// The two points, timed.
-fn points() -> (Point, Point) {
+fn points() -> (&'static Point, &'static Point) {
     let start = std::time::Instant::now();
     let sc = Point::build(Contraction::Sc);
     println!("the SC point: {:.1} s", start.elapsed().as_secs_f64());
@@ -171,7 +171,7 @@ fn the_point_is_stationary_and_its_tangents_are_the_difference() {
         return;
     }
     let (sc, pc) = points();
-    stationary_and_the_difference(SET, &sc, &pc);
+    stationary_and_the_difference(SET, sc, pc);
 }
 
 /// The module's checks over a case's two points, against the set `set`'s
@@ -335,7 +335,7 @@ fn writes_the_difference_references() {
         return;
     }
     let (sc, pc) = points();
-    write(SET, &sc, &pc, serde_json::Map::new());
+    write(SET, sc, pc, serde_json::Map::new());
 }
 
 /// The set `set`'s generator over a case's two points: the difference
