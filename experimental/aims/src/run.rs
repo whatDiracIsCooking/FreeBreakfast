@@ -7401,6 +7401,41 @@ mod tests {
         }
     }
 
+    /// The run of `settings` with its children placed by hand, by nothing of
+    /// [`Spawning`]'s: the parent alone to the point `joined`; from there it alone
+    /// to the point `at`, a child there along the momentum, one TBF at each of the
+    /// `offsets` from the child's momentum, propagated back to `joined` and added
+    /// with no amplitude; and all of them to the readout, no child made.
+    fn placed_by_hand(
+        s: &mut LvcSurrogate,
+        settings: &Settings,
+        [joined, at]: [usize; 2],
+        offsets: &[f64],
+    ) -> Outcome<Vectors> {
+        let dt = settings.dt;
+        let shut = |time| Settings {
+            spawning: Spawning::new(Direction::Momentum),
+            time,
+            ..*settings
+        };
+        let alone = towards(s, settings);
+        let mut basis = run(s, alone, 2, &shut(joined as f64 * dt)).unwrap().basis;
+        let mut parent = basis.tbfs()[0].clone();
+        for _ in joined..at {
+            parent.step(s, dt).unwrap();
+        }
+        let child = spawn::child(s, &parent, 0, Direction::Momentum, vec![], &[]);
+        let child = child.unwrap().unwrap();
+        for off in offsets {
+            let p = child.gaussian().momentum[0] + off;
+            let beside = child.clone().with_momentum(vec![p]);
+            let (tbf, _) = spawn::back_propagate(s, beside, at - joined, dt).unwrap();
+            basis.add(tbf);
+        }
+        let left = settings.time - joined as f64 * dt;
+        run(s, basis, 2, &shut(left)).unwrap()
+    }
+
     /// #6839: what one child leaves out of the population that crosses, the
     /// basis does and not the potential's elements. The child's momentum parts
     /// from the parent's at the forces' difference `ΔF`, so the coupling fades
@@ -7412,35 +7447,23 @@ mod tests {
     #[test]
     fn children_beside_the_first_fill_what_it_leaves_out() {
         let (_, settings) = diabats(Coupling::Overlap, Elements::Centroid);
-        let shut = Settings {
-            spawning: Spawning::new(Direction::Momentum),
+        let settings = Settings {
             propagator: Propagator::Orthonormal { cut: 1e-6 },
             time: 900.0,
             ..settings
         };
-        let (dt, v) = (settings.dt, 560_f64.sqrt() / 2000.0);
+        let v = 560_f64.sqrt() / 2000.0;
         let ran = |w: f64, count: usize| {
             let w0 = [vec![0.0, w], vec![w, 0.0]];
             let w1 = vec![vec![0.01, 0.0], vec![0.0, -0.01]];
             let model = Lvc::new(vec![2000.0], &[vec![0.0]], &w0, &[w1]).unwrap();
             let s = LvcSurrogate::new(model, Signs::Seeded(6839));
             let mut s = s.with_blocks(&[vec![0], vec![1]]).unwrap();
-            let mut basis = towards(&mut s, &shut);
-            let mut at = basis.tbfs()[0].clone();
-            let steps = (366.0 / dt) as usize;
-            for _ in 0..steps {
-                at.step(&mut s, dt).unwrap();
-            }
-            let child = spawn::child(&mut s, &at, 0, Direction::Momentum, vec![], &[]);
-            let child = child.unwrap().unwrap();
-            for k in 0..count {
-                let off = 0.8 * (k as f64 - (count - 1) as f64 / 2.0);
-                let p = child.gaussian().momentum[0] + off;
-                let beside = child.clone().with_momentum(vec![p]);
-                let (tbf, _) = spawn::back_propagate(&mut s, beside, steps, dt).unwrap();
-                basis.add(tbf);
-            }
-            let crossed = run(&mut s, basis, 2, &shut).unwrap().populations(2)[0];
+            let offsets: Vec<f64> = (0..count)
+                .map(|k| 0.8 * (k as f64 - (count - 1) as f64 / 2.0))
+                .collect();
+            let o = placed_by_hand(&mut s, &settings, [0, 183], &offsets);
+            let crossed = o.populations(2)[0];
             let exact = 1.0 - (-std::f64::consts::TAU * w * w / (v * 0.02)).exp();
             println!("W = {w}, {count} on state 0: {crossed:.5}, Landau-Zener {exact:.5}");
             (crossed, exact)
@@ -7456,10 +7479,78 @@ mod tests {
         assert!((seven - exact).abs() < 0.01, "{seven} {exact}");
     }
 
+    /// #7069: the run [`Spawning::beside`] makes is the one
+    /// [`children_beside_the_first_fill_what_it_leaves_out`] builds by hand.
+    ///
+    /// - At that test's values, `W` = 0.005 and three each side 0.8 apart, an
+    ///   overlap of `exp(−0.8²/8α)`, and at the threshold 0.05, where the region
+    ///   is open from t = 0: the first child is made at its step, 183, and all
+    ///   join at t = 0, where it puts them. So too at the gated threshold 0.1, which they
+    ///   join at past the start, and at the overlap of 0.85, placed by hand at the
+    ///   same two points. **To the bit:** the same seven Gaussians, amplitudes and
+    ///   populations, by hand in the order the run adds them in, the offsets
+    ///   `±k √(−8α ln overlap)` computed here. The backends' signs are drawn
+    ///   apart; the parent's convention fixes them.
+    /// - In that test's own order, by momentum, the offsets are the same to
+    ///   rounding and `S` is summed otherwise, so the population is to rounding
+    ///   alone: `ε` a TBF of an energy of 0.14, over the cut's 1e-6
+    ///   ([`Propagator::Orthonormal`]), for the run's 900.
+    #[test]
+    fn children_made_beside_are_the_ones_placed_by_hand() {
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            for (threshold, overlap) in [(0.05, (-0.16_f64).exp()), (0.1, 0.85)] {
+                let (mut s, mut settings) = diabats(mode, Elements::Centroid);
+                settings.time = 900.0;
+                settings.propagator = Propagator::Orthonormal { cut: 1e-6 };
+                settings.spawning.potential_threshold = Some(threshold);
+                settings.spawning.beside = Some(Beside {
+                    each_side: 3,
+                    overlap,
+                });
+                let basis = towards(&mut s, &settings);
+                let made = run(&mut s, basis, 2, &settings).unwrap();
+                assert_eq!(made.spawns.len(), 7);
+                let first = &made.spawns[0];
+                let points = [first.joined, first.time].map(|t| (t / settings.dt) as usize);
+                assert_eq!(points[1], 183);
+                assert_eq!(points[0] == 0, threshold == 0.05);
+
+                let again = |offsets: &[f64]| {
+                    let model = s.model().clone();
+                    let other = LvcSurrogate::new(model, Signs::Seeded(7069));
+                    let mut other = other.with_blocks(&[vec![0], vec![1]]).unwrap();
+                    placed_by_hand(&mut other, &settings, points, offsets)
+                };
+                let step = (-4.0 * overlap.ln()).sqrt();
+                // State 0's force less state 1's is negative, and the first of each
+                // two is against it.
+                let by_hand = again(&[0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0].map(|k| k * step));
+                let gaussians = |o: &Outcome<_>| -> Vec<(usize, Gaussian)> {
+                    (o.basis.tbfs().iter())
+                        .map(|t| (t.state(), t.gaussian().clone()))
+                        .collect()
+                };
+                assert_eq!(gaussians(&made), gaussians(&by_hand));
+                assert_eq!(made.basis.amplitudes(), by_hand.basis.amplitudes());
+                assert_eq!(made.populations(2), by_hand.populations(2));
+
+                if threshold == 0.05 {
+                    assert!((step - 0.8).abs() <= 1e-15);
+                    let sorted = again(&[-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0].map(|k| 0.8 * k));
+                    let [a, b] = [&made, &sorted].map(|o| o.populations(2)[0]);
+                    let bar = 900.0 * 0.14 * 8.0 * f64::EPSILON / 1e-6;
+                    println!("{mode:?}: {a:.5}, by momentum apart by {:e}", (a - b).abs());
+                    assert!((a - b).abs() <= bar, "{a} {b}, bar {bar:e}");
+                }
+            }
+        }
+    }
+
     /// #6927: the children beside the first are made with it, the nearest first:
     /// at the same times, their momenta at the spawn the steps of their overlap
     /// apart and their energies not the parent's. They make none of their own at
-    /// the crossing, the basis's cap takes the outer ones first, and one refused is
+    /// the crossing, the basis's cap takes the outer ones first and
+    /// [`Spawning::parent_floor`] those past it (#7069), and one refused is
     /// told at the time they joined. They give more of the population than the
     /// one child, in every mode, and none is made without a potential.
     #[test]
@@ -7511,6 +7602,26 @@ mod tests {
             let full = (first.joined, spawn::Refusal::Capped(4));
             let told = capped.refusals.iter().filter(|r| **r == full).count();
             assert_eq!(told, 4, "{:?}", capped.refusals);
+
+            // Under a floor on the overlap with the parent, exp(−Δ²/8α), which is
+            // 0.23 three steps out and 0.52 at two, the outer two alone go.
+            let mut floored = settings;
+            floored.spawning.beside = six;
+            floored.spawning.parent_floor = Some(0.4);
+            let mut s = s.clone();
+            let basis = towards(&mut s, &floored);
+            let o = run_overlapping(&mut s, basis, 2, &floored).unwrap();
+            assert_eq!(o.spawns, seven.spawns[..5]);
+            let apart = |r: &&(f64, _)| {
+                r.0 == first.joined
+                    && matches!(r.1, spawn::Refusal::Apart(x) if (x - 0.232).abs() < 0.01)
+            };
+            assert_eq!(
+                o.refusals.iter().filter(apart).count(),
+                2,
+                "{:?}",
+                o.refusals
+            );
         }
         // A pair with a d_IJ keeps its one.
         let model = diabats(Coupling::Vector, Elements::Centroid)

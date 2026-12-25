@@ -1144,7 +1144,8 @@ start, and refused by the same tests. `Spawning::beside` makes others with it. A
   them either way of its momentum, along the difference of the two forces, the
   direction it parts from its parent in, each at the `overlap` `|S^χ|` from the next.
   Seven, at 0.85, put 0.458 across at the threshold 0.1 and 0.485 at 0.05
-  (`measurements.md`, "A crossing by a potential").
+  (`measurements.md`, "A crossing by a potential"). They are the run of TBFs placed by
+  hand at the same point and momenta, to the bit (#7069).
   - **Their energy is not the parent's,** by up to `P Δ/m` for an offset `Δ`:
     `Spawn::energy_error` has it, and `Spawn::beside` the offset. A TBF's own
     energy is kept as before, and the first child's is still its parent's.
