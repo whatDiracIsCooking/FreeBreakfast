@@ -5,7 +5,7 @@
 //! `[sampling]`, `[output]` and `[analysis]`, refusing an unknown key by name, and checks
 //! every value it can without the Hessian; [`Config::start`] reads the
 //! Hessian file, refuses a mode with `ω² ≤ 0` by name, and draws sample
-//! `index`; [`run`] runs it over [`SaCasscf`], from the start or resumed
+//! `index`; [`run`] runs it over [`Backend`], from the start or resumed
 //! from its checkpoint. Atomic units; the draw is seeded by
 //! `sampling.seed` on stream `index` (`fb_aims::initial`), and so are a
 //! selection's draws ([`Config::selection`]).
@@ -28,9 +28,9 @@ use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Deserializer};
 
 use crate::analysis::Coordinate;
-use crate::electronic::SaCasscf;
+use crate::pool::{self, Backend};
 use crate::spectrum::{Choice, Vertical};
-use crate::{Converged, Frame, Problem, Pyscf, spawning};
+use crate::{Converged, Frame, Problem, spawning};
 
 /// One configuration file, every path in it resolved against the file's
 /// directory.
@@ -63,6 +63,11 @@ pub struct System {
     pub two_s: usize,
     /// States averaged, with equal weights.
     pub states: usize,
+    /// The processes a step's evaluations are spread over, each with its own
+    /// PySCF and its share of the threads (1, this process, by default;
+    /// `crate::pool`, #6838).
+    #[serde(default = "one")]
+    pub workers: usize,
 }
 
 /// The run: one TBF on `initial_state`, in `mode`, the pair elements by
@@ -338,6 +343,9 @@ impl Analysis {
     }
 }
 
+fn one() -> usize {
+    1
+}
 fn crude() -> Coupling {
     Coupling::Crude
 }
@@ -477,6 +485,9 @@ impl Config {
         if s.states < 2 {
             return Err(format!("system.states = {}: fewer than 2", s.states));
         }
+        if s.workers == 0 {
+            return Err("system.workers = 0: not at least 1".into());
+        }
         if d.initial_state >= s.states {
             return Err(format!(
                 "dynamics.initial_state = {}: not below system.states = {}",
@@ -547,6 +558,13 @@ impl Config {
             two_s: s.two_s,
             nstates: s.states,
         }
+    }
+
+    /// Each worker's share of `threads` PySCF threads, `jobs` runs at once
+    /// (`pool::share`), or the refusal naming `system.workers`.
+    pub fn share(&self, threads: usize, jobs: usize) -> Result<usize, Error> {
+        pool::share(threads, self.system.workers, jobs, pool::cores())
+            .map_err(|e| Error::Config(format!("system.{e}")))
     }
 
     /// The run's settings: the file's mode and elements,
@@ -714,12 +732,13 @@ pub struct Ran {
     pub ended: Ended<Converged>,
     /// The checkpoint a resumed run took.
     pub resumed: Option<Resumed>,
-    /// The backend, with its counts (`Counted::count`, `SaCasscf::retries`).
-    pub backend: Counted<SaCasscf>,
+    /// The backend, with its counts (`Counted::count`, `Backend::retries`).
+    pub backend: Counted<Backend>,
 }
 
-/// Sample `index` of `config` over [`SaCasscf`] at `settings` (PySCF's
-/// threads among them; its frame is the file's), into [`Config::run_dir`]: a
+/// Sample `index` of `config` over [`Backend`], `system.workers` of them, at
+/// `settings` (PySCF's threads among them, shared by the workers; its frame is
+/// the file's), into [`Config::run_dir`]: a
 /// checkpoint every `output.every` points and at `stop` if given. A resumed
 /// run is the checkpoint's: its mode, frame, propagator, curvature and other
 /// settings, whatever the file now says.
@@ -730,12 +749,14 @@ pub fn run(
     begin: Begin,
     stop: Option<usize>,
 ) -> Result<Ran, Error> {
-    let pyscf = Pyscf::new().map_err(Error::Pyscf)?;
     let settings = crate::Settings {
         frame: config.frame(),
+        threads: config.share(settings.threads, 1)?,
         ..settings
     };
-    let mut backend = Counted::new(SaCasscf::new(pyscf, config.problem(), settings));
+    let backend =
+        Backend::start(config.problem(), settings, config.system.workers).map_err(Error::Pyscf)?;
+    let mut backend = Counted::new(backend);
     let files = Files {
         dir: config.run_dir(index),
         every: config.output.every,

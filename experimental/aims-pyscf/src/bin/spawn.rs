@@ -12,6 +12,7 @@
 //!     [--curvature HESSIAN] [--refuse-by basis] [--swarm 1] [--swarm-scale 0.4] [--stop P]
 //!     [--tested spawn] [--parent-floor X] [--flip refuse] [--prune-population 1e-3]
 //!     [--prune-time 200]
+//!     [--workers 1]
 //! ```
 //!
 //! `--mode` is `vector`, `overlap` or `crude`, `--direction` `coupling`,
@@ -35,7 +36,8 @@
 //! (`spawning::members`: the packet and N − 1 draws about it at
 //! `--swarm-scale`, by `--seed`), the packet projected onto them. A resumed
 //! run takes its checkpoint's of all these. `--stop P` stops at point P
-//! after its checkpoint.
+//! after its checkpoint. `--workers K` spreads the evaluations over K
+//! processes, `--threads` divided among them (`fb_aims_pyscf::pool`).
 //!
 //! `--tested` (`spawn`, `entry` or `path`), `--parent-floor` (none by
 //! default) and `--flip` (`refuse` or `follow`) are `spawning::tested`,
@@ -64,7 +66,7 @@ use fb_aims::run::{self, Counted, Ended, Files, Prune};
 use fb_aims::selection::Selection;
 use fb_aims::spawn::{Direction, Spawning, Tested};
 use fb_aims::trajectory::Flip;
-use fb_aims_pyscf::electronic::SaCasscf;
+use fb_aims_pyscf::pool::{self, Backend};
 use fb_aims_pyscf::spawning::{self, STATES};
 use fb_aims_pyscf::trajectory::per_coordinate;
 use fb_aims_pyscf::{Converged, Frame, Pyscf, Settings, ethylene, hessian};
@@ -95,6 +97,7 @@ struct Args {
     parent_floor: Option<f64>,
     flip: Flip,
     prune: Option<Prune>,
+    workers: usize,
 }
 
 const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap|crude] \
@@ -103,7 +106,8 @@ const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap|cru
     [--refine-coupling K] [--selection none|energy|decoherence] [--selection-epsilon E] \
     [--seed S] [--substeps N] [--no-repeated] [--propagator midpoint|orthonormal] [--cut C] \
     [--frame space|follow] [--curvature HESSIAN] [--refuse-by basis|state] [--swarm N] [--swarm-scale X] [--stop P] \
-    [--tested spawn|entry|path] [--parent-floor X] [--flip refuse|follow] [--prune-population X] [--prune-time T]";
+    [--tested spawn|entry|path] [--parent-floor X] [--flip refuse|follow] [--prune-population X] [--prune-time T] \
+    [--workers K]";
 
 fn parse() -> Result<Args, String> {
     let mut args = Args {
@@ -132,6 +136,7 @@ fn parse() -> Result<Args, String> {
         parent_floor: None,
         flip: Flip::default(),
         prune: None,
+        workers: 1,
     };
     let (mut selection, mut epsilon) = ("none".to_owned(), spawning::SELECTION_EPSILON);
     let (mut propagator, mut cut, mut frame) = ("midpoint".to_owned(), None, None);
@@ -197,6 +202,7 @@ fn parse() -> Result<Args, String> {
             "--prune-time" => {
                 args.prune.get_or_insert_default().time = value.parse().map_err(|e| bad(&e))?;
             }
+            "--workers" => args.workers = value.parse().map_err(|e| bad(&e))?,
             "--substeps" => match value.parse() {
                 Ok(n) if n >= 1 => args.substeps = n,
                 Ok(_) => return Err(format!("{flag} {value}: not at least 1")),
@@ -228,6 +234,7 @@ fn parse() -> Result<Args, String> {
     if let Some(p) = args.prune {
         spawning::prune(p).map_err(|e| format!("--prune-{e}"))?;
     }
+    pool::share(args.threads, args.workers, 1, pool::cores()).map_err(flag)?;
     if args.swarm == 0 {
         return Err("--swarm 0: no TBF".to_owned());
     }
@@ -238,6 +245,16 @@ fn parse() -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
+    // What a pool starts; not for a person.
+    if std::env::args().nth(1).as_deref() == Some("worker") {
+        return match pool::serve() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("spawn: worker: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let args = match parse() {
         Ok(args) => args,
         Err(err) => {
@@ -258,7 +275,7 @@ fn main() -> ExitCode {
 /// the run's cut.
 fn swarm(
     args: &Args,
-    counted: &mut Counted<SaCasscf>,
+    counted: &mut Counted<Backend>,
     packet: &Gaussian,
     masses: &[f64],
     settings: &run::Settings,
@@ -310,15 +327,16 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         },
         ..settings
     };
-    let backend = SaCasscf::new(
-        pyscf,
+    let each = pool::share(args.threads, args.workers, 1, pool::cores())?;
+    let backend = Backend::start(
         problem,
         Settings {
-            threads: args.threads,
+            threads: each,
             frame: args.frame,
             ..Settings::default()
         },
-    );
+        args.workers,
+    )?;
     let mut counted = Counted::new(backend);
     let files = Files {
         dir: args.out.clone(),
@@ -356,6 +374,9 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             "a first child tested {:?}, parent floor {:?}, root flips {:?}, pruning {:?}",
             args.tested, args.parent_floor, args.flip, args.prune
         );
+    }
+    if args.workers > 1 {
+        println!("{} workers, {each} PySCF threads each", args.workers);
     }
     let began = Instant::now();
     let ended = if args.resume {

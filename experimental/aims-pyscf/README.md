@@ -1,7 +1,8 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
 A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423, #5425, #6226, #6240): PySCF run inside the
-Rust process through PyO3, with no worker process and no wire format. Each
+Rust process through PyO3, with no worker process and no wire format unless a
+run asks for several ("Worker processes"). Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
 and as asked the gradients of some states, the derivative couplings of ordered
 pairs of states, and the state overlap with a carried point; and the
@@ -25,6 +26,7 @@ backend", below).
 | `Calls` | The PySCF calls a `Pyscf`'s module has made, by kind: CASSCF solves, gradient kernels, coupling kernels, overlaps (the module's `CALLS`, its one state, which no call reads) |
 | `Error` | `Python` (the traceback), `NotConverged`, `Input` |
 | `electronic::SaCasscf` | `fb_aims::electronic::Electronic` and `Persist` over `evaluate` ("The backend"), and `Overlaps` over `between` |
+| `pool` | `Pool`, the same backend over `k` worker processes; `Backend`, which of the two a run holds; `serve`, the worker's side; `share`, the threads divided ("Worker processes") |
 | `src/bin/follow.rs` | Raw, followed and polar state overlaps as two Gaussians part, and with `rotation` as the molecule turns and twists ("Orbitals that follow the nuclei") |
 | `ethylene` | The probe's and the tests' molecule: SA-2-CASSCF(2,2)/6-31G*, D2h geometry, seeded displacements |
 | `src/bin/probe.rs` | The timings below: `cargo run --release --locked --bin probe [threads]` |
@@ -45,7 +47,7 @@ backend", below).
 
 Calls are made one at a time: `evaluate` holds a process-wide mutex across
 the PySCF call, since PySCF releases the GIL inside its C code. Nothing wraps
-a call in rayon.
+a call in rayon. Several at once take several processes ("Worker processes").
 
 ## The start
 
@@ -516,6 +518,84 @@ by `fb_aims::run` and checkpointed.
   at one macro iteration is `NotConverged`; the carried bytes read back to
   the bit and refuse a truncated or overlong input.
 
+## Worker processes (`pool`, `[system] workers`, `spawn --workers`, #6838)
+
+None of a step's evaluations at the TBFs depends on another, nor one centroid's on
+another's, and the engine asks
+for them in batches (`Electronic::evaluate_batch`; `fb_aims`' README, "In
+batches"). `[system] workers = k` spreads them over `k` processes. With 1, the
+default, there is no pool: the backend is `SaCasscf` in the run's own process.
+
+- **A worker** is the same binary started as `aims worker` (or `spawn worker`),
+  with its own interpreter. It is told the system and the settings once, then
+  answers requests on its stdout until its stdin closes; whatever PySCF prints
+  goes to stderr. A request is the geometry, the `Want`, the frame and the
+  carried point as `Persist`'s bytes; a reply the `Point`, the new carried
+  point's bytes and the cold retries the call took. A worker keeps nothing
+  between requests that a later one reads, so any of them may take any request.
+- **A batch** is handed out in order, the next request to whichever worker is
+  done, and each answer takes its request's place. Nothing is handed out after
+  an error, and what was answered past the first is dropped. A single
+  evaluation and `between` go to the first worker, all being idle.
+- **What it cannot speed up**: a spawn's calls, a back-propagation and a lone
+  TBF's steps are batches of one, and wait on one worker with its share of the
+  threads.
+- **Threads**: `--threads T` is the run's, and each worker takes `T / k`. More
+  than the machine's cores over the workers and `--jobs`, or fewer threads than
+  workers, is refused naming `system.workers` (`--workers` in `spawn`) before
+  anything is started. With one worker nothing is refused, as before.
+- **A worker that dies**, or whose reply is no message, ends the run: `worker 0
+  (pid 4242) died: signal: 9 (SIGKILL)`. A worker that died idle is found at the
+  next call. The other workers are killed with the pool, and end by themselves
+  if the run is killed, their stdin closing. A worker that never answers but
+  lives is waited for, as a call in this process is.
+- **A checkpoint** has no word of the workers: either backend resumes the
+  other's.
+
+**One worker beside two** (2026-12-25, release): "Spawning on ethylene"'s start
+in mode `Crude` by the orthonormal propagator, without `K`, dt = 10 to t = 150.
+All three runs make the same four children at the same points, the same 5
+refusals, 93 evaluations and 89 overlaps.
+
+| workers × threads | S0 at t = 150 | off one worker's | worst energy, any TBF and point (hartree) | wall (s) | load at start and end |
+|---|---|---|---|---|---|
+| 1 × 2 | 0.8633871382 | | | 282.2 | 1.5, 1.8 |
+| 2 × 1 | 0.8633871369 | 1.3e-9 | 3.9e-11 | 251.2 | 1.8, 1.6 |
+| 2 × 2 | 0.8633871355 | 2.7e-9 | 5.2e-11 | 248.0 | 1.6, 3.3 |
+
+The bars are 1e-9 hartree and 1e-6 in S0. **Two workers save 11 to 12 % here**,
+on 4 cores with little else running. On the same box shared with a 3-thread job
+the same three runs (before #6836) took 290, 332 and 380 s: beside other work two
+workers were slower.
+
+The run's own shape bounds the gain: 40 of its 93 evaluations come one at a time
+(the spawns', the back-propagation's and the lone TBF's), each at a worker's share
+of the threads, and the other 53 in 14 batches of 2 to 5. Two workers take those
+in 30 rounds, so the run is 70 calls long instead of 93, a quarter less at best. A
+swarm, whose batches are wider from the start, has more to gain; none was timed.
+
+```bash
+cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode crude \
+    --propagator orthonormal --out one --workers 1 --threads 2   # and 2 with 2, 2 with 4
+```
+
+**The tests** (`tests/pool.rs`, an integration test, since a worker is the
+`aims` binary; `cargo test --locked --test pool`):
+
+- `two_workers_make_the_run_of_one`: the same start to t = 50, two workers of
+  one thread beside this process at two: spawns, refusals, counts and retries
+  equal, and at every point every TBF's energies within 1e-9 hartree (worst
+  1.9e-11) and the populations within 1e-6 (1.4e-9). 115 s and 116 s: one TBF and
+  its back-propagation are most of it.
+- `a_batch_s_answers_are_in_their_requests_places`: five geometries to two
+  workers, a refusal in the middle, and a checkpoint's frame given to a pool
+  already started.
+- `a_worker_killed_mid_run_ends_it_by_name`: `aims run` with either of two
+  workers killed ends by the error above, 0.05 s and 3.6 s after (the bar 120 s),
+  and leaves no worker behind.
+- `a_program_that_is_no_worker_is_refused_by_name` and
+  `an_oversubscribed_setting_is_refused_by_name`, neither needing PySCF.
+
 ## The probe (`cargo run --release --locked --bin probe`)
 
 Ethylene SA-2-CASSCF(2,2)/6-31G*, the gradient of state 1, 2 PySCF threads,
@@ -877,7 +957,7 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 
 | Table | Keys |
 |---|---|
-| `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states` |
+| `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states`, `workers` (1; "Worker processes") |
 | `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"`, `"overlap"` or `"crude"`; `"crude"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`; any but the default refused in mode `"crude"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`), `coupling` (0, none; at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
 | `[dynamics]`, crude | `propagator` (`"midpoint"` or `"orthonormal"`; the mode's, `"orthonormal"` in mode `"crude"`, else `"midpoint"`) and `cut` (`spawning::CUT`, 1e-6; refused with the midpoint) in any mode, `frame` (`"space"` or `"follow"`; the mode's, `"follow"` in mode `"crude"`, which refuses `"space"`), and in mode `"crude"` alone `curvature` (`true`: the sampling Hessian) and `refuse_by` (`"basis"` or `"state"`; `"basis"`): "Mode `Crude`" |
@@ -924,7 +1004,8 @@ checkpoint, `populations.txt`, `tbfs.txt` and `amplitudes.txt` are
   the machine's cores by default), each one's output in its directory's
   `log.txt`. A sample with an `outcome.txt` is skipped and one with a
   checkpoint resumed, so the same command continues a stopped ensemble.
-  No thread pool wraps PySCF: a process is the unit.
+  No thread pool wraps PySCF: a process is the unit. With `workers` above 1
+  each run's `C / K` threads are shared among its workers.
 - **`aims average`** (`ensemble::average`): per point, the runs that
   reached it, and each state's mean population and standard error
   `s/√n` (`n − 1` in `s`; `NaN` for one run). Where a run prunes, two
