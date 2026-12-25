@@ -14,7 +14,9 @@
 //!   |R(h) − R(2h)| + 1.375 σ / h³ (`skeleton::Ladder`), σ
 //!   `qd::third::rounding` at the point's terms; the bars add. The
 //!   multiplier term ([`multiplier`]) is the one-root's over
-//!   `qd::multiplier::second`'s D_ab g.
+//!   `qd::multiplier::second`'s D_ab g. At the dynamic weights
+//!   ([`term_i_dynamic`]) the parts are `qd::third::TERMS_DYNAMIC`'s past
+//!   `l`, the weights' term μ·(ω − w(E)) the seventh, at the coarser step.
 //! - **The couplings** ([`geometries`]): H_eff at the corners of
 //!   `qd::couplings::corners` over a caller's three directions, R₀ first,
 //!   each a re-solve (`qd::couplings::at`), so that `Couplings::from`'s
@@ -53,16 +55,17 @@ const E_CORR: usize = 2;
 /// The couplings' least step's n, 2⁻ⁿ bohr: `qd_<point>_couplings`' own.
 pub const LEAST: i32 = 15;
 
-/// Term (i)'s L part: its six parts' ladders, E^corr's at its own step.
-pub struct TermI {
+/// Term (i)'s L part: its parts' ladders, E^corr's at its own step; six
+/// at fixed weights, seven at dynamic.
+pub struct TermI<const N: usize = 7> {
     /// Every term at the coarser step, then at E^corr's.
-    pub cas: Third,
-    pub corr: Third,
+    pub cas: Third<N>,
+    pub corr: Third<N>,
     /// Each term's rounding at one evaluation.
-    pub sigma: [f64; 7],
+    pub sigma: [f64; N],
 }
 
-impl TermI {
+impl<const N: usize> TermI<N> {
     /// Part `t`'s ladder (`t` ≥ 1, `qd::third::TERMS`' order).
     pub fn part(&self, t: usize) -> Ladder {
         let third = if t == E_CORR { &self.corr } else { &self.cas };
@@ -71,7 +74,7 @@ impl TermI {
 
     /// The parts' summed R(h) and bar (the module's "Term (i)").
     pub fn richardson(&self) -> (f64, f64) {
-        (1..7).fold((0.0, 0.0), |(v, e), t| {
+        (1..N).fold((0.0, 0.0), |(v, e), t| {
             let (r, b) = self.part(t).richardson();
             (v + r[0], e + b[0])
         })
@@ -97,6 +100,30 @@ pub fn term_i(
         cas,
         corr,
         sigma: third::rounding(p, qd, &qd.terms),
+    }
+}
+
+/// [`term_i`] at the dynamic weights (the module's "Term (i)"), over
+/// `qd::third::third_dynamic`, σ `qd::third::rounding_dynamic` at the
+/// point's terms, its weights' term zero there.
+///
+/// # Panics
+/// `qd::third::third_dynamic`'s, and at a point that is not dynamic.
+pub fn term_i_dynamic(
+    p: &Point,
+    qd: &Qd,
+    dirs: (&[f64], &[f64], &[f64]),
+    h: (f64, f64),
+    corners: (&mut Corners<8>, &mut Corners<8>),
+) -> TermI<8> {
+    let cas = third::third_dynamic(p, qd, dirs, h.0, corners.0);
+    let corr = third::third_dynamic(p, qd, dirs, h.1, corners.1);
+    let mut at = [0.0; 8];
+    at[..7].copy_from_slice(&qd.terms);
+    TermI {
+        cas,
+        corr,
+        sigma: third::rounding_dynamic(p, qd, &at),
     }
 }
 
