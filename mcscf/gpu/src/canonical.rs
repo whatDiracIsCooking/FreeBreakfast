@@ -125,19 +125,13 @@ where
     // F's diagonal over the active orbitals: a 1 × n_act row at stride m + 1.
     if a > 0 {
         let active = part(fock, n_core * (m + 1), (a - 1) * (m + 1) + 1);
-        gpu.geam(
-            OP_N,
-            OP_N,
-            1,
-            ai,
-            1.0,
-            &active,
-            diagonal,
-            0.0,
-            &active,
-            diagonal,
+        on.copy_2d(
             &mut part_mut(&mut w, n_core, a),
             1,
+            &active,
+            diagonal,
+            1,
+            ai,
         )?;
     }
     let spaces = [(0, n_core), (n_occ, m - n_occ)];
@@ -148,20 +142,7 @@ where
         let si = size as i32;
         let extent = (size - 1) * m + size;
         let block = part(fock, begin * (m + 1), extent);
-        gpu.geam(
-            OP_N,
-            OP_N,
-            si,
-            si,
-            1.0,
-            &block,
-            mi,
-            0.0,
-            &block,
-            mi,
-            &mut vectors,
-            si,
-        )?;
+        on.copy_2d(&mut vectors, si, &block, mi, si, si)?;
         gpu.syevd(
             size,
             &mut vectors,
@@ -169,19 +150,13 @@ where
             &mut work,
             &mut part_mut(info, s, 1),
         )?;
-        gpu.geam(
-            OP_N,
-            OP_N,
-            si,
-            si,
-            1.0,
-            &vectors,
-            si,
-            0.0,
-            &vectors,
-            si,
+        on.copy_2d(
             &mut part_mut(r, begin * (m + 1), extent),
             mi,
+            &vectors,
+            si,
+            si,
+            si,
         )?;
         let columns = part(&*c, begin * n, n * size);
         gpu.gemm(
@@ -229,19 +204,13 @@ where
     let mut ones = part_mut(&mut w, 0, a);
     let up = on.upload(&mut ones, host)?;
     if a > 0 {
-        gpu.geam(
-            OP_N,
-            OP_N,
-            1,
-            ai,
-            1.0,
-            &ones,
-            1,
-            0.0,
-            &ones,
-            1,
+        on.copy_2d(
             &mut part_mut(r, n_core * (m + 1), (a - 1) * (m + 1) + 1),
             diagonal,
+            &ones,
+            1,
+            1,
+            ai,
         )?;
     }
     Ok((up, host_info))

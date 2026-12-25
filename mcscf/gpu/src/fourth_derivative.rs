@@ -634,44 +634,17 @@ impl<'a, 't> ParameterDerivative<'a, 't> {
         let pairs = Pairs::new(s.m, s.nc, s.a)?;
         FourthDerivative::new(manager, (dims, basis), held, c, &mut t.fourth)?;
         let gpu: &GpuResources = held.gpu(GPU0);
-        let (ni, mi) = (s.n as i32, s.m as i32);
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            mi,
-            ni,
-            1.0,
+        fb_recipes::congruence(
+            gpu,
+            (s.m, s.n, s.n, s.m),
+            (OP_T, &c),
             &h,
-            ni,
-            &c,
-            ni,
-            0.0,
+            (OP_N, &c),
+            (1.0, 0.0),
             &mut t.half,
-            ni,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            mi,
-            mi,
-            ni,
-            1.0,
-            &c,
-            ni,
-            &t.half,
-            ni,
-            0.0,
             &mut t.h_mo,
-            mi,
         )?;
-        let mut io = home(&mut t.h_io, "parameters' fourth derivative's");
-        io[..s.m * s.m].fill(0.0);
-        for p in 0..s.m {
-            io[p * (s.m + 1)] = 1.0;
-        }
-        io = turn_read!(gpu.stream().upload(&mut t.x[0], io)?)?;
-        t.h_io = Some(io);
+        fb_recipes::identity(gpu, s.m, &mut t.x[0])?;
         gpu.stream().copy_device(&mut t.jets[0], &roots)?;
         Ok(ParameterDerivative {
             t,

@@ -52,6 +52,7 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_m
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_recipes::Parity;
 
 use crate::gradient::whole;
 use crate::{OP_N, OP_T, home};
@@ -754,20 +755,8 @@ impl Tenants<'_> {
         manager.transform(dims, basis, held, (c, m), (c, m), (None, &mut io[..q * mm]))?;
         let gpu = held.gpu(GPU0);
         io = turn_read!(gpu.stream().upload(&mut b_all, io)?)?;
-        gpu.geam(
-            OP_N,
-            OP_N,
-            qi * oi,
-            oi,
-            1.0,
-            &b_all,
-            qi * mi,
-            0.0,
-            &b_all,
-            qi * mi,
-            &mut b_oo,
-            qi * oi,
-        )?;
+        gpu.stream()
+            .copy_2d(&mut b_oo, qi * oi, &b_all, qi * mi, qi * oi, oi)?;
 
         // 2. D and Γ over the occupied orbitals, then G = B_oo Γ.
         {
@@ -787,11 +776,15 @@ impl Tenants<'_> {
 
         // 3. h in the MO basis, then F: `h[:, occ] D` and
         //    `Σ_Q,r B_Q,rp G_Q,rq` into its occupied columns.
-        gpu.gemm(
-            OP_N, OP_N, ni, mi, ni, 1.0, &h, ni, &c, ni, 0.0, &mut half, ni,
-        )?;
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, ni, 1.0, &c, ni, &half, ni, 0.0, &mut h_mo, mi,
+        fb_recipes::congruence(
+            gpu,
+            (m, n, n, m),
+            (OP_T, &c),
+            &h,
+            (OP_N, &c),
+            (1.0, 0.0),
+            &mut half,
+            &mut h_mo,
         )?;
         gpu.stream().zero(&mut fock)?;
         gpu.gemm(
@@ -852,19 +845,13 @@ impl Tenants<'_> {
                 i64::from(qi * mi),
                 mi,
             )?;
-            gpu.geam(
-                OP_N,
-                OP_N,
-                qi * oi,
-                oi,
-                1.0,
-                &rot.b,
-                qi * mi,
-                0.0,
-                &rot.b,
-                qi * mi,
+            gpu.stream().copy_2d(
                 &mut part_mut(&mut r, 0, qoo),
                 qi * oi,
+                &rot.b,
+                qi * mi,
+                qi * oi,
+                oi,
             )?;
             gpu.gemm(
                 OP_N,
@@ -951,20 +938,7 @@ impl Tenants<'_> {
             )?;
             gpu.stream().copy_device(&mut fock, &f_l)?;
         }
-        gpu.geam(
-            OP_N,
-            OP_T,
-            mi,
-            mi,
-            -0.5,
-            &fock,
-            mi,
-            -0.5,
-            &fock,
-            mi,
-            &mut neg_sym,
-            mi,
-        )?;
+        fb_recipes::symmetrize(gpu, m, (-0.5, Parity::Symmetric), &fock, &mut neg_sym)?;
 
         // 4. W = C sym(F) Cᵀ and D^AO = C_occ D C_occᵀ, down to the host.
         gpu.gemm(
@@ -984,9 +958,7 @@ impl Tenants<'_> {
             gpu.gemm(
                 OP_N, OP_T, ni, ni, oi, 1.0, &half, ni, &c_occ, ni, 0.0, &mut s_ao, ni,
             )?;
-            gpu.geam(
-                OP_N, OP_T, ni, ni, 1.0, &s_ao, ni, 1.0, &s_ao, ni, &mut d_ao, ni,
-            )?;
+            fb_recipes::symmetrize(gpu, n, (1.0, Parity::Symmetric), &s_ao, &mut d_ao)?;
         } else {
             gpu.gemm(
                 OP_N, OP_N, ni, oi, oi, 1.0, &c_occ, ni, &d_occ, oi, 0.0, &mut half, ni,
@@ -1004,23 +976,15 @@ impl Tenants<'_> {
         for (x, sx) in s_x.chunks(n * n).enumerate() {
             io[..n * n].copy_from_slice(sx);
             io = turn_read!(gpu.stream().upload(&mut s_ao, io)?)?;
-            gpu.gemm(
-                OP_N, OP_N, ni, mi, ni, 1.0, &s_ao, ni, &c, ni, 0.0, &mut half, ni,
-            )?;
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                mi,
-                mi,
-                ni,
-                -0.5,
-                &c,
-                ni,
-                &half,
-                ni,
-                0.0,
+            fb_recipes::congruence(
+                gpu,
+                (m, n, n, m),
+                (OP_T, &c),
+                &s_ao,
+                (OP_N, &c),
+                (-0.5, 0.0),
+                &mut half,
                 &mut part_mut(&mut tau, x * mm, mm),
-                mi,
             )?;
         }
 

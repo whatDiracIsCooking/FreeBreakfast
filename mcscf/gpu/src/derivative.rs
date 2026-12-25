@@ -67,7 +67,7 @@ use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, fits_i32, le, lt};
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span, widest_in};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, split_at_mut,
 };
@@ -496,23 +496,6 @@ pub struct Stacks<'s> {
     pub hamiltonian: &'s mut [f64],
 }
 
-/// `out = α Cᵀ X C + β out` for the `n × n` X at `C`, `n × m`, through
-/// `half` (`n × m`), on `gpu`'s stream.
-fn to_mo(
-    gpu: &GpuResources,
-    (n, m): (usize, usize),
-    (c, x): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-    half: &mut impl DeviceSliceMut<f64>,
-    (alpha, beta): (f64, f64),
-    out: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let (ni, mi) = (n as i32, m as i32);
-    gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, x, ni, c, ni, 0.0, half, ni)?;
-    gpu.gemm(
-        OP_T, OP_N, mi, mi, ni, alpha, c, ni, half, ni, beta, out, mi,
-    )
-}
-
 /// The carry of a derivative J/K: each coordinate's `Cᵀ (J − ½ K) C` into
 /// its block of `into`, added to it at `beta` 1.
 fn fock_carry<'r>(
@@ -542,12 +525,14 @@ fn fock_carry<'r>(
                 &mut *square,
                 ni,
             )?;
-            to_mo(
+            fb_recipes::congruence(
                 gpu,
-                (n, m),
-                (&c, &*square),
-                &mut *half,
+                (m, n, n, m),
+                (OP_T, &c),
+                &*square,
+                (OP_N, &c),
                 (1.0, beta),
+                &mut *half,
                 &mut part_mut(&mut *into, x * m2, m2),
             )?;
         }
@@ -771,13 +756,7 @@ fn respond(
             out.ci[i + dim * r] = scale * (hc[i + dim * r] - projected);
         }
     }
-    for r in 0..nr {
-        for s in r + 1..nr {
-            let mean = 0.5 * (ham[r + nr * s] + ham[s + nr * r]);
-            ham[r + nr * s] = mean;
-            ham[s + nr * r] = mean;
-        }
-    }
+    fb_core::primitives::symmetrize(&mut ham[..nr * nr], nr);
     let rotating = (0..nr)
         .flat_map(|r| (r + 1..nr).map(move |s| (r, s)))
         .zip(rotating_pairs(point.weights))
@@ -865,12 +844,14 @@ impl Tenants<'_> {
                 let mut to = part_mut(&mut self.ao, 0, s * n2);
                 self.h_up = Some(turn_read!(gpu.stream().upload(&mut to, up)?)?);
                 for x in 0..s {
-                    to_mo(
+                    fb_recipes::congruence(
                         gpu,
-                        (n, m),
-                        (&c, &part(&self.ao, x * n2, n2)),
-                        &mut self.half,
+                        (m, n, n, m),
+                        (OP_T, &c),
+                        &part(&self.ao, x * n2, n2),
+                        (OP_N, &c),
                         (scale, 0.0),
+                        &mut self.half,
                         &mut part_mut(into, x * m2, m2),
                     )?;
                 }
@@ -1050,17 +1031,28 @@ impl Tenants<'_> {
                 let mut to = part_mut(ao_dev, 0, w * n2);
                 *h_up = Some(turn_read!(gpu.stream().upload(&mut to, up)?)?);
                 for x in 0..w {
-                    to_mo(
+                    fb_recipes::congruence(
                         gpu,
-                        (n, m),
-                        (&c, &part(ao_dev, x * n2, n2)),
-                        half,
+                        (m, n, n, m),
+                        (OP_T, &c),
+                        &part(ao_dev, x * n2, n2),
+                        (OP_N, &c),
                         (scale, 0.0),
+                        half,
                         &mut part_mut(into, x * m2, m2),
                     )?;
                 }
             }
-            to_mo(gpu, (n, m), (&c, &point.h), half, (1.0, 0.0), h_mo)?;
+            fb_recipes::congruence(
+                gpu,
+                (m, n, n, m),
+                (OP_T, &c),
+                &point.h,
+                (OP_N, &c),
+                (1.0, 0.0),
+                half,
+                h_mo,
+            )?;
             gpu.geam(
                 OP_N,
                 OP_N,
@@ -1235,14 +1227,12 @@ impl Tenants<'_> {
         // The widest block whose pass the ERI buffer holds; at none, a
         // block of one, the pass `least` holds, which the pass refuses
         // itself where the buffer is under it.
-        let k = (1..=w)
-            .rev()
-            .find(|&k| {
-                manager
-                    .pass_width(dims, &densities[..2 * k], 2 * k, false)
-                    .is_some()
-            })
-            .unwrap_or(1);
+        let k = widest_in(1, w, |k| {
+            manager
+                .pass_width(dims, &densities[..2 * k], 2 * k, false)
+                .is_some()
+        })
+        .unwrap_or(1);
         let mut passes = 0;
         for block in (0..w).step_by(k) {
             let x_end = (block + k).min(w);
@@ -1272,12 +1262,14 @@ impl Tenants<'_> {
             let gpu = held.gpu(GPU0);
             for (x, [s_core, s_act]) in sums.iter().take(w).enumerate() {
                 for (sum, into) in [(s_core, &mut *gc), (s_act, &mut *ga)] {
-                    to_mo(
+                    fb_recipes::congruence(
                         gpu,
-                        (n, m),
-                        (&c, sum),
-                        half,
+                        (m, n, n, m),
+                        (OP_T, &c),
+                        sum,
+                        (OP_N, &c),
                         (1.0, 0.0),
+                        half,
                         &mut part_mut(into, x * m2, m2),
                     )?;
                 }
@@ -1791,12 +1783,14 @@ impl Tenants<'_> {
             let mut to = part_mut(ao_dev, 0, w * n2);
             *h_up = Some(turn_read!(gpu.stream().upload(&mut to, up)?)?);
             for x in 0..w {
-                to_mo(
+                fb_recipes::congruence(
                     gpu,
-                    (n, m),
-                    (&c, &part(ao_dev, x * n2, n2)),
-                    half,
+                    (m, n, n, m),
+                    (OP_T, &c),
+                    &part(ao_dev, x * n2, n2),
+                    (OP_N, &c),
                     (1.0, 0.0),
+                    half,
                     &mut part_mut(hx, x * m2, m2),
                 )?;
             }

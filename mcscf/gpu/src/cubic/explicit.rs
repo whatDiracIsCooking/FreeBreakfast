@@ -75,8 +75,7 @@ use fb_core::error_handling::Status;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, Part, PartMut, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode, wwr_blas_side_mode,
+    DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -96,11 +95,6 @@ use crate::{OP_N, OP_T, home};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
-/// The triangular solves' side, triangle and diagonal: `L⁻¹ X` and `L⁻ᵀ X`
-/// against the metric's lower factor.
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
 
 /// `⟨I^(xyz), d⟩` into `into` (the module's sum), at `density` D
 /// (column-major), the fit's metric weight `w`, ω, and the gradient's
@@ -674,36 +668,6 @@ fn gauge(
     )
 }
 
-/// Every coordinate's block of `from` transposed into `to`, a pair of
-/// orbitals fastest.
-fn transposed(
-    gpu: &GpuResources,
-    from: &PartMut<'_, f64>,
-    to: &mut PartMut<'_, f64>,
-    e: Extents,
-) -> Status {
-    let Extents { q, o2, blk, n3 } = e;
-    let (qi, o2i) = (q as i32, o2 as i32);
-    for c in 0..n3 {
-        let from = part(from, c * blk, blk);
-        gpu.geam(
-            OP_T,
-            OP_N,
-            o2i,
-            qi,
-            1.0,
-            &from,
-            qi,
-            0.0,
-            &from,
-            o2i,
-            &mut part_mut(to, c * blk, blk),
-            o2i,
-        )?;
-    }
-    Ok(())
-}
-
 /// `⟨W^(x,y), M^z⟩` at the transposed blocks `(st, ct)` of S and c added
 /// onto the Gram matrices `gram`, z's at `z (3 n_atom)²` (the module's):
 /// `(mc, ms)` take `M¹_k c` and `M¹_k S`.
@@ -929,7 +893,7 @@ impl Tenants<'_> {
 
         // 3. c^x transposed, a pair of orbitals fastest, and down.
         let gpu = held.gpu(GPU0);
-        transposed(gpu, &cx, &mut ct, e)?;
+        fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx, &mut ct)?;
         let mut fits = turn_read!(gpu.stream().download(home(h_cx, "first-order fits"), &cx)?)?;
 
         // 4. On the host, each coordinate's store in the gradient's table,
@@ -948,7 +912,7 @@ impl Tenants<'_> {
         // 5. S^x up, transposed, and X^z = S^z cᵀ down: W^(z) = −½ (X^z +
         //    X^zᵀ), and its metric term on the host.
         *h_cx = Some(turn_read!(gpu.stream().upload(&mut cx, fits)?)?);
-        transposed(gpu, &cx, &mut st, e)?;
+        fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx, &mut st)?;
         gpu.gemm_strided_batched(
             OP_N, OP_T, qi, qi, o2i, 1.0, &cx, qi, blkl, &pairs, qi, 0, 0.0, &mut xw, qi, q2l, n3i,
         )?;
@@ -1467,7 +1431,7 @@ impl Tenants<'_> {
         //    and up between; then on the host each one's store, vectors and
         //    S, S(c^z) symmetrized over its pair.
         let gpu = held.gpu(GPU0);
-        transposed(gpu, &cx, &mut ct, e)?;
+        fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx, &mut ct)?;
         let mut fits = turn_read!(gpu.stream().download(home(h_cx, "first-order fits"), &cx)?)?;
         let mut fits_l = turn_read!(
             gpu.stream()
@@ -1475,7 +1439,7 @@ impl Tenants<'_> {
         )?;
         symmetrized(&mut fits_l[..n3 * blk], (q, o));
         fits_l = turn_read!(gpu.stream().upload(&mut cx_l, fits_l)?)?;
-        transposed(gpu, &cx_l, &mut ct_l, e)?;
+        fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx_l, &mut ct_l)?;
         for (c, (cz, cz_l)) in fits
             .chunks_mut(blk)
             .zip(fits_l.chunks_mut(blk))
@@ -1505,8 +1469,8 @@ impl Tenants<'_> {
         //    c′ᵀ) down, and its metric term on the host.
         *h_cx = Some(turn_read!(gpu.stream().upload(&mut cx, fits)?)?);
         *h_cx_l = Some(turn_read!(gpu.stream().upload(&mut cx_l, fits_l)?)?);
-        transposed(gpu, &cx, &mut st, e)?;
-        transposed(gpu, &cx_l, &mut st_l, e)?;
+        fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx, &mut st)?;
+        fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx_l, &mut st_l)?;
         for (s, fitted, beta) in [(&cx_l, &pairs, 0.0), (&cx, &pairs_l, 1.0)] {
             gpu.gemm_strided_batched(
                 OP_N, OP_T, qi, qi, o2i, 1.0, s, qi, blkl, fitted, qi, 0, beta, &mut xw, qi, q2l,

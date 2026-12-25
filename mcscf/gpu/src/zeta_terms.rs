@@ -90,6 +90,7 @@ use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::strict_index;
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
@@ -751,8 +752,8 @@ impl Tenants<'_> {
         // 𝒵_pq, symmetric with a zero diagonal: ζ at the pair's index.
         let z = |p: usize, q: usize| match p.cmp(&q) {
             Ordering::Equal => 0.0,
-            Ordering::Less => zeta[p * (2 * nr - p - 1) / 2 + q - p - 1],
-            Ordering::Greater => zeta[q * (2 * nr - q - 1) / 2 + p - q - 1],
+            Ordering::Less => zeta[strict_index(nr, p, q)],
+            Ordering::Greater => zeta[strict_index(nr, q, p)],
         };
         let pairs = || (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));
         let c = &self.h_roots[..lr];

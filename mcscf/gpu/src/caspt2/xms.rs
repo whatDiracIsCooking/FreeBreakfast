@@ -50,6 +50,7 @@ use fb_ci::sigma::Layout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, Result};
+use fb_core::primitives::max_abs;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Pending, part, part_mut, split_at_mut,
@@ -219,7 +220,7 @@ pub fn rotation(model_fock: &[f64], roots: usize) -> Result<(Vec<f64>, Vec<f64>)
     jacobi(&mut a, &mut vectors, n);
     let order = ascending(&a, n);
     let values: Vec<f64> = order.iter().map(|&k| a[k + n * k]).collect();
-    let largest = values.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(&values);
     let floor = 100.0 * f64::EPSILON * n as f64 * largest;
     if let Some(k) = (1..n).find(|&k| values[k] - values[k - 1] <= floor) {
         return Err(Error::numerical(format!(

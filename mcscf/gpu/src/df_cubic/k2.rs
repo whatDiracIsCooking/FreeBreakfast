@@ -53,6 +53,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::v_potential_en::PointCharge;
+use fb_recipes::congruence;
 
 use crate::cubic::densities::{self, FirstOrder, STENCIL};
 use crate::cubic::{self, k2::Weighted};
@@ -939,7 +940,6 @@ fn body(
         ..
     } = tenants;
     let (n2, m2) = (n * n, m * m);
-    let (ni, mi) = (n as i32, m as i32);
     let pairs = Pairs::new(m, nc, a)?;
     let layout = average.map_or(point.weights, |average| average.point.weights);
     let head = count + dim * roots;
@@ -1030,36 +1030,15 @@ fn body(
         )?;
         *h_io = Some(io);
         // τ^z = −½ Cᵀ S^z C.
-        let gpu = held.gpu(GPU0);
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            mi,
-            ni,
-            1.0,
+        congruence(
+            held.gpu(GPU0),
+            (m, n, n, m),
+            (OP_T, &point.c),
             &part(&*overlap, 0, n2),
-            ni,
-            &point.c,
-            ni,
-            0.0,
+            (OP_N, &point.c),
+            (-0.5, 0.0),
             &mut part_mut(&mut *half, 0, n * m),
-            ni,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            mi,
-            mi,
-            ni,
-            -0.5,
-            &point.c,
-            ni,
-            &part(&*half, 0, n * m),
-            ni,
-            0.0,
             &mut part_mut(&mut *tau, 0, m2),
-            mi,
         )?;
         // F^[x] along K, a run of atoms at a time.
         let kappa_z = part(&*kappa, 0, m2);

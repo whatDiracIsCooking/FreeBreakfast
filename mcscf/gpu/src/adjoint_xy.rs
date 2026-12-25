@@ -74,12 +74,12 @@ use fb_core::error_handling::Status;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, Part, PartMut, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode, wwr_blas_side_mode,
+    DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager, HessianInto, ResidentScratch, Store};
+use fb_recipes::Parity;
 
 use crate::gradient::{MoAdjoint, whole};
 use crate::hessian_explicit::atom_functions;
@@ -87,11 +87,6 @@ use crate::{OP_N, OP_T, RIGHT, home};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
-/// The triangular solves' side, triangle and diagonal against the metric's
-/// lower factor.
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
 /// The Gram matrices: ⟨τ^x, N^y⟩, ⟨μ^x, H^y⟩, ⟨τ^x, V^y⟩, ⟨sym(X) τ^x,
 /// τ^y⟩ and ⟨sym(G) μ^x, μ^y⟩, in that order.
 const GRAMS: usize = 5;
@@ -365,21 +360,6 @@ pub struct Skeleton<'a> {
     pub w: &'a mut [f64],
 }
 
-/// `out = α Cᵀ A C` for the `n × n` A at C, `n × m`, through `half`
-/// (`n × m`), on `gpu`'s stream.
-fn to_mo(
-    gpu: &GpuResources,
-    (n, m): (usize, usize),
-    (c, a): (&Part<'_, f64>, &Part<'_, f64>),
-    half: &mut PartMut<'_, f64>,
-    alpha: f64,
-    out: &mut PartMut<'_, f64>,
-) -> Status {
-    let (ni, mi) = (n as i32, m as i32);
-    gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, a, ni, c, ni, 0.0, half, ni)?;
-    gpu.gemm(OP_T, OP_N, mi, mi, ni, alpha, c, ni, half, ni, 0.0, out, mi)
-}
-
 /// The metric's factor L and M¹ transposed, `n_aux²` and `3 n_aux²` on
 /// gpu0, and each atom's aux functions: what ⟨μ^x, H⟩ reads.
 struct Metric<'m> {
@@ -431,7 +411,7 @@ impl Metric<'_> {
             h,
             qi,
         )?;
-        gpu.geam(OP_N, OP_T, qi, qi, 1.0, h, qi, 1.0, h, qi, sym, qi)?;
+        fb_recipes::symmetrize(gpu, q, (1.0, Parity::Symmetric), h, sym)?;
         for (atom, f) in self.functions.iter().enumerate() {
             if f.is_empty() {
                 continue;
@@ -609,50 +589,45 @@ impl Tenants<'_> {
             io = turn_read!(gpu.stream().upload(&mut lambda, io)?)?;
             io[..mm].copy_from_slice(adjoint.x);
             io = turn_read!(gpu.stream().upload(&mut work, io)?)?;
-            gpu.geam(
-                OP_N, OP_T, mi, mi, 0.5, &work, mi, 0.5, &work, mi, &mut x_sym, mi,
+            fb_recipes::symmetrize(gpu, m, (0.5, Parity::Symmetric), &work, &mut x_sym)?;
+            fb_recipes::congruence(
+                gpu,
+                (m, n, n, m),
+                (OP_T, &c),
+                &h,
+                (OP_N, &c),
+                (1.0, 0.0),
+                &mut half,
+                &mut h_mo,
             )?;
-            to_mo(gpu, (n, m), (&c, &h), &mut half, 1.0, &mut h_mo)?;
             gpu.stream().copy_device(&mut factor, &metric)?;
             // The manager factored this metric at its build and refused one
             // not positive definite: the flag is not read.
             fb_recipes::cholesky(gpu, q, &mut factor, &mut tile, flag)?;
-            for k in 0..3 {
-                let slab_k = part(&m1, k * q * q, q * q);
-                gpu.geam(
-                    OP_T,
-                    OP_N,
-                    qi,
-                    qi,
-                    1.0,
-                    &slab_k,
-                    qi,
-                    0.0,
-                    &slab_k,
-                    qi,
-                    &mut part_mut(&mut m1t, k * q * q, q * q),
-                    qi,
-                )?;
-            }
+            fb_recipes::transpose(gpu, (q, q, 3), &m1, &mut m1t)?;
             for x in 0..nx {
                 io[..n2].copy_from_slice(&ao.0[x * n2..(x + 1) * n2]);
                 io = turn_read!(gpu.stream().upload(&mut ao_dev, io)?)?;
-                to_mo(
+                fb_recipes::congruence(
                     gpu,
-                    (n, m),
-                    (&c, &part(&ao_dev, 0, n2)),
+                    (m, n, n, m),
+                    (OP_T, &c),
+                    &part(&ao_dev, 0, n2),
+                    (OP_N, &c),
+                    (-0.5, 0.0),
                     &mut half,
-                    -0.5,
                     &mut part_mut(&mut tau, x * mm, mm),
                 )?;
                 io[..n2].copy_from_slice(&ao.1[x * n2..(x + 1) * n2]);
                 io = turn_read!(gpu.stream().upload(&mut ao_dev, io)?)?;
-                to_mo(
+                fb_recipes::congruence(
                     gpu,
-                    (n, m),
-                    (&c, &part(&ao_dev, 0, n2)),
+                    (m, n, n, m),
+                    (OP_T, &c),
+                    &part(&ao_dev, 0, n2),
+                    (OP_N, &c),
+                    (1.0, 0.0),
                     &mut half,
-                    1.0,
                     &mut work,
                 )?;
                 gpu.gemm(
@@ -688,9 +663,7 @@ impl Tenants<'_> {
             gpu.gemm(
                 OP_N, OP_T, qi, qi, mmi, 1.0, &lambda, qi, &b, qi, 0.0, &mut sq_a, qi,
             )?;
-            gpu.geam(
-                OP_N, OP_T, qi, qi, 0.5, &sq_a, qi, 0.5, &sq_a, qi, &mut g, qi,
-            )?;
+            fb_recipes::symmetrize(gpu, q, (0.5, Parity::Symmetric), &sq_a, &mut g)?;
 
             // 3. ⟨sym(G) μ^x, μ^y⟩: μ^x = −½ L⁻¹ M^x L⁻ᵀ a coordinate at a
             //    time, M^x = Ŝ + Ŝᵀ from M¹ᵀ's columns on the atom.
@@ -706,9 +679,7 @@ impl Tenants<'_> {
                         &mut part_mut(&mut sq_a, q * f.start, q * f.len()),
                         &part(&metric_of.m1t, k * q * q + q * f.start, q * f.len()),
                     )?;
-                    gpu.geam(
-                        OP_N, OP_T, qi, qi, 1.0, &sq_a, qi, 1.0, &sq_a, qi, &mut sq_b, qi,
-                    )?;
+                    fb_recipes::symmetrize(gpu, q, (1.0, Parity::Symmetric), &sq_a, &mut sq_b)?;
                     fb_recipes::trsm(
                         gpu,
                         LEFT,

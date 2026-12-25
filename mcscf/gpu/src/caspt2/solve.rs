@@ -45,8 +45,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut, syevd_lwork, wwr_blas_side_mode,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, LEFT, Part, PartMut, part, part_mut,
+    split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 
@@ -58,9 +58,6 @@ use super::sigma_ta::{TaPair, Toward, sigma_ta, sigma_ta_scratch};
 use super::{Inputs, Shift, Space, sigma_ia, sigma_it};
 use crate::nevpt2::sc::{Batch, Class};
 use crate::{OP_N, OP_T};
-
-/// `dgmm`'s diagonal on the left: `diag(x) A`.
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
 
 /// The classes in PySCF's order, the order of the amplitudes and of
 /// [`Solution::classes`].

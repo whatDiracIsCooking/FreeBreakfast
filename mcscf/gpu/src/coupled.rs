@@ -359,14 +359,10 @@ impl Tenants<'_> {
                 // ones, x_c off the roots.
                 let gpu = held.gpu(GPU0);
                 let mut xo = part_mut(x_o, 0, n * ka);
-                gpu.geam(
-                    OP_N, OP_N, ci, ki, 1.0, input, ni, 0.0, input, ni, &mut xo, ci,
-                )?;
+                gpu.stream().copy_2d(&mut xo, ci, input, ni, ci, ki)?;
                 let from = part(input, n, ka * order - n);
                 let mut xc = part_mut(x_c, 0, rows * ka);
-                gpu.geam(
-                    OP_N, OP_N, ri, ki, 1.0, &from, ni, 0.0, &from, ni, &mut xc, ri,
-                )?;
+                gpu.stream().copy_2d(&mut xc, ri, &from, ni, ri, ki)?;
                 project(gpu, &roots, (l, r, r * ka), &mut xc, overlap)?;
                 relaxed.apply_coupled(
                     held,
@@ -389,7 +385,7 @@ impl Tenants<'_> {
                     overlap,
                 )?;
                 let yo = part(y_o, 0, n * ka);
-                gpu.geam(OP_N, OP_N, ci, ki, 1.0, &yo, ci, 0.0, &yo, ci, output, ni)?;
+                gpu.stream().copy_2d(output, ni, &yo, ci, ci, ki)?;
                 for (root, w) in weights.iter().enumerate() {
                     let from = part(y_c, root * l, ka * rows - root * l);
                     gpu.geam(

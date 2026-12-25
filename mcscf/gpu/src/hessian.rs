@@ -92,7 +92,7 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span, widest_in};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut,
@@ -100,7 +100,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager, JkSum};
-use fb_recipes::LinearOperator;
+use fb_recipes::{LinearOperator, Parity};
 use std::ops::DerefMut;
 use std::slice;
 
@@ -432,9 +432,15 @@ impl<'a> Hessian<'a> {
         let gpu = held.gpu(0);
 
         // Cᵀ h C.
-        gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, &h, ni, &c, ni, 0.0, &mut y, ni)?;
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, ni, 1.0, &c, ni, &y, ni, 0.0, &mut h_mo, mi,
+        fb_recipes::congruence(
+            gpu,
+            (m, n, n, m),
+            (OP_T, &c),
+            &h,
+            (OP_N, &c),
+            (1.0, 0.0),
+            &mut y,
+            &mut h_mo,
         )?;
 
         // Γ_uwxv + Γ_wuxv at (w + a x) + a² (u + a v): block (x, v) of
@@ -444,6 +450,7 @@ impl<'a> Hessian<'a> {
                 let s = part(&gamma2, a2 * (x + a * v), a2);
                 let at = a * x + a2 * a * v;
                 let len = big.len() - at;
+                // Not `fb_recipes::symmetrize`: the sum lands at leading dimension a², not a.
                 gpu.geam(
                     OP_N,
                     OP_T,
@@ -498,19 +505,13 @@ impl<'a> Hessian<'a> {
             .enumerate()
         {
             let from = part(matrix, 0, m2);
-            gpu.geam(
-                OP_N,
-                OP_N,
-                1,
-                mi,
-                1.0,
-                &from,
-                diagonal,
-                0.0,
-                &from,
-                diagonal,
+            gpu.stream().copy_2d(
                 &mut part_mut(&mut pieces, i * m, m),
                 1,
+                &from,
+                diagonal,
+                1,
+                mi,
             )?;
         }
         let mut at = 4 * m;
@@ -525,19 +526,13 @@ impl<'a> Hessian<'a> {
         for (k, integral) in [&integrals.ppaa, &integrals.papa].into_iter().enumerate() {
             for b in 0..a2 {
                 let from = part(integral, m2 * b, m2);
-                gpu.geam(
-                    OP_N,
-                    OP_N,
-                    1,
-                    mi,
-                    1.0,
-                    &from,
-                    diagonal,
-                    0.0,
-                    &from,
-                    diagonal,
+                gpu.stream().copy_2d(
                     &mut part_mut(&mut pieces, blocks + m * (b + a2 * k), m),
                     1,
+                    &from,
+                    diagonal,
+                    1,
+                    mi,
                 )?;
             }
         }
@@ -564,14 +559,12 @@ impl<'a> Hessian<'a> {
                 .collect();
             // The widest run the buffer holds; one core orbital is the
             // pass a column's product makes.
-            let mut run = densities.len();
-            while run > 1
-                && manager
+            let run = widest_in(1, densities.len(), |run| {
+                manager
                     .pass_width(dims, &densities[..run], run, false)
-                    .is_none()
-            {
-                run -= 1;
-            }
+                    .is_some()
+            })
+            .unwrap_or(1);
             let lens: Vec<usize> = std::iter::repeat_n(n * n, run).collect();
             crate::cut(reborrow(&mut sums), &lens, Vec::new(), |views| -> Status {
                 let mut into: Vec<JkSum<'_, '_>> = (views.iter_mut().enumerate())
@@ -622,26 +615,18 @@ impl<'a> Hessian<'a> {
             let at = nc + m * nc;
             let block = part(&fock.inactive, at, m2 - at);
             let mut into = part_mut(&mut sums, 0, 2 * a2);
-            gpu.geam(
-                OP_N, OP_N, ai, ai, 1.0, &block, mi, 0.0, &block, mi, &mut into, ai,
-            )?;
+            gpu.stream().copy_2d(&mut into, ai, &block, mi, ai, ai)?;
             let stride = (m * (1 + a)) as i32;
             for t in 0..a {
                 let at = nc + t + m * a * nc + m2 * a * t;
                 let from = part(&h_act, at, h_act.len() - at);
-                gpu.geam(
-                    OP_N,
-                    OP_N,
-                    1,
-                    ai,
-                    1.0,
-                    &from,
-                    stride,
-                    0.0,
-                    &from,
-                    stride,
+                gpu.stream().copy_2d(
                     &mut part_mut(&mut into, a2 + a * t, a),
                     1,
+                    &from,
+                    stride,
+                    1,
+                    ai,
                 )?;
             }
         }
@@ -1091,23 +1076,15 @@ impl<'p> Point<'p> {
         let (c, gamma) = (self.c, self.gamma);
         if nc > 0 {
             // γ C_actᵀ G₃ C on the active rows, through T's place.
-            gpu.gemm(
-                OP_N, OP_N, ni, mi, ni, 1.0, &g3, ni, &c, ni, 0.0, &mut y, ni,
-            )?;
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ai,
-                mi,
-                ni,
-                1.0,
-                &part(&c, n * nc, n * a),
-                ni,
-                &y,
-                ni,
-                0.0,
+            fb_recipes::congruence(
+                gpu,
+                (a, n, n, m),
+                (OP_T, &part(&c, n * nc, n * a)),
+                &g3,
+                (OP_N, &c),
+                (1.0, 0.0),
+                &mut y,
                 &mut t,
-                ai,
             )?;
             gpu.gemm(
                 OP_N,
@@ -1150,9 +1127,7 @@ impl<'p> Point<'p> {
         }
 
         // H x = 2 (X₂ − X₂ᵀ) packed, through κ's place.
-        gpu.geam(
-            OP_N, OP_T, mi, mi, 2.0, &x2, mi, -2.0, &x2, mi, &mut kappa, mi,
-        )?;
+        fb_recipes::symmetrize(gpu, m, (2.0, Parity::Antisymmetric), &x2, &mut kappa)?;
         self.pairs.pack(gpu, &kappa, out)
     }
 }

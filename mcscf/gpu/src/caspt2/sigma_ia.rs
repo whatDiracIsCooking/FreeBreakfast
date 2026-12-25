@@ -46,7 +46,7 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, split_at_mut,
 };
-use fb_recipes::einsum::{Block, contract, contract_bytes};
+use fb_recipes::einsum::{Block, contract, most_bytes};
 
 use super::{FockBlock, Inputs, Space};
 use crate::nevpt2::integrals::Counts;
@@ -292,10 +292,12 @@ pub fn sigma_scratch(space: &Space, from: Class, to: Class) -> Result<usize> {
         })
     };
     let modes = (big, d(small));
-    let mut work = 0;
-    for s in steps(small, up, space, modes).into_iter().flatten() {
-        work = work.max(contract_bytes(s.spec, &s.a.1, &s.b.1, &s.out.1)? / size_of::<f64>());
-    }
+    let steps = steps(small, up, space, modes);
+    let specs = steps
+        .iter()
+        .flatten()
+        .map(|s| (s.spec, &s.a.1, &s.b.1, &s.out.1));
+    let work = most_bytes(specs)? / size_of::<f64>();
     Ok(held(small, c, modes).iter().sum::<usize>() + work)
 }
 

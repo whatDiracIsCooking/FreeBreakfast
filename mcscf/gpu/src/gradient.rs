@@ -107,7 +107,7 @@ use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le, lt};
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span, rows_under};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
 };
@@ -116,6 +116,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{
     CoulombPair, Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch, Store,
 };
+use fb_recipes::{Parity, symmetrize};
 
 use crate::orbital_pairs::Pairs;
 use crate::root_rotation::GAP_FLOOR;
@@ -435,7 +436,7 @@ struct Lagrange {
 /// holds, one at least and `n_mo` at most.
 fn chunk_len((m, q, o): (usize, usize, usize)) -> usize {
     let row = q * o;
-    row * (CHUNK_BYTES / (row * size_of::<f64>()).max(1)).clamp(1, m.max(1))
+    row * rows_under(CHUNK_BYTES, row * size_of::<f64>(), m)
 }
 
 /// The host work [`Tenants::lagrangian`] takes, in doubles, at `(n_mo, n_core,
@@ -890,9 +891,8 @@ pub fn build(
             OP_N, OP_N, ni, ni, omega, &d_core, ni, 1.0, &d_act, ni, d, ni,
         )?;
         // W = C sym(F) Cᵀ, sym(F) = ½ (F + Fᵀ).
-        gpu.geam(
-            OP_N, OP_T, mi, mi, 0.5, &fock, mi, 0.5, &fock, mi, &mut sym, mi,
-        )?;
+        symmetrize(gpu, m, (0.5, Parity::Symmetric), &fock, &mut sym)?;
+        // Not `fb_recipes::congruence`: (C X) Cᵀ, the other association.
         gpu.gemm(
             OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &sym, mi, 0.0, &mut half, ni,
         )?;
@@ -2452,9 +2452,8 @@ impl Tenants<'_> {
         adjoint.end([gpu.stream()])?;
         fock_scope.end([gpu.stream()])?;
         // W = C sym(F + F_L) Cᵀ.
-        gpu.geam(
-            OP_N, OP_T, mi, mi, 0.5, &fock, mi, 0.5, &fock, mi, &mut sym, mi,
-        )?;
+        symmetrize(gpu, m, (0.5, Parity::Symmetric), &fock, &mut sym)?;
+        // Not `fb_recipes::congruence`: (C X) Cᵀ, the other association.
         gpu.gemm(
             OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &sym, mi, 0.0, &mut half, ni,
         )?;
@@ -2550,9 +2549,8 @@ impl Tenants<'_> {
             gpu.gemm(OP_N, OP_T, ni, ni, mi, 1.0, &half, ni, &c, ni, 1.0, d, ni)?;
             io[..m * m].copy_from_slice(extra.x);
             io = turn_read!(gpu.stream().upload(&mut fock, io)?)?;
-            gpu.geam(
-                OP_N, OP_T, mi, mi, 0.25, &fock, mi, 0.25, &fock, mi, &mut sym, mi,
-            )?;
+            symmetrize(gpu, m, (0.25, Parity::Symmetric), &fock, &mut sym)?;
+            // Not `fb_recipes::congruence`: (C X) Cᵀ, the other association.
             gpu.gemm(
                 OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &sym, mi, 0.0, &mut half, ni,
             )?;
@@ -2964,7 +2962,7 @@ fn widened_on_device<'e>(
 ) -> Result<PinnedScratch<'e, f64>> {
     let o = nc + a;
     let (row, square) = (q * o, q * o * o);
-    let cols = (chunk.len() / row.max(1)).clamp(1, m.max(1));
+    let cols = rows_under(chunk.len(), row, m);
     let r = t_dev.as_ref().map_or(0, DeviceSlice::len) / (q * rows).max(1);
     let (qi, oi, mi, ri) = (q as i32, o as i32, m as i32, r as i32);
     let (row_i, row_l, ld) = (row as i32, row as i64, (q * rows) as i32);
@@ -3205,7 +3203,7 @@ fn store_up<'e>(
     mut end: PinnedScratch<'e, f64>,
 ) -> Result<PinnedScratch<'e, f64>> {
     let row = q * (nc + a);
-    let width = (end.len() / row.max(1)).max(1);
+    let width = rows_under(end.len(), row, columns);
     for y0 in (0..columns).step_by(width) {
         let len = row * width.min(columns - y0);
         end[..len].fill(0.0);

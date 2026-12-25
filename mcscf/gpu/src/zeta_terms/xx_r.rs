@@ -44,6 +44,7 @@ use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::dense::jacobi;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::strict_index;
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
@@ -415,7 +416,7 @@ pub(super) fn image(
         if low == high {
             return 0.0;
         }
-        let at = low * nr - low * (low + 1) / 2 + (high - low - 1);
+        let at = strict_index(nr, low, high);
         if s > r { a[at] } else { -a[at] }
     };
     let pairs = (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));

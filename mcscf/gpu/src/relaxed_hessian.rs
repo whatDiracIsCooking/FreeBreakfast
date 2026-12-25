@@ -146,8 +146,8 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_recipes::LinearOperator;
 use fb_recipes::pcg::{Deflation, Pcg, Solver};
+use fb_recipes::{LinearOperator, axpy};
 
 use crate::hessian::Hessian;
 use crate::orbital_pairs::Pairs;
@@ -1203,7 +1203,6 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             projection,
             dots,
             added,
-            ones,
             sigma_scratch,
             rdm_scratch,
             h_integrals,
@@ -1335,21 +1334,11 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             *h_io = Some(turn_read!(pending)?);
             self.response
                 .apply(gpu, alpha, beta, layout, &*c, plus_minus, sigma_scratch)?;
-            let lr = (l * r) as i32;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                lr,
-                1,
-                1,
+            axpy(
+                gpu,
                 1.0,
-                &*plus_minus,
-                lr,
-                &*ones,
-                1,
-                1.0,
+                &part(&*plus_minus, 0, l * r),
                 &mut part_mut(&mut y, j * l * r, l * r),
-                lr,
             )?;
         }
 
@@ -1474,8 +1463,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         let gpu = held.gpu(GPU0);
         let mut to = part_mut(added, 0, count * k);
         *h_columns = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
-        let ck = (count * k) as i32;
-        gpu.gemm(OP_N, OP_N, ck, 1, 1, 1.0, &to, ck, &*ones, 1, 1.0, y_o, ck)
+        axpy(gpu, 1.0, &to, &mut part_mut(y_o, 0, count * k))
     }
 }
 
@@ -1815,6 +1803,8 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                         continue;
                     }
                     let coefficient = -overlap[other + r * (j * r + root)] / gap;
+                    // Not `fb_recipes::axpy`: the gemm rounds the product
+                    // before the sum, axpy's fma once.
                     gpu.gemm(
                         OP_N,
                         OP_N,
@@ -1884,10 +1874,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         let gpu = held.gpu(GPU0);
         let mut to = part_mut(added, 0, count * k);
         *h_columns = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
-        let ck = (count * k) as i32;
-        gpu.gemm(
-            OP_N, OP_N, ck, 1, 1, 1.0, &to, ck, &*ones, 1, 1.0, output, ck,
-        )
+        axpy(gpu, 1.0, &to, &mut part_mut(output, 0, count * k))
     }
 }
 
@@ -2354,22 +2341,9 @@ impl Integrals<'_> {
     reason = "a test's host arrays, a few thousand doubles at its shapes"
 )]
 mod tests {
-    use super::Integrals;
+    use fb_core::testing::Seeded;
 
-    /// `n` draws from `seed`, uniform in [-1, 1) (splitmix64).
-    fn draws(seed: u64, n: usize) -> Vec<f64> {
-        let mut state = seed;
-        (0..n)
-            .map(|_| {
-                state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-                let mut z = state;
-                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-                z ^= z >> 31;
-                2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-            })
-            .collect()
-    }
+    use super::Integrals;
 
     /// The maps' first loops, p outermost and the integrals read m and m²
     /// doubles apart, each product term through `f`: the identity for
@@ -2511,9 +2485,9 @@ mod tests {
     fn maps_in_memory_order_match_the_first_loops_and_are_adjoint() {
         for (seed, &(m, nc, n)) in (1_u64..).zip(&SHAPES) {
             let (n2, n4) = (n * n, n * n * n * n);
-            let fi = draws(seed, m * m);
-            let ppaa = draws(seed << 8 | 1, m * m * n2);
-            let papa = draws(seed << 8 | 2, m * m * n2);
+            let fi = Seeded::splitmix64(seed).uniform(m * m);
+            let ppaa = Seeded::splitmix64(seed << 8 | 1).uniform(m * m * n2);
+            let papa = Seeded::splitmix64(seed << 8 | 2).uniform(m * m * n2);
             let ints = Integrals {
                 orbitals: (m, nc, n),
                 fi: &fi,
@@ -2528,9 +2502,9 @@ mod tests {
                 ints: &ints,
                 f: f64::abs,
             };
-            let kappa = draws(seed << 8 | 3, m * m);
-            let gamma = draws(seed << 8 | 4, n2);
-            let gamma2 = draws(seed << 8 | 5, n4);
+            let kappa = Seeded::splitmix64(seed << 8 | 3).uniform(m * m);
+            let gamma = Seeded::splitmix64(seed << 8 | 4).uniform(n2);
+            let gamma2 = Seeded::splitmix64(seed << 8 | 5).uniform(n4);
 
             let (mut h1, mut eri1, mut xs) = (vec![0.0; n2], vec![0.0; n4], vec![0.0; n4]);
             ints.derivative(&kappa, &mut h1, &mut eri1, &mut xs);
