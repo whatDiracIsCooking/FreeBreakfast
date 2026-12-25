@@ -43,7 +43,7 @@ backend", below).
 | `analysis` | `report`: internal coordinates by state, the spawns' places and the lifetime, from the output files ("Analysis") |
 | `spectrum` | `Pyscf::dipoles`, `dipoles_following` and `transition_dipoles` ("The dipole matrices"), `vertical` (a geometry's excitation energies and oscillator strengths), `band` and `report` ("Spectrum") |
 | `src/bin/diabats.rs` | How fast the Boys diabats turn along a TBF beside the seam, against `d · v` and the step overlap ("Boys diabats along a passage") |
-| `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`, `aims analyze`, `aims spectrum`; the ethylene config and its S0 Hessian ("The `aims` binary") |
+| `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`, `aims analyze`, `aims spectrum`; the ethylene config and its S0 Hessian ("The `aims` binary"), and ethylene under a pulse ("Under a light pulse") |
 
 Calls are made one at a time: `evaluate` holds a process-wide mutex across
 the PySCF call, since PySCF releases the GIL inside its C code. Nothing wraps
@@ -456,7 +456,8 @@ by `fb_aims::run` and checkpointed.
 
 - **One `evaluate` is one PySCF call**: the energies always, a gradient
   kernel per distinct wanted state, a coupling kernel per unordered wanted
-  pair, and the overlap with the carried point only if `Want::overlap`.
+  pair, the overlap with the carried point only if `Want::overlap`, and the
+  dipole matrices only if `Want::dipoles` ("Under a light pulse").
   Nothing unasked is computed, and `Point` holds only what was asked
   (`gradients[I]` is `None` for an unwanted state). `Pyscf::calls` counts
   each kind, and the tests read it.
@@ -949,7 +950,7 @@ aims spectrum <config> --samples N [--first I] [--threads T] [--broadening W]   
 ```
 
 **The file** (`config::Config`, the example `examples/ethylene.toml`):
-five tables, every key under its table, an unknown key or table refused by
+six tables, every key under its table, an unknown key or table refused by
 name (serde's `deny_unknown_fields`: ``unknown field `timestep`, expected
 one of `initial_state`, `dt`, …``), and every value checked before any
 call, naming the key (`dynamics.initial_state = 2: not below system.states
@@ -964,6 +965,7 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | `[dynamics]`, children and flips | `tested` (`"spawn"`, `"entry"` or `"path"`; `"spawn"`), `parent_floor` (an overlap between 0 and 1; none), `flip` (`"refuse"` or `"follow"`; `"refuse"`): "Where a child is tested, flips and pruning" |
 | `[dynamics.prune]` | `population` (between 0 and 1; 1e-3), `time` (a.u., 0 or more; 200): `fb_aims::run::Prune`'s, absent by default (none removed) |
 | `[dynamics]`, selection | `selection` (`"none"`, `"energy"` or `"decoherence"`; `"none"`), `selection_epsilon` (1e-4): `fb_aims::selection`'s, drawn on the sample's stream ("Selection") |
+| `[field]` | optional, a light pulse: `polarisation` (x, y, z), `amplitude`, `omega`, `duration`, `centre`, `phase` (0); with it `[dynamics]` takes `potential_threshold` (1e-5): "Under a light pulse" |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it), `temperature` (kelvin; 0), `frozen` (the normal modes left at their minimum, from 0 in ascending frequency; none), `window` (`[low, high]`, hartree; absent, every sample is taken) and `strength` (1): "Spectrum" |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
 | `[analysis]` | optional, read by `aims analyze` alone: `bonds`, `angles`, `dihedrals`, `pyramidalisations` (lists of atom indices from 0), `histogram` (bins; 0, none), `resamples` (1000), `seed` (0): "Analysis" |
@@ -2215,6 +2217,93 @@ beside the seam turned in space, moved, solved again and one CI vector negated
 has the same functional to 1e-10 of itself and the same `U` to 6.5e-10, against
 bars of 1e-8), and `cargo test --release --locked --bin diabats` (no PySCF: a stored
 run reads back to the bit, and a model passage's rates).
+
+## Under a light pulse (`[field]`, #6845)
+
+`[field]` puts the run under `fb_aims`' sin² pulse (its README, "Under a light
+pulse"), so that a run can start on S0 and be excited by its field:
+
+    ε(t) = polarisation × amplitude × sin²(π (t − centre + duration/2) / duration) × cos(omega (t − centre) + phase)
+
+for `duration` about `centre` and 0 outside. All six keys are numbers in atomic
+units and needed, but `phase` (0). Without the table a run is as it was.
+
+- **The polarisation is taken as given**: a vector that is not a unit one scales
+  the pulse. A zero one is refused.
+- **The child** by the pulse joins where the light's coupling over the gap first
+  passes `[dynamics] potential_threshold`, 1e-5 by default under a field and
+  refused without one, this backend having no other potential. The pulse before
+  that is lost to it: under 1 % of the envelope's area if the coupling's peak over
+  the gap is 8 times the threshold or more.
+- **Mode `"crude"`, the default, takes no field** and is refused by name: name
+  `mode = "vector"` or `"overlap"`.
+- **`dt` has to resolve the gap**, not the carrier alone. Between a TBF and its child
+  the light's element turns by `Δ dt` a step, and its line across the step is short
+  by `sinc²(Δ dt / 2)` in amplitude, which no `substeps` mends. At ethylene's gap
+  the population keeps `sinc⁴` = 0.55 at dt = 5, 0.86 at 2.5 and 0.92 at 1.875.
+- **A resumed run** has its checkpoint's pulse, as its other settings.
+
+**The dipoles are `Pyscf::dipoles`, not `dipoles_following`.** `Point::dipoles` is
+asked for with the overlap, and `fb_aims` aligns couplings and dipoles alike by it
+(`Tbf`'s step and a centroid's). A stack that already follows the carried point
+has the last sign on it twice, which is wrong whenever a state turns.
+
+**Checked** (`cargo test --release --locked --lib under_a_pulse -- --nocapture`, 2026-12-25):
+
+| Check | Bar | Measured |
+|---|---|---|
+| Ethylene over 25 a.u. in a strong pulse, state 1 turning at every second call: S1 against the same run as PySCF answers | 1e-12 | 0, of S1 = 0.159; 6.2e-2 off with the dipoles following too |
+| The linear model below: one child at dt = 0.375 against the grid | 5 % | 3.2 % |
+| `[field]`'s keys and refusals; no field and no threshold in the example without one | equal | equal |
+
+PySCF itself turned a state 12 to 18 times in that run's 20 calls. With `[field]` absent,
+`examples/ethylene.toml` to its point 4 (`--threads 1 --stop 4`) has the same bytes
+in `populations.txt` and `tbfs.txt` as the binary built before this.
+
+**Ethylene from S0** (`examples/ethylene_pulse.toml`): one TBF at rest at the
+planar minimum, under 165 a.u. (4 fs) along C=C, resonant with the vertical gap and at
+the amplitude first order puts at 1 %. `aims spectrum examples/ethylene_pulse.toml
+--samples 1` gives the gap, 0.37526522 hartree, and f = 0.5857672, so
+`|μ| = √(3f / 2Δ)` = 1.530, and `(μ × amplitude × duration / 4)²` = 0.01.
+
+The rows (`cargo test --release --locked --lib a_pulse_excites -- --ignored
+--nocapture`, 12.5 minutes at 2 PySCF threads beside other light work; the TBFs feel no
+field, so the three share 309 evaluations). One child each, made at the
+pulse's top, t = 82.5, and joined at its first point:
+
+| Amplitude | S1 after the pulse | over first order at the frozen centre | over first order averaged over the packet | norm drift |
+|---|---|---|---|---|
+| 1.584e-4 | 6.924e-5 | 0.693 | 0.898 | 1.9e-14 |
+| **1.584e-3** | 6.908e-3 | **0.691** (bar 0.8 to 1.2: **missed**) | 0.896 | 1.3e-14 |
+| 1.584e-2, not gated | 0.547 | 0.547 | 0.709 | 3.1e-15 |
+
+The first two are 99.77 apart, against 100 within 5 %. At dt = 5, 33 steps and the
+default threshold, `aims run` gives 4.031e-3, a ratio of 0.403, in 114 evaluations
+and 8.2 minutes, stopped at point 17 and resumed on the way. At that dt a tenth of the amplitude
+gives a hundredth within 0.03 %, 32 substeps 0.411, and a threshold of 1e-7, 1e-4
+or 1e-3 0.403, 0.403 and 0.391: neither knob is what is missing.
+
+**First order at the frozen centre is not reached, and exact nuclei would not
+reach it.** #6845 asks for the population within 20 % of it. Nothing has to move
+for it to fail: over the packet's own density the gap spreads by
+`√(Σ ΔF² / 4α)` = 0.0192 hartree, so part of the packet is off resonance. On a
+linear model with ethylene's gap, dipole and spread
+(`the_pulse_on_a_linear_model_of_ethylene`, no PySCF, under a second), as ratios
+to first order at the centre:
+
+| | ratio |
+|---|---|
+| The grid: the exact answer | 0.764 |
+| First order at held nuclei, averaged over the packet | 0.771 |
+| The same into one child, whose momentum parts from its parent's | 0.744 |
+| AIMS, dt = 5, 4 substeps (32) | 0.398 (0.405) |
+| AIMS, dt = 2.5 | 0.637 |
+| AIMS, dt = 1.875 | 0.681 |
+| AIMS, dt = 0.9375 | 0.726 |
+| AIMS, dt = 0.375 | 0.740 |
+
+With S1 flat, so that nothing parts, the same runs give 0.535, 0.856, 0.915, 0.976
+and 0.993 from dt = 5 down.
 
 ## Build and run
 

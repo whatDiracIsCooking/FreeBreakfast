@@ -183,6 +183,12 @@ fn single(args: &[String]) -> Result<(), String> {
             config.system.workers
         );
     }
+    if let Some(f) = &config.field {
+        println!(
+            "under {f:?}, a child where it is above {:?} of the gap",
+            config.settings().spawning.potential_threshold
+        );
+    }
     let _ = fs::remove_file(dir.join(OUTCOME));
     let settings = Settings {
         threads,

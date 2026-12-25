@@ -1,0 +1,36 @@
+# Ethylene excited from S0 by a light pulse, SA-2-CASSCF(2,2)/6-31G*: one TBF
+# at rest at the planar minimum (README, "Under a light pulse"). Atomic units;
+# paths are relative to this file's directory.
+
+[system]
+atoms = ["C", "C", "H", "H", "H", "H"]
+basis = "6-31g*"
+ncas = 2
+nelecas = 2
+two_s = 0
+states = 2
+
+[dynamics]
+initial_state = 0          # S0; the pulse makes the child on S1
+mode = "vector"            # "crude", the default, takes no field
+elements = "centres"
+propagator = "orthonormal"
+dt = 1.875                 # resolves the gap, which no substep does: 0.92 of the transfer
+time = 165.0
+potential_threshold = 1e-7 # the child joins at the pulse's first point (1e-5 by default)
+
+[sampling]
+hessian = "ethylene-s0.hessian"
+seed = 6845                # draws nothing with every mode frozen
+frozen = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+
+[field]                    # sin², resonant with the start's vertical gap, 4 fs
+polarisation = [0.0, 0.0, 1.0]   # C=C, along the transition dipole
+omega = 0.37526522         # E_1 - E_0 by `aims spectrum <this file> --samples 1`
+amplitude = 1.584e-3       # (μ amplitude duration / 4)² = 0.01, μ² = 3 f / (2 omega)
+duration = 165.0
+centre = 82.5
+
+[output]
+dir = "ethylene-pulse-runs"
+every = 5

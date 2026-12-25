@@ -4,6 +4,8 @@
 
 use super::*;
 
+mod under_a_pulse;
+
 const THREADS: usize = 2;
 
 fn backend(test: &str) -> Option<Pyscf> {
