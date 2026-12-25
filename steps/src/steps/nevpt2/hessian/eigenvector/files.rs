@@ -76,6 +76,8 @@ pub struct Nevpt2EigenvectorResponseOutput {
     /// in row order; empty without
     /// [`PairRequest::coupling_pairs`](super::PairRequest::coupling_pairs).
     pub(super) kept: [HeapBuf<f64>; KEPT.len()],
+    /// [`Self::weights`]' entries, kept at dynamic weights alone.
+    pub(super) weights: Option<super::weights::Kept>,
     pub(super) scalars: Scalars,
 }
 
