@@ -54,9 +54,11 @@
 
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_integrals_host::pool::HostPool;
@@ -191,12 +193,7 @@ fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = held
-        .gpu(0)
-        .stream()
-        .download(e, &part(from, 0, len))?
-        .sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(held.gpu(0).stream(), from, (0, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -207,14 +204,8 @@ fn upload(
     to: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..from.len()].copy_from_slice(from);
-    let e = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(to, 0, from.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(held.gpu(0).stream(), from, to, 0, e)?);
     Ok(())
 }
 
@@ -435,7 +426,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             if which == Part::Cas {
                 let physical = physical.as_mut().expect("the part's");
                 let inputs = physical.run(s, manager, held, lease, &mut p)?;
-                got.cp_residual = largest(&inputs.residuals);
+                got.cp_residual = max_abs(&inputs.residuals);
                 let cas = cas.as_mut().expect("the part's");
                 let Parts { exy, cp } = cas.run(s, manager, held, lease, &p, &inputs, pool)?;
                 got.cas = Some([exy, cp]);
@@ -490,7 +481,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             }
             let physical = physical.as_mut().expect("the part's");
             let inputs = physical.run(s, manager, held, lease, &mut p)?;
-            got.cp_residual = largest(&inputs.residuals);
+            got.cp_residual = max_abs(&inputs.residuals);
             let mut tangents = lease.device(0, physical.scratch());
             // The tangents along the golden's coordinates, κ_nr from λ_o.
             let tangent = physical.along(s, held, &p, &inputs, rows, &mut tangents)?;
@@ -687,10 +678,6 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     }
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
 /// One plan at `part`: the golden and what its probe saw.
 fn run(part: Part) -> (Golden, Got) {
     let (golden, point) = Golden::load(CASE);
@@ -795,16 +782,16 @@ fn nh3_sc_hessians_a1_rows_match_the_golden_and_its_a1_a2_block_is_zero() {
     println!(
         "max |part|: E_xy {:.3e}, E_xλ λ^y {:.3e}, skeleton {:.3e}, L_AB {:.3e}, I^x Z λ {:.3e}, \
          λ T λ {:.3e}, product {:.3e}, τκ {:.3e}, κκ {:.3e}, κ_oo {:.3e}; max |κ_oo| {:.1e}",
-        largest(exy),
-        largest(cp),
-        largest(&skeleton.skeleton),
-        largest(l_ab),
-        largest(z_lx),
-        largest(z_third),
-        largest(&rest.product),
-        largest(&r.tau),
-        largest(&r.kappa),
-        largest(&r.kappa_oo),
+        max_abs(exy),
+        max_abs(cp),
+        max_abs(&skeleton.skeleton),
+        max_abs(l_ab),
+        max_abs(z_lx),
+        max_abs(z_third),
+        max_abs(&rest.product),
+        max_abs(&r.tau),
+        max_abs(&r.kappa),
+        max_abs(&r.kappa_oo),
         rest.max_kappa_oo,
     );
 

@@ -81,10 +81,14 @@ use std::collections::BTreeMap;
 
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
+use fb_core::dense::matmul;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::adjoint::sc_adjoint;
 use fb_mcscf::nevpt2::hessian::{
     Coordinates, MIX_STEP, accumulate, mixing_step, rotation_scratch, rotation_terms,
@@ -150,7 +154,7 @@ impl Held3 {
             a: a.to_vec(),
             contraction: lambda.iter().zip(&w).map(|(a, b)| a * b).sum(),
             scale: lambda.iter().zip(&w).map(|(a, b)| (a * b).abs()).sum(),
-            largest: largest(lambda),
+            largest: max_abs(lambda),
         }
     }
 
@@ -259,23 +263,11 @@ struct Probe;
 /// The bus's extra: whether to take the difference.
 type Write = bool;
 
-/// splitmix64's stream from `seed`.
-fn stream(seed: u64) -> impl FnMut() -> u64 {
-    let mut state = seed;
-    move || {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-}
-
 /// Λ's sampled elements, seeded on the host.
 fn samples(len: usize) -> Vec<usize> {
-    let mut next = stream(TAKEN.seed);
+    let mut next = Seeded::splitmix64(TAKEN.seed);
     (0..SAMPLES)
-        .map(|_| (next() % len as u64) as usize)
+        .map(|_| (next.next_u64() % len as u64) as usize)
         .collect()
 }
 
@@ -315,16 +307,6 @@ fn ci_direction(s: &Shared<Write>, c: &[f64], seed: u64) -> Vec<f64> {
     u.into_iter().map(|x| x / norm).collect()
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
-fn worst(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-}
-
 fn download(
     held: &mut Held<'_>,
     device: &impl DeviceSlice<f64>,
@@ -333,12 +315,7 @@ fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = held
-        .gpu(0)
-        .stream()
-        .download(e, &part(device, at, len))?
-        .sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(held.gpu(0).stream(), device, (at, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -349,14 +326,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..host.len()].copy_from_slice(host);
-    let e = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(held.gpu(0).stream(), host, device, 0, e)?);
     Ok(())
 }
 
@@ -769,14 +740,14 @@ fn the_adjoints_tangent_is_the_difference_of_the_adjoint() {
         let (nh, ny, nl, nx) = (t.h.len(), t.y.len(), t.lambda.len(), t.x.len());
         let x0 = nh + ny + nl + 1;
         let parts = [
-            ("h̄", &t.h[..], &d[..nh], largest(&t.h)),
-            ("y", &t.y[..], &d[nh..nh + ny], largest(&t.y)),
+            ("h̄", &t.h[..], &d[..nh], max_abs(&t.h)),
+            ("y", &t.y[..], &d[nh..nh + ny], max_abs(&t.y)),
             ("Λ", &t.lambda[..], &d[nh + ny..nh + ny + nl], t.largest),
-            ("X", &t.x[..], &d[x0..x0 + nx], largest(&t.x)),
-            ("A", &t.a[..], &d[x0 + nx..x0 + 2 * nx], largest(&t.a)),
+            ("X", &t.x[..], &d[x0..x0 + nx], max_abs(&t.x)),
+            ("A", &t.a[..], &d[x0 + nx..x0 + 2 * nx], max_abs(&t.a)),
         ];
         for (what, analytic, difference, scale) in parts {
-            let off = worst(analytic, difference);
+            let off = max_abs_diff(analytic, difference);
             println!(
                 "direction {k}: {what}'s tangent off the difference by {off:.2e} of its largest \
                  {scale:.3e} ({:.1e})",
@@ -819,15 +790,15 @@ fn writes_the_difference_references() {
         let (nh, ny, nl, nx) = (t.h.len(), t.y.len(), t.lambda.len(), t.x.len());
         let x0 = nh + ny + nl + 1;
         for (what, range, scale) in [
-            ("h̄", 0..nh, largest(&t.h)),
-            ("y", nh..nh + ny, largest(&t.y)),
+            ("h̄", 0..nh, max_abs(&t.h)),
+            ("y", nh..nh + ny, max_abs(&t.y)),
             ("Λ", nh + ny..nh + ny + nl, t.largest),
-            ("X", x0..x0 + nx, largest(&t.x)),
-            ("A", x0 + nx..x0 + 2 * nx, largest(&t.a)),
+            ("X", x0..x0 + nx, max_abs(&t.x)),
+            ("A", x0 + nx..x0 + 2 * nx, max_abs(&t.a)),
         ] {
             println!(
                 "direction {k}: {what}'s ladder moves by {:.2e} of {scale:.3e} from h to h / 2",
-                worst(&d[range.clone()], &half[range])
+                max_abs_diff(&d[range.clone()], &half[range])
             );
         }
     }
@@ -847,8 +818,8 @@ fn writes_the_difference_references() {
         println!(
             "sphere direction {k}: y's ladder moves by {:.2e} of {:.3e}; F's second difference \
              {:.10e}, its ladder by {:.2e}",
-            worst(&d[..n], &half[..n]),
-            largest(&sg.y[k * n..(k + 1) * n]),
+            max_abs_diff(&d[..n], &half[..n]),
+            max_abs(&sg.y[k * n..(k + 1) * n]),
             d[n],
             (d[n] - half[n]).abs()
         );
@@ -1331,8 +1302,8 @@ fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
         let d = &reference.difference[k];
         // Line 1's y: F's c-gradient's tangent.
         let y = &got.y[k * dim..(k + 1) * dim];
-        let scale = largest(y);
-        let off = worst(y, &d[..dim]);
+        let scale = max_abs(y);
+        let off = max_abs_diff(y, &d[..dim]);
         println!(
             "direction {k}: y on the sphere off the difference by {off:.2e} of its largest \
              {scale:.3e} ({:.1e})",
@@ -1390,7 +1361,7 @@ fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
     let mut at = 0;
     for (what, len) in fields {
         let (whole, chunked) = (&got.whole[at..at + len], &got.chunked[at..at + len]);
-        let (off, scale) = (worst(whole, chunked), largest(whole));
+        let (off, scale) = (max_abs_diff(whole, chunked), max_abs(whole));
         println!("{what}: chunks of one off the whole run by {off:.1e} of {scale:.3e}");
         assert!(
             off <= CHUNKED * scale,
@@ -1398,7 +1369,7 @@ fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
             CHUNKED * scale
         );
         let partnered = &got.partnered[at..at + len];
-        let moved = worst(whole, partnered);
+        let moved = max_abs_diff(whole, partnered);
         println!("{what}: partnered off the whole run by {moved:.1e} of {scale:.3e}");
         assert!(
             moved <= CHUNKED * scale,
@@ -1763,20 +1734,6 @@ impl Step<Run<AssemblyOutput, Write>> for Assembly {
     }
 }
 
-/// `a b`, both `m × m` column-major.
-fn mat(a: &[f64], b: &[f64], m: usize) -> Vec<f64> {
-    let mut out = vec![0.0; m * m];
-    for y in 0..m {
-        for r in 0..m {
-            let bry = b[r + m * y];
-            for x in 0..m {
-                out[x + m * y] += a[x + m * r] * bry;
-            }
-        }
-    }
-    out
-}
-
 /// The rotation terms on the host (the module's "The rotation cross terms
 /// and the κ_oo rows" of `fb_mcscf::nevpt2::hessian`): X(M), Y_i, V_i and
 /// the three Gram matrices, symmetrized as the device's.
@@ -1799,7 +1756,7 @@ fn host_rotation(
         // κᵀ X_N, then 2 (h κ) h̄ + 2 Σ_Q (B_Q κ) Λ_Q through host_source,
         // its operands [x][r] row-major.
         let kt: Vec<f64> = (0..m2).map(|e| kappa[(e % m) * m + e / m]).collect();
-        let mut yi = mat(&kt, &x_n, m);
+        let mut yi = matmul(&kt, &x_n, m, m, m);
         let mut hk = vec![0.0; m2];
         for xx in 0..m {
             for r in 0..m {
@@ -1823,8 +1780,8 @@ fn host_rotation(
         for (y, e) in yi.iter_mut().zip(x_of(&hk, &bk)) {
             *y += e;
         }
-        let a = mat(&x_n, nr, m);
-        let bb = mat(nr, &x_n, m);
+        let a = matmul(&x_n, nr, m, m, m);
+        let bb = matmul(nr, &x_n, m, m, m);
         v.push(a.iter().zip(&bb).map(|(a, b)| a - b).collect::<Vec<f64>>());
         x_i.push(xt.iter().zip(&yi).map(|(a, b)| a - b).collect::<Vec<f64>>());
         oo.push(
@@ -1875,7 +1832,7 @@ fn the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts() {
                 }
             }
         }
-        let (off, scale) = (worst(&got.stacks[field], &want), largest(&want));
+        let (off, scale) = (max_abs_diff(&got.stacks[field], &want), max_abs(&want));
         assert!(
             off <= HOST * scale,
             "field {field}: the stack is {off:e} off Q's sum, of {scale:e}"
@@ -1888,7 +1845,7 @@ fn the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts() {
         ("κκ", &got.kappa, &host[1]),
         ("κ_oo rows", &got.kappa_oo, &host[2]),
     ] {
-        let (off, scale) = (worst(device, want), largest(want));
+        let (off, scale) = (max_abs_diff(device, want), max_abs(want));
         println!("{what}: off the host's by {off:.1e} of {scale:.3e}");
         assert!(
             off <= HOST * scale,
@@ -1900,7 +1857,7 @@ fn the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts() {
     let sum: Vec<f64> = (0..k * k)
         .map(|at| got.hvp[at] + got.tau[at] + got.kappa[at] + got.kappa_oo[at])
         .collect();
-    let scale = largest(&sum);
+    let scale = max_abs(&sum);
     let asymmetry = (0..k * k).fold(0.0_f64, |a, at| {
         a.max((sum[at] - sum[(at % k) * k + at / k]).abs())
     });

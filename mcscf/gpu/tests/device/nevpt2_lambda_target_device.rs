@@ -91,6 +91,7 @@ const FRAMES: [(Counts, usize); 2] = [
 ];
 
 /// A deterministic stream of values in [−1, 1).
+// Stays: xorshift64*, not `fb_core::testing::Seeded`'s xorshift64 (13, 7, 17).
 struct Random(u64);
 
 impl Random {

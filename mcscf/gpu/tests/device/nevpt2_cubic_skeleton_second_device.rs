@@ -31,7 +31,9 @@
 
 use std::ops::Range;
 
+use fb_core::dense::matmul;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, permuted};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, PinnedBuf};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -100,17 +102,12 @@ fn antisymmetric(seed: u64, m: usize) -> Vec<f64> {
 /// `op(A) B`, A `rows × inner` (transposed when `t`, then stored `inner ×
 /// rows`), B `inner × cols`, column-major.
 fn mul(a: &[f64], (rows, inner): (usize, usize), t: bool, b: &[f64], cols: usize) -> Vec<f64> {
-    let mut out = vec![0.0; rows * cols];
-    for j in 0..cols {
-        for k in 0..inner {
-            let bkj = b[k + inner * j];
-            for i in 0..rows {
-                let aik = if t { a[k + inner * i] } else { a[i + rows * k] };
-                out[i + rows * j] += aik * bkj;
-            }
-        }
-    }
-    out
+    let a = if t {
+        permuted(a, &[rows, inner], &[1, 0])
+    } else {
+        a.to_vec()
+    };
+    matmul(&a, b, rows, inner, cols)
 }
 
 /// `L M Rᵀ` on each of the `count` blocks of `x` (`Q + count (p + m r)`).
@@ -549,14 +546,10 @@ impl Step<Run<Probed, Runs>> for Probe {
     }
 }
 
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// The worst miss of `got` from `want`, of `want`'s largest element.
 fn miss(got: &[f64], want: &[f64]) -> f64 {
     let off = (got.iter().zip(want)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
-    off / largest(want)
+    off / max_abs(want)
 }
 
 /// Check (a) over `runs`: S against the single builds within 1e-12, and
@@ -581,8 +574,8 @@ fn against_the_builds_and_the_difference(runs: &[Range<usize>]) {
     println!(
         "runs {runs:?}: max |S| {:.6e}, against the single builds {same:.3e}; max |one-index| \
          {:.6e}, against the difference {one_index:.3e}",
-        largest(&got.single),
-        largest(&difference)
+        max_abs(&got.single),
+        max_abs(&difference)
     );
     assert!(same <= SAME, "S misses the single builds by {same:e}");
     assert!(

@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 
+use fb_core::testing::{Seeded, relative_diff};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::hessian_tangents::weight_tangents;
 
@@ -36,38 +37,13 @@ const ROOTS: usize = 4;
 /// The reference's case.
 const WEIGHTS: &str = "weights";
 
-/// splitmix64's stream from `seed`, uniform in [-1, 1).
-fn seeded(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-        })
-        .collect()
-}
-
 /// The roots' energies: 0.1 Eh apart with a seeded jitter of 0.03, so the
 /// weights at β = 3 run from 1 down to about 0.7 of the lowest's.
 fn energies() -> Vec<f64> {
-    let jitter = seeded(TAKEN.seed, ROOTS);
+    let jitter = Seeded::splitmix64(TAKEN.seed).uniform(ROOTS);
     (0..ROOTS)
         .map(|r| -1.0 + 0.1 * r as f64 + 0.03 * jitter[r])
         .collect()
-}
-
-/// The largest |a − b| over the largest |b|.
-fn relative(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    let worst = a
-        .iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    worst / b.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
 /// ẇ against the committed difference at 1e-7 relative, each direction's
@@ -81,12 +57,12 @@ fn the_weight_tangent_is_the_difference_of_the_weights() {
     let directions: Vec<f64> = TAKEN
         .directions
         .iter()
-        .flat_map(|&seed| seeded(seed, ROOTS))
+        .flat_map(|&seed| Seeded::splitmix64(seed).uniform(ROOTS))
         .collect();
     let mut w_dot = vec![0.0; directions.len()];
     weight_tangents(Some(dw), &e, &directions, &mut w_dot).unwrap();
     let difference: Vec<f64> = reference.difference.concat();
-    let error = relative(&w_dot, &difference);
+    let error = relative_diff(&w_dot, &difference);
     let sum = w_dot
         .as_chunks::<ROOTS>()
         .0
@@ -117,7 +93,7 @@ fn writes_the_difference_references() {
         .directions
         .iter()
         .map(|&seed| {
-            let along = seeded(seed, ROOTS);
+            let along = Seeded::splitmix64(seed).uniform(ROOTS);
             let at = |s: f64| {
                 let moved: Vec<f64> = (0..ROOTS).map(|r| e[r] + s * along[r]).collect();
                 dw.weights(&moved)

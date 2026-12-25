@@ -70,9 +70,11 @@ use crate::common::fd;
 use crate::nevpt2_pc_cubic_product_device::{lwork, pc_point};
 use crate::nevpt2_qd_sc_cubic_product_device::{PHI_STEP, WEIGHTS, line, point, w};
 use crate::nevpt2_sc_cubic_product_device::{
-    BAR, BATCH, GUARD, NAMES, Point, dot, download, functional, key, largest, ledger, multipliers,
-    set, upload, worst,
+    BAR, BATCH, GUARD, NAMES, Point, dot, functional, key, ledger, multipliers, set,
 };
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
+use fb_core_gpu::testing::{download, upload};
 
 const TEST: &str = "nevpt2_qd_pc_cubic_product_device";
 /// Check (a)'s step, 2⁻¹⁵, and the seeds, `nevpt2_qd_sc_cubic_product_device`'s:
@@ -205,7 +207,7 @@ pub(crate) fn evaluate(
 
     let (m, q, a) = (f.n_mo(), counts.aux, counts.act);
     let (m2, bq, ny) = (m * m, m * m * q, at.c.len());
-    let up = |x: &[f64]| upload(&budget, stream, x);
+    let up = |x: &[f64]| upload(&budget, 0, stream, x).unwrap();
     let (h, b, c, z) = (up(&at.h), up(&at.b), up(&at.c), up(&multipliers()));
     let (hd, bd, cd) = (up(&d.h), up(&d.b), up(&d.c));
     let w = w();
@@ -271,7 +273,7 @@ pub(crate) fn evaluate(
             };
             assert_eq!(pool.free(), count, "every slab is back in the pool");
             let (dropped, kept) = walked(&elements);
-            let all = download(&budget, stream, &part(&product, 0, len));
+            let all = download(&budget, 0, stream, &part(&product, 0, len)).unwrap();
             (
                 all,
                 energy(&elements, &w),
@@ -306,7 +308,7 @@ pub(crate) fn evaluate(
             // The roots' dm1 and their tangents, as the walks are handed them.
             let own = |pairs: &[EnergyInputs<'_>]| -> Vec<Vec<f64>> {
                 (0..n)
-                    .map(|r| download(&budget, stream, &pairs[r * n + r].dm1))
+                    .map(|r| download(&budget, 0, stream, &pairs[r * n + r].dm1).unwrap())
                     .collect()
             };
             let (gammas, gamma_dots) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
@@ -489,7 +491,7 @@ pub(crate) fn evaluate(
                 &mut scratch,
             )
             .unwrap();
-            let w_now = download(&budget, stream, &part(&w_act, 0, a * a));
+            let w_now = download(&budget, 0, stream, &part(&w_act, 0, a * a)).unwrap();
             let mut w_tangent = vec![0.0; a * a];
             for (k, weight) in [(1.0, 2.0 / 3.0), (2.0, -1.0 / 12.0)] {
                 for sign in [1.0, -1.0] {
@@ -517,7 +519,7 @@ pub(crate) fn evaluate(
                         &mut scratch,
                     )
                     .unwrap();
-                    let got = download(&budget, stream, &part(&w_act, 0, a * a));
+                    let got = download(&budget, 0, stream, &part(&w_act, 0, a * a)).unwrap();
                     w_tangent.iter_mut().zip(got).for_each(|(t, x)| *t += x);
                 }
             }
@@ -535,7 +537,7 @@ pub(crate) fn evaluate(
                 (&mut xt, &mut at_),
             )
             .unwrap();
-            let all = download(&budget, stream, &part(&product, 0, len));
+            let all = download(&budget, 0, stream, &part(&product, 0, len)).unwrap();
             (all, energy, phi, dropped, kept, None, p)
         }
     };
@@ -589,7 +591,7 @@ fn check(k: usize) {
     for (name, output) in NAMES.iter().zip(&got.outputs) {
         let diff = &reference.difference[0][from..from + output.len()];
         from += output.len();
-        let (off, big) = (worst(output, diff), largest(diff));
+        let (off, big) = (max_abs_diff(output, diff), max_abs(diff));
         let bar = (BAR + f64::EPSILON / got.kept) * big;
         eprintln!("line {k} (a) {name}: off {off:.1e} of its largest element {big:.1e}");
         assert!(
@@ -685,9 +687,9 @@ fn writes_the_difference_references() {
         eprintln!(
             "line {k} (a): the difference's largest {:.3e}, moved at h / 2 by {:.1e}, at 2h by \
              {:.1e}",
-            largest(&one),
-            worst(&one, &half),
-            worst(&one, &twice)
+            max_abs(&one),
+            max_abs_diff(&one, &half),
+            max_abs_diff(&one, &twice)
         );
         cases.insert(
             key(k),

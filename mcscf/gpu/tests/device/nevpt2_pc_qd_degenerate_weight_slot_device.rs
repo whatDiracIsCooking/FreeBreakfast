@@ -41,9 +41,11 @@
 
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::hessian::{degenerate_scratch, degenerate_terms};
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product_pool, product_len, qd_pc_hessian_product, qd_pc_hessian_product_scratch,
@@ -129,10 +131,6 @@ fn direction(seed: u64, m: usize, q: usize) -> (Vec<f64>, Vec<f64>) {
     (unit(h), unit(b))
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
 fn download(
     held: &mut Held<'_>,
     device: &impl DeviceSlice<f64>,
@@ -140,12 +138,7 @@ fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = held
-        .gpu(0)
-        .stream()
-        .download(e, &part(device, 0, len))?
-        .sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(held.gpu(0).stream(), device, (0, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -156,14 +149,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..host.len()].copy_from_slice(host);
-    let e = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(held.gpu(0).stream(), host, device, 0, e)?);
     Ok(())
 }
 
@@ -427,7 +414,7 @@ fn the_degenerate_pairs_weight_slot_is_the_products_other_way_round() {
             got.phi[i] * got.a[j] + got.phi[j] * got.a[i]
         })
         .collect();
-    let scale = largest(&got.with).max(largest(&got.without));
+    let scale = max_abs(&got.with).max(max_abs(&got.without));
     let miss = d
         .iter()
         .zip(&want)
@@ -440,7 +427,7 @@ fn the_degenerate_pairs_weight_slot_is_the_products_other_way_round() {
         got.without,
         got.with,
         got.a,
-        largest(&want) / bar,
+        max_abs(&want) / bar,
         started.elapsed().as_secs_f64()
     );
     assert!(
@@ -448,8 +435,8 @@ fn the_degenerate_pairs_weight_slot_is_the_products_other_way_round() {
         "D off the other way round by {miss:e}, past {bar:e}"
     );
     assert!(
-        largest(&want) > BITES * bar,
+        max_abs(&want) > BITES * bar,
         "the slot's share {:e} is under {BITES} bars",
-        largest(&want)
+        max_abs(&want)
     );
 }

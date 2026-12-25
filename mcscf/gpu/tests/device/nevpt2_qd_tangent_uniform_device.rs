@@ -34,7 +34,7 @@
 )]
 
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
+use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -45,6 +45,7 @@ use fb_mcscf::nevpt2::tangent::{
 
 use crate::common::fd;
 use crate::common::qd_point::ledger;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::testing::{download, upload};
 
 /// The class walk's frame: every space present, the active one over every
@@ -121,18 +122,12 @@ fn strings<'a>(
 /// A finished ledger on GPU 0 whose one step, `tables`, holds `device`'s
 /// bytes: the lease the string table is carved from.
 fn tables(device: &Layout) -> Ledger {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let tables = Ledger::new(caps, Backing::Real, vec![0], false);
+    let tables = fb_core_gpu::testing::ledger(&[0]).unwrap();
     tables
         .budget("tables")
         .scratch(0, Kind::Device, device.bytes());
     tables.finish(&["tables"], &[vec![]]).unwrap();
     tables
-}
-
-/// `max |x|`.
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
 /// One set of outputs' runs as `(name, at, len, bar)`: the shared arrays,
@@ -294,7 +289,7 @@ fn the_uniform_tangent_is_the_central_difference() {
             [("(ḣ, Ḃ)", &hb, &tangents[0]), ("{ċ_r}", &cc, &tangents[1])]
         {
             let t = &tangent[at..at + l];
-            let top = largest(t);
+            let top = max_abs(t);
             let worst = (0..l).fold(0.0_f64, |w, i| {
                 let d = (plus[at + i] - minus[at + i]) / (2.0 * STEP);
                 w.max((d - t[i]).abs())
@@ -309,7 +304,7 @@ fn the_uniform_tangent_is_the_central_difference() {
             .map(|i| tangents[0][i] + tangents[1][i])
             .collect();
         let both = &tangents[2][at..at + l];
-        let top = largest(both).max(largest(&sum));
+        let top = max_abs(both).max(max_abs(&sum));
         let worst = sum
             .iter()
             .zip(both)
@@ -324,7 +319,7 @@ fn the_uniform_tangent_is_the_central_difference() {
     let f3s = qd_outputs_len(&f, n)..len;
     for (k, what) in ["(ḣ, Ḃ)", "{ċ_r}"].into_iter().enumerate() {
         assert!(
-            largest(&tangents[k][f3s.clone()]) > 0.0,
+            max_abs(&tangents[k][f3s.clone()]) > 0.0,
             "the pairs' f3s move along {what}"
         );
     }

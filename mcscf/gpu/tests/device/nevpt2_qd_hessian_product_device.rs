@@ -121,9 +121,12 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{ErrorKind, Result, Status};
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, max_abs_diff, relative_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::hessian_product::{
@@ -347,34 +350,12 @@ impl Held3 {
     }
 }
 
-/// splitmix64's stream from `seed`.
-fn stream(seed: u64) -> impl FnMut() -> u64 {
-    let mut state = seed;
-    move || {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-}
-
 /// Λ's sampled elements, seeded on the host.
 pub(super) fn samples(len: usize) -> Vec<usize> {
-    let mut next = stream(TAKEN.seed);
+    let mut next = Seeded::splitmix64(TAKEN.seed);
     (0..SAMPLES)
-        .map(|_| (next() % len as u64) as usize)
+        .map(|_| (next.next_u64() % len as u64) as usize)
         .collect()
-}
-
-pub(super) fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
-pub(super) fn worst(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
 }
 
 pub(super) fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -641,16 +622,6 @@ pub(super) fn unit(v: Vec<f64>) -> Vec<f64> {
     v.into_iter().map(|x| x / n).collect()
 }
 
-/// The largest |a − b| over the largest |b|.
-pub(super) fn relative(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len(), "the same stack");
-    let scale = b.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-        / scale
-}
-
 pub(super) fn download(
     gpu: &GpuResources,
     device: &impl DeviceSlice<f64>,
@@ -658,8 +629,7 @@ pub(super) fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = gpu.stream().download(e, &part(device, at, len))?.sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(gpu.stream(), device, (at, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -670,13 +640,8 @@ pub(super) fn upload(
     device: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..host.len()].copy_from_slice(host);
-    let e = gpu
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(gpu.stream(), host, device, 0, e)?);
     Ok(())
 }
 
@@ -1469,7 +1434,7 @@ fn the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs() {
         ("Ȧ", &qd.a, &one.a),
         ("ẏ ⊥ c", &y_qd, &y_one),
     ] {
-        let off = relative(x, y);
+        let off = relative_diff(x, y);
         println!("one root: {name} off pc_hessian_product's by {off:.1e} of its largest");
         assert!(off <= SAME, "{name} is {off:.1e} off the single state's");
     }
@@ -1498,9 +1463,9 @@ fn the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs() {
     let [(lifts, at), (lifts_flipped, flipped), (lifts_other, _)] = &got.flips[..] else {
         panic!("three gauge runs");
     };
-    let most = largest(lifts);
+    let most = max_abs(lifts);
     assert!(most > 0.0, "no Schur lift along the direction");
-    let off = worst(lifts_flipped, lifts);
+    let off = max_abs_diff(lifts_flipped, lifts);
     println!(
         "root signs: the lifts off by {:.1e} of the largest {most:.3e}",
         off / most
@@ -1509,7 +1474,7 @@ fn the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs() {
         off <= GAUGE_SAME * most,
         "the lifts move with root 0's sign by {off:e}"
     );
-    let moved = worst(lifts_other, lifts);
+    let moved = max_abs_diff(lifts_other, lifts);
     println!(
         "root signs: the raw ċ at the flipped roots moves the lifts by {:.1e}",
         moved / most
@@ -1531,7 +1496,7 @@ fn the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs() {
         ("Ẋ", flipped.x.clone(), &at.x),
         ("Ȧ", flipped.a.clone(), &at.a),
     ] {
-        let off = relative(&x, y);
+        let off = relative_diff(&x, y);
         println!("root signs: {name} off by {off:.1e} of its largest");
         assert!(off <= GAUGE_SAME, "root signs: {name} is {off:.1e} off");
     }
@@ -1587,15 +1552,15 @@ fn against_the_difference(
     let (h, ty, x, a) = (at(&t.h, m2), at(&t.y, ny), at(&t.x, m2), at(&t.a, m2));
     let lambda_k = at(&t.lambda, qm2);
     let parts = [
-        ("ḣ̄", &h[..], &d.h[..], largest(&h)),
-        ("ẏ", &ty[..], &y[..], largest(&ty)),
-        ("Λ̇", &lambda[..], &d.lambda[..], largest(&lambda_k)),
-        ("Ẋ", &x[..], &d.x[..], largest(&x)),
-        ("Ȧ", &a[..], &d.a[..], largest(&a)),
-        ("ṗ", &p_dot[..], &d.n[..], largest(&d.n)),
+        ("ḣ̄", &h[..], &d.h[..], max_abs(&h)),
+        ("ẏ", &ty[..], &y[..], max_abs(&ty)),
+        ("Λ̇", &lambda[..], &d.lambda[..], max_abs(&lambda_k)),
+        ("Ẋ", &x[..], &d.x[..], max_abs(&x)),
+        ("Ȧ", &a[..], &d.a[..], max_abs(&a)),
+        ("ṗ", &p_dot[..], &d.n[..], max_abs(&d.n)),
     ];
     for (what, analytic, difference, scale) in parts {
-        let off = worst(analytic, difference);
+        let off = max_abs_diff(analytic, difference);
         println!(
             "along ẇ{how}: {what} off the difference by {off:.2e} of its largest {scale:.3e} \
              ({:.1e})",
@@ -1668,7 +1633,7 @@ fn the_qd_product_is_symmetric_and_its_weight_slot_the_difference() {
         ("Ȧ", &qd.a, &one.a),
         ("ẏ ⊥ c", &y_qd, &y_one),
     ] {
-        let off = relative(x, y);
+        let off = relative_diff(x, y);
         println!("one root: {name} off sc_hessian_product's by {off:.1e} of its largest");
         assert!(off <= SAME, "{name} is {off:.1e} off the single state's");
     }
@@ -1713,7 +1678,7 @@ fn the_qd_product_is_symmetric_and_its_weight_slot_the_difference() {
         ("Ȧ", t.a.clone(), at(&u.a, m2)),
         ("ṗ", got.partnered_p_dot.clone(), at(&got.p_dot, SA2.len())),
     ] {
-        let off = relative(&x, &y);
+        let off = relative_diff(&x, &y);
         println!("with a partner: {name} off the unpartnered by {off:.1e} of its largest");
         assert!(
             off <= SAME,
@@ -1742,7 +1707,7 @@ fn writes_the_difference_references() {
         ("A", &d.a, &half.a),
         ("N", &d.n, &half.n),
     ] {
-        let (moved, scale) = (worst(at, h), largest(at));
+        let (moved, scale) = (max_abs_diff(at, h), max_abs(at));
         println!(
             "along ẇ: {what}'s ladder moves by {moved:.2e} of {scale:.3e} ({:.1e}) from h to h / 2",
             moved / scale

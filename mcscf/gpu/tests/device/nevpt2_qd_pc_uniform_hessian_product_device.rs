@@ -57,7 +57,7 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
+use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::hessian_product::{
@@ -76,6 +76,7 @@ use fb_mcscf::nevpt2::zc;
 
 use crate::common::qd_point::{case_dir, ledger, must};
 use crate::common::{fd, spin_square};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::testing::{download, upload};
 
 /// The open-shell cation SA-3.
@@ -300,8 +301,7 @@ fn strings<'a>(
 
 /// A finished ledger on GPU 0 whose one step holds `device`'s bytes.
 fn tables(device: &Layout) -> Ledger {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let tables = Ledger::new(caps, Backing::Real, vec![0], false);
+    let tables = fb_core_gpu::testing::ledger(&[0]).unwrap();
     tables
         .budget("tables")
         .scratch(0, Kind::Device, device.bytes());
@@ -313,11 +313,6 @@ fn tables(device: &Layout) -> Ledger {
 fn lwork(gpu: &GpuResources, c: &Counts, roots: usize) -> usize {
     let top = roots * c.act.pow(3).max(2 * c.act.pow(2));
     syevd_lwork(1..=top, |k| gpu.syevd_lwork(k)).unwrap()
-}
-
-/// The largest `|x|`.
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
 }
 
 /// Root `r`'s block of `x`, `n_det` a root.
@@ -440,7 +435,7 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
     };
     println!(
         "h at the turned roots: off its diagonal at most {:.3e}",
-        largest(&off(&model(&h, &b, &c, &weights).0))
+        max_abs(&off(&model(&h, &b, &c, &weights).0))
     );
 
     // Seeded directions, and three combinations whose ḣ_rs, r < s, cancel.
@@ -509,11 +504,11 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
         })
         .collect();
     assert_eq!(combined.len(), count);
-    let scale = h_dots.iter().fold(0.0_f64, |s, x| s.max(largest(x)));
+    let scale = h_dots.iter().fold(0.0_f64, |s, x| s.max(max_abs(x)));
     for (k, d) in combined.iter().enumerate() {
         println!(
             "direction {k}: ḣ off the diagonal {:.3e}, of the seeded ones' {scale:.3e}",
-            largest(&off_rate(d))
+            max_abs(&off_rate(d))
         );
     }
 

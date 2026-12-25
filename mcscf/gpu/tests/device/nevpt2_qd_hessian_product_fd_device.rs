@@ -70,9 +70,12 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::hessian_product::{
@@ -152,7 +155,7 @@ impl Held3 {
             a: a.to_vec(),
             contraction: lambda.iter().zip(&w).map(|(a, b)| a * b).sum(),
             scale: lambda.iter().zip(&w).map(|(a, b)| (a * b).abs()).sum(),
-            largest: largest(lambda),
+            largest: max_abs(lambda),
         }
     }
 
@@ -207,23 +210,11 @@ fn multipliers(m: usize, nc: usize, v0: usize) -> Vec<f64> {
     z
 }
 
-/// splitmix64's stream from `seed`.
-fn stream(seed: u64) -> impl FnMut() -> u64 {
-    let mut state = seed;
-    move || {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-}
-
 /// Λ's sampled elements, seeded on the host.
 fn samples(len: usize) -> Vec<usize> {
-    let mut next = stream(TAKEN.seed);
+    let mut next = Seeded::splitmix64(TAKEN.seed);
     (0..SAMPLES)
-        .map(|_| (next() % len as u64) as usize)
+        .map(|_| (next.next_u64() % len as u64) as usize)
         .collect()
 }
 
@@ -320,16 +311,6 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
-fn worst(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-}
-
 /// The product's y from the raw tangents `y_dot` of every ȳ_r along one
 /// direction, by `hessian_product`'s "The QD product" on the host: the raw
 /// ċ (`c_dot`) to the generators' u_r = ċ_r − ½ Σ_s c_s (c_s·ċ_r + c_r·ċ_s),
@@ -413,8 +394,7 @@ fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = gpu.stream().download(e, &part(device, at, len))?.sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(gpu.stream(), device, (at, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -425,13 +405,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..host.len()].copy_from_slice(host);
-    let e = gpu
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(gpu.stream(), host, device, 0, e)?);
     Ok(())
 }
 
@@ -955,11 +930,19 @@ fn misses(got: &Got, dim: usize, k: usize, t: &Held3, d: &[f64]) -> Vec<(&'stati
         dim,
     );
     vec![
-        ("ḣ̄", worst(&t.h, &d[..nh]), largest(&t.h)),
-        ("ẏ", worst(&t.y, &y), largest(&t.y)),
-        ("Λ̇", worst(&t.lambda, &d[nh + ny..nh + ny + nl]), t.largest),
-        ("Ẋ", worst(&t.x, &d[x0..x0 + nx]), largest(&t.x)),
-        ("Ȧ", worst(&t.a, &d[x0 + nx..x0 + 2 * nx]), largest(&t.a)),
+        ("ḣ̄", max_abs_diff(&t.h, &d[..nh]), max_abs(&t.h)),
+        ("ẏ", max_abs_diff(&t.y, &y), max_abs(&t.y)),
+        (
+            "Λ̇",
+            max_abs_diff(&t.lambda, &d[nh + ny..nh + ny + nl]),
+            t.largest,
+        ),
+        ("Ẋ", max_abs_diff(&t.x, &d[x0..x0 + nx]), max_abs(&t.x)),
+        (
+            "Ȧ",
+            max_abs_diff(&t.a, &d[x0 + nx..x0 + 2 * nx]),
+            max_abs(&t.a),
+        ),
         (
             "Λ̇'s contraction",
             (t.contraction - d[nh + ny + nl]).abs(),
@@ -1042,13 +1025,13 @@ pub(crate) fn generate(contraction: Contraction, w: [f64; 4]) -> fd::Case {
         let x0 = nh + ny + nl + 1;
         let t = &got.product[k];
         for (what, range, scale) in [
-            ("h̄", 0..nh, largest(&t.h)),
-            ("y", nh..nh + ny, largest(&d[nh..nh + ny])),
+            ("h̄", 0..nh, max_abs(&t.h)),
+            ("y", nh..nh + ny, max_abs(&d[nh..nh + ny])),
             ("Λ", nh + ny..nh + ny + nl, t.largest),
-            ("X", x0..x0 + nx, largest(&t.x)),
-            ("A", x0 + nx..x0 + 2 * nx, largest(&t.a)),
+            ("X", x0..x0 + nx, max_abs(&t.x)),
+            ("A", x0 + nx..x0 + 2 * nx, max_abs(&t.a)),
         ] {
-            let moved = worst(&d[range.clone()], &half[range]);
+            let moved = max_abs_diff(&d[range.clone()], &half[range]);
             println!(
                 "direction {k}: {what}'s ladder moves by {moved:.2e} of {scale:.3e} ({:.1e}) \
                  from h to h / 2",

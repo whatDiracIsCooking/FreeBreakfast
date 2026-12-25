@@ -44,6 +44,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::download_at;
 use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
@@ -413,12 +414,7 @@ fn download_head(
     len: usize,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = held
-        .gpu(0)
-        .stream()
-        .download(end, &part(from, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(held.gpu(0).stream(), from, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }

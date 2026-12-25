@@ -48,8 +48,11 @@ use std::path::{Path, PathBuf};
 use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, ErrorKind, Result};
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout, Ledger};
-use fb_core_gpu::device::{GpuResources, Part, Stream, part, syevd_lwork};
+use fb_core::primitives::permuted;
+use fb_core::testing::Seeded;
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Ledger};
+use fb_core_gpu::device::{GpuResources, Part, part, syevd_lwork};
+use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::pc::{
@@ -102,31 +105,6 @@ fn data(dir: &str, name: &str) -> PathBuf {
         .join(name)
 }
 
-/// `data`, row-major of extents `dims`, with out axis `k` its axis
-/// `axes[k]`, row-major.
-fn permuted(data: &[f64], dims: &[usize], axes: &[usize]) -> Vec<f64> {
-    let rank = dims.len();
-    let mut strides = vec![1; rank];
-    for k in (0..rank.saturating_sub(1)).rev() {
-        strides[k] = strides[k + 1] * dims[k + 1];
-    }
-    let out_dims: Vec<usize> = axes.iter().map(|&a| dims[a]).collect();
-    let mut out = Vec::with_capacity(data.len());
-    let mut index = vec![0; rank];
-    for _ in 0..data.len() {
-        let at: usize = (0..rank).map(|k| index[k] * strides[axes[k]]).sum();
-        out.push(data[at]);
-        for k in (0..rank).rev() {
-            index[k] += 1;
-            if index[k] < out_dims[k] {
-                break;
-            }
-            index[k] = 0;
-        }
-    }
-    out
-}
-
 /// The golden array `name` under `dir`, its shape and its elements
 /// row-major; none when the case does not carry it.
 fn golden(dir: &Path, name: &str) -> Option<(Vec<usize>, Vec<f64>)> {
@@ -149,15 +127,6 @@ fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
 fn block(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     let (shape, data) = must(dir, name);
     (shape.clone(), permuted(&data, &shape, &[1, 2, 0]))
-}
-
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
 }
 
 /// The first `len` elements of `b`.
@@ -185,8 +154,7 @@ fn nelecas(dir: &Path) -> (usize, usize) {
 fn ledger() -> Ledger {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
@@ -231,8 +199,8 @@ fn rdm3_of(
         })
         .collect();
     let (c, eri) = (
-        upload(budget, stream, &must(dir, "ci").1),
-        upload(budget, stream, &eri),
+        upload(budget, 0, stream, &must(dir, "ci").1).unwrap(),
+        upload(budget, 0, stream, &eri).unwrap(),
     );
     let n6 = n.pow(6);
     let mut out = [0; 3].map(|_| budget.device::<f64>(0, n6));
@@ -381,28 +349,10 @@ fn rotate_axis(t: &[f64], dims: &[usize], axis: usize, u: &[f64]) -> Vec<f64> {
 }
 
 /// A random orthogonal `n × n`, row-major: Gram–Schmidt over a seeded
-/// generator's columns.
+/// generator's columns, drawn in ±½, which normalizing makes the same bits
+/// as the unit draws.
 fn random_orthogonal(n: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
-    let mut next = || {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
-    };
-    let mut cols: Vec<Vec<f64>> = Vec::new();
-    while cols.len() < n {
-        let mut v: Vec<f64> = (0..n).map(|_| next()).collect();
-        for _ in 0..2 {
-            for c in &cols {
-                let dot: f64 = v.iter().zip(c).map(|(a, b)| a * b).sum();
-                v.iter_mut().zip(c).for_each(|(a, b)| *a -= dot * b);
-            }
-        }
-        let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
-        cols.push(v.iter().map(|a| a / norm).collect());
-    }
-    (0..n * n).map(|k| cols[k % n][k / n]).collect()
+    permuted(&Seeded::lcg64(seed).orthogonal(n), &[n, n], &[1, 0])
 }
 
 /// One state's arrays on GPU 0.
@@ -423,7 +373,7 @@ impl State {
         let stream = gpu.stream();
         let counts = host.counts;
         let n = counts.act;
-        let up = |v: &Vec<f64>| upload(budget, stream, v);
+        let up = |v: &Vec<f64>| upload(budget, 0, stream, v).unwrap();
         let [aa, ca, va, cv, vc] = &host.blocks;
         let blocks = MoBlocks {
             aa: up(aa),
@@ -454,7 +404,7 @@ impl State {
                 dm3,
                 f3ca,
                 f3ac,
-                upload(budget, stream, &identity),
+                upload(budget, 0, stream, &identity).unwrap(),
             ],
             e_core: host.e_core.clone(),
             e_virt: host.e_virt.clone(),

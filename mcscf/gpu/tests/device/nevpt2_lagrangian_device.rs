@@ -45,9 +45,11 @@ use std::ops::DerefMut;
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{ErrorKind, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::download_at;
 use fb_mcscf::nevpt2::adjoint::{Built, orbital_source, sc_adjoint};
 use fb_mcscf::nevpt2::lagrangian::{Lagrangian, Spans};
 use fb_mcscf::nevpt2::pc_adjoint;
@@ -191,12 +193,7 @@ fn download(
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = held
-        .gpu(0)
-        .stream()
-        .download(end, &part(device, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(held.gpu(0).stream(), device, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }
@@ -542,11 +539,6 @@ fn run() -> Plan<Run<ProbeOutput, ()>> {
     water::run(Probe, ())
 }
 
-/// The largest absolute element.
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_zvectors_residual_is_under_the_response_tolerance_sc_and_pc() {
@@ -587,7 +579,7 @@ fn the_summed_fields_are_e_corrs_and_phis_sc_and_pc() {
                 .zip(&g.phi[k])
                 .map(|(c, p)| c + p)
                 .collect();
-            let scale = largest(&g.sums[k]).max(largest(&parts));
+            let scale = max_abs(&g.sums[k]).max(max_abs(&parts));
             let worst = g.sums[k]
                 .iter()
                 .zip(&parts)
@@ -603,7 +595,7 @@ fn the_summed_fields_are_e_corrs_and_phis_sc_and_pc() {
             );
         }
         let l = &g.lagrangian;
-        let scale = largest(&g.multipliers[0]).max(largest(&g.zc));
+        let scale = max_abs(&g.multipliers[0]).max(max_abs(&g.zc));
         let worst = g.multipliers[0]
             .iter()
             .zip(&g.zc)
@@ -614,7 +606,7 @@ fn the_summed_fields_are_e_corrs_and_phis_sc_and_pc() {
             g.walk
         );
         assert!(
-            (l.phi - g.phi_value).abs() <= SUMS * (l.phi.abs() + largest(&g.zc)),
+            (l.phi - g.phi_value).abs() <= SUMS * (l.phi.abs() + max_abs(&g.zc)),
             "{:?}: Φ {:.15e} against {:.15e} apart",
             g.walk,
             l.phi,

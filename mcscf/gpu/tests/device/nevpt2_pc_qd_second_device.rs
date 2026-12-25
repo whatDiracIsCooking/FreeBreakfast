@@ -53,6 +53,7 @@ use std::time::Instant;
 
 use common::fd;
 use common::qd_point::{Bars, OnCard, Point, RDMS, bar_buffers, direction, ledger, load, terms};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
@@ -403,11 +404,6 @@ fn bars(
     (bars, walked)
 }
 
-/// The largest |x| of `xs`.
-fn largest(xs: &[f64]) -> f64 {
-    xs.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
 /// Slow: the line is nineteen walks and more of every class a ket;
 /// `fb-steps`' `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
@@ -439,7 +435,7 @@ fn the_pc_pair_walks_second_tangent_matches_the_difference_of_its_first() {
     );
     let t = terms(&second, &contraction);
     let (sum, diff) = (t.iter().sum::<f64>(), reference.difference[0][0]);
-    let (off, big) = ((sum - diff).abs(), largest(&t));
+    let (off, big) = ((sum - diff).abs(), max_abs(&t));
     let bar = (BAR + f64::EPSILON / walked.kept) * big;
     eprintln!(
         "(a): dropped {:?}, kept {:.1e}, ⟨w, Ë⟩ {sum:.12e}, difference {diff:.12e}, off {off:.1e} \

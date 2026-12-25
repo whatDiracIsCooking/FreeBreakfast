@@ -52,6 +52,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use common::fd;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::GpuResources;
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -59,7 +60,7 @@ use fb_mcscf::nevpt2::sc::{Batch, Class, ClassEnergy};
 use fb_mcscf::nevpt2::sc_second::{class_energy_second, second_scratch};
 
 use super::nevpt2_sc_hvp_device::{
-    OnCard, Point, VARIANTS, direction, energy, hvp, largest, ledger, with_bars,
+    OnCard, Point, VARIANTS, direction, energy, hvp, ledger, with_bars,
 };
 
 const TEST: &str = "nevpt2_sc_second_device";
@@ -227,7 +228,7 @@ fn each_classs_second_tangent_matches_the_differences() {
             );
             let terms = w.terms(&bars);
             let (sum, diff) = (terms.iter().sum::<f64>(), tangent.difference[0][0]);
-            let (off, big) = ((sum - diff).abs(), largest(&terms));
+            let (off, big) = ((sum - diff).abs(), max_abs(&terms));
             eprintln!(
                 "{point} {class:?} (a): ⟨w, Ë⟩ {sum:.12e}, difference {diff:.12e}, off {off:.1e} \
                  of the largest term {big:.1e}"

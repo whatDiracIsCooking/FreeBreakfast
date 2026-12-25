@@ -54,9 +54,12 @@
 use std::collections::BTreeMap;
 
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::hessian_tangents::{tangents, tangents_scratch};
 use fb_mcscf::nevpt2::tangent::builders_tangent;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -250,12 +253,7 @@ fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = held
-        .gpu(0)
-        .stream()
-        .download(e, &part(device, 0, len))?
-        .sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(held.gpu(0).stream(), device, (0, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -266,14 +264,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..host.len()].copy_from_slice(host);
-    let e = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(held.gpu(0).stream(), host, device, 0, e)?);
     Ok(())
 }
 
@@ -565,16 +557,6 @@ fn one_index(mat: &[f64], t: &[f64], m: usize) -> Vec<f64> {
     out
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
-fn worst(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-}
-
 /// Every check, over one run (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -623,7 +605,7 @@ fn fs_off_diagonal_blocks_are_stationary_along_the_tangent() {
             }
         }
         let bar = STATIONARY * f_x.sqrt();
-        let off = largest(&reference.difference[j]);
+        let off = max_abs(&reference.difference[j]);
         println!(
             "coordinate {j}: f's off-diagonal pairs move by {off:.2e} along t_x, ‖f^(x)‖ {:.3e} \
              (bar {bar:.2e})",
@@ -645,7 +627,7 @@ fn fs_off_diagonal_blocks_are_stationary_along_the_tangent() {
             .map(|(o, h)| o + h)
             .collect();
         let h_got = &got.h_dot[j * m2..(j + 1) * m2];
-        let h_off = worst(h_got, &h_want);
+        let h_off = max_abs_diff(h_got, &h_want);
         let mut b_want = i.w[j * qm2..(j + 1) * qm2].to_vec();
         let mut slab = vec![0.0; m2];
         for l in 0..q {
@@ -657,19 +639,19 @@ fn fs_off_diagonal_blocks_are_stationary_along_the_tangent() {
             }
         }
         let b_got = &got.b_dot[j * qm2..(j + 1) * qm2];
-        let b_off = worst(b_got, &b_want);
+        let b_off = max_abs_diff(b_got, &b_want);
         println!(
             "coordinate {j}: ḣ off the host's by {h_off:.1e} of {:.2e}, Ḃ by {b_off:.1e} of \
              {:.2e}",
-            largest(&h_want),
-            largest(&b_want)
+            max_abs(&h_want),
+            max_abs(&b_want)
         );
         assert!(
-            h_off <= TRANSFORM * largest(&h_want),
+            h_off <= TRANSFORM * max_abs(&h_want),
             "coordinate {j}: ḣ off by {h_off:e}"
         );
         assert!(
-            b_off <= TRANSFORM * largest(&b_want),
+            b_off <= TRANSFORM * max_abs(&b_want),
             "coordinate {j}: Ḃ off by {b_off:e}"
         );
     }

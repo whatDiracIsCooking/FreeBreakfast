@@ -61,6 +61,7 @@ use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
+use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "qd_unequal_b";
@@ -115,10 +116,6 @@ const GUARD: f64 = 1e-9;
 
 pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
-}
-
-pub(crate) fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 pub(crate) fn numbers(v: &Value) -> Vec<f64> {
@@ -283,7 +280,7 @@ fn the_qd_lagrangian_gradient_is_the_difference_at_the_check_geometries() {
                     }
                     let terms = numbers(&record["check_a"][at][c]["at_h"][side][j]);
                     let want: f64 = terms.iter().sum();
-                    let limit = BAR * largest(&terms);
+                    let limit = BAR * max_abs(&terms);
                     println!(
                         "{at}: coordinate {x} at {:+.3e}, direction {}: L_x·v {got:.10e}, the \
                          difference {want:.10e}, off {:.2e} (bar {limit:.2e})",
@@ -388,7 +385,7 @@ pub(crate) fn check_a(
         "lhs_bar": lhs_bar,
         "rhs": rhs,
         "terms": r1,
-        "bar": lhs_bar + BAR * largest(&r1),
+        "bar": lhs_bar + BAR * max_abs(&r1),
         "rhs_spread": spread,
         "e_cas_ladder": e_cas_ladder,
     })
@@ -591,8 +588,8 @@ fn writes_the_difference_references() {
         }
         println!(
             "{at}: max |b| {:.3e}, max bar {:.3e}, {} components ten bars clear, ratios {:?}",
-            largest(&ladder.value),
-            largest(&ladder.bar),
+            max_abs(&ladder.value),
+            max_abs(&ladder.bar),
             ladder.visible,
             ladder.ratios
         );

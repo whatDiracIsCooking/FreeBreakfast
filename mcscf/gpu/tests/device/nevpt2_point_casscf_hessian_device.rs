@@ -26,7 +26,7 @@
 )]
 
 use fb_core::error_handling::{Result, Status};
-use fb_core::primitives::{sum_rule, symmetrize};
+use fb_core::primitives::{max_abs, sum_rule, symmetrize};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals_host::pool::HostPool;
@@ -156,10 +156,6 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     }
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
 /// Every check, over one run (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -189,21 +185,21 @@ fn the_points_casscf_hessian_is_the_goldens() {
         off <= golden.bar,
         "the CASSCF energy is {off:e} off the golden's"
     );
-    let worst = largest(&got.inputs.residuals);
+    let worst = max_abs(&got.inputs.residuals);
     println!("the CP columns: residuals at most {worst:.1e}");
     assert!(worst <= RESIDUAL, "a CP column's residual is {worst:e}");
 
     // The sum, its asymmetry and its sum rule, Cartesian.
     let Parts { exy, cp } = &got.parts;
     let mut h: Vec<f64> = exy.iter().zip(cp).map(|(a, b)| a + b).collect();
-    let scale = largest(&h);
+    let scale = max_abs(&h);
     let asymmetry = symmetrize(&mut h, n3);
     let rule = sum_rule(&h, n3);
     println!(
         "max |H| {scale:.3e} (E_xy {:.3e}, E_xλ λ^y {:.3e}); asymmetry {asymmetry:.1e} (bar \
          {:.1e}); sum rule {rule:.1e} (bar {SUM_RULE:e})",
-        largest(exy),
-        largest(cp),
+        max_abs(exy),
+        max_abs(cp),
         ASYMMETRY * scale
     );
     assert!(

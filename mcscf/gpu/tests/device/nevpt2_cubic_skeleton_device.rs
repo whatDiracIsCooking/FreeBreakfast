@@ -60,6 +60,7 @@ use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::skeleton::{Functionals, Grid, Ladder, RUNGS};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
+use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "skeleton";
@@ -88,10 +89,6 @@ const BARS: [(&str, f64); 6] = [
 /// The root share against E_cas, hartree: the same terms summed
 /// in another order.
 const SAME: f64 = 1e-9;
-
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
 
 /// The Lagrangian's gradient's own error beside the difference's spread,
 /// hartree/bohr: R(h)'s rounding (σ / h, 1e-9) and the solves' 1e-10.
@@ -235,8 +232,8 @@ fn the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point() {
                  {:.2e}",
                 ratios.resolved,
                 ratios.worst,
-                largest(&r),
-                largest(&bar),
+                max_abs(&r),
+                max_abs(&bar),
                 r.iter()
                     .zip(&bar)
                     .filter(|(r, b)| r.abs() > 10.0 * **b)
@@ -504,8 +501,8 @@ fn writes_the_difference_references() {
                  bars; along (u, v, w) {:+.9e} ± {:.2e}; the largest sum over atoms {:.2e}",
                 ratios.resolved,
                 ratios.worst,
-                largest(&r),
-                largest(&bar),
+                max_abs(&r),
+                max_abs(&bar),
                 dr[0],
                 dbar[0],
                 atom_sums(&r, n3)

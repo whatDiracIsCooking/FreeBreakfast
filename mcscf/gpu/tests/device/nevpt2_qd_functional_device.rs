@@ -82,14 +82,16 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES, sc_adjoint};
@@ -620,12 +622,7 @@ fn download(
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = held
-        .gpu(0)
-        .stream()
-        .download(end, &part(device, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(held.gpu(0).stream(), device, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }
@@ -637,14 +634,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut end = staging.take().expect("the staging is home");
-    end[..host.len()].copy_from_slice(host);
-    let end = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), end)?
-        .sync()?;
-    *staging = Some(end);
+    let end = staging.take().expect("the staging is home");
+    *staging = Some(upload_at(held.gpu(0).stream(), host, device, 0, end)?);
     Ok(())
 }
 
@@ -1764,15 +1755,9 @@ fn run_with(step: Option<f64>, seeds: bool) -> Plan<Run> {
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let alpha = StringSet::new(reference.n_act, ELECTRONS.0).unwrap();
     let beta = StringSet::new(reference.n_act, ELECTRONS.1).unwrap();
     let a = reference.n_act;
@@ -1783,9 +1768,8 @@ fn run_with(step: Option<f64>, seeds: bool) -> Plan<Run> {
         syevd_lwork(1..=order, |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: fb_core_gpu::testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -1812,11 +1796,6 @@ fn run_with(step: Option<f64>, seeds: bool) -> Plan<Run> {
     plan
 }
 
-/// The largest absolute element.
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
@@ -1840,7 +1819,7 @@ fn guarded(adj: &Adjoint, reference: &fd::Case) {
 /// `got` (the adjoints' terms along a direction) against `diff`.
 fn against(what: &str, terms: &[f64], diff: f64) {
     let sum: f64 = terms.iter().sum();
-    let big = largest(terms);
+    let big = max_abs(terms);
     let off = (sum - diff).abs();
     println!(
         "{what}: terms {terms:?}; sum {sum:.12e}, difference {diff:.12e}, off {off:.1e} of \
@@ -1946,7 +1925,7 @@ fn each_weight_bar_is_the_difference_of_e_w_in_that_weight() {
         let (walk, fr) = (adj.walk, adj.frozen);
         let reference = fd::read(TEST, &TAKEN, &weights_key(walk, fr));
         guarded(adj, &reference);
-        let big = largest(&adj.weight_bars);
+        let big = max_abs(&adj.weight_bars);
         assert!(
             big > 1e-6,
             "{walk:?} frozen {fr}: the weight bars are empty"
@@ -1990,7 +1969,7 @@ fn at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk() {
             .zip(one.got.iter().zip(&one.want))
         {
             assert_eq!(got.len(), want.len(), "{what}'s length");
-            let of = largest(want);
+            let of = max_abs(want);
             let off = got
                 .iter()
                 .zip(want)
@@ -2030,7 +2009,7 @@ fn at_two_seeds_it_is_two_one_seed_calls() {
                 .zip(got.iter().zip(want))
             {
                 assert_eq!(got.len(), want.len(), "{what}'s length");
-                let of = largest(want);
+                let of = max_abs(want);
                 let off = got
                     .iter()
                     .zip(want)

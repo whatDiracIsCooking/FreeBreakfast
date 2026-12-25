@@ -51,8 +51,7 @@ use serde_json::{Value, json};
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{
     BAR, CHECK, DELTA, KS, Ladder, RATIO_WINDOW, STENCIL, bars, check_a, check_coordinates,
-    check_moves, coordinate_widths, direction_widths, dot, epsilon, largest, named, numbers,
-    sc_step, unit,
+    check_moves, coordinate_widths, direction_widths, dot, epsilon, named, numbers, sc_step, unit,
 };
 use crate::nevpt2_cubic_qd_unequal_lx_device::{AT_POINT, DIRECTIONS, directions, key};
 
@@ -62,6 +61,7 @@ use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::{self, Contraction};
+use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "qd_equal_b";
@@ -167,7 +167,7 @@ fn the_qd_lagrangian_gradient_is_the_difference_at_the_check_geometries() {
                     }
                     let terms = numbers(&record["check_a"][at][c]["at_h"][side][j]);
                     let want: f64 = terms.iter().sum();
-                    let limit = BAR * largest(&terms);
+                    let limit = BAR * max_abs(&terms);
                     println!(
                         "{at}: coordinate {x} at {:+.3e}, direction {}: L_x·v {got:.10e}, the \
                          difference {want:.10e}, off {:.2e} (bar {limit:.2e})",
@@ -442,8 +442,8 @@ fn writes_the_difference_references() {
         }
         let of_theta = theta.start * n3..theta.end * n3;
         let (b_theta, bar_theta) = (
-            largest(&ladder.value[of_theta.clone()]),
-            largest(&ladder.bar[of_theta.clone()]),
+            max_abs(&ladder.value[of_theta.clone()]),
+            max_abs(&ladder.bar[of_theta.clone()]),
         );
         let theta_visible = (of_theta)
             .filter(|&i| ladder.value[i].abs() > 10.0 * ladder.bar[i])
@@ -452,8 +452,8 @@ fn writes_the_difference_references() {
             "{at}: max |b| {:.3e}, max bar {:.3e}, {} components ten bars clear, ratios {:?}; \
              the θ rows: max |b_θ| {b_theta:.3e}, max bar {bar_theta:.3e}, {theta_visible} ten \
              bars clear",
-            largest(&ladder.value),
-            largest(&ladder.bar),
+            max_abs(&ladder.value),
+            max_abs(&ladder.bar),
             ladder.visible,
             ladder.ratios
         );

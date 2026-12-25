@@ -36,7 +36,9 @@ use std::time::Instant;
 use crate::common::fd;
 use crate::nevpt2_qd_pc_cubic_product_device::{Ask, Eval, evaluate, qd_pc_point};
 use crate::nevpt2_qd_sc_cubic_product_device::{WEIGHTS, line};
-use crate::nevpt2_sc_cubic_product_device::{BAR, GUARD, NAMES, key, largest, worst};
+use crate::nevpt2_sc_cubic_product_device::{BAR, GUARD, NAMES, key};
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
 
 const TEST: &str = "nevpt2_qd_pc_cubic_weight_device";
 /// Check (a)'s step, `nevpt2_qd_pc_cubic_product_device`'s 2⁻¹⁵ (the kept
@@ -79,7 +81,7 @@ fn misses(k: usize, got: &Eval, reference: &fd::Case, what: &str) -> f64 {
     for (name, output) in names.zip(outputs(got)) {
         let diff = &reference.difference[0][from..from + output.len()];
         from += output.len();
-        let (off, big) = (worst(output, diff), largest(diff));
+        let (off, big) = (max_abs_diff(output, diff), max_abs(diff));
         let bar = (BAR + f64::EPSILON / got.kept) * big;
         eprintln!("line {k} (a{what}) {name}: off {off:.1e} of its largest element {big:.1e}");
         most = most.max(off / bar);
@@ -183,9 +185,9 @@ fn writes_the_difference_references() {
         eprintln!(
             "line {k} (a): the difference's largest {:.3e}, moved at h / 2 by {:.1e}, at 2h by \
              {:.1e}",
-            largest(&one),
-            worst(&one, &half),
-            worst(&one, &twice)
+            max_abs(&one),
+            max_abs_diff(&one, &half),
+            max_abs_diff(&one, &twice)
         );
         cases.insert(
             key(k),

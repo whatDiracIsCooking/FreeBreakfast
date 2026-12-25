@@ -28,8 +28,10 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_core::testing::relative_diff;
+use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::integrals::{
     Counts, ExtBlock, MoBlocks, h2e, h2e_adjoint, h2e_scratch, mo_blocks_adjoint, slab,
     slab_adjoint,
@@ -63,6 +65,7 @@ const FRAMES: [(Counts, usize); 2] = [
 ];
 
 /// A deterministic stream of values in [−1, 1).
+// Stays: xorshift64*, not `fb_core::testing::Seeded`'s xorshift64 (13, 7, 17).
 struct Random(u64);
 
 impl Random {
@@ -83,24 +86,8 @@ impl Random {
 fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
     (ledger, GpuResources::new(0, 0))
-}
-
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>, len: usize) -> Vec<f64> {
-    let out = budget.pinned::<f64>(0, len.max(1));
-    let out = stream.download(out, &part(buf, 0, len.max(1))).unwrap();
-    out.sync().unwrap()[..len].to_vec()
 }
 
 /// The frame's orbital count over every orbital.
@@ -155,11 +142,11 @@ fn vv_of(b: &[f64], c: &Counts, frozen: usize) -> Vec<f64> {
 /// `MoBlocks` on the device.
 fn up(budget: &Budget<'_>, stream: &Stream, b: &MoBlocks<Vec<f64>>) -> MoBlocks<DeviceBuf<f64>> {
     MoBlocks {
-        aa: upload(budget, stream, &b.aa),
-        ca: upload(budget, stream, &b.ca),
-        va: upload(budget, stream, &b.va),
-        cv: upload(budget, stream, &b.cv),
-        vc: upload(budget, stream, &b.vc),
+        aa: upload(budget, 0, stream, &b.aa).unwrap(),
+        ca: upload(budget, 0, stream, &b.ca).unwrap(),
+        va: upload(budget, 0, stream, &b.va).unwrap(),
+        cv: upload(budget, 0, stream, &b.cv).unwrap(),
+        vc: upload(budget, 0, stream, &b.vc).unwrap(),
     }
 }
 
@@ -169,17 +156,6 @@ fn dot(a: &[f64], b: &[f64]) -> (f64, f64) {
     a.iter()
         .zip(b)
         .fold((0.0, 0.0), |(s, m), (x, y)| (s + x * y, m + (x * y).abs()))
-}
-
-/// The largest absolute difference over the larger's largest element.
-fn relative(got: &[f64], want: &[f64]) -> f64 {
-    assert_eq!(got.len(), want.len());
-    let scale = want.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-    got.iter()
-        .zip(want)
-        .map(|(g, w)| (g - w).abs())
-        .fold(0.0, f64::max)
-        / scale
 }
 
 /// A slab's length over a batch of `width`.
@@ -255,7 +231,11 @@ fn forward_dot(
             slab(gpu, c, &blocks, block, 0..extent, &mut out, &mut scratch).unwrap();
         }
     }
-    dot(&download(budget, stream, &out, bar.len()), bar).0
+    dot(
+        &download(budget, 0, stream, &part(&out, 0, bar.len())).unwrap(),
+        bar,
+    )
+    .0
 }
 
 /// Λ for `bar` on h2e (`None`) or on `block` over `range`, added onto
@@ -273,7 +253,7 @@ fn add_adjoint(
 ) {
     let stream = gpu.stream();
     let c = &frame.counts;
-    let buf = upload(budget, stream, bar);
+    let buf = upload(budget, 0, stream, bar).unwrap();
     let bar = part(&buf, 0, bar.len());
     match block {
         None => {
@@ -340,8 +320,8 @@ impl BlockBars {
             cv: part(&bars.cv, 0, lens.cv),
             vc: part(&bars.vc, 0, lens.vc),
         };
-        let cc = upload(budget, stream, &self.cc);
-        let vv = upload(budget, stream, &self.vv);
+        let cc = upload(budget, 0, stream, &self.cc).unwrap();
+        let vv = upload(budget, 0, stream, &self.vv).unwrap();
         mo_blocks_adjoint(
             gpu,
             &frame.counts,
@@ -400,7 +380,10 @@ fn each_adjoint_is_its_forwards_dual() {
         let bars = BlockBars::random(&mut frame);
         let mut lambda = zeroed(&budget, stream, len);
         bars.add(&gpu, &budget, &frame, &mut lambda);
-        let (lhs, scale) = dot(&download(&budget, stream, &lambda, len), &frame.b);
+        let (lhs, scale) = dot(
+            &download(&budget, 0, stream, &part(&lambda, 0, len)).unwrap(),
+            &frame.b,
+        );
         let (rhs, _) = bars.dot(&frame.b, &frame);
         let e = (lhs - rhs).abs() / scale;
         eprintln!("frame {seed} mo_blocks: {e:.1e}");
@@ -428,7 +411,10 @@ fn each_adjoint_is_its_forwards_dual() {
                 &bar,
                 &mut lambda,
             );
-            let (lhs, scale) = dot(&download(&budget, stream, &lambda, len), &frame.d);
+            let (lhs, scale) = dot(
+                &download(&budget, 0, stream, &part(&lambda, 0, len)).unwrap(),
+                &frame.d,
+            );
             let rhs = (forward_dot(&gpu, &budget, &frame, &plus, map, &bar)
                 - forward_dot(&gpu, &budget, &frame, &minus, map, &bar))
                 / 2.0;
@@ -464,7 +450,10 @@ fn every_adjoint_onto_one_lambda_is_the_sum_of_each_alone() {
         let mut alone = |add: &dyn Fn(&mut DeviceBuf<f64>)| {
             let mut lambda = zeroed(&budget, stream, len);
             add(&mut lambda);
-            for (s, x) in sum.iter_mut().zip(download(&budget, stream, &lambda, len)) {
+            for (s, x) in sum
+                .iter_mut()
+                .zip(download(&budget, 0, stream, &part(&lambda, 0, len)).unwrap())
+            {
                 *s += x;
             }
         };
@@ -478,7 +467,10 @@ fn every_adjoint_onto_one_lambda_is_the_sum_of_each_alone() {
             alone(&add);
             add(&mut together);
         }
-        let e = relative(&download(&budget, stream, &together, len), &sum);
+        let e = relative_diff(
+            &download(&budget, 0, stream, &part(&together, 0, len)).unwrap(),
+            &sum,
+        );
         eprintln!("frame {seed} together: {e:.1e}");
         assert!(
             e < SAME_SUMS,
@@ -541,9 +533,9 @@ fn every_slab_adjoint_in_batches_of_three_is_the_slab_whole() {
                 );
                 b0 = b1;
             }
-            let e = relative(
-                &download(&budget, stream, &batched, len),
-                &download(&budget, stream, &whole, len),
+            let e = relative_diff(
+                &download(&budget, 0, stream, &part(&batched, 0, len)).unwrap(),
+                &download(&budget, 0, stream, &part(&whole, 0, len)).unwrap(),
             );
             eprintln!("frame {seed} {block:?} in threes: {e:.1e}");
             assert!(

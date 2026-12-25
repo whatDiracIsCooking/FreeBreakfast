@@ -34,6 +34,7 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::cubic_response::qd_n_share::{QdNShare, qd_n_share};
 use fb_mcscf::nevpt2::cubic_response::rho_share::{QdRhoShare, rho_share, rho_share_scratch};
@@ -97,26 +98,15 @@ pub(crate) struct Card<'a, 'l> {
 impl Card<'_, '_> {
     /// `from` up into `to`.
     pub(crate) fn upload(&mut self, from: &[f64], to: &mut DeviceBuf<f64>) -> Result<()> {
-        let mut end = self.host.take().expect("the host end is home");
-        end[..from.len()].copy_from_slice(from);
-        let stream = self.gpu.stream();
-        self.host = Some(
-            stream
-                .upload(&mut part_mut(to, 0, from.len()), end)?
-                .sync()?,
-        );
+        let end = self.host.take().expect("the host end is home");
+        self.host = Some(upload_at(self.gpu.stream(), from, to, 0, end)?);
         Ok(())
     }
 
     /// `len` doubles of `from` back.
     pub(crate) fn download(&mut self, from: &DeviceBuf<f64>, len: usize) -> Result<Vec<f64>> {
         let end = self.host.take().expect("the host end is home");
-        let end = self
-            .gpu
-            .stream()
-            .download(end, &part(from, 0, len))?
-            .sync()?;
-        let got = end[..len].to_vec();
+        let (got, end) = download_at(self.gpu.stream(), from, (0, len), end)?;
         self.host = Some(end);
         Ok(got)
     }

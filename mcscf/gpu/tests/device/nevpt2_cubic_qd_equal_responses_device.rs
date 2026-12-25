@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_responses_device::{BARS, operator, phi, quadratics, solved};
 use crate::nevpt2_cubic_responses_device::{
-    DIRECTIONS, SCHEMES, T, WEIGHTS, committed, directions, first_line, guarded, largest, numbers,
+    DIRECTIONS, SCHEMES, T, WEIGHTS, committed, directions, first_line, guarded, numbers,
     residuals, symmetry, the_committed_responses_hold_and_the_guard_fails_on_a_changed_input_of,
     visibility,
 };
@@ -45,6 +45,7 @@ use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::responses;
 use common::nevpt2_cubic::{self, Manifest};
+use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the set is `qd_equal_responses`, its point's
 /// `qd_equal_point`.
@@ -205,8 +206,8 @@ fn writes_the_difference_references() {
         let zeta_seen = visibility(&zeta, &zeta_bar);
         println!(
             "{tag}: max |ζ^A| {:.3e}, largest bar {:.2e}, visible at {zeta_seen:.1e} bars",
-            largest(&zeta),
-            largest(&zeta_bar)
+            max_abs(&zeta),
+            max_abs(&zeta_bar)
         );
         assert!(
             zeta_seen > 10.0,
@@ -215,8 +216,8 @@ fn writes_the_difference_references() {
         println!(
             "{tag}: max |(Z, {{z_r}}, Θ)^A| {:.3e}, largest bar {:.2e}, visible at {seen:.1e} \
              bars; the first line at most {worst:.1e} of twice the bars",
-            largest(&s.value),
-            largest(&s.bar)
+            max_abs(&s.value),
+            max_abs(&s.bar)
         );
         assert!(
             seen > 10.0,
@@ -252,15 +253,15 @@ fn writes_the_difference_references() {
         record.insert(
             tag.to_owned(),
             json!({
-                "max_response": largest(&s.value),
-                "max_bar": largest(&s.bar),
+                "max_response": max_abs(&s.value),
+                "max_bar": max_abs(&s.bar),
                 "visibility": seen,
-                "residual": largest(&s.residual),
-                "outside": largest(&s.outside),
+                "residual": max_abs(&s.residual),
+                "outside": max_abs(&s.outside),
                 "max_phi": s.phi_largest,
                 "first_line": worst,
-                "max_zeta": largest(&zeta),
-                "max_zeta_bar": largest(&zeta_bar),
+                "max_zeta": max_abs(&zeta),
+                "max_zeta_bar": max_abs(&zeta_bar),
                 "zeta_visibility": zeta_seen,
             }),
         );

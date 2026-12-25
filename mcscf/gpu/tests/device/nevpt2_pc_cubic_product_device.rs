@@ -60,9 +60,12 @@ use fb_mcscf::nevpt2::sc::Class;
 
 use crate::common::fd;
 use crate::nevpt2_sc_cubic_product_device::{
-    BAR, BATCH, GUARD, H3, NAMES, Point, ROUNDING, TAKEN, ULPS, dot, download, functional, key,
-    largest, ledger, line, multipliers, point, set, upload, worst,
+    BAR, BATCH, GUARD, H3, NAMES, Point, ROUNDING, TAKEN, ULPS, dot, functional, key, ledger, line,
+    multipliers, point, set,
 };
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
+use fb_core_gpu::testing::{download, upload};
 
 const TEST: &str = "nevpt2_pc_cubic_product_device";
 /// The floor: raised, it drops real modes of Srs, Sij and Sir.
@@ -164,7 +167,7 @@ fn evaluate(at: &Point, d: &Point, hessian: bool) -> Eval {
 
     let (m, q) = (f.n_mo(), f.counts.aux);
     let (m2, bq, n_det) = (m * m, m * m * q, at.c.len());
-    let up = |x: &[f64]| upload(&budget, stream, x);
+    let up = |x: &[f64]| upload(&budget, 0, stream, x).unwrap();
     let (h, b, c, z) = (up(&at.h), up(&at.b), up(&at.c), up(&multipliers()));
     let (hd, bd, cd) = (up(&d.h), up(&d.b), up(&d.c));
     let len = product_len(&f, n_det);
@@ -225,7 +228,7 @@ fn evaluate(at: &Point, d: &Point, hessian: bool) -> Eval {
         slabs_len(hessian),
         "every slab is back in the pool"
     );
-    let all = download(&budget, stream, &part(&product, 0, len));
+    let all = download(&budget, 0, stream, &part(&product, 0, len)).unwrap();
     let mut at = 0;
     let outputs = [m2, bq, n_det, m2, m2].map(|l| {
         at += l;
@@ -267,7 +270,7 @@ fn check(k: usize) {
     for (name, output) in NAMES.iter().zip(&got.outputs) {
         let diff = &reference.difference[0][from..from + output.len()];
         from += output.len();
-        let (off, big) = (worst(output, diff), largest(diff));
+        let (off, big) = (max_abs_diff(output, diff), max_abs(diff));
         let bar = (BAR + f64::EPSILON / kept) * big;
         eprintln!("line {k} (a) {name}: off {off:.1e} of its largest element {big:.1e}");
         assert!(
@@ -387,9 +390,9 @@ fn writes_the_difference_references() {
         eprintln!(
             "line {k} (a): the difference's largest {:.3e}, moved at h / 2 by {:.1e}, at 2h by \
              {:.1e}",
-            largest(&one),
-            worst(&one, &half),
-            worst(&one, &twice)
+            max_abs(&one),
+            max_abs_diff(&one, &half),
+            max_abs_diff(&one, &twice)
         );
         let nine = |h: f64| -> f64 {
             let f: Vec<f64> = [4.0, 3.0, 2.0, 1.0, -1.0, -2.0, -3.0, -4.0]

@@ -54,6 +54,7 @@ use common::nevpt2_cubic::b_shares::{self, PARTS, SET};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
+use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the water's set is `b_shares`, its point's
 /// `point`.
@@ -89,10 +90,6 @@ fn points() -> (Point, Point) {
     let pc = Point::build(Contraction::Pc);
     println!("the PC point: {:.1} s", start.elapsed().as_secs_f64());
     (sc, pc)
-}
-
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 fn numbers(v: &Value) -> Vec<f64> {
@@ -319,7 +316,7 @@ pub(crate) mod generator {
     use super::{
         COORDINATE, DIRECTION, EPSILON, Evaluated, Ladder, Manifest, PARTS, Point, RATIO_WINDOW,
         SCHEMES, SET, STEPS, b, b_shares, check_a, committed_b, direction, each, fd, guard, json,
-        largest, nevpt2_cubic, point, sum_bar, sum_off,
+        max_abs, nevpt2_cubic, point, sum_bar, sum_off,
     };
 
     /// The generator over the set `<prefix>b_shares` at a case's two
@@ -449,7 +446,7 @@ pub(crate) mod generator {
             println!(
                 "{key}: max |b| {:.3e}; the shares' sum is {to_total:.2e} from this run's b^A (bar \
              {sum:.2e}) and {to_b:.2e} of b^A's committed bar from the committed b^A",
-                largest(&b)
+                max_abs(&b)
             );
             assert!(
                 to_total <= sum,
@@ -464,16 +461,16 @@ pub(crate) mod generator {
             println!(
                 "{key}: check (a), |b_cas| reaches {worst:.2e} of its allowance (max |b_cas| {:.2e}, \
              max residual {:.2e})",
-                largest(&ladder.value[1]),
-                largest(r)
+                max_abs(&ladder.value[1]),
+                max_abs(r)
             );
             assert!(worst <= 1.0, "{key}: b_cas is {worst:e} of its allowance");
             for (k, part) in PARTS.iter().enumerate() {
                 println!(
                     "{key}: b_{part}: max {:.3e}, max bar {:.3e}, {} components ten bars clear, \
                  ratios {:?}",
-                    largest(&ladder.value[k]),
-                    largest(&ladder.bar[k]),
+                    max_abs(&ladder.value[k]),
+                    max_abs(&ladder.bar[k]),
                     ladder.visible[k],
                     ladder.ratios[k]
                 );

@@ -61,6 +61,7 @@ use crate::common::fd;
 use crate::common::qd_point::{
     Bars, OnCard, Point, RDMS, SHARED, bar_buffers, ledger, load, terms,
 };
+use fb_core::primitives::max_abs;
 use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
@@ -440,11 +441,6 @@ fn product(
     bars
 }
 
-/// The largest `|x|` of `terms`.
-fn largest(terms: &[f64]) -> f64 {
-    terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
 /// The module's two (c) checks at `case`, `floor`, the RDMs' share `rdms`
 /// and the stencil's `step`; with `symmetric` false, the second
 /// difference alone, along a alone and at `step` alone.
@@ -512,12 +508,12 @@ fn symmetric_and_the_second_difference(
          ⟨a, H a⟩ {:.12e}, second difference {diff:.12e}, off {:.1e} of the largest term {:.1e} \
          at the step {step:e}",
         sum(&aa),
-        miss / largest(&aa),
-        largest(&aa),
+        miss / max_abs(&aa),
+        max_abs(&aa),
     );
     if symmetric {
         let (ab, ba) = (terms(&got[1], &a), terms(&got[0], &b));
-        let scale = largest(&ab).max(largest(&ba));
+        let scale = max_abs(&ab).max(max_abs(&ba));
         let skew = (sum(&ab) - sum(&ba)).abs();
         let miss_wide = (sum(&aa) - second(&wide, 2.0 * step)).abs();
         eprintln!(
@@ -526,7 +522,7 @@ fn symmetric_and_the_second_difference(
             sum(&ab),
             sum(&ba),
             skew / scale,
-            miss_wide / largest(&aa),
+            miss_wide / max_abs(&aa),
         );
         assert!(
             skew <= SYMMETRY * scale,
@@ -534,11 +530,11 @@ fn symmetric_and_the_second_difference(
         );
     }
     assert!(
-        miss <= DIFFERENCE * largest(&aa),
+        miss <= DIFFERENCE * max_abs(&aa),
         "{case}: ⟨a, H a⟩ {:e} against the second difference {diff:e}, over {DIFFERENCE:e} of \
          {:e}",
         sum(&aa),
-        largest(&aa)
+        max_abs(&aa)
     );
 }
 

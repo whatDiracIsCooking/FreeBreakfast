@@ -93,14 +93,16 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES, builders};
@@ -576,8 +578,7 @@ fn download(
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = gpu.stream().download(end, &part(device, 0, len))?.sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(gpu.stream(), device, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }
@@ -589,13 +590,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut end = staging.take().expect("the staging is home");
-    end[..host.len()].copy_from_slice(host);
-    let end = gpu
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), end)?
-        .sync()?;
-    *staging = Some(end);
+    let end = staging.take().expect("the staging is home");
+    *staging = Some(upload_at(gpu.stream(), host, device, 0, end)?);
     Ok(())
 }
 
@@ -1259,9 +1255,8 @@ fn run(step: Option<f64>) -> Plan<Run> {
         fb_core_gpu::device::syevd_lwork(std::iter::once(dim), |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: fb_core_gpu::testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -1286,11 +1281,6 @@ fn run(step: Option<f64>) -> Plan<Run> {
     plan
 }
 
-/// The largest `|x|`.
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// `got` against `want` within [`BAR`] of `want`'s largest element.
 fn close(what: &str, got: &[f64], want: &[f64]) {
     assert_eq!(got.len(), want.len(), "{what}'s length");
@@ -1298,7 +1288,7 @@ fn close(what: &str, got: &[f64], want: &[f64]) {
         got.iter().all(|v| v.is_finite()),
         "every element of {what} is written"
     );
-    let of = largest(want);
+    let of = max_abs(want);
     let off = got
         .iter()
         .zip(want)
@@ -1451,7 +1441,7 @@ fn the_weight_tangent_is_the_difference_in_the_weights() {
         let (tangent, half) = &probe.weight_tangent[case];
         for (k, (t, d)) in tangent.iter().zip(half).enumerate() {
             assert_eq!(t.len(), d.len(), "{case}: {}'s length", names[k]);
-            let of = largest(t).max(largest(d));
+            let of = max_abs(t).max(max_abs(d));
             let off = t
                 .iter()
                 .zip(d)
@@ -1468,7 +1458,7 @@ fn the_weight_tangent_is_the_difference_in_the_weights() {
         }
         for k in [5, 13, 14, 15] {
             assert!(
-                largest(&tangent[k]) > 1e-6,
+                max_abs(&tangent[k]) > 1e-6,
                 "{case} along ẇ: {}'s tangent is empty",
                 names[k]
             );

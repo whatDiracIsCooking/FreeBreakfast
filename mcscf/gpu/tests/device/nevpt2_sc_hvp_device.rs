@@ -69,8 +69,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use common::fd;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_core::primitives::{max_abs, permuted};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
+use fb_core_gpu::testing::{download, upload};
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::sc::{
@@ -186,31 +188,6 @@ fn case_dir(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// `data`, row-major of extents `dims`, with out axis `k` its axis
-/// `axes[k]`, row-major.
-fn permuted(data: &[f64], dims: &[usize], axes: &[usize]) -> Vec<f64> {
-    let rank = dims.len();
-    let mut strides = vec![1; rank];
-    for k in (0..rank.saturating_sub(1)).rev() {
-        strides[k] = strides[k + 1] * dims[k + 1];
-    }
-    let out_dims: Vec<usize> = axes.iter().map(|&a| dims[a]).collect();
-    let mut out = Vec::with_capacity(data.len());
-    let mut index = vec![0; rank];
-    for _ in 0..data.len() {
-        let at: usize = (0..rank).map(|k| index[k] * strides[axes[k]]).sum();
-        out.push(data[at]);
-        for k in (0..rank).rev() {
-            index[k] += 1;
-            if index[k] < out_dims[k] {
-                break;
-            }
-            index[k] = 0;
-        }
-    }
-    out
-}
-
 /// The golden array `name` of the case at `dir`, its shape and its
 /// elements row-major.
 fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
@@ -220,30 +197,10 @@ fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     (a.shape, permuted(&a.data, &reversed, &axes))
 }
 
-pub(crate) fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>, len: usize) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, len.max(1));
-    let host = stream
-        .download(host, &part(buf, 0, len))
-        .unwrap()
-        .sync()
-        .unwrap();
-    host[..len].to_vec()
-}
-
 pub(crate) fn ledger() -> Ledger {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 /// The fields of `EnergyInputs` on the host, in this order; and B over
@@ -506,7 +463,7 @@ impl OnCard {
         let (nc, n, nv) = (c.core, c.act, c.virt);
         let (a, v) = (nc, nc + n);
         let on = (c, v + nv);
-        let up = |v: &[f64]| upload(budget, stream, v);
+        let up = |v: &[f64]| upload(budget, 0, stream, v).unwrap();
         let blocks = MoBlocks {
             aa: up(&corner(&p.b, on, (a, n), (a, n), false)),
             ca: up(&corner(&p.b, on, (0, nc), (a, n), false)),
@@ -560,9 +517,9 @@ pub(crate) fn with_bars<R>(
     let lens: Vec<usize> = p.fields[..10].iter().map(Vec::len).collect();
     let mut bufs: Vec<DeviceBuf<f64>> = lens
         .iter()
-        .map(|&l| upload(budget, stream, &vec![0.0; l]))
+        .map(|&l| upload(budget, 0, stream, &vec![0.0; l]).unwrap())
         .collect();
-    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
     let mut e_core = vec![0.0; p.fields[10].len()];
     let mut e_virt = vec![0.0; p.fields[11].len()];
     let got = {
@@ -589,11 +546,11 @@ pub(crate) fn with_bars<R>(
     let mut fields: Vec<Vec<f64>> = bufs
         .iter()
         .zip(&lens)
-        .map(|(b, &l)| download(budget, stream, b, l))
+        .map(|(b, &l)| download(budget, 0, stream, &part(b, 0, l)).unwrap())
         .collect();
     fields.push(e_core);
     fields.push(e_virt);
-    let b = download(budget, stream, &lambda, p.b.len());
+    let b = download(budget, 0, stream, &part(&lambda, 0, p.b.len())).unwrap();
     (got, Point { fields, b })
 }
 
@@ -775,10 +732,6 @@ fn key(v: &Variant, class: Class) -> String {
     format!("{}/{class:?}", v.key)
 }
 
-pub(crate) fn largest(terms: &[f64]) -> f64 {
-    terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
 /// Slow: `fb-steps`'
 /// `the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference`
 /// is its fast representative.
@@ -815,7 +768,7 @@ fn each_classs_product_matches_the_difference_of_its_bars() {
                 let sum: f64 = terms.iter().sum();
                 let diff = reference.difference[u][0];
                 let off = (sum - diff).abs();
-                let big = largest(&terms);
+                let big = max_abs(&terms);
                 eprintln!(
                     "{what} direction {u}: ⟨w, HVP d⟩ {sum:.12e}, difference {diff:.12e}, off \
                      {off:.1e} of the largest term {big:.1e}"
@@ -854,7 +807,7 @@ fn each_classs_product_is_symmetric() {
             let (_, hw) = hvp(&budget, &gpu, &c, class, (&at, &w), Batch::Width(0));
             let (a, b) = (w.terms(&hu), u.terms(&hw));
             let (sa, sb): (f64, f64) = (a.iter().sum(), b.iter().sum());
-            let big = largest(&a).max(largest(&b));
+            let big = max_abs(&a).max(max_abs(&b));
             eprintln!(
                 "{} {class:?}: ⟨w, HVP u⟩ {sa:.15e}, ⟨u, HVP w⟩ {sb:.15e}, of the largest \
                  term {big:.1e}",
@@ -900,7 +853,7 @@ fn the_whole_walk_is_symmetric_and_matches_the_second_difference() {
     let (_, hw) = walk_hvp(&budget, &gpu, &c, (&at, &w));
     let (a, b) = (w.terms(&hu), u.terms(&hw));
     let (sa, sb): (f64, f64) = (a.iter().sum(), b.iter().sum());
-    let big = largest(&a).max(largest(&b));
+    let big = max_abs(&a).max(max_abs(&b));
     eprintln!(
         "the walk: ⟨w, HVP u⟩ {sa:.15e}, ⟨u, HVP w⟩ {sb:.15e}, of the largest term {big:.1e}"
     );

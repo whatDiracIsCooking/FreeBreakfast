@@ -31,6 +31,7 @@ use crate::common;
 use common::fd::direction;
 use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::share::{Evaluation, columns, share_at, theta_direction};
+use fb_core::primitives::max_abs;
 
 /// The bar, of the compared arrays' largest element: the same terms in
 /// another order.
@@ -39,10 +40,6 @@ const BAR: f64 = 1e-10;
 const SEED: u64 = 6773;
 /// The move's step along it.
 const T: f64 = 1e-3;
-
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
 
 /// The share at the equal point: symmetric at t = 0, the roots' response
 /// at one-hot ρ, and live along an equal pair's θ.
@@ -96,7 +93,7 @@ fn the_equal_points_share_is_symmetric_the_roots_response_at_one_hot_and_moves()
 
     // Symmetry at t = 0.
     let s0 = &got[0].share;
-    let scale = largest(s0);
+    let scale = max_abs(s0);
     let asymmetry = (0..n3 * n3).fold(0.0_f64, |l, at| {
         l.max((s0[at] - s0[(at % n3) * n3 + at / n3]).abs())
     }) / scale;
@@ -121,7 +118,7 @@ fn the_equal_points_share_is_symmetric_the_roots_response_at_one_hot_and_moves()
             .map(|at| g.exy[at] + g.lxl[at] + g.lxl[(at % n3) * n3 + at / n3] + g.root_hessian[at])
             .collect();
         let off = (g.share.iter().zip(&want)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()))
-            / largest(&want);
+            / max_abs(&want);
         println!("ρ = e_{root}: S(0) off the root's response at z = 0 by {off:.1e}");
         assert!(off <= BAR, "ρ = e_{root}: {off:e} past {BAR:e}");
     }

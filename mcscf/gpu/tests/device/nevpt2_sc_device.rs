@@ -37,8 +37,10 @@ use std::path::{Path, PathBuf};
 
 use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len};
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout, Ledger};
-use fb_core_gpu::device::{GpuResources, Stream, part};
+use fb_core::primitives::permuted;
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Ledger};
+use fb_core_gpu::device::{GpuResources, part};
+use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::sc::{
@@ -74,31 +76,6 @@ fn case(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// `data`, row-major of extents `dims`, with out axis `k` its axis
-/// `axes[k]`, row-major.
-fn permuted(data: &[f64], dims: &[usize], axes: &[usize]) -> Vec<f64> {
-    let rank = dims.len();
-    let mut strides = vec![1; rank];
-    for k in (0..rank.saturating_sub(1)).rev() {
-        strides[k] = strides[k + 1] * dims[k + 1];
-    }
-    let out_dims: Vec<usize> = axes.iter().map(|&a| dims[a]).collect();
-    let mut out = Vec::with_capacity(data.len());
-    let mut index = vec![0; rank];
-    for _ in 0..data.len() {
-        let at: usize = (0..rank).map(|k| index[k] * strides[axes[k]]).sum();
-        out.push(data[at]);
-        for k in (0..rank).rev() {
-            index[k] += 1;
-            if index[k] < out_dims[k] {
-                break;
-            }
-            index[k] = 0;
-        }
-    }
-    out
-}
-
 /// The golden array `name` of the case at `dir`, its shape and its
 /// elements row-major; none when the case does not carry it.
 fn golden(dir: &Path, name: &str) -> Option<(Vec<usize>, Vec<f64>)> {
@@ -121,15 +98,6 @@ fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
 fn block(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     let (shape, data) = must(dir, name);
     (shape.clone(), permuted(&data, &shape, &[1, 2, 0]))
-}
-
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
 }
 
 /// The first `len` elements of `b`.
@@ -174,8 +142,8 @@ fn rdm3_of(
         })
         .collect();
     let (c, eri) = (
-        upload(budget, stream, &must(dir, "ci").1),
-        upload(budget, stream, &eri),
+        upload(budget, 0, stream, &must(dir, "ci").1).unwrap(),
+        upload(budget, 0, stream, &eri).unwrap(),
     );
     let n6 = n.pow(6);
     let mut out = [0; 3].map(|_| budget.device::<f64>(0, n6));
@@ -216,8 +184,7 @@ fn nelecas(dir: &Path) -> (usize, usize) {
 fn ledger() -> Ledger {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
@@ -258,13 +225,13 @@ impl Case {
         let n = counts.act;
         let vc = permuted(&cv, &[counts.core, counts.virt, counts.aux], &[1, 0, 2]);
         let blocks = MoBlocks {
-            aa: upload(budget, stream, &aa),
-            ca: upload(budget, stream, &ca),
-            va: upload(budget, stream, &va),
-            cv: upload(budget, stream, &cv),
-            vc: upload(budget, stream, &vc),
+            aa: upload(budget, 0, stream, &aa).unwrap(),
+            ca: upload(budget, 0, stream, &ca).unwrap(),
+            va: upload(budget, 0, stream, &va).unwrap(),
+            cv: upload(budget, 0, stream, &cv).unwrap(),
+            vc: upload(budget, 0, stream, &vc).unwrap(),
         };
-        let device = |name: &str| upload(budget, stream, &must(&dir, name).1);
+        let device = |name: &str| upload(budget, 0, stream, &must(&dir, name).1).unwrap();
         let identity: Vec<f64> = (0..n * n)
             .map(|k| if k / n == k % n { 1.0 } else { 0.0 })
             .collect();
@@ -276,7 +243,7 @@ impl Case {
             device("h1e_v_Sir"),
             device("dm1"),
             device("dm2"),
-            upload(budget, stream, &identity),
+            upload(budget, 0, stream, &identity).unwrap(),
         ];
         let golden = golden(&dir, "dm3").map(|_| ["dm3", "f3ca", "f3ac"].map(device));
         let started = std::time::Instant::now();
@@ -439,7 +406,7 @@ fn the_footprint_bounds_the_peak_and_the_budget_gives_the_whole_runs_energies() 
     // run writes, both filled with the sentinel past the footprint.
     let (dev, pinned) = class_energies_scratch(counts, Batch::Width(0)).unwrap();
     let sentinel = f64::from_bits(SENTINEL);
-    let mut work = upload(&budget, stream, &vec![sentinel; dev + PAST]);
+    let mut work = upload(&budget, 0, stream, &vec![sentinel; dev + PAST]).unwrap();
     let mut end = budget.pinned::<f64>(0, pinned + PAST);
     end.fill(sentinel);
     let mut host = Some(end);

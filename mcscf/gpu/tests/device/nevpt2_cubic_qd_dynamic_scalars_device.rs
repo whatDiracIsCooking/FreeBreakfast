@@ -63,14 +63,13 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use serde_json::{Value, json};
 
 use crate::common;
-use crate::nevpt2_cubic_qd_unequal_b_device::{
-    KS, RATIO_WINDOW, check_coordinates, largest, numbers, unit,
-};
+use crate::nevpt2_cubic_qd_unequal_b_device::{KS, RATIO_WINDOW, check_coordinates, numbers, unit};
 use common::fd;
 use common::nevpt2_cubic::qd::point::{DYNAMIC, Point};
 use common::nevpt2_cubic::qd::scalars::{self, At};
 use common::nevpt2_cubic::straight::SEEDS;
 use common::nevpt2_cubic::{self, Manifest};
+use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "qd_dynamic_scalars";
@@ -158,7 +157,7 @@ fn check_a((value, bar): (&[f64], &[f64]), n3: usize, (total, w_dot): (&[f64], &
     let nr = total.len() / n3;
     let mut out = serde_json::Map::new();
     for (name, block, want) in [("total", 0, total), ("w_dot", 3, w_dot)] {
-        let limit = BAR * largest(want);
+        let limit = BAR * max_abs(want);
         let (mut worst, mut worst_bar) = (0.0_f64, 0.0_f64);
         for s in 0..nr {
             for x in 0..n3 {
@@ -415,12 +414,12 @@ fn writes_the_difference_references() {
     println!(
         "first: max |R| {:.3e}, max bar {:.3e}, {} ten bars clear, ratios {:?}; second: max |R| \
          {:.3e}, max bar {:.3e}, {} ten bars clear",
-        largest(&first.value),
-        largest(&first.bar),
+        max_abs(&first.value),
+        max_abs(&first.bar),
         first.visible,
         first.ratios,
-        largest(&second.value),
-        largest(&second.bar),
+        max_abs(&second.value),
+        max_abs(&second.bar),
         second.visible
     );
 

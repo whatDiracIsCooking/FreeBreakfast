@@ -49,6 +49,7 @@ use crate::common::fd;
 use crate::common::qd_point::{
     Bars, OnCard, Point, RDMS, SHARED, bar_buffers, ledger, load, terms,
 };
+use fb_core::primitives::max_abs;
 use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
@@ -257,11 +258,6 @@ fn product(
     .1
 }
 
-/// The largest `|x|` of `terms`.
-fn largest(terms: &[f64]) -> f64 {
-    terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 #[allow(
@@ -322,7 +318,7 @@ fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_
             ba.iter().sum::<f64>(),
             aa.iter().sum::<f64>(),
         );
-        let scale = largest(&ab).max(largest(&ba));
+        let scale = max_abs(&ab).max(max_abs(&ba));
         let skew = (ab_sum - ba_sum).abs();
         let (off, off_wide) = ((aa_sum - diff).abs(), (aa_sum - diff_wide).abs());
         let d = held.sigma.len();
@@ -342,9 +338,9 @@ fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_
              largest term {scale:.1e}; ⟨a, H a⟩ {aa_sum:.12e}, second difference {diff:.12e}, \
              off {:.1e} (at 2h {:.1e}) of the largest term {:.1e}; {} of {d} kept{margins}",
             skew / scale,
-            off / largest(&aa),
-            off_wide / largest(&aa),
-            largest(&aa),
+            off / max_abs(&aa),
+            off_wide / max_abs(&aa),
+            max_abs(&aa),
             held.lambda.len(),
         );
         assert!(
@@ -353,10 +349,10 @@ fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_
              {scale:e}"
         );
         assert!(
-            off <= DIFFERENCE * largest(&aa),
+            off <= DIFFERENCE * max_abs(&aa),
             "{class:?}: ⟨a, H a⟩ {aa_sum:e} against the second difference {diff:e}, over \
              {DIFFERENCE:e} of {:e}",
-            largest(&aa)
+            max_abs(&aa)
         );
     }
 }

@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use crate::common;
 use crate::nevpt2_cubic_qd_equal_b_device::{array, steps_v, theta_rows};
 use crate::nevpt2_cubic_qd_unequal_b_device::{
-    BAR, KS, RATIO_WINDOW, check_coordinates, check_moves, epsilon, largest, numbers, unit,
+    BAR, KS, RATIO_WINDOW, check_coordinates, check_moves, epsilon, numbers, unit,
 };
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::{TERM_NAMES, bars, check_a, held, sum_off};
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions, key};
@@ -41,6 +41,7 @@ use common::nevpt2_cubic::qd::b_shares::{self, PARTS, TERMS};
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
+use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "qd_equal_b_shares";
@@ -316,8 +317,8 @@ fn writes_the_difference_references() {
             .map(|q| {
                 json!({
                     "part": PARTS[q],
-                    "max": largest(&value[q][of_theta.clone()]),
-                    "max_bar": largest(&bar[q][of_theta.clone()]),
+                    "max": max_abs(&value[q][of_theta.clone()]),
+                    "max_bar": max_abs(&bar[q][of_theta.clone()]),
                 })
             })
             .collect();

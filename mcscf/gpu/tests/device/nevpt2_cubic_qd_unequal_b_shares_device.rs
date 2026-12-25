@@ -47,8 +47,8 @@ use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{
-    BAR, KS, RATIO_WINDOW, STENCIL, check_coordinates, check_moves, dot, epsilon, largest, numbers,
-    steps_v, unit,
+    BAR, KS, RATIO_WINDOW, STENCIL, check_coordinates, check_moves, dot, epsilon, numbers, steps_v,
+    unit,
 };
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions, key};
 
@@ -58,6 +58,7 @@ use common::nevpt2_cubic::qd::b_shares::{self, PARTS, TERMS};
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
+use fb_core::primitives::max_abs;
 
 /// The set.
 pub(crate) const SET: &str = "qd_unequal_b_shares";
@@ -124,9 +125,9 @@ pub(crate) fn check_a(
             sum / (12.0 * all[of[t]])
         });
         let shares: [f64; 6] = std::array::from_fn(|t| dot(&got.shares[t], v));
-        let limit = BAR * largest(&differences);
+        let limit = BAR * max_abs(&differences);
         let off: [f64; 6] = std::array::from_fn(|t| (shares[t] - differences[t]).abs());
-        worst = worst.max(largest(&off) / limit);
+        worst = worst.max(max_abs(&off) / limit);
         rows.push(json!({
             "direction": DIRECTIONS[j],
             "shares": shares,

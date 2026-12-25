@@ -37,9 +37,7 @@ use serde_json::json;
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{coordinate_widths, sc_step, unit};
-use crate::nevpt2_cubic_zc_device::{
-    WEIGHTS, guarded, largest, premise, the_committed_ladders_hold,
-};
+use crate::nevpt2_cubic_zc_device::{WEIGHTS, guarded, premise, the_committed_ladders_hold};
 
 use common::fd;
 use common::nevpt2_cubic::point::PC_FLOOR;
@@ -48,6 +46,7 @@ use common::nevpt2_cubic::qd::zc as qd_zc;
 use common::nevpt2_cubic::zc::{At, Ladder, STEPS};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
+use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the set is `qd_unequal_zc`, its point's
 /// `qd_unequal_point`.
@@ -107,16 +106,16 @@ fn the_qd_unequal_closed_form_at_the_point_is_the_lagrangians() {
         let at = at_the_point(&p, k);
         let want = &p.qd[k].zc;
         let off = (at.zc.iter().zip(want)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
-        let f_off = largest(&at.f_off);
+        let f_off = max_abs(&at.f_off);
         println!(
             "{tag}: the closed form against the Lagrangian's z^c: {:.2e} of max |z^c| {:.3e}; the \
              smallest inactive gap {:.3e}; f^SA's off-diagonal inactive pairs at most {f_off:.2e}",
-            off / largest(want),
-            largest(want),
+            off / max_abs(want),
+            max_abs(want),
             at.report.min_gap
         );
         assert!(
-            off <= SAME * largest(want),
+            off <= SAME * max_abs(want),
             "{tag}: the closed form misses the Lagrangian's z^c by {off:e}"
         );
         assert!(
@@ -216,8 +215,8 @@ fn writes_the_difference_references() {
                 zcx.extend_from_slice(&of[x * len..x * len + m2]);
             }
         }
-        let max_response = largest(&zcx[..n3 * m2]);
-        let max_bar = largest(&zcx[n3 * m2..]);
+        let max_response = max_abs(&zcx[..n3 * m2]);
+        let max_bar = max_abs(&zcx[n3 * m2..]);
         println!(
             "{tag}: max |z^c,A| {max_response:.3e}, its largest bar {max_bar:.2e}; {} components \
              resolved, the ratio farthest from 4 {:.3}, visibility {:.1e}; f's pairs at most \

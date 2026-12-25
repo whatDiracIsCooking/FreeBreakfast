@@ -87,10 +87,12 @@ use std::time::Instant;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{ErrorKind, Result, Status};
-use fb_core::testing::fast_tests;
+use fb_core::primitives::max_abs;
+use fb_core::testing::{fast_tests, relative_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_tangents::{
     QdResponse, qd_tangents, qd_tangents_scratch, tangents, tangents_scratch,
@@ -203,12 +205,7 @@ fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = held
-        .gpu(0)
-        .stream()
-        .download(e, &part(device, 0, len))?
-        .sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(held.gpu(0).stream(), device, (0, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -219,14 +216,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..host.len()].copy_from_slice(host);
-    let e = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(held.gpu(0).stream(), host, device, 0, e)?);
     Ok(())
 }
 
@@ -395,16 +386,6 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     }
 }
 
-/// The largest |a − b| over the largest |b|.
-fn relative(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len(), "the same stack");
-    let scale = b.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-        / scale
-}
-
 /// The module's doc.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -417,7 +398,7 @@ fn at_one_root_the_qd_tangent_is_the_single_state_one() {
         ("Ḃ", &qd.b_dot, &one.b_dot),
         ("κ", &qd.kappa, &one.kappa),
     ] {
-        let off = relative(a, b);
+        let off = relative_diff(a, b);
         println!("{name}: {off:.1e} of its largest element");
         assert!(
             off <= SAME,
@@ -665,10 +646,6 @@ fn off_roots(d: &mut [f64], c: &[f64], dim: usize) {
 
 fn dot(x: &[f64], y: &[f64]) -> f64 {
     x.iter().zip(y).map(|(x, y)| x * y).sum()
-}
-
-fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 /// The run's random h^x, τ^x and W^x, `K` coordinates each, as [`inputs`]
