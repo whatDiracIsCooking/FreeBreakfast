@@ -1,0 +1,216 @@
+//! `fb_mcscf::nevpt2::cubic::qd_body::casscf`'s multiplier term at the
+//! harness's equal-weight QD point (tier 4; `docs/nevpt2_cubic.md`, "A QD
+//! state", "The κ_oo rows at third order", "The bars"), SC and PC, along
+//! the straight set's `TRIPLES`: `nevpt2_cubic_qd_body_casscf_device`'s
+//! probe and inputs, `casscf` run at the fixtures' (Z, {z_r}, Θ)^C and ζ^C
+//! and again at ζ^C alone.
+//!
+//! **Check (a), ζ^C's share**: what ζ^C moves, `zeta_hessian` and
+//! `koo_rows`' share (W^A's ζ^A ∇_K T, the call at ζ^C alone less
+//! `cas_parts::rows` at b^A's shares alone), contracted along the triple,
+//! against the harness's ζ^C·D_AB g along the whole path, κ_oo in it
+//! (`qd::multiplier::second`'s D_ab g, each pair's row ⟨c_s|H|c_r⟩, by
+//! `Second::term` over the triple's three pairings). The bar: twice the
+//! term's Richardson bar, plus ζ^C's bars through |R_ab g|, the
+//! `zeta_hessian` case's. A triple whose term is within its bar is
+//! printed and not counted.
+//!
+//! **The whole multiplier term**, printed and not held: the call at λ^C
+//! and ζ^C less `rows` at the shares alone, `multiplier_z`'s λ^C share,
+//! against `qd_equal_multiplier_<sc|pc>`'s g_cas share (`cas`), at twice
+//! the row's difference error plus b^A's shares' bars through `rows`
+//! (`qd::rows_bar`) plus S = ‖A⁻¹‖ τ of the larger side, under PC plus
+//! ε / kept of the larger. Both sides are at the same committed λ^C and
+//! ζ^C, so the responses' own bars, which `cas_error` carries, cancel. Its
+//! (Z, {z_r})^C part misses that bar by up to about three times at this
+//! point, where ζ^C's closes.
+//!
+//! Slow: the point's plan and this one.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use fb_mcscf::nevpt2::cubic::cas_parts;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::zvector::rotating_pairs;
+
+use crate::common;
+
+use common::nevpt2_cubic::Manifest;
+use common::nevpt2_cubic::assembly::split;
+use common::nevpt2_cubic::multiplier::{Second, Term};
+use common::nevpt2_cubic::qd::b_shares;
+use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
+use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
+use common::nevpt2_cubic::qd::rows_bar::rows_bar;
+use common::nevpt2_cubic::read_in;
+use common::nevpt2_cubic::straight::TRIPLES;
+use common::nevpt2_cubic::total::Reference;
+use common::water::Contraction;
+
+use super::nevpt2_cubic_multiplier_device::pairs;
+use super::nevpt2_cubic_qd_body_casscf_device::{H, along, probe_at, tag, zeta_along};
+use super::nevpt2_cubic_qd_unequal_straight_device::directions;
+
+/// `qd_equal_multiplier`'s row: its difference error, its g_cas share,
+/// and the row's length.
+const CAS: (usize, usize, usize) = (2, 3, 11);
+/// The response's residual τ, every column's (the one-root
+/// `nevpt2_cubic_multiplier_z_device`'s).
+const TAU: f64 = 1e-10;
+/// `casscf`'s `koo_rows`, `multiplier_z` and `zeta_hessian`.
+const KOO: usize = 4;
+const MZ: usize = 5;
+const ZETA: usize = 6;
+/// b^A's E_ρ, Z and pairs shares (`qd::b_shares::PARTS`).
+const SHARES: std::ops::Range<usize> = 1..4;
+
+/// Check (a) (the module's doc), SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the fixtures, then each triple's ζ^C share and whole term"
+)]
+fn the_qd_multiplier_terms_zeta_share_closes_at_equal_weights_sc_and_pc() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let start = Instant::now();
+    let p = Point::equal();
+    assert!(
+        rotating_pairs(&p.weights).all(|rotates| !rotates),
+        "every pair is an equal one"
+    );
+    let got = probe_at(&p, "qd_equal", true);
+    println!("the probe: {:.1} s", start.elapsed().as_secs_f64());
+    let dim = p.roots.len() / p.weights.len();
+    for (k, (mine, theirs)) in got.roots.chunks(dim).zip(p.roots.chunks(dim)).enumerate() {
+        let overlap: f64 = mine.iter().zip(theirs).map(|(u, v)| u * v).sum();
+        assert!(
+            (overlap - 1.0).abs() < 1e-8,
+            "root {k}: the plan's is not the point's, overlap {overlap}"
+        );
+    }
+    let w = &p.water;
+    let orbital_pairs = Pairs::new(w.n_mo, w.n_core, w.n_act).expect("the pairs");
+    let (n, count) = (p.coordinates(), orbital_pairs.count());
+    let kappa = split(&p.tangents.kappa, &orbital_pairs, w.n_mo);
+    let inverse_norm =
+        Manifest::read("qd_equal_responses").doc["record"]["operator"]["inverse_norm"]
+            .as_f64()
+            .expect("‖A⁻¹‖");
+    let dirs = directions(&p);
+    let seconds: HashMap<(usize, usize), Second> = (pairs().into_iter())
+        .map(|(i, j)| ((i, j), qd_multiplier::second(&p, (&dirs[i], &dirs[j]), H)))
+        .collect();
+    let second = |i: usize, j: usize| &seconds[&(i.min(j), i.max(j))];
+    let mut past = Vec::new();
+    for (k, contraction) in CONTRACTIONS.into_iter().enumerate() {
+        let t = tag(contraction);
+        let (_, zetax) = read_in(
+            "qd_equal_responses",
+            &format!("qd_equal_responses_zetax_{t}.npy"),
+        );
+        let along_d: Vec<_> = dirs.iter().map(|d| zeta_along(&p, &zetax, d)).collect();
+        let (_, multiplier) = read_in(
+            "qd_equal_multiplier",
+            &format!("qd_equal_multiplier_{t}.npy"),
+        );
+        let least_kept = match contraction {
+            Contraction::Sc => None,
+            Contraction::Pc => Reference::read_case("qd_equal_", contraction).least_kept,
+        };
+        let shares_bar = rows_bar("qd_equal_b_shares", &p, k, SHARES);
+        let b = b_shares::read("qd_equal_b_shares", contraction);
+        let shares: Vec<f64> = (0..n * count)
+            .map(|e| {
+                let (c, at) = (e / count, e % count);
+                SHARES.map(|q| b.value[q][at * n + c]).sum()
+            })
+            .collect();
+        let zero = vec![0.0; n * count];
+        let alone = cas_parts::rows(
+            &orbital_pairs,
+            w.n_mo,
+            &p.qd[k].x,
+            (&kappa.0, &kappa.1),
+            (&shares, &zero),
+        );
+        let (whole, bare) = (&got.parts[k], &got.bare[k]);
+        let mut counted = 0;
+        for (row, triple) in TRIPLES.iter().enumerate() {
+            let d = triple.map(|i| &dirs[i][..]);
+            let abs_d = triple.map(|i| dirs[i].iter().map(|v| v.abs()).collect::<Vec<f64>>());
+            let abs_d = [&abs_d[0][..], &abs_d[1][..], &abs_d[2][..]];
+            let koo_alone = along(&alone, d);
+            // ζ^C's share against the whole path's.
+            let (koo_zeta, zeta) = (along(&bare[KOO], d) - koo_alone, along(&bare[ZETA], d));
+            let [i, j, l] = *triple;
+            let term = [(i, j, l), (j, l, i), (i, l, j)]
+                .iter()
+                .map(|&(a, b, c)| second(a, b).term(&along_d[c].value(), Some(&along_d[c].bar())))
+                .fold(Term::default(), |s, t| s.plus(&t));
+            let (want, richardson) = term.richardson(2);
+            let propagated = term.propagated.iter().sum::<f64>();
+            let bar = 2.0 * (richardson - propagated) + propagated;
+            let analytic = koo_zeta + zeta;
+            let (miss, visible) = ((analytic - want).abs(), want.abs() > bar);
+            println!(
+                "{contraction:?} {triple:?}: ζ^C's share {analytic:+.10e} (κ_oo rows \
+                 {koo_zeta:+.6e}, zeta_hessian {zeta:+.6e}) against {want:+.10e} ± {bar:.3e}; \
+                 miss {miss:.3e}, {:.3} of the bar{}",
+                miss / bar,
+                if visible {
+                    ""
+                } else {
+                    "; within its bar, not counted"
+                }
+            );
+            if visible {
+                counted += 1;
+                if miss > bar {
+                    past.push(format!(
+                        "{contraction:?} {triple:?}: ζ^C's share {analytic:e} against {want:e}, \
+                         off {miss:e}, past {bar:e}"
+                    ));
+                }
+            }
+            // The whole term, printed.
+            let (koo, mz) = (
+                along(&whole[KOO], d) - koo_alone,
+                along(&whole[MZ], d) - along(&bare[MZ], d),
+            );
+            let analytic = koo + mz + along(&whole[ZETA], d);
+            let (difference, cas) = (
+                multiplier[row * CAS.2 + CAS.0],
+                multiplier[row * CAS.2 + CAS.1],
+            );
+            let larger = analytic.abs().max(cas.abs());
+            let s = inverse_norm * TAU * larger;
+            let kept = least_kept.map_or(0.0, |kept| f64::EPSILON / kept * larger);
+            let bar = 2.0 * difference + along(&shares_bar, abs_d) + s + kept;
+            println!(
+                "{contraction:?} {triple:?}: the whole term {analytic:+.10e} (κ_oo rows \
+                 {koo:+.6e}, multiplier_z {mz:+.6e}) against cas {cas:+.10e}, off {:+.3e}, {:.3} \
+                 of the bar {bar:.3e}; its (Z, {{z_r}})^C part off {:+.3e}; not held",
+                analytic - cas,
+                (analytic - cas).abs() / bar,
+                (analytic - (koo_zeta + zeta)) - (cas - want)
+            );
+        }
+        assert!(
+            counted > 0,
+            "{contraction:?}: no triple's ζ^C share is visible"
+        );
+    }
+    println!("done in {:.1} s", start.elapsed().as_secs_f64());
+    assert!(past.is_empty(), "past their bars: {past:#?}");
+}

@@ -115,7 +115,7 @@ const CAS: (usize, usize, usize) = (3, 4, 11);
 const TAU: f64 = 1e-10;
 /// The harness's step at equal weights, bohr: `qd_equal_multiplier`'s,
 /// 2⁻⁹.
-const H: f64 = 1.0 / 512.0;
+pub(crate) const H: f64 = 1.0 / 512.0;
 
 /// One contraction's W and multipliers: W^P (`n_roots²`), the
 /// Lagrangian's (Z, {z_r}, Θ) packed, (Z, {z_r}, Θ)^C, ζ^C, b^A's shares
@@ -139,13 +139,16 @@ struct Extra {
     every: Vec<f64>,
     kappa: (Vec<f64>, Vec<f64>),
     sides: [Side; 2],
+    bare: bool,
 }
 
-/// What the probe saw: the roots, and each contraction's seven parts.
+/// What the probe saw: the roots, each contraction's seven parts, and
+/// with `bare` each contraction's again at (Z, {z_r}, Θ)^C zero.
 #[derive(Default)]
-struct Got {
-    roots: Vec<f64>,
-    parts: [[Vec<f64>; 7]; 2],
+pub(crate) struct Got {
+    pub(crate) roots: Vec<f64>,
+    pub(crate) parts: [[Vec<f64>; 7]; 2],
+    pub(crate) bare: Vec<[Vec<f64>; 7]>,
 }
 
 /// gpu0's buffers: the metric and M¹, the active space's four, each
@@ -407,7 +410,30 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 )?;
                 println!("one call: {:.1} s", start.elapsed().as_secs_f64());
             }
-            Ok(Got { roots, parts })
+            let mut bare = Vec::new();
+            for side in e.sides.iter().filter(|_| e.bare) {
+                let mut parts: [Vec<f64>; 7] = std::array::from_fn(|_| vec![0.0; x.pow(3)]);
+                let [e2, e1, e0, z_terms, koo, mz, zeta] = &mut parts;
+                let lambdas = vec![0.0; side.lambdas.len()];
+                casscf::casscf(
+                    manager,
+                    &s.dims,
+                    held,
+                    (&mut tenants, &mut *p.relaxed, p.sets),
+                    (&average, &each, &columns),
+                    (&side.w, &side.z),
+                    (
+                        &lambdas,
+                        &side.zetas,
+                        (&e.kappa.0, &e.kappa.1),
+                        &side.shares,
+                        &side.x_n,
+                    ),
+                    [e2, e1, e0, z_terms, koo, mz, zeta],
+                )?;
+                bare.push(parts);
+            }
+            Ok(Got { roots, parts, bare })
         })?;
         *got.get_mut().expect("unpoisoned") = Some(seen);
         Ok(())
@@ -447,7 +473,7 @@ fn download_head(
     Ok(got)
 }
 
-fn tag(c: Contraction) -> &'static str {
+pub(crate) fn tag(c: Contraction) -> &'static str {
     match c {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
@@ -455,8 +481,8 @@ fn tag(c: Contraction) -> &'static str {
 }
 
 /// The probe's plan at the point `p`, its fixtures' prefix `at` (the
-/// module's "Inputs").
-fn probe_at(p: &Point, at: &str) -> Got {
+/// module's "Inputs"), with `bare` [`Got`]'s bare calls.
+pub(crate) fn probe_at(p: &Point, at: &str, bare: bool) -> Got {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let pairs = Pairs::new(m, nc, a).expect("the pairs");
@@ -509,6 +535,7 @@ fn probe_at(p: &Point, at: &str) -> Got {
         every: packed,
         kappa: split(&p.tangents.kappa, &pairs, m),
         sides,
+        bare,
     };
     let water = p.water_at(&vec![0.0; n], w.c.clone());
     let plan = water::run_on(water, p.case.bases, Probe, extra);
@@ -518,7 +545,7 @@ fn probe_at(p: &Point, at: &str) -> Got {
 
 /// `t` `n³` at `(A n + B) n + C` along (a, b, c), averaged over the six
 /// orderings: the symmetrized tensor's.
-fn along(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
+pub(crate) fn along(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
     let n = a.len();
     let once = |[a, b, c]: [&[f64]; 3]| -> f64 {
         let mut sum = 0.0;
@@ -560,7 +587,7 @@ fn the_qd_casscf_side_is_the_whole_paths_at_unequal_weights_sc_and_pc() {
     let start = Instant::now();
     let p = Point::unequal();
     println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
-    let got = probe_at(&p, "qd_unequal");
+    let got = probe_at(&p, "qd_unequal", false);
     println!("the probe: {:.1} s", start.elapsed().as_secs_f64());
     let dim = p.roots.len() / p.weights.len();
     for (k, (mine, theirs)) in got.roots.chunks(dim).zip(p.roots.chunks(dim)).enumerate() {
@@ -644,7 +671,7 @@ fn the_qd_casscf_side_is_the_whole_paths_at_unequal_weights_sc_and_pc() {
 /// λ^d's pairs' rows alone along `d`: ζ^d = Σ_C d_C ζ^C and its bar Σ_C
 /// |d_C| bar^C from `zetax` (`[2][3 n_atom][pairs]`, value then bar), every
 /// other row zero.
-fn zeta_along(p: &Point, zetax: &[f64], d: &[f64]) -> Along {
+pub(crate) fn zeta_along(p: &Point, zetax: &[f64], d: &[f64]) -> Along {
     let (n3, pairs) = (p.coordinates(), p.qd[0].zeta.len());
     let count = p.responses.z_o.len() / n3;
     // The CI rows zero, then the pairs'.
@@ -683,7 +710,7 @@ fn the_qd_casscf_sides_zeta_hessian_is_the_pairs_multiplier_term_at_equal_weight
         rotating_pairs(&p.weights).all(|rotates| !rotates),
         "every pair is an equal one"
     );
-    let got = probe_at(&p, "qd_equal");
+    let got = probe_at(&p, "qd_equal", false);
     println!("the probe: {:.1} s", start.elapsed().as_secs_f64());
     let dim = p.roots.len() / p.weights.len();
     for (k, (mine, theirs)) in got.roots.chunks(dim).zip(p.roots.chunks(dim)).enumerate() {

@@ -403,7 +403,8 @@ fn excite(
 /// from each coordinate's packed covectors over `pairs`, half of each on
 /// its entry of ∇_K's antisymmetric matrix: `shares` b^A's E_cas and Z
 /// shares, in the own frame along the whole x^A, and `gamma` the CASSCF
-/// operator's orbital rows at λ^A. W^A is their sum plus [M_A, G] on the
+/// operator's orbital rows at λ^A, with at an equal-weight average ζ^A's
+/// ∇_K T, Σ_sr ζ^A_sr g^(sr). W^A is their sum plus [M_A, G] on the
 /// nonredundant block, M_A = κ_oo^A + ½ κ_nr^A and G = −½ (X_N − X_Nᵀ)
 /// (`docs/nevpt2_cubic.md`, "The κ_oo rows at third order", eq. wsh).
 ///
