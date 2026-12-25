@@ -26,6 +26,7 @@ use super::product::{Product, product};
 use super::qd;
 use super::qd_product::{report, w_of};
 use super::response::Nevpt2HessianResponseStep;
+use super::rho_zeta;
 use super::tenants::{copy_up, down, keep, layout, up};
 use super::terms::{l_ab, mix, pair, rotation};
 use super::z_terms::{self, ZTerms};
@@ -338,12 +339,12 @@ pub(super) fn compute(
                 rdms: [&mut gamma, &mut gamma2, &mut rdm_scratch],
                 matrices: [&mut inactive, &mut active, &mut generalized, &mut g_packed],
             };
+            let mut own = rho_zeta::Own::carve(own, scratch, reuse);
             let x_cols = ((cp_o, cp_c, &found.theta[..]), part(&zt.v, 0, x * size));
-            let (at, to) = (
-                ((&mut sigma, strings), (e_core, &into), reuse),
-                &mut out.parts[8 * x * x..],
-            );
-            zeta_shares = Some(qd::own_parts(view, held, at, x_cols, (own, scratch), to)?);
+            let to = (&mut out.parts[8 * x * x..], out.rho_pairs.as_deref_mut());
+            let at = ((strings, (e_core, &into)), (&mut sigma, x_cols));
+            let shares = rho_zeta::state_and_pairs(view, held, at.0, at.1, &mut own, to)?;
+            zeta_shares = Some(shares);
         }
         None => {
             let h_z = down(

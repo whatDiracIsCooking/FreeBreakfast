@@ -17,7 +17,9 @@
 //! [`hessian_share::coupling`]'s one-hot pieces (the core at weight 0),
 //! the one-hot passes the pairs share run once without multipliers. The
 //! pieces so are E_xy's, W_PQ and D and W; ζ's shares are the pass at w's
-//! alone. The pairs' passes run before the state's own, into the same
+//! alone. The CP right-hand side at ρ is linear in ρ and free of the
+//! multipliers, Σ_s ρ_s RHS(e_s) from the same one-hot passes, which
+//! E_ρ's L_Ax at the pair reads. The pairs' passes run before the state's own, into the same
 //! targets, each pair's parts copied out; the state's own pieces are
 //! rebuilt the same way at its ρ, (Z, z, Θ) and ζ
 //! ([`DfHessianOutput::coupling_state`]), which its own pass gives
@@ -66,24 +68,33 @@ impl Request for CouplingPairs {
 
 /// The files of each pair's parts, [`Coupling::pairs`]' order, each
 /// `pairs ×` a pair's length in C order.
-pub(super) const FILES: [&str; 5] = [
+pub(super) const FILES: [&str; 8] = [
     "casscf_pair_explicit_hessian.npy",
     "casscf_pair_hessian_metric_weight.npy",
     "casscf_pair_hessian_densities.npy",
     "casscf_pair_zeta_skeleton.npy",
     "casscf_pair_zeta_mixed.npy",
+    "casscf_pair_root_rhs_orbital.npy",
+    "casscf_pair_root_rhs_ci.npy",
+    "casscf_pair_root_rhs_theta.npy",
 ];
+
+/// The parts a pair's own pass gives, [`FILES`]' first; the rest are the
+/// root right-hand side's, rebuilt.
+const PASSED: usize = 5;
 
 /// The pairs' state under [`CouplingPairs`]: every pair's parts, a pair
 /// after another in row order; the one-hot passes' pieces, a root after
 /// another; gpu0's z and its pinned end.
 pub(crate) struct Coupling {
-    /// E_xy's pieces, W_PQ, D then W, ζ's ∂²T/∂R∂R and ∂²T/∂R∂λ.
+    /// E_xy's pieces, W_PQ, D then W, ζ's ∂²T/∂R∂R and ∂²T/∂R∂λ, the
+    /// root right-hand side's orbital, CI and Θ stacks.
     pub(crate) pairs: [HeapBuf<f64>; FILES.len()],
-    /// The state's own E_xy pieces, W_PQ, D then W rebuilt the pairs' way
-    /// at its ρ, (Z, z, Θ) and ζ, which its own pass checks.
-    state: [HeapBuf<f64>; 3],
-    hot: [HeapBuf<f64>; 3],
+    /// The state's own E_xy pieces, W_PQ, D then W and root right-hand
+    /// side rebuilt the pairs' way at its ρ, (Z, z, Θ) and ζ, which its
+    /// own pass checks.
+    state: [HeapBuf<f64>; 6],
+    hot: [HeapBuf<f64>; 6],
     z: [DeviceBuf<f64>; 2],
     /// Θ at the one-hot passes, zero every pair.
     theta: HeapBuf<f64>,
@@ -99,17 +110,23 @@ pub(super) fn new(
     (count, ci): (usize, usize),
 ) -> Coupling {
     let r = out.one_hot.len();
+    let [o, c, t] = out.root_rhs.each_ref().map(|b| b.len());
+    let (terms, w_pq, densities) = (out.terms.len(), out.w_pq.len(), out.densities.len());
     let lens = [
-        out.terms.len(),
-        out.w_pq.len(),
-        out.densities.len(),
+        terms,
+        w_pq,
+        densities,
         out.zeta[0].len(),
         out.zeta[1].len(),
+        o,
+        c,
+        t,
     ];
+    let hot = [terms, w_pq, densities, o, c, t];
     Coupling {
         pairs: lens.map(|len| budget.heap(pairs * len)),
-        state: [lens[0], lens[1], lens[2]].map(|len| budget.heap(len)),
-        hot: [lens[0], lens[1], lens[2]].map(|len| budget.heap(r * len)),
+        state: hot.map(|len| budget.heap(len)),
+        hot: hot.map(|len| budget.heap(r * len)),
         z: [count, ci].map(|len| budget.device(GPU0, len)),
         theta: budget.heap(pairs),
         staging: Some(budget.pinned(GPU0, count.max(ci))),
@@ -212,17 +229,13 @@ fn pairs(
             let len = part.len();
             c.pairs[k][at * len..(at + 1) * len].copy_from_slice(part);
         }
-        let [terms, w_pq, densities, ..] = &mut c.pairs;
-        let into = [&mut terms[..], &mut w_pq[..], &mut densities[..]];
-        rebuild(
-            &c.hot,
-            (&rho, w),
-            sides(out),
-            into.map(|p| {
-                let len = p.len() / pairs;
-                &mut p[at * len..(at + 1) * len]
-            }),
-        )?;
+        let [terms, w_pq, densities, _, _, o, ci, t] = &mut c.pairs;
+        let [terms, w_pq, densities, o, ci, t] = [terms, w_pq, densities, o, ci, t].map(|p| {
+            let len = p.len() / pairs;
+            &mut p[at * len..(at + 1) * len]
+        });
+        rebuild(&c.hot, (&rho, w), sides(out), [terms, w_pq, densities])?;
+        rhs_at(&c.hot[3..], &rho, [o, ci, t]);
     }
 
     // The state's own: at w with its (Z, z, Θ) and ζ, rebuilt at its ρ.
@@ -240,15 +253,29 @@ fn pairs(
         into.copy_from_slice(part);
     }
     // Σ ρ = 1 = Σ w, so the one-hot share is at ρ − w, of trace 0, with
-    // nothing more to take off.
-    let [terms, w_pq, densities] = &mut c.state;
-    let into = [&mut terms[..], &mut w_pq[..], &mut densities[..]];
+    // nothing more to take off; the right-hand side is Σ_s ρ_s RHS(e_s).
     let off: Vec<f64> = l.mix(0).iter().zip(w).map(|(p, w)| p - w).collect();
-    rebuild(&c.hot, (&off, &[]), sides(out), into)
+    let [terms, w_pq, densities, o, ci, t] = c.state.each_mut().map(|p| &mut p[..]);
+    rebuild(&c.hot, (&off, &[]), sides(out), [terms, w_pq, densities])?;
+    rhs_at(&c.hot[3..], l.mix(0), [o, ci, t]);
+    Ok(())
+}
+
+/// The root right-hand side's stacks at ρ into `into`, `Σ_s ρ_s
+/// RHS(e_s)`, RHS(e_s) `hot`'s a root after another.
+fn rhs_at(hot: &[HeapBuf<f64>], rho: &[f64], into: [&mut [f64]; 3]) {
+    for (hot, into) in hot.iter().zip(into) {
+        let len = into.len();
+        into.fill(0.0);
+        for (s, &p) in rho.iter().enumerate() {
+            let of = &hot[s * len..(s + 1) * len];
+            into.iter_mut().zip(of).for_each(|(v, h)| *v += p * h);
+        }
+    }
 }
 
 /// Every part a pass gives, [`FILES`]' order.
-fn parts_of(out: &DfHessianOutput) -> [&[f64]; FILES.len()] {
+fn parts_of(out: &DfHessianOutput) -> [&[f64]; PASSED] {
     [
         &out.terms,
         &out.w_pq,
@@ -266,7 +293,7 @@ fn parts_of(out: &DfHessianOutput) -> [&[f64]; FILES.len()] {
 /// # Errors
 /// [`hessian_share::coupling`]'s refusal of ρ.
 fn rebuild(
-    hot: &[HeapBuf<f64>; 3],
+    hot: &[HeapBuf<f64>],
     (rho, w): (&[f64], &[f64]),
     sides: [usize; 3],
     into: [&mut [f64]; 3],
@@ -289,9 +316,11 @@ fn rebuild(
     Ok(())
 }
 
-/// The pieces the one-hot passes give, E_xy's, W_PQ and D then W.
-fn pieces(out: &DfHessianOutput) -> [&[f64]; 3] {
-    [&out.terms, &out.w_pq, &out.densities]
+/// The pieces the one-hot passes give, E_xy's, W_PQ and D then W, and
+/// the root right-hand side's stacks.
+fn pieces(out: &DfHessianOutput) -> [&[f64]; 6] {
+    let [o, c, t] = &out.root_rhs;
+    [&out.terms, &out.w_pq, &out.densities, o, c, t]
 }
 
 /// The sides of [`pieces`]' square blocks: 3 n_atom, n_aux, n_ao.
@@ -328,6 +357,9 @@ pub(super) fn files(lens: [usize; FILES.len()], pairs: usize) -> Vec<File<DfHess
         (|o| part(o, 2), |o| part_mut_of(o, 2)),
         (|o| part(o, 3), |o| part_mut_of(o, 3)),
         (|o| part(o, 4), |o| part_mut_of(o, 4)),
+        (|o| part(o, 5), |o| part_mut_of(o, 5)),
+        (|o| part(o, 6), |o| part_mut_of(o, 6)),
+        (|o| part(o, 7), |o| part_mut_of(o, 7)),
     ];
     (FILES.into_iter().zip(lens).zip(arrays))
         .map(|((name, len), array)| {
@@ -348,18 +380,21 @@ fn part_mut_of(o: &mut DfHessianOutput, k: usize) -> &mut [f64] {
 
 impl DfHessianOutput {
     /// At [`CouplingPairs`] every pair's parts, a pair
-    /// after another in row order: E_xy's pieces, W_PQ, D then W, and ζ's
-    /// ∂²T/∂R∂R and ∂²T/∂R∂λ; none without it.
+    /// after another in row order: E_xy's pieces, W_PQ, D then W, ζ's
+    /// ∂²T/∂R∂R and ∂²T/∂R∂λ, and the root right-hand side's orbital, CI
+    /// and Θ stacks at the pair's ρ, [`Self::root_rhs`]' layout; none
+    /// without it.
     #[must_use]
     pub fn coupling_pairs(&self) -> Option<[&[f64]; FILES.len()]> {
         (self.coupling.as_ref()).map(|c| c.pairs.each_ref().map(|p| &p[..]))
     }
 
     /// At [`CouplingPairs`] the state's own E_xy pieces, W_PQ, D then W
-    /// rebuilt the pairs' way (the module's doc), which the state's own
-    /// pass gives directly; none without it.
+    /// and root right-hand side's three stacks rebuilt the pairs' way (the
+    /// module's doc), which the state's own pass gives directly; none
+    /// without it.
     #[must_use]
-    pub fn coupling_state(&self) -> Option<[&[f64]; 3]> {
+    pub fn coupling_state(&self) -> Option<[&[f64]; 6]> {
         (self.coupling.as_ref()).map(|c| c.state.each_ref().map(|p| &p[..]))
     }
 }

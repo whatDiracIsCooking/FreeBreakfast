@@ -14,9 +14,10 @@
 //!   R₀'s R: within twice that element's Richardson bar from its three
 //!   rungs (R(h) = (4 D(h) − D(2h)) / 3, `couplings::richardson`'s form,
 //!   at the record's step and rounding) plus [`CHECK_A`].
-//! - **The pairs' passes** at [`CouplingPairs`], `df_hessian`'s,
-//!   `nevpt2_hessian_skeleton`'s and `nevpt2_hessian_response`'s Z terms
-//!   under SC: every part finite under the
+//! - **The pairs' passes** at [`CouplingPairs`], `df_hessian`'s (its root
+//!   right-hand sides among them), `nevpt2_hessian_skeleton`'s and
+//!   `nevpt2_hessian_response`'s Z terms and E_ρ and ζ parts under SC:
+//!   every part finite under the
 //!   NaN fill and none equal to another pair's but ζ's, zero at every
 //!   pair here (no two weights equal) to within [`SAME`] of the pair's
 //!   largest E_xy piece, a sum's round-off; without the request none
@@ -24,10 +25,11 @@
 //!   [`SAME`] of the request's.
 //! - **The decomposition at the state's own ρ**: its E_xy pieces, W_PQ, D
 //!   and W rebuilt the pairs' way, Σ_s ρ_s X(e_s) + X(w; z, ζ) − Σ_s w_s
-//!   X(e_s), against its own pass at ρ, within [`LINEAR`] of each one's
-//!   largest element: the pass is affine in the weights at fixed
-//!   parameters and linear in the multipliers, so the two differ by a
-//!   sum's round-off (`casscf_hessian_roots_device`'s `LINEAR_BAR`).
+//!   X(e_s), and its root right-hand side Σ_s ρ_s RHS(e_s), against its
+//!   own pass at ρ, within [`LINEAR`] of each one's largest element: the
+//!   pass is affine in the weights at fixed parameters and linear in the
+//!   multipliers, and the right-hand side linear in ρ, so the two differ
+//!   by a sum's round-off (`casscf_hessian_roots_device`'s `LINEAR_BAR`).
 
 #![allow(
     clippy::disallowed_macros,
@@ -64,15 +66,19 @@ const STATE: usize = 2;
 /// Check (a)'s allowance past twice the Richardson bar, hartree/bohr².
 const CHECK_A: f64 = 1e-7;
 /// The pairs' files: `df_hessian`'s, `nevpt2_hessian_skeleton`'s, then
-/// `nevpt2_hessian_response`'s Z terms'.
-const PAIR_FILES: [&str; 7] = [
+/// `nevpt2_hessian_response`'s Z terms' and E_ρ and ζ parts'.
+const PAIR_FILES: [&str; 11] = [
     "casscf_pair_explicit_hessian.npy",
     "casscf_pair_hessian_metric_weight.npy",
     "casscf_pair_hessian_densities.npy",
     "casscf_pair_zeta_skeleton.npy",
     "casscf_pair_zeta_mixed.npy",
+    "casscf_pair_root_rhs_orbital.npy",
+    "casscf_pair_root_rhs_ci.npy",
+    "casscf_pair_root_rhs_theta.npy",
     "nevpt2_hessian_skeleton_pairs.npy",
     "nevpt2_hessian_pair_z_terms.npy",
+    "nevpt2_hessian_pair_e_rho.npy",
 ];
 /// The state's own parts with the request against without it, of their
 /// largest element: the same passes at the same inputs.
@@ -223,11 +229,12 @@ fn to_pairs(label: &str, output: &Path, asked: bool) -> Plan<MainBus> {
 }
 
 /// Every pair's parts of `plan`, [`PAIR_FILES`]' order, a pair's each.
-fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 7]>> {
+fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 11]>> {
     let df = plan.output(DfHessian::<Casscf>(PhantomData));
     let skeleton = plan.output(Nevpt2HessianSkeletonStep);
     let (parts, skeletons) = (df.coupling_pairs()?, skeleton.pairs()?);
-    let z_terms = plan.output(Nevpt2HessianResponseStep).z_pairs()?.to_vec();
+    let response = plan.output(Nevpt2HessianResponseStep);
+    let (z_terms, rho) = (response.z_pairs()?.to_vec(), response.rho_pairs()?.to_vec());
     let pairs = 3;
     Some(
         (0..pairs)
@@ -242,26 +249,36 @@ fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 7]>> {
                     of(parts[2]),
                     of(parts[3]),
                     of(parts[4]),
+                    of(parts[5]),
+                    of(parts[6]),
+                    of(parts[7]),
                     of(skeletons),
                     of(&z_terms),
+                    of(&rho),
                 ]
             })
             .collect(),
     )
 }
 
-/// The state's own E_xy pieces, skeleton and Z terms (`z_lx`, `z_third`)
-/// of `plan`.
-fn own(plan: &Plan<MainBus>) -> [Vec<f64>; 3] {
+/// The state's own E_xy pieces, skeleton, Z terms (`z_lx`, `z_third`)
+/// and E_ρ and ζ parts (`cp`, `root_hessian`, `zeta`) of `plan`.
+fn own(plan: &Plan<MainBus>) -> [Vec<f64>; 4] {
     let df = plan.output(DfHessian::<Casscf>(PhantomData));
     let terms = df.terms().flat_map(|(_, t)| t.iter().copied()).collect();
     let skeleton = plan.output(Nevpt2HessianSkeletonStep).skeleton().to_vec();
     let response = plan.output(Nevpt2HessianResponseStep);
-    let z_terms = (response.parts())
-        .filter(|(name, _)| ["z_lx", "z_third"].contains(name))
-        .flat_map(|(_, p)| p.iter().copied())
-        .collect();
-    [terms, skeleton, z_terms]
+    let of = |names: &[&str]| {
+        (response.parts())
+            .filter(|(name, _)| names.contains(name))
+            .flat_map(|(_, p)| p.iter().copied())
+            .collect()
+    };
+    let (z_terms, rho) = (
+        of(&["z_lx", "z_third"]),
+        of(&["cp", "root_hessian", "zeta"]),
+    );
+    [terms, skeleton, z_terms, rho]
 }
 
 /// The pairs' passes (the module's doc): at the request every pair's
@@ -304,11 +321,17 @@ fn each_pairs_passes_are_finite_and_its_own_and_absent_without_the_request() {
     let rebuilt = df.coupling_state().expect("the state's rebuilt pieces");
     let terms: Vec<f64> = df.terms().flat_map(|(_, t)| t.iter().copied()).collect();
     let densities = [df.d(), df.energy_weighted()].concat();
-    let direct = [&terms[..], df.w(), &densities[..]];
-    for (what, (got, want)) in ["E_xy's pieces", "W_PQ", "D and W"]
-        .into_iter()
-        .zip(rebuilt.into_iter().zip(direct))
-    {
+    let [o, c, t] = df.root_rhs();
+    let direct = [&terms[..], df.w(), &densities[..], o, c, t];
+    let names = [
+        "E_xy's pieces",
+        "W_PQ",
+        "D and W",
+        "the root RHS's orbital",
+        "the root RHS's CI",
+        "the root RHS's Θ",
+    ];
+    for (what, (got, want)) in names.into_iter().zip(rebuilt.into_iter().zip(direct)) {
         let off = common::max_abs_difference(got, want);
         let top = max_abs(want);
         println!("{what} rebuilt at the state's ρ off {off:.2e} of {top:.3e}");
@@ -324,7 +347,7 @@ fn each_pairs_passes_are_finite_and_its_own_and_absent_without_the_request() {
     for name in PAIR_FILES {
         assert!(!plain.join(name).exists(), "{name} is not written");
     }
-    for (what, (a, b)) in ["E_xy's pieces", "the skeleton", "the Z terms"]
+    for (what, (a, b)) in ["E_xy's pieces", "the skeleton", "the Z terms", "E_ρ and ζ"]
         .into_iter()
         .zip(own(&asked).iter().zip(&own(&bare)))
     {
