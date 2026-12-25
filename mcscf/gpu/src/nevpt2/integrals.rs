@@ -387,6 +387,9 @@ struct Stage<'a, H> {
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// assert_eq!(streamed_scratch(&counts, TILE_BYTES), counts.lens().cv);
 /// assert_eq!(streamed_scratch(&counts, 1), 40);
+/// // No core: B_cv and B_vc are empty, and a slot is still B_vc's row.
+/// let empty = Counts { core: 0, ..counts };
+/// assert_eq!(streamed_scratch(&empty, TILE_BYTES), 40);
 /// ```
 #[must_use]
 pub fn streamed_scratch(counts: &Counts, cap: usize) -> usize {
@@ -395,7 +398,7 @@ pub fn streamed_scratch(counts: &Counts, cap: usize) -> usize {
     let row = counts.aux * nc.max(nv);
     // Aux rows of which two, one a slot, are under the cap.
     let half = super::adjoint::rows(cap, 2 * counts.aux, nc * nv) * counts.aux;
-    whole.min(half.max(row))
+    whole.min(half.max(row)).max(row)
 }
 
 impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {

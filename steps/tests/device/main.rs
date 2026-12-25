@@ -89,6 +89,7 @@ mod nevpt2_cubic_response_device;
 mod nevpt2_cubic_skeleton_device;
 mod nevpt2_device;
 mod nevpt2_dw_hessian_device;
+mod nevpt2_empty_core_gradient_device;
 mod nevpt2_gradient_device;
 mod nevpt2_hessian_device;
 mod nevpt2_open_shell_cubic_device;
