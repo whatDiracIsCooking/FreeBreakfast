@@ -124,7 +124,7 @@ pub(crate) const DOUBLET_TOTAL: Set = Set {
 
 /// The points the report covers: the water's, the doublet's and the
 /// unequal-weight QD point's.
-static REPORTS: [Report; 4] = [
+static REPORTS: [Report; 5] = [
     Report {
         total: "total",
         sets: &SETS,
@@ -152,6 +152,13 @@ static REPORTS: [Report; 4] = [
         arrays: &QD_EQUAL_ARRAYS,
         without_bars: &QD_EQUAL_WITHOUT_BARS,
         invisible: &QD_EQUAL_INVISIBLE,
+    },
+    Report {
+        total: "qd_dynamic_total",
+        sets: &QD_DYNAMIC_SETS,
+        arrays: &QD_DYNAMIC_ARRAYS,
+        without_bars: &QD_DYNAMIC_WITHOUT_BARS,
+        invisible: &QD_DYNAMIC_INVISIBLE,
     },
 ];
 
@@ -721,6 +728,182 @@ const QD_EQUAL_INVISIBLE: [Invisible; 6] = [
     Invisible {
         name: "qd_equal_total_pc[0]",
         set: "qd_equal_total",
+        at: "/pc/rows/0/visibility",
+        why: "E_P^abv's bar is the multiplier term's, the committed λ^d's bars through \
+              |R_ab g|; the record's rows name the term and eq. qd3's invisible",
+    },
+];
+
+/// The QD point at dynamic weights' sets.
+const QD_DYNAMIC_SETS: [&str; 12] = [
+    "qd_dynamic_point",
+    "qd_dynamic_zc",
+    "qd_dynamic_b",
+    "qd_dynamic_scalars",
+    "qd_dynamic_couplings",
+    "qd_dynamic_skeleton",
+    "qd_dynamic_straight",
+    "qd_dynamic_b_shares",
+    "qd_dynamic_responses",
+    "qd_dynamic_third",
+    "qd_dynamic_multiplier",
+    "qd_dynamic_total",
+];
+
+/// The QD point at dynamic weights' arrays with a bar, as
+/// [`QD_UNEQUAL_ARRAYS`]: b^A's five shares (the weights' term the fifth),
+/// μ^A beside (Z, {z_r}, Θ)^A, and `qd::third::TERMS_DYNAMIC`'s eight.
+const QD_DYNAMIC_ARRAYS: [(&str, &str, Layout); 16] = [
+    ("qd_dynamic_b", "qd_dynamic_b", Layout::Beside { parts: 1 }),
+    (
+        "qd_dynamic_b_shares",
+        "qd_dynamic_b_shares",
+        Layout::Beside { parts: 5 },
+    ),
+    ("qd_dynamic_zc", "qd_dynamic_zcx", Layout::Halves),
+    (
+        "qd_dynamic_responses",
+        "qd_dynamic_responses_zx",
+        Layout::Halves,
+    ),
+    (
+        "qd_dynamic_responses",
+        "qd_dynamic_responses_zcx_from_b",
+        Layout::Halves,
+    ),
+    (
+        "qd_dynamic_responses",
+        "qd_dynamic_responses_mu",
+        Layout::Halves,
+    ),
+    (
+        "qd_dynamic_skeleton",
+        "qd_dynamic_skeleton_adjoint",
+        Layout::Fifths,
+    ),
+    (
+        "qd_dynamic_skeleton",
+        "qd_dynamic_skeleton_relaxed",
+        Layout::Fifths,
+    ),
+    (
+        "qd_dynamic_skeleton",
+        "qd_dynamic_skeleton_relaxed_moved",
+        Layout::Fifths,
+    ),
+    (
+        "qd_dynamic_skeleton",
+        "qd_dynamic_skeleton_root",
+        Layout::Fifths,
+    ),
+    (
+        "qd_dynamic_skeleton",
+        "qd_dynamic_skeleton_root_moved",
+        Layout::Fifths,
+    ),
+    (
+        "qd_dynamic_straight",
+        "qd_dynamic_straight",
+        Layout::Rows {
+            width: 6,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_dynamic_multiplier",
+        "qd_dynamic_multiplier",
+        Layout::Rows {
+            width: 11,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_dynamic_third",
+        "qd_dynamic_third",
+        Layout::Rows {
+            width: 6,
+            at: 0,
+            terms: 8,
+        },
+    ),
+    (
+        "qd_dynamic_total",
+        "qd_dynamic_total",
+        Layout::Rows {
+            width: 10,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_dynamic_total",
+        "qd_dynamic_total_couplings",
+        Layout::Halves,
+    ),
+];
+
+/// The QD point at dynamic weights' arrays with no bar of their own or no
+/// contraction's tag, as [`WITHOUT_BARS`].
+const QD_DYNAMIC_WITHOUT_BARS: [(&str, &str); 6] = [
+    (
+        "qd_dynamic_point_fd.npy",
+        "a five-point difference of the inputs, t_A's check, no bar",
+    ),
+    (
+        "qd_dynamic_zc_ladder_",
+        "zcx's ladder and rounding, the bar zcx's own",
+    ),
+    (
+        "qd_dynamic_couplings_first_",
+        "the first differences' ladder, each rung's; the bar the record's σ through the \
+         Richardson step, which the total's couplings carry",
+    ),
+    (
+        "qd_dynamic_couplings_second_",
+        "the second differences' ladder, each rung's; the bar the record's σ through the \
+         Richardson step, which the total's couplings carry",
+    ),
+    (
+        "qd_dynamic_couplings_control_",
+        "h^AB_PQ's ladders at the weights held, the second's layout; its separation from \
+         h^AB_PQ is its own set's check",
+    ),
+    (
+        "qd_dynamic_scalars_",
+        "the path scalars, one file for both contractions, no `_<sc|pc>` tag; its own fast \
+         case holds a component of each past ten bars",
+    ),
+];
+
+/// The QD point at dynamic weights' arrays within ten bars, as
+/// [`QD_UNEQUAL_INVISIBLE`].
+const QD_DYNAMIC_INVISIBLE: [Invisible; 4] = [
+    Invisible {
+        name: "qd_dynamic_third_sc[0]",
+        set: "qd_dynamic_third",
+        at: "/visibility/sc/0/over_error",
+        why: "L whole at E^corr's SC step, 2⁻¹³ under the least SC width, where E_ρ's \
+              rounding over h³ is its bar; its seven terms, each at its own step, are visible",
+    },
+    Invisible {
+        name: "qd_dynamic_multiplier_pc[0]",
+        set: "qd_dynamic_multiplier",
+        at: "/pc/visibility/0/0",
+        why: "the committed λ^d's bars through |R_ab g| dominate the term's; over the \
+              difference's own bar, the record's next visibility, it is visible",
+    },
+    Invisible {
+        name: "qd_dynamic_total_sc[0]",
+        set: "qd_dynamic_total",
+        at: "/sc/rows/0/visibility",
+        why: "E_P^abv's bar is the multiplier term's, the committed λ^d's bars through \
+              |R_ab g|; the record's rows name the term and eq. qd3's invisible",
+    },
+    Invisible {
+        name: "qd_dynamic_total_pc[0]",
+        set: "qd_dynamic_total",
         at: "/pc/rows/0/visibility",
         why: "E_P^abv's bar is the multiplier term's, the committed λ^d's bars through \
               |R_ab g|; the record's rows name the term and eq. qd3's invisible",

@@ -124,6 +124,7 @@ mod nevpt2_cubic_qd_dynamic_scalars_device;
 mod nevpt2_cubic_qd_dynamic_skeleton_device;
 mod nevpt2_cubic_qd_dynamic_straight_device;
 mod nevpt2_cubic_qd_dynamic_third_device;
+mod nevpt2_cubic_qd_dynamic_total_device;
 mod nevpt2_cubic_qd_dynamic_zc_device;
 mod nevpt2_cubic_qd_equal_b_device;
 mod nevpt2_cubic_qd_equal_b_shares_device;
