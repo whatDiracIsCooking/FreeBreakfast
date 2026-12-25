@@ -25,7 +25,7 @@ fn mixed(bra: &BasisSet, ket: &BasisSet) -> Vec<f64> {
     s
 }
 
-/// `got` against `want`, both row-major `n_bra × n_ket`, within
+/// `got` against `want`, both column-major `n_bra × n_ket`, within
 /// [`BAR`]` max |want|`; the worst error printed.
 fn expect_matches(label: &str, got: &[f64], want: &[f64]) {
     assert_eq!(got.len(), want.len(), "{label}: the element count");
@@ -43,7 +43,8 @@ fn expect_matches(label: &str, got: &[f64], want: &[f64]) {
 }
 
 /// The Cartesian `cart`, row-major over `bra`'s and `ket`'s Cartesian
-/// functions, carried to their spherical ones, `U_braᵀ cart U_ket`.
+/// functions, carried to their spherical ones, `U_braᵀ cart U_ket`,
+/// column-major as [`overlap_mixed`] writes it.
 fn to_spherical(cart: &[f64], bra: &BasisSet, ket: &BasisSet) -> Vec<f64> {
     let (cb, ck) = (bra.nao_cart() as usize, ket.nao_cart() as usize);
     let (sb, sk) = (bra.nao_sphe() as usize, ket.nao_sphe() as usize);
@@ -61,7 +62,7 @@ fn to_spherical(cart: &[f64], bra: &BasisSet, ket: &BasisSet) -> Vec<f64> {
     let mut out = vec![0.0; sb * sk];
     for p in 0..sb {
         for q in 0..sk {
-            out[p * sk + q] = (0..cb).map(|m| ub[m + p * cb] * half[m * sk + q]).sum();
+            out[p + q * sb] = (0..cb).map(|m| ub[m + p * cb] * half[m * sk + q]).sum();
         }
     }
     out
@@ -126,12 +127,13 @@ fn fixture(stem: &str) -> (BasisSet, BasisSet, Vec<f64>) {
 }
 
 /// A libcint fixture both ways: `S_{rows,cols}`, and `S_{cols,rows}`
-/// transposed back.
+/// transposed back: column-major `nc × nr` is row-major `nr × nc`, whose
+/// transpose is row-major `nc × nr`, column-major `nr × nc`.
 fn check_both_ways(stem: &str) {
     let (rows, cols, want) = fixture(stem);
     let (nr, nc) = (rows.nao_sphe() as usize, cols.nao_sphe() as usize);
     expect_matches(&format!("{stem}, rows × cols"), &mixed(&rows, &cols), &want);
-    let back = permuted(&mixed(&cols, &rows), &[nc, nr], &[1, 0]);
+    let back = permuted(&mixed(&cols, &rows), &[nr, nc], &[1, 0]);
     expect_matches(&format!("{stem}, cols × rows"), &back, &want);
 }
 
@@ -157,7 +159,7 @@ fn check_square(label: &str, basis: &BasisSet) {
     let packed = overlap(basis);
     let square: Vec<f64> = (0..n * n)
         .map(|i| {
-            let (p, q) = (i / n, i % n);
+            let (p, q) = (i % n, i / n);
             packed[lower_index(p.max(q), p.min(q))]
         })
         .collect();
