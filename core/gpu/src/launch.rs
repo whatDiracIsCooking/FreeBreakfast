@@ -20,7 +20,7 @@ mod tests;
 /// packed lower triangle (`(p, q)`, `q <= p`, at
 /// [`lower_index`](fb_core::primitives::lower_index)`(p, q)`, as
 /// `fb-integrals-host`'s `*_into` write it), on `stream`: one
-/// `fb_unpack_lower` launch, the device's out-of-place
+/// [`fb_unpack_lower`] launch, the device's out-of-place
 /// [`fb_core::primitives::unpack_lower`]. `(i, j)` and `(j, i)` are the same bits,
 /// and every element of `full` is written and none read. An `n` of 0
 /// enqueues nothing.
