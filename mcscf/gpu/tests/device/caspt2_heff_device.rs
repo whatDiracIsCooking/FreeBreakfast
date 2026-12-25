@@ -327,9 +327,15 @@ fn turn(n: usize) -> Vec<f64> {
     q
 }
 
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 2.1 s alone
+/// on the GH200, against the bar's 1.5 s; [`lih_heff_matches_the_oracle`]
+/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn heff_is_invariant_to_a_rotation_of_the_roots() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

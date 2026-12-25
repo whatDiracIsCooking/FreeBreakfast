@@ -270,9 +270,16 @@ fn h2co_at_equal_weights_couples_as_the_reference() {
     every_pair_is_the_reference("h2co_skew_ccpvdz_sa3", "equal", "h2co_skew_ccpvdz");
 }
 
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 1.6 s alone
+/// on the GH200, against the bar's 1.5 s;
+/// [`h2co_at_equal_weights_couples_as_the_reference`] is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_at_beta_3_couples_as_the_reference() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     every_pair_is_the_reference("h2co_skew_ccpvdz_sa3", "beta3", "h2co_skew_ccpvdz");
 }
 

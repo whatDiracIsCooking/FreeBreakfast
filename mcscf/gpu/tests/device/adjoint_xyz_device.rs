@@ -682,9 +682,17 @@ fn directions() -> [Vec<f64>; 2] {
 /// Φ contracted with u and v on its first two indices against the
 /// committed Richardson value, each element within twice its error bar;
 /// f at the skew water is its guard (module docs).
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 4.5 s alone
+/// on the GH200, against the bar's 1.5 s; `adjoint_xy_device.rs`'
+/// `at_the_casscf_adjoint_the_skeleton_is_e_xy_less_its_curvature` is its
+/// fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_third_derivative_is_the_third_difference_of_its_functional() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let reference = fd::read(TEST, &TAKEN, CASE);
     let moved = fd::guard(TEST, &reference, &[value_at(&SKEW_WATER)], GUARD_BAR);
     let (c0, n) = reference_orbitals();
