@@ -127,12 +127,6 @@ fn contraction_matches_the_scaled_reference() {
     eprintln!("largest Coulomb-norm difference: {worst:e}");
 }
 
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0`, as `FBF_SKIP_IF_FAST_TESTS` reads it.
-fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
-}
-
 /// Each committed acCD set and its orbital set: `data/aux_basis/README.md`'s
 /// commands, `free-breakfast-accd` at its defaults.
 const COMMITTED_SETS: [(&str, &str); 12] = [
@@ -166,7 +160,7 @@ const COMMITTED_SETS: [(&str, &str); 12] = [
 fn every_committed_set_is_the_generator_at_its_defaults() {
     // Slow: every element of twelve sets, a few hundred contractions;
     // contraction_matches_the_scaled_reference is its fast representative.
-    if fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

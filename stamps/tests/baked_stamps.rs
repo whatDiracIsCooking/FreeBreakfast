@@ -16,7 +16,7 @@
 
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::{BasisSet, BasisStamp, Shell};
-use fb_core::testing::fast_tests;
+use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core::types::Double3;
 use fb_io::basis::resolve_basis;
 use fb_io::sad::builtin_sad_density;
@@ -95,11 +95,7 @@ fn expect_baked_matches_computed(name: &str, keep: impl Fn(i32) -> bool) {
             .unwrap_or_else(|e| panic!("{name} Z={z}: {}", e.message));
         let baked = builtin_sad_density(name, z).unwrap_or_else(|| panic!("{name} Z={z}"));
         assert_eq!(baked.len(), computed.len(), "{name} Z={z}");
-        let worst = baked
-            .iter()
-            .zip(&computed)
-            .map(|(b, c)| (b - c).abs())
-            .fold(0.0, f64::max);
+        let worst = max_abs_diff(&baked, &computed);
         assert!(
             worst <= BAR,
             "{name} Z={z}: |baked - computed| reaches {worst:e}, past {BAR:e}"

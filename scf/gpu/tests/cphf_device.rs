@@ -128,13 +128,15 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::lower_index;
+use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
     Span,
 };
-use fb_core_gpu::device::{DeviceSlice, part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::{DeviceSlice, OP_N, OP_T, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -149,8 +151,6 @@ use fb_scf::{Cphf, OrbitalHessian, Product, stability};
 
 /// The absolute tolerance on the column's residual norm.
 const TOL: f64 = 1e-10;
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// A bound on M's condition number on water (the module's bar).
 const KAPPA: f64 = 100.0;
 /// The sweeps allowed.
@@ -434,22 +434,12 @@ fn right_hand_side(len: usize) -> Vec<f64> {
     b.iter().map(|e| e / norm).collect()
 }
 
-/// `a b`, both `n × n` column-major.
-fn product(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
-    (0..n * n)
-        .map(|at| {
-            let (i, j) = (at % n, at / n);
-            (0..n).map(|k| a[i + n * k] * b[k + n * j]).sum()
-        })
-        .collect()
-}
-
 /// `max |F C − S C ε|`, `F = H + G`, all `n × n` column-major.
 fn roothaan(s: &Shared, g: &[f64]) -> f64 {
     let n = s.dims.n_ao;
     let f: Vec<f64> = s.h.iter().zip(g).map(|(h, g)| h + g).collect();
-    let fc = product(n, &f, &s.c);
-    let sc = product(n, &s.s, &s.c);
+    let fc = matmul(&f, &s.c, n, n, n);
+    let sc = matmul(&s.s, &s.c, n, n, n);
     (0..n * n)
         .map(|at| (fc[at] - sc[at] * s.eps[at / n]).abs())
         .fold(0.0, f64::max)
@@ -622,14 +612,9 @@ fn data(path: &str) -> PathBuf {
 
 /// A packed lower triangle `n (n + 1) / 2` as the full `n × n`.
 fn unpack(n: usize, packed: &[f64]) -> Vec<f64> {
-    let mut full = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = packed[lower_index(p, r)];
-            full[p + n * r] = v;
-            full[r + n * p] = v;
-        }
-    }
+    let mut full = packed.to_vec();
+    full.resize(n * n, 0.0);
+    unpack_lower(n, &mut full);
     full
 }
 
@@ -935,7 +920,7 @@ fn water_with_its_core_frozen_matches_the_dense_relaxation() {
     let want: Vec<f64> = (reference["z"].as_array().unwrap().iter())
         .flat_map(|row| row.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()))
         .collect();
-    let miss = max_abs_difference(&found, &want);
+    let miss = max_abs_diff(&found, &want);
     println!(
         "the CCSD water: {} sweeps, true |M z - l| {:.1e}; max |dz_AO| {miss:.1e} from the dense \
          relaxation",
@@ -1422,7 +1407,7 @@ fn h_against_pyscf(what: &str, m: &str, plan: &fb_core_gpu::flow::Plan<Run>) {
         &[x, x],
         RESPONSE,
     );
-    let h_err = max_abs_difference(&response, &h_ref);
+    let h_err = max_abs_diff(&response, &h_ref);
     let largest = max_abs(&response);
     let asymmetry = (0..x)
         .flat_map(|r| (0..x).map(move |c| (r, c)))
@@ -1468,19 +1453,6 @@ fn u_against_pyscf(what: &str, m: &str, (n, o): (usize, usize), c: &[f64], out: 
     }
     println!("{what}: |U - U_pyscf| {u_err:.1e}");
     assert!(u_err <= U_BAR, "{what}: U off by {u_err:e}");
-}
-
-/// The largest absolute element.
-fn max_abs(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
-/// The largest absolute elementwise difference.
-fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()))
 }
 
 /// One batch of every atom, the products the MO store's.
@@ -1533,7 +1505,7 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
             ..plain("h2o")
         },
     );
-    let off = max_abs_difference(&one.output(Producer), &plain_h);
+    let off = max_abs_diff(&one.output(Producer), &plain_h);
     println!("h2o at one atom a batch: |H - H_plain| {off:.1e}");
     assert!(
         off <= BATCH_BAR * largest,
@@ -1547,7 +1519,7 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
             ..plain("h2o")
         },
     );
-    let off = max_abs_difference(&fitted.output(Producer), &plain_h);
+    let off = max_abs_diff(&fitted.output(Producer), &plain_h);
     let fitted = fitted.output(Responder);
     println!(
         "h2o on the fitted passes: {} sweeps, {} passes; |H - H_store| {off:.1e}",
@@ -1682,7 +1654,7 @@ fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
             }
         }
     }
-    let off = max_abs_difference(found, &want);
+    let off = max_abs_diff(found, &want);
     let largest = max_abs(&want);
     println!("U's frozen-active block: off by {off:.1e} of max {largest:.2e}");
     assert!(
@@ -1875,8 +1847,8 @@ fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative
     let solves_d = 4.0 * (loose_dipole * loose.residual + tight_dipole * tight.residual) / lambda;
     let rounding_d = 2.0 * 4.0 * eps * mu * u * (2.0 * sums * lambda_max / lambda + vo.sqrt());
     let d_bar = solves_d + rounding_d;
-    let h_off = max_abs_difference(&loose.response, &tight.response);
-    let d_off = max_abs_difference(&loose.dipole, &tight.dipole);
+    let h_off = max_abs_diff(&loose.response, &tight.response);
+    let d_off = max_abs_diff(&loose.dipole, &tight.dipole);
     let report = format!(
         "skew water: CPHF at {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); at \
          {:e}, {} sweeps, residuals {:.1e} (dipole {:.1e}); λ_min(M) ≥ {lambda:.3}, \
@@ -1967,7 +1939,7 @@ fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
     let norms = flattened(&reference["moment_vo_norms"]);
     let lambda = reference["lambda_min"].as_f64().unwrap();
     let first_order = |order: usize| 4.0 * norms[order - 1] * TOL / lambda;
-    let dipole = max_abs_difference(&found[0], &flattened(&reference["dipole_derivative"]));
+    let dipole = max_abs_diff(&found[0], &flattened(&reference["dipole_derivative"]));
     let mut report = format!("h2o: ∂μ/∂x {dipole:.1e} off PySCF's");
     let mut over = Vec::new();
     if dipole > DIPOLE_BAR {
@@ -1984,7 +1956,7 @@ fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
         let want = flattened(&reference[key]);
         let nc = powers(order).len();
         assert_eq!(got.len(), 3 * n_atom * nc, "{key}: 3 n_atom × {nc}");
-        let worst = max_abs_difference(got, &want);
+        let worst = max_abs_diff(got, &want);
         let bar = DIPOLE_BAR * (norms[order - 1] / norms[0]).max(1.0) + first_order(order);
         // Σ_A ∂M_e/∂R_Ak against e_k M_(e − 1_k).
         let lower = powers(order - 1);
@@ -2061,17 +2033,10 @@ fn inner_outer_layout((n, o): (usize, usize), x: usize) -> (Layout, Layout, Cphf
 
 /// A random orthogonal `o × o`, column-major, from `seed`: splitmix64's
 /// uniforms on [−1, 1) orthonormalized by modified Gram-Schmidt.
+// One Gram-Schmidt pass, not `Seeded::orthogonal`'s two: the U this case
+// was pinned at.
 fn random_rotation(o: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
-    let mut next = || {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-    };
-    let mut u: Vec<f64> = (0..o * o).map(|_| next()).collect();
+    let mut u = Seeded::splitmix64(seed).uniform(o * o);
     for j in 0..o {
         for k in 0..j {
             let dot: f64 = (0..o).map(|r| u[r + o * j] * u[r + o * k]).sum();
@@ -2415,7 +2380,7 @@ impl Step<Run> for Screening {
 
         // U = C_oᵀ S C_local, the localization step's Pipek-Mezey.
         let local = read("gly5_c_local.npy", &[n, o], REGENERATE);
-        let sc = product_rect(n, &s.s, &local, o);
+        let sc = matmul(&s.s, &local, n, n, o);
         let u = at_b(&s.c[..n * o], &sc, (n, o, o));
 
         // The gaps ε_a − ε_i at a + n_vir i, and the moments' columns.
@@ -2439,7 +2404,7 @@ impl Step<Run> for Screening {
         ];
         let mut b = vec![0.0; vo * m];
         for (col, moment) in moments.iter().enumerate() {
-            let mc = product_rect(n, moment, &s.c[..n * o], o);
+            let mc = matmul(moment, &s.c[..n * o], n, n, o);
             let block = at_b(&s.c[n * o..], &mc, (n, v, o));
             b[col * vo..(col + 1) * vo].copy_from_slice(&block);
         }
@@ -2576,20 +2541,6 @@ impl Step<Run> for Screening {
     ) -> Status {
         Ok(())
     }
-}
-
-/// `a b` of the column-major `a` (`n × n`) and `b` (`n × p`): `n × p`.
-fn product_rect(n: usize, a: &[f64], b: &[f64], p: usize) -> Vec<f64> {
-    let mut out = vec![0.0; n * p];
-    for j in 0..p {
-        for k in 0..n {
-            let bk = b[k + n * j];
-            for i in 0..n {
-                out[i + n * j] += a[i + n * k] * bk;
-            }
-        }
-    }
-    out
 }
 
 /// gly5's kept exchange at τ = 1e-4 against the MO store's exact product

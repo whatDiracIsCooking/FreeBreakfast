@@ -142,7 +142,7 @@ fn the_repulsion_hessian_is_its_gradients_central_difference() {
     }
     println!("V_nn: max |analytic - five-point| = {worst:.2e}, bar {bar:.2e}");
     assert!(worst <= bar, "{worst:e} > {bar:e}");
-    let largest = got.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let largest = fb_core::primitives::max_abs(&got);
     for r in 0..n3 {
         for c in 0..n3 {
             assert_eq!(got[r * n3 + c].to_bits(), got[c * n3 + r].to_bits());

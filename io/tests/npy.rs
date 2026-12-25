@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::testing::bits;
 use fb_io::npy::{
     NpyArray, element_count, npy_header, npy_to_bytes, parse_npy, read_npy, read_npy_c_into,
     read_npy_into, read_npy_lower_into, read_npy_shape, write_npy, write_npy_c,
@@ -532,7 +533,6 @@ fn read_npy_into_matches_read_npy() {
         let array = read_npy(&path).unwrap();
         let mut out = vec![f64::NAN; array.data.len()];
         read_npy_into(&path, &array.shape, &mut out).unwrap();
-        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
         assert_eq!(bits(&out), bits(&array.data), "{file}");
     }
 }
@@ -619,7 +619,6 @@ fn sad_stamps_parse_square_and_write_back_byte_for_byte() {
 #[test]
 fn a_c_order_write_reads_back_as_it_is() {
     let dir = scratch("a_c_order_write_reads_back_as_it_is");
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     let rows = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
     let path = dir.join("c.npy");
     write_npy_c(&path, &[2, 3], &rows).unwrap();
@@ -691,7 +690,6 @@ fn a_c_order_write_reads_back_as_it_is() {
 #[test]
 fn the_lower_triangle_reads_packed_from_either_order() {
     let dir = scratch("the_lower_triangle_reads_packed_from_either_order");
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     let n = 37;
     let a = |i: usize, j: usize| match (i, j) {
         (3, 1) => -0.0,
