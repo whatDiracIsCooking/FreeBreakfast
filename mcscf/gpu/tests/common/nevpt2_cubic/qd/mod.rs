@@ -5,6 +5,7 @@
 
 pub mod b;
 pub mod b_shares;
+pub mod body_probe;
 pub mod couplings;
 pub mod lx;
 pub mod multiplier;
