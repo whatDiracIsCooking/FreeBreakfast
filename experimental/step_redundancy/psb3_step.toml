@@ -1,0 +1,42 @@
+# PSB3's carried step (#7110): close1 of ../invariant_nevpt2/systems/psb3_meci,
+# the next point of that directory's closing from close0 (psb3_converged.toml)
+# towards the intersection, where the CASSCF's S1-S0 gap is 1.3e-2 hartree.
+# QD states 0 and 1's gradients and their coupling, of a three-state
+# reference, every other setting ../step_tolerances/carried_step.toml's.
+# `ledger.py run --system psb3` writes the path's configs from this one.
+
+[molecule]
+xyz = "../invariant_nevpt2/systems/psb3_meci/geoms/close1.xyz"
+charge = 1
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+ncas = 6
+nelecas = 6
+nroots = 3
+start = "input"
+conv_tol_grad = 1e-7
+max_cycle = 100
+response_tolerance = 1e-6
+
+[nevpt2]
+contraction = "pc"
+quasi_degenerate = true
+frozen_core = false
+
+[gradient]
+roots = [0, 1]
+
+[nac]
+states = [0, 1]
+
+[nevpt2_response]
+symmetry_gate = false
+start = "input"
+write = true
+write_lambda = false

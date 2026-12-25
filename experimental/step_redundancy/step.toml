@@ -44,6 +44,7 @@ states = [0, 1]
 symmetry_gate = false   # needed at response_tolerance 1e-6 (#4969)
 start = "input"         # #4983: previous's rho and lambda, carried; no probe
 write = true            # the next step's start
+write_lambda = false    # the next start reads no Lambda (#5977)
 
 [resources]
 host_compute_threads = 8
