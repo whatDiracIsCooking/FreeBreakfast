@@ -34,7 +34,8 @@
 //! root I's with z, [`ZxS`]'s z^x and [`ZS`]'s z of the mix, by
 //! [`ZCubicS`] and [`ZThirdS`] (`k3_average`, then `k3_averaged`). At
 //! [`Thirds::Rho`], beside every root's, [`ERhoS`] runs E_ρ's groups by
-//! `mixture` at [`rho`]'s seeded ρ.
+//! `mixture` at [`rho`]'s seeded ρ. [`one_coordinate`] is the plan the
+//! dynamic cubic's gate cases share, built once for the binary.
 
 #![allow(
     clippy::disallowed_macros,
@@ -43,7 +44,7 @@
 )]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use fb_basis::BasisSet;
@@ -176,7 +177,7 @@ pub(crate) struct Shared {
     cubic: Option<Weighting>,
     /// The coordinates [`RootCubicS`] runs k = 2 over, one at a time, and
     /// k = 0 over as a set.
-    coordinates: Vec<usize>,
+    pub(crate) coordinates: Vec<usize>,
 }
 
 /// How [`ZxS`] takes `casscf_cubic_response`'s b^x and z^x.
@@ -2847,6 +2848,27 @@ pub(crate) enum Thirds {
     Whole,
     /// E_ρ's: [`Self::Every`]'s and [`ERhoS`].
     Rho,
+    /// Every one of them: [`Self::Whole`]'s, [`ERhoS`] and [`RootThirdS`]
+    /// at [`AVERAGED_ROOT`] by `k3_averaged`.
+    All,
+}
+
+/// [`thirds_at`] at `dw_casscf_cubic.json`'s point at β = 10 over
+/// coordinate 2, the carbon's z, at [`Thirds::All`], built once for the
+/// binary: the plan the dynamic cubic's gate cases share.
+pub(crate) fn one_coordinate() -> &'static Plan<Run> {
+    static PLAN: OnceLock<Plan<Run>> = OnceLock::new();
+    PLAN.get_or_init(|| {
+        let start = Instant::now();
+        let plan = thirds_at(
+            "dw_casscf_derivatives.json",
+            10.0,
+            ("sto-3g", "dw_casscf_cubic.json"),
+            (&[2], Thirds::All),
+        );
+        println!("the shared plan in {:.2} s", start.elapsed().as_secs_f64());
+        plan
+    })
 }
 
 /// What [`plan`] runs past [`CpS`].
@@ -2956,7 +2978,10 @@ fn run(
     (cubic, harness): (Option<Weighting>, bool),
     past: Past,
 ) -> Plan<Run> {
-    let paths = matches!(past, Past::Paths | Past::Thirds(_, Thirds::Whole));
+    let paths = matches!(
+        past,
+        Past::Paths | Past::Thirds(_, Thirds::Whole | Thirds::All)
+    );
     fb_core_gpu::check_library().unwrap();
     let At {
         molecule,
@@ -3050,13 +3075,16 @@ fn run(
         Past::Thirds(_, Thirds::WithZ) => {
             dag.add(ZCubicS).add(RootStoreS::<BODY_ROOT>).add(ZThirdS);
         }
-        Past::Thirds(_, Thirds::Whole) => {
+        Past::Thirds(_, which @ (Thirds::Whole | Thirds::All)) => {
             dag.add(ZCubicS).add(RootStoreS::<BODY_ROOT>).add(ZThirdS);
             dag.add(RootCubicS::<BODY_ROOT>)
                 .add(RootThirdS::<BODY_ROOT, false>);
             dag.add(RootCubicS::<AVERAGED_ROOT>)
                 .add(RootStoreS::<AVERAGED_ROOT>);
             dag.add(RootThirdS::<AVERAGED_ROOT, false>);
+            if which == Thirds::All {
+                dag.add(ERhoS).add(RootThirdS::<AVERAGED_ROOT, true>);
+            }
         }
         Past::Thirds(_, which) => {
             if which == Thirds::Rho {

@@ -21,7 +21,9 @@
 //! - the total against `cubic`.
 //!
 //! The products are host arithmetic on each root's path, so the gate
-//! checks them at β = 10 over the whole tensor. The total reads every
+//! checks them at β = 10 over the whole tensor, in the plan the family's
+//! gate cases share ([`one_coordinate`]: the paths do not depend on its
+//! coordinate); from a plan of its own they are slow. The total reads every
 //! root's runs over every coordinate: the whole tensors at β = 3 and 10
 //! are slow, the nightly's (`docs/testing.md`, "Slow cases"), and they
 //! check the products too.
@@ -45,7 +47,7 @@ use serde_json::Value;
 
 use crate::casscf_dw_plan::{
     AVERAGED_ROOT, BODY_ROOT, CpS, RootCubicS, RootThirdS, Run, Scalars, TOLERANCE, Thirds,
-    ZCubicS, ZS, ZThirdS, ZxS, case_of, paths_at, scalars, thirds_at,
+    ZCubicS, ZS, ZThirdS, ZxS, case_of, one_coordinate, paths_at, scalars, thirds_at,
 };
 
 /// The harness.
@@ -139,7 +141,20 @@ fn products_match(plan: &Plan<Run>, h: &Value) {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+fn the_products_match_the_harness_in_the_shared_plan() {
+    let plan = one_coordinate();
+    let (_, h) = case_of(HARNESS, plan.bus().shared.beta);
+    converged(plan);
+    products_match(plan, &h);
+}
+
+/// Slow ("Slow cases"): the gate checks the products in the shared plan.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
 fn the_products_match_the_harness_at_beta_10() {
+    if fast_tests() {
+        return;
+    }
     let (_, h) = case_of(HARNESS, 10.0);
     let start = Instant::now();
     let plan = paths_at("dw_casscf_derivatives.json", 10.0, ("sto-3g", HARNESS));

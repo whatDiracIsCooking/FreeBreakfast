@@ -18,10 +18,12 @@
 //!   by `k2_averaged`, `k1` and `k0` at z = 0 in the same run to [`PATH`]
 //!   of their largest element.
 //!
-//! The gate runs β = 10 over coordinate 2, the carbon's z, and checks its
-//! one entry (2, 2, 2). Coordinates 2 and 4, the carbon's z and the
-//! oxygen's y, and the `2³` entries over them, and the whole tensor at
-//! β = 10 are slow, the nightly's (`docs/testing.md`, "Slow cases").
+//! The gate checks β = 10's one entry (2, 2, 2) at coordinate 2, the
+//! carbon's z, in the plan the family's gate cases share
+//! ([`one_coordinate`]). The same entry from a plan of its own,
+//! coordinates 2 and 4, the carbon's z and the oxygen's y, and the `2³`
+//! entries over them, and the whole tensor at β = 10 are slow, the
+//! nightly's (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -35,9 +37,11 @@ use std::time::Instant;
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 
+use fb_core_gpu::flow::Plan;
+
 use crate::casscf_dw_plan::{
-    AVERAGED_ROOT, BODY_ROOT, CpS, ERhoS, RootCubicS, RootThirdS, TOLERANCE, Thirds, case_of,
-    thirds_at,
+    AVERAGED_ROOT, BODY_ROOT, CpS, ERhoS, RootCubicS, RootThirdS, Run, TOLERANCE, Thirds, case_of,
+    one_coordinate, thirds_at,
 };
 
 /// The harness.
@@ -56,10 +60,8 @@ fn read(file: &str) -> Vec<f64> {
 }
 
 /// D_xyz E_ρ at `beta` over the entries whose indices are all in
-/// `coordinates`, against the harness's roots combined at ρ, and
-/// `mixture`'s groups against the roots' own.
+/// `coordinates`, from a plan of its own.
 fn e_rho_matches_the_harness(beta: f64, coordinates: &[usize]) {
-    let (_, h) = case_of(HARNESS, beta);
     let start = Instant::now();
     let plan = thirds_at(
         "dw_casscf_derivatives.json",
@@ -68,8 +70,16 @@ fn e_rho_matches_the_harness(beta: f64, coordinates: &[usize]) {
         (coordinates, Thirds::Rho),
     );
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
+    e_rho_matches(&plan);
+}
+
+/// D_xyz E_ρ in `plan` over the entries whose indices are all in its
+/// coordinates, against the harness's roots at its β combined at ρ, and
+/// `mixture`'s groups against the roots' own.
+fn e_rho_matches(plan: &Plan<Run>) {
     let s = &plan.bus().shared;
-    let (n3, r) = (3 * s.n_atom(), s.roots());
+    let (_, h) = case_of(HARNESS, s.beta);
+    let (n3, r, coordinates) = (3 * s.n_atom(), s.roots(), &s.coordinates);
     let residual = max_abs(&plan.output(CpS).residuals);
     assert!(
         residual <= TOLERANCE,
@@ -136,7 +146,17 @@ fn e_rho_matches_the_harness(beta: f64, coordinates: &[usize]) {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+fn e_rho_matches_the_harness_in_the_shared_plan() {
+    e_rho_matches(one_coordinate());
+}
+
+/// Slow ("Slow cases"): the gate checks the entry in the shared plan.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
 fn e_rho_matches_the_harness_at_beta_10_at_one_coordinate() {
+    if fast_tests() {
+        return;
+    }
     e_rho_matches_the_harness(10.0, &[2]);
 }
 
