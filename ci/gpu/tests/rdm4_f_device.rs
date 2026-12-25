@@ -47,7 +47,7 @@ use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part_mut};
 use fb_core_gpu::testing::{download, upload};
-use oracles::space::{RAS_SPACES, Ras};
+use oracles::space::{LOWER_SPACES, RAS_SPACES, Ras};
 use oracles::{host_sigma, host_trans_rdm3};
 
 /// A random unit vector of `dim`.
@@ -389,8 +389,8 @@ fn run_ras(budget: &Budget<'_>, gpu: &GpuResources, ras: &Ras, c: &[f64], f: &[f
     got
 }
 
-/// Over the four RAS spaces, at a seeded random unit vector of the space
-/// and a seeded random symmetric f zeroed between its subspaces: dm4f
+/// Over the four RAS spaces and the four under a lower limit on RAS1's
+/// holes, at a seeded random unit vector of the space and a seeded random symmetric f zeroed between its subspaces: dm4f
 /// within 1e-12 of the largest element of the host's operator product over
 /// the whole CAS sector on the embedded vector.
 #[test]
@@ -400,10 +400,10 @@ fn rdm4_f_over_a_ras_space_matches_the_cas_sectors_product() {
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for spec in RAS_SPACES {
+    for spec in RAS_SPACES.into_iter().chain(LOWER_SPACES) {
         let ras = Ras::new(spec);
         let mut rng =
-            Seeded::splitmix64(6506 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.3.0) as u64);
+            Seeded::splitmix64(6506 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.3.1) as u64);
         let c = unit(ras.space.dimension(), &mut rng);
         let f = ras.zeroed_between(&random_f(spec.0, &mut rng));
         let got = run_ras(&budget, &gpu, &ras, &c, &f);
@@ -429,7 +429,7 @@ fn at_f_one_rdm4_f_over_a_ras_space_is_n_dm3() {
         let ras = Ras::new(spec);
         let n = spec.0;
         let mut rng =
-            Seeded::splitmix64(6507 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.3.0) as u64);
+            Seeded::splitmix64(6507 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.3.1) as u64);
         let c = unit(ras.space.dimension(), &mut rng);
         let one: Vec<f64> = (0..n * n)
             .map(|k| if k % (n + 1) == 0 { 1.0 } else { 0.0 })

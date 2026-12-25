@@ -47,8 +47,9 @@
 //! **Over a restricted space** (`docs/rasscf.md`, "The space"), the α
 //! copy carrying its tables ([`DeviceStringSet::upload_space`]), the
 //! vectors are the space's, the concatenation of its class-pair blocks,
-//! and M's D is gathered over the rows of the **extended space**, one more
-//! hole in RAS1 and one more electron in RAS3: every K with
+//! and M's D is gathered over the rows of the **extended space**, one hole
+//! fewer in RAS1 than its least and one more than its most, and one more
+//! electron in RAS3: every K with
 //! `⟨K|E_vw|c⟩ ≠ 0` for c in the space is one of them, so the sum through
 //! K is complete for two vectors of the space. γ reads D on the space's
 //! rows alone, so it takes its own gather over them after M's
@@ -64,6 +65,11 @@
 //! adjoints, which are not built over a space. [`rdm4_f`] takes one through
 //! [`trans_rdm3`], F|c⟩ its part inside the space: exact for the f its
 //! caller zeroes between RAS subspaces, which keeps F|c⟩ in the space.
+//! Each is between two vectors of one space. Two spaces' vectors take
+//! [`trans_rdm1`] alone, over a space that holds both
+//! ([`Space::embed`](crate::strings::Space::embed)): γ has no
+//! intermediate, where a sum through K can need more than one hole below
+//! the ket's least.
 //!
 //! **[`Layout::Symmetric`] halves the gather and the syrk.** For a vector
 //! symmetric under the swap of the two strings, over one set for both

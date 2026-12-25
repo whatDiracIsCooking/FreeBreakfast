@@ -4,7 +4,8 @@
 //! start from a solve's own roots, and S² on a vector against the host
 //! oracle (`oracles/`); and over a restricted space (`docs/rasscf.md`,
 //! "The CI"), the roots of `ras_direct_spin1.json`'s cases against the
-//! masked `fci.direct_spin1` and S² against the oracle over the space.
+//! masked `fci.direct_spin1`, those at one hole at least against a dense
+//! P H P, and S² against the oracle over the space.
 //!
 //! The bars, by analysis (`docs/casscf.md`, "The bars"):
 //!
@@ -519,36 +520,47 @@ fn s2_on_a_vector_matches_the_host_oracle() {
 }
 
 /// The sets of a restricted space of N_α and N_β in n orbitals, RAS1 and
-/// RAS3 of `n1` and `n3`, at most `holes` holes and `electrons` electrons,
-/// built at one more of each, and the space and its extended space.
+/// RAS3 of `n1` and `n3`, `fewest` to `holes` holes and at most `electrons`
+/// electrons, built at one more of each, and the space and its extended
+/// space.
 fn restricted(
     n: usize,
     (na, nb): (usize, usize),
     (n1, n3): (usize, usize),
-    (holes, electrons): (usize, usize),
+    (fewest, holes, electrons): (usize, usize, usize),
 ) -> (StringSet, StringSet, (Space, Space)) {
     let set = |e| StringSet::restricted(n, e, n1, n3, holes + 1, electrons + 1).unwrap();
     let (alpha, beta) = (set(na), set(nb));
-    let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
-    let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
+    let space = Space::new(&alpha, &beta, fewest, holes, electrons).unwrap();
+    let below = fewest.saturating_sub(1);
+    let extended = Space::new(&alpha, &beta, below, holes + 1, electrons + 1).unwrap();
     (alpha, beta, (space, extended))
 }
 
 /// The cases of `ras_direct_spin1.json`, each a solve of its stored roots'
 /// count over its space and its integrals (`direct_spin1.json`'s case it
-/// names), with the roots' energies and the sector's ⟨S²⟩.
-fn ras_jobs() -> Vec<(Job, Vec<f64>, f64)> {
+/// names), with the roots' energies and the sector's ⟨S²⟩. With `lower`,
+/// over the spaces of its `lower_limit` in their stead: a case's limits
+/// and `min_holes`, and the dense P H P's roots.
+fn ras_jobs(lower: bool) -> Vec<(Job, Vec<f64>, f64)> {
     let read = |name: &str| -> serde_json::Value {
         let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     };
     let spin1 = cases();
     let doc = read("ras_direct_spin1.json");
-    doc["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|case| {
+    let cases = doc["cases"].as_array().unwrap();
+    let limited = doc["lower_limit"].as_array().unwrap();
+    let of = |name: &serde_json::Value| cases.iter().find(|c| c["name"] == *name).unwrap();
+    // Each case and what overrides its space and its roots.
+    let picked: Vec<_> = if lower {
+        limited.iter().map(|l| (of(&l["case"]), Some(l))).collect()
+    } else {
+        cases.iter().map(|c| (c, None)).collect()
+    };
+    picked
+        .into_iter()
+        .map(|(case, limit)| {
             let int = |key: &str| case[key].as_u64().unwrap() as usize;
             let ras: Vec<usize> = (case["ras"].as_array().unwrap().iter())
                 .map(|x| x.as_u64().unwrap() as usize)
@@ -557,16 +569,30 @@ fn ras_jobs() -> Vec<(Job, Vec<f64>, f64)> {
                 int("n_orbitals"),
                 (int("n_alpha"), int("n_beta")),
                 (ras[0], ras[2]),
-                (int("max_holes"), int("max_electrons")),
+                (
+                    limit.map_or(0, |l| l["min_holes"].as_u64().unwrap() as usize),
+                    int("max_holes"),
+                    int("max_electrons"),
+                ),
             );
-            assert_eq!(spaces.0.dimension(), int("dimension"));
+            let dimension = &limit.unwrap_or(case)["dimension"];
+            assert_eq!(spaces.0.dimension() as u64, dimension.as_u64().unwrap());
             let source = spin1
                 .iter()
                 .find(|c| c["name"] == case["integrals"])
                 .unwrap();
-            let want: Vec<f64> = (case["roots"].as_array().unwrap().iter())
-                .map(|r| r["energy"].as_f64().unwrap())
-                .collect();
+            let energy = |r: &serde_json::Value| r["energy"].as_f64().unwrap();
+            let want: Vec<f64> = match limit {
+                Some(l) => (l["energies"].as_array().unwrap().iter())
+                    .map(|e| e.as_f64().unwrap())
+                    .collect(),
+                None => case["roots"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(energy)
+                    .collect(),
+            };
             let job = Job {
                 name: case["name"].as_str().unwrap().to_owned(),
                 alpha,
@@ -585,17 +611,13 @@ fn ras_jobs() -> Vec<(Job, Vec<f64>, f64)> {
         .collect()
 }
 
-/// Over each space of `ras_direct_spin1.json` (three singlets, among them
-/// one over an empty RAS1 and one over an empty RAS3, the triplet in
-/// M_s = 1 and the doublet, N_α ≠ N_β), every stored root within 1e-10
-/// hartree of the masked `fci.direct_spin1`'s at a residual of 1e-12
-/// relative to `max |H̃_ii|`, each ⟨S²⟩ the sector's at 1e-8; and a solve
-/// from its own roots returns after one iteration at the same energies.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_restricted_roots_match_the_masked_fci() {
+/// Over each of `count` spaces of `cases`, every reference root within
+/// 1e-10 hartree at a residual of 1e-12 relative to `max |H̃_ii|`, each ⟨S²⟩
+/// the sector's at 1e-8; and a solve from its own roots returns after one
+/// iteration at the same energies.
+fn restricted_roots(cases: Vec<(Job, Vec<f64>, f64)>, count: usize) {
     let (mut jobs, mut wants) = (Vec::new(), Vec::new());
-    for (job, want, s2) in ras_jobs() {
+    for (job, want, s2) in cases {
         let (space, _) = job.spaces.as_ref().unwrap();
         assert!(
             space.blocks().len() > 1,
@@ -605,7 +627,7 @@ fn the_restricted_roots_match_the_masked_fci() {
         jobs.push(job);
         wants.push((want, s2));
     }
-    assert_eq!(jobs.len(), 5, "every case of the fixture");
+    assert_eq!(jobs.len(), count, "every case of the fixture");
     let names: Vec<String> = jobs.iter().map(|j| j.name.clone()).collect();
     let results = run(jobs);
     for ((name, (want, s2)), result) in names.iter().zip(&wants).zip(&results) {
@@ -634,6 +656,25 @@ fn the_restricted_roots_match_the_masked_fci() {
     }
 }
 
+/// [`restricted_roots`] over each space of `ras_direct_spin1.json` (three
+/// singlets, among them one over an empty RAS1 and one over an empty RAS3,
+/// the triplet in M_s = 1 and the doublet, N_α ≠ N_β), against the masked
+/// `fci.direct_spin1`'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_restricted_roots_match_the_masked_fci() {
+    restricted_roots(ras_jobs(false), 5);
+}
+
+/// [`restricted_roots`] at one hole at least, over the four of
+/// `ras_direct_spin1.json`'s cases with a RAS1, against the dense
+/// diagonalization of P H P, H built element by element.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn under_a_lower_limit_the_roots_are_the_dense_ones() {
+    restricted_roots(ras_jobs(true), 4);
+}
+
 /// S² of a random block of two vectors of a space within 1e-12 of the
 /// largest element of the oracle's over the space, on the five spaces of
 /// `ras_direct_spin1.json` and on larger ones: (4, 4) in 8 orbitals at one
@@ -643,12 +684,12 @@ fn the_restricted_roots_match_the_masked_fci() {
 #[ignore = "tier 4: needs a GPU"]
 fn s2_over_a_space_matches_the_host_oracle() {
     let k = 2;
-    let mut jobs: Vec<Job> = ras_jobs().into_iter().map(|(job, _, _)| job).collect();
+    let mut jobs: Vec<Job> = ras_jobs(false).into_iter().map(|(job, _, _)| job).collect();
     for (n, sector, subspaces, limits) in [
-        (8, (4, 4), (2, 2), (1, 1)),
-        (9, (5, 3), (3, 3), (2, 2)),
-        (10, (5, 5), (3, 3), (2, 2)),
-        (8, (6, 2), (3, 0), (2, 0)),
+        (8, (4, 4), (2, 2), (0, 1, 1)),
+        (9, (5, 3), (3, 3), (0, 2, 2)),
+        (10, (5, 5), (3, 3), (0, 2, 2)),
+        (8, (6, 2), (3, 0), (0, 2, 0)),
     ] {
         let (alpha, beta, spaces) = restricted(n, sector, subspaces, limits);
         jobs.push(Job {

@@ -573,8 +573,8 @@ impl Spans {
         lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Spans> {
         let (holes, electrons) = (spec.max_holes(), spec.max_electrons());
-        let space = Space::new(alpha, beta, holes, electrons)?;
-        let extended = Space::new(alpha, beta, holes + 1, electrons + 1)?;
+        let space = Space::new(alpha, beta, 0, holes, electrons)?;
+        let extended = Space::new(alpha, beta, 0, holes + 1, electrons + 1)?;
         Spans::over(
             (device, pinned),
             dims,

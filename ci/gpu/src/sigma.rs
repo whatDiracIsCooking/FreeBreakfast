@@ -70,10 +70,10 @@
 //! **Over a restricted space** (`docs/rasscf.md`, "The space";
 //! [`SigmaSpans::restricted`]) a vector is the concatenation of the
 //! space's class-pair blocks ([`Space`]), and the first gather runs over
-//! the rows of the **extended space**, one more hole in RAS1 and one more
-//! electron in RAS3: every K with `⟨K|E_vw|c⟩ ≠ 0` for c in the space is
-//! one of them, so the sum through K is complete. G is over the extended
-//! rows, and the second gather writes σ over the space's own. A row's
+//! the rows of the **extended space**, one hole fewer in RAS1 than its
+//! least and one more than its most, and one more electron in RAS3: every
+//! K with `⟨K|E_vw|c⟩ ≠ 0` for c in the space is one of them, so the sum
+//! through K is complete. G is over the extended rows, and the second gather writes σ over the space's own. A row's
 //! determinant is found by a search over its space's block firsts, and a
 //! target's element through the class-pair lookup, a target outside the
 //! space it reads skipped: the tables are the α set's device copy's
@@ -218,8 +218,8 @@ impl SigmaSpans {
     /// use fb_core_gpu::budget::Layout as Scratch;
     ///
     /// let set = StringSet::restricted(6, 2, 2, 2, 2, 2).unwrap();
-    /// let space = Space::new(&set, &set, 1, 1).unwrap();
-    /// let extended = Space::new(&set, &set, 2, 2).unwrap();
+    /// let space = Space::new(&set, &set, 0, 1, 1).unwrap();
+    /// let extended = Space::new(&set, &set, 0, 2, 2).unwrap();
     /// let sigma = SigmaSpans::restricted(&mut Scratch::new(), &set, &set, (&space, &extended))
     ///     .unwrap();
     /// assert_eq!(sigma.dim(Layout::Full), 17);

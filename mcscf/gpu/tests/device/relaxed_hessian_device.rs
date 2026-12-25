@@ -170,7 +170,7 @@ impl Reference {
                     StringSet::new(a, self.n_alpha).unwrap(),
                     StringSet::new(a, self.n_beta).unwrap(),
                 );
-                let one = || Space::new(&alpha, &beta, 0, 0).unwrap();
+                let one = || Space::new(&alpha, &beta, 0, 0, 0).unwrap();
                 let spaces = (one(), one());
                 (alpha, beta, spaces)
             }
@@ -179,8 +179,8 @@ impl Reference {
                 let set =
                     |e| StringSet::restricted(a, e, n1, n3, holes + 1, electrons + 1).unwrap();
                 let (alpha, beta) = (set(self.n_alpha), set(self.n_beta));
-                let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
-                let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
+                let space = Space::new(&alpha, &beta, 0, holes, electrons).unwrap();
+                let extended = Space::new(&alpha, &beta, 0, holes + 1, electrons + 1).unwrap();
                 (alpha, beta, (space, extended))
             }
         }
