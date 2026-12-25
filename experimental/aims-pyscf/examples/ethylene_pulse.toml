@@ -12,7 +12,7 @@ states = 2
 
 [dynamics]
 initial_state = 0          # S0; the pulse makes the child on S1
-mode = "vector"            # "crude", the default, takes no field
+mode = "vector"            # the README's rows'; without this key and the next, "crude"
 elements = "centres"
 propagator = "orthonormal"
 dt = 1.875                 # the substeps resolve the gap: 5 is within 1 % of it (README)

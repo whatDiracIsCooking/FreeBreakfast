@@ -117,7 +117,9 @@ pub struct Settings {
     pub carry: Carry,
     /// The frame of the couplings and of the overlap with the carried point.
     pub frame: Frame,
-    /// PySCF's own threads (`lib.num_threads`), the one thread option.
+    /// PySCF's own threads (`lib.num_threads`). numpy's and scipy's BLAS do not
+    /// follow it: theirs are `OMP_NUM_THREADS`, read as numpy is loaded, so set
+    /// for the process (#7101).
     pub threads: usize,
     /// The cold start's RHF energy tolerance.
     pub scf_conv_tol: f64,

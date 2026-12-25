@@ -49,19 +49,20 @@ the propagator, and a file names another.
 
 | Setting | Default | Use | Why (sections of `measurements.md`) |
 |---|---|---|---|
-| Mode | none | `Crude` | On pyrazine it is 0.047 and 0.061 from the grid in the two populations (rms over 120 fs), and over the same samples at the same evaluations to 2 % `Vector` 0.147 and 0.228 and `Overlap` 0.180 and 0.278 ("The modes at the TBFs' own centres, and the cap"). Three of four drawn models with a bath side with it over both, and the fourth is undecided ("The choice of mode on the family"). On the cuts it is no better than they are, and on the cone its lead is under two standard errors |
+| Mode | none | `Crude` | On pyrazine it is 0.047 and 0.061 from the grid in the two populations (rms over 120 fs), and over the same samples at the same evaluations to 2 % `Vector` 0.147 and 0.228 and `Overlap` 0.180 and 0.278 ("The modes at the TBFs' own centres, and the cap"). Three of four drawn models with a bath side with it over both, and the fourth is undecided ("The choice of mode on the family"). On the cuts it is no better than they are, and about three times as far off where the wide one is crossed from its lower state ("A pulse on the wide cut"); on the cone its lead is under two standard errors |
 | `Elements` | `Centroid` | `Centres` where `Vector` or `Overlap` is run on a real backend | 6.3 and 3.5 times fewer evaluations on the cone for 2e-4 in the population, and no nearer or further on pyrazine by more than a standard error in `Vector` ("Elements from the TBFs' own centres"). `Crude` has its own |
 | `Propagator` | `Midpoint` | `Orthonormal { cut: 1e-6 }` with `Crude` | Keeps the norm to rounding and runs a near-dependent basis. `Midpoint` loses 1.3e-4 of the norm on the wide cut at dt = 2, and 6.4 % on ethylene at dt = 10 (`experimental/aims-pyscf/README.md`, "Mode `Crude`"). No table shows a better population from one TBF. A swarm wants a cut of 1e-3: at 1e-6 the cuts' lattices of 33 fail, at 1e-3 they are within 0.010 of the grid ("Where a refusal looks, and why 33 fails"), and drawn sets of 33 are on the wide cut at 1e-3 and on the narrow at 1e-2 alone ("`span` off and the cut at 1e-3, elsewhere") |
 | Refusal rule, `Spawning::span` | on | on | From one TBF the two rules are within a standard error ("The engine on pyrazine"). For a swarm it is the wrong one; off, with the cut above, is the one that settled |
 | `Spawning::tested` | `Spawn` | `Spawn` | On the cuts `Path` changes 1 row of 24, and `Entry` lowers the largest error on one and raises it on the other, at up to 1.5 times the evaluations ("Where a refusal looks, and why 33 fails") |
 | `Spawning::cap` | 20 | 20; 40 or 60 where the evaluations can be paid | Pyrazine's samples fill it at 20, 40 and 60. From 20 to 60 the error falls by a quarter, 0.043 to 0.033 and 0.050 to 0.039, for 2.3 times the evaluations ("The modes at the TBFs' own centres, and the cap"). At 100 it is no smaller than at 60, for 1.4 times those ("What the rest of the samples' error is") |
+| `Spawning::repeats`, `overlap_cap` | as many as an overlap of 0.6 allows | the same | Of four rules for where and when a region's children are made it is the nearest on pyrazine; more of them, as an overlap of 0.9 allows, double the error ("What the rest of the samples' error is") |
 | `Selection` | none | none | On pyrazine in mode `Crude` it saves 3 to 24 % of the evaluations and needs 1.6 to 3.5 times the samples, whatever the `epsilon` ("Selection in mode `Crude`"); on the cone 20 to 27 % for 1.7 times ("Selection on the cone") |
-| `Settings::prune` | none | none | On pyrazine it finds two dead TBFs in 30 samples and saves nothing ("Pruning dead TBFs"). On ethylene to t = 400 none could be removed at its default `time` (`experimental/aims-pyscf/README.md`, "The ensemble again, three ways") |
+| `Settings::prune` | none | none | On pyrazine it finds two dead TBFs in 30 samples and saves nothing ("Pruning dead TBFs"). On ethylene none could be removed by t = 400 at its default `time`, and at three states 3 were in eight samples to 50 fs, at most 1.5e-4 of the norm ("The ensemble again, three ways" and "The ethylene ensemble to 50 fs", `experimental/aims-pyscf/README.md`). It makes room under a full cap |
 | `Settings::flip` | `Refuse` | `Refuse` for samples; `Follow` to run a lattice on the symmetry plane | It removes the refusal and not the error: followed, the cone's lattices of 1, 3 and 5 put everything below, 0.41 to 0.42 over the grid ("A state that exchanges whole"). On two drawn models every sample then finishes, and the errors with the lost ones in are smaller in eleven comparisons of twelve and larger by a tenth of a standard error in one, where the rule asked for none ("The flips followed, on models 0 and 3") |
 | `Settings::norm_step`, `norm_run` | none | none by the tables; `norm_run` at the drift an answer can stand, to end a run past it | No table was run with either. `Midpoint` can lose 6.4 % of the norm and go on (the row of the propagator); a bound makes that a refusal ("Refused steps retried finer") |
 | `Settings::substeps` | 1 | 1; 4 where the electronic step is dear | "What the amplitude step costs" |
-| `Spawning::potential_threshold` | none | 0.05 or less for a crossing by a potential, with `beside`; for a pulse an eighth or less of its coupling's peak over the gap | With children beside the first the population that crosses is the grid's to 0.003 at 0.07 and under, and swings by up to 0.09 from 0.1 to 0.2 ("A crossing by a potential"). A child of the pulse joins where the threshold is passed and loses the pulse before it (`experimental/aims-pyscf/README.md`, "Under a light pulse") |
-| `Spawning::beside` | none | three each side at an overlap of 0.85, for a crossing by a potential | One child leaves the population 0.065 short of the grid, seven 0.0002 at a threshold of 0.05; at 0.1, by the same elements, for 8.7 times the evaluations ("A crossing by a potential"). One crossing of one coordinate, no other |
+| `Spawning::potential_threshold` | none | 0.05 or less for a crossing by a potential, with `beside`; for a pulse an eighth or less of its coupling's peak over the gap | With children beside the first the population that crosses is the grid's to 0.003 at 0.07 and under, and swings by up to 0.09 from 0.1 to 0.2, by 0.023 in mode `Crude` ("A crossing by a potential"). A child of the pulse joins where the threshold is passed and loses the pulse before it (`experimental/aims-pyscf/README.md`, "Under a light pulse") |
+| `Spawning::beside` | none | three each side at an overlap of 0.85, for a crossing by a potential | One child leaves the population 0.065 short of the grid, seven 0.0002 at a threshold of 0.05; at 0.1, by the centroid, for 8.7 times the evaluations; in mode `Crude` 3.9 times, 11312 a sample for 2937 ("A crossing by a potential"). One crossing of one coordinate, no other |
 | Start | one TBF | independent samples | No swarm tried on pyrazine is nearer in both populations, and none converges there; on the cuts' lattices one does, at a cut of 1e-3 ("Where a refusal looks, and why 33 fails"), and it does not on the cone or pyrazine ("`span` off and the cut at 1e-3, elsewhere") |
 
 **What the choice rests on.** Five models with a bath carry the choice of mode:
@@ -78,10 +79,13 @@ over the samples that reach the end, which up to 9 of 50 on a drawn model do not
 on models 0 and 3 it is made again with the flips followed, over all 50, and says the
 same ("The choice of mode on the family", "The flips followed, on models 0 and 3").
 
-**The fourth round (milestone 143) changed no default.** It built `flip`, `tested`,
-`parent_floor`, `prune`, `potential_threshold`, a field and a batch of evaluations,
-and measured them, the selections and the choice of mode. What kept each as it was,
-and what would move it:
+**Neither the fourth round (milestone 143) nor the fifth (145) changed a default.**
+The fourth built `flip`, `tested`, `parent_floor`, `prune`, `potential_threshold`, a
+field and a batch of evaluations, and measured them, the selections and the choice of
+mode. The fifth gave mode `Crude` a potential and a field, built `norm_step`,
+`norm_run`, `repeats`, `overlap_cap`, the wall-time limit and the stop file, and
+measured the cap, the place of a child, the flips and a swarm's cut. What kept each
+as it was, and what would move it:
 
 - **Mode `Crude`** stands on more than it did: three drawn models of four beside
   pyrazine, and none against. The samples a flip takes do not weaken it: with `flip`
@@ -89,6 +93,15 @@ and what would move it:
   sides with it as before and 0 stays undecided at the bar.
 - **`flip`** would be `Follow` for samples if no error of those rows were larger with
   the lost samples in than without them. One of twelve is, by 0.0007, so it stays.
+  `Follow` would not have saved the three ethylene samples that a flip's refusal
+  stopped: their states went out of the space and not into one another
+  (`experimental/aims-pyscf/README.md`, "The ethylene ensemble to 50 fs").
+- **The cap** stays 20. By the paired criterion set before the rows, 100 is no better
+  than 60, nor than 20 (0.0070 ± 0.0052 in S1), and 60 is better than 20 in S1 alone,
+  0.0100 ± 0.0042 ("What the rest of the samples' error is"). Nor would an exact engine
+  reach the packet's grid from these samples: it would be 0.030 and 0.029 off, and of the
+  engine's error that average accounts for a share in one case of four, the lower state
+  at the cap of 20 ("What the samples' average can reach").
 - **`tested`** failed the criterion set before its rows were run, a lower largest
   error on both cuts. `Entry` is worth another look only with the cut below settled.
 - **The cut of 1e-3** with `span` off mends both cuts' lattices, but it was picked
@@ -98,9 +111,13 @@ and what would move it:
   nor the cone or pyrazine, whose swarms fill the cap
   ("`span` off and the cut at 1e-3, elsewhere"). It is advice for a swarm and no default.
 - **`prune` and a selection:** on pyrazine the first saves nothing and the second
-  less than the samples it adds. Ten ethylene samples to t = 400 say nothing of
-  pruning: the first child joins at t = 300, and the default waits 200. A model whose
-  products part, run well past its passage, would decide both.
+  less than the samples it adds. On ethylene pruning has nothing to act on by t = 400,
+  and at three states took 3 TBFs in eight samples to 50 fs, 1.5e-4 of the norm at the
+  most (`experimental/aims-pyscf/README.md`, "The ethylene ensemble to 50 fs"): safe
+  there, and a place freed under a full cap, but no run without it to say what it saves.
+  A model whose products part, run well past its passage, would decide both.
+- **`norm_step` and `norm_run`** have tests and no row. By `Orthonormal` nothing was
+  projected out in any run of "The engine on pyrazine", so there a bound ends nothing.
 - **The propagator** stays `Midpoint` in the engine, where the other modes' outputs
   rest on it, and orthonormal with `Crude` in `aims-pyscf`. Ethylene's time step
   supports the second: it is the nearer to the rows at dt = 2.5 at every coarser
@@ -110,6 +127,34 @@ and what would move it:
   already: it is the farther from `d · v` in 48 of 54 steps, does not improve with
   dt, saves no CASSCF, and between S1 and S2 its integral is 39 % short
   (`experimental/aims-pyscf/README.md`, "Boys diabats along a passage").
+
+**A crossing by a potential and a pulse, mode `Crude` beside `Vector`** (#7070, #7076;
+"A crossing by a potential", "A pulse on the wide cut"). Both on one coordinate;
+populations, the grid's last. With seven `Vector` is from the centres, and for the
+crossing after the pulse by `Quadrature(7)`; under the pulse `Crude`'s populations are
+its frozen states':
+
+| | `Vector` | `Crude` | grid |
+|---|---|---|---|
+| The potential, one child, threshold 0.1 | 0.4193 | 0.4193 | 0.4848 |
+| Seven, threshold 0.05 | 0.4846 | 0.4811 | 0.4848 |
+| Seven, threshold 0.1 | 0.4584 | 0.4872 | 0.4848 |
+| Seven, threshold 0.15, the farthest of 0.02 to 0.2 | 0.5723 | 0.5075 | 0.4848 |
+| The pulse, threshold 0.02, at its end | 0.1235 ± 0.0057 | 0.1283 ± 0.0071 | 0.1308 |
+| After it the crossing from the lower state, t = 900 | 0.3365 ± 0.0047 | 0.5048 ± 0.0036 | 0.3800 |
+| The same with no pulse | 0.3127 ± 0.0062 | 0.5193 ± 0.0037 | 0.3594 |
+
+- **Neither coupling is a reason against `Crude`.** Each takes the overlap a pair has
+  anyway and no evaluation. By one child the two modes are one row, short by the one
+  child. By seven `Crude` is the less sensitive to the threshold, for the energy
+  between children of different momenta, which `Vector` has under `Quadrature(7)`
+  alone, for 23 times the evaluations.
+- **The crossing by `d_IJ` after the pulse is one,** on this cut. From the lower state `Crude` puts
+  0.1248 too many above with the pulse and 0.1599 without, and `Vector` 0.0435 and
+  0.0467 too few. A packet that comes back meets its intersection from there (item 3
+  below).
+- **`Crude` asks the smaller step under a pulse:** from dt = 0.25 to 20 its population
+  moves by 0.0055 and `Vector`'s by 0.0020.
 
 **What it does not do.**
 
@@ -130,6 +175,12 @@ and what would move it:
 - **One child, the default, is too few for a slow crossing by a potential:** 0.419
   crosses where the grid has 0.485. `Spawning::beside` mends it ("A crossing by a
   potential").
+- **It has given no molecule's lifetime.** Of eight ethylene samples at three states five
+  reached 50.1 fs. The other three stopped, one with 0.81 on S0, so what is left is
+  short of S0: read the average to the first stop, S1 = 0.791 ± 0.095 at 27.8 fs, and
+  after it with its count of samples. `aims analyze` offers a fit over such a curve all
+  the same, whose error holds no stop (`experimental/aims-pyscf/README.md`, "The ethylene
+  ensemble to 50 fs").
 - **It gives no coherence.** Independent samples have none, and a swarm's
   `⟨ψ(0)|Ψ(t)⟩` and its density's node behind an intersection are not to be
   relied on.
@@ -141,7 +192,15 @@ and what would move it:
 
 **What is not known**, in order of value:
 
-1. What the engine's own part of the error of independent samples is. On pyrazine the same
+1. How a run is to pass a step across which the CASSCF changes solution (#7107). It ended
+   three of ethylene's eight samples, at weights from 1e-4 to 0.060 of the norm, and five
+   more such steps were taken in silence, by TBFs of 5.9e-3 at the most. A TBF's energy
+   alone does not tell one: it moves by 1.2e-3 hartree in one of the five and by 2.3e-3
+   in a passage. Its state leaving the space of all of them may. A refusal is no way past
+   it: it stops more samples, those with S0 in them first, and of the three steps
+   refused only one is smooth in ten parts
+   (`experimental/aims-pyscf/README.md`, "The ethylene ensemble to 50 fs").
+2. What the engine's own part of the error of independent samples is. On pyrazine the same
    samples each run exactly are 0.030 and 0.029 from the packet's grid, since together
    they have twice its variance (`note.md` §10), and the engine is 0.040 and 0.036 from
    them, 0.035 and 0.028 at a cap of 60 ("What the samples' average can reach"). That
@@ -150,43 +209,62 @@ and what would move it:
    the samples' error is"). Those were read against the packet, where the two parts
    can cancel, and not against the exact samples. A start that averages to the packet
    is not known either: no draw of single Gaussians of its width does.
-2. Why no mode follows a packet that comes back. The one such model of five is the
+3. Why no mode follows a packet that comes back. The one such model of five is the
    one undecided, at 2.13 and 1.96 standard errors over 50 samples, and the samples
    a root flip takes are not what is missing: followed, S1 at 77 fs is still 0.61 to
    0.64 where the grid's is 0.24 ("The flips followed, on models 0 and 3"). More
-   samples would decide the mode there and not mend that.
-3. Whether a swarm on the cone or pyrazine settles where the cap leaves it room. With
-   `span` off and the cut at 1e-3 it does not at a cap of 60: 33 TBFs are two to five
-   times as far off as 9, with 27 children to their 51. And whether a cut of 1e-2,
-   the best of three on the narrow cut's drawn sets, is the one for the wide cut and
-   for the lattices ("`span` off and the cut at 1e-3, elsewhere").
-4. How much of a drawn set's error is the step's. A lattice of 15's is all but
-   0.005 (−0.108 to −0.004 at dt/4 on the narrow cut); at 33, at the cut 1e-6, a
-   smaller step did not help.
+   samples would decide the mode there and not mend that. The wide cut crossed from
+   its lower state, where the modes miss to either side ("A pulse on the wide cut"), is
+   a passage of that kind in one coordinate; whether it is the same error is not shown.
+4. What a molecule's budget costs its answer. Ethylene at three states is run at a cap
+   of 10 and `Λ_spawn` = 5e-3: the cap filled in seven samples of eight, from
+   t = 690 at the earliest, and then refused 19 to 223 spawns
+   (`experimental/aims-pyscf/README.md`, "The ethylene ensemble to 50 fs"). No sample ran
+   at another cap, nor the ensemble at another threshold; on sample 9 the threshold moved
+   S1 at t = 580 by 0.003, neither value known to be the better ("What a 100 fs sample
+   costs", there).
 5. Where mode `Crude`'s population settles in dt on a molecule. On ethylene S0 at
    t = 100 still moves by 0.010 to 0.011 from dt = 5 to 2.5, most of it with the
    repeated children, whose times move with dt. All those rows but one were made
    before the orbitals' axes turned with the molecule (#6836), which moved that one by
-   0.0024 (`experimental/aims-pyscf/README.md`, "The time step").
-6. Whether children beside the first (`Spawning::beside`) do as well at a crossing by
+   0.0024 (`experimental/aims-pyscf/README.md`, "The time step"). Under a pulse on the
+   wide cut it moves with dt two to three times as much as `Vector`; the turn of its
+   `S⁻¹`, left on a line, may be why ("A pulse on the wide cut").
+6. Whether a swarm on the cone or pyrazine settles where the cap leaves it room. With
+   `span` off and the cut at 1e-3 it does not at a cap of 60: 33 TBFs are two to five
+   times as far off as 9, with 27 children to their 51. And whether a cut of 1e-2,
+   the best of three on the narrow cut's drawn sets, is the one for the wide cut and
+   for the lattices ("`span` off and the cut at 1e-3, elsewhere").
+7. How much of a drawn set's error is the step's. A lattice of 15's is all but
+   0.005 (−0.108 to −0.004 at dt/4 on the narrow cut); at 33, at the cut 1e-6, a
+   smaller step did not help.
+8. Whether children beside the first (`Spawning::beside`) do as well at a crossing by
    a potential in several coordinates, or one passed twice: they are measured on one
    passage of one coordinate. A child of a pulse and one by a `d_IJ` get none.
-7. Whether a selection or pruning pays on a system that comes apart. On pyrazine,
-   which is bound, neither does, a selection up to an `epsilon` of 1e-3; ethylene's
-   ten samples were too short for pruning at its default to act.
-8. Whether a cap above 60 changes the cone, most of whose swarms from 3 TBFs on
-   reach it.
-9. Whether a child tested at its entry helps where little is spawned: on the cuts
-   `Tested::Entry` takes the narrow lattice of 3 from −0.488 to +0.006 and is no
-   better at the largest. `Spawning::parent_floor` is not measured.
-10. The spread of a pyrazine swarm, one draw a row.
-11. An intersection met head on, its flips followed, with more TBFs than the cap:
+9. Whether a selection or pruning pays on a system that comes apart. On pyrazine,
+   which is bound, neither does, a selection up to an `epsilon` of 1e-3; on ethylene
+   pruning took 3 TBFs in eight samples, and was not run beside none
+   (`experimental/aims-pyscf/README.md`, "The ethylene ensemble to 50 fs").
+10. Whether a cap above 60 changes the cone, most of whose swarms from 3 TBFs on
+    reach it.
+11. Whether a child tested at its entry helps where little is spawned: on the cuts
+    `Tested::Entry` takes the narrow lattice of 3 from −0.488 to +0.006 and is no
+    better at the largest. `Spawning::parent_floor` is not measured.
+12. An intersection met head on, its flips followed, with more TBFs than the cap:
     the lattices of 9 and 15 reach it, and in mode `Overlap` they straddle the grid.
-12. What the turns' loop among three TBFs costs (`note.md`, "Orbitals that
+13. What the turns' loop among three TBFs costs (`note.md`, "Orbitals that
     follow the nuclei"): the overlaps in mode `Crude` are a Gram matrix but
     for it. Its angle was measured, its effect on a run was not.
-13. The Boys rate between states of like dipoles, where the property does not
+14. The Boys rate between states of like dipoles, where the property does not
     separate them: no such pair was run.
+
+**Answered by the fifth round,** and so off the list: how far the samples' average is
+from the packet with no engine in it (item 2); what the modes do on the samples
+a flip takes (`Crude` the nearest in both populations of both models, over 12 and 10
+samples: "The flips followed, on models 0 and 3"); whether the cut of 1e-3 serves
+elsewhere (one model of six) and the spread of a pyrazine swarm (two draws of 9
+are 0.068 and 0.051 off in S1, two of 33 0.221 and 0.297: "`span` off and the cut at
+1e-3, elsewhere").
 
 ## What a backend must provide
 
@@ -196,7 +274,7 @@ and what would move it:
 | `Overlaps` | mode `Crude` | `between`: the overlap of two carried points' states |
 | `Persist` | a checkpoint | the carried point as bytes, and the backend's own state |
 | `Electronic::evaluate_batch` | speed alone | a step's independent evaluations at once; by default one after another |
-| `Point::dipoles` | a field, modes `Vector` and `Overlap` | the N × N dipole matrices, in the signs of the states as returned |
+| `Point::dipoles` | a field, every mode | the N × N dipole matrices, in the signs of the states as returned |
 | `Point::potential`, `derivative_coupled` | states left undiagonalised against each other, every mode | a real symmetric `W_IJ`, and which pairs have a `d_IJ` |
 
 **A step**, M TBFs on N states, P_s pairs on one state and P_x on two, less the
@@ -246,7 +324,9 @@ the earliest open coupling region; a checkpoint writes each in hex.
 carried QD-NEVPT2 step's rows (`experimental/step_redundancy/redundancy.md`,
 "L-RSB SA(2)-CAS(12,12)"), and an overlap under a second. 300 evaluations a
 sample are then 3.3 hours, so it is a tool for short passages or smaller active
-spaces until an evaluation is much cheaper.
+spaces until an evaluation is much cheaper. A sample past its passage takes more:
+ethylene's sample 9 at three states 760 in 29.5 fs, at a cap of 10
+(`experimental/aims-pyscf/README.md`, "What a 100 fs sample costs").
 
 **The port** to a backend over `fb-steps`:
 
@@ -260,7 +340,7 @@ spaces until an evaluation is much cheaper.
 | #6766, #6767, #6768 | replays at another geometry, if #6765's table says they pay |
 | #6769, #6770 | a checkpoint that writes a carried point once; couplings over several pairs of one run |
 
-**What the fourth round adds to it**, the last three rows of the traits' table, none
+**What the fourth round added to it**, the last three rows of the traits' table, none
 needed by a first run:
 
 - **A batch of evaluations** (#6982), one worker process a card, over `pool` ("A batch
@@ -273,7 +353,43 @@ needed by a first run:
   state's of a CASSCF; `fb-ci` has the transition density they need.
 - **A potential coupling** (#6984), the spin-orbit elements between the singlets and
   the triplets of one state average, after #6464. A triplet's three real components
-  are three states of the engine, each in a block of its own.
+  are three states of the engine, each in a block of its own. The engine now takes it
+  in mode `Crude` too, with children beside the first, both of which #6984 was written
+  before.
+
+**What the fifth round adds:**
+
+- **Three states** are what ethylene's ensemble is run at, and what methaniminium needs
+  to have both the states its S1 can be, in CAS(4,3). In modes
+  `Vector` and `Crude` a TBF then asks for two couplings a step, so #6770 comes before
+  an ensemble. The states have to be of one spin: PySCF's default
+  penalty let a triplet into the three (`experimental/aims-pyscf/README.md`,
+  "Settings"). `fb-ci` lifts every higher spin by twice 1 hartree and refuses a root of
+  another, so nothing is owed there.
+- **The labels turn with the molecule.** #6761 and #6762 are written for orbitals whose
+  axes stay in the laboratory. `aims-pyscf`'s turn since #6836, in the overlap and in
+  the coupling that is its derivative (`note.md`, "Orbitals that follow the nuclei"), as
+  mode `Crude`'s runs take it.
+- **Which solution a sample starts on** (#7132). At two states methaniminium's
+  lowest average has σ and π* at six samples of ten, from each of three starts, and π
+  and π* at the other four, and nothing in a run says so (`experimental/aims-pyscf/README.md`,
+  "A second molecule"). A backend has to say what its active orbitals are beside the
+  ones it was asked to carry.
+- **Whether it is still on that solution** (#7107), first among these for a run past its
+  passage. The change ended three ethylene samples of eight as a root flip, and passed
+  five times unseen (`experimental/aims-pyscf/README.md`, "The ethylene ensemble to
+  50 fs"). The engine has to refuse such a step by its own name, and a backend over
+  `fb-steps` will meet it too: in two of the three the warm call itself went over.
+- **No cold retry.** `aims-pyscf` answers a warm call that stalls from the RHF. On a
+  molecule with two solutions that may be the other one, as it was for the third of those
+  samples, whose own solution was still there in ten smaller steps; with an active space
+  chosen by hand it would be (#6758). `NotConverged` goes to the run, whose
+  `Settings::refine` takes the step finer. A start beside its convergence bar goes by its last
+  bits (`experimental/aims-pyscf/README.md`, "Worker processes"), so two runs' counts of
+  refusals are not to be compared where the sums are not the same to the bit.
+- **Runs that stop**: the limit, the stop file and their exit statuses are in
+  `aims-pyscf`'s driver, whose file, ensemble and analysis know no PySCF. They move
+  here (#7133), and an ensemble on a card follows (#7134).
 
 ## Build and run
 
@@ -284,7 +400,7 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 231 tests, 8 min in debug on 2 shared cores
+cargo test --locked                                # 236 tests, 5 min in debug on 2 cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
