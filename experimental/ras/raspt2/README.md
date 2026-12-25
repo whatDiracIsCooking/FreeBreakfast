@@ -125,9 +125,8 @@ goldens' determinant blocks (`h0_<class>`, `sigma_<P>_<Q>` in
 `tools/emit/raspt2_reference.py`, which adds XDW and RMS to the
 multistate case (`nh3_str2_631g_ras121_sa2_multistate`); the data
 README's "`caspt2/`", "The RAS cases", is their record. `results/goldens/`
-keeps `goldens.json`, the manifest the rows below read, and `goldens.py`
-stays for `experimental/ras/hexs/goldens.py`, which imports its helpers;
-its own `results/goldens/` arrays are gone.
+keeps `goldens.json`, the manifest the rows below read, which `goldens.py`
+wrote; its `results/goldens/` arrays are gone.
 
 **The goldens** (rows "goldens"): `goldens.py` at the block H0, each case's
 coupled total equal to `results/oracle/`'s `fock.block` one exactly (0 on

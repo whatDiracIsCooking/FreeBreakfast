@@ -61,7 +61,8 @@ def test_roots_are_the_dense_ones(name):
     norb = sum(spec["ras"])
     h, g = integrals(norb)
     energies, vectors = solver(spec).kernel(h, g, norb, NELEC, nroots=NROOTS)
-    exact, _ = space.dense(h, g, norb, NELEC, spec)
+    holes = spec["min_holes"], spec["max_holes"]
+    exact, _ = rasci.dense(h, g, norb, NELEC, spec["ras"], holes, spec["max_electrons"])
     miss = numpy.abs(numpy.array(energies) - exact[:NROOTS]).max()
     print(f"{name}: {len(exact)} singlets, roots {energies}, miss {miss:.1e}")
     assert miss < ROOTS
