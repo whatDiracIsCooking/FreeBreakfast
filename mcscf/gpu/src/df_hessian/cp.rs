@@ -31,6 +31,7 @@ use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::{RelaxedHessian, Response};
 use crate::root_rotation;
 use crate::sa_terms::Rhs;
+use crate::third_derivative::Rotations;
 use crate::zvector::{BlockSpans, Lambda, response_tolerance_for, rotating_pairs};
 
 /// What the solve reads (`fb-steps`' `casscf_hessian_response` reads it off
@@ -387,7 +388,8 @@ pub(crate) enum Mode<'m, 's> {
     /// At fixed λ^x, b^x into its stacks, then z^x by the block solve
     /// into `out`'s λ slabs.
     Cubic(&'m mut Cubic<'s>),
-    /// No solve: at the one-hot weights, the root's terms along given
+    /// No solve: at the one-hot weights, Θ over every pair (the
+    /// average's at dynamic weights), the root's terms along given
     /// columns.
     Path(&'m mut Path<'s>),
 }
@@ -674,12 +676,14 @@ pub(crate) fn cp_pass(
             let pairs = y_t.len() / n_y;
             let lambda = (&y_o[..n3 * count], &y_c[..n3 * dim * r], &y_t[..n3 * pairs]);
             let lambda = Columns::new(lambda, (count, dim * r), n3);
+            // Root s's stacks at e_s over the average's pairs, every pair
+            // (`root_path`'s), and the operator at e_s with Θ at every pair.
             let [orbital, ci, theta] = stacks.root_rhs;
             let rhs = Rhs {
                 orbital: &orbital[..n3 * count],
                 ci: &ci[..n3 * dim * r],
                 theta: &theta[..n3 * pairs],
-                weights: one_hot,
+                weights,
             };
             if let Some(first) = first.take() {
                 first(sa.first_derivatives());
@@ -690,7 +694,13 @@ pub(crate) fn cp_pass(
                 (pool, origin, n_atom),
                 held,
                 (&z.z_o, &z.z_c, z.theta),
-                (c, h, strings, part(&vectors, 0, dim * r), one_hot),
+                (
+                    c,
+                    h,
+                    strings,
+                    part(&vectors, 0, dim * r),
+                    (one_hot, Rotations::Every),
+                ),
                 (&lambda, out.columns),
                 &rhs,
                 (lxl, third, &mut []),
@@ -826,7 +836,13 @@ pub(crate) fn cp_pass(
                     (pool, origin, n_atom),
                     held,
                     (&z.z_o, &z.z_c, z.theta),
-                    (c, h, strings, part(&vectors, 0, dim * r), weights),
+                    (
+                        c,
+                        h,
+                        strings,
+                        part(&vectors, 0, dim * r),
+                        (weights, Rotations::Unequal),
+                    ),
                     (&lambda, out.columns),
                     &rhs,
                     (&mut [], &mut [], &mut []),
@@ -1025,7 +1041,13 @@ pub(crate) fn cp_pass(
         (pool, origin, n_atom),
         held,
         (&z.z_o, &z.z_c, z.theta),
-        (c, h, strings, part(&vectors, 0, dim * r), weights),
+        (
+            c,
+            h,
+            strings,
+            part(&vectors, 0, dim * r),
+            (weights, Rotations::Unequal),
+        ),
         (&columns, out.columns),
         &rhs,
         (lxl, third, lxf),

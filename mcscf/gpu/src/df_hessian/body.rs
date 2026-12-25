@@ -37,6 +37,7 @@ use crate::hessian_explicit::{self, Pieces};
 use crate::orbital_pairs::Pairs;
 use crate::root_rotation;
 use crate::zeta_terms::{self, Polarized};
+use crate::zvector::rotating_pairs;
 
 /// The body's scratch on gpu0, one layout for `mem_budget`'s declaration
 /// and the body's carving: [`hessian_explicit::Spans`]' first (its fit's
@@ -358,7 +359,11 @@ pub struct ResponseZ<'a> {
 /// Where [`body`] writes: the derivative's stacks, the seven pieces, W_PQ,
 /// D and W, and the gradient's store and its partner.
 pub struct BodyOut<'a> {
-    /// The stacks ([`HessianStacks`]).
+    /// The stacks ([`HessianStacks`]). At fixed weights a state average's
+    /// Θ stack, the average's or the root's, holds the pairs that rotate
+    /// at its weights, or, sized for every pair r < s, every pair, zero
+    /// where one does not rotate there: a root's at e_s over the average's
+    /// pairs, as [`super::root_path`] reads it.
     pub stacks: HessianStacks<'a>,
     /// The seven pieces, `9 n_atom²` each: the explicit pass's
     /// `three_center`, `coulomb_cross`, `exchange_cross` and
@@ -788,7 +793,25 @@ impl BodyTenants<'_> {
             densities,
             store: (h_store, h_partner),
         } = out;
-        let mut targets = Targets::new(stacks.reborrow(), run_scratch, stack_columns(n_atom));
+        // At fixed weights a Θ stack laid for every pair r < s takes the
+        // runs' rows of the pairs that rotate at its point, cut, and is
+        // spread again after the field's columns.
+        let nx = stack_columns(n_atom);
+        let fixed = averaged && !input.dynamic;
+        let wide = [
+            fixed && wide(stacks.rhs_theta.len(), nx, weights),
+            fixed && wide(stacks.root_rhs[2].len(), nx, input.one_hot),
+        ];
+        let mut cut = stacks.reborrow();
+        if wide[0] {
+            let rows = nx * rotating(weights);
+            cut.rhs_theta = &mut std::mem::take(&mut cut.rhs_theta)[..rows];
+        }
+        if wide[1] {
+            let rows = nx * rotating(input.one_hot);
+            cut.root_rhs[2] = &mut std::mem::take(&mut cut.root_rhs[2])[..rows];
+        }
+        let mut targets = Targets::new(cut, run_scratch, nx);
         for first_atom in (0..n_atom).step_by(most) {
             let atoms = first_atom..(first_atom + most).min(n_atom);
             let (x0, x1) = (3 * atoms.start, 3 * atoms.end);
@@ -824,6 +847,12 @@ impl BodyTenants<'_> {
         let on = (&mut *run, &mut *sigma, sets, &runs[..]);
         let at = (basis, pool, input.origin, n_atom);
         field.stacks(at, held, &mut targets, on, h_sx, (&c, n, m), fold)?;
+        if wide[0] {
+            spread(stacks.rhs_theta, nx, weights);
+        }
+        if wide[1] {
+            spread(stacks.root_rhs[2], nx, input.one_hot);
+        }
         if let (Some(rt), Some((_, dw))) = (&rt, input.mix) {
             let g = rt.h_gradients.as_deref().unwrap_or_default();
             combine(&mut stacks, (input.molecule, dw), (r, energies), g);
@@ -1005,5 +1034,38 @@ impl BodyTenants<'_> {
             &polarized,
             mixed,
         )
+    }
+}
+
+/// The pairs r < s that rotate at `weights`.
+fn rotating(weights: &[f64]) -> usize {
+    rotating_pairs(weights).filter(|&p| p).count()
+}
+
+/// Whether a Θ stack of `len` over `nx` columns is laid for every pair
+/// r < s of `weights`' roots, more than rotate at them.
+fn wide(len: usize, nx: usize, weights: &[f64]) -> bool {
+    let r = weights.len();
+    let every = r * (r - 1) / 2;
+    len == nx * every && rotating(weights) < every
+}
+
+/// A Θ stack over `nx` columns, its rows of the pairs that rotate at
+/// `weights` at its head, laid out again over every pair r < s a column,
+/// zero where a pair does not rotate.
+fn spread(theta: &mut [f64], nx: usize, weights: &[f64]) {
+    let (every, own) = (theta.len() / nx, rotating(weights));
+    // Back to front: a row moves to a place at or past its own, so none is
+    // overwritten before it is read.
+    for x in (0..nx).rev() {
+        let mut k = own;
+        for p in (0..every).rev() {
+            theta[x * every + p] = if rotating_pairs(weights).nth(p) == Some(true) {
+                k -= 1;
+                theta[x * own + k]
+            } else {
+                0.0
+            };
+        }
     }
 }

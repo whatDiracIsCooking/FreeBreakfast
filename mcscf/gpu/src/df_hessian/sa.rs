@@ -39,7 +39,7 @@ use crate::hessian_response::{Columns, DIPOLE};
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::root_rotation;
 use crate::sa_terms::{self, Rhs};
-use crate::third_derivative::{self, ThirdDerivative};
+use crate::third_derivative::{self, Rotations, ThirdDerivative};
 use crate::zvector::rotating_pairs;
 
 /// A state average's field terms by name, in the order
@@ -347,8 +347,9 @@ impl Sa<'_> {
     /// y over Λ's `n_x` columns, the field's three last), and λ^xᵀ L_λF
     /// into `lxf` (`(x, c)` at `3 x + c`): S^x, h^x and M¹ as the step
     /// filled them ([`Sa::first_derivatives`]), z from `casscf_response`'s
-    /// z_o and z_c on gpu0 and every pair's Θ in the operator's layout, [`ThirdDerivative::new`] there
-    /// at the `point`'s C, h, sets and roots at `weights`, Λᵀ T(·, Λ, z) by
+    /// z_o and z_c on gpu0 and every pair's Θ in the operator's layout,
+    /// [`ThirdDerivative::with_rotations`] there at the `point`'s C, h,
+    /// sets and roots at `weights`, Θ at `rotations`' pairs (Λ's), Λᵀ T(·, Λ, z) by
     /// [`ThirdDerivative::apply`] in batches of `k` columns, then L_xλ by
     /// [`sa_terms::Tenants::lxl`] over the same operator with `rhs`, root
     /// I's one-hot stacks (their coordinates' columns), and L_xλ Λ; then
@@ -382,12 +383,12 @@ impl Sa<'_> {
         (pool, origin, n_atom): (&HostPool, [f64; 3], usize),
         held: &mut Held<'_>,
         (z_o, z_c, theta): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>, &[f64]),
-        (c, h, sets, roots, weights): (
+        (c, h, sets, roots, (weights, rotations)): (
             Part<'_, f64>,
             Part<'_, f64>,
             (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
             Part<'_, f64>,
-            &[f64],
+            (&[f64], Rotations),
         ),
         (lambda, k): (&Columns<'_>, usize),
         rhs: &Rhs<'_>,
@@ -415,7 +416,7 @@ impl Sa<'_> {
         z[..o].copy_from_slice(&h_z_o[..o]);
         z[o..o + lambda.rows].copy_from_slice(&h_z_c[..lambda.rows]);
         let mut slot = o + lambda.rows;
-        for (value, rotates) in theta.iter().zip(rotating_pairs(weights)) {
+        for (value, rotates) in theta.iter().zip(rotations.pairs(weights)) {
             if rotates {
                 z[slot] = *value;
                 slot += 1;
@@ -426,7 +427,7 @@ impl Sa<'_> {
         drop(integrals);
 
         let terms = scope!(info, "third");
-        let mut op = ThirdDerivative::new(
+        let mut op = ThirdDerivative::with_rotations(
             manager,
             (dims, basis),
             held,
@@ -435,6 +436,7 @@ impl Sa<'_> {
             (roots, weights),
             part(&self.z, 0, size),
             &mut self.op,
+            rotations,
         )?;
         for first in (0..nx).step_by(k) {
             let kk = k.min(nx - first);

@@ -266,6 +266,7 @@ mod relaxed_hessian_device;
 mod relaxed_hessian_ras_device;
 mod root_i_dynamic_device;
 mod root_path_dynamic_device;
+mod root_path_three_roots_device;
 mod root_rotation_device;
 mod root_third_dynamic_device;
 mod rotation;
