@@ -41,9 +41,10 @@ use crate::common;
 use crate::nevpt2_cubic_qd_unequal_responses_device::{phi, quadratics};
 use crate::nevpt2_cubic_responses_device::{
     BAR, Committed, DIRECTIONS, SCHEMES, T, WEIGHTS, committed, directions, dot, first_line,
-    guarded, largest, numbers, read, residuals, symmetry,
+    guarded, numbers, read, residuals, symmetry,
     the_committed_responses_hold_and_the_guard_fails_on_a_changed_input_of, visibility,
 };
+use fb_core::primitives::max_abs;
 
 use common::fd;
 use common::nevpt2_cubic::qd::lx;
@@ -97,7 +98,7 @@ fn gradients(d: &Dynamic, vs: &[Vec<f64>], want: &[f64]) {
     for (k, a) in vs.iter().enumerate() {
         for (r, g) in d.gradients.iter().enumerate() {
             let terms: Vec<f64> = g.iter().zip(a).map(|(x, y)| x * y).collect();
-            let (got, bar) = (terms.iter().sum::<f64>(), BAR * largest(&terms));
+            let (got, bar) = (terms.iter().sum::<f64>(), BAR * max_abs(&terms));
             let off = (got - want[k * nr + r]).abs();
             println!(
                 "direction {}, root {r}: g_r·a {got:.10e}, the difference {:.10e}, off {off:.2e} \
@@ -265,10 +266,10 @@ fn writes_the_difference_references() {
             "{tag}: max |(Z, {{z_r}}, Θ)^A| {:.3e}, largest bar {:.2e}, visible at {seen:.1e} \
              bars; the first line at most {worst:.1e} of twice the bars; max |μ^A| {:.3e}, \
              largest bar {:.2e}, its z^A·g_r term visible at {mu_seen:.1e} bars",
-            largest(&s.value),
-            largest(&s.bar),
-            largest(&mu.value),
-            largest(&mu.bar)
+            max_abs(&s.value),
+            max_abs(&s.bar),
+            max_abs(&mu.value),
+            max_abs(&mu.bar)
         );
         assert!(
             seen > 10.0,
@@ -304,15 +305,15 @@ fn writes_the_difference_references() {
         record.insert(
             tag.to_owned(),
             json!({
-                "max_response": largest(&s.value),
-                "max_bar": largest(&s.bar),
+                "max_response": max_abs(&s.value),
+                "max_bar": max_abs(&s.bar),
                 "visibility": seen,
-                "residual": largest(&s.residual),
-                "outside": largest(&s.outside),
+                "residual": max_abs(&s.residual),
+                "outside": max_abs(&s.outside),
                 "max_phi": s.phi_largest,
                 "first_line": worst,
-                "max_mu": largest(&mu.value),
-                "max_mu_bar": largest(&mu.bar),
+                "max_mu": max_abs(&mu.value),
+                "max_mu_bar": max_abs(&mu.bar),
                 "mu_term_visibility": mu_seen,
             }),
         );
