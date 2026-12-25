@@ -4,15 +4,16 @@
 /// from cpp-final:src/ci/sigma/ci_symmetric.h.
 ///
 /// Determinant (a, b), a ≥ b, of a vector over one set for both spins is
-/// triangle element a (a + 1) / 2 + b; one below the triangle, a < b, is read
-/// from its mirror (b, a), and every off-diagonal element is stored scaled by
-/// √2 (kSqrt2, and kInvSqrt2 to undo it).
+/// triangle element a (a + 1) / 2 + b (math::lower_index); one below the
+/// triangle, a < b, is read from its mirror (b, a), and every off-diagonal
+/// element is stored scaled by √2 (kSqrt2, and kInvSqrt2 to undo it).
 
 #pragma once
 
-// Standard (via integral_types.h) before runtime.h: under HIP a libc++ header
-// must not follow the vendor runtime header (see primitives.h).
+// Standard (via integral_types.h and primitives.h) before runtime.h: under HIP
+// a libc++ header must not follow the vendor runtime header (see primitives.h).
 #include "integral_types.h"
+#include "primitives.h"
 
 #include <runtime.h>
 
@@ -28,7 +29,7 @@ inline constexpr double kInvSqrt2 = 0.7071067811865476;
 __device__ inline size_t triangle(const int32_t a, const int32_t b) {
   const auto hi = static_cast<size_t>(a > b ? a : b);
   const auto lo = static_cast<size_t>(a > b ? b : a);
-  return (hi * (hi + 1) / 2) + lo;
+  return math::lower_index(hi, lo);
 }
 
 /// @brief The determinant (a, b), a ≥ b, of triangle element @p element.

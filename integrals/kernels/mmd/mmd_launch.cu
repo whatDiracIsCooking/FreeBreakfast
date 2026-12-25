@@ -35,8 +35,8 @@
 
 #include "mmd/mmd.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// item_blocks and launched.
+#include "launch.cuh"
 
 #include <runtime.h>
 
@@ -157,16 +157,6 @@ static_assert(std::extent_v<decltype(record_bound_kernels), 1> == kRecordBoundMa
 static_assert(kRecordBoundMaxL == FB_RECORD_BOUND_MAX_MOMENTUM,
               "kernels/record_bound's table and FB_RECORD_BOUND_MAX_MOMENTUM disagree");
 
-// The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-// already mapped onto wwr_status.
-fb_launch_status last_launch_status() {
-  return static_cast<fb_launch_status>(wwr_get_last_error());
-}
-
-uint32_t mmd_record_blocks(const int32_t n_rec) {
-  return free_breakfast::math::idivup(static_cast<uint32_t>(n_rec), free_breakfast::kFourWarps);
-}
-
 } // namespace
 
 extern "C" fb_launch_status fb_mmd_records(const wwr_stream stream, const int32_t n_rec,
@@ -176,9 +166,9 @@ extern "C" fb_launch_status fb_mmd_records(const wwr_stream stream, const int32_
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // The C ABI's stream is the runtime's, behind a void *.
-  mmd_records_kernel<<<mmd_record_blocks(n_rec), free_breakfast::kFourWarps, 0,
+  mmd_records_kernel<<<free_breakfast::device::item_blocks(n_rec), free_breakfast::kFourWarps, 0,
                        static_cast<wwr::wwrStream_t>(stream)>>>(n_rec, *src, *out);
-  return last_launch_status();
+  return free_breakfast::device::launched();
 }
 
 extern "C" fb_launch_status fb_ordered_pair_bound(const wwr_stream stream,
@@ -198,5 +188,5 @@ extern "C" fb_launch_status fb_ordered_pair_bound(const wwr_stream stream,
   kernel<<<blocks, kThreads, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
       cls->n_rec, cls->zeta, cls->pa_x, cls->pa_y, cls->pa_z, cls->pb_x, cls->pb_y, cls->pb_z,
       cls->s, bound);
-  return last_launch_status();
+  return free_breakfast::device::launched();
 }

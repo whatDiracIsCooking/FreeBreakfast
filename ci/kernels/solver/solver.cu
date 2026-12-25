@@ -35,6 +35,9 @@
 #include "ci_symmetric.h"
 #include "solver/solver.h"
 
+// item_blocks, after the standard headers.
+#include "launch.cuh"
+
 // wwr_get_last_error(): the launch status, already mapped onto wwr_status.
 #include "runtime_api/wwr_capi_runtime_api.h"
 
@@ -44,6 +47,8 @@
 #include <runtime.h>
 
 namespace free_breakfast::ci::device {
+
+using free_breakfast::device::item_blocks;
 
 namespace {
 
@@ -214,13 +219,6 @@ __global__ void __launch_bounds__(kFourWarps)
   out[i] = 1.0 / (denominator > floor ? denominator : floor);
 }
 
-// The blocks of a one-thread-per-item launch over items, or 0 past the
-// grid's first axis.
-uint32_t blocks(const int64_t items) {
-  const int64_t count = math::idivup(items, int64_t{kFourWarps});
-  return count > int64_t{0x7fffffff} ? 0U : static_cast<uint32_t>(count);
-}
-
 // The orbitals and the two sets' counts every wrapper takes, and the one set
 // the symmetric layout asks for.
 bool shape_ok(const bool symmetric, const int32_t n, const int32_t n_alpha, const int32_t n_beta) {
@@ -268,15 +266,15 @@ extern "C" fb_launch_status fb_ci_spin_square(
   // The plain layouts read no table: a zero space.
   const fb_ci_space tables = space != nullptr ? *space : fb_ci_space{};
   if (shape == Shape::Restricted) {
-    spin_square_kernel<Shape::Restricted><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    spin_square_kernel<Shape::Restricted><<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         r, d, n, n_alpha, n_beta, alpha_links, alpha_per, beta_strings, beta_links, beta_per,
         tables, constant, shift, scale, accumulate, x, y);
   } else if (shape == Shape::Symmetric) {
-    spin_square_kernel<Shape::Symmetric><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    spin_square_kernel<Shape::Symmetric><<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         r, d, n, n_alpha, n_beta, alpha_links, alpha_per, beta_strings, beta_links, beta_per,
         tables, constant, shift, scale, accumulate, x, y);
   } else {
-    spin_square_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    spin_square_kernel<Shape::Full><<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         r, d, n, n_alpha, n_beta, alpha_links, alpha_per, beta_strings, beta_links, beta_per,
         tables, constant, shift, scale, accumulate, x, y);
   }
@@ -311,15 +309,17 @@ fb_ci_spin_diagonal(const wwr_stream stream, const bool symmetric, const int32_t
   const auto r = static_cast<int32_t>(rows);
   const fb_ci_space tables = space != nullptr ? *space : fb_ci_space{};
   if (shape == Shape::Restricted) {
-    spin_diagonal_kernel<Shape::Restricted><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
-        r, n_alpha, n_beta, strings_alpha, strings_beta, tables, constant, shift, scale, diagonal,
-        shifted);
+    spin_diagonal_kernel<Shape::Restricted>
+        <<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+            r, n_alpha, n_beta, strings_alpha, strings_beta, tables, constant, shift, scale,
+            diagonal, shifted);
   } else if (shape == Shape::Symmetric) {
-    spin_diagonal_kernel<Shape::Symmetric><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
-        r, n_alpha, n_beta, strings_alpha, strings_beta, tables, constant, shift, scale, diagonal,
-        shifted);
+    spin_diagonal_kernel<Shape::Symmetric>
+        <<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+            r, n_alpha, n_beta, strings_alpha, strings_beta, tables, constant, shift, scale,
+            diagonal, shifted);
   } else {
-    spin_diagonal_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    spin_diagonal_kernel<Shape::Full><<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         r, n_alpha, n_beta, strings_alpha, strings_beta, tables, constant, shift, scale, diagonal,
         shifted);
   }
@@ -336,7 +336,7 @@ extern "C" fb_launch_status fb_ci_precondition(const wwr_stream stream, const in
   if (n == 0) {
     return FB_LAUNCH_SUCCESS;
   }
-  precondition_kernel<<<blocks(n), free_breakfast::kFourWarps, 0,
+  precondition_kernel<<<item_blocks(n), free_breakfast::kFourWarps, 0,
                         static_cast<::wwr::wwrStream_t>(stream)>>>(n, shift, floor, shifted, out);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }

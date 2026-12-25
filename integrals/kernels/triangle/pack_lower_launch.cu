@@ -18,8 +18,9 @@
 
 #include "triangle/pack_lower.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// strided_blocks, item and launched: one thread per element, kFourWarps to a
+// block, the grid capped at kMaxBlocks and the rest grid-strided.
+#include "launch.cuh"
 
 #include <runtime.h>
 
@@ -34,8 +35,7 @@ __global__ void pack_lower_kernel(const int64_t n, const double *__restrict__ fu
                                   double *__restrict__ packed) {
   const int64_t total = (n * (n + 1)) / 2;
   const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
-  for (int64_t k = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; k < total;
-       k += stride) {
+  for (int64_t k = free_breakfast::device::item(); k < total; k += stride) {
     int64_t p = static_cast<int64_t>((sqrt((8.0 * static_cast<double>(k)) + 1.0) - 1.0) / 2.0);
     while ((p * (p + 1)) / 2 > k) {
       --p;
@@ -47,14 +47,6 @@ __global__ void pack_lower_kernel(const int64_t n, const double *__restrict__ fu
     const double lower = full[p + (n * q)];
     packed[k] = p == q ? lower : lower + full[q + (n * p)];
   }
-}
-
-// One thread per element, kFourWarps to a block, the grid capped at
-// kMaxBlocks and the rest grid-strided.
-uint32_t blocks_for(const int64_t total) {
-  const int64_t blocks = free_breakfast::math::idivup(total, int64_t{free_breakfast::kFourWarps});
-  return static_cast<uint32_t>(
-      blocks < int64_t{free_breakfast::kMaxBlocks} ? blocks : int64_t{free_breakfast::kMaxBlocks});
 }
 
 } // namespace
@@ -69,9 +61,8 @@ extern "C" fb_launch_status fb_pack_lower(const wwr_stream stream, const int32_t
   }
   const int64_t n64 = n;
   // The C ABI's stream is the runtime's, behind a void *.
-  pack_lower_kernel<<<blocks_for((n64 * (n64 + 1)) / 2), free_breakfast::kFourWarps, 0,
-                      static_cast<wwr::wwrStream_t>(stream)>>>(n64, full, packed);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  pack_lower_kernel<<<free_breakfast::device::strided_blocks((n64 * (n64 + 1)) / 2),
+                      free_breakfast::kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
+      n64, full, packed);
+  return free_breakfast::device::launched();
 }

@@ -600,7 +600,7 @@ are a convenience for passing a scalar by address to BLAS and have no Rust
 counterpart.
 
 A `.cuh` that is C++ only (templates, device functions, `block_params.h`,
-`primitives.h`) stays below the C ABI and is never mirrored.
+`primitives.h`, `launch.cuh`) stays below the C ABI and is never mirrored.
 
 ## The safe wrapper
 

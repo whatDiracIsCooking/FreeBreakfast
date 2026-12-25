@@ -20,8 +20,8 @@
 
 #include "dress/dress.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// item_blocks, item and launched, after the standard headers.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -29,6 +29,8 @@
 #include <runtime.h>
 
 namespace free_breakfast::cc::device {
+
+using free_breakfast::device::item;
 
 namespace {
 
@@ -41,17 +43,11 @@ struct Orbitals {
   int64_t ld_t;
 };
 
-// This thread's element, of a launch of kFourWarps a block.
-__device__ int64_t element() {
-  return (static_cast<int64_t>(blockIdx.x) * int64_t{kFourWarps}) +
-         static_cast<int64_t>(threadIdx.x);
-}
-
 // bt = X = B (1 + t) over the m n^2 elements, count of them.
 __global__ void __launch_bounds__(kFourWarps)
     right_kernel(const Orbitals o, const int64_t count, const double *const t,
                  const double *const b, double *const bt) {
-  const int64_t e = element();
+  const int64_t e = item();
   if (e >= count) {
     return;
   }
@@ -71,7 +67,7 @@ __global__ void __launch_bounds__(kFourWarps)
 // elements, count of them: the active rows it reads are not written.
 __global__ void __launch_bounds__(kFourWarps)
     left_kernel(const Orbitals o, const int64_t count, const double *const t, double *const bt) {
-  const int64_t e = element();
+  const int64_t e = item();
   if (e >= count) {
     return;
   }
@@ -106,9 +102,9 @@ extern "C" fb_launch_status fb_cc_dress(const wwr_stream stream, const int64_t m
     return FB_LAUNCH_SUCCESS;
   }
   // One block of threads per kFourWarps elements, on the grid's first axis,
-  // which takes 2^31 - 1 blocks: m is checked against that bound over n^2,
+  // which takes kMaxBlocksX blocks: m is checked against that bound over n^2,
   // which fits, so the product cannot overflow.
-  constexpr int64_t kMaxElements = int64_t{0x7fffffff} * int64_t{kFourWarps};
+  constexpr int64_t kMaxElements = int64_t{kMaxBlocksX} * int64_t{kFourWarps};
   if (m > kMaxElements / (n * n)) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
@@ -116,17 +112,13 @@ extern "C" fb_launch_status fb_cc_dress(const wwr_stream stream, const int64_t m
   // The C ABI's stream is the runtime's, behind a void *.
   const auto raw = static_cast<wwr::wwrStream_t>(stream);
   const int64_t all = m * n * n;
-  cc::device::right_kernel<<<static_cast<uint32_t>(math::idivup(all, int64_t{kFourWarps})),
-                             kFourWarps, 0, raw>>>(o, all, t, b, bt);
-  // The launch just enqueued, as a status: the C ABI's own
-  // wwr_get_last_error(), whose wwr_status values are fb_launch_status's
-  // positive range.
-  const auto right = static_cast<fb_launch_status>(wwr_get_last_error());
+  cc::device::right_kernel<<<device::item_blocks(all), kFourWarps, 0, raw>>>(o, all, t, b, bt);
+  const fb_launch_status right = device::launched();
   const int64_t virtual_rows = m * int64_t{n_vir} * n;
   if (right != FB_LAUNCH_SUCCESS || virtual_rows == 0 || n_act == 0) {
     return right;
   }
-  cc::device::left_kernel<<<static_cast<uint32_t>(math::idivup(virtual_rows, int64_t{kFourWarps})),
-                            kFourWarps, 0, raw>>>(o, virtual_rows, t, bt);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  cc::device::left_kernel<<<device::item_blocks(virtual_rows), kFourWarps, 0, raw>>>(
+      o, virtual_rows, t, bt);
+  return device::launched();
 }

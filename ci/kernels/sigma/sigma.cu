@@ -40,6 +40,9 @@
 #include "ci_symmetric.h"
 #include "sigma/sigma.h"
 
+// item_blocks, after the standard headers.
+#include "launch.cuh"
+
 // wwr_get_last_error(): the launch status, already mapped onto wwr_status.
 #include "runtime_api/wwr_capi_runtime_api.h"
 
@@ -49,6 +52,8 @@
 #include <runtime.h>
 
 namespace free_breakfast::ci::device {
+
+using free_breakfast::device::item_blocks;
 
 namespace {
 
@@ -466,13 +471,6 @@ __global__ void __launch_bounds__(kFourWarps)
   y[at] = a == b ? v[ab] : kInvSqrt2 * (v[ab] + v[ba]);
 }
 
-// The blocks of a one-thread-per-item launch over items, or 0 past the
-// grid's first axis.
-uint32_t blocks(const int64_t items) {
-  const int64_t count = math::idivup(items, int64_t{kFourWarps});
-  return count > int64_t{0x7fffffff} ? 0U : static_cast<uint32_t>(count);
-}
-
 // The orbitals and the two sets' counts every table wrapper takes, and the
 // one set the symmetric layout asks for.
 bool shape_ok(const bool symmetric, const int32_t n, const int32_t n_alpha, const int32_t n_beta) {
@@ -525,15 +523,15 @@ fb_ci_gather_d(const wwr_stream stream, const bool symmetric, const int32_t n,
   // The plain layouts read no table: a zero space.
   const fb_ci_space tables = space != nullptr ? *space : fb_ci_space{};
   if (shape == Shape::Restricted) {
-    gather_d_kernel<Shape::Restricted><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    gather_d_kernel<Shape::Restricted><<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, tables, row_begin, rows,
         scale_off_diagonal, c, d);
   } else if (shape == Shape::Symmetric) {
-    gather_d_kernel<Shape::Symmetric><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    gather_d_kernel<Shape::Symmetric><<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, tables, row_begin, rows,
         scale_off_diagonal, c, d);
   } else {
-    gather_d_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    gather_d_kernel<Shape::Full><<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, tables, row_begin, rows,
         scale_off_diagonal, c, d);
   }
@@ -567,15 +565,16 @@ fb_ci_sigma_from_g(const wwr_stream stream, const bool symmetric, const int32_t 
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
   const fb_ci_space tables = space != nullptr ? *space : fb_ci_space{};
   if (shape == Shape::Restricted) {
-    sigma_from_g_kernel<Shape::Restricted><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
-        n, n_alpha, n_beta, static_cast<int32_t>(rows), alpha_links, alpha_per, beta_links,
-        beta_per, tables, e_core, c, g, sigma);
+    sigma_from_g_kernel<Shape::Restricted>
+        <<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+            n, n_alpha, n_beta, static_cast<int32_t>(rows), alpha_links, alpha_per, beta_links,
+            beta_per, tables, e_core, c, g, sigma);
   } else if (shape == Shape::Symmetric) {
-    sigma_from_g_kernel<Shape::Symmetric><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    sigma_from_g_kernel<Shape::Symmetric><<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, static_cast<int32_t>(rows), alpha_links, alpha_per, beta_links,
         beta_per, tables, e_core, c, g, sigma);
   } else {
-    sigma_from_g_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    sigma_from_g_kernel<Shape::Full><<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, static_cast<int32_t>(rows), alpha_links, alpha_per, beta_links,
         beta_per, tables, e_core, c, g, sigma);
   }
@@ -603,11 +602,12 @@ fb_ci_gather_d_strings(const wwr_stream stream, const bool symmetric, const bool
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
   const int32_t n_minor = beta_major ? n_alpha : n_beta;
   if (symmetric) {
-    gather_d_strings_kernel<Shape::Symmetric><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
-        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
-        n_minor, row_begin, rows, c, d);
+    gather_d_strings_kernel<Shape::Symmetric>
+        <<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+            n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
+            n_minor, row_begin, rows, c, d);
   } else {
-    gather_d_strings_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+    gather_d_strings_kernel<Shape::Full><<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
         n_minor, row_begin, rows, c, d);
   }
@@ -637,13 +637,14 @@ fb_ci_sigma_from_g_strings(const wwr_stream stream, const bool symmetric, const 
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
   if (symmetric) {
     sigma_from_g_strings_kernel<Shape::Symmetric>
-        <<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+        <<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
             n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
             count, static_cast<int32_t>(rows), e_core, c, g, sigma);
   } else {
-    sigma_from_g_strings_kernel<Shape::Full><<<blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
-        n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first, count,
-        static_cast<int32_t>(rows), e_core, c, g, sigma);
+    sigma_from_g_strings_kernel<Shape::Full>
+        <<<item_blocks(rows), free_breakfast::kFourWarps, 0, on>>>(
+            n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
+            count, static_cast<int32_t>(rows), e_core, c, g, sigma);
   }
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
@@ -666,7 +667,7 @@ extern "C" fb_launch_status fb_ci_diagonal(const wwr_stream stream, const int32_
   if (dets == 0) {
     return FB_LAUNCH_SUCCESS;
   }
-  const uint32_t grid = blocks(dets);
+  const uint32_t grid = item_blocks(dets);
   if (grid == 0) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
@@ -688,7 +689,7 @@ extern "C" fb_launch_status fb_ci_unpack_rdm1(const wwr_stream stream, const int
   if (n < 1 || n > kMaxOrbitals || packed == nullptr || gamma == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
-  unpack_rdm1_kernel<<<blocks(int64_t{n} * n), free_breakfast::kFourWarps, 0,
+  unpack_rdm1_kernel<<<item_blocks(int64_t{n} * n), free_breakfast::kFourWarps, 0,
                        static_cast<::wwr::wwrStream_t>(stream)>>>(n, packed, gamma);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
@@ -703,7 +704,7 @@ extern "C" fb_launch_status fb_ci_unpack(const wwr_stream stream, const int32_t 
   if (elements == 0) {
     return FB_LAUNCH_SUCCESS;
   }
-  const uint32_t grid = blocks(elements);
+  const uint32_t grid = item_blocks(elements);
   if (grid == 0) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
@@ -722,7 +723,7 @@ extern "C" fb_launch_status fb_ci_pack(const wwr_stream stream, const int32_t n_
   if (elements == 0) {
     return FB_LAUNCH_SUCCESS;
   }
-  const uint32_t grid = blocks(elements);
+  const uint32_t grid = item_blocks(elements);
   if (grid == 0) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }

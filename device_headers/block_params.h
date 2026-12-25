@@ -1,11 +1,12 @@
 /// @file
 /// @brief The build target's warp width, kWarpSize, the block kFourWarps,
-/// the block limit kMaxThreads, the grid-axis limit kMaxBlocks and the
-/// warps-per-block concept NumWarps, for device code.
+/// the block limit kMaxThreads, the grid-axis limits kMaxBlocks and
+/// kMaxBlocksX and the warps-per-block concept NumWarps, for device code.
 ///
 /// Forked from cpp-final:src/core/kernel/block_params.h and trimmed to what
 /// the workspace's launch wrappers use: kWarpSize, kFourWarps, kMaxThreads and
-/// NumWarps, their definitions unchanged, and kMaxBlocks, the workspace's own.
+/// NumWarps, their definitions unchanged, and kMaxBlocks and kMaxBlocksX, the
+/// workspace's own.
 /// Rust never sees any of it: the launch shape stays with the kernel
 /// (docs/gpu_layer.md, "Launch shape and dispatch").
 ///
@@ -44,6 +45,12 @@ inline constexpr uint32_t kMaxThreads = 1024;
 ///
 /// A launch that could pass it caps its grid here and strides the rest.
 inline constexpr uint32_t kMaxBlocks = 65535;
+
+/// @brief The most blocks a grid may hold on its first axis: 2^31 - 1, on
+/// both backends
+///
+/// A launch that does not stride sizes its grid against this one.
+inline constexpr uint32_t kMaxBlocksX = 0x7fffffff;
 
 static_assert(kWarpSize == 32 || kWarpSize == 64,
               "WWR_WARP_SIZE must be 32 (NVIDIA, RDNA) or 64 (CDNA)");
