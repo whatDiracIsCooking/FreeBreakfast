@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-/// Writes into[j], for each j below m, the dot product of the columns j of
+/// Writes `into[j]`, for each `j` below m, the dot product of the columns j of
 /// x and y, each n contiguous doubles at j n, on stream: an n of 0 writes
 /// zeros. Each column is summed in double by one block, each thread's
 /// share by fused multiply-adds and the shares by a tree, in an order

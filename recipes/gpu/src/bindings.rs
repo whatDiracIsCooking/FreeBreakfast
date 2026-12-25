@@ -208,7 +208,7 @@ unsafe extern "C" {
     /// launch's status. Launch errors only: a fault inside the kernel surfaces
     /// at the next synchronization.
     pub fn fb_ediis_solve(stream: wwr_stream, m: i32, ld: i32, newest: i32, energies: *const f64, traces: *const f64, gram: *const f64, scale: f64, cdiis_below: f64, ediis_above: f64, coeff: *mut f64, ediis: *mut f64, model: *mut f64) -> fb_launch_status;
-    /// Writes into[j], for each j below m, the dot product of the columns j of
+    /// Writes `into[j]`, for each `j` below m, the dot product of the columns j of
     /// x and y, each n contiguous doubles at j n, on stream: an n of 0 writes
     /// zeros. Each column is summed in double by one block, each thread's
     /// share by fused multiply-adds and the shares by a tree, in an order
