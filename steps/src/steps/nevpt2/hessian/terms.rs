@@ -24,16 +24,17 @@ use super::tenants::{WEIGHTS, copy_up};
 use crate::bus::Shared;
 use crate::steps::GPU0;
 
-/// τκ, κκ and the κ_oo rows ([`rotation_terms`]) at the Lagrangian's
-/// `adjoint`, its h̄ and Λ up into `(h_bar, lambda)` through the host end
-/// `io` and B's `b_end`, over the coordinates' stacks `(ḣ, Ḃ, κ, κ_nr)`;
-/// `end` and `work` the layout's host end and device scratch.
+/// τκ, κκ and the κ_oo rows ([`rotation_terms`]) at an MO `adjoint`, the
+/// Lagrangian's or a coupling pair's, its h̄ and Λ up into `(h_bar,
+/// lambda)` through the host end `io` and B's `b_end`, each home again
+/// after, over the coordinates' stacks `(ḣ, Ḃ, κ, κ_nr)`; `end` and
+/// `work` the layout's host end and device scratch.
 ///
 /// # Errors
 /// An upload's or [`rotation_terms`]' failure.
 ///
 /// # Panics
-/// If the host end is not home: an earlier copy failed and took it.
+/// If a host end is not home: an earlier copy failed and took it.
 #[allow(
     clippy::too_many_arguments,
     reason = "the point, the adjoint and its buffers, the stacks and the scratch"
@@ -52,14 +53,18 @@ pub(super) fn rotation<'h, D: DeviceSliceMut<f64>>(
     point_mo: (Part<'_, f64>, Part<'_, f64>),
     adjoint: &MoAdjoint<'_>,
     (h_bar, lambda): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
-    (io, b_end): (&mut Option<PinnedScratch<'h, f64>>, PinnedScratch<'_, f64>),
+    (io, b_end): (
+        &mut Option<PinnedScratch<'h, f64>>,
+        &mut Option<PinnedScratch<'_, f64>>,
+    ),
     stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     (end, work): (&mut Option<PinnedScratch<'h, f64>>, &mut D),
 ) -> Result<RotationTerms> {
     let m2 = f.n_mo() * f.n_mo();
     let host = io.take().expect("the copies' host end is home");
     *io = Some(copy_up(held, host, adjoint.h_bar, h_bar)?);
-    let _ = copy_up(held, b_end, adjoint.lambda.1, lambda)?;
+    let host = b_end.take().expect("B's host end is home");
+    *b_end = Some(copy_up(held, host, adjoint.lambda.1, lambda)?);
     rotation_terms(
         held.gpu(GPU0),
         f,
@@ -168,14 +173,24 @@ pub(super) fn l_ab(
 ///
 pub(super) fn pair<'p>(
     parts: &'p mut [f64],
-    (hvp, rotation): (&[f64], [&[f64]; 4]),
+    terms: (&[f64], [&[f64]; 4]),
     x: usize,
 ) -> &'p mut [f64] {
-    let k = hvp.len().isqrt();
     // A QD state's own, zero until it writes them.
     parts[8 * x * x..].fill(0.0);
-    let mut blocks = parts.chunks_exact_mut(x * x);
-    let [z_lxy, _, _, product, tau, kappa, koo, degenerate] =
+    let (head, rest) = parts.split_at_mut(3 * x * x);
+    rows(&mut rest[..5 * x * x], terms, x);
+    &mut head[..x * x]
+}
+
+/// The product's, the three rotation terms' and the degenerate pairs'
+/// blocks into `into`, five `x × x` blocks in [`PARTS`](super::files::PARTS)'
+/// order from `hvp`, each `k × k` row-major in its first `k²`
+/// ([`pair`]'s layout).
+pub(super) fn rows(into: &mut [f64], (hvp, rotation): (&[f64], [&[f64]; 4]), x: usize) {
+    let k = hvp.len().isqrt();
+    let mut blocks = into.chunks_exact_mut(x * x);
+    let [product, tau, kappa, koo, degenerate] =
         std::array::from_fn(|_| blocks.next().unwrap_or_default());
     for i in 0..k {
         for j in 0..k {
@@ -188,5 +203,4 @@ pub(super) fn pair<'p>(
             }
         }
     }
-    z_lxy
 }

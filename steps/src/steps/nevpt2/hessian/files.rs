@@ -130,6 +130,8 @@ pub struct Nevpt2HessianResponseOutput {
     pub(super) z_pairs: Option<HeapBuf<f64>>,
     /// [`Nevpt2HessianResponseOutput::rho_pairs`].
     pub(super) rho_pairs: Option<HeapBuf<f64>>,
+    /// [`Nevpt2HessianResponseOutput::product_pairs`].
+    pub(super) product_pairs: Option<HeapBuf<f64>>,
 }
 
 impl Nevpt2HessianResponseOutput {

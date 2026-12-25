@@ -16,7 +16,7 @@ use std::marker::PhantomData;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
+use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::{Part, part};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_core_gpu::scope;
@@ -25,11 +25,9 @@ use fb_mcscf::hessian_response::Columns;
 
 use super::e_rho::{self, ERho, ERhoTenants, Rho, X};
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
-use super::files::Nevpt2HessianResponseOutput;
 use super::qd::{Zeta, ZetaTenants};
-use super::request::Nevpt2HessianRequest;
 use super::response::Nevpt2HessianResponseStep;
-use crate::bus::{MainBus, Shared};
+use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::densities::Casscf;
@@ -226,26 +224,4 @@ pub(super) fn state_and_pairs(
         parts_at((own, sigma, held), at_pair, shares, into)?;
     }
     Ok(shares)
-}
-
-/// Under [`Nevpt2HessianRequest::coupling_pairs`], every pair's E_ρ and ζ
-/// parts on the heap, a pair's three `3 n_atom × 3 n_atom` blocks after
-/// another's; none without it.
-pub(super) fn pairs(shared: &Shared, budget: &Budget<'_>) -> Option<HeapBuf<f64>> {
-    let asked = budget.request::<Nevpt2HessianRequest>().coupling_pairs;
-    let (x, r) = (
-        3 * shared.dims.n_atom,
-        shared.options::<CasscfStep>().nroots,
-    );
-    asked.then(|| budget.heap(r * r.saturating_sub(1) / 2 * PARTS * x * x))
-}
-
-impl Nevpt2HessianResponseOutput {
-    /// At [`Nevpt2HessianRequest::coupling_pairs`] every pair's E_ρ and ζ
-    /// parts, a pair after another in row order, its `cp`, `root_hessian`
-    /// and `zeta`, `3 n_atom × 3 n_atom` each; none without it.
-    #[must_use]
-    pub fn rho_pairs(&self) -> Option<&[f64]> {
-        self.rho_pairs.as_deref()
-    }
 }

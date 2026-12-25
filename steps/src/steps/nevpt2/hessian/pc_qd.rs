@@ -13,7 +13,7 @@
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
-use fb_core_gpu::budget::{Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::nevpt2::adjoint::Functional;
@@ -28,8 +28,9 @@ use super::LIFT_BOUND;
 use super::degenerate::degenerate;
 use super::pc_uniform::{least_steps, pairing, qd_pc_uniform_product, terms};
 use super::product::Pc;
+use super::qd_pairs::QdCarve;
 use super::qd_product::{QdTerms, qd_product};
-use super::tenants::{BATCH, PcTenants};
+use super::tenants::BATCH;
 use crate::steps::GPU0;
 
 /// The mark of [`qd_pc_hessian_product`]'s refusal of a direction's
@@ -40,9 +41,10 @@ const BLOCKS: &str = "Eq. qd-pcfail";
 /// where `pc` is none, else [`qd_pc_product`] and then the terms of the
 /// degenerate pairs PC's rule recorded, `records` along the Cartesians,
 /// in the coordinates `q` ([`degenerate`] at W, every root's vector and
-/// ċ, and the weight slot), over `tenants`' spans and the pair's, `lease`'s, and `pool`'s
-/// slabs, its arguments the two's; the stacks' fourth entry the
-/// coordinates' weight slot ẇ, `None` at fixed weights.
+/// ċ, and the weight slot), over `carve`'s tenants, carved once and run
+/// again at each W, and `pool`'s slabs, its arguments the two's; the
+/// stacks' fourth entry the coordinates' weight slot ẇ, `None` at fixed
+/// weights.
 ///
 /// # Errors
 /// [`qd_product`]'s, [`qd_pc_product`]'s or [`degenerate`]'s.
@@ -62,15 +64,15 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
     roots: (&[f64], Part<'_, f64>),
     wz: (&[f64], Part<'_, f64>),
     (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    (tenants, pair, (lease, pool)): (PcTenants, [Span<f64>; 2], (&Lease<'_>, &HeldPool)),
+    (carve, pool): (&mut QdCarve<'_>, &HeldPool),
     ends: (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
     work: &mut D,
 ) -> Result<QdTerms> {
     let Some(pc) = pc else {
-        let spans = (tenants.products, pair, tenants.h_hvp, (lease, pool));
         let stacks = (h_dot, b_dot, c_dot, w_dot);
+        let tenants = (carve, pool);
         return qd_product(
-            held, f, point_mo, sigma, roots, wz, stacks, spans, ends, work,
+            held, f, point_mo, sigma, roots, wz, stacks, tenants, ends, work,
         );
     };
     if pc.uniform {
@@ -90,20 +92,12 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
             roots,
             wz,
             (h_dot, b_dot, c_dot, w_dot),
-            (tenants, lease, pool),
+            (carve, pool),
             ends,
             work,
         );
     }
     let stacks = (h_dot, b_dot, c_dot);
-    let mut info = lease.device(GPU0, tenants.info);
-    let mut host_info = Some(lease.pinned(GPU0, tenants.h_info));
-    let spans = (
-        tenants.products,
-        (&mut info, &mut host_info),
-        tenants.h_hvp,
-        (lease, pool),
-    );
     let (sigma, strings) = sigma;
     let (end, h_work) = ends;
     let (mut terms, energy) = qd_pc_product(
@@ -114,10 +108,16 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
         roots,
         wz,
         (stacks.0, stacks.1, stacks.2, w_dot),
-        spans,
+        (&mut *carve, pool),
         (&mut *end, &mut *h_work),
         &mut *work,
     )?;
+    let QdCarve {
+        info,
+        h_info: host_info,
+        degenerate: scratch,
+        ..
+    } = carve;
     if let Some(got) = degenerate(
         held,
         (f, pc),
@@ -125,8 +125,8 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
         (sigma, strings),
         (roots.1, Some((roots.0, wz.0, w_dot)), energy),
         (stacks, (records, q)),
-        (&mut lease.device(GPU0, tenants.degenerate), &mut info),
-        (end, &mut host_info, h_work, pool),
+        (scratch, info),
+        (end, host_info, h_work, pool),
         work,
     )? {
         (
@@ -151,7 +151,7 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
 /// product refuses for a block (`docs/nevpt2_hessian.md`, "PC") is taken
 /// again a direction at a time, then each pair of the coordinates refused
 /// alone with one as the other's partner, every refused block named in
-/// one error. The spans are the layout's, carved from `lease` here;
+/// one error. The tenants are `carve`'s, each host end home again after;
 /// `end`, `h_work`, `pool` and `work` its host end, host work, the base
 /// walks' slabs and device scratch. Beside the terms, E_corr\[W\] = Σ
 /// W_rs H_eff,rs at the point, the degenerate pairs' canonical energy.
@@ -181,19 +181,18 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
     (weights, vectors): (&[f64], Part<'_, f64>),
     (w, z): (&[f64], Part<'_, f64>),
     (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    ([products, paired], (info, host_info), h_hvp, (lease, pool)): (
-        [Span<f64>; 2],
-        (
-            &mut impl DeviceSliceMut<i32>,
-            &mut Option<PinnedScratch<'_, i32>>,
-        ),
-        Span<f64>,
-        (&Lease<'_>, &HeldPool),
-    ),
+    (carve, pool): (&mut QdCarve<'_>, &HeldPool),
     (end, h_work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
     work: &mut D,
 ) -> Result<(QdTerms, f64)> {
-    let (mut products, mut paired) = (lease.device(GPU0, products), lease.device(GPU0, paired));
+    let QdCarve {
+        products,
+        paired,
+        info,
+        h_info: host_info,
+        h_hvp,
+        ..
+    } = carve;
     let stacks = (h_dot, b_dot, c_dot);
     let (m2, rd, n) = (f.n_mo() * f.n_mo(), vectors.len(), weights.len());
     let bq = f.counts.aux * m2;
@@ -227,7 +226,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
             (BATCH, pc.floor, pc.lwork),
             (d.0, d.1, d.2, d_w),
             p,
-            &mut part_mut(&mut products, at, count * len),
+            &mut part_mut(&mut *products, at, count * len),
             (&mut *end, &mut *host_info, &mut *h_work, pool),
             &mut *work,
             &mut *info,
@@ -279,13 +278,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
     };
     let per_ket: Vec<Vec<[Lift; 8]>> = (got.lifts.iter()).map(|l| l.lifts.clone()).collect();
     lift_refusal(&per_ket, pc.keyed, true)?;
-    let hvp = pairing(
-        held,
-        (&products, &mut paired),
-        stacks,
-        (f, rd),
-        (lease, h_hvp),
-    )?;
+    let hvp = pairing(held, (&*products, &mut *paired), stacks, (f, rd), h_hvp)?;
     let lift_step: Vec<[Option<f64>; 8]> = (0..n)
         .map(|ket| least_steps(per_ket.iter().map(|d| &d[ket])))
         .collect();

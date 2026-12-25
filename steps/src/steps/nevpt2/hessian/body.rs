@@ -21,9 +21,9 @@ use super::e_rho;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 use super::files::Nevpt2HessianResponseOutput;
 use super::first_derivatives;
-use super::pc_qd::qd_state;
 use super::product::{Product, product};
 use super::qd;
+use super::qd_pairs::{self, QdCarve};
 use super::qd_product::{report, w_of};
 use super::response::Nevpt2HessianResponseStep;
 use super::rho_zeta;
@@ -91,13 +91,13 @@ pub(super) fn compute(
     let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
     let mut sigma = t.sigma.carve(scratch, GPU0);
     let [mut hc, mut h_mo, mut b_mo] = t.point.map(dev);
-    let b_end = integrals(
+    let mut b_end = Some(integrals(
         manager,
         (&dims.eri, &shared.basis),
         held,
         (h, c, n),
         (&mut hc, &mut h_mo, &mut b_mo, scratch.pinned(GPU0, t.h_b)),
-    )?;
+    )?);
     let point_mo = (part(&h_mo, 0, m2), part(&b_mo, 0, qm2));
     let [mut h_eff, mut eri_aa, mut ppaa, mut papa] = t.integrals.map(dev);
     let mut into = ActiveSpaceInto {
@@ -246,39 +246,46 @@ pub(super) fn compute(
     let stacks = (part(&h_dot, 0, k * m2), part(&b_dot, 0, k * qm2));
     let stacks = (stacks.0, stacks.1, part(&c_dot, 0, k * rd));
     let mut h_work = scratch.pinned(GPU0, t.h_work);
-    let product = match qd_pair.take() {
+    let ev = view.read_optional(Nevpt2EigenvectorResponseStep);
+    let kappas = (part(&kappa, 0, k * m2), part(&kappa_nr, 0, k * m2));
+    let rotating = (stacks.0, stacks.1, kappas.0, kappas.1);
+    let (q, roots) = ((&records[..], &q_rows, keyed), (weights, vector));
+    let (pc, stacks_at) = (t.pc, (stacks, rotating));
+    let at = qd_pairs::At {
+        f: &f,
+        pc,
+        q,
+        point_mo,
+        strings,
+        roots,
+        stacks: stacks_at,
+    };
+    let (product, mut qd_carve) = match qd_pair.take() {
         // W = R_P R_Pᵀ of the state's H_eff eigenvector, term (ii)'s.
         Some(pair) => {
-            let eigenvector = view.read_optional(Nevpt2EigenvectorResponseStep);
-            let w = w_of(&lagrangian, eigenvector.as_deref())?;
-            let spans = (t.pc_tenants, pair, (scratch, &out.pool));
+            let w = w_of(&lagrangian, ev.as_deref())?;
+            let mut carve = QdCarve::carve(t.pc_tenants, pair, scratch);
             let slot = dynamic.as_ref().and_then(|d| d.slot(q_rows.rows()));
-            let stacks = (stacks.0, stacks.1, stacks.2, slot.as_deref());
-            Product::Qd(qd_state(
+            let wz = (&w[..], part(&zc, 0, m2), slot.as_deref());
+            let ends = (&mut end, &mut h_work[..], &mut work);
+            let terms =
+                qd_pairs::product(held, &at, &mut sigma, wz, (&mut carve, &out.pool), ends)?;
+            (Product::Qd(terms), Some(carve))
+        }
+        None => (
+            product(
+                (t.pc, t.pc_tenants, scratch, &out.pool),
                 held,
-                (&f, t.pc, (&records, &q_rows)),
+                &f,
                 point_mo,
                 (&mut sigma, strings),
-                (weights, vector),
-                (&w, part(&zc, 0, m2)),
-                stacks,
-                spans,
-                (&mut end, &mut h_work[..]),
-                &mut work,
-            )?)
-        }
-        None => product(
-            (t.pc, t.pc_tenants, scratch, &out.pool),
-            held,
-            &f,
-            point_mo,
-            (&mut sigma, strings),
-            (vector, part(&zc, 0, m2)),
-            (stacks, (&records, &q_rows)),
-            (&mut end, &mut h_work[..], &mut work),
-        )?,
+                (vector, part(&zc, 0, m2)),
+                (stacks, (&records, &q_rows)),
+                (&mut end, &mut h_work[..], &mut work),
+            )?,
+            None,
+        ),
     };
-    out.keep_records(records);
     drop(stage);
     let stage = scope!(info, "rotation terms");
     let rotation = rotation(
@@ -287,15 +294,25 @@ pub(super) fn compute(
         point_mo,
         &lagrangian.adjoint(0),
         (&mut h_bar, &mut lambda),
-        (&mut io, b_end),
-        (
-            part(&h_dot, 0, k * m2),
-            part(&b_dot, 0, k * qm2),
-            part(&kappa, 0, k * m2),
-            part(&kappa_nr, 0, k * m2),
-        ),
+        (&mut io, &mut b_end),
+        rotating,
         (&mut end, &mut work),
     )?;
+    // Each coupling pair's, at its W^PQ and kept z^c and adjoint.
+    if let (Some(carve), Some(into), Some(ev)) = (
+        qd_carve.as_mut(),
+        out.product_pairs.as_deref_mut(),
+        ev.as_deref(),
+    ) {
+        let (bufs, tenants) = ((&mut zc, &mut h_bar, &mut lambda), (carve, &out.pool));
+        let (ends, ios) = (
+            (&mut end, &mut h_work[..], &mut work),
+            (&mut io, &mut b_end),
+        );
+        let into = (ev, (into, x));
+        qd_pairs::each_pair(held, &at, &mut sigma, bufs, tenants, ios, ends, into)?;
+    }
+    out.keep_records(records);
     drop(stage);
 
     let _terms = scope!(info, "z terms");
@@ -313,7 +330,6 @@ pub(super) fn compute(
         columns: &lambda_columns,
     };
     let mut zt = ZTerms::carve((t.op, t.terms, t.columns, t.h_lxl), scratch, z);
-    let ev = view.read_optional(Nevpt2EigenvectorResponseStep);
     let of = (&*lagrangian, ev.as_deref(), (count, rd, theta_len));
     let z_into = (&mut out.parts[..], out.z_pairs.as_deref_mut());
     zt.state_and_pairs(held, (&z_at, &mut walk), &mut io, of, z_into)?;

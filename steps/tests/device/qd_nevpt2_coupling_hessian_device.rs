@@ -16,7 +16,8 @@
 //!   at the record's step and rounding) plus [`CHECK_A`].
 //! - **The pairs' passes** at [`CouplingPairs`], `df_hessian`'s (its root
 //!   right-hand sides among them), `nevpt2_hessian_skeleton`'s and
-//!   `nevpt2_hessian_response`'s Z terms and E_ρ and ζ parts under SC:
+//!   `nevpt2_hessian_response`'s Z terms, E_ρ and ζ parts, and product
+//!   and rotation rows under SC:
 //!   every part finite under the
 //!   NaN fill and none equal to another pair's but ζ's, zero at every
 //!   pair here (no two weights equal) to within [`SAME`] of the pair's
@@ -66,8 +67,9 @@ const STATE: usize = 2;
 /// Check (a)'s allowance past twice the Richardson bar, hartree/bohr².
 const CHECK_A: f64 = 1e-7;
 /// The pairs' files: `df_hessian`'s, `nevpt2_hessian_skeleton`'s, then
-/// `nevpt2_hessian_response`'s Z terms' and E_ρ and ζ parts'.
-const PAIR_FILES: [&str; 11] = [
+/// `nevpt2_hessian_response`'s Z terms', E_ρ and ζ parts' and product
+/// and rotation rows'.
+const PAIR_FILES: [&str; 12] = [
     "casscf_pair_explicit_hessian.npy",
     "casscf_pair_hessian_metric_weight.npy",
     "casscf_pair_hessian_densities.npy",
@@ -79,6 +81,7 @@ const PAIR_FILES: [&str; 11] = [
     "nevpt2_hessian_skeleton_pairs.npy",
     "nevpt2_hessian_pair_z_terms.npy",
     "nevpt2_hessian_pair_e_rho.npy",
+    "nevpt2_hessian_pair_product.npy",
 ];
 /// The state's own parts with the request against without it, of their
 /// largest element: the same passes at the same inputs.
@@ -229,12 +232,13 @@ fn to_pairs(label: &str, output: &Path, asked: bool) -> Plan<MainBus> {
 }
 
 /// Every pair's parts of `plan`, [`PAIR_FILES`]' order, a pair's each.
-fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 11]>> {
+fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 12]>> {
     let df = plan.output(DfHessian::<Casscf>(PhantomData));
     let skeleton = plan.output(Nevpt2HessianSkeletonStep);
     let (parts, skeletons) = (df.coupling_pairs()?, skeleton.pairs()?);
     let response = plan.output(Nevpt2HessianResponseStep);
     let (z_terms, rho) = (response.z_pairs()?.to_vec(), response.rho_pairs()?.to_vec());
+    let product = response.product_pairs()?.to_vec();
     let pairs = 3;
     Some(
         (0..pairs)
@@ -255,6 +259,7 @@ fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 11]>> {
                     of(skeletons),
                     of(&z_terms),
                     of(&rho),
+                    of(&product),
                 ]
             })
             .collect(),
@@ -262,8 +267,9 @@ fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 11]>> {
 }
 
 /// The state's own E_xy pieces, skeleton, Z terms (`z_lx`, `z_third`)
-/// and E_ρ and ζ parts (`cp`, `root_hessian`, `zeta`) of `plan`.
-fn own(plan: &Plan<MainBus>) -> [Vec<f64>; 4] {
+/// E_ρ and ζ parts (`cp`, `root_hessian`, `zeta`) and product and
+/// rotation rows (`hvp` to `degenerate`) of `plan`.
+fn own(plan: &Plan<MainBus>) -> [Vec<f64>; 5] {
     let df = plan.output(DfHessian::<Casscf>(PhantomData));
     let terms = df.terms().flat_map(|(_, t)| t.iter().copied()).collect();
     let skeleton = plan.output(Nevpt2HessianSkeletonStep).skeleton().to_vec();
@@ -278,7 +284,14 @@ fn own(plan: &Plan<MainBus>) -> [Vec<f64>; 4] {
         of(&["z_lx", "z_third"]),
         of(&["cp", "root_hessian", "zeta"]),
     );
-    [terms, skeleton, z_terms, rho]
+    let rows = of(&[
+        "hvp",
+        "rotation_tau",
+        "rotation_kappa",
+        "koo_rows",
+        "degenerate",
+    ]);
+    [terms, skeleton, z_terms, rho, rows]
 }
 
 /// The pairs' passes (the module's doc): at the request every pair's
@@ -347,9 +360,15 @@ fn each_pairs_passes_are_finite_and_its_own_and_absent_without_the_request() {
     for name in PAIR_FILES {
         assert!(!plain.join(name).exists(), "{name} is not written");
     }
-    for (what, (a, b)) in ["E_xy's pieces", "the skeleton", "the Z terms", "E_ρ and ζ"]
-        .into_iter()
-        .zip(own(&asked).iter().zip(&own(&bare)))
+    for (what, (a, b)) in [
+        "E_xy's pieces",
+        "the skeleton",
+        "the Z terms",
+        "E_ρ and ζ",
+        "the product and rotation rows",
+    ]
+    .into_iter()
+    .zip(own(&asked).iter().zip(&own(&bare)))
     {
         let off = common::max_abs_difference(a, b);
         let top = max_abs(a);
