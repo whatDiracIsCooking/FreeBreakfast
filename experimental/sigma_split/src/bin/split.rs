@@ -14,7 +14,7 @@
 use fb_core::error_handling::Result;
 use fb_core::testing::{bits, relative_diff};
 use fb_core_gpu::testing::download;
-use fb_sigma_split::{Card, Case, Clock, PARTS, Part, with_card};
+use fb_sigma_split::{Card, Case, Clock, PARTS, Part, median, with_card};
 use std::time::Instant;
 
 /// The timed calls of each of the two sigmas a case.
@@ -25,12 +25,6 @@ const WARM: f64 = 1.0;
 
 /// The side of the reference square gemm.
 const SQUARE: usize = 4096;
-
-/// The middle of `values`, sorted.
-fn median(mut values: Vec<f64>) -> f64 {
-    values.sort_by(f64::total_cmp);
-    values[values.len() / 2]
-}
 
 /// One case's table; false when a check failed.
 fn run(card: &Card<'_>) -> Result<bool> {

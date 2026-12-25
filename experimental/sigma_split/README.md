@@ -15,12 +15,13 @@ and the gathers beside the card's own copy (milestone 146, #7111).
 | Lever | RTX 3080, CAS(12,12) | gfx1200, CAS(12,12) | Verdict |
 |---|---|---|---|
 | The gemm alone: the ceiling | 5.07× | 3.85× | The place to look |
-| Its flops cut 1.89×, the compressed transform's claim (#7121) | at most 1.61× (computed) | at most 1.54× (computed) | Not settled here: the gemm bounds the sigma, so #7121's condition to build it holds |
+| Its rows cut to a singlet's free coefficients, 1.89× fewer (#7121) | 1.61× (measured) | 1.74× (measured) | [`compressed.md`](compressed.md): port for a singlet; the CI solvers need a preconditioner that keeps one first |
 | Its rate raised to the card's 4096³ `Dgemm` | 1.19× (computed) | 1.18× (computed) | Not settled here: no shape was tried but the library's |
 | Both gathers alone: the ceiling | 1.21× | 1.28× | No port: under the quarter of a sigma #7122 asks for, at every size, root count and card (at most 22.1 %) |
 | Both gathers run at the card's copy rate | 1.09× (computed) | 1.03× (computed) | No port: the same row's bound, less |
 
-"Computed" is arithmetic on the tables below, not a measurement.
+"Computed" is arithmetic on the tables below, and "measured" is
+`compressed.md`'s own run.
 
 - **The gemm is a dense one at its shape's rate.** In the sigma it runs at
   361 GFLOP/s on the 3080 and 341 on the gfx1200 at CAS(12,12), where the
@@ -185,4 +186,5 @@ It takes no arguments and exits 1 when a σ is past 1e-10 relative of
 is the seeded inputs, `with_card` puts them and the library's sigma on
 GPU 0, `Card::apply` is the reference, `Clock` the scopes, and
 `Card::gemm_rate` and `Card::copy_rate` the card's rates. `build.rs` compiles
-no kernels; `experimental/rdm3_digests/build.rs` is one that does.
+every `kernels/*.cu`. `src/singlet.rs` and `src/bin/compressed.rs` are the
+first such prototype, [`compressed.md`](compressed.md) its page.
