@@ -1,84 +1,15 @@
 //! The coupled-cluster library's safe calls, on a GPU's guard and its one
-//! stream (`docs/gpu_layer.md`, "The safe wrapper"): the unpack of packed
-//! symmetric triangles into a dense block ([`unpack`]), and the
-//! t1-dressing of a batch of rows by its blocks ([`dress`]).
+//! stream (`docs/gpu_layer.md`, "The safe wrapper"): the t1-dressing of a
+//! batch of rows by its blocks ([`dress`]).
 
 use contracts::requires;
 use fb_core::error_handling::Status;
-use fb_core::primitives::checked_triangle_len;
-use fb_core::{eq, fits_i32, le};
+use fb_core::{fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
 };
-use fb_recipes::einsum::Block;
 
-use crate::{fb_cc_dress, fb_cc_unpack};
-
-/// `m` packed lower triangles of symmetric `d × d` matrices unpacked into
-/// both triangles of a block, on `gpu`'s stream: the library's
-/// [`fb_cc_unpack`], one thread an element of the block. `out`'s block is
-/// `m × d × d`, and for each row `r` and `p`, `q` of `d`
-///
-/// ```text
-/// out[r, p, q] ← packed[r d (d + 1) / 2 + p′ (p′ + 1) / 2 + q′]
-/// ```
-///
-/// with `p′ = max(p, q)` and `q′ = min(p, q)`: row `r` of `packed` is its
-/// triangle row by row, as the MO store holds `(ij|Q)` and `(ab|Q)`
-/// (`docs/memory.md`, "The MO store"). A copy, every element of the block
-/// one of `packed` bit for bit. An empty block enqueues nothing.
-/// Enqueue-only.
-///
-/// # Errors
-/// The launch's failure, or its refusal of a block of more elements than
-/// `2³¹ − 1` blocks of threads hold; a fault inside the kernel surfaces at
-/// the next sync.
-#[requires(
-    eq!(out.1.dims().len(), 3) && eq!(out.1.dims()[1], out.1.dims()[2]),
-    "the block is m × d × d"
-)]
-#[requires(fits_i32!(out.1.dims()[2]), "d fits the kernel's 32-bit one")]
-#[requires(
-    eq!(Some(packed.len()), checked_triangle_len(out.1.dims()[2]).and_then(|t| t.checked_mul(out.1.dims()[0]))),
-    "packed holds m triangles of d (d + 1) / 2"
-)]
-#[requires(le!(out.1.reach(), out.0.len()), "the block lies inside its slice")]
-#[track_caller]
-pub fn unpack(
-    gpu: &GpuResources,
-    packed: &impl DeviceSlice<f64>,
-    out: (&mut impl DeviceSliceMut<f64>, &Block),
-) -> Status {
-    let (target, to) = out;
-    if to.reach() == 0 {
-        return Ok(());
-    }
-    let _current = ScopedDevice::new(gpu.physical());
-    let target = write_address(target);
-    // Each extent and stride is at most a reach, so at most a slice's
-    // length, which is under isize::MAX.
-    let by = to.strides();
-    let strides = [by[0] as i64, by[1] as i64, by[2] as i64];
-    let (m, d) = (to.dims()[0] as i64, to.dims()[2] as i32);
-    // SAFETY: `packed` holds m triangles of d (d + 1) / 2 doubles and the
-    // block's every element, from its offset, lies inside its slice (the
-    // contracts), so the kernel's reads and writes stay inside them; the
-    // strides are three long and read before the call returns, and a
-    // Block's multi-indices reach distinct elements. `target` has no other
-    // user until the work enqueued here finishes (DeviceSliceMut's
-    // promise), so it is apart from `packed`, on the guard's live stream.
-    let launch = || unsafe {
-        fb_cc_unpack(
-            gpu.stream().raw(),
-            m,
-            d,
-            packed.as_ptr(),
-            strides.as_ptr(),
-            target.wrapping_add(to.offset()),
-        )
-    };
-    launch_status("fb_cc_unpack", launch)
-}
+use crate::fb_cc_dress;
 
 /// `m` rows `B_Q`, each `n × n` row-major over `orbitals`, `(n_frz,
 /// n_act, n_vir)` in that order, dressed into `bt` on `gpu`'s stream:

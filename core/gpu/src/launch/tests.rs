@@ -1,9 +1,11 @@
 //! [`unpack_lower`], a packed lower triangle written out as the full
 //! symmetric matrix on the device: bitwise the host's at orders 0 and 1,
 //! one ending inside a block and one past the grid's cap, every element
-//! written over a sentinel; its launcher's refusals raw, needing no
-//! device; and the safe call's length contracts, refused before anything
-//! is enqueued.
+//! written over a sentinel; [`unpack_lower_batch`], a batch of them into a
+//! strided block of a larger tensor, bitwise the host's with the rest of
+//! the tensor untouched; its launcher's refusals raw, needing no device;
+//! and the safe calls' length contracts, refused before anything is
+//! enqueued.
 
 #![allow(
     clippy::disallowed_methods,
@@ -110,24 +112,109 @@ fn the_unpack_is_the_hosts_bit_for_bit() {
     }
 }
 
-/// A negative order or a null array is refused with no device touched; an
-/// order 0 is a success whatever the pointers.
-#[test]
-fn the_launcher_refuses_a_negative_order_or_a_null_array() {
-    let dangling = NonNull::<f64>::dangling().as_ptr();
-    // SAFETY: every call below is refused, or is n 0, before it reads or
-    // writes a device pointer or touches the stream.
-    let call = |n: i32, packed: *const f64, full: *mut f64| unsafe {
-        fb_unpack_lower(null_mut(), n, packed, full)
-    };
-    assert_eq!(call(0, null(), null_mut()), FB_LAUNCH_SUCCESS);
-    assert_eq!(call(-1, dangling, dangling), FB_LAUNCH_INVALID_ARGUMENT);
-    assert_eq!(call(2, null(), dangling), FB_LAUNCH_INVALID_ARGUMENT);
-    assert_eq!(call(2, dangling, null_mut()), FB_LAUNCH_INVALID_ARGUMENT);
+/// `m` triangles of order `d` into the `m × d × d` block at `(0, at, at)`
+/// of an `m × n × n` tensor, row-major, on the host: the tensor's other
+/// elements keep `fill`.
+fn block(m: usize, d: usize, n: usize, at: usize, packed: &[f64], fill: f64) -> Vec<f64> {
+    let tri = d * (d + 1) / 2;
+    let mut out = vec![fill; m * n * n];
+    for r in 0..m {
+        for p in 0..d {
+            for q in 0..d {
+                let (hi, lo) = (p.max(q), p.min(q));
+                out[r * n * n + (at + p) * n + at + q] = packed[r * tri + hi * (hi + 1) / 2 + lo];
+            }
+        }
+    }
+    out
 }
 
-/// A triangle or a square one element short is refused, naming the kernel,
-/// and the square still holds its fill.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_batched_unpack_is_the_hosts_bit_for_bit() {
+    crate::check_library().unwrap();
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let stream = Stream::new(0);
+    let fill = f64::from_ne_bytes([SENTINEL; 8]);
+    // (m, d, n, at): rows, the triangle's order, the tensor's and the
+    // block's place in it. A whole block, one inside a larger tensor, one
+    // row of order 1, and 40 rows of order 300 into 410, whose 3,600,000
+    // elements pass the grid's cap.
+    for (m, d, n, at) in [
+        (5, 7, 7, 0),
+        (5, 7, 12, 3),
+        (1, 1, 4, 2),
+        (40, 300, 410, 110),
+    ] {
+        let host: Vec<f64> = (0..m * d * (d + 1) / 2).map(|k| k as f64 + 0.25).collect();
+        let packed = device(&budget, &stream, &host);
+        let mut out = filled::<f64>(&budget, &stream, m * n * n);
+        unpack_lower_batch(
+            &stream,
+            &packed,
+            &mut out,
+            (m, d),
+            [n * n, n, 1],
+            at * n + at,
+        )
+        .unwrap();
+        let got = read(&budget, &stream, &out);
+        let want = block(m, d, n, at, &host, fill);
+        assert!(
+            got.iter()
+                .zip(&want)
+                .all(|(g, w)| g.to_bits() == w.to_bits()),
+            "m {m}, d {d} in {n} at {at}: the device's block is not the host's"
+        );
+    }
+}
+
+/// A negative extent or stride, an `m d²` past `i64`, or a null array is
+/// refused with no device touched; an empty block is a success whatever the
+/// pointers.
+#[test]
+fn the_launcher_refuses_a_negative_extent_or_a_null_array() {
+    let dangling = NonNull::<f64>::dangling().as_ptr();
+    // SAFETY: every call below is refused, or is an empty block, before it
+    // reads or writes a device pointer or touches the stream.
+    let call = |m: i64, d: i32, packed: *const f64, s: [i64; 3], out: *mut f64| unsafe {
+        fb_unpack_lower(null_mut(), m, d, packed, s[0], s[1], s[2], out)
+    };
+    let tight = [4, 2, 1];
+    assert_eq!(call(0, 2, null(), tight, null_mut()), FB_LAUNCH_SUCCESS);
+    assert_eq!(call(1, 0, null(), tight, null_mut()), FB_LAUNCH_SUCCESS);
+    assert_eq!(
+        call(-1, 2, dangling, tight, dangling),
+        FB_LAUNCH_INVALID_ARGUMENT
+    );
+    assert_eq!(
+        call(1, -1, dangling, tight, dangling),
+        FB_LAUNCH_INVALID_ARGUMENT
+    );
+    for s in [[-1, 2, 1], [4, -1, 1], [4, 2, -1]] {
+        assert_eq!(
+            call(1, 2, dangling, s, dangling),
+            FB_LAUNCH_INVALID_ARGUMENT
+        );
+    }
+    assert_eq!(
+        call(i64::MAX, 2, dangling, tight, dangling),
+        FB_LAUNCH_INVALID_ARGUMENT
+    );
+    assert_eq!(
+        call(1, 2, null(), tight, dangling),
+        FB_LAUNCH_INVALID_ARGUMENT
+    );
+    assert_eq!(
+        call(1, 2, dangling, tight, null_mut()),
+        FB_LAUNCH_INVALID_ARGUMENT
+    );
+}
+
+/// A triangle or a square one element short, or a block one element past
+/// its slice, is refused, naming the kernel, and the square still holds its
+/// fill.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_short_slice_is_refused_before_anything_is_enqueued() {
@@ -144,6 +231,16 @@ fn a_short_slice_is_refused_before_anything_is_enqueued() {
     let messages = [
         refusal(|| drop(unpack_lower(&stream, n, &short_packed, &mut full))),
         refusal(|| drop(unpack_lower(&stream, n, &packed, &mut short_full))),
+        refusal(|| {
+            drop(unpack_lower_batch(
+                &stream,
+                &packed,
+                &mut full,
+                (1, n),
+                [n * n, n, 1],
+                1,
+            ));
+        }),
     ];
     for m in &messages {
         assert!(

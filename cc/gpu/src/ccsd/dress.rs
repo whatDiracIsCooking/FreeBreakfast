@@ -26,17 +26,18 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, PartMut, Ring,
     part, part_mut, split_at_mut,
 };
+use fb_core_gpu::launch::unpack_lower_batch;
 
 use fb_recipes::einsum::{Block, contract, permute};
 
-use crate::{dress, unpack};
+use crate::dress;
 
 /// The dress phase of a closed-shell DF-CCSD turn on one GPU, cut from the
 /// device bytes its caller grants: the batch width, in aux rows.
 ///
 /// A task is a batch of aux rows of the MO store: the batch's rows of the
 /// three blocks go up packed as the store holds them and are unpacked on
-/// the device ([`unpack`]) into dense `n_mo × n_mo`
+/// the device ([`unpack_lower_batch`]) into dense `n_mo × n_mo`
 /// matrices `B_Q`, in the order frozen, active occupied, virtual; the
 /// batch is dressed by "The dressing"'s blocks ([`dress`]),
 /// `Σ_b B_Q,pb t_j^b` into the active occupied columns and then
@@ -949,15 +950,17 @@ impl DressPhase {
         let [t_occ, vo, t_vir] = self.packed_rows();
         let batch = [m, n, n];
         let (occ, rest) = (m * t_occ, m * (t_occ + vo));
-        unpack(
-            gpu,
-            &part(packed, 0, occ),
-            (b, &Block::of(&batch, &[0, 0, 0], &[m, n_occ, n_occ])),
-        )?;
-        unpack(
-            gpu,
+        let rows = [n * n, n, 1];
+        let stream = gpu.stream();
+        unpack_lower_batch(stream, &part(packed, 0, occ), b, (m, n_occ), rows, 0)?;
+        let virtual_block = n_occ * n + n_occ;
+        unpack_lower_batch(
+            stream,
             &part(packed, rest, m * t_vir),
-            (b, &Block::of(&batch, &[0, n_occ, n_occ], &[m, v, v])),
+            b,
+            (m, v),
+            rows,
+            virtual_block,
         )?;
         // (ai|Q) at a + v i: B_Q,ia as it lies, and B_Q,ai transposed.
         let mixed = part(packed, occ, m * vo);

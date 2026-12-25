@@ -100,10 +100,10 @@ only in review. Each library exports two entries,
 `core/kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_CORE_ABI_VERSION` is 2, `FB_RECIPES_ABI_VERSION` is 22,
+reaches (`FB_CORE_ABI_VERSION` is 3, `FB_RECIPES_ABI_VERSION` is 22,
 `FB_INTEGRALS_ABI_VERSION` is 38, `FB_LOCALIZATION_ABI_VERSION` is 2,
 `FB_MP2_ABI_VERSION` is 3, `FB_CI_ABI_VERSION` is 24 and
-`FB_CC_ABI_VERSION` is 3; what each bump changed is git's; `fb-doc-check`'s
+`FB_CC_ABI_VERSION` is 4; what each bump changed is git's; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
 version, a digest of the declarations the header reaches (its own, its
@@ -1105,7 +1105,7 @@ comment:
 - `libfb_localization_kernels.so`: `fb_pm_*`;
 - `libfb_mp2_kernels.so`: `fb_mp2_*`;
 - `libfb_ci_kernels.so`: `fb_ci_*`;
-- `libfb_cc_kernels.so`: `fb_cc_unpack`, `fb_cc_dress`.
+- `libfb_cc_kernels.so`: `fb_cc_dress`.
 
 `fb-doc-check`'s `doc_lists.rs` fails a function a library's bindings
 declare that this list does not name. Under CUDA each library

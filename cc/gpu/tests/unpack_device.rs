@@ -1,6 +1,7 @@
-//! `fb_cc::unpack` on GPU 0 (tier 4): packed symmetric triangles into a
-//! whole block and into a block of a larger tensor, against the host's
-//! unpack, exactly.
+//! The dress phase's unpack, `fb_core_gpu::launch::unpack_lower_batch`, on
+//! GPU 0 (tier 4): packed symmetric triangles into a whole block and into a
+//! block of a larger tensor, as the phase lays its batch, against the
+//! host's unpack, exactly.
 
 #![allow(
     clippy::disallowed_methods,
@@ -8,12 +9,11 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_cc::unpack;
 use fb_core::primitives::{lower_index, triangle_len};
 use fb_core::testing::Seeded;
 use fb_core_gpu::device::GpuResources;
+use fb_core_gpu::launch::unpack_lower_batch;
 use fb_core_gpu::testing::{download, ledger, upload};
-use fb_recipes::einsum::Block;
 
 /// `docs/rules/cc.md`, "The DF-CCSD energy": `m` packed triangles of `d × d`
 /// unpacked into an `m × d × d` block bit for bit, whole, and as the block
@@ -24,8 +24,6 @@ use fb_recipes::einsum::Block;
 #[ignore = "tier 4: needs a GPU"]
 fn the_unpack_is_the_hosts_bit_for_bit() {
     fb_core_gpu::check_library().unwrap();
-    fb_cc::check_library().unwrap();
-    fb_recipes::check_library().unwrap();
     let ledger = ledger(&[0]).unwrap();
     let gpu = GpuResources::new(0, 0);
     let budget = ledger.budget("test");
@@ -48,8 +46,15 @@ fn the_unpack_is_the_hosts_bit_for_bit() {
         }
         let d_packed = upload(&budget, 0, stream, &packed).unwrap();
         let mut d_out = upload(&budget, 0, stream, &vec![f64::NAN; expected.len()]).unwrap();
-        let block = Block::of(&[m, n, n], &[0, s, s], &[m, d, d]);
-        unpack(&held, &d_packed, (&mut d_out, &block)).unwrap();
+        unpack_lower_batch(
+            stream,
+            &d_packed,
+            &mut d_out,
+            (m, d),
+            [n * n, n, 1],
+            s * n + s,
+        )
+        .unwrap();
         let got = download(&budget, 0, stream, &d_out).unwrap();
         for (at, (g, e)) in got.iter().zip(&expected).enumerate() {
             assert!(
