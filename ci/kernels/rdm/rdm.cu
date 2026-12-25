@@ -192,6 +192,7 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
+// Not a plain transpose: the mirrored read is fused with the delta_uv term.
 __global__ void __launch_bounds__(kFourWarps)
     rdm_assemble_kernel(const int32_t n, const double *const m, const double *const gamma,
                         double *const gamma2) {
@@ -1081,6 +1082,7 @@ __global__ void __launch_bounds__(kFourWarps)
 // y[b, a], a >= b, both become (y[a, b] + sigma y[b, a]) / 2, times 1 and
 // sigma, so the diagonal counts once. One thread a triangle element, so
 // each pair is read and written by one thread alone.
+// In place, so not fb_recipes::symmetrize_in_place, which needs an m x m scratch.
 __global__ void __launch_bounds__(kFourWarps)
     rdm3_mirror_kernel(const int32_t m, const double sigma, double *const y) {
   const int64_t element = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;

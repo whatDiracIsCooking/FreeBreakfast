@@ -14,6 +14,9 @@
 // Under unpack.h's extern "C", an enqueue-only launch wrapper
 // (docs/gpu_layer.md, "From bridge to C ABI"), so the status is the C ABI's
 // wwr_get_last_error() and no vendor code crosses.
+//
+// Not fb_core_gpu::launch::unpack_lower, which writes one tight n x n
+// matrix: this writes m triangles into a strided sub-block in one launch.
 
 // Standard headers (via block_params.h and primitives.h) before the vendor
 // runtime header, which under HIP must not precede libc++.

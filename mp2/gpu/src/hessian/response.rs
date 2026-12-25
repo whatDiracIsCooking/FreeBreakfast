@@ -9,7 +9,9 @@
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, OP_N, OP_T, Part, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
@@ -17,7 +19,7 @@ use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
 use fb_recipes::congruence;
 
-use super::{dim, dot, dot_rows, fock_block, orbital_response};
+use super::{GEMM, dot, dot_rows, fock_block, orbital_response};
 
 /// gpu0, where the products run.
 const GPU0: usize = 0;
@@ -128,7 +130,7 @@ pub fn response_part(
     let (n, q) = (eri.n_ao, eri.n_aux);
     let o = nf + a;
     let n2 = n * n;
-    let dn = dim(n)?;
+    let dn = blas_extent(GEMM, n)?;
     let (eps, c_device) = (inp.eps, inp.c_device);
     let c = part(c_device, 0, n2);
     let c_act = part(c_device, n * nf, n * a);

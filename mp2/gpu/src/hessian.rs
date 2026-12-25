@@ -525,7 +525,11 @@ pub fn amplitudes_part(
     let c_act = part(c_device, n * nf, n * a);
     let c_vir = part(c_device, n * o, n * v);
     let s = sizing.atoms;
-    let (dn, dq, dav) = (dim(n)?, dim(q)?, dim(a * v)?);
+    let (dn, dq, dav) = (
+        blas_extent(GEMM, n)?,
+        blas_extent(GEMM, q)?,
+        blas_extent(GEMM, a * v)?,
+    );
 
     // The tenants, carved once.
     let gpus_n = held.all_gpus().len();
@@ -697,7 +701,7 @@ pub fn amplitudes_part(
                     OP_N,
                     OP_N,
                     dn,
-                    dim(a + v)?,
+                    blas_extent(GEMM, a + v)?,
                     dn,
                     1.0,
                     c_device,
@@ -770,7 +774,7 @@ pub fn amplitudes_part(
                 let gpu = held.gpu(GPU0);
                 gpu.stream().zero(&mut z)?;
                 if !rows.is_empty() {
-                    let (p0, na) = (rows.start, dim(rows.len())?);
+                    let (p0, na) = (rows.start, blas_extent(GEMM, rows.len())?);
                     let m1_rows = part(&m1, axis * q * q + p0, q * q - p0);
                     // Z's rows on A += M¹_k[A, :] c_Γ, then Z += M¹_k[A, :]ᵀ c_Γ[A, :].
                     gpu.gemm(
@@ -908,7 +912,7 @@ pub fn amplitudes_part(
                 OP_N,
                 OP_N,
                 dn,
-                dim(a + v)?,
+                blas_extent(GEMM, a + v)?,
                 dn,
                 1.0,
                 c_device,
@@ -1169,10 +1173,5 @@ pub fn tenants(
     t
 }
 
-/// A gemm's dimension, refused as `mp2_hessian_amplitudes`'.
-///
-/// # Errors
-/// [`blas_extent`]'s.
-pub fn dim(n: usize) -> Result<i32> {
-    blas_extent("mp2_hessian_amplitudes: a gemm's dimension", n)
-}
+/// What [`blas_extent`] names in a refused gemm dimension.
+const GEMM: &str = "mp2_hessian_amplitudes: a gemm's dimension";

@@ -8,7 +8,7 @@ use fb_cc::ccsd::hessian::response::part as traces;
 use fb_core::error_handling::Status;
 use fb_core::primitives::chunk_ranges;
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{OP_N, OP_T, part, part_mut};
+use fb_core_gpu::device::{OP_N, OP_T, blas_extent, part, part_mut};
 use fb_core_gpu::flow::{Held, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager, Store};
@@ -16,7 +16,7 @@ use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, potential_en_derivative_into,
 };
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_mp2::hessian::{dim, orbital_response};
+use fb_mp2::hessian::orbital_response;
 use fb_recipes::congruence;
 
 use super::{CcsdHessianResponseOutput, CcsdHessianResponseStep};
@@ -97,7 +97,7 @@ pub(super) fn compute(
     let cut = cut_of(shared)?;
     let (n, n_atom, s) = (dims.n_ao, dims.n_atom, out.atoms);
     let (nf, n_occ, n2) = (cut.f, cut.f + cut.o, n * n);
-    let dn = dim(n)?;
+    let dn = blas_extent("ccsd_hessian_response: n_ao", n)?;
     let (scf, overlap, core) = (
         view.read(ScfStep),
         view.read(OverlapStep),
