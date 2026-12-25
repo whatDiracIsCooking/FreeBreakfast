@@ -31,8 +31,10 @@
 )]
 
 use fb_ci::strings::StringSet;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{GpuResources, Stream};
+use fb_core::testing::max_abs_diff;
+use fb_core_gpu::budget::Budget;
+use fb_core_gpu::device::GpuResources;
+use fb_core_gpu::testing;
 use fb_mcscf::caspt2::{
     Canonical, FockBlock, Space, canonicalize, canonicalize_scratch, fock, fock_host_len,
     fock_scratch,
@@ -40,7 +42,7 @@ use fb_mcscf::caspt2::{
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_recipes::einsum::Block;
 
-use crate::caspt2_fixture::{CASES, largest, manifest, read};
+use crate::caspt2_fixture::{CASES, manifest, read};
 use crate::nevpt2_reference::npy;
 
 /// f, its blocks, the energies and E0 against the oracle.
@@ -149,15 +151,6 @@ fn gamma(n_act: usize, (n_a, n_b): (usize, usize), ci: &[f64]) -> Vec<f64> {
     g
 }
 
-/// `data` uploaded into a device buffer.
-fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
-    let mut d = budget.device::<f64>(0, data.len());
-    let mut p = budget.pinned::<f64>(0, data.len());
-    p.copy_from_slice(data);
-    drop(stream.upload(&mut d, p).unwrap().sync().unwrap());
-    d
-}
-
 /// `aᵀ x a` of a symmetric `x`, all `m × m`.
 fn similar(m: usize, a: &[f64], x: &[f64]) -> Vec<f64> {
     let mut xa = vec![0.0; m * m];
@@ -240,7 +233,10 @@ fn run(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> Run {
     let space = &case.space;
     let m = space.n_mo();
     let on = gpu.stream();
-    let (h, b) = (device(budget, on, &case.h), device(budget, on, &case.b));
+    let (h, b) = (
+        testing::upload(budget, 0, on, &case.h).unwrap(),
+        testing::upload(budget, 0, on, &case.b).unwrap(),
+    );
     let mut f = budget.device::<f64>(0, m * m);
     let mut scratch = budget.device::<f64>(0, fock_scratch(space, WIDTH));
     let host = budget.pinned::<f64>(0, fock_host_len(space));
@@ -249,7 +245,7 @@ fn run(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> Run {
 
     let mut identity = vec![0.0; m * m];
     (0..m).for_each(|p| identity[p * (m + 1)] = 1.0);
-    let mut c = device(budget, on, &identity);
+    let mut c = testing::upload(budget, 0, on, &identity).unwrap();
     let mut r = budget.device::<f64>(0, m * m);
     let mut out = budget.device::<f64>(0, m * m);
     let len = canonicalize_scratch(space, m, |k| gpu.syevd_lwork(k)).unwrap();
@@ -297,8 +293,7 @@ const BLOCKS: [FockBlock; 6] = [
 #[ignore = "tier 4: needs a GPU"]
 fn fock_blocks_and_e0_match_the_oracle() {
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -306,7 +301,7 @@ fn fock_blocks_and_e0_match_the_oracle() {
         let case = Case::read(name);
         let m = case.space.n_mo();
         let got = run(&budget, &gpu, &case);
-        let miss = largest(&got.f, &case.fock);
+        let miss = max_abs_diff(&got.f, &case.fock);
         assert!(miss <= ORACLE, "{name}: f off the oracle's by {miss:e}");
         let want = similar(m, &got.r, &case.fock);
         for which in BLOCKS {
@@ -326,8 +321,7 @@ fn fock_blocks_and_e0_match_the_oracle() {
 #[ignore = "tier 4: needs a GPU"]
 fn canonical_core_and_virtuals_are_diagonal_and_e0_unmoved() {
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -380,7 +374,8 @@ fn canonical_core_and_virtuals_are_diagonal_and_e0_unmoved() {
         let oracle = |p: usize| case.fock[p * (m + 1)];
         let core: Vec<f64> = (0..nc).map(oracle).collect();
         let virt: Vec<f64> = (nc + a..m).map(oracle).collect();
-        let miss = largest(&got.canonical.e_core, &core).max(largest(&got.canonical.e_virt, &virt));
+        let miss = max_abs_diff(&got.canonical.e_core, &core)
+            .max(max_abs_diff(&got.canonical.e_virt, &virt));
         assert!(
             miss <= ORACLE,
             "{name}: an orbital energy off the oracle's by {miss:e}"
@@ -389,7 +384,7 @@ fn canonical_core_and_virtuals_are_diagonal_and_e0_unmoved() {
             .into_iter()
             .map(|e| e.2)
             .collect();
-        let miss = largest(&got.canonical.f_act, &f_act);
+        let miss = max_abs_diff(&got.canonical.f_act, &f_act);
         assert!(miss <= ORACLE, "{name}: f_tu off the oracle's by {miss:e}");
     }
 }

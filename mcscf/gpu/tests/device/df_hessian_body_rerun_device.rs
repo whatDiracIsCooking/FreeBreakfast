@@ -21,6 +21,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 
 use crate::casscf_hessian_roots_device::{BodyS, run_with};
@@ -55,7 +56,7 @@ fn a_body_run_again_over_one_carve_is_its_first_run() {
     assert_eq!(first.len(), third.len(), "every output");
     for (k, (a, b)) in first.iter().zip(&third).enumerate() {
         assert!(a.iter().all(|v| v.is_finite()), "output {k} is finite");
-        let top = a.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let top = max_abs(a);
         let miss = a
             .iter()
             .zip(b)

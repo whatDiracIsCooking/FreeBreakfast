@@ -28,12 +28,14 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{DeviceBuf, Kind, Layout as Scratch};
 use fb_core_gpu::device::{GpuResources, part, syevd_lwork};
 use fb_mcscf::caspt2::{CLASSES, Inputs, Shift, Solution, couplings, couplings_scratch, rotation};
 
 use crate::caspt2_fixture::{
-    Case, OnCard, device, largest, largest_basis, ledger, manifest_of, numbers, solved, strings,
+    Case, OnCard, device, largest_basis, ledger, manifest_of, numbers, solved, strings,
 };
 use crate::nevpt2_reference::npy;
 
@@ -65,7 +67,7 @@ fn random_roots_couplings_match_the_oracle_class_by_class() {
         .map(|k| ci[k / rows + n * (k % rows)])
         .collect();
     let (_, u) = rotation(&numbers(&c["model_fock"]), n).unwrap();
-    let miss = largest(&u, &numbers(&c["rotation"]));
+    let miss = max_abs_diff(&u, &numbers(&c["rotation"]));
     assert!(miss <= ROTATION, "U off the oracle's by {miss:e}");
     let turned: Vec<Case> = (0..n)
         .map(|i| {
@@ -135,7 +137,7 @@ fn random_roots_couplings_match_the_oracle_class_by_class() {
             let oracle: Vec<f64> = (CLASSES.iter())
                 .map(|k| want[format!("{k:?}")][i][j].as_f64().expect("a coupling"))
                 .collect();
-            let scale = oracle.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+            let scale = max_abs(&oracle);
             for ((class, got), want) in CLASSES.iter().zip(got).zip(&oracle) {
                 let miss = (got - want).abs() / scale;
                 println!("({i}, {j}) {class:?}: {got:.15e} against {want:.15e}, {miss:.1e}");

@@ -32,7 +32,8 @@
 use std::path::Path;
 use std::time::Instant;
 
-use fb_core::testing::fast_tests;
+use fb_core::primitives::max_abs;
+use fb_core::testing::{fast_tests, max_abs_diff};
 
 use crate::casscf_dw_plan::{
     AVERAGED_ROOT, BODY_ROOT, CpS, RootCubicS, RootThirdS, TOLERANCE, Thirds, case_of, thirds_at,
@@ -53,10 +54,6 @@ fn read(file: &str) -> Vec<f64> {
     fb_io::npy::read_npy(&path).expect(file).data
 }
 
-fn largest(x: impl IntoIterator<Item = f64>) -> f64 {
-    x.into_iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// [`AVERAGED_ROOT`]'s D_xyz E_s, and at [`Thirds::Every`] [`BODY_ROOT`]'s,
 /// at `beta` over the entries whose indices are all in `coordinates`,
 /// against the harness, and k = 3's two paths.
@@ -72,7 +69,7 @@ fn the_roots_thirds_match_the_harness(beta: f64, (coordinates, which): (&[usize]
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
     let s = &plan.bus().shared;
     let (n3, r) = (3 * s.n_atom(), s.roots());
-    let residual = largest(plan.output(CpS).residuals.iter().copied());
+    let residual = max_abs(&plan.output(CpS).residuals);
     assert!(
         residual <= TOLERANCE,
         "a CP column's residual {residual:.3e}"
@@ -82,7 +79,7 @@ fn the_roots_thirds_match_the_harness(beta: f64, (coordinates, which): (&[usize]
     let want = read(entry["file"].as_str().expect("de_xyz"));
     let bar = 2.0 * entry["error_bar"].as_f64().expect("its error bar")
         + h["residual_term"].as_f64().expect("residual_term")
-        + FIT * largest(want.iter().copied());
+        + FIT * max_abs(&want);
     let mut roots = vec![(
         AVERAGED_ROOT,
         plan.output(RootThirdS::<AVERAGED_ROOT, false>),
@@ -130,8 +127,8 @@ fn the_roots_thirds_match_the_harness(beta: f64, (coordinates, which): (&[usize]
         &roots[0].1.e3,
         &plan.output(RootThirdS::<AVERAGED_ROOT, true>).e3,
     );
-    let gap = largest(plain.iter().zip(averaged).map(|(p, a)| p - a));
-    let path = PATH * largest(plain.iter().copied());
+    let gap = max_abs_diff(plain, averaged);
+    let path = PATH * max_abs(plain);
     println!(
         "k3_averaged at z = 0: off {gap:.3e} (bar {path:.3e}), {:.1} s",
         plan.output(RootThirdS::<AVERAGED_ROOT, true>).seconds

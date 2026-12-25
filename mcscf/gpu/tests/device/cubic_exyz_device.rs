@@ -39,14 +39,16 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
@@ -158,19 +160,6 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     );
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 /// Every step's `load` and `write`: the bus neither loads nor writes.
 macro_rules! no_files {
     () => {
@@ -243,10 +232,10 @@ impl Step<Run> for EriS {
     ) -> Status {
         let s = view.shared();
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.metric, &mut out.metric, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.metric, &mut out.metric, 0, staging)?;
         let mut m1 = vec![0.0; 3 * s.dims.n_aux * s.dims.n_aux];
         metric_derivative_into(&s.aux, &mut m1);
-        staging = upload(held, &m1, &mut out.m1, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &m1, &mut out.m1, 0, staging)?;
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
@@ -433,12 +422,12 @@ impl Step<Run> for ProbeS {
         }
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
         for (index, case) in s.cases.iter().enumerate() {
             let nroots = case.weights.len();
             let mut tenants = (out.layouts[index].take().expect("the layout is home")).carve(lease);
-            staging = upload(held, &case.c, &mut out.c, staging)?;
-            staging = upload(held, &case.ci, &mut out.roots, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.c, &mut out.c, 0, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.ci, &mut out.roots, 0, staging)?;
             let mut into = ActiveSpaceInto {
                 h_eff: part_mut(&mut out.h_eff, 0, a * a),
                 eri: part_mut(&mut out.eri, 0, a.pow(4)),
@@ -459,8 +448,8 @@ impl Step<Run> for ProbeS {
             let w = case.omega;
             let gamma: Vec<f64> = case.gamma.iter().map(|g| g / w).collect();
             let gamma2: Vec<f64> = case.gamma2.iter().map(|g| g / w).collect();
-            staging = upload(held, &gamma, &mut out.gamma, staging)?;
-            staging = upload(held, &gamma2, &mut out.gamma2, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &gamma, &mut out.gamma, 0, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &gamma2, &mut out.gamma2, 0, staging)?;
             let weights: Vec<f64> = (0..nroots)
                 .map(|j| f64::from(u8::from(case.root == j)))
                 .collect();
@@ -541,7 +530,7 @@ impl Step<Run> for ProbeS {
                 (part(&out.c, 0, n * m), m),
                 (None, &mut out.fit),
             )?;
-            staging = upload(held, &out.fit, &mut out.factor, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &out.fit, &mut out.factor, 0, staging)?;
             // F at the case's ω, back up scaled.
             let gpu = held.gpu(0);
             staging = gpu
@@ -549,7 +538,7 @@ impl Step<Run> for ProbeS {
                 .download(staging, &part(&matrices.generalized, 0, m * m))?
                 .sync()?;
             let f: Vec<f64> = staging[..m * m].iter().map(|v| v * w).collect();
-            staging = upload(held, &f, &mut out.fock, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &f, &mut out.fock, 0, staging)?;
             let mut got = KEYS.map(|_| vec![f64::NAN; n3.pow(3)]);
             {
                 let [third, fock_first, twice_first, twice_second, thrice] = &mut got;
@@ -657,26 +646,15 @@ fn shared() -> Shared {
         .collect();
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = point_charges(&molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-            h[p + n * r] = v;
-            h[r + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let n_act = size("ncas");
     Shared {
         e_nuc: fb_basis::molecule::nuclear_repulsion_energy(&molecule),
@@ -698,9 +676,8 @@ fn shared() -> Shared {
 /// The plan on gpu0, budgeted and run.
 fn run() -> Plan<Run> {
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: shared(),
         eri: Slot::new(),
@@ -719,7 +696,7 @@ fn run() -> Plan<Run> {
 /// `want` at `x + n3 (y + n3 z)`, held to `2 error_bar` plus the fit's
 /// rounding at `want`'s largest element.
 fn held_to(what: &str, mine: &[f64], (want, error_bar): (&[f64], f64), n3: usize) {
-    let largest = want.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    let largest = max_abs(want);
     let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * largest;
     let mut gap = 0.0_f64;
     for x in 0..n3 {

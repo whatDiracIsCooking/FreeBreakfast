@@ -64,14 +64,16 @@ use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::fock::{self, Matrices};
@@ -147,26 +149,15 @@ impl Shared {
         let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
         let dims = EriDims::count(&basis, Some(&aux));
         let (n, q) = (dims.n_ao, dims.n_aux);
-        let packed = fb_integrals_host::df_metric::metric(&aux);
-        let mut metric = vec![0.0; q * q];
-        for p in 0..q {
-            for r in 0..=p {
-                let v = packed[p * (p + 1) / 2 + r];
-                metric[p + q * r] = v;
-                metric[r + q * p] = v;
-            }
-        }
+        let mut metric = fb_integrals_host::df_metric::metric(&aux);
+        metric.resize(q * q, 0.0);
+        unpack_lower(q, &mut metric);
         let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
         let potential =
             fb_integrals_host::v_potential_en::potential_en(&basis, &point_charges(&molecule));
-        let mut h = vec![0.0; n * n];
-        for p in 0..n {
-            for r in 0..=p {
-                let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-                h[p + n * r] = v;
-                h[r + n * p] = v;
-            }
-        }
+        let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+        h.resize(n * n, 0.0);
+        unpack_lower(n, &mut h);
         let doc: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(data(&format!("coupled_{stem}.json"))).expect("the point"),
         )
@@ -419,35 +410,6 @@ fn norm(x: &[f64]) -> f64 {
     x.iter().map(|v| v * v).sum::<f64>().sqrt()
 }
 
-/// `device`'s head `len` down through `staging`, and the staging back.
-fn read(
-    held: &mut Held<'_>,
-    device: &impl DeviceSlice<f64>,
-    len: usize,
-    staging: PinnedBuf<f64>,
-) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
-    let staging = held
-        .gpu(0)
-        .stream()
-        .download(staging, &part(device, 0, len))?
-        .sync()?;
-    Ok((staging[..len].to_vec(), staging))
-}
-
-/// `host` up into `device`'s head through `staging`, and the staging back.
-fn write(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 impl Step<Run> for Probe {
     const NAME: &'static str = "probe";
     type Output = ProbeOutput;
@@ -550,9 +512,9 @@ impl Step<Run> for Probe {
         }
         out.strings = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = write(held, &s.h, &mut out.h, staging)?;
-        staging = write(held, &s.c, &mut out.c, staging)?;
-        staging = write(held, &s.ci, &mut out.roots, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.c, &mut out.c, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.ci, &mut out.roots, 0, staging)?;
 
         // H₀ at the point and its diagonal, the RDMs at the weights, the
         // Fock, H and H̃.
@@ -573,8 +535,8 @@ impl Step<Run> for Probe {
             (&mut t.work, &mut out.slab),
             &mut into,
         )?;
-        let (h_host, back) = read(held, &into.h_eff, a * a, staging)?;
-        let (eri_host, back) = read(held, &into.eri, a.pow(4), back)?;
+        let (h_host, back) = download_at(held.gpu(0).stream(), &into.h_eff, (0, a * a), staging)?;
+        let (eri_host, back) = download_at(held.gpu(0).stream(), &into.eri, (0, a.pow(4)), back)?;
         staging = t
             .sigma
             .set_integrals(held.gpu(0).stream(), e_core, &h_host, &eri_host, back)?
@@ -586,7 +548,7 @@ impl Step<Run> for Probe {
             &mut part_mut(&mut out.ci_diagonal, 0, dim),
         )?;
         let h0;
-        (h0, staging) = read(held, &out.ci_diagonal, dim, staging)?;
+        (h0, staging) = download_at(held.gpu(0).stream(), &out.ci_diagonal, (0, dim), staging)?;
 
         // g_1 at root 1's RDMs and g^(01) at the pair's symmetrized
         // transition RDMs, the harness's.
@@ -659,7 +621,12 @@ impl Step<Run> for Probe {
             }
         }
         let gradients;
-        (gradients, staging) = read(held, &out.gradients, 2 * count, staging)?;
+        (gradients, staging) = download_at(
+            held.gpu(0).stream(),
+            &out.gradients,
+            (0, 2 * count),
+            staging,
+        )?;
         let (g1, g01) = gradients.split_at(count);
         rdm::rdm12(
             held.gpu(0),
@@ -689,7 +656,12 @@ impl Step<Run> for Probe {
             (&mut out.fock_scratch, staging),
             &mut matrices,
         )?;
-        let (g, back) = read(held, &matrices.gradient, count, staging)?;
+        let (g, back) = download_at(
+            held.gpu(0).stream(),
+            &matrices.gradient,
+            (0, count),
+            staging,
+        )?;
         println!("the SA point: |g_SA| {:.1e}", norm(&g));
         let (hessian, host) = Hessian::new(
             manager,
@@ -848,8 +820,8 @@ impl Step<Run> for Probe {
             for solved in [&mut column.block, &mut column.single, &mut column.joint] {
                 let [x_o, x_c, y_o, y_c] = &mut out.check;
                 let (o, c) = solved.lambda.split_at(count);
-                staging = write(held, o, x_o, staging)?;
-                staging = write(held, c, x_c, staging)?;
+                staging = upload_at(held.gpu(0).stream(), o, x_o, 0, staging)?;
+                staging = upload_at(held.gpu(0).stream(), c, x_c, 0, staging)?;
                 relaxed.apply_coupled(
                     held,
                     1,
@@ -860,9 +832,9 @@ impl Step<Run> for Probe {
                         &mut [],
                     ),
                 )?;
-                let (y, back) = read(held, y_o, count, staging)?;
+                let (y, back) = download_at(held.gpu(0).stream(), y_o, (0, count), staging)?;
                 let r_o: f64 = y.iter().zip(b_o).map(|(y, b)| (y + b).powi(2)).sum();
-                let (y, back) = read(held, y_c, rows, back)?;
+                let (y, back) = download_at(held.gpu(0).stream(), y_c, (0, rows), back)?;
                 staging = back;
                 let r_c: f64 = (y.iter().zip(b_c).enumerate())
                     .map(|(at, (y, b))| (y + b / (2.0 * s.weights[at / dim])).powi(2))
@@ -877,8 +849,8 @@ impl Step<Run> for Probe {
             .flat_map(|j| ci_rows(SEEDS[4] + j as u64, &s.ci, dim, strings))
             .collect();
         let [dx_o, dx_c, y_o, y_c] = &mut out.check;
-        staging = write(held, &x_o, dx_o, staging)?;
-        staging = write(held, &x_c, dx_c, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &x_o, dx_o, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &x_c, dx_c, 0, staging)?;
         for alone in [false, true] {
             if alone {
                 for j in 0..K {
@@ -909,8 +881,8 @@ impl Step<Run> for Probe {
                     ),
                 )?;
             }
-            let (orbital, back) = read(held, y_o, K * count, staging)?;
-            let (ci, back) = read(held, y_c, K * rows, back)?;
+            let (orbital, back) = download_at(held.gpu(0).stream(), y_o, (0, K * count), staging)?;
+            let (ci, back) = download_at(held.gpu(0).stream(), y_c, (0, K * rows), back)?;
             staging = back;
             let into = if alone {
                 &mut out.got.single
@@ -947,9 +919,8 @@ impl Step<Run> for Probe {
 fn check(stem: &str, xyz: &str) {
     fb_core_gpu::check_library().unwrap();
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared::load(stem, xyz),
         eri: Slot::new(),
@@ -1039,7 +1010,7 @@ fn check(stem: &str, xyz: &str) {
         .iter()
         .zip(got.block.iter().zip(&got.single))
     {
-        let scale = single.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let scale = max_abs(single);
         let gap = (block.iter().zip(single)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
         println!(
             "{stem}: apply_coupled over {K} columns, its {rows} rows off each column alone \

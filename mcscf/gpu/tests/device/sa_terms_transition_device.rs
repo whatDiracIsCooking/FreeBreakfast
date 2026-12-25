@@ -49,14 +49,16 @@ use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
@@ -154,19 +156,6 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     );
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 /// Every step's `load` and `write`: the bus neither loads nor writes.
 macro_rules! no_files {
     () => {
@@ -239,10 +228,10 @@ impl Step<Run> for EriS {
     ) -> Status {
         let s = view.shared();
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.metric, &mut out.metric, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.metric, &mut out.metric, 0, staging)?;
         let mut m1 = vec![0.0; 3 * s.dims.n_aux * s.dims.n_aux];
         metric_derivative_into(&s.aux, &mut m1);
-        staging = upload(held, &m1, &mut out.m1, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &m1, &mut out.m1, 0, staging)?;
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
@@ -319,20 +308,6 @@ struct ProbeS;
 /// A [`Densities`]' host ends for `(n_act, n_mo, 3 n_atom)`.
 fn densities((a, m, n3): (usize, usize, usize)) -> Densities {
     [vec![0.0; a * a], vec![0.0; a.pow(4)], vec![0.0; n3 * m * m]]
-}
-
-fn download(
-    held: &mut Held<'_>,
-    from: &DeviceBuf<f64>,
-    len: usize,
-    staging: PinnedBuf<f64>,
-) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
-    let staging = held
-        .gpu(0)
-        .stream()
-        .download(staging, &part(from, 0, len))?
-        .sync()?;
-    Ok((staging[..len].to_vec(), staging))
 }
 
 impl Step<Run> for ProbeS {
@@ -465,9 +440,9 @@ impl Step<Run> for ProbeS {
         }
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
-        staging = upload(held, &s.c, &mut out.c, staging)?;
-        staging = upload(held, &s.ci, &mut out.roots, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.c, &mut out.c, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.ci, &mut out.roots, 0, staging)?;
         // The average's point: the active space, its RDMs and Fock.
         let [h_eff, eri_aa, ppaa, papa] = &mut out.integrals;
         let mut into = ActiveSpaceInto {
@@ -495,7 +470,7 @@ impl Step<Run> for ProbeS {
                 (&s.weights[..], lr)
             } else {
                 let from = if k == 1 { &s.vectors.0 } else { &s.vectors.1 };
-                staging = upload(held, from, &mut out.vectors, staging)?;
+                staging = upload_at(held.gpu(0).stream(), from, &mut out.vectors, 0, staging)?;
                 (&halves[..], 2 * lr)
             };
             let vectors = if k == 0 { &out.roots } else { &out.vectors };
@@ -549,9 +524,10 @@ impl Step<Run> for ProbeS {
         };
         let point = point_at(0);
         // K from a's pairs, on the device and the host.
-        staging = upload(held, &s.pairs, &mut out.packed, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.pairs, &mut out.packed, 0, staging)?;
         Pairs::new(m, nc, a)?.unpack(held.gpu(0), &out.packed, &mut out.kappa)?;
-        let (kappa_host, back) = download(held, &out.kappa, m * m, staging)?;
+        let (kappa_host, back) =
+            download_at(held.gpu(0).stream(), &out.kappa, (0, m * m), staging)?;
         staging = back;
         out.staging = Some(staging);
         out.kappa_host = kappa_host;
@@ -796,33 +772,21 @@ fn run(case: &serde_json::Value, point: &serde_json::Value) -> Plan<Run> {
         (&array("vectors", "z_ci")[..dim * r], &z_theta[..r * r]),
         (&mut vectors.0, &mut vectors.1),
     );
-    let packed_metric = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for t in 0..=p {
-            let v = packed_metric[p * (p + 1) / 2 + t];
-            metric[p + q * t] = v;
-            metric[t + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = point_charges(&molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for t in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + t] + potential[p * (p + 1) / 2 + t];
-            h[p + n * t] = v;
-            h[t + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let e_nuc = nuclear_repulsion_energy(&molecule);
     let alpha = StringSet::new(a, electrons[0] as usize).unwrap();
     let beta = StringSet::new(a, electrons[1] as usize).unwrap();
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -852,10 +816,6 @@ fn run(case: &serde_json::Value, point: &serde_json::Value) -> Plan<Run> {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     plan
-}
-
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
 fn off(x: &[f64], y: &[f64]) -> f64 {
@@ -904,22 +864,22 @@ fn transition_moves_with_its_orbitals_as_fock_rotated_and_is_z_c_at_the_point() 
     }
     let sum: f64 = STENCIL.iter().map(|&(_, _, w)| w.abs()).sum();
     let size = (0..probe.stencil.len())
-        .map(|k| largest(fock(k)))
+        .map(|k| max_abs(fock(k)))
         .fold(0.0, f64::max);
     let bar = (sum / STEP + 1.0) * f64::EPSILON * METRIC_CONDITION * size;
     let gap = off(&derivative, &want);
     println!(
         "d/ds F^[x]_T: off fock_rotated by {gap:.2e} of max {:.3e} (bar {bar:.2e}, F^[x]_T max {size:.3e})",
-        largest(&want)
+        max_abs(&want)
     );
     assert!(
-        largest(&want) > 0.0 && gap <= bar,
+        max_abs(&want) > 0.0 && gap <= bar,
         "check (a): off by {gap:e}"
     );
     for (k, name) in ["γ_T", "Γ_T", "F^[x]_T"].into_iter().enumerate() {
         let (z_c, formed) = (&probe.path[0][k], &probe.path[1][k]);
         let gap = off(formed, z_c);
-        let top = largest(z_c);
+        let top = max_abs(z_c);
         println!("{name}: transition off z_c by {gap:.2e} of max {top:.3e}");
         assert!(
             top > 0.0 && gap <= AGREEMENT * top,

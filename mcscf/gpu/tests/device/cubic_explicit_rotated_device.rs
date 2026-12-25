@@ -51,15 +51,17 @@ use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::testing::Seeded;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::pool::HostPool;
@@ -119,16 +121,11 @@ fn floats(v: &serde_json::Value) -> Vec<f64> {
 
 /// `len` numbers in ±½ from `seed` (splitmix64).
 fn seeded(seed: u64, len: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..len)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            (z >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
-        })
+    // ±½, the references' scale: half the shared draw, exactly.
+    Seeded::splitmix64(seed)
+        .uniform(len)
+        .into_iter()
+        .map(|x| 0.5 * x)
         .collect()
 }
 
@@ -315,6 +312,7 @@ type Tensors = (Vec<f64>, Vec<f64>);
 type Staged = (DeviceBuf<f64>, Option<PinnedBuf<f64>>);
 
 /// `data` up into `to` through its staging, waited on.
+// Stays: it uploads the whole staging, past `data` too, not `testing::upload_at`'s head.
 fn up(gpu: &GpuResources, (to, staging): &mut Staged, data: &[f64]) -> Status {
     let mut h = staging.take().expect("the staging is home");
     h[..data.len()].copy_from_slice(data);
@@ -325,8 +323,7 @@ fn up(gpu: &GpuResources, (to, staging): &mut Staged, data: &[f64]) -> Status {
 /// `from` down through `to`'s staging into a vector of `len`.
 fn down(gpu: &GpuResources, (from, staging): &mut Staged, len: usize) -> Result<Vec<f64>> {
     let h = staging.take().expect("the staging is home");
-    let h = gpu.stream().download(h, &part(from, 0, len))?.sync()?;
-    let v = h[..len].to_vec();
+    let (v, h) = testing::download_at(gpu.stream(), from, (0, len), h)?;
     *staging = Some(h);
     Ok(v)
 }
@@ -793,15 +790,9 @@ fn run(job: Job) -> (Arc<Run>, [Tensors; 2], f64) {
     let vector = |key: &str| read(harness["vectors"][key].as_str().expect("a vector's file"));
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let shared = Shared {
         job,
         sets: (
@@ -821,9 +812,8 @@ fn run(job: Job) -> (Arc<Run>, [Tensors; 2], f64) {
         z: (vector("z_orb"), vector("z_ci"), vector("z_theta")),
     };
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared,
         eri: Slot::new(),
@@ -863,7 +853,7 @@ fn rounding_unit(basis: &BasisSet, aux: &BasisSet) -> f64 {
 
 fn largest(v: &[f64]) -> f64 {
     assert!(v.iter().all(|x| x.is_finite()), "not finite");
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
+    max_abs(v)
 }
 
 /// The worst element of `got` against `want` over `bar`, and how many of

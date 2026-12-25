@@ -32,6 +32,7 @@
 use std::path::Path;
 use std::time::Instant;
 
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 
 use crate::casscf_dw_plan::{
@@ -54,10 +55,6 @@ fn read(file: &str) -> Vec<f64> {
     fb_io::npy::read_npy(&path).expect(file).data
 }
 
-fn largest(x: impl IntoIterator<Item = f64>) -> f64 {
-    x.into_iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// D_xyz E_ρ at `beta` over the entries whose indices are all in
 /// `coordinates`, against the harness's roots combined at ρ, and
 /// `mixture`'s groups against the roots' own.
@@ -73,7 +70,7 @@ fn e_rho_matches_the_harness(beta: f64, coordinates: &[usize]) {
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
     let s = &plan.bus().shared;
     let (n3, r) = (3 * s.n_atom(), s.roots());
-    let residual = largest(plan.output(CpS).residuals.iter().copied());
+    let residual = max_abs(&plan.output(CpS).residuals);
     assert!(
         residual <= TOLERANCE,
         "a CP column's residual {residual:.3e}"
@@ -100,7 +97,7 @@ fn e_rho_matches_the_harness(beta: f64, coordinates: &[usize]) {
     let bar = weight
         * (2.0 * entry["error_bar"].as_f64().expect("its error bar")
             + h["residual_term"].as_f64().expect("residual_term"))
-        + FIT * largest(want.iter().copied());
+        + FIT * max_abs(&want);
     let [e2, e1, e0] = &e_rho.got;
     let (mut off, mut top, mut gap, mut groups) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     for &x in coordinates {

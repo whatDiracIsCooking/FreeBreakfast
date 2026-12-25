@@ -41,14 +41,16 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy, nuclear_repulsion_gradient};
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
@@ -206,19 +208,6 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     );
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 /// Every step's `load` and `write`: the bus neither loads nor writes.
 macro_rules! no_files {
     () => {
@@ -307,13 +296,13 @@ impl Step<Run> for EriS {
         let s = view.shared();
         let j = &s.job;
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.metric, &mut out.metric, staging)?;
-        staging = upload(held, &s.h, &mut out.h, staging)?;
-        staging = upload(held, &j.c, &mut out.c, staging)?;
-        staging = upload(held, &j.ci, &mut out.roots, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.metric, &mut out.metric, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &j.c, &mut out.c, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &j.ci, &mut out.roots, 0, staging)?;
         let [z_o, z_c] = &mut out.z;
-        staging = upload(held, &j.z.0, z_o, staging)?;
-        out.staging = Some(upload(held, &j.z.1, z_c, staging)?);
+        staging = upload_at(held.gpu(0).stream(), &j.z.0, z_o, 0, staging)?;
+        out.staging = Some(upload_at(held.gpu(0).stream(), &j.z.1, z_c, 0, staging)?);
         out.manager.build(
             &s.dims,
             (&s.basis, &s.aux),
@@ -751,26 +740,15 @@ fn run(name: &str) -> Plan<Run> {
 
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for s in 0..=p {
-            let v = packed[p * (p + 1) / 2 + s];
-            metric[p + q * s] = v;
-            metric[s + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = point_charges(&molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for s in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + s] + potential[p * (p + 1) / 2 + s];
-            h[p + n * s] = v;
-            h[s + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let mut shared = Shared {
         basis,
         aux,
@@ -818,9 +796,8 @@ fn run(name: &str) -> Plan<Run> {
     shared.job.z = z;
 
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared,
         eri: Slot::new(),
@@ -834,10 +811,6 @@ fn run(name: &str) -> Plan<Run> {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     plan
-}
-
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
 fn gap(a: &[f64], b: &[f64]) -> f64 {
@@ -884,12 +857,12 @@ fn b_and_zx_match(plan: &Plan<Run>) {
             };
             println!(
                 "{key}_{part}: off {off:.3e} of {:.3e}, bar {bar:.3e}",
-                largest(want)
+                max_abs(want)
             );
             assert!(off <= bar, "{key}_{part}: off {off:.3e} past {bar:.3e}");
         }
     }
-    let worst = largest(&zx.residuals);
+    let worst = max_abs(&zx.residuals);
     println!(
         "z^x's unreduced residual {worst:.3e}, products {:?}, ρ {:.3e}",
         zx.products, zx.rho
@@ -945,7 +918,7 @@ fn the_block_b_and_zx_match_the_harness_at_equal_weights() {
         }
         println!(
             "{name} ℍ^x: off {off:.3e} of {:.3e}, bar {bar:.3e}",
-            largest(&want)
+            max_abs(&want)
         );
         assert!(off <= bar, "{name} ℍ^x: off {off:.3e} past {bar:.3e}");
         let (want, bar) = array("phi_x");
@@ -958,7 +931,7 @@ fn the_block_b_and_zx_match_the_harness_at_equal_weights() {
         }
         println!(
             "{name} φ^x: off {off:.3e} of {:.3e}, bar {bar:.3e}",
-            largest(&want)
+            max_abs(&want)
         );
         assert!(off <= bar, "{name} φ^x: off {off:.3e} past {bar:.3e}");
         b_and_zx_match(&plan);
@@ -973,8 +946,8 @@ fn a_single_roots_b_and_zx_are_zero_with_no_solve() {
     let n3 = 3 * s.n_atom();
     // G^x: the case's right-hand sides over the coordinates.
     let g =
-        largest(&body.stacks[1][..n3 * s.count()]).max(largest(&body.stacks[2][..n3 * s.dim()]));
-    let worst = (zx.b.iter().chain(&zx.zx)).fold(0.0_f64, |l, v| l.max(largest(v)));
+        max_abs(&body.stacks[1][..n3 * s.count()]).max(max_abs(&body.stacks[2][..n3 * s.dim()]));
+    let worst = (zx.b.iter().chain(&zx.zx)).fold(0.0_f64, |l, v| l.max(max_abs(v)));
     println!("b^x and z^x at most {worst:.3e}, of G^x's {g:.3e}");
     assert!(worst <= ZERO_BAR * g, "b^x or z^x {worst:.3e}");
     assert!(zx.products.iter().all(|&p| p == 0), "no product");

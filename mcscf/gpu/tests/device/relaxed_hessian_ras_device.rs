@@ -48,6 +48,7 @@ use crate::common::fd;
 use crate::relaxed_hessian_device::{
     Case, ENERGY_BAR, Probe, Reference, STEP, check, data, references, run,
 };
+use fb_core::primitives::max_abs;
 
 /// This file's references, and what they were taken at.
 const TEST: &str = "relaxed_hessian_ras_device";
@@ -273,7 +274,7 @@ fn the_response_at_the_scf_orbitals_is_positive_off_the_roots() {
         assert!(off <= ENERGY_BAR, "{START} root {root} is off by {off:e}");
     }
     for (j, hx) in got.products.iter().enumerate() {
-        let largest = hx.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let largest = max_abs(hx);
         println!("{START} direction {j}: max |H̃x| {largest:.4e}");
         assert!(
             hx.iter().all(|v| v.is_finite()),

@@ -12,24 +12,10 @@
 )]
 
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
+use fb_core_gpu::budget::Budget;
+use fb_core_gpu::device::GpuResources;
+use fb_core_gpu::testing;
 use fb_mcscf::orbital_pairs::Pairs;
-
-/// `data` uploaded into a device buffer.
-fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
-    let mut d = budget.device::<f64>(0, data.len());
-    let mut p = budget.pinned::<f64>(0, data.len());
-    p.copy_from_slice(data);
-    drop(stream.upload(&mut d, p).unwrap().sync().unwrap());
-    d
-}
-
-/// `d` read back to the host, after `stream` drains.
-fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
-}
 
 /// The README's formula for the non-redundant pair `(p, q)`, `p > q`, or
 /// `None` for a redundant one.
@@ -90,8 +76,7 @@ fn the_spaces_are_refused_past_the_orbitals() {
 #[ignore = "tier 4: needs a GPU"]
 fn pack_then_unpack_is_the_identity_on_the_pairs() {
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -114,8 +99,7 @@ fn pack_then_unpack_is_the_identity_on_the_pairs() {
 #[ignore = "tier 4: needs a GPU"]
 fn pack_then_unpack_is_the_identity_over_subspaces() {
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -189,11 +173,12 @@ fn round_trip(
 ) {
     // Every element distinct and exact, the upper triangle included.
     let full: Vec<f64> = (0..nmo * nmo).map(|at| 1.0 + at as f64).collect();
-    let full_d = device(budget, gpu.stream(), &full);
+    let full_d = testing::upload(budget, 0, gpu.stream(), &full).unwrap();
     let count = pairs.count();
-    let mut packed = device(budget, gpu.stream(), &vec![f64::NAN; count.max(1)]);
+    let mut packed =
+        testing::upload(budget, 0, gpu.stream(), &vec![f64::NAN; count.max(1)]).unwrap();
     pairs.pack(gpu, &full_d, &mut packed).unwrap();
-    let x = read(budget, gpu.stream(), &packed);
+    let x = testing::download(budget, 0, gpu.stream(), &packed).unwrap();
 
     let mut seen = vec![false; count];
     for q in 0..nmo {
@@ -213,11 +198,12 @@ fn round_trip(
         "the positions tile the pairs at {shape}"
     );
 
-    let mut kappa = device(budget, gpu.stream(), &vec![f64::NAN; nmo * nmo]);
+    let mut kappa = testing::upload(budget, 0, gpu.stream(), &vec![f64::NAN; nmo * nmo]).unwrap();
     pairs.unpack(gpu, &packed, &mut kappa).unwrap();
-    let mut again = device(budget, gpu.stream(), &vec![f64::NAN; count.max(1)]);
+    let mut again =
+        testing::upload(budget, 0, gpu.stream(), &vec![f64::NAN; count.max(1)]).unwrap();
     pairs.pack(gpu, &kappa, &mut again).unwrap();
-    let k = read(budget, gpu.stream(), &kappa);
+    let k = testing::download(budget, 0, gpu.stream(), &kappa).unwrap();
     for q in 0..nmo {
         for p in 0..nmo {
             let want = match (expected(p, q), expected(q, p)) {
@@ -233,6 +219,6 @@ fn round_trip(
             assert_eq!(k[p + nmo * q], -k[q + nmo * p], "κ({p}, {q}) at {shape}");
         }
     }
-    let back = read(budget, gpu.stream(), &again);
+    let back = testing::download(budget, 0, gpu.stream(), &again).unwrap();
     assert_eq!(back[..count], x[..count], "{shape}");
 }

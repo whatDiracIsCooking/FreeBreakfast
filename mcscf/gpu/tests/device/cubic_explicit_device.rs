@@ -91,14 +91,15 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_hessian};
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::testing::Seeded;
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{EriDims, EriManager, HessianInto, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::pool::HostPool;
@@ -205,16 +206,11 @@ fn displaced(m: &Molecule, v: &[f64], s: f64) -> Molecule {
 
 /// `len` numbers in ±½ from `seed` (splitmix64).
 fn seeded(seed: u64, len: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..len)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            (z >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
-        })
+    // ±½, the references' scale: half the shared draw, exactly.
+    Seeded::splitmix64(seed)
+        .uniform(len)
+        .into_iter()
+        .map(|x| 0.5 * x)
         .collect()
 }
 
@@ -489,9 +485,8 @@ fn up(
     (to, staging): &mut (DeviceBuf<f64>, Option<PinnedBuf<f64>>),
     data: &[f64],
 ) -> Status {
-    let mut h = staging.take().expect("the staging is home");
-    h.copy_from_slice(data);
-    *staging = Some(gpu.stream().upload(to, h)?.sync()?);
+    let h = staging.take().expect("the staging is home");
+    *staging = Some(testing::upload_at(gpu.stream(), data, to, 0, h)?);
     Ok(())
 }
 
@@ -598,15 +593,9 @@ fn evaluate(
     let (basis, aux) = bases(m);
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let host = [
         kinetic_hessian(&basis, &density.d),
         potential_en_hessian(&basis, &point_charges(m), &density.d),
@@ -617,12 +606,7 @@ fn evaluate(
         metric_hessian(&aux, &density.w),
     ];
     let bus = Arc::new(Run {
-        ledger: Ledger::new(
-            Caps::read(&[0], &[None], None, Backing::Real).unwrap(),
-            Backing::Real,
-            vec![0],
-            false,
-        ),
+        ledger: testing::ledger(&[0]).unwrap(),
         locks: Locks::new(&[0]),
         shared: Shared {
             molecule: m.clone(),
@@ -677,7 +661,7 @@ fn rounding_unit(basis: &BasisSet, aux: &BasisSet) -> f64 {
 
 fn largest(v: &[f64]) -> f64 {
     assert!(v.iter().all(|x| x.is_finite()), "not finite");
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
+    max_abs(v)
 }
 
 /// What the reference is taken at.

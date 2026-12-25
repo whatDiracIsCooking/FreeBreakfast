@@ -35,6 +35,8 @@
               not a task"
 )]
 
+use fb_core::primitives::max_abs;
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_mcscf::caspt2::Inputs;
@@ -294,6 +296,7 @@ fn to_tuples(b: &Basis, z: &[f64]) -> Vec<f64> {
 }
 
 /// `data` on GPU 0, at least one double long.
+// Stays: at least one double, where `testing::upload` gives an empty slice an empty buffer.
 fn up(budget: &Budget<'_>, on: &Stream, data: &[f64]) -> DeviceBuf<f64> {
     let mut d = budget.device::<f64>(0, data.len().max(1));
     let mut p = budget.pinned::<f64>(0, data.len().max(1));
@@ -408,7 +411,7 @@ fn each_pair(
 /// The largest |x − y| and the largest |y|.
 fn miss(got: &[f64], want: &[f64]) -> (f64, f64) {
     assert_eq!(got.len(), want.len());
-    let scale = want.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
+    let scale = max_abs(want);
     let miss = got
         .iter()
         .zip(want)
@@ -531,16 +534,11 @@ fn pm_sigma_matches_the_oracle() {
 
 /// `len` numbers in ±½ from `seed` (splitmix64).
 fn seeded(seed: u64, len: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..len)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            (z >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
-        })
+    // ±½, the references' scale: half the shared draw, exactly.
+    Seeded::splitmix64(seed)
+        .uniform(len)
+        .into_iter()
+        .map(|x| 0.5 * x)
         .collect()
 }
 

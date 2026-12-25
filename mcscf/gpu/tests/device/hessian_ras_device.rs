@@ -38,6 +38,7 @@
 )]
 
 use fb_basis::molecule::nuclear_repulsion_energy;
+use fb_core::primitives::unpack_lower;
 
 use crate::common::fd;
 use crate::hessian_device::{
@@ -117,14 +118,9 @@ fn reference() -> (Reference, serde_json::Value) {
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = fb_integrals_host::v_potential_en::point_charges(&molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-            h[p + n * r] = v;
-            h[r + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let active: Vec<usize> = (case["ras"].as_array().expect("ras").iter())
         .map(|s| s.as_u64().expect("a size") as usize)
         .collect();

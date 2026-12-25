@@ -38,15 +38,16 @@ use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
@@ -133,19 +134,6 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     );
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 /// Every step's `load` and `write`: the bus neither loads nor writes.
 macro_rules! no_files {
     () => {
@@ -218,10 +206,10 @@ impl Step<Run> for EriS {
     ) -> Status {
         let s = view.shared();
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.metric, &mut out.metric, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.metric, &mut out.metric, 0, staging)?;
         let mut m1 = vec![0.0; 3 * s.dims.n_aux * s.dims.n_aux];
         metric_derivative_into(&s.aux, &mut m1);
-        staging = upload(held, &m1, &mut out.m1, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &m1, &mut out.m1, 0, staging)?;
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
@@ -422,9 +410,9 @@ impl Step<Run> for ProbeS {
         let mut walk = walk.carve(lease);
         let mut terms = terms.carve(lease);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
-        staging = upload(held, &s.c, &mut out.c, staging)?;
-        staging = upload(held, &s.ci, &mut out.roots, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.c, &mut out.c, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.ci, &mut out.roots, 0, staging)?;
         // The root's point: its active space, RDMs and Fock.
         let [h_eff, eri_aa, ppaa, papa] = &mut out.integrals;
         let mut into = ActiveSpaceInto {
@@ -527,7 +515,13 @@ impl Step<Run> for ProbeS {
                 fock: &mut fock_t,
             },
         )?;
-        staging = upload(held, &s.a[..count], &mut out.packed, staging)?;
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &s.a[..count],
+            &mut out.packed,
+            0,
+            staging,
+        )?;
         Pairs::new(m, nc, a)?.unpack(held.gpu(0), &out.packed, &mut out.kappa)?;
         let kappa = part(&out.kappa, 0, m * m);
         let mut fock_rotated = vec![0.0; n3 * m * m];
@@ -685,33 +679,21 @@ fn run(case: &serde_json::Value, point: &serde_json::Value) -> Plan<Run> {
     }
     vector.extend_from_slice(&input("random_ci")[..dim]);
     assert_eq!(vector.len(), Pairs::new(m, nc, a).unwrap().count() + dim);
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = point_charges(&molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-            h[p + n * r] = v;
-            h[r + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let e_nuc = nuclear_repulsion_energy(&molecule);
     let alpha = StringSet::new(a, electrons[0] as usize).unwrap();
     let beta = StringSet::new(a, electrons[1] as usize).unwrap();
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -740,10 +722,6 @@ fn run(case: &serde_json::Value, point: &serde_json::Value) -> Plan<Run> {
     plan
 }
 
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 fn off(x: &[f64], y: &[f64]) -> f64 {
     x.iter()
         .zip(y)
@@ -766,13 +744,13 @@ fn k2_at_one_density_is_the_harness_g_xy_a_and_lxy() {
     let fd = off(&probe.k2, &want);
     println!(
         "k2 vs g_xy_a_root: off {fd:.2e} of max {:.3e} (bar {bar:.2e})",
-        largest(&want)
+        max_abs(&want)
     );
     assert!(
-        largest(&want) > 0.0 && fd <= bar,
+        max_abs(&want) > 0.0 && fd <= bar,
         "check (a): off by {fd:e}"
     );
-    let top = largest(&probe.k2).max(largest(&probe.lab));
+    let top = max_abs(&probe.k2).max(max_abs(&probe.lab));
     let path = off(&probe.k2, &probe.lab);
     println!(
         "k2 vs lxy: off {path:.2e} of max {top:.3e} (bar {:.2e})",

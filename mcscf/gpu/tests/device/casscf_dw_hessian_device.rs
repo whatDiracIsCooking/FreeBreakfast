@@ -43,6 +43,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::flow::Plan;
 use fb_mcscf::df_hessian::stack_columns;
@@ -122,7 +123,7 @@ fn each_roots_gradient_matches_the_reference(beta: f64) {
             "beta {beta} root {root}: v {:?}; the gradient through z off {miss:.2e} of max \
              {:.4e} hartree/bohr (bar {LOOP_BAR:.0e})",
             got.mixes[root].0,
-            want.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
+            max_abs(&want)
         );
         assert!(
             miss <= LOOP_BAR,

@@ -47,6 +47,7 @@
 )]
 
 use crate::common;
+use fb_core::primitives::{max_abs, permuted, unpack_lower};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -57,17 +58,17 @@ use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::dense::{ascending, jacobi};
+use fb_core::dense::{ascending, jacobi, matmul};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager, GradientInto, JkSum};
 use fb_integrals_host::df_gradient::{one_electron_terms, sum, two_electron_term};
 use fb_mcscf::fock::{self, Matrices};
@@ -187,42 +188,26 @@ fn case(name: &str) -> Case {
 /// A packed lower triangle, row p's columns `q <= p` at `p (p + 1) / 2 +
 /// q`, as a full square column-major matrix.
 fn square(packed: &[f64], n: usize) -> Vec<f64> {
-    let mut out = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            out[p + n * r] = v;
-            out[r + n * p] = v;
-        }
-    }
+    let mut out = packed.to_vec();
+    out.resize(n * n, 0.0);
+    unpack_lower(n, &mut out);
     out
 }
 
 /// `op(A) B` for column-major A (`a_rows × a_cols` stored) and B
 /// (`b_rows × cols`), A transposed when `t`.
 fn mul(a: &[f64], (a_rows, a_cols): (usize, usize), t: bool, b: &[f64], cols: usize) -> Vec<f64> {
-    let (rows, inner) = if t {
-        (a_cols, a_rows)
+    if t {
+        matmul(
+            &permuted(a, &[a_cols, a_rows], &[1, 0]),
+            b,
+            a_cols,
+            a_rows,
+            cols,
+        )
     } else {
-        (a_rows, a_cols)
-    };
-    let at = |i: usize, k: usize| {
-        if t {
-            a[k + a_rows * i]
-        } else {
-            a[i + a_rows * k]
-        }
-    };
-    let mut out = vec![0.0; rows * cols];
-    for j in 0..cols {
-        for k in 0..inner {
-            let bkj = b[k + inner * j];
-            for i in 0..rows {
-                out[i + rows * j] += at(i, k) * bkj;
-            }
-        }
+        matmul(a, b, a_rows, a_cols, cols)
     }
-    out
 }
 
 /// The orbitals of `f` over the orthogonalizer `x` (`n × n`): `C = X V`,
@@ -411,33 +396,6 @@ struct GradientOutput {
     rebuilt_norm: f64,
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
-fn download(
-    held: &mut Held<'_>,
-    device: &impl DeviceSlice<f64>,
-    len: usize,
-    staging: PinnedBuf<f64>,
-) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
-    let staging = held
-        .gpu(0)
-        .stream()
-        .download(staging, &part(device, 0, len))?
-        .sync()?;
-    Ok((staging[..len].to_vec(), staging))
-}
-
 #[derive(Clone, Copy)]
 struct GradientS;
 
@@ -488,7 +446,7 @@ impl GradientS {
         let mut last = f64::INFINITY;
         let mut converged = false;
         for _ in 0..200 {
-            staging = upload(held, &c, &mut out.c, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &c, &mut out.c, 0, staging)?;
             manager.build_jk(
                 &s.dims,
                 &s.basis,
@@ -501,7 +459,7 @@ impl GradientS {
                 }],
             )?;
             let g;
-            (g, staging) = download(held, &out.g, n * n, staging)?;
+            (g, staging) = download_at(held.gpu(0).stream(), &out.g, (0, n * n), staging)?;
             let f: Vec<f64> = s.h.iter().zip(&g).map(|(h, g)| h + g).collect();
             let energy: f64 = (0..n * n)
                 .map(|at| {
@@ -637,7 +595,7 @@ impl Step<Run> for GradientS {
         }
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
         let c = match &r.start {
             Some(c) => c.clone(),
             None => {
@@ -646,7 +604,7 @@ impl Step<Run> for GradientS {
                 c
             }
         };
-        staging = upload(held, &c, &mut out.c, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &c, &mut out.c, 0, staging)?;
 
         let (spans, grad_spans) = out.spans.take().expect("the layout is home");
         let mut tenants = spans.carve(lease);
@@ -714,7 +672,7 @@ impl Step<Run> for GradientS {
             &mut matrices,
         )?;
         let g;
-        (g, staging) = download(held, &out.matrices[3], count, staging)?;
+        (g, staging) = download_at(held.gpu(0).stream(), &out.matrices[3], (0, count), staging)?;
         out.rebuilt_norm = g.iter().map(|x| x * x).sum::<f64>().sqrt();
 
         // The gradient's densities and pass, at the solution's own RDMs.
@@ -735,8 +693,8 @@ impl Step<Run> for GradientS {
                 exchange: None,
             },
         )?;
-        (out.d_host, staging) = download(held, &out.d, n * n, staging)?;
-        (out.w_host, staging) = download(held, &out.w, n * n, staging)?;
+        (out.d_host, staging) = download_at(held.gpu(0).stream(), &out.d, (0, n * n), staging)?;
+        (out.w_host, staging) = download_at(held.gpu(0).stream(), &out.w, (0, n * n), staging)?;
         out.staging = Some(staging);
         out.solution = Some(solution);
         Ok(())
@@ -806,7 +764,7 @@ fn plan(case: Case, orbital: &str, which: Which) -> Plan<Run> {
         let f = overlap[j + n * j].sqrt().recip();
         scaled[n * j..n * (j + 1)].iter_mut().for_each(|v| *v *= f);
     }
-    let x = mul(&scaled, (n, n), false, &transpose(&u, n), n);
+    let x = mul(&scaled, (n, n), false, &permuted(&u, &[n, n], &[1, 0]), n);
     let e_nuc = nuclear_repulsion_energy(&case.molecule);
     let electrons = case.n_act / 2;
     let alpha = StringSet::new(case.n_act, electrons).unwrap();
@@ -821,9 +779,8 @@ fn plan(case: Case, orbital: &str, which: Which) -> Plan<Run> {
         fb_core_gpu::device::syevd_lwork(orders, |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -855,10 +812,6 @@ fn plan(case: Case, orbital: &str, which: Which) -> Plan<Run> {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     plan
-}
-
-fn transpose(a: &[f64], n: usize) -> Vec<f64> {
-    (0..n * n).map(|at| a[at / n + n * (at % n)]).collect()
 }
 
 /// Every check of one case (the module's list).
@@ -895,7 +848,7 @@ fn check(name: &str) {
         let worst = (got.iter().zip(want))
             .map(|(g, w)| (g - w).abs())
             .fold(0.0_f64, f64::max);
-        let size = want.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let size = max_abs(want);
         println!("{name}: {term:17} off {worst:.2e} (max |g| {size:.2e})");
         assert!(worst <= TERM_BAR, "{name}: {term} is off by {worst:e}");
     }
@@ -1015,7 +968,7 @@ fn inverse_sqrt(a: &[f64], n: usize) -> Vec<f64> {
         let f = d[j + n * j].sqrt().recip();
         scaled[n * j..n * (j + 1)].iter_mut().for_each(|v| *v *= f);
     }
-    mul(&scaled, (n, n), false, &transpose(&u, n), n)
+    mul(&scaled, (n, n), false, &permuted(&u, &[n, n], &[1, 0]), n)
 }
 
 /// The adjoint case at `at` with its orbitals C₀ carried there by Löwdin,
@@ -1191,7 +1144,7 @@ impl Step<Run> for AdjointS {
         let manager = &view.read(EriS).manager;
         let c = r.start.as_ref().expect("the carried orbitals");
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, c, &mut out.c, staging)?;
+        staging = upload_at(held.gpu(0).stream(), c, &mut out.c, 0, staging)?;
         let c_part = part(&out.c, 0, n * m);
         manager.transform(
             &s.dims,
@@ -1266,9 +1219,15 @@ impl Step<Run> for AdjointS {
         let z_c: Vec<f64> = (fd::direction(seed + 4, dim).iter())
             .map(|v| 0.1 * v)
             .collect();
-        staging = upload(held, &fd::direction(seed + 5, dim), &mut out.roots, staging)?;
-        staging = upload(held, &z_o, &mut out.z_o, staging)?;
-        staging = upload(held, &z_c, &mut out.z_c, staging)?;
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &fd::direction(seed + 5, dim),
+            &mut out.roots,
+            0,
+            staging,
+        )?;
+        staging = upload_at(held.gpu(0).stream(), &z_o, &mut out.z_o, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &z_c, &mut out.z_c, 0, staging)?;
         for zero in [&mut out.inactive, &mut out.ppaa, &mut out.papa] {
             held.gpu(0).stream().zero(zero)?;
         }
@@ -1341,8 +1300,8 @@ impl Step<Run> for AdjointS {
                 )?,
             }
             let (d, w);
-            (d, staging) = download(held, &out.d, n * n, staging)?;
-            (w, staging) = download(held, &out.w, n * n, staging)?;
+            (d, staging) = download_at(held.gpu(0).stream(), &out.d, (0, n * n), staging)?;
+            (w, staging) = download_at(held.gpu(0).stream(), &out.w, (0, n * n), staging)?;
             out.gradients.push(Contracted {
                 d,
                 w,
@@ -1676,7 +1635,7 @@ impl Step<Run> for PairsS {
         let manager = &view.read(EriS).manager;
         let c = r.start.as_ref().expect("the carried orbitals");
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, c, &mut out.c, staging)?;
+        staging = upload_at(held.gpu(0).stream(), c, &mut out.c, 0, staging)?;
         let (grad_spans, sets) = out.layout.take().expect("laid out once");
         let mut sets = (
             DeviceStringSet::new(lease.device(0, sets.0), &s.alpha),
@@ -1710,8 +1669,14 @@ impl Step<Run> for PairsS {
                 mul(&out.models[k], (dim, dim), false, c_k, 1)
             })
             .collect();
-        staging = upload(held, &out.vectors, &mut out.roots, staging)?;
-        staging = upload(held, &y, &mut out.y_bar, staging)?;
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &out.vectors,
+            &mut out.roots,
+            0,
+            staging,
+        )?;
+        staging = upload_at(held.gpu(0).stream(), &y, &mut out.y_bar, 0, staging)?;
         let mut lagrange = grad_spans.carve(lease)?;
         for weights in &PAIR_WEIGHTS {
             let (mut tau, mut zeta) = (vec![f64::NAN; 3], vec![f64::NAN; 3]);
@@ -1733,8 +1698,8 @@ impl Step<Run> for PairsS {
             (&mut out.gamma, &mut out.gamma2),
         )?;
         let (g1, g2);
-        (g1, staging) = download(held, &out.gamma, a * a, staging)?;
-        (g2, staging) = download(held, &out.gamma2, a.pow(4), staging)?;
+        (g1, staging) = download_at(held.gpu(0).stream(), &out.gamma, (0, a * a), staging)?;
+        (g2, staging) = download_at(held.gpu(0).stream(), &out.gamma2, (0, a.pow(4)), staging)?;
         out.folded = [g1, g2];
         out.summed = [vec![0.0; a * a], vec![0.0; a.pow(4)]];
         for (low, high, p) in TWO_PAIRS {
@@ -1753,7 +1718,7 @@ impl Step<Run> for PairsS {
                 .enumerate()
             {
                 let got;
-                (got, staging) = download(held, buf, len, staging)?;
+                (got, staging) = download_at(held.gpu(0).stream(), buf, (0, len), staging)?;
                 for (to, from) in out.summed[k].iter_mut().zip(&got) {
                     *to += p * from;
                 }
@@ -1762,17 +1727,25 @@ impl Step<Run> for PairsS {
 
         // Random F^I, ppaa and papa, and multipliers; then the Lagrangians.
         let seed = PAIRS_SEED + 10;
-        staging = upload(held, &symmetric(seed, m), &mut out.inactive, staging)?;
-        staging = upload(
-            held,
-            &uniform(seed + 1, m * m * a * a),
-            &mut out.ppaa,
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &symmetric(seed, m),
+            &mut out.inactive,
+            0,
             staging,
         )?;
-        staging = upload(
-            held,
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &uniform(seed + 1, m * m * a * a),
+            &mut out.ppaa,
+            0,
+            staging,
+        )?;
+        staging = upload_at(
+            held.gpu(0).stream(),
             &uniform(seed + 2, m * m * a * a),
             &mut out.papa,
+            0,
             staging,
         )?;
         let z_o: Vec<f64> = (fd::direction(seed + 3, count).iter())
@@ -1782,8 +1755,8 @@ impl Step<Run> for PairsS {
             .map(|v| 0.1 * v)
             .collect();
         let theta = fd::direction(seed + 5, 3);
-        staging = upload(held, &z_o, &mut out.z_o, staging)?;
-        staging = upload(held, &z_c, &mut out.z_c, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &z_o, &mut out.z_o, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &z_c, &mut out.z_c, 0, staging)?;
         let zeros = (vec![0.0; m * m], vec![0.0; q * m * m]);
         let zero = gradient::MoAdjoint {
             h_bar: &zeros.0,
@@ -1901,8 +1874,8 @@ impl Step<Run> for PairsS {
                 }
             };
             let (d, w);
-            (d, staging) = download(held, &out.d, n * n, staging)?;
-            (w, staging) = download(held, &out.w, n * n, staging)?;
+            (d, staging) = download_at(held.gpu(0).stream(), &out.d, (0, n * n), staging)?;
+            (w, staging) = download_at(held.gpu(0).stream(), &out.w, (0, n * n), staging)?;
             let scaled = |v: Vec<f64>| v.into_iter().map(|x| scale * x).collect();
             out.gradients.push(Contracted {
                 d: scaled(d),
@@ -2018,8 +1991,8 @@ fn a_combination_of_transition_functionals_is_linear_in_its_pairs() {
     println!(
         "fold off {fold:.2e}; one-hot off {one_hot:.2e} (largest {:.3e}); two pairs off \
          {linear:.2e} (largest {:.3e})",
-        largest(&g[0]),
-        largest(&sum)
+        max_abs(&g[0]),
+        max_abs(&sum)
     );
     assert!(fold <= FOLD_BAR, "the fold is off by {fold:e}");
     assert!(
@@ -2027,9 +2000,4 @@ fn a_combination_of_transition_functionals_is_linear_in_its_pairs() {
         "the one-hot combination is off by {one_hot:e}"
     );
     assert!(linear <= LINEAR_BAR, "the two pairs are off by {linear:e}");
-}
-
-/// The largest `|x_i|`.
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }

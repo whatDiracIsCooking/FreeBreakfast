@@ -59,15 +59,16 @@ use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -373,19 +374,6 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     );
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 /// Every step's `load` and `write`: the bus neither loads nor writes.
 macro_rules! no_files {
     () => {
@@ -457,7 +445,13 @@ impl Step<Run> for EriS {
     ) -> Status {
         let s = view.shared();
         let staging = out.staging.take().expect("the staging is home");
-        out.staging = Some(upload(held, &s.metric, &mut out.metric, staging)?);
+        out.staging = Some(upload_at(
+            held.gpu(0).stream(),
+            &s.metric,
+            &mut out.metric,
+            0,
+            staging,
+        )?);
         out.manager.build(
             &s.dims,
             (&s.basis, &s.aux),
@@ -599,17 +593,17 @@ impl Step<Run> for ThirdS {
         }
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
         for (index, case) in r.cases.iter().enumerate() {
             let nroots = case.weights.len();
             let mut tenants = (out.layouts[index].take().expect("the layout is home")).carve(lease);
-            staging = upload(held, &case.c, &mut out.c, staging)?;
-            staging = upload(held, &case.ci, &mut out.roots, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.c, &mut out.c, 0, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.ci, &mut out.roots, 0, staging)?;
             let size = case.lambda.len() / 9;
-            staging = upload(held, &case.lambda, &mut out.v, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.lambda, &mut out.v, 0, staging)?;
             for (root, want) in case.roots.iter().enumerate() {
                 assert_eq!(want.z.len(), size, "{} root {root}: z's size", case.name);
-                staging = upload(held, &want.z, &mut out.z, staging)?;
+                staging = upload_at(held.gpu(0).stream(), &want.z, &mut out.z, 0, staging)?;
                 let begin = Instant::now();
                 let mut op = ThirdDerivative::new(
                     &eri.manager,
@@ -662,7 +656,7 @@ impl Step<Run> for ThirdS {
                     .sync()?;
                 let random = (0..size).map(|i| want.random[i] * staging[i]).sum();
                 // The λ's back for the next root.
-                staging = upload(held, &case.lambda, &mut out.v, staging)?;
+                staging = upload_at(held.gpu(0).stream(), &case.lambda, &mut out.v, 0, staging)?;
                 out.got.push((
                     index,
                     root,
@@ -710,32 +704,20 @@ fn run(every: bool) -> Plan<Run> {
     }
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = point_charges(&reference.molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-            h[p + n * r] = v;
-            h[r + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let alpha = StringSet::new(reference.n_act, reference.n_alpha).unwrap();
     let beta = StringSet::new(reference.n_act, reference.n_beta).unwrap();
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -782,7 +764,7 @@ fn the_action_is_the_fixtures_difference() {
     for (case, root, got) in got {
         let case = &s.reference.cases[*case];
         let want = &case.roots[*root];
-        let largest = want.third.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let largest = max_abs(&want.third);
         let off = (got.third.iter())
             .zip(&want.third)
             .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
@@ -913,14 +895,14 @@ impl Step<Run> for EveryS {
         out.strings_staging = Some(strings);
         let mut tenants = (out.spans.take().expect("laid out once")).carve(lease);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
         // Uᵀ T(·, U, z) at every pair's rotation.
         for case in &r.every {
             let size = case.z.len();
-            staging = upload(held, &case.c, &mut out.c, staging)?;
-            staging = upload(held, &case.ci, &mut out.roots, staging)?;
-            staging = upload(held, &case.z, &mut out.z, staging)?;
-            staging = upload(held, &case.u, &mut out.v, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.c, &mut out.c, 0, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.ci, &mut out.roots, 0, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.z, &mut out.z, 0, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.u, &mut out.v, 0, staging)?;
             let mut op = ThirdDerivative::with_rotations(
                 &eri.manager,
                 (&s.dims, &s.basis),
@@ -957,10 +939,16 @@ impl Step<Run> for EveryS {
         // Every against Unequal where every pair rotates already.
         let case = &r.cases[ALL_ROTATE];
         let size = case.lambda.len() / 9;
-        staging = upload(held, &case.c, &mut out.c, staging)?;
-        staging = upload(held, &case.ci, &mut out.roots, staging)?;
-        staging = upload(held, &case.roots[0].z, &mut out.z, staging)?;
-        staging = upload(held, &case.lambda, &mut out.v, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &case.c, &mut out.c, 0, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &case.ci, &mut out.roots, 0, staging)?;
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &case.roots[0].z,
+            &mut out.z,
+            0,
+            staging,
+        )?;
+        staging = upload_at(held.gpu(0).stream(), &case.lambda, &mut out.v, 0, staging)?;
         let mut sizes = [0; 2];
         for (k, rotations) in [Rotations::Unequal, Rotations::Every]
             .into_iter()
@@ -1008,7 +996,7 @@ fn every_pairs_rotation_is_the_fixtures_difference() {
     let got = plan.output(EveryS);
     assert_eq!(got.third.len(), s.reference.every.len(), "every case ran");
     for (case, third) in s.reference.every.iter().zip(&got.third) {
-        let largest = case.third.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let largest = max_abs(&case.third);
         let off = (third.iter())
             .zip(&case.third)
             .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
@@ -1025,7 +1013,7 @@ fn every_pairs_rotation_is_the_fixtures_difference() {
     let gap = (unequal.iter())
         .zip(every)
         .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
-    let largest = unequal.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    let largest = max_abs(unequal);
     println!("{name}: Every against Unequal {gap:.1e} of max {largest:.3e} (bar {SAME_BAR:.0e})");
     assert!(largest > 0.0 && gap <= SAME_BAR, "{name}: off by {gap:e}");
 }

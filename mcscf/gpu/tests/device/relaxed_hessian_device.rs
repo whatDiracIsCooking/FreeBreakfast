@@ -67,15 +67,16 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Solver as CiSolver, Solving};
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len_with_subspaces, store_len};
@@ -484,35 +485,6 @@ fn ci_dim(s: &Shared) -> usize {
 #[derive(Clone, Copy)]
 pub(crate) struct Probe;
 
-/// Upload `host` into the head of `device` through `staging`.
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
-/// Download the head `len` of `device` through `staging`.
-fn download(
-    held: &mut Held<'_>,
-    device: &impl DeviceSlice<f64>,
-    len: usize,
-    staging: PinnedBuf<f64>,
-) -> Result<(Vec<f64>, PinnedBuf<f64>)> {
-    let staging = held
-        .gpu(0)
-        .stream()
-        .download(staging, &part(device, 0, len))?
-        .sync()?;
-    Ok((staging[..len].to_vec(), staging))
-}
-
 impl ProbeOutput {
     /// At the orbitals in `c`: the active-space integrals, H₀ into the
     /// sigma, the CI's roots from `start` (the committed ones, or the
@@ -547,8 +519,8 @@ impl ProbeOutput {
         )?;
         // H₀ from the integrals: (tu|vw) column-major is its row-major
         // order, by its 8-fold symmetry, and h_eff is symmetric.
-        let (h_eff, staging) = download(held, &into.h_eff, a * a, staging)?;
-        let (eri, staging) = download(held, &into.eri, a.pow(4), staging)?;
+        let (h_eff, staging) = download_at(held.gpu(0).stream(), &into.h_eff, (0, a * a), staging)?;
+        let (eri, staging) = download_at(held.gpu(0).stream(), &into.eri, (0, a.pow(4)), staging)?;
         let staging = t
             .sigma
             .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, staging)?
@@ -768,15 +740,15 @@ impl Step<Run> for Probe {
             .sync()?;
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
         for (index, case) in r.cases.iter().enumerate() {
             let nroots = case.weights.len();
             let (solver, response) = &mut out.layouts[index];
             let mut solving = solver.take().expect("the layout is home").carve(lease);
             let mut response = response.take().expect("the layout is home").carve(lease);
             let mut got = Got::default();
-            staging = upload(held, &case.c, &mut out.c, staging)?;
-            staging = upload(held, &case.ci, &mut out.start, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.c, &mut out.c, 0, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.ci, &mut out.start, 0, staging)?;
             (got.energies, staging) = out.point(
                 s,
                 manager,
@@ -785,10 +757,12 @@ impl Step<Run> for Probe {
                 (&mut solving, &case.weights),
                 staging,
             )?;
-            (got.gradient, staging) = download(held, &out.matrices[3], count, staging)?;
+            (got.gradient, staging) =
+                download_at(held.gpu(0).stream(), &out.matrices[3], (0, count), staging)?;
             let f;
-            (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
-            got.f_scale = f.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+            (f, staging) =
+                download_at(held.gpu(0).stream(), &out.matrices[2], (0, m * m), staging)?;
+            got.f_scale = max_abs(&f);
             tables.sigma.diagonal(
                 held.gpu(0),
                 &tables.sets.0,
@@ -796,8 +770,9 @@ impl Step<Run> for Probe {
                 &mut part_mut(&mut out.ci_diagonal, 0, dim),
             )?;
             let diagonal;
-            (diagonal, staging) = download(held, &out.ci_diagonal, dim, staging)?;
-            got.ci_scale = diagonal.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+            (diagonal, staging) =
+                download_at(held.gpu(0).stream(), &out.ci_diagonal, (0, dim), staging)?;
+            got.ci_scale = max_abs(&diagonal);
             got.directions.clone_from(&case.directions);
 
             // The block: the directions, then every unit vector.
@@ -810,7 +785,7 @@ impl Step<Run> for Probe {
             for i in 0..count {
                 block[count * (units + i) + i] = 1.0;
             }
-            staging = upload(held, &block, &mut out.input, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &block, &mut out.input, 0, staging)?;
             {
                 let [inactive, active, generalized, gradient] = &mut out.matrices;
                 let matrices = Matrices {
@@ -865,7 +840,12 @@ impl Step<Run> for Probe {
                 )?;
             }
             let products;
-            (products, staging) = download(held, &out.output, count * columns, staging)?;
+            (products, staging) = download_at(
+                held.gpu(0).stream(),
+                &out.output,
+                (0, count * columns),
+                staging,
+            )?;
             got.products = (0..units)
                 .map(|j| products[count * j..][..count].to_vec())
                 .collect();
@@ -874,19 +854,22 @@ impl Step<Run> for Probe {
             // The corrected gradient at C exp(±h κ), the CI re-solved from
             // the minimum's roots.
             if s.displace {
-                let (roots, held_staging) = download(held, &out.roots, dim * nroots, staging)?;
+                let (roots, held_staging) =
+                    download_at(held.gpu(0).stream(), &out.roots, (0, dim * nroots), staging)?;
                 staging = held_staging;
                 for x in got.directions.clone() {
                     let kappa = kappa_of(&pairs, m, &x);
                     let mut pair = [Vec::new(), Vec::new()];
                     for (side, t) in [STEP, -STEP].into_iter().enumerate() {
-                        staging = upload(
-                            held,
+                        staging = upload_at(
+                            held.gpu(0).stream(),
                             &rotated(&case.c, n, m, &kappa, t),
                             &mut out.c,
+                            0,
                             staging,
                         )?;
-                        staging = upload(held, &roots, &mut out.start, staging)?;
+                        staging =
+                            upload_at(held.gpu(0).stream(), &roots, &mut out.start, 0, staging)?;
                         (_, staging) = out.point(
                             s,
                             manager,
@@ -896,7 +879,12 @@ impl Step<Run> for Probe {
                             staging,
                         )?;
                         let f;
-                        (f, staging) = download(held, &out.matrices[2], m * m, staging)?;
+                        (f, staging) = download_at(
+                            held.gpu(0).stream(),
+                            &out.matrices[2],
+                            (0, m * m),
+                            staging,
+                        )?;
                         pair[side] = corrected(&pairs, m, &f, &kappa, t);
                     }
                     got.displaced.push(pair);
@@ -940,33 +928,22 @@ pub(crate) fn run(reference: Reference, displace: bool) -> Plan<Run> {
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
     let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = packed.to_vec();
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = fb_integrals_host::v_potential_en::point_charges(&reference.molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
     // Both are the packed lower triangle, row p's columns `q <= p` at
     // `p (p + 1) / 2 + q`, as the metric's.
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-            h[p + n * r] = v;
-            h[r + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let e_nuc = nuclear_repulsion_energy(&reference.molecule);
     let (alpha, beta, spaces) = reference.sets();
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -991,10 +968,6 @@ pub(crate) fn run(reference: Reference, displace: bool) -> Plan<Run> {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     plan
-}
-
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
 /// Whether the symmetric `a` (`n × n`) has a Cholesky factor, by the host's
@@ -1043,7 +1016,7 @@ pub(crate) fn check(plan: &Plan<Run>, test: &str, read: impl Fn(&str) -> fd::Cas
                 symmetric[i + count * j] = 0.5 * (full(i, j) + full(j, i));
             }
         }
-        let scale = largest(&got.diagonal);
+        let scale = max_abs(&got.diagonal);
         println!(
             "{name}: {count} pairs, max |diag H| {scale:.4e}, max |H̃ - H̃ᵀ| {asymmetry:.2e} \
              (not gated)"
@@ -1069,7 +1042,7 @@ pub(crate) fn check(plan: &Plan<Run>, test: &str, read: impl Fn(&str) -> fd::Cas
                 .map(|e| (e[1] - e[0]).abs())
                 .fold(case.next_gap, f64::min);
             let ci = CI_TOLERANCE * got.ci_scale / gap * got.f_scale / STEP;
-            let response = RESPONSE * largest(hx);
+            let response = RESPONSE * max_abs(hx);
             let bar = truncation + rounding + ci + response;
             let off = hx
                 .iter()
@@ -1079,7 +1052,7 @@ pub(crate) fn check(plan: &Plan<Run>, test: &str, read: impl Fn(&str) -> fd::Cas
                 "{name} direction {j}: max |H̃x| {:.4e}, off the difference {off:.2e} (bar \
                  {bar:.2e}: truncation {truncation:.1e}, rounding {rounding:.1e}, CI {ci:.1e}, \
                  response {response:.1e})",
-                largest(hx)
+                max_abs(hx)
             );
             assert!(
                 off <= bar,

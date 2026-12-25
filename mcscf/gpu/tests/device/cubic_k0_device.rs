@@ -33,15 +33,16 @@ use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::cubic::k0::Spans;
@@ -177,19 +178,6 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     );
 }
 
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 /// Every step's `load` and `write`: the bus neither loads nor writes.
 macro_rules! no_files {
     () => {
@@ -261,7 +249,13 @@ impl Step<Run> for EriS {
     ) -> Status {
         let s = view.shared();
         let staging = out.staging.take().expect("the staging is home");
-        out.staging = Some(upload(held, &s.metric, &mut out.metric, staging)?);
+        out.staging = Some(upload_at(
+            held.gpu(0).stream(),
+            &s.metric,
+            &mut out.metric,
+            0,
+            staging,
+        )?);
         out.manager.build(
             &s.dims,
             (&s.basis, &s.aux),
@@ -379,12 +373,18 @@ impl Step<Run> for ProbeS {
         }
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(held, &s.h, &mut out.h, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
         for (index, case) in s.cases.iter().enumerate() {
             let mut tenants = (out.layouts[index].take().expect("the layout is home")).carve(lease);
-            staging = upload(held, &case.c, &mut out.c, staging)?;
-            staging = upload(held, &case.ci, &mut out.roots, staging)?;
-            staging = upload(held, &case.columns, &mut out.columns, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.c, &mut out.c, 0, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &case.ci, &mut out.roots, 0, staging)?;
+            staging = upload_at(
+                held.gpu(0).stream(),
+                &case.columns,
+                &mut out.columns,
+                0,
+                staging,
+            )?;
             let columns = part(&out.columns, 0, case.columns.len());
             let point = (part(&out.c, 0, n * m), part(&out.h, 0, n * n));
             let roots = part(&out.roots, 0, case.ci.len());
@@ -550,32 +550,20 @@ fn run() -> Plan<Run> {
             }
         })
         .collect();
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
     let charges = point_charges(&molecule);
     let potential = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
-    let mut h = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = kinetic[p * (p + 1) / 2 + r] + potential[p * (p + 1) / 2 + r];
-            h[p + n * r] = v;
-            h[r + n * p] = v;
-        }
-    }
+    let mut h: Vec<f64> = kinetic.iter().zip(&potential).map(|(t, v)| t + v).collect();
+    h.resize(n * n, 0.0);
+    unpack_lower(n, &mut h);
     let alpha = StringSet::new(a, electrons[0] as usize).unwrap();
     let beta = StringSet::new(a, electrons[1] as usize).unwrap();
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -619,7 +607,7 @@ fn k0_triple_is_the_harness_t_abc_and_slotted_agrees() {
         let t = got.triple[at(0, 1, 2)];
         let bar = 2.0 * set.error_bar;
         let fd = (t - set.value).abs();
-        let top = got.triple.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let top = max_abs(&got.triple);
         let path = (got.triple.iter())
             .zip(&got.slotted)
             .fold(0.0_f64, |l, (a, b)| l.max((3.0 * a - b).abs()));

@@ -38,13 +38,15 @@ use std::time::Instant;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::unpack_lower;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager};
 use fb_mcscf::fock::Matrices;
 use fb_mcscf::hessian::{Block, Hessian, host_len, store_len};
@@ -229,20 +231,6 @@ struct Timing {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// Upload `host` into the head of `device` through `staging`.
-fn upload(
-    held: &mut Held<'_>,
-    host: &[f64],
-    device: &mut DeviceBuf<f64>,
-    mut staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    staging[..host.len()].copy_from_slice(host);
-    held.gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), staging)?
-        .sync()
-}
-
 /// `n × n` pseudo-random and symmetric, from `seed`.
 fn symmetric(seed: u64, n: usize) -> Vec<f64> {
     let v = fd::direction(seed, n * n);
@@ -316,24 +304,38 @@ impl Step<Run> for Probe {
         let (m, nc, a) = (n, N_CORE, N_ACT);
         let count = Pairs::new(m, nc, a)?.count();
         let mut staging = out.staging.take().expect("the staging is home");
-        staging = upload(
-            held,
+        staging = upload_at(
+            held.gpu(0).stream(),
             &fd::direction(0x4164_0001, n * m),
             &mut out.c,
+            0,
             staging,
         )?;
-        staging = upload(held, &symmetric(0x4164_0002, n), &mut out.h, staging)?;
-        staging = upload(held, &symmetric(0x4164_0003, a), &mut out.gamma, staging)?;
-        staging = upload(
-            held,
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &symmetric(0x4164_0002, n),
+            &mut out.h,
+            0,
+            staging,
+        )?;
+        staging = upload_at(
+            held.gpu(0).stream(),
+            &symmetric(0x4164_0003, a),
+            &mut out.gamma,
+            0,
+            staging,
+        )?;
+        staging = upload_at(
+            held.gpu(0).stream(),
             &symmetric(0x4164_0004, a * a),
             &mut out.gamma2,
+            0,
             staging,
         )?;
         let columns: Vec<f64> = (0..COLUMNS as u64)
             .flat_map(|j| fd::direction(0x4164_0010 + j, count))
             .collect();
-        staging = upload(held, &columns, &mut out.input, staging)?;
+        staging = upload_at(held.gpu(0).stream(), &columns, &mut out.input, 0, staging)?;
         for buf in out.integrals.iter_mut().chain(&mut out.matrices) {
             held.gpu(0).stream().zero(buf)?;
         }
@@ -434,19 +436,12 @@ fn run() -> Plan<Run> {
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,

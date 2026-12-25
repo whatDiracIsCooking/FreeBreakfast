@@ -33,6 +33,8 @@
               not a task"
 )]
 
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_mcscf::caspt2::Inputs;
@@ -42,7 +44,7 @@ use fb_mcscf::caspt2::classes::{
 use fb_mcscf::caspt2::sigma_ia::{sigma, sigma_scratch};
 use fb_mcscf::nevpt2::sc::{Batch, Class};
 
-use crate::caspt2_fixture::{Case, OnCard, largest, ledger, read, relabel};
+use crate::caspt2_fixture::{Case, OnCard, ledger, read, relabel};
 use crate::nevpt2_reference::npy;
 
 /// The cases where f_ia is nonzero.
@@ -345,6 +347,7 @@ impl Side {
 }
 
 /// `data` uploaded, at least one double long.
+// Stays: at least one double, where `testing::upload` gives an empty slice an empty buffer.
 fn up(budget: &Budget<'_>, gpu: &GpuResources, data: &[f64]) -> DeviceBuf<f64> {
     let mut d = budget.device::<f64>(0, data.len().max(1));
     let mut p = budget.pinned::<f64>(0, data.len().max(1));
@@ -441,8 +444,8 @@ pub(crate) fn pairs_match(cases: impl IntoIterator<Item = Case>, bases: &[Basis]
                 let (f, t) = (from.class, to.class);
                 let raw = at_pc(t, case, &format!("sigma_{t:?}_{f:?}"));
                 let want = to.covariant(&raw);
-                let scale = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-                let miss = largest(got, &want);
+                let scale = max_abs(&want);
+                let miss = max_abs_diff(got, &want);
                 assert!(scale > 0.0, "{}: {f:?} → {t:?}'s σ is zero", case.name);
                 assert!(
                     miss <= BLOCK * scale,

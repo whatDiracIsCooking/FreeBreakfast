@@ -51,17 +51,18 @@ use fb_basis::molecule::{Molecule, nuclear_repulsion_hessian};
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::dense::jacobi;
+use fb_core::dense::{jacobi, matmul};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, permuted, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_integrals_host::one_electron_derivative::{
@@ -108,44 +109,26 @@ fn data() -> PathBuf {
 
 /// The lower triangle of a symmetric matrix, packed by rows, square.
 fn square(packed: &[f64], n: usize) -> Vec<f64> {
-    let mut out = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            out[p + n * r] = v;
-            out[r + n * p] = v;
-        }
-    }
+    let mut out = packed.to_vec();
+    out.resize(n * n, 0.0);
+    unpack_lower(n, &mut out);
     out
 }
 
 /// `op(A) B` for column-major A (`a_rows × a_cols` stored) and B
 /// (`inner × cols`), A transposed when `t`.
 fn mul(a: &[f64], (a_rows, a_cols): (usize, usize), t: bool, b: &[f64], cols: usize) -> Vec<f64> {
-    let (rows, inner) = if t {
-        (a_cols, a_rows)
+    if t {
+        matmul(
+            &permuted(a, &[a_cols, a_rows], &[1, 0]),
+            b,
+            a_cols,
+            a_rows,
+            cols,
+        )
     } else {
-        (a_rows, a_cols)
-    };
-    let mut out = vec![0.0; rows * cols];
-    for j in 0..cols {
-        for k in 0..inner {
-            let bkj = b[k + inner * j];
-            for i in 0..rows {
-                let aik = if t {
-                    a[k + a_rows * i]
-                } else {
-                    a[i + a_rows * k]
-                };
-                out[i + rows * j] += aik * bkj;
-            }
-        }
+        matmul(a, b, a_rows, a_cols, cols)
     }
-    out
-}
-
-fn transpose(a: &[f64], n: usize) -> Vec<f64> {
-    (0..n * n).map(|at| a[at / n + n * (at % n)]).collect()
 }
 
 /// `a^{-1/2}` of the symmetric positive `n × n` `a`.
@@ -158,7 +141,7 @@ fn inverse_sqrt(a: &[f64], n: usize) -> Vec<f64> {
         let f = d[j + n * j].sqrt().recip();
         scaled[n * j..n * (j + 1)].iter_mut().for_each(|v| *v *= f);
     }
-    mul(&scaled, (n, n), false, &transpose(&u, n), n)
+    mul(&scaled, (n, n), false, &permuted(&u, &[n, n], &[1, 0]), n)
 }
 
 /// The lower Cholesky factor of the symmetric positive `n × n` `a`.
@@ -842,9 +825,8 @@ impl Step<Run> for WorkS {
 fn plan(shared: Shared) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared,
         eri: Slot::new(),
@@ -924,7 +906,7 @@ fn value_at(at: &[f64]) -> f64 {
     );
     let metric = square(&fb_integrals_host::df_metric::metric(&aux), q);
     // m = L₀⁻¹ M L₀⁻ᵀ, then O = m^−½ L₀⁻¹ L.
-    let l0_inv_t = transpose(&l0_inv, q);
+    let l0_inv_t = permuted(&l0_inv, &[q, q], &[1, 0]);
     let m = mul(
         &l0_inv,
         (q, q),
@@ -953,10 +935,6 @@ fn random_phi() -> Vec<f64> {
         .clone()
 }
 
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// Every element of Φ against the committed second difference, within
 /// 1e-7 of the reference's largest; f at the skew water is its guard.
 ///
@@ -973,7 +951,7 @@ fn the_skeleton_is_the_second_difference_of_its_functional() {
     let phi = random_phi();
     let n3 = SKEW_WATER.len();
     let want: Vec<f64> = reference.difference.concat();
-    let scale = largest(&want);
+    let scale = max_abs(&want);
     let worst = (0..n3 * n3).fold((0.0_f64, 0), |(w, at), i| {
         let off = (phi[i] - want[i]).abs();
         if off > w { (off, i) } else { (w, at) }
@@ -1002,7 +980,7 @@ fn the_skeleton_is_symmetric() {
     let asymmetry = (0..n3 * n3).fold(0.0_f64, |w, at| {
         w.max((phi[at] - phi[(at % n3) * n3 + at / n3]).abs())
     });
-    let scale = largest(&phi);
+    let scale = max_abs(&phi);
     println!("max |Φ| {scale:.6e}, asymmetry {asymmetry:.3e}");
     assert!(
         asymmetry <= SYMMETRY_BAR * scale,
@@ -1085,8 +1063,8 @@ fn at_the_casscf_adjoint_the_skeleton_is_e_xy_less_its_curvature() {
     }
     println!(
         "max |E_xy| {:.6e}, max |Φ| {:.6e}, worst miss {worst:.3e}",
-        largest(&exy),
-        largest(&out.phi)
+        max_abs(&exy),
+        max_abs(&out.phi)
     );
     assert!(worst <= CASSCF_BAR, "E_xy is missed by {worst:e}");
 }

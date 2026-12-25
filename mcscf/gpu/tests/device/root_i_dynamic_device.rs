@@ -31,6 +31,7 @@
 use std::path::Path;
 use std::time::Instant;
 
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 
 use crate::casscf_dw_plan::{CpS, TOLERANCE, Thirds, ZCubicS, ZThirdS, ZxS, case_of, thirds_at};
@@ -47,10 +48,6 @@ fn read(file: &str) -> Vec<f64> {
     fb_io::npy::read_npy(&path).expect(file).data
 }
 
-fn largest(x: impl IntoIterator<Item = f64>) -> f64 {
-    x.into_iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// Root I's term at `beta` over the entries whose indices are all in
 /// `coordinates`, against the harness.
 fn root_is_term_matches_the_harness(beta: f64, coordinates: &[usize]) {
@@ -64,8 +61,7 @@ fn root_is_term_matches_the_harness(beta: f64, coordinates: &[usize]) {
     );
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
     let n3 = 3 * plan.bus().shared.n_atom();
-    let residual = largest(plan.output(CpS).residuals.iter().copied())
-        .max(largest(plan.output(ZxS).residuals.iter().copied()));
+    let residual = max_abs(&plan.output(CpS).residuals).max(max_abs(&plan.output(ZxS).residuals));
     assert!(residual <= TOLERANCE, "a column's residual {residual:.3e}");
 
     let array = |key: &str| {
@@ -77,7 +73,7 @@ fn root_is_term_matches_the_harness(beta: f64, coordinates: &[usize]) {
     let want: Vec<f64> = d.iter().zip(&a).map(|(d, a)| d + a).collect();
     let bar = 2.0 * (d_bar + a_bar)
         + h["residual_term"].as_f64().expect("residual_term")
-        + FIT * largest(want.iter().copied());
+        + FIT * max_abs(&want);
     let (third, groups) = (plan.output(ZThirdS), plan.output(ZCubicS));
     let [e2, e1, e0] = &groups.got;
     let (mut off, mut top) = (0.0_f64, 0.0_f64);
