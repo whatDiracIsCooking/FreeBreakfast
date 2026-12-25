@@ -262,7 +262,8 @@ pub struct Calls {
 pub enum Error {
     /// The interpreter, an import or a PySCF call raised; the traceback.
     Python(String),
-    /// The CASSCF stopped at its iteration cap.
+    /// The CASSCF stopped at its iteration cap; at 0 iterations, the RHF a
+    /// cold one starts from did.
     NotConverged { iterations: usize },
     /// An argument does not fit the problem.
     Input(String),
@@ -275,6 +276,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Python(trace) => write!(f, "python: {trace}"),
+            Self::NotConverged { iterations: 0 } => {
+                write!(f, "the RHF behind the cold start did not converge")
+            }
             Self::NotConverged { iterations } => {
                 write!(
                     f,

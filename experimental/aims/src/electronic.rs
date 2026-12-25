@@ -145,7 +145,8 @@ pub enum Error {
     AcrossBlocks { i: usize, j: usize },
     /// A coupling was wanted between two states closer than the surrogate resolves.
     Degenerate { i: usize, j: usize, gap: f64 },
-    /// The backend's electronic structure stopped at its iteration cap.
+    /// The backend's electronic structure stopped at its iteration cap; at 0,
+    /// what it starts from without a carried point did.
     NotConverged { iterations: usize },
     /// The backend failed otherwise (a solver raised, a carried point of
     /// another system); its own message.
@@ -173,6 +174,9 @@ impl fmt::Display for Error {
                     f,
                     "coupling of states {i} and {j} wanted at a gap of {gap:e}"
                 )
+            }
+            Error::NotConverged { iterations: 0 } => {
+                write!(f, "electronic structure's own start not converged")
             }
             Error::NotConverged { iterations } => {
                 write!(

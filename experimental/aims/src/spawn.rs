@@ -347,7 +347,9 @@ fn unit(v: &[f64]) -> Option<Vec<f64>> {
 /// and the parent's point `E_I` and `∇E_I`, so nothing more is asked of the
 /// backend. [`Direction::Coupling`] first makes one extra evaluation for
 /// `d_IJ` (and the energies), and the start only once the child is made; it is
-/// refused by the backend where the two states have none.
+/// refused by the backend where the two states have none. That evaluation has
+/// no carried point, and one more, from the parent's, where the backend does
+/// not converge without (`NotConverged`, #7128).
 ///
 /// # Panics
 ///
@@ -408,7 +410,12 @@ pub(crate) fn child_apart<C, E: Electronic<Carried = C>>(
                 couplings: vec![(i, state)],
                 ..Want::default()
             };
-            let (point, _) = electronic.evaluate(&g.centre, &want, None)?;
+            let (point, _) = match electronic.evaluate(&g.centre, &want, None) {
+                Err(electronic::Error::NotConverged { .. }) => {
+                    electronic.evaluate(&g.centre, &want, Some(parent.carried()))?
+                }
+                made => made?,
+            };
             let d = point.coupling(i, state).expect("the wanted coupling");
             let excess = point.energies[i] - point.energies[state];
             (along(unit(d), excess), None)
@@ -572,7 +579,7 @@ pub(crate) fn back_refined<C: Clone, E: Electronic<Carried = C>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::electronic::{Signs, Surrogate};
+    use crate::electronic::{Point, Signs, Surrogate};
     use crate::lvc::LvcSurrogate;
     use crate::model::{Cone, Diabatic, Lvc};
     use rand::{RngExt, SeedableRng};
@@ -634,6 +641,42 @@ mod tests {
     #[test]
     fn child_energy_is_the_parents_at_unequal_masses() {
         check_child_energy(&[2000.0, 500.0], 1e-12);
+    }
+
+    /// A backend that converges from a carried point alone.
+    struct WarmOnly<E>(E);
+
+    impl<E: Electronic> Electronic for WarmOnly<E> {
+        type Carried = E::Carried;
+
+        fn evaluate(
+            &mut self,
+            geometry: &[f64],
+            want: &Want,
+            carried: Option<&E::Carried>,
+        ) -> Result<(Point, E::Carried), electronic::Error> {
+            if carried.is_none() {
+                return Err(electronic::Error::NotConverged { iterations: 0 });
+            }
+            self.0.evaluate(geometry, want, carried)
+        }
+    }
+
+    /// Where the direction's evaluation does not converge from nothing it is
+    /// made from the parent's point, and the child is the same to the bit
+    /// (#7128).
+    #[test]
+    fn a_direction_not_converged_is_asked_from_the_parent() {
+        let cone = Cone::STANDARD;
+        let mut s = Surrogate::new(cone, Signs::Off);
+        let g = Gaussian::new(vec![0.7, 0.9], vec![11.0, -6.0], 0.3, vec![0.5, 0.5]);
+        let parent = Tbf::new(&mut s, g, 1, &[cone.mass, cone.mass], vec![]).unwrap();
+        let along = Direction::Coupling;
+        let cold = child(&mut s, &parent, 0, along, vec![], &[]).unwrap();
+        let mut warm_only = WarmOnly(s);
+        let warm = child(&mut warm_only, &parent, 0, along, vec![], &[]).unwrap();
+        let (cold, warm) = (cold.unwrap(), warm.unwrap());
+        assert_eq!(cold.gaussian(), warm.gaussian());
     }
 
     /// On a 1D point the three directions are ±x̂ and give the same child
