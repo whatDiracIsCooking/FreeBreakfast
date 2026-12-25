@@ -381,6 +381,7 @@ pub(super) fn couplings(
                 let multipliers = [&h_zo[..], &h_zc[..], &zc[..], &pairs[..], &theta[..]];
                 let adjoint = [&h_bar[..], &lambda[..], &x[..], &densities[..]];
                 out.keep(at_pair, multipliers, adjoint, [&three_center, &w_pq]);
+                out.keep_weights(at_pair, [&got.mix, &got.a, &got.p]);
                 drop(label);
             }
             Ok(())

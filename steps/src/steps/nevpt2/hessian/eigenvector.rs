@@ -23,6 +23,7 @@
 
 mod files;
 mod pairs;
+mod weights;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
@@ -37,6 +38,7 @@ use fb_mcscf::nevpt2::intermediates::Lowerings;
 use files::Scalars;
 pub use files::{CouplingPair, Nevpt2EigenvectorResponseOutput};
 use pairs::{couplings, layout};
+pub use weights::PairWeights;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self as step_files, File};
@@ -183,6 +185,7 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
             eigenvectors: budget.heap(n * n),
             residuals: budget.heap(pairs + states),
             kept: lens.map(|len| budget.heap(kept * len)),
+            weights: weights::budget(shared, budget, request),
             scalars: Scalars {
                 state: state(&shared.config),
                 contraction,
@@ -327,7 +330,9 @@ impl Entry for Nevpt2EigenvectorResponseStep {
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2EigenvectorResponseOutput>> {
         let n = config.options::<CasscfStep>().nroots;
-        files::files(config, dims, n * n.saturating_sub(1) / 2)
+        let mut files = files::files(config, dims, n * n.saturating_sub(1) / 2);
+        files.extend(weights::files(n));
+        files
     }
 
     fn lines(out: &Nevpt2EigenvectorResponseOutput, _: &Shared) -> Vec<String> {

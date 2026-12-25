@@ -172,6 +172,7 @@ pub use steps::nevpt2::cubic::skeleton::{Nevpt2CubicSkeletonOutput, Nevpt2CubicS
 pub use steps::nevpt2::hessian::WEIGHT_SLOT_OFF;
 pub use steps::nevpt2::hessian::eigenvector::{
     CouplingPair, Nevpt2EigenvectorResponseOutput, Nevpt2EigenvectorResponseStep, PairRequest,
+    PairWeights,
 };
 pub use steps::nevpt2::hessian::files::Report as Nevpt2HessianReport;
 pub use steps::nevpt2::hessian::response::{
