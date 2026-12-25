@@ -1,8 +1,8 @@
 //! The recipes' safe calls, each on a GPU's guard and its one stream
 //! (`docs/gpu_layer.md`, "The runtime"): the recipes library's kernel
 //! launches ([`inverse_sqrt`], [`mirror_triangle`], [`cast`], [`axpy`],
-//! [`axpby`], [`dot`], [`column_dots`], [`jacobi`], [`hessenberg_qr`],
-//! [`orient_columns`], [`divide_t1`], [`divide_t2`]) and the tree's blocked [`trsm`] and [`cholesky`] drivers
+//! [`axpby`], [`dot`], [`column_dots`], [`identity`], [`jacobi`],
+//! [`hessenberg_qr`], [`orient_columns`], [`divide_t1`], [`divide_t2`]) and the tree's blocked [`trsm`] and [`cholesky`] drivers
 //! over its diagonal kernels and the guard's BLAS. A new recipe lands here.
 
 use contracts::requires;
@@ -20,8 +20,8 @@ pub mod einsum;
 use crate::{
     FB_CHOLESKY_TILE, FB_HESSENBERG_QR_MAX_ORDER, FB_JACOBI_MAX_ORDER, FB_TRSM_TILE,
     fb_cholesky_diagonal, fb_column_dots_f64, fb_hessenberg_qr, fb_hessenberg_qr_workspace_bytes,
-    fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_orient_columns, fb_recipes_divide_t1,
-    fb_recipes_divide_t2, fb_trsm_diagonal_f64,
+    fb_identity_f64, fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_orient_columns,
+    fb_recipes_divide_t1, fb_recipes_divide_t2, fb_trsm_diagonal_f64,
 };
 
 /// The order of [`cholesky`]'s tile, whose scratch is its square.
@@ -338,6 +338,29 @@ fn launch_column_dots(
         )
     };
     launch_status("fb_column_dots_f64", launch)
+}
+
+/// `into ← I`, the `n × n` identity, on `gpu`'s stream: the recipes'
+/// [`fb_identity_f64`], every element written, 1 on the diagonal and 0
+/// off it, so `into` need hold nothing beforehand. An `n` of 0 enqueues
+/// nothing.
+///
+/// # Errors
+/// The launch's failure; a fault inside the kernel surfaces at the next
+/// sync.
+#[requires(eq!(n.checked_mul(n), Some(into.len())), "into is n × n")]
+#[track_caller]
+pub fn identity(gpu: &GpuResources, n: usize, into: &mut impl DeviceSliceMut<f64>) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let into = write_address(into);
+    // In range: n² is into's length, by the contract, so n is at most
+    // 2³², far inside an i64.
+    let n = n as i64;
+    // SAFETY: `into` is `n²` doubles of device memory, by the contract,
+    // with no other user until the work enqueued here finishes
+    // (DeviceSliceMut's promise), on the guard's live stream.
+    let launch = || unsafe { fb_identity_f64(gpu.stream().raw(), n, into) };
+    launch_status("fb_identity_f64", launch)
 }
 
 /// The strict triangle opposite `fill` of the column-major n × n block

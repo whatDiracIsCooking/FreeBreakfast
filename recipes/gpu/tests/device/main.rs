@@ -14,6 +14,7 @@ mod diis_ring;
 mod diis_solve;
 mod einsum;
 mod hessenberg_qr;
+mod identity;
 mod jacobi;
 mod launch;
 mod linear_operator;
