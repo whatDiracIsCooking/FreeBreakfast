@@ -1,16 +1,29 @@
-//! A QD state's body's CASSCF side at a fixed symmetric W whose pairs all
-//! rotate (`docs/nevpt2_cubic.md`, "A QD state", "The κ_oo rows at third
-//! order", "One root, assembled"), in one layout, the QD sibling of
+//! A QD state's body's CASSCF side at a fixed symmetric W (`docs/nevpt2_cubic.md`,
+//! "A QD state", "The κ_oo rows at third order", "One root, assembled"),
+//! in one layout, the QD sibling of
 //! [`one_root::casscf`](super::super::one_root::casscf): E_ρ's k = 2, 1
 //! and 0 at ρ = diag W by [`mixture`], every pair's rotation a parameter;
 //! `z_terms` by [`cas_parts::groups`] at the point's weights; `koo_rows`
 //! by [`cas_parts::rows`] (eq. wsh's W^A over the state average's
-//! operator rows at λ^A); and `multiplier_z` by [`multiplier_z`] over
+//! operator rows at λ^A); `multiplier_z` by [`multiplier_z`] over
 //! [`sa_terms::Tenants::z_terms`] at λ̃^C = λ^C +
 //! [`cas_parts::frame_multipliers`] at κ_oo^C + ½ κ_nr^C, every root's CI
-//! rows and Θ at the rotating pairs. Each `(3 n_atom)³` over the caller's
-//! coordinates, unsummed. E_ρ's k = 3 is the skeleton step's, at the
-//! Lagrangian's relaxed density, not this side's.
+//! rows and Θ at the rotating pairs; and `zeta_hessian`, ζ's Hessian
+//! shares at ζ^C in the multiplier term, D_AB (ζ^C·T) by [`multiplier_z`]
+//! over [`zeta_terms`]' three shares, ζ unturned. Each `(3 n_atom)³` over
+//! the caller's coordinates, unsummed. E_ρ's k = 3 is the skeleton step's,
+//! at the Lagrangian's relaxed density, and ζ's third share T's own, not
+//! this side's.
+//!
+//! **ζ's shares a pair at a time.** T is linear in ζ, so D_AB (ζ^C·T) =
+//! Σ_p ζ^C_p D_AB T_p, T_p the pair p's ⟨c_s|H|c_r⟩: [`zeta_terms`]' runs
+//! go once a pair with a ζ^C, at its one-hot ζ, rather than once a
+//! coordinate at ζ^C, the pairs' n(n−1)/2 against the coordinates' 3
+//! n_atom, and the block of coordinate C is the pairs' folded on the host.
+//! Each pair's block is the QD Hessian's ζ share: ∂²T/∂R∂R, ∂²T/∂R∂λ
+//! against the CP columns x^A at
+//! [`Rotations::Every`](crate::third_derivative::Rotations::Every) both
+//! ways round, and Λᵀ (∂²T/∂λ∂λ) Λ over them.
 //!
 //! **One coordinate set**, as `one_root::casscf`'s: every stack it takes
 //! is a column a coordinate in the caller's order, and the integral
@@ -32,11 +45,15 @@ use super::super::multiplier_z;
 use crate::df_cubic::{
     K2Inputs, K2Spans, K2Tenants, K10Spans, K10Tenants, ResponseSpans, ResponseTenants, mixture,
 };
+use crate::exy::Connection;
+use crate::hessian_explicit::Pieces;
 use crate::hessian_response::Columns;
 use crate::home;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::third_derivative::{self, ThirdDerivative};
+use crate::zeta_terms::xx::{self, Blocks};
+use crate::zeta_terms::{self, Polarized};
 use crate::zvector::rotating_pairs;
 use crate::{derivative, exy, hessian_explicit, sa_terms};
 
@@ -48,7 +65,10 @@ const GPU0: usize = 0;
 /// [`cas_parts::spans`]' at the weights, a sigma, the Z terms' (the
 /// explicit pass's, the walk's, the operator's, the connection's and
 /// [`sa_terms::Spans::with_terms`]'), and on gpu0 a multiplier, the
-/// coupled product's columns and rows, and their pinned host end.
+/// coupled product's columns and rows, and their pinned host end; then
+/// ζ's ([`zeta_terms::Spans`]' and [`xx::Spans`]' over the coordinates'
+/// columns), the CP columns at every pair's rotation and ζ's folded RDMs
+/// on gpu0, and pinned the polarized halves and the pieces.
 pub struct Spans {
     mix: ResponseSpans,
     k2: K2Spans,
@@ -62,14 +82,21 @@ pub struct Spans {
     multiplier: Span<f64>,
     coupled: [Span<f64>; 4],
     host: Span<f64>,
+    zeta: zeta_terms::Spans,
+    xx: xx::Spans,
+    every: Span<f64>,
+    folded: [Span<f64>; 2],
+    polarized: [Span<f64>; 6],
+    pieces: Span<f64>,
     shape: Shape,
 }
 
-/// The extents, the weights and the roots' strings, which [`Tenants`]
-/// keeps.
+/// The extents, a column's length at every pair's rotation, the weights
+/// and the roots' strings, which [`Tenants`] keeps.
 struct Shape {
     orbitals: (usize, usize, usize),
     n: usize,
+    every: usize,
     weights: Vec<f64>,
     sets: (StringSet, StringSet),
     bytes: (usize, usize),
@@ -82,16 +109,13 @@ impl Spans {
     /// roots' strings `sets`, the walks in runs of at most `most` atoms,
     /// laid past what `device` and `pinned` hold. The manager is made at a
     /// least holding `df_cubic::response_least`, `sa_terms::least`,
-    /// `hessian_explicit::least` and `exy::least`.
+    /// `hessian_explicit::least`, `exy::least` and [`xx::least`].
     ///
     /// # Errors
     /// [`ResponseSpans::mixture`]'s, [`cas_parts::spans`]',
-    /// [`SigmaSpans::new`]'s, [`third_derivative::Spans::new`]'s and
-    /// [`sa_terms::Spans::new`]'s.
-    #[debug_requires(
-        rotating_pairs(weights).all(|p| p),
-        "every pair rotates: an equal pair's ζ is not this side's yet"
-    )]
+    /// [`SigmaSpans::new`]'s, [`third_derivative::Spans::new`]'s,
+    /// [`sa_terms::Spans::new`]'s, [`zeta_terms::Spans::new`]'s and
+    /// [`xx::Spans::new`]'s.
     pub fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
@@ -157,7 +181,29 @@ impl Spans {
         .with_terms((&mut *device, &mut *pinned), n_atom);
         let multiplier = device.span(size);
         let coupled = [count, lr, count, lr].map(|len| device.span(len));
-        let host = pinned.span(size);
+        let n3 = 3 * n_atom;
+        let every = count + lr + r * (r - 1) / 2;
+        let host = pinned.span(every.max(a.pow(4)));
+        let zeta = zeta_terms::Spans::new(
+            (&mut *device, &mut *pinned),
+            dims,
+            orbitals,
+            (dim, r),
+            (most, n_atom),
+        )?;
+        let xx = xx::Spans::new(
+            (&mut *device, &mut *pinned),
+            dims,
+            &sizing,
+            orbitals,
+            (r, n3),
+        )?;
+        let every_columns = device.span(n3 * every);
+        let folded = [a * a, a.pow(4)].map(|len| device.span(len));
+        let polarized = [a * a, a.pow(4), n3 * m * m, n3 * count, n3 * lr, n3 * r * r]
+            .map(|len| pinned.span(len));
+        let q = dims.n_aux;
+        let pieces = pinned.span(7 * n3 * n3 + 2 * dims.n_ao * dims.n_ao + q * q);
         let others = [mix.others(), k2.others(), explicit.others()]
             .into_iter()
             .fold((0, 0), |l, o| (l.0.max(o.0), l.1.max(o.1)));
@@ -174,9 +220,16 @@ impl Spans {
             multiplier,
             coupled,
             host,
+            zeta,
+            xx,
+            every: every_columns,
+            folded,
+            polarized,
+            pieces,
             shape: Shape {
                 orbitals,
-                n: 3 * n_atom,
+                n: n3,
+                every,
                 weights: weights.to_vec(),
                 sets: sets.clone(),
                 bytes: (device.bytes(), pinned.bytes()),
@@ -220,6 +273,12 @@ impl Spans {
             multiplier: dev(self.multiplier),
             coupled: self.coupled.map(dev),
             host: Some(lease.pinned(GPU0, self.host)),
+            zeta: self.zeta.carve(lease),
+            xx: self.xx.carve(lease),
+            every: dev(self.every),
+            folded: self.folded.map(dev),
+            polarized: self.polarized.map(|span| lease.pinned(GPU0, span)),
+            pieces: lease.pinned(GPU0, self.pieces),
             shape: self.shape,
         }
     }
@@ -239,34 +298,50 @@ pub struct Tenants<'a> {
     multiplier: DeviceScratch<'a, f64>,
     coupled: [DeviceScratch<'a, f64>; 4],
     host: Option<PinnedScratch<'a, f64>>,
+    zeta: zeta_terms::Tenants<'a>,
+    xx: xx::Tenants<'a>,
+    every: DeviceScratch<'a, f64>,
+    folded: [DeviceScratch<'a, f64>; 2],
+    polarized: [PinnedScratch<'a, f64>; 6],
+    pieces: PinnedScratch<'a, f64>,
     shape: Shape,
 }
 
-/// E_ρ's k = 2, 1 and 0, `z_terms`, `koo_rows` and `multiplier_z` (the
-/// module's) added onto `into`'s six, each `(3 n_atom)³` at `(A n + B) n
-/// + C`, at one W.
+/// E_ρ's k = 2, 1 and 0, `z_terms`, `koo_rows`, `multiplier_z` and
+/// `zeta_hessian` (the module's) added onto `into`'s seven, each `(3
+/// n_atom)³` at `(A n + B) n + C`, at one W.
 ///
 /// On gpu0 under the manager's lock and every GPU's: `average` the state
-/// average's point and the CP columns, packed, which `columns` holds
-/// apart; `roots` each root's inputs at its one-hot weights, the same
+/// average's point and the CP columns packed at every pair's rotation
+/// (`df_cubic`'s k = 1 and 0 take them so, and `z` with a zero Θ at an
+/// equal pair), which `columns` holds apart at the weights' rotating
+/// pairs; `roots` each root's inputs at its one-hot weights, the same
 /// columns ([`mixture`]'s, every pair rotating); `relaxed` the CASSCF
 /// operator at the average and `sets` the roots' strings. On the host:
 /// `w` the symmetric W, `n_roots²`, of which ρ = diag W; `z` the
 /// Lagrangian's (Z, {z_r}, Θ), packed; and a column a coordinate,
 /// `lambdas` the first-order multipliers (Z, {z_r}, Θ)^C, packed;
-/// `kappa` (κ_nr, κ_oo), `n_mo²` column-major; `shares` b^A's E_ρ, Z
-/// and pairs shares summed, the packed pairs; and `x_n` the source term
-/// X_N, `n_mo²`.
+/// `zetas` ζ^C, a value a pair r < s in ζ's layout
+/// ([`zeta_terms`]'), zero at a rotating pair; `kappa` (κ_nr, κ_oo),
+/// `n_mo²` column-major; `shares` b^A's E_ρ, Z and pairs shares summed,
+/// the packed pairs; and `x_n` the source term X_N, `n_mo²`. A pair whose
+/// ζ^C is zero at every C runs nothing, so where every pair rotates
+/// `zeta_hessian` takes no work. ζ's shares run last, and leave the
+/// sigma's integrals at C without the core energy
+/// ([`xx::Tenants::blocks`]').
 ///
 /// # Errors
 /// [`mixture`]'s, [`cas_parts::groups`]', the operator's product's and
-/// construction's, [`sa_terms::Tenants::z_terms`]', an upload's and a
-/// read's, each part holding what came before.
+/// construction's, [`sa_terms::Tenants::z_terms`]',
+/// [`zeta_terms::Tenants::lxy`]', [`zeta_terms::Tenants::lxl`]',
+/// [`xx::Tenants::blocks`]', an upload's and a read's, each part holding
+/// what came before.
 ///
 /// # Panics
 /// If an earlier read through the tenants failed, which took their host
-/// end with it. [`mixture`]'s, [`cas_parts::groups`]' and
-/// [`sa_terms::Tenants::z_terms`]'.
+/// end with it. [`mixture`]'s, [`cas_parts::groups`]',
+/// [`sa_terms::Tenants::z_terms`]', [`zeta_terms::Tenants::lxy`]' and
+/// [`xx::Tenants::blocks`]'.
 #[debug_requires(
     eq!(average.point.weights, &tenants.shape.weights[..])
         && eq!(roots.len(), tenants.shape.weights.len())
@@ -275,7 +350,6 @@ pub struct Tenants<'a> {
 )]
 #[debug_requires(
     eq!(lambdas.len(), tenants.shape.n * z.len())
-        && eq!(average.lambda.len(), lambdas.len())
         && eq!(columns.size(), z.len()),
     "(Z, {z_r}, Θ)^C and the CP columns a column a coordinate, in z's layout"
 )]
@@ -284,6 +358,16 @@ pub struct Tenants<'a> {
         && eq!(kappa.1.len(), kappa.0.len())
         && eq!(shares.len(), tenants.shape.n * columns.count),
     "κ and the shares a column a coordinate"
+)]
+#[debug_requires(
+    eq!(
+        zetas.len(),
+        tenants.shape.n * roots.len() * roots.len().saturating_sub(1) / 2
+    ) && eq!(average.lambda.len(), tenants.shape.n * tenants.shape.every)
+        && roots
+            .iter()
+            .all(|root| root.lambda.len() == average.lambda.len()),
+    "ζ^C a value a pair and the average's and roots' columns at every pair's rotation, a column a coordinate"
 )]
 #[debug_requires(
     into.iter().all(|t| t.len() == tenants.shape.n.pow(3)),
@@ -310,8 +394,8 @@ pub fn casscf(
     ),
     (average, roots, columns): (&K2Inputs<'_>, &[K2Inputs<'_>], &Columns<'_>),
     (w, z): (&[f64], &[f64]),
-    (lambdas, kappa, shares, x_n): (&[f64], (&[f64], &[f64]), &[f64], &[f64]),
-    into: [&mut [f64]; 6],
+    (lambdas, zetas, kappa, shares, x_n): (&[f64], &[f64], (&[f64], &[f64]), &[f64], &[f64]),
+    into: [&mut [f64]; 7],
 ) -> Status {
     let Tenants {
         mix,
@@ -326,6 +410,12 @@ pub fn casscf(
         multiplier,
         coupled,
         host,
+        zeta,
+        xx,
+        every: every_columns,
+        folded,
+        polarized,
+        pieces,
         shape,
     } = tenants;
     let (m, nc, a) = shape.orbitals;
@@ -336,7 +426,7 @@ pub fn casscf(
     let count = pairs.count();
     let lr = columns.rows;
     let n_theta = size - count - lr;
-    let [e2, e1, e0, z_terms, koo, mz] = into;
+    let [e2, e1, e0, z_terms, koo, mz, zeta_hessian] = into;
 
     // E_ρ's places at ρ = diag W.
     #[allow(clippy::disallowed_macros, reason = "ρ, a weight a root")]
@@ -358,13 +448,23 @@ pub fn casscf(
         reason = "the null z^x groups takes, λ^x's shape"
     )]
     let zero = vec![0.0; average.lambda.len()];
+    // z at every pair's rotation, Θ zero at an equal pair.
+    #[allow(clippy::disallowed_macros, reason = "z padded, one column")]
+    let mut padded = vec![0.0; shape.every];
+    padded[..count + lr].copy_from_slice(&z[..count + lr]);
+    let mut slots = z[count + lr..].iter();
+    for (to, rotates) in padded[count + lr..].iter_mut().zip(rotating_pairs(weights)) {
+        if rotates {
+            *to = *slots.next().unwrap_or(&0.0);
+        }
+    }
     cas_parts::groups(
         manager,
         dims,
         held,
         (&mut *k2, &mut *k10, &mut *sigma, sets),
         average,
-        (z, &zero),
+        (&padded, &zero),
         [&mut *e2, &mut *z_terms],
     )?;
 
@@ -475,5 +575,173 @@ pub fn casscf(
             )
         },
         mz,
+    )?;
+
+    // ζ's Hessian shares, a pair with a ζ^C at a time (the module's).
+    let n_pairs = r * (r - 1) / 2;
+    let live: Vec<usize> = (0..n_pairs)
+        .filter(|&p| (0..n).any(|c| zetas[c * n_pairs + p] != 0.0))
+        .collect();
+    if live.is_empty() {
+        return Ok(());
+    }
+    let (every, (a2, a4)) = (shape.every, (a * a, a.pow(4)));
+    let x = &roots[0].lambda[..n * every];
+    for (c, column) in x.chunks(every).enumerate() {
+        let mut end = home(host, "the columns'");
+        end[..every].copy_from_slice(column);
+        let end = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .upload(&mut part_mut(&mut *every_columns, c * every, every), end)?
+        )?;
+        *host = Some(end);
+    }
+    // ∂²T/∂R∂R and ∂²T/∂R∂λ at each pair's one-hot ζ, then the xx shares:
+    // the sigma's integrals are xx's last.
+    let one_hot =
+        |p: usize| -> Vec<f64> { (0..n_pairs).map(|q| f64::from(u8::from(q == p))).collect() };
+    let mut pair_blocks = Vec::new();
+    let mut pair_rdms = Vec::new();
+    for &p in &live {
+        #[allow(
+            clippy::disallowed_macros,
+            reason = "the pair's two shares on the host"
+        )]
+        let (mut skeleton, mut mixed) = (vec![0.0; n * n], vec![0.0; n * every]);
+        let [gamma, gamma2, fock, orbital, ci, hamiltonian] = &mut *polarized;
+        let mut halves = Polarized {
+            gamma,
+            gamma2,
+            stacks: derivative::Stacks {
+                fock,
+                rhs_orbital: orbital,
+                rhs_ci: ci,
+                rhs_theta: &mut [],
+                hamiltonian,
+            },
+        };
+        let (nn, n2, q) = (n * n, dims.n_ao * dims.n_ao, dims.n_aux);
+        let (second, rest) = pieces.split_at_mut(nn);
+        let (fock_x, rest) = rest.split_at_mut(nn);
+        let (twice, rest) = rest.split_at_mut(nn);
+        let (density, rest) = rest.split_at_mut(n2);
+        let (weight, rest) = rest.split_at_mut(n2);
+        let (three_center, rest) = rest.split_at_mut(nn);
+        let (cross_coulomb, rest) = rest.split_at_mut(nn);
+        let (cross_exchange, rest) = rest.split_at_mut(nn);
+        let (cross_active, w_pq) = rest.split_at_mut(nn);
+        let zeta_p = one_hot(p);
+        zeta.lxy(
+            manager,
+            (dims, average.basis),
+            held,
+            (&mut *walk, &mut *sigma, sets),
+            (&mut *connection, &mut *explicit),
+            (s_x, h_x, average.charges),
+            average.fit,
+            point,
+            average.active,
+            &zeta_p,
+            (
+                &mut halves,
+                (
+                    Connection {
+                        second,
+                        fock: fock_x,
+                        twice,
+                        density,
+                        weight,
+                    },
+                    Pieces {
+                        three_center,
+                        cross_coulomb,
+                        cross_exchange,
+                        cross_active,
+                        w: &mut w_pq[..q * q],
+                    },
+                ),
+            ),
+            &mut skeleton,
+        )?;
+        zeta.lxl(
+            manager,
+            (dims, average.basis),
+            held,
+            (&mut *walk, &mut *sigma, sets),
+            (s_x, h_x),
+            average.fit.1,
+            point,
+            &zeta_p,
+            &halves,
+            &mut mixed,
+        )?;
+        pair_rdms.push([halves.gamma.to_vec(), halves.gamma2.to_vec()]);
+        pair_blocks.push((skeleton, mixed));
+    }
+    let dot = |u: &[f64], v: &[f64]| u.iter().zip(v).map(|(s, t)| s * t).sum::<f64>();
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "the xx share's blocks on the host"
+    )]
+    let mut four = vec![0.0; 4 * n * n];
+    let mut folded_blocks = Vec::new();
+    for ((&p, (skeleton, mixed)), rdms) in live.iter().zip(&pair_blocks).zip(&pair_rdms) {
+        for (to, from) in folded.iter_mut().zip(rdms) {
+            let mut end = home(host, "the folded RDMs'");
+            end[..from.len()].copy_from_slice(from);
+            let end = turn_read!(
+                held.gpu(GPU0)
+                    .stream()
+                    .upload(&mut part_mut(to, 0, from.len()), end)?
+            )?;
+            *host = Some(end);
+        }
+        let (orbital, rest) = four.split_at_mut(n * n);
+        let (ci, rest) = rest.split_at_mut(n * n);
+        let (orbital_ci, total) = rest.split_at_mut(n * n);
+        xx.blocks(
+            manager,
+            (dims, average.basis.0),
+            held,
+            (&mut *sigma, sets),
+            (point.h, point.c, part(&point.roots, 0, lr)),
+            average.active,
+            (
+                &one_hot(p),
+                (part(&folded[0], 0, a2), part(&folded[1], 0, a4)),
+            ),
+            &part(&*every_columns, 0, n * every),
+            &mut Blocks {
+                orbital,
+                ci,
+                orbital_ci,
+                total: &mut *total,
+            },
+        )?;
+        let block: Vec<f64> = (0..n * n)
+            .map(|ab| {
+                let (a, b) = (ab / n, ab % n);
+                let (m_a, m_b) = (&mixed[a * every..][..every], &mixed[b * every..][..every]);
+                let (x_a, x_b) = (&x[a * every..][..every], &x[b * every..][..every]);
+                skeleton[ab] + dot(x_b, m_a) + dot(x_a, m_b) + total[a + n * b]
+            })
+            .collect();
+        folded_blocks.push(block);
+    }
+    #[allow(clippy::disallowed_macros, reason = "one coordinate's n² block")]
+    let mut block = vec![0.0; n * n];
+    multiplier_z(
+        0..n,
+        &mut block,
+        |c, block| {
+            block.fill(0.0);
+            for (&p, pair) in live.iter().zip(&folded_blocks) {
+                let z = zetas[c * n_pairs + p];
+                block.iter_mut().zip(pair).for_each(|(b, v)| *b += z * v);
+            }
+            Ok(())
+        },
+        zeta_hessian,
     )
 }

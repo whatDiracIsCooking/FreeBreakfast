@@ -3,8 +3,8 @@
 //! symmetric W, by its sides, each `(3 n_atom)³` over the caller's
 //! coordinates, unsummed.
 //!
-//! - [`casscf`]: E_ρ's places at ρ = diag W, the Z terms, the κ_oo rows
-//!   and `multiplier_z`.
+//! - [`casscf`]: E_ρ's places at ρ = diag W, the Z terms, the κ_oo rows,
+//!   `multiplier_z` and ζ's Hessian shares at ζ^C.
 //! - [`functional`]: E^corr\[W\] + Φ^SA's parts and `multiplier_zc`.
 
 pub mod casscf;
