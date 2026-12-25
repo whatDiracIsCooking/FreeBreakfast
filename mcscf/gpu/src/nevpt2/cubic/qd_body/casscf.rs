@@ -5,7 +5,9 @@
 //! and 0 at ρ = diag W by [`mixture`], every pair's rotation a parameter;
 //! `z_terms` by [`cas_parts::groups`] at the point's weights; `koo_rows`
 //! by [`cas_parts::rows`] (eq. wsh's W^A over the state average's
-//! operator rows at λ^A); `multiplier_z` by [`multiplier_z`] over
+//! operator rows at λ^A and ζ^A's ∇_K T, each pair's transition gradient
+//! by [`fock::build`] and [`nac::transition_gradient`] at its folded
+//! RDMs); `multiplier_z` by [`multiplier_z`] over
 //! [`sa_terms::Tenants::z_terms`] at λ̃^C = λ^C +
 //! [`cas_parts::frame_multipliers`] at κ_oo^C + ½ κ_nr^C, every root's CI
 //! rows and Θ at the rotating pairs; and `zeta_hessian`, ζ's Hessian
@@ -55,7 +57,7 @@ use crate::third_derivative::{self, ThirdDerivative};
 use crate::zeta_terms::xx::{self, Blocks};
 use crate::zeta_terms::{self, Polarized};
 use crate::zvector::rotating_pairs;
-use crate::{derivative, exy, hessian_explicit, sa_terms};
+use crate::{derivative, exy, fock, hessian_explicit, nac, sa_terms};
 
 /// The GPU the parts run on, the build's.
 const GPU0: usize = 0;
@@ -68,7 +70,9 @@ const GPU0: usize = 0;
 /// coupled product's columns and rows, and their pinned host end; then
 /// ζ's ([`zeta_terms::Spans`]' and [`xx::Spans`]' over the coordinates'
 /// columns), the CP columns at every pair's rotation and ζ's folded RDMs
-/// on gpu0, and pinned the polarized halves and the pieces.
+/// on gpu0, and pinned the polarized halves and the pieces; then on gpu0 a
+/// pair's transition Fock matrices, [`fock::build`]'s scratch and its
+/// transition gradient.
 pub struct Spans {
     mix: ResponseSpans,
     k2: K2Spans,
@@ -88,6 +92,9 @@ pub struct Spans {
     folded: [Span<f64>; 2],
     polarized: [Span<f64>; 6],
     pieces: Span<f64>,
+    pair_fock: [Span<f64>; 4],
+    pair_scratch: Span<f64>,
+    pair_rows: Span<f64>,
     shape: Shape,
 }
 
@@ -204,6 +211,9 @@ impl Spans {
             .map(|len| pinned.span(len));
         let q = dims.n_aux;
         let pieces = pinned.span(7 * n3 * n3 + 2 * dims.n_ao * dims.n_ao + q * q);
+        let pair_fock = [m * m, m * m, m * m, count].map(|len| device.span(len));
+        let pair_scratch = device.span(fock::scratch_len(dims.n_ao, m, a));
+        let pair_rows = device.span(count);
         let others = [mix.others(), k2.others(), explicit.others()]
             .into_iter()
             .fold((0, 0), |l, o| (l.0.max(o.0), l.1.max(o.1)));
@@ -226,6 +236,9 @@ impl Spans {
             folded,
             polarized,
             pieces,
+            pair_fock,
+            pair_scratch,
+            pair_rows,
             shape: Shape {
                 orbitals,
                 n: n3,
@@ -279,6 +292,9 @@ impl Spans {
             folded: self.folded.map(dev),
             polarized: self.polarized.map(|span| lease.pinned(GPU0, span)),
             pieces: lease.pinned(GPU0, self.pieces),
+            pair_fock: self.pair_fock.map(dev),
+            pair_scratch: dev(self.pair_scratch),
+            pair_rows: dev(self.pair_rows),
             shape: self.shape,
         }
     }
@@ -304,6 +320,9 @@ pub struct Tenants<'a> {
     folded: [DeviceScratch<'a, f64>; 2],
     polarized: [PinnedScratch<'a, f64>; 6],
     pieces: PinnedScratch<'a, f64>,
+    pair_fock: [DeviceScratch<'a, f64>; 4],
+    pair_scratch: DeviceScratch<'a, f64>,
+    pair_rows: DeviceScratch<'a, f64>,
     shape: Shape,
 }
 
@@ -334,6 +353,7 @@ pub struct Tenants<'a> {
 /// [`mixture`]'s, [`cas_parts::groups`]', the operator's product's and
 /// construction's, [`sa_terms::Tenants::z_terms`]',
 /// [`zeta_terms::Tenants::lxy`]', [`zeta_terms::Tenants::lxl`]',
+/// [`fock::build`]'s, [`nac::transition_gradient`]'s,
 /// [`xx::Tenants::blocks`]', an upload's and a read's, each part holding
 /// what came before.
 ///
@@ -416,6 +436,9 @@ pub fn casscf(
         folded,
         polarized,
         pieces,
+        pair_fock,
+        pair_scratch,
+        pair_rows,
         shape,
     } = tenants;
     let (m, nc, a) = shape.orbitals;
@@ -513,8 +536,6 @@ pub fn casscf(
         rows.copy_from_slice(&end[..count]);
         *host = Some(end);
     }
-    let rows = cas_parts::rows(&pairs, m, x_n, kappa, (shares, &gamma));
-    koo.iter_mut().zip(rows).for_each(|(k, r)| *k += r);
 
     // The multiplier term at λ̃^C, a coordinate's frame turn at a time.
     let point = average.point;
@@ -583,6 +604,8 @@ pub fn casscf(
         .filter(|&p| (0..n).any(|c| zetas[c * n_pairs + p] != 0.0))
         .collect();
     if live.is_empty() {
+        let rows = cas_parts::rows(&pairs, m, x_n, kappa, (shares, &gamma));
+        koo.iter_mut().zip(rows).for_each(|(k, r)| *k += r);
         return Ok(());
     }
     let (every, (a2, a4)) = (shape.every, (a * a, a.pow(4)));
@@ -603,6 +626,12 @@ pub fn casscf(
         |p: usize| -> Vec<f64> { (0..n_pairs).map(|q| f64::from(u8::from(q == p))).collect() };
     let mut pair_blocks = Vec::new();
     let mut pair_rdms = Vec::new();
+    // ζ^C's ∇_K T, W^A's rows beside the operator's.
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "a packed-pairs column a coordinate"
+    )]
+    let mut zeta_rows = vec![0.0; n * count];
     for &p in &live {
         #[allow(
             clippy::disallowed_macros,
@@ -678,7 +707,60 @@ pub fn casscf(
         )?;
         pair_rdms.push([halves.gamma.to_vec(), halves.gamma2.to_vec()]);
         pair_blocks.push((skeleton, mixed));
+        // ∇_K T_p: the fock gradient at the pair's folded RDMs, its core
+        // part off.
+        for (to, from) in folded.iter_mut().zip(&pair_rdms[pair_rdms.len() - 1]) {
+            let mut end = home(host, "the folded RDMs'");
+            end[..from.len()].copy_from_slice(from);
+            let end = turn_read!(
+                held.gpu(GPU0)
+                    .stream()
+                    .upload(&mut part_mut(to, 0, from.len()), end)?
+            )?;
+            *host = Some(end);
+        }
+        let [inactive, active, generalized, gradient] = &mut *pair_fock;
+        let end = home(host, "the transition Fock's");
+        let (_, end) = fock::build(
+            manager,
+            (dims, average.basis.0),
+            held,
+            (point.h, point.c, m),
+            (nc, a),
+            average.active,
+            (part(&folded[0], 0, a * a), part(&folded[1], 0, a.pow(4))),
+            (&mut *pair_scratch, end),
+            &mut fock::Matrices {
+                inactive: part_mut(inactive, 0, m2),
+                active: part_mut(active, 0, m2),
+                generalized: part_mut(generalized, 0, m2),
+                gradient: part_mut(gradient, 0, count),
+            },
+        )?;
+        *host = Some(end);
+        nac::transition_gradient(
+            held.gpu(GPU0),
+            (m, nc),
+            &part(inactive, 0, m2),
+            &part(gradient, 0, count),
+            &mut part_mut(&mut *pair_rows, 0, count),
+        )?;
+        let end = home(host, "the transition gradient's");
+        let end = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .download(end, &part(&*pair_rows, 0, count))?
+        )?;
+        let rows = end[..count].to_vec();
+        *host = Some(end);
+        for (c, column) in zeta_rows.chunks_mut(count).enumerate() {
+            let z = zetas[c * n_pairs + p];
+            column.iter_mut().zip(&rows).for_each(|(g, v)| *g += z * v);
+        }
     }
+    gamma.iter_mut().zip(&zeta_rows).for_each(|(g, z)| *g += z);
+    let rows = cas_parts::rows(&pairs, m, x_n, kappa, (shares, &gamma));
+    koo.iter_mut().zip(rows).for_each(|(k, r)| *k += r);
     let dot = |u: &[f64], v: &[f64]| u.iter().zip(v).map(|(s, t)| s * t).sum::<f64>();
     #[allow(
         clippy::disallowed_macros,

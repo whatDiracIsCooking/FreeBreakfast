@@ -281,9 +281,10 @@ and on the active block too, since N and E_cas are invariant under an
 active rotation the CI vectors undo and L_c = 0. So the rows are host
 gemms on n_mo² matrices from X_N, κ_nr^A, κ_oo^A, b^A's shares and the
 operator's rows, and the multiplier term runs at λ̂^C. To second order
-eq. koo3 is the Hessian's rows. **At a state average** the same holds
+eq. koo3 is the Hessian's rows. **At a state average** it holds
 over Ψ = E_ρ + T + (Z, {z_r}, Θ)·g_SA, T invariant and the equal pairs'
-multiplier ζ unturned (their constraint ⟨c_s|H|c_r⟩ is invariant).
+multiplier ζ unturned (their constraint ⟨c_s|H|c_r⟩ is invariant);
+Γ̂^A gains ζ^A's ∇_K T.
 
 **W^A from b^A's shares.** b^A's E_cas and Z shares are the tangent of
 the own-frame ∇_K Ψ along the whole x^A, κ_oo^A with κ_nr^A. To first
