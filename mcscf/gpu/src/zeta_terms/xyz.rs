@@ -266,7 +266,6 @@ impl Share<'_> {
             h_exy,
             ..
         } = moved;
-        let (ni, mi) = (n as i32, m as i32);
         for z in 0..3 * n_atom {
             // τ^z = −½ Cᵀ S^z C.
             let gpu = held.gpu(GPU0);
@@ -276,35 +275,15 @@ impl Share<'_> {
                 gpu.stream()
                     .upload(&mut part_mut(&mut *overlap, 0, n2), io)?
             )?);
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                ni,
-                mi,
-                ni,
-                1.0,
+            fb_recipes::congruence(
+                gpu,
+                (m, n, n, m),
+                (OP_T, &c),
                 &part(&*overlap, 0, n2),
-                ni,
-                &c,
-                ni,
-                0.0,
+                (OP_N, &c),
+                (-0.5, 0.0),
                 &mut part_mut(&mut *half, 0, n * m),
-                ni,
-            )?;
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                mi,
-                mi,
-                ni,
-                -0.5,
-                &c,
-                ni,
-                &part(&*half, 0, n * m),
-                ni,
-                0.0,
                 &mut part_mut(&mut *tau, 0, m2),
-                mi,
             )?;
             let value = |k: usize, weight: f64| Weighted {
                 density: FirstOrder::transformed(c, part(&*tau, 0, m2), sign(k)),

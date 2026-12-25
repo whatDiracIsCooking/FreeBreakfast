@@ -130,6 +130,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_recipes::{Parity, axpby, congruence, symmetrize};
 
 use crate::exy::occupied_rdms;
 use crate::orbital_pairs::Pairs;
@@ -576,8 +577,6 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         );
         let sets = (alpha, beta);
         io = turn_read!(gpu.stream().upload(l_mo, io)?)?;
-        // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, mi) = (n as i32, m as i32);
 
         // 2. The roots, 2 w and 1; h in the MO basis.
         gpu.stream().copy_device(roots_t, &roots)?;
@@ -588,9 +587,15 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         io = turn_read!(gpu.stream().upload(two_w, io)?)?;
         io[0] = 1.0;
         io = turn_read!(gpu.stream().upload(one, io)?)?;
-        gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, &h, ni, &c, ni, 0.0, half, ni)?;
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, ni, 1.0, &c, ni, &*half, ni, 0.0, h_mo, mi,
+        congruence(
+            gpu,
+            (m, n, n, m),
+            (OP_T, &c),
+            &h,
+            (OP_N, &c),
+            (1.0, 0.0),
+            half,
+            h_mo,
         )?;
 
         // 3. z: κ_z, d_z off the roots, Θ_z and A_z c.
@@ -694,20 +699,8 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         let (mi, oi, qi, li, ri) = (m as i32, o as i32, q as i32, l as i32, r as i32);
 
         // 1. P_0, L's occupied pairs, `(Q, i, j)` at `Q + n_aux (i + n_occ j)`.
-        gpu.geam(
-            OP_N,
-            OP_N,
-            qi * oi,
-            oi,
-            1.0,
-            l_at,
-            qi * mi,
-            0.0,
-            l_at,
-            qi * mi,
-            p0,
-            qi * oi,
-        )?;
+        gpu.stream()
+            .copy_2d(p0, qi * oi, l_at, qi * mi, qi * oi, oi)?;
 
         // 2. H, for the base sigma.
         io = turn_read!(gpu.stream().download(io, h_at)?)?;
@@ -1084,7 +1077,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             mm(sixth, k_z, t2, 1.0, m_n)?;
             mm(sixth, k_z, t3, 1.0, m_n)?;
             mm(sixth, ky, t4, 1.0, m_n)?;
-            gpu.geam(OP_N, OP_T, mi, mi, 1.0, &*m_n, mi, -1.0, &*m_n, mi, t1, mi)?;
+            symmetrize(gpu, m, (1.0, Parity::Antisymmetric), &*m_n, t1)?;
             let mut out = match y.as_deref_mut() {
                 Some(y) => part_mut(y, col * size, size),
                 None => part_mut(&mut *minus, 0, size),
@@ -1269,20 +1262,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             // over the occupied pair; Y_W = W_oo Γ_0 and
             // Y_Wb = P_W(K_z) Γ_0 + W_oo Γ_z.
             let wo = part(&*wx, 0, q * m * o);
-            gpu.geam(
-                OP_N,
-                OP_N,
-                qi * oi,
-                oi,
-                1.0,
-                &*wx,
-                qmi,
-                0.0,
-                &*wx,
-                qmi,
-                pky,
-                qi * oi,
-            )?;
+            gpu.stream().copy_2d(pky, qi * oi, &*wx, qmi, qi * oi, oi)?;
             right_transform(gpu, &s, &*wx, &*k_z, lky)?;
             pair_transform(gpu, &s, &*wx, &*k_z, &*lky, ps)?;
             gpu.gemm(
@@ -1355,7 +1335,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             // through ½ (K_a K_z + K_z K_a), antisymmetrized and packed.
             mm(-0.5, m_y, k_z, 1.0, m_n)?;
             mm(-0.5, k_z, m_y, 1.0, m_n)?;
-            gpu.geam(OP_N, OP_T, mi, mi, 1.0, &*m_n, mi, -1.0, &*m_n, mi, t1, mi)?;
+            symmetrize(gpu, m, (1.0, Parity::Antisymmetric), &*m_n, t1)?;
             let mut out = part_mut(y, col * size, size);
             self.pairs.pack(gpu, &*t1, &mut out)?;
 
@@ -1421,9 +1401,8 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         let (m, q) = (s.m, s.q);
         let (m2, qm2) = (m * m, q * m * m);
         let size = self.size();
-        // The extents the BLAS takes, each within `new`'s contracts' i32
-        // (a column is within L R and the n_mo² pairs).
-        let (mi, qi, si) = (m as i32, q as i32, size as i32);
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (mi, qi) = (m as i32, q as i32);
         let qmi = qi * mi;
         for col in 0..k {
             for upper in [true, false] {
@@ -1470,8 +1449,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
                     } else {
                         // h − h̃ and L − W̃, each 2 x − (x + x̃).
                         for (x, moved) in [(&*h_mo, &mut *hw), (&*l_mo, &mut *wx)] {
-                            let n = moved.len() as i32;
-                            gpu.gemm(OP_N, OP_N, n, 1, 1, 2.0, x, n, &*one, 1, -1.0, moved, n)?;
+                            axpby(gpu, 2.0, &part(x, 0, moved.len()), -1.0, moved)?;
                         }
                     }
                 }
@@ -1485,21 +1463,13 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             // Half the difference of the two, exact: T is linear in h and
             // quadratic in L.
             let gpu: &GpuResources = held.gpu(GPU0);
-            let [one, .., minus] = self.t.device.each_mut();
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                si,
-                1,
-                1,
+            let [.., minus] = self.t.device.each_mut();
+            axpby(
+                gpu,
                 -0.5,
                 &part(&*minus, 0, size),
-                si,
-                &*one,
-                1,
                 0.5,
                 &mut part_mut(y, col * size, size),
-                si,
             )?;
         }
         // The point's integrals back.
@@ -1545,6 +1515,8 @@ fn ci_covector<'h>(
 }
 
 /// `y += α x` over `y`'s length, a gemm against the device's 1.
+// Not `fb_recipes::axpy`: the gemm rounds α x before the sum, axpy's fma
+// once, so at an α of 1/6 the bits differ.
 fn add(
     gpu: &GpuResources,
     alpha: f64,
@@ -1614,20 +1586,7 @@ fn pair_transform(
     p: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let (mi, oi, qi) = (s.m as i32, s.o() as i32, s.q as i32);
-    gpu.geam(
-        OP_N,
-        OP_N,
-        qi * oi,
-        oi,
-        1.0,
-        lx,
-        qi * mi,
-        0.0,
-        lx,
-        qi * mi,
-        p,
-        qi * oi,
-    )?;
+    gpu.stream().copy_2d(p, qi * oi, lx, qi * mi, qi * oi, oi)?;
     gpu.gemm_strided_batched(
         OP_N,
         OP_N,

@@ -71,7 +71,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::le;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, split_at_mut};
-use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
+use fb_recipes::einsum::{Block, contract, most_bytes, permute};
 
 use super::{FockBlock, Inputs, Space};
 use crate::nevpt2::integrals::Counts;
@@ -331,37 +331,34 @@ pub fn sigma_ta_scratch(
             Block::whole(&[t, d]),
         ]
     };
-    let mut most = 0;
-    for (t, d, m) in [(t_lo, d_lo, m_lower), (t_up, d_up, m_upper)] {
-        let [y, u, x] = basis(t, d, m);
-        most = most
-            .max(contract_bytes("tk,ka->ta", &y, &u, &x)?)
-            .max(contract_bytes("ka,ta->tk", &u, &x, &y)?);
-    }
+    let bases = [basis(t_lo, d_lo, m_lower), basis(t_up, d_up, m_upper)];
     let s = Block::whole(&[d_lo, d_lo]);
     let z = Block::whole(&[t_lo, d_lo]);
-    most = most.max(contract_bytes("ab,ib->ia", &s, &z, &z)?);
     let f = space.block(FockBlock::ActiveVirtual);
     let (raw, steps, count) = swaps(pair, counts);
-    for swap in &steps[..count] {
-        most = most
-            .max(contract_bytes(swap.down, &f, &swap.upper, &swap.lower)?)
-            .max(contract_bytes(swap.up, &f, &swap.lower, &swap.upper)?);
-    }
-    if pair == TaPair::SrSrs {
-        let (n, nv) = (counts.act, counts.virt);
-        let (g, gamma) = (Block::whole(&[nv, n]), Block::whole(&[n; 4]));
-        let upper = Block::whole(&[nv, nv, n, n]);
-        for spec in DELTA_G {
-            most = most.max(contract_bytes(spec, &f, &upper, &g)?);
-        }
-        for spec in DELTA_UP {
-            most = most.max(contract_bytes(spec, &f, &g, &upper)?);
-        }
-        most = most
-            .max(contract_bytes(DELTA_GAMMA, &gamma, &g, &raw)?)
-            .max(contract_bytes(DELTA_H, &gamma, &raw, &g)?);
-    }
+    let (n, nv) = (counts.act, counts.virt);
+    let (g, gamma) = (Block::whole(&[nv, n]), Block::whole(&[n; 4]));
+    let upper = Block::whole(&[nv, nv, n, n]);
+    let delta = (pair == TaPair::SrSrs).then(|| {
+        let g_specs = DELTA_G.into_iter().map(|spec| (spec, &f, &upper, &g));
+        let up_specs = DELTA_UP.into_iter().map(|spec| (spec, &f, &g, &upper));
+        g_specs
+            .chain(up_specs)
+            .chain([(DELTA_GAMMA, &gamma, &g, &raw), (DELTA_H, &gamma, &raw, &g)])
+    });
+    let most = most_bytes(
+        bases
+            .iter()
+            .flat_map(|[y, u, x]| [("tk,ka->ta", y, u, x), ("ka,ta->tk", u, x, y)])
+            .chain([("ab,ib->ia", &s, &z, &z)])
+            .chain(steps[..count].iter().flat_map(|swap| {
+                [
+                    (swap.down, &f, &swap.upper, &swap.lower),
+                    (swap.up, &f, &swap.lower, &swap.upper),
+                ]
+            }))
+            .chain(delta.into_iter().flatten()),
+    )?;
     let lowers = if lower_paired(pair, counts).is_some() {
         3
     } else {

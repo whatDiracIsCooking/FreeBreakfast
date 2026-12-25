@@ -62,6 +62,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::df_gradient;
 use fb_integrals_host::s_overlap_gradient::overlap_half_gradient;
+use fb_recipes::Parity;
 use fb_recipes::einsum::{Block, permute};
 
 use crate::fock::{self, Matrices};
@@ -249,20 +250,14 @@ fn add_pair(
     // In range: n_act ≤ n_ao, whose square is an i32 by the callers'
     // contracts.
     let (ni, ai) = (n as i32, a as i32);
-    gpu.geam(
-        OP_N,
-        OP_T,
-        ai,
-        ai,
-        coefficient,
+    fb_recipes::symmetrize(
+        gpu,
+        a,
+        (coefficient, Parity::Antisymmetric),
         &gamma,
-        ai,
-        -coefficient,
-        &gamma,
-        ai,
         &mut diff,
-        ai,
     )?;
+    // Not `fb_recipes::congruence`: it takes `C_a δ` first, the recipe `δ C_aᵀ`.
     gpu.gemm(
         OP_N, OP_N, ni, ai, ai, 1.0, c_act, ni, &diff, ai, 0.0, &mut half, ni,
     )?;
@@ -434,7 +429,7 @@ pub fn pair_coefficients(t: &[f64], energies: &[f64], into: &mut [f64]) -> Statu
             t.len()
         )));
     }
-    let largest = t.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+    let largest = fb_core::primitives::max_abs(t);
     let p = into;
     p.fill(0.0);
     for m in 0..n {

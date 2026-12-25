@@ -74,6 +74,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::EriDims;
 use fb_integrals_host::s_overlap_cubic::overlap_cubic_into;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
+use fb_recipes::Parity;
 
 use crate::exy::occupied_rdms;
 use crate::gradient::whole;
@@ -338,17 +339,8 @@ pub struct Connection<'a> {
     pub thrice: &'a mut [f64],
 }
 
-/// `out = sym(x) = ½ (x + xᵀ)`, `m × m`.
-fn symmetrized(
-    gpu: &GpuResources,
-    m: i32,
-    x: &Part<'_, f64>,
-    out: &mut PartMut<'_, f64>,
-) -> Status {
-    gpu.geam(OP_N, OP_T, m, m, 0.5, x, m, 0.5, x, m, out, m)
-}
-
 /// `out = C x Cᵀ` for the `m × m` x at C, `n × m`, through `half`.
+// Not `fb_recipes::congruence`: it takes `C A` first, the recipe `A Cᵀ`.
 fn to_ao(
     gpu: &GpuResources,
     (n, m): (i32, i32),
@@ -653,23 +645,15 @@ impl Tenants<'_> {
         for (x, sx) in s_x.chunks(nn).enumerate() {
             io[..nn].copy_from_slice(sx);
             io = turn_read!(gpu.stream().upload(&mut s_ao, io)?)?;
-            gpu.gemm(
-                OP_N, OP_N, ni, mi, ni, 1.0, &s_ao, ni, &c, ni, 0.0, &mut half, ni,
-            )?;
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                mi,
-                mi,
-                ni,
-                1.0,
-                &c,
-                ni,
-                &half,
-                ni,
-                0.0,
+            fb_recipes::congruence(
+                gpu,
+                (m, n, n, m),
+                (OP_T, &c),
+                &s_ao,
+                (OP_N, &c),
+                (1.0, 0.0),
+                &mut half,
                 &mut part_mut(&mut s_mo, x * mm, mm),
-                mi,
             )?;
         }
         let s = part(&s_mo, 0, n3 * mm);
@@ -677,7 +661,7 @@ impl Tenants<'_> {
         // 2. 𝒲 = sym F and 𝒲 S^x of every x; W = C 𝒲 Cᵀ for the host's
         //    `−⟨W, S^xyz⟩`, written into `fock_first`'s room until step 4
         //    writes that piece.
-        symmetrized(gpu, mi, &fock, &mut sym)?;
+        fb_recipes::symmetrize(gpu, m, (0.5, Parity::Symmetric), &fock, &mut sym)?;
         gpu.gemm(
             OP_N,
             OP_N,
@@ -709,7 +693,7 @@ impl Tenants<'_> {
         //    triple product is unchanged reversed), then `−⟨W, S^xyz⟩`.
         for z in set.clone() {
             let pz = part(&left, z * mm, mm);
-            symmetrized(gpu, mi, &pz, &mut l)?;
+            fb_recipes::symmetrize(gpu, m, (0.5, Parity::Symmetric), &pz, &mut l)?;
             to_ao(
                 gpu,
                 (ni, mi),
@@ -743,7 +727,7 @@ impl Tenants<'_> {
         for z in set.clone() {
             io[..mm].copy_from_slice(&fock_x[z * mm..(z + 1) * mm]);
             io = turn_read!(gpu.stream().upload(&mut raw, io)?)?;
-            symmetrized(gpu, mi, &part(&raw, 0, mm), &mut l)?;
+            fb_recipes::symmetrize(gpu, m, (0.5, Parity::Symmetric), &part(&raw, 0, mm), &mut l)?;
             io = pair_connection(
                 gpu,
                 basis,
@@ -774,14 +758,18 @@ impl Tenants<'_> {
         io = turn_read!(gpu.stream().upload(&mut d_occ, io)?)?;
         io.copy_within(oo..oo + o.pow(4), 0);
         io = turn_read!(gpu.stream().upload(&mut gamma_occ, io)?)?;
-        gpu.gemm(
-            OP_N, OP_N, ni, mi, ni, 1.0, &h, ni, &c, ni, 0.0, &mut half, ni,
-        )?;
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, ni, 1.0, &c, ni, &half, ni, 0.0, &mut h_mo, mi,
+        fb_recipes::congruence(
+            gpu,
+            (m, n, n, m),
+            (OP_T, &c),
+            &h,
+            (OP_N, &c),
+            (1.0, 0.0),
+            &mut half,
+            &mut h_mo,
         )?;
         let occupied = |gpu: &GpuResources, x: &Part<'_, f64>, out: &mut PartMut<'_, f64>| {
-            gpu.geam(OP_N, OP_N, qoi, oi, 1.0, x, qmi, 0.0, x, qmi, out, qoi)
+            gpu.stream().copy_2d(out, qoi, x, qmi, qoi, oi)
         };
         // `out = scale X_oo Γ` over the pair index, `n_aux × n_occ²`.
         let fold =
@@ -826,7 +814,7 @@ impl Tenants<'_> {
                 &mut raw,
                 mi,
             )?;
-            symmetrized(gpu, mi, &part(&raw, 0, mm), &mut l)?;
+            fb_recipes::symmetrize(gpu, m, (0.5, Parity::Symmetric), &part(&raw, 0, mm), &mut l)?;
             io = pair_connection(
                 gpu,
                 basis,
@@ -1089,13 +1077,8 @@ impl Tenants<'_> {
         // 1. The identity up, K down, and the step h.
         let step = {
             let gpu = held.gpu(GPU0);
-            let mut k = home(h_kappa, "K's");
-            k.fill(0.0);
-            for p in 0..m {
-                k[p * (m + 1)] = 1.0;
-            }
-            k = turn_read!(gpu.stream().upload(&mut eye, k)?)?;
-            k = turn_read!(gpu.stream().download(k, &kappa)?)?;
+            fb_recipes::identity(gpu, m, &mut eye)?;
+            let k = turn_read!(gpu.stream().download(home(h_kappa, "K's"), &kappa)?)?;
             let norm = k[..mm].iter().map(|v| v * v).sum::<f64>().sqrt();
             *h_kappa = Some(k);
             if norm > 0.0 { 0.2 / norm } else { 1.0 }

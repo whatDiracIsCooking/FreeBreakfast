@@ -8,12 +8,14 @@
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
+use fb_core::primitives::symmetrize;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::r_moment::moment_into;
+use fb_recipes::congruence;
 
 use crate::{OP_N, OP_T};
 
@@ -119,40 +121,16 @@ pub fn integrals<'l>(
     *home_r = Some(turn_read!(
         gpu.stream().upload(&mut part_mut(r, 0, DIPOLE * n2), h_r)?
     )?);
-    // In range: the derivative's stacks hold 3 n_mo² in an i32
-    // (the step's budget), and n_ao is n_mo.
-    let (ni, mi) = (n as i32, m as i32);
     for k in 0..DIPOLE {
-        let mut t = part_mut(product, 0, n * m);
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            mi,
-            ni,
-            1.0,
+        congruence(
+            gpu,
+            (m, n, n, m),
+            (OP_T, c),
             &part(r, k * n2, n2),
-            ni,
-            c,
-            ni,
-            0.0,
-            &mut t,
-            ni,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            mi,
-            mi,
-            ni,
-            1.0,
-            c,
-            ni,
-            &part(product, 0, n * m),
-            ni,
-            0.0,
+            (OP_N, c),
+            (1.0, 0.0),
+            &mut part_mut(product, 0, n * m),
             &mut part_mut(h, k * m2, m2),
-            mi,
         )?;
     }
     let read = gpu.stream().download(h_h, &part(h, 0, DIPOLE * m2))?;
@@ -186,22 +164,21 @@ pub fn connection<'l>(
     let mut h_f = home_f.take().expect("sym(F^[F])'s host end is home");
     let h_w = home_w.take().expect("W^F's host end is home");
     for k in 0..DIPOLE {
-        let (from, to) = (&fock[k * m2..][..m2], &mut h_f[k * m2..][..m2]);
-        for q in 0..m {
-            for p in 0..m {
-                to[p + m * q] = 0.5 * (from[p + m * q] + from[q + m * p]);
-            }
-        }
+        let to = &mut h_f[k * m2..][..m2];
+        to.copy_from_slice(&fock[k * m2..][..m2]);
+        symmetrize(to, m);
     }
     let gpu = held.gpu(GPU0);
     *home_f = Some(turn_read!(
         gpu.stream()
             .upload(&mut part_mut(sym, 0, DIPOLE * m2), h_f)?
     )?);
-    // In range: as `integrals`'.
+    // In range: the derivative's stacks hold 3 n_mo² in an i32
+    // (the step's budget), and n_ao is n_mo.
     let (ni, mi) = (n as i32, m as i32);
     for k in 0..DIPOLE {
         let mut t = part_mut(product, 0, n * m);
+        // Not `fb_recipes::congruence`: (C X) Cᵀ, the other association.
         gpu.gemm(
             OP_N,
             OP_N,

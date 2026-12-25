@@ -497,12 +497,8 @@ impl Body<'_> {
             &mut self.f,
             &mut self.work,
         )?;
-        let mut identity = turn_read!(up)?;
-        identity[..m * m].fill(0.0);
-        for p in 0..m {
-            identity[p * (m + 1)] = 1.0;
-        }
-        let identity = turn_read!(gpu.stream().upload(&mut self.c, identity)?)?;
+        let host = turn_read!(up)?;
+        fb_recipes::identity(gpu, m, &mut part_mut(&mut self.c, 0, m * m))?;
         let (fock_c, back, back_info) = canonicalize(
             gpu,
             &self.space,
@@ -513,7 +509,7 @@ impl Body<'_> {
             &mut self.canonical,
             &mut self.work,
             &mut self.info,
-            identity,
+            host,
             crate::home(&mut self.host_info, "the flags'"),
         )?;
         (self.host, self.host_info) = (Some(back), Some(back_info));
@@ -596,35 +592,15 @@ impl Body<'_> {
         let e0 = fock_c.e0(&g[..a * a]);
         self.gamma = Some(g);
         let mut t = part_mut(&mut self.work, 0, m * m);
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            mi,
-            mi,
-            mi,
-            1.0,
+        fb_recipes::congruence(
+            gpu,
+            (m, m, m, m),
+            (OP_T, &self.r),
             &self.inactive,
-            mi,
-            &self.r,
-            mi,
-            0.0,
+            (OP_N, &self.r),
+            (1.0, 0.0),
             &mut t,
-            mi,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            mi,
-            mi,
-            mi,
-            1.0,
-            &self.r,
-            mi,
-            &t,
-            mi,
-            0.0,
             &mut self.rotated_inactive,
-            mi,
         )?;
         stage.end([gpu.stream()])?;
 

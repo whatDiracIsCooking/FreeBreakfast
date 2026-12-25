@@ -427,7 +427,6 @@ impl Tenants<'_> {
             }
         }
         // u_k = Σ_r V_rk c_r; the columns' images; ½ Cᵀ h C, ¼ 1 and B^x = 0.
-        let (ni, mi) = (n as i32, m as i32);
         {
             let gpu = held.gpu(GPU0);
             let io = home(h_io, "roots' read");
@@ -463,35 +462,15 @@ impl Tenants<'_> {
                     .upload(&mut part_mut(&mut *quarter, 0, m2), io)?
             )?);
             gpu.stream().zero(&mut part_mut(&mut *zero, 0, q * m2))?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                ni,
-                mi,
-                ni,
-                1.0,
+            fb_recipes::congruence(
+                gpu,
+                (m, n, n, m),
+                (OP_T, &c),
                 &h,
-                ni,
-                &c,
-                ni,
-                0.0,
+                (OP_N, &c),
+                (0.5, 0.0),
                 &mut part_mut(&mut *hc, 0, n * m),
-                ni,
-            )?;
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                mi,
-                mi,
-                ni,
-                0.5,
-                &c,
-                ni,
-                &part(&*hc, 0, n * m),
-                ni,
-                0.0,
                 &mut part_mut(&mut *h_mo, 0, m2),
-                mi,
             )?;
         }
         // σ (𝒜[w] − 𝒜[1/n]) x′, a column at a time.

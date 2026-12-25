@@ -491,12 +491,17 @@ where
 
     // out = Rᵀ (f R); f is symmetric, so its row-major and column-major
     // readings agree.
-    let mi = m as i32;
     let mut fr = part_mut(scratch, 0, m * m);
-    gpu.gemm(
-        OP_N, OP_N, mi, mi, mi, 1.0, fock, mi, &*r, mi, 0.0, &mut fr, mi,
+    fb_recipes::congruence(
+        gpu,
+        (m, m, m, m),
+        (OP_T, &*r),
+        fock,
+        (OP_N, &*r),
+        (1.0, 0.0),
+        &mut fr,
+        out,
     )?;
-    gpu.gemm(OP_T, OP_N, mi, mi, mi, 1.0, &*r, mi, &fr, mi, 0.0, out, mi)?;
 
     let rows = part(&*out, nc * m, a * m);
     let host = turn_read!(gpu.stream().download(host, &rows)?)?;

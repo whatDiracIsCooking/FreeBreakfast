@@ -54,6 +54,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager, JkSum};
+use fb_recipes::Parity;
 use std::ops::DerefMut;
 
 use crate::orbital_pairs::Pairs;
@@ -357,10 +358,8 @@ where
         // (v, w), m a contiguous doubles at a stride of m².
         let from = part(&integrals.ppaa, at, integrals.ppaa.len() - at);
         let (gather, blocks) = ((m * a) as i32, ai * ai);
-        gpu.geam(
-            OP_N, OP_N, gather, blocks, 1.0, &from, m2 as i32, 0.0, &from, m2 as i32, &mut paaa,
-            gather,
-        )?;
+        gpu.stream()
+            .copy_2d(&mut paaa, gather, &from, m2 as i32, gather, blocks)?;
         // F_pt += Σ_k paaa_pk Γ_tk, k = u + a (v + a w).
         gpu.gemm(
             OP_N,
@@ -381,19 +380,12 @@ where
 
     // g = 2 (F − Fᵀ) over the packed pairs, through G's place.
     let mut block = part_mut(&mut g, 0, m2);
-    gpu.geam(
-        OP_N,
-        OP_T,
-        mi,
-        mi,
-        2.0,
+    fb_recipes::symmetrize(
+        gpu,
+        m,
+        (2.0, Parity::Antisymmetric),
         &into.generalized,
-        mi,
-        -2.0,
-        &into.generalized,
-        mi,
         &mut block,
-        mi,
     )?;
     pairs.pack(gpu, &block, &mut into.gradient)?;
 

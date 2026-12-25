@@ -66,8 +66,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, Part, PartMut, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode, wwr_blas_side_mode,
+    DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -81,6 +80,7 @@ use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_cubic::potential_en_cubic_into;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
+use fb_recipes::Parity;
 
 use crate::gradient::{MoAdjoint, whole};
 use crate::hessian_explicit::atom_functions;
@@ -88,11 +88,6 @@ use crate::{OP_N, OP_T, RIGHT, home};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
-/// The triangular solves' side, triangle and diagonal against the metric's
-/// lower factor.
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
 
 /// The dimensions a layout is for: `n_ao`, `n_mo`, `n_aux` and the atoms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -406,6 +401,7 @@ pub struct Tenants<'a> {
 }
 
 /// `out = C A Cᵀ` for the `m × m` A at C, `n × m`, through `half`.
+// Not `fb_recipes::congruence`: it takes `C A` first, the recipe `A Cᵀ`.
 fn to_ao(
     gpu: &GpuResources,
     (n, m): (usize, usize),
@@ -754,20 +750,6 @@ impl Tenants<'_> {
         let mut io = home(h_io, "copies'");
         let dims_qm = (q, m);
 
-        // `out = α Cᵀ A C` for an `n × n` A, through `half`.
-        let to_mo = |gpu: &GpuResources,
-                     a: &Part<'_, f64>,
-                     half: &mut PartMut<'_, f64>,
-                     alpha: f64,
-                     out: &mut PartMut<'_, f64>|
-         -> Status {
-            let ni = n as i32;
-            gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, a, ni, &c, ni, 0.0, half, ni)?;
-            gpu.gemm(
-                OP_T, OP_N, mi, mi, ni, alpha, &c, ni, half, ni, 0.0, out, mi,
-            )
-        };
-
         // 1. On gpu0: h̄, Λ and sym(X) up; h_MO; the metric's factor; every
         //    coordinate's τ^x = −½ Cᵀ S^x C, h1^x = Cᵀ h^x C and
         //    μ^x = −½ L⁻¹ M^x L⁻ᵀ into their stacks.
@@ -779,8 +761,17 @@ impl Tenants<'_> {
             io = turn_read!(gpu.stream().upload(&mut lambda, io)?)?;
             io[..mm].copy_from_slice(adjoint.x);
             io = turn_read!(gpu.stream().upload(&mut wk, io)?)?;
-            gpu.geam(OP_N, OP_T, mi, mi, 0.5, &wk, mi, 0.5, &wk, mi, &mut xs, mi)?;
-            to_mo(gpu, &h, &mut half, 1.0, &mut h_mo)?;
+            fb_recipes::symmetrize(gpu, m, (0.5, Parity::Symmetric), &wk, &mut xs)?;
+            fb_recipes::congruence(
+                gpu,
+                (m, n, n, m),
+                (OP_T, &c),
+                &h,
+                (OP_N, &c),
+                (1.0, 0.0),
+                &mut half,
+                &mut h_mo,
+            )?;
             gpu.stream().copy_device(&mut factor, &metric)?;
             // The manager factored this metric at its build and refused one
             // not positive definite: the flag is not read.
@@ -788,20 +779,26 @@ impl Tenants<'_> {
             for x in 0..nx {
                 io[..n2].copy_from_slice(&ao.0[x * n2..(x + 1) * n2]);
                 io = turn_read!(gpu.stream().upload(&mut ao_dev, io)?)?;
-                to_mo(
+                fb_recipes::congruence(
                     gpu,
+                    (m, n, n, m),
+                    (OP_T, &c),
                     &part(&ao_dev, 0, n2),
+                    (OP_N, &c),
+                    (-0.5, 0.0),
                     &mut half,
-                    -0.5,
                     &mut part_mut(&mut tau, x * mm, mm),
                 )?;
                 io[..n2].copy_from_slice(&ao.1[x * n2..(x + 1) * n2]);
                 io = turn_read!(gpu.stream().upload(&mut ao_dev, io)?)?;
-                to_mo(
+                fb_recipes::congruence(
                     gpu,
+                    (m, n, n, m),
+                    (OP_T, &c),
                     &part(&ao_dev, 0, n2),
+                    (OP_N, &c),
+                    (1.0, 0.0),
                     &mut half,
-                    1.0,
                     &mut part_mut(&mut h1, x * mm, mm),
                 )?;
             }
@@ -815,18 +812,14 @@ impl Tenants<'_> {
                 for k in 0..3 {
                     let x = 3 * atom + k;
                     let slab_k = part(&m1, k * q2, q2);
-                    gpu.geam(
-                        OP_T, OP_N, qi, qi, 1.0, &slab_k, qi, 0.0, &slab_k, qi, &mut sq_c, qi,
-                    )?;
+                    fb_recipes::transpose(gpu, (q, q, 1), &slab_k, &mut sq_c)?;
                     gpu.stream().zero(&mut sq_a)?;
                     gpu.stream().copy_device(
                         &mut part_mut(&mut sq_a, q * f.start, q * f.len()),
                         &part(&sq_c, q * f.start, q * f.len()),
                     )?;
                     let mut mu_x = part_mut(&mut mu, x * q2, q2);
-                    gpu.geam(
-                        OP_N, OP_T, qi, qi, 1.0, &sq_a, qi, 1.0, &sq_a, qi, &mut mu_x, qi,
-                    )?;
+                    fb_recipes::symmetrize(gpu, q, (1.0, Parity::Symmetric), &sq_a, &mut mu_x)?;
                     fb_recipes::trsm(
                         gpu, LEFT, LOWER, OP_N, NON_UNIT, qi, qi, -0.5, &factor, qi, &mut mu_x, qi,
                     )?;
@@ -846,7 +839,7 @@ impl Tenants<'_> {
             gpu.gemm(
                 OP_N, OP_T, qi, qi, mmi, 1.0, &lambda, qi, &b, qi, 0.0, &mut g, qi,
             )?;
-            gpu.geam(OP_N, OP_T, qi, qi, 0.5, &g, qi, 0.5, &g, qi, &mut gs, qi)?;
+            fb_recipes::symmetrize(gpu, q, (0.5, Parity::Symmetric), &g, &mut gs)?;
         }
 
         // 3. The walk, one run of every atom: every W^x into its stack.
@@ -933,15 +926,11 @@ impl Tenants<'_> {
             gpu.gemm(
                 OP_N, OP_T, qi, qi, mmi, 2.0, &lambda, qi, &yb, qi, 1.0, &mut sq_a, qi,
             )?;
-            gpu.geam(
-                OP_N, OP_T, qi, qi, 0.5, &sq_a, qi, 0.5, &sq_a, qi, &mut sq_c, qi,
-            )?;
+            fb_recipes::symmetrize(gpu, q, (0.5, Parity::Symmetric), &sq_a, &mut sq_c)?;
             gpu.gemm(
                 OP_N, OP_N, qi, qi, qi, 1.0, &gs, qi, &mu_z, qi, 0.0, &mut sq_a, qi,
             )?;
-            gpu.geam(
-                OP_N, OP_T, qi, qi, -0.75, &sq_a, qi, -0.75, &sq_a, qi, &mut sq_b, qi,
-            )?;
+            fb_recipes::symmetrize(gpu, q, (-0.75, Parity::Symmetric), &sq_a, &mut sq_b)?;
             let mut weight = part_mut(&mut q_w, z * q2, q2);
             gpu.geam(
                 OP_N,
@@ -975,13 +964,11 @@ impl Tenants<'_> {
                 &mut wk,
                 mi,
             )?;
-            gpu.geam(OP_N, OP_T, mi, mi, 1.0, &wk, mi, 1.0, &wk, mi, &mut wk2, mi)?;
+            fb_recipes::symmetrize(gpu, m, (1.0, Parity::Symmetric), &wk, &mut wk2)?;
             gpu.gemm(
                 OP_N, OP_N, mi, mi, mi, 1.0, &xs, mi, &tau_z, mi, 0.0, &mut wk, mi,
             )?;
-            gpu.geam(
-                OP_N, OP_T, mi, mi, -0.75, &wk, mi, -0.75, &wk, mi, &mut wk3, mi,
-            )?;
+            fb_recipes::symmetrize(gpu, m, (-0.75, Parity::Symmetric), &wk, &mut wk3)?;
             gpu.geam(
                 OP_N, OP_N, mi, mi, 1.0, &wk3, mi, -0.5, &wk2, mi, &mut wk, mi,
             )?;
@@ -995,7 +982,7 @@ impl Tenants<'_> {
             gpu.gemm(
                 OP_N, OP_N, mi, mi, mi, 1.0, &tau_z, mi, &h_bar, mi, 0.0, &mut wk, mi,
             )?;
-            gpu.geam(OP_N, OP_T, mi, mi, 1.0, &wk, mi, 1.0, &wk, mi, &mut wk3, mi)?;
+            fb_recipes::symmetrize(gpu, m, (1.0, Parity::Symmetric), &wk, &mut wk3)?;
             to_ao(
                 gpu,
                 (n, m),
@@ -1263,13 +1250,7 @@ impl Tenants<'_> {
                     + metric_pairs[z * nxx + at]
                     + terms.iter().map(|t| t[at]).sum::<f64>();
             }
-            for x in 0..nx {
-                for y in 0..x {
-                    let mean = 0.5 * (block[x * nx + y] + block[y * nx + x]);
-                    block[x * nx + y] = mean;
-                    block[y * nx + x] = mean;
-                }
-            }
+            fb_core::primitives::symmetrize(block, nx);
         }
         sum_splits(nx, t);
         let at = |a: usize, b: usize, c: usize| (a * nx + b) * nx + c;

@@ -38,6 +38,7 @@
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
@@ -468,8 +469,10 @@ pub(crate) fn woodbury(
 /// x ← A⁻¹ x for the `n × n` column-major `a`, by Gaussian elimination
 /// with partial pivoting, `a` overwritten; false when a pivot is at or
 /// under [`SINGULAR`] of A's largest element.
+// Not `fb_core::dense::solve`: its singular floor is n ε of A's largest, this
+// one SINGULAR of it.
 pub(crate) fn lu_solve(a: &mut [f64], x: &mut [f64], n: usize) -> bool {
-    let floor = SINGULAR * a.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    let floor = SINGULAR * max_abs(a);
     for k in 0..n {
         let pivot = (k..n).fold(k, |p, i| {
             if a[i + n * k].abs() > a[p + n * k].abs() {

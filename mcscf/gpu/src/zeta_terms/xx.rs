@@ -66,6 +66,7 @@ use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::strict_index;
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
@@ -461,7 +462,7 @@ impl Tenants<'_> {
                 return 0.0;
             }
             // Pair (low, high)'s place in r < s order.
-            zeta[low * nr - low * (low + 1) / 2 + (high - low - 1)]
+            zeta[strict_index(nr, low, high)]
         };
         {
             let gpu = held.gpu(GPU0);

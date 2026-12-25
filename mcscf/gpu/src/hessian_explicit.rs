@@ -57,8 +57,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, Part, PartMut, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode, wwr_blas_side_mode,
+    DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -73,11 +72,6 @@ const GPU0: usize = 0;
 const PAIRS: usize = 2;
 /// The cross terms' sides: a store and its partner.
 const SIDES: usize = 2;
-/// The triangular solves' side, triangle and diagonal: `L⁻¹ X` and `L⁻ᵀ X`
-/// against the metric's lower factor.
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
 
 /// The `(device, pinned)` bytes of the ERI buffer [`Tenants::build`]'s manager calls
 /// take at their least, at `n_core` core and `n_act` active orbitals over
