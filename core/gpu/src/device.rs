@@ -32,7 +32,8 @@
 //!   handle made on it and the handle workspace, made inside a `Mutex` and
 //!   reached only through its guard; its checked BLAS and solver calls, on
 //!   the guard's one stream, which the recipes, `fb-recipes`' functions,
-//!   take the guard for.
+//!   take the guard for; the BLAS's mode constants ([`OP_N`], [`LOWER`],
+//!   …) and [`blas_extent`], a `usize` extent as its `i32` or an error.
 //! - [`reduce`]: the sum of every GPU's buffer onto one GPU, through the
 //!   collectives library, each rank's half on its GPU's stream, on a run
 //!   over several devices ([`GpuResources::in_clique`]).
@@ -85,7 +86,10 @@ use wwr_sys::wwr_status;
 pub(crate) use ccl::join_clique;
 pub use ccl::reduce;
 pub use fork::ForkStream;
-pub use gpu::{Blas, GpuResources, HANDLE_WORKSPACE_BYTES, extent, syevd_lwork};
+pub use gpu::{
+    Blas, GpuResources, HANDLE_WORKSPACE_BYTES, LEFT, LOWER, NON_UNIT, OP_N, OP_T, RIGHT, UPPER,
+    blas_extent, extent, syevd_lwork,
+};
 pub use range::Range;
 pub use ring::Ring;
 pub use slice::{

@@ -1,7 +1,7 @@
-//! [`GpuResources`]'s tests, all on a card (tier 4): the workspace bound
+//! [`GpuResources`]'s tests, on a card (tier 4): the workspace bound
 //! once, the solver's work held to its query at the caller's line with
 //! nothing enqueued, and the symmetric products and the fp64 emulation
-//! against host references.
+//! against host references; and [`blas_extent`]'s bound, on the host.
 
 #![allow(
     clippy::disallowed_methods,
@@ -9,8 +9,6 @@
 )]
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-
-use wwr_sys::{wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
 
 use super::*;
 
@@ -20,12 +18,18 @@ use crate::device::tests::{DeviceBuf, Pinned, as_child};
 // moving it moves the address alone, freed once by its drop.
 unsafe impl<T> Send for DeviceBuf<T> {}
 
-const N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-const UPPER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_UPPER;
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
+#[test]
+fn blas_extent_takes_i32_max_and_refuses_one_past() {
+    let top = i32::MAX as usize;
+    assert_eq!(blas_extent("n²", top), Ok(i32::MAX));
+    let past = blas_extent("n²", top + 1).unwrap_err();
+    assert_eq!(past.kind, fb_core::error_handling::ErrorKind::Unsupported);
+    assert_eq!(
+        past.message,
+        format!("n² of {} is past the BLAS's 32-bit dispatch", top + 1)
+    );
+    assert_eq!(past.origin.file(), file!());
+}
 
 /// `values` on the device, through `stream`, synced.
 fn device<E: Copy>(stream: &Stream, values: &[E]) -> DeviceBuf<E> {
@@ -92,7 +96,7 @@ fn a_gemm_runs_on_the_bound_workspace() {
     let a = device(held.stream(), &[1.0, 2.0, 3.0, 4.0]);
     let b = device(held.stream(), &[5.0, 6.0, 7.0, 8.0]);
     let mut c = device(held.stream(), &[0.0; 4]);
-    held.gemm(N, N, 2, 2, 2, 1.0, &a, 2, &b, 2, 0.0, &mut c, 2)
+    held.gemm(OP_N, OP_N, 2, 2, 2, 1.0, &a, 2, &b, 2, 0.0, &mut c, 2)
         .unwrap();
     // [[1, 3], [2, 4]] [[5, 7], [6, 8]], column-major.
     assert_eq!(host(held.stream(), &c, 4), [23.0, 34.0, 31.0, 46.0]);
@@ -120,7 +124,7 @@ fn a_short_gemm_operand_panics_before_anything_is_enqueued() {
     let held = gpu.lock().unwrap();
     let a = DeviceBuf::<f64>::new(4);
     let mut c = DeviceBuf::<f64>::new(3);
-    let _ = held.gemm(N, N, 2, 2, 2, 1.0, &a, 2, &a, 2, 0.0, &mut c, 2);
+    let _ = held.gemm(OP_N, OP_N, 2, 2, 2, 1.0, &a, 2, &a, 2, 0.0, &mut c, 2);
 }
 
 /// A one-tile product over a long inner dimension, which `gemm` and
@@ -156,21 +160,27 @@ fn a_one_tile_product_over_a_long_inner_dimension_is_the_gemms() {
         }
     };
     let mut c = device(held.stream(), &c0);
-    held.gemm(T, N, 3, 2, ki, 1.5, &a_dev, ki, &b_dev, ki, 0.5, &mut c, 3)
-        .unwrap();
+    held.gemm(
+        OP_T, OP_N, 3, 2, ki, 1.5, &a_dev, ki, &b_dev, ki, 0.5, &mut c, 3,
+    )
+    .unwrap();
     check("Aᵀ B", &host(held.stream(), &c, 6), 3, 1.5, 0.5);
     let mut c = device(held.stream(), &c0);
-    held.gemm(N, N, 1, 1, ki, 1.0, &a_dev, 1, &b_dev, ki, 1.0, &mut c, 1)
-        .unwrap();
+    held.gemm(
+        OP_N, OP_N, 1, 1, ki, 1.0, &a_dev, 1, &b_dev, ki, 1.0, &mut c, 1,
+    )
+    .unwrap();
     check("a row by b", &host(held.stream(), &c, 1), 1, 1.0, 1.0);
     let mut c = device(held.stream(), &c0);
-    held.gemm(T, T, 2, 1, ki, -1.0, &a_dev, ki, &b_dev, 1, 0.0, &mut c, 2)
-        .unwrap();
+    held.gemm(
+        OP_T, OP_T, 2, 1, ki, -1.0, &a_dev, ki, &b_dev, 1, 0.0, &mut c, 2,
+    )
+    .unwrap();
     check("Aᵀ bᵀ", &host(held.stream(), &c, 2), 2, -1.0, 0.0);
     let mut c = device(held.stream(), &c0);
     let s = k as i64;
     held.gemm_strided_batched(
-        T, N, 1, 1, ki, 1.0, &a_dev, ki, s, &b_dev, ki, s, 0.0, &mut c, 1, 1, 3,
+        OP_T, OP_N, 1, 1, ki, 1.0, &a_dev, ki, s, &b_dev, ki, s, 0.0, &mut c, 1, 1, 3,
     )
     .unwrap();
     let dots = host(held.stream(), &c, 3);
@@ -215,7 +225,7 @@ fn a_batch_at_alpha_and_beta_zero_zeroes_c_reading_nothing() {
     };
     timed("10⁶ 1 × 1 products at alpha 0, beta 0", &mut || {
         held.gemm_strided_batched(
-            N, N, 1, 1, 1, 0.0, &a, 1, 1, &b, 1, 1, 0.0, &mut c, 1, 1, bi,
+            OP_N, OP_N, 1, 1, 1, 0.0, &a, 1, 1, &b, 1, 1, 0.0, &mut c, 1, 1, bi,
         )
         .unwrap();
     });
@@ -225,15 +235,15 @@ fn a_batch_at_alpha_and_beta_zero_zeroes_c_reading_nothing() {
     let ones = device(held.stream(), &vec![1.0; batch]);
     timed("the same at alpha 1", &mut || {
         held.gemm_strided_batched(
-            N, N, 1, 1, 1, 1.0, &ones, 1, 1, &ones, 1, 1, 0.0, &mut c, 1, 1, bi,
+            OP_N, OP_N, 1, 1, 1, 1.0, &ones, 1, 1, &ones, 1, 1, 0.0, &mut c, 1, 1, bi,
         )
         .unwrap();
     });
     // C 1 × 1 at ldc 2: each batch's second row is padding, kept.
     let mut padded = nan(2 * 8);
     held.gemm_strided_batched(
-        N,
-        N,
+        OP_N,
+        OP_N,
         1,
         1,
         1,
@@ -298,14 +308,14 @@ fn a_gemm_past_two_to_the_21_columns_is_the_hosts() {
     let (mi, ki, ni) = (m as i32, k as i32, n as i32);
     let mut c = device(held.stream(), &c0);
     held.gemm(
-        N, N, mi, ni, ki, 1.0, &a_dev, mi, &b_dev, ki, 1.0, &mut c, mi,
+        OP_N, OP_N, mi, ni, ki, 1.0, &a_dev, mi, &b_dev, ki, 1.0, &mut c, mi,
     )
     .unwrap();
     check("gemm", &host(held.stream(), &c, m * n));
     let mut c = device(held.stream(), &c0);
     let (sa, sb, sc) = ((m * k) as i64, (k * n) as i64, (m * n) as i64);
     held.gemm_strided_batched(
-        N, N, mi, ni, ki, 1.0, &a_dev, mi, sa, &b_dev, ki, sb, 1.0, &mut c, mi, sc, 1,
+        OP_N, OP_N, mi, ni, ki, 1.0, &a_dev, mi, sa, &b_dev, ki, sb, 1.0, &mut c, mi, sc, 1,
     )
     .unwrap();
     check("gemm_strided_batched", &host(held.stream(), &c, m * n));
@@ -540,7 +550,7 @@ fn syr2k_is_two_gemms_in_its_triangle() {
     let c0: Vec<f64> = (0..n * n).map(|_| uniform(&mut state)).collect();
     let (a_dev, b_dev) = (device(held.stream(), &a), device(held.stream(), &b));
     let (ni, ki, ldi) = (n as i32, k as i32, ld as i32);
-    for (op, op_t) in [(N, T), (T, N)] {
+    for (op, op_t) in [(OP_N, OP_T), (OP_T, OP_N)] {
         let mut want = device(held.stream(), &c0);
         for (x, y) in [(&a_dev, &b_dev), (&b_dev, &a_dev)] {
             held.gemm(
@@ -618,14 +628,14 @@ fn fp64_emulation_reaches_an_f64_syrk_alone() {
     let products = |held: &mut GpuResources| {
         let mut c = DeviceBuf::<f64>::new(n * n);
         held.gemm(
-            N, T, ni, ni, ki, 1.0, &a_dev, ni, &a_dev, ni, 0.0, &mut c, ni,
+            OP_N, OP_T, ni, ni, ki, 1.0, &a_dev, ni, &a_dev, ni, 0.0, &mut c, ni,
         )
         .unwrap();
         let mut y = DeviceBuf::<f64>::new(n);
-        held.gemv(N, ni, ki, 1.0, &a_dev, ni, &x_dev, 0.0, &mut y)
+        held.gemv(OP_N, ni, ki, 1.0, &a_dev, ni, &x_dev, 0.0, &mut y)
             .unwrap();
         let mut s = DeviceBuf::<f64>::new(n * n);
-        held.syrk(LOWER, N, ni, ki, 1.0, &a_dev, ni, 0.0, &mut s, ni)
+        held.syrk(LOWER, OP_N, ni, ki, 1.0, &a_dev, ni, 0.0, &mut s, ni)
             .unwrap();
         let s = host(held.stream(), &s, n * n);
         let lower: Vec<f64> = (0..n)

@@ -18,8 +18,8 @@ use contracts::requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status, check_or_abort};
 use wwr_sys::{
-    wwr_blas_handle, wwr_blas_operation, wwr_blas_side_mode, wwr_blas_status, wwr_solver_handle,
-    wwr_solver_status,
+    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_handle, wwr_blas_operation,
+    wwr_blas_side_mode, wwr_blas_status, wwr_solver_handle, wwr_solver_status,
 };
 
 use crate::device::ccl::Rank;
@@ -31,8 +31,37 @@ use crate::device::{ScopedDevice, fault, log_destroy};
 /// draws on, bound once (`GpuResources::bind_workspace`).
 pub const HANDLE_WORKSPACE_BYTES: usize = 128 << 20;
 
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+/// An operand as it is.
+pub const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+/// An operand transposed.
+pub const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+/// The triangular or diagonal operand on the left.
+pub const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
+/// The triangular or diagonal operand on the right.
+pub const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
+/// The lower triangle read or written.
+pub const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
+/// The upper triangle read or written.
+pub const UPPER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_UPPER;
+/// A triangular operand's diagonal read from it, not taken as ones.
+pub const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
+
+/// The extent `n` as the BLAS's `i32`, its error naming `what`
+/// (`"n_act²"`) and `n`: a dimension, a leading dimension or a count of a
+/// call this layer makes.
+///
+/// # Errors
+/// `Unsupported` past `i32::MAX`: the BLAS dispatches in 32 bits, and no
+/// 64-bit path is written.
+#[track_caller]
+pub fn blas_extent(what: &str, n: usize) -> Result<i32> {
+    match i32::try_from(n) {
+        Ok(n) => Ok(n),
+        Err(_) => Err(Error::unsupported(format!(
+            "{what} of {n} is past the BLAS's 32-bit dispatch"
+        ))),
+    }
+}
 
 /// The status of the BLAS call `what`, made by `make`, as a [`Status`]
 /// naming it; in a test build a fault injected for `what` stands in for
