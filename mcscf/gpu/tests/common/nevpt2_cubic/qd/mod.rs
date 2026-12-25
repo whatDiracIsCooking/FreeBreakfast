@@ -10,6 +10,7 @@ pub mod lx;
 pub mod multiplier;
 pub mod point;
 pub mod responses;
+pub mod rows_bar;
 pub mod scalars;
 pub mod share;
 pub mod skeleton;
