@@ -1968,7 +1968,7 @@ lowers S0 by 0.0055 at t = 150, and the orthonormal propagator raises it by
 it from t = 30 to t = 60, where mode `Vector` loses 0.09 % and mode `Overlap`
 0.13 % over the run. That step does not keep the norm where `S` changes
 (`fb_aims`' `note.md`, "Propagator"), and in this mode `S` couples the states
-and changes most there; the loss was not followed to smaller `dt`. The
+and changes most there; "The time step" below follows the loss to dt = 2.5. The
 orthonormal propagator is unitary and keeps the norm to 5e-14 here. The
 populations are over the norm, so they do not show the loss: a run in this
 mode at such a step should take `propagator = "orthonormal"`, which is its
@@ -2060,6 +2060,85 @@ cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode crude \
     --swarm 3 --seed 6240 --out crude3
 cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode vector \
     --elements centres --propagator orthonormal --cut 1e-6 --swarm 3 --seed 6240 --out centres3
+```
+
+### The time step (`spawn --dt`, `--substeps`, #6837)
+
+"The longer run"'s start without `K`, to t = 100, at three time steps, by
+both propagators, and at 4 amplitude substeps at dt = 10. 2 PySCF threads,
+one PySCF run at a time, 2026-12-24 and 25. **All rows but one are of one binary,
+built at ca9afc0eb (#6834), before #6836**, with the orbitals' axes in the
+laboratory; they have not been made again. The one made after it is under the
+tables.
+
+| propagator, dt, substeps | evaluations | overlaps | norm at t = 100 | S0 at t = 50 | S0 at t = 100 | wall, s |
+|---|---|---|---|---|---|---|
+| midpoint, 10, 1 | 68 | 51 | 0.936807 | 0.7392 | 0.8499 | 997 |
+| midpoint, 10, 4 | 68 | 51 | 0.938560 | 0.7364 | 0.8466 | 386 |
+| midpoint, 5, 1 | 130 | 96 | 0.990607 | 0.7588 | 0.8569 | 2667 |
+| midpoint, 2.5, 1 | 256 | 194 | 0.997383 | 0.7681 | 0.8675 | 879 |
+| orthonormal, 10, 1 | 68 | 51 | 1 to 2.3e-14 | 0.7512 | 0.8582 | 994 |
+| orthonormal, 10, 4 | 68 | 51 | 1 to 2.1e-14 | 0.7492 | 0.8566 | 222 |
+| orthonormal, 5, 1 | 130 | 96 | 1 to 5.8e-14 | 0.7613 | 0.8585 | 524 |
+| orthonormal, 2.5, 1 | 256 | 194 | 1 to 1.3e-13 | 0.7688 | 0.8680 | 861 |
+
+The wall times do not compare the rows: other jobs ran beside them, at loads from
+1.5 to 13 on the 4 cores. Midpoint at dt = 5
+ran in two pieces, the first stopped by its time limit partway through a
+step, which the second made again. The evaluations are exact.
+
+The spawns are the propagators' and the substeps' alike; only dt moves them.
+Every row has the same four children of the first TBF, all on S0:
+
+| dt | first child, made and joined | the others, made and joined at |
+|---|---|---|
+| 10 | t = 40, 0 | 10, 60, 90 |
+| 5 | t = 40, 0 | 5, 60, 85 |
+| 2.5 | t = 40, 0 | 2.5, 57.5, 80 |
+
+The second child joins at the first point after the start, whatever dt is, so
+the basis changes with dt and these rows are not one series in it. With
+`--no-repeated`, the first child alone, they are (midpoint, 1 substep):
+
+| dt | evaluations | overlaps | norm at t = 100 | S0 at t = 50 | S0 at t = 100 |
+|---|---|---|---|---|---|
+| 10 | 38 | 11 | 0.946595 | 0.7134 | 0.8074 |
+| 5 | 70 | 21 | 0.995208 | 0.7298 | 0.8066 |
+| 2.5 | 134 | 41 | 0.999070 | 0.7369 | 0.8089 |
+
+- **The order of the norm's loss is not cleanly measured.** From dt = 10 to 5
+  the loss falls 6.7 times (order 2.7) and from 5 to 2.5 3.6 times (1.8); over
+  both, order 2.3. With one child it falls 11.1 and 5.2 times (3.5 and 2.4).
+  The order falls at each halving toward about 2 and has not settled, so three
+  steps from dt = 10 do not give it. The loss itself is
+  6.3 %, 0.94 % and 0.26 %.
+- **S0 at t = 100 has not settled.** By the midpoint it rises by 0.0070 from
+  dt = 10 to 5 and by 0.0106 from 5 to 2.5. The amplitude step is not why: the
+  orthonormal rows rise by 0.0095 over the same halving, and at dt = 2.5 the two
+  propagators are 5.0e-4 apart. With one child the change is 0.0023, so most of
+  the 0.0106 comes with the repeated children, whose times move with dt.
+  The orthonormal rows' 2.6e-4 between dt = 10 and 5 is therefore no sign of
+  convergence.
+- **The orthonormal step is the nearer to the dt = 2.5 rows**, its own and the
+  midpoint's, at dt = 10 and at 5, at t = 50 and at t = 100; that distance holds the
+  basis's change too, the same for both. The propagators differ in S0 at t = 100 by 8.3e-3, 1.6e-3 and
+  5.0e-4 at the three steps.
+- **A smaller dt buys more than substeps.** Four substeps cost no evaluation and
+  take the midpoint's loss from 6.32 % to 6.14 %; they move S0 by 0.0034, away
+  from the dt = 2.5 rows. Halving dt costs 62 evaluations, 0.91 of the run again,
+  and takes away 85 % of the loss. What costs no evaluation and does remove the
+  loss is the orthonormal propagator.
+
+**After #6836**, midpoint at dt = 10 with 1 substep again, in 245 s: the same spawns and
+counts, norm 0.936871 (0.936807 before), S0 0.7370 at t = 50 (0.7392) and 0.8475 at
+t = 100 (0.8499), lower by 0.0024. That is less than the change from one dt to the next in the
+first table by the midpoint; the other rows' shifts are not known.
+
+```bash
+cargo run --release --locked --bin spawn -- --mode crude --time 100 --every 1 --threads 2 \
+    --dt 10 --propagator midpoint --substeps 1 --out mid10
+# --dt 5 and 2.5; --substeps 4 at --dt 10; the same with --propagator orthonormal;
+# --no-repeated with the midpoint at each --dt; a run cut short goes on by --resume
 ```
 
 ## The dipole matrices (`Pyscf::dipoles`, #6834)
