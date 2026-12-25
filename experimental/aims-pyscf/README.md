@@ -1155,6 +1155,29 @@ run, before the fix.
 To rerun it: `aims run examples/ethylene.toml --index 8`, with `mode =
 "vector"` and `substeps = 1` in the file, then with `--resume` after a stop.
 
+**The ensemble again, three ways** (#6847). Fixed before any of the runs, which
+are not in yet: `examples/ethylene.toml` as it stands (mode `"crude"`, the
+orthonormal propagator, seed 5191, dt = 10 to t = 400), samples 0 to 9 in every
+row, but for `every = 1`, so that a cut loses at most the step in hand. One
+release binary, built at 1aefc437, runs every row, on 4 PySCF threads in all:
+
+| row | `[system] workers` | `--jobs` | threads a process | `[dynamics.prune]` |
+|---|---|---|---|---|
+| jobs | 1 | 2 | 2 | none |
+| workers | 2 | 1 | 2 | none |
+| pruned | the faster row's | the faster row's | 2 | its defaults, 1e-3 and 200 a.u. |
+
+- **Pieces:** at most 20 minutes each, one PySCF run at a time on the box, the
+  first two rows' pieces in turn, so that a drift of the box falls on both. A
+  row's wall is its pieces' sum, with what the cuts threw away beside it.
+- **Compared:** the first two rows' walls, whose evaluations and populations
+  should agree; the pruned row's evaluations, overlaps, removals and S0 with the
+  row it repeats. A TBF is removed after 200 a.u. of carrying nothing, so only one
+  dead by t = 200 can go by t = 400: if none is, the third row is the faster one
+  timed twice, and says how far one timing can be trusted.
+- **A sample that fails** is resumed once, by the next piece; if it fails again it
+  is a row by its name and counts in the average until it stopped.
+
 Ten femtoseconds is the start of ethylene's S1 dynamics, not its decay:
 the transfer is one sample's (sample 9), so the standard error is the
 mean itself. A converged population curve needs a longer time and more
