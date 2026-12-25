@@ -91,10 +91,11 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
-    syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, RIGHT, part,
+    part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
+use fb_recipes::{Parity, congruence, symmetrize, symmetrize_in_place};
 
 use super::adjoint::read;
 use super::integrals::Counts;
@@ -103,7 +104,6 @@ use super::pc::{Walk, dispatch, n1, regroup_scratch, relative_cut, sizes, transi
 use super::pc_adjoint::{Held, class_matrices, class_matrices_scratch, matrices_len};
 use super::sc::{Class, EnergyInputs, without_overlap};
 use super::sc_adjoint::offsets;
-use crate::{OP_N, OP_T, RIGHT};
 
 /// A dropped mode at or below this multiple of σ's round-off, `ε √d` of
 /// S's largest, is a null mode of S (the C++'s `kPcNullModes`).
@@ -509,23 +509,16 @@ where
             // `big` is its block's transpose, as the source's is.
             let block = part(&out, 0, d2);
             let mut to = part_mut(into, offset, b2 - offset);
-            gpu.geam(
-                OP_N, OP_N, di, di, 1.0, &block, di, 0.0, &block, di, &mut to, bigi,
-            )?;
+            gpu.stream().copy_2d(&mut to, bigi, &block, di, di, di)?;
         }
     }
 
     // Each symmetrized, ½ (A + Aᵀ), as the uniform pencil reads S; S into
     // V for its eigensolve, S′ and S″ through W back in place.
-    let on = gpu.stream();
-    gpu.geam(
-        OP_N, OP_T, bigi, bigi, 0.5, &s0, bigi, 0.5, &s0, bigi, &mut v, bigi,
-    )?;
+    let half = (0.5, Parity::Symmetric);
+    symmetrize(gpu, big, half, &s0, &mut v)?;
     for into in [&mut s1, &mut s2] {
-        gpu.geam(
-            OP_N, OP_T, bigi, bigi, 0.5, &*into, bigi, 0.5, &*into, bigi, &mut w, bigi,
-        )?;
-        on.copy_device(into, &w)?;
+        symmetrize_in_place(gpu, big, half, into, &mut w)?;
     }
     let mut walk = Walk {
         gpu,
@@ -560,7 +553,8 @@ where
         return Ok((NO_LIFT, relative));
     }
 
-    // X = V_kept diag(σ_kept^−½), big × m column-major: S⁺ = X Xᵀ.
+    // X = V_kept diag(σ_kept^−½), big × m column-major: S⁺ = X Xᵀ. Not
+    // `Eigensolver::inverse_root`: its cut and its σ^−½ are the host's.
     let mi = dispatch(class, m)?;
     let mut inv = part_mut(&mut inv, 0, m);
     walk.put(&mut inv, sigma[dropped..].iter().map(|e| 1.0 / e.sqrt()))?;
@@ -823,6 +817,7 @@ where
         if len == 0 {
             return Ok(0.0);
         }
+        // A gemv, not `fb_recipes::dot`, which sums in another order.
         self.gpu.gemv(OP_T, len, 1, 1.0, x, len, x, 0.0, slot)?;
         Ok(read(self.gpu, self.host, slot)?[0].max(0.0).sqrt())
     }
@@ -856,15 +851,21 @@ where
         let mut w = part_mut(w, 0, null * m);
         let mut l = part_mut(l, 0, null * null);
         let mut eig = part_mut(eig, 0, null);
+        // W as (S′ V_n)ᵀ U, not `congruence`'s V_nᵀ (S′ U), which rounds
+        // otherwise.
         gpu.gemm(
             OP_N, OP_N, di, ni, di, 1.0, s1, di, v_n, di, 0.0, &mut sv, di,
         )?;
         gpu.gemm(OP_T, OP_N, ni, mi, di, 1.0, &sv, di, u, di, 0.0, &mut w, ni)?;
-        gpu.gemm(
-            OP_N, OP_N, di, ni, di, 1.0, s2, di, v_n, di, 0.0, &mut sv, di,
-        )?;
-        gpu.gemm(
-            OP_T, OP_N, ni, ni, di, 1.0, v_n, di, &sv, di, 0.0, &mut l, ni,
+        congruence(
+            gpu,
+            (null, d, d, null),
+            (OP_T, v_n),
+            s2,
+            (OP_N, v_n),
+            (1.0, 0.0),
+            &mut sv,
+            &mut l,
         )?;
         gpu.gemm(
             OP_N, OP_T, ni, ni, mi, -2.0, &w, ni, &w, ni, 1.0, &mut l, ni,

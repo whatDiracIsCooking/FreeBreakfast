@@ -79,15 +79,16 @@ use contracts::debug_requires;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
+use fb_core::primitives::max_abs;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{BMo, BPieces, BRead, Functional, LambdaAt, LambdaMo, rows};
-use crate::{OP_N, OP_T};
 
 /// Below this gap (Eh) a core or virtual pair is near-degenerate, and its
 /// z is divided only where A resolves it. The demo's `PC_GAP_FLOOR`.
@@ -147,7 +148,7 @@ pub fn multipliers(
     let m = f.n_mo();
     let core = f.frozen + f.counts.core;
     let v0 = core + f.counts.act;
-    let a_max = a.iter().fold(0.0_f64, |x, v| x.max(v.abs()));
+    let a_max = max_abs(a);
     // A's rounding bound: n_mo² unit roundoffs of its largest element.
     let resolution = (m * m) as f64 * (f64::EPSILON / 2.0) * a_max;
     z.fill(0.0);
@@ -328,6 +329,7 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             work.len()
         )));
     }
+    // Not `blas_extent`, whose refusal is `Unsupported`.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -637,6 +639,7 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             work.len()
         )));
     }
+    // Not `blas_extent`, whose refusal is `Unsupported`.
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(

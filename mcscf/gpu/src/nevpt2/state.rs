@@ -55,10 +55,13 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut, syevd_lwork};
+use fb_core_gpu::device::{
+    DeviceSlice, OP_N, OP_T, Part, part, part_mut, split_at_mut, syevd_lwork,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
+use fb_recipes::congruence;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
 use super::adjoint::{capped, tile_of};
@@ -69,9 +72,9 @@ use super::integrals::{
 use super::intermediates::{reversed_f3, reversed_f3_scratch};
 use super::sc::{Batch, EnergyInputs};
 use super::{pc, qd_adjoint, sc};
+use crate::canonical;
 use crate::fock::{self, Matrices};
 use crate::orbital_pairs::Pairs;
-use crate::{OP_N, OP_T, canonical};
 
 /// gpu0, where it runs.
 const GPU0: usize = 0;
@@ -822,7 +825,7 @@ impl Tenants<'_> {
         let mut h_walk = Some(scratch.pinned(GPU0, me.h_walk));
         let mut h_walk_info = Some(scratch.pinned(GPU0, me.h_walk_info));
         // Within an i32: the caller's mem_budget refuses n_ao² n_act² past one.
-        let (mi, ai, mm) = (m as i32, (a * a) as i32, (m * m) as i32);
+        let (ai, mm) = ((a * a) as i32, (m * m) as i32);
         let square = [m, m];
 
         let (mut own, qd_spans) = match me.qd {
@@ -881,11 +884,15 @@ impl Tenants<'_> {
                 h_canonical = Some(turn_read!(up)?);
 
                 // 4: Rᵀ F^I R and the one-electron blocks.
-                gpu.gemm(
-                    OP_N, OP_N, mi, mi, mi, 1.0, &inactive, mi, &rot, mi, 0.0, &mut t, mi,
-                )?;
-                gpu.gemm(
-                    OP_T, OP_N, mi, mi, mi, 1.0, &rot, mi, &t, mi, 0.0, &mut fi, mi,
+                congruence(
+                    gpu,
+                    (m, m, m, m),
+                    (OP_T, &rot),
+                    &inactive,
+                    (OP_N, &rot),
+                    (1.0, 0.0),
+                    &mut t,
+                    &mut fi,
                 )?;
                 for (at, extent, to) in [
                     ([nc, nc], [a, a], &mut h1e),
