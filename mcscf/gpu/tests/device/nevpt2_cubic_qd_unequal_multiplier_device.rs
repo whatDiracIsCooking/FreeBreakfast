@@ -74,10 +74,10 @@ use fb_core::testing::fd::extrapolated;
 /// The set.
 const SET: &str = "qd_unequal_multiplier";
 /// The step, bohr: 2⁻⁹.
-const H: f64 = 1.0 / 512.0;
+pub(crate) const H: f64 = 1.0 / 512.0;
 /// ⟨λ, g⟩'s shares at the point against L's terms, hartree: both near
 /// zero there (the point is stationary), the same sums by another plan.
-const SAME: f64 = 1e-10;
+pub(crate) const SAME: f64 = 1e-10;
 
 /// The point, timed.
 fn point() -> Point {
@@ -87,7 +87,7 @@ fn point() -> Point {
     p
 }
 
-fn tag(c: Contraction) -> &'static str {
+pub(crate) fn tag(c: Contraction) -> &'static str {
     SCHEMES.iter().find(|s| s.0 == c).expect("a scheme").1
 }
 
@@ -125,7 +125,7 @@ fn along(p: &Point, tag: &str, d: &[f64]) -> Along {
 }
 
 /// Each triple's Σ_(AB|C) λ^C·D_AB g (the module's "The array").
-fn triples(seconds: &HashMap<(usize, usize), Second>, along: &[Along]) -> Vec<Term> {
+pub(crate) fn triples(seconds: &HashMap<(usize, usize), Second>, along: &[Along]) -> Vec<Term> {
     let second = |i: usize, j: usize| &seconds[&(i.min(j), i.max(j))];
     (TRIPLES.iter())
         .map(|&[i, j, k]| {
@@ -207,7 +207,7 @@ fn the_qd_unequal_terms_hold_their_guard() {
 /// The path's first difference `g` contracted with each of `multipliers`,
 /// within its bar (the module's "The path is the CP path"); the worst
 /// over its bar.
-fn stationary(
+pub(crate) fn stationary(
     g: &[common::nevpt2_cubic::multiplier::Constraint; 2],
     multipliers: (&Multipliers<'_>, &Multipliers<'_>),
     scale: f64,
@@ -241,7 +241,11 @@ fn stationary(
 }
 
 /// The rows at the point against L's terms (the module's doc).
-fn the_rows_are_the_terms(p: &Point, qd: &Qd, g: &common::nevpt2_cubic::multiplier::Constraint) {
+pub(crate) fn the_rows_are_the_terms(
+    p: &Point,
+    qd: &Qd,
+    g: &common::nevpt2_cubic::multiplier::Constraint,
+) {
     let own = qd_multiplier::own(p, qd);
     let [cas, f] = g.shares(&as_multipliers(&own));
     let want = [qd.terms[3] + qd.terms[4] + qd.terms[5], qd.terms[6]];
