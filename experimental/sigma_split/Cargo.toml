@@ -1,0 +1,25 @@
+[package]
+name = "fb-sigma-split"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "fb-ci's sigma timed by launch group, its gemm against its two gathers, on seeded CI vectors of CAS(10,10) and CAS(12,12), beside the card's own gemm and copy rates"
+
+[[bin]]
+name = "split"
+path = "src/bin/split.rs"
+
+[dependencies]
+# The sigma, its two gathers' C ABI and the string sets.
+fb-ci = { path = "../../ci/gpu" }
+# The error value, the seeded draws and the comparer.
+fb-core = { path = "../../core/host", features = ["test-support"] }
+# The ledger's buffers, the stream, the gemm and the device round trips.
+fb-core-gpu = { path = "../../core/gpu", features = ["test-support"] }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
