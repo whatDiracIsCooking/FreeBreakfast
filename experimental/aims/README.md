@@ -51,7 +51,7 @@ the propagator, and a file names another.
 |---|---|---|---|
 | Mode | none | `Crude` | On pyrazine it is 0.047 and 0.061 from the grid in the two populations (rms over 120 fs), and over the same samples at the same evaluations to 2 % `Vector` 0.147 and 0.228 and `Overlap` 0.180 and 0.278 ("The modes at the TBFs' own centres, and the cap"). Three of four drawn models with a bath side with it over both, and the fourth is undecided ("The choice of mode on the family"). On the cuts it is no better than they are, and on the cone its lead is under two standard errors |
 | `Elements` | `Centroid` | `Centres` where `Vector` or `Overlap` is run on a real backend | 6.3 and 3.5 times fewer evaluations on the cone for 2e-4 in the population, and no nearer or further on pyrazine by more than a standard error in `Vector` ("Elements from the TBFs' own centres"). `Crude` has its own |
-| `Propagator` | `Midpoint` | `Orthonormal { cut: 1e-6 }` with `Crude` | Keeps the norm to rounding and runs a near-dependent basis. `Midpoint` loses 1.3e-4 of the norm on the wide cut at dt = 2, and 6.4 % on ethylene at dt = 10 (`experimental/aims-pyscf/README.md`, "Mode `Crude`"). No table shows a better population from one TBF. A swarm wants a cut of 1e-3: at 1e-6 the cuts' lattices of 33 fail, at 1e-3 they are within 0.010 of the grid ("Where a refusal looks, and why 33 fails") |
+| `Propagator` | `Midpoint` | `Orthonormal { cut: 1e-6 }` with `Crude` | Keeps the norm to rounding and runs a near-dependent basis. `Midpoint` loses 1.3e-4 of the norm on the wide cut at dt = 2, and 6.4 % on ethylene at dt = 10 (`experimental/aims-pyscf/README.md`, "Mode `Crude`"). No table shows a better population from one TBF. A swarm wants a cut of 1e-3: at 1e-6 the cuts' lattices of 33 fail, at 1e-3 they are within 0.010 of the grid ("Where a refusal looks, and why 33 fails"), and drawn sets of 33 are on the wide cut at 1e-3 and on the narrow at 1e-2 alone ("`span` off and the cut at 1e-3, elsewhere") |
 | Refusal rule, `Spawning::span` | on | on | From one TBF the two rules are within a standard error ("The engine on pyrazine"). For a swarm it is the wrong one; off, with the cut above, is the one that settled |
 | `Spawning::tested` | `Spawn` | `Spawn` | On the cuts `Path` changes 1 row of 24, and `Entry` lowers the largest error on one and raises it on the other, at up to 1.5 times the evaluations ("Where a refusal looks, and why 33 fails") |
 | `Spawning::cap` | 20 | 20; 40 or 60 where the evaluations can be paid | Pyrazine's samples fill it at 20, 40 and 60. From 20 to 60 the error falls by a quarter, 0.043 to 0.033 and 0.050 to 0.039, for 2.3 times the evaluations ("The modes at the TBFs' own centres, and the cap"). At 100 it is no smaller than at 60, for 1.4 times those ("What the rest of the samples' error is") |
@@ -62,7 +62,7 @@ the propagator, and a file names another.
 | `Settings::substeps` | 1 | 1; 4 where the electronic step is dear | "What the amplitude step costs" |
 | `Spawning::potential_threshold` | none | 0.05 or less for a crossing by a potential, with `beside`; for a pulse an eighth or less of its coupling's peak over the gap | With children beside the first the population that crosses is the grid's to 0.003 at 0.07 and under, and swings by up to 0.09 from 0.1 to 0.2 ("A crossing by a potential"). A child of the pulse joins where the threshold is passed and loses the pulse before it (`experimental/aims-pyscf/README.md`, "Under a light pulse") |
 | `Spawning::beside` | none | three each side at an overlap of 0.85, for a crossing by a potential | One child leaves the population 0.065 short of the grid, seven 0.0002 at a threshold of 0.05; at 0.1, by the same elements, for 8.7 times the evaluations ("A crossing by a potential"). One crossing of one coordinate, no other |
-| Start | one TBF | independent samples | No swarm tried on pyrazine is nearer in both populations, and none converges there; on the cuts' lattices one does, at a cut of 1e-3 ("Where a refusal looks, and why 33 fails") |
+| Start | one TBF | independent samples | No swarm tried on pyrazine is nearer in both populations, and none converges there; on the cuts' lattices one does, at a cut of 1e-3 ("Where a refusal looks, and why 33 fails"), and it does not on the cone or pyrazine ("`span` off and the cut at 1e-3, elsewhere") |
 
 **What the choice rests on.** Five models with a bath carry the choice of mode:
 pyrazine and the four drawn ones, 0 to 3. Pyrazine and three of the four side with
@@ -93,9 +93,10 @@ and what would move it:
   error on both cuts. `Entry` is worth another look only with the cut below settled.
 - **The cut of 1e-3** with `span` off mends both cuts' lattices, but it was picked
   after the rows it mends had been read, on two models of one coordinate, for a
-  start that is not the one recommended. It is advice for a swarm and no default. A
-  drawn set and a Wigner start on the cone and pyrazine, the cut fixed first, would
-  settle it.
+  start that is not the one recommended. Fixed first and run elsewhere, it settles the
+  wide cut's drawn sets and nothing more: not the narrow cut's, whose sets want 1e-2,
+  nor the cone or pyrazine, whose swarms fill the cap
+  ("`span` off and the cut at 1e-3, elsewhere"). It is advice for a swarm and no default.
 - **`prune` and a selection:** on pyrazine the first saves nothing and the second
   less than the samples it adds. Ten ethylene samples to t = 400 say nothing of
   pruning: the first child joins at t = 300, and the default waits 200. A model whose
@@ -116,8 +117,9 @@ and what would move it:
   added**, in any mode, on any model tried. `span`, the default refusal rule, starves
   the state spawned to, and with it off a cut of 1e-6 keeps directions of `S` so
   near dependent that 33 TBFs fail. With `span` off and the cut at 1e-3 the lattices
-  of 9 to 33 are within 0.010 of the grid on the two cuts that chose it; nothing
-  else was tried. Raising the cap on a sample's TBFs lowers the error up to 60 and no
+  of 9 to 33 are within 0.010 of the grid on the two cuts that chose it, and drawn
+  sets of 33 on the wide one; on the narrow cut, the cone and pyrazine they are not
+  ("`span` off and the cut at 1e-3, elsewhere"). Raising the cap on a sample's TBFs lowers the error up to 60 and no
   further at 100.
 - **Its error differs from model to model**, and is known on five.
   On pyrazine the lower state stays 0.06 to 0.12 short from 58 fs on, five standard
@@ -150,10 +152,11 @@ and what would move it:
    a root flip takes are not what is missing: followed, S1 at 77 fs is still 0.61 to
    0.64 where the grid's is 0.24 ("The flips followed, on models 0 and 3"). More
    samples would decide the mode there and not mend that.
-3. Whether `span` off and the cut at 1e-3, which settles the cuts' lattices of 9 to
-   33, does the same for drawn sets, the cone and pyrazine, and which cut to take. At
-   33 it was neither the step nor the outer TBFs ("Where a refusal looks, and why 33
-   fails").
+3. Whether a swarm on the cone or pyrazine settles where the cap leaves it room. With
+   `span` off and the cut at 1e-3 it does not at a cap of 60: 33 TBFs are two to five
+   times as far off as 9, with 27 children to their 51. And whether a cut of 1e-2,
+   the best of three on the narrow cut's drawn sets, is the one for the wide cut and
+   for the lattices ("`span` off and the cut at 1e-3, elsewhere").
 4. How much of a drawn set's error is the step's. A lattice of 15's is all but
    0.005 (−0.108 to −0.004 at dt/4 on the narrow cut); at 33, at the cut 1e-6, a
    smaller step did not help.
@@ -276,7 +279,7 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 227 tests, 8 min in debug on 2 shared cores
+cargo test --locked                                # 231 tests, 8 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
@@ -287,7 +290,7 @@ cargo run --release --locked --bin <name>
 | `cone` | the 2D cone; `--substeps`, `--selection`, `--crude` |
 | `saddle` | the toy's saddle-point rows |
 | `bath` | pyrazine, or another model by `--model`: `grid`, `starts`, `samples`, `swarms`, `elements`; `family` draws the family |
-| `converge` | swarms of growing size against the grid; `--tested`, `--track`, `--drop`, `--cut` |
+| `converge` | swarms of growing size against the grid; `--tested`, `--track`, `--drop`, `--cut`, `--set` |
 
 ## Masses: one per coordinate
 
@@ -648,8 +651,8 @@ which is not divided back in. It works in every coupling mode and with every
 the checkpoint.
 
 A basis with directions near the cut takes 1e-6 or 1e-4 rather than 1e-8: the
-rounding left in the norm grows as the cut shrinks. A swarm takes 1e-3: what is kept
-near 1e-6 carries the elements' errors into the amplitudes (`measurements.md`,
+rounding left in the norm grows as the cut shrinks. A swarm takes 1e-3, a drawn one
+1e-3 to 1e-2: what is kept near 1e-6 carries the elements' errors into the amplitudes (`measurements.md`,
 "Where a refusal looks, and why 33 fails"). On the cone the drift is
 4e-13 against `Midpoint`'s 3.8e-5, at the same order in the amplitudes
 (`measurements.md`, the same title).
