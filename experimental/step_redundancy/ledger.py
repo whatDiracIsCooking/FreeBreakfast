@@ -33,12 +33,16 @@ the right-hand sides inside.
     ledger.py write                           # writes write.md
     ledger.py rhs                             # writes rhs.md
     ledger.py solves                          # writes solves.md
+    ledger.py run --system S [--lrsb DIR]     # a workstation stand-in
+    ledger.py table|walks|rhs|solves --system S
+    ledger.py plans --lrsb DIR                # full L-RSB's plan, no run
 
 Decapentaene's step is `step.toml`, carried from `converged.toml`'s run.
 L-RSB's (`--lrsb DIR`, the inputs' `.temp/nevpt2/rsb/sim/`) is
 `../step_tolerances/carried_step.toml`, carried from `261213/02_energy/out`
 at `261213/LRSB_S1_trans.xyz` to `md_step/lrsb_md.xyz`. A run already in
-`runs/` is not run again. Standard library only.
+`runs/` is not run again. `--system` names one of `workstation.py`'s
+stand-ins, whose runs take the card's lock themselves. Standard library only.
 """
 
 from __future__ import annotations
@@ -79,6 +83,9 @@ NS = 1e-9
 # The runs `table` reads, in its columns' order (README.md, "The path").
 RUN_NAMES = ("cold", "step", "coupled")
 
+
+# The workstation's stand-ins (#7110), `--system`'s names; workstation.py's.
+STAND_INS = ("decapentaene", "lrsb-cas10", "lrsb-cas8", "psb3")
 
 # ---------------------------------------------------------------- the runs
 
@@ -128,10 +135,10 @@ def toml_text(config: dict, head: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def path_configs(carried: Path, converged: Path, x0: Path, x1: Path, into: Path):
+def path_configs(carried: dict, converged: Path, x0: Path, x1: Path, into: Path):
     """The path's configs, in run order, from the carried step's config:
     (name, config) for earlier, previous, step, coupled and cold."""
-    base = tomllib.loads(carried.read_text())
+    base = copy.deepcopy(carried)
     for key in ("input", "output", "log_level", "sync_stages"):
         base.pop(key, None)
     base["log_level"] = "debug"  # the Z-vectors' products are logged at debug
@@ -213,12 +220,17 @@ def run_one(binary: Path, config: Path, log: Path) -> None:
 
 
 def cmd_run(args: argparse.Namespace) -> None:
-    binary = Path(args.binary).resolve()
+    if args.system:
+        workstation().cmd_run(args)
+        return
+    binary = Path(
+        args.binary or ROOT / "target" / "release" / "free-breakfast"
+    ).resolve()
     RUNS.mkdir(exist_ok=True)
     if not (RUNS / "converged").exists():
         run_one(binary, HERE / "converged.toml", RUNS / "converged.log")
     configs = path_configs(
-        HERE / "step.toml",
+        tomllib.loads((HERE / "step.toml").read_text()),
         RUNS / "converged",
         ROOT / "tests" / "data" / "decapentaene.xyz",
         HERE / "moved.xyz",
@@ -233,7 +245,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     into = RUNS / "lrsb"
     into.mkdir(exist_ok=True)
     configs = path_configs(
-        CARRIED,
+        tomllib.loads(CARRIED.read_text()),
         sim / "261213" / "02_energy" / "out",
         sim / "261213" / "LRSB_S1_trans.xyz",
         sim / "md_step" / "lrsb_md.xyz",
@@ -606,20 +618,26 @@ def baseline(system: str) -> dict:
     return out
 
 
-def table(name: str, system: str, into: Path) -> tuple[list[str], dict]:
-    runs = [into / n for n in RUN_NAMES]
-    timings = [load(r) for r in runs]
-    cols = [measure(t) for t in timings]
-    calls = [zvector_calls(into / f"{n}.log") for n in RUN_NAMES]
-    base = baseline(system)
-    # Merge the "" rows into the row above.
-    rows: list[list] = []  # label, [(calls, s) per run]
+def merged(cols: list[list[tuple[int, float]]]) -> list[list]:
+    """`measure`'s columns as rows [label, [(calls, s) per run]], each ""
+    row of ROWS added to the row above it."""
+    rows: list[list] = []
     for (label, _, _), *per in zip(ROWS, *cols, strict=True):
         if label == "":
             for k, (c, sec) in enumerate(per):
                 rows[-1][1][k] = (rows[-1][1][k][0] + c, rows[-1][1][k][1] + sec)
             continue
         rows.append([label, list(per)])
+    return rows
+
+
+def table(name: str, system: str, into: Path) -> tuple[list[str], dict]:
+    runs = [into / n for n in RUN_NAMES]
+    timings = [load(r) for r in runs]
+    cols = [measure(t) for t in timings]
+    calls = [zvector_calls(into / f"{n}.log") for n in RUN_NAMES]
+    base = baseline(system)
+    rows = merged(cols)
     # Each run's Z-vector calls in the rows' order: a row of n calls takes
     # the next n. The probe column ran inside the first call, so its
     # seconds are the first row's at its share of that row's products.
@@ -955,16 +973,17 @@ def largest_delta(a: list[float], b: list[float]) -> float:
     return max(abs(x - y) for x, y in zip(a, b, strict=True))
 
 
-def acceptance(checks: dict) -> list[str]:
+def acceptance(checks: dict, names: tuple[str, ...] = RUN_NAMES) -> list[str]:
+    """The acceptance lines of `checks`' runs, `names` in its lists' order."""
     lines = []
-    for k, n in enumerate(RUN_NAMES):
+    for k, n in enumerate(names):
         gap = checks["gaps"][k]
         verdict = "pass" if gap <= SUM_BAR_S else "FAIL"
         lines.append(
             f"- `{n}`: the named rows sum to the steps' runs within {gap:.3f} s "
             f"(the rest rows), against {SUM_BAR_S} s: {verdict}"
         )
-    for k, n in enumerate(RUN_NAMES):
+    for k, n in enumerate(names):
         gap = abs(checks["pass_rest"][k])
         verdict = "pass" if gap <= SUM_BAR_S else "FAIL"
         lines.append(
@@ -972,10 +991,10 @@ def acceptance(checks: dict) -> list[str]:
             f"{checks['pass'][k]:.3f} s within {gap:.3f} s (its rest row), "
             f"against {SUM_BAR_S} s: {verdict}"
         )
-    cold = RUN_NAMES.index("cold")
+    cold = names.index("cold")
     e0, g0, d0 = (checks[key][cold] for key in ("energies", "gradients", "couplings"))
     scale = max(abs(v) for v in d0)
-    for k, n in enumerate(RUN_NAMES):
+    for k, n in enumerate(names):
         if k == cold:
             continue
         de = largest_delta(checks["energies"][k], e0)
@@ -1652,6 +1671,9 @@ def x86_walks(name: str, system: str, body: str) -> tuple[list[str], list[str]]:
 
 
 def cmd_table(args: argparse.Namespace) -> None:
+    if args.system:
+        workstation().cmd_page("table", args)
+        return
     if args.x86:
         if not args.commit:
             sys.exit("table --x86 DIR needs --commit, the runs' binary's commit")
@@ -2058,6 +2080,9 @@ def redundancy_energies(name: str) -> list[list[float]]:
 
 
 def cmd_walks(args: argparse.Namespace) -> None:
+    if args.system:
+        workstation().cmd_page("walks", args)
+        return
     out = [WALKS_HEADER, ""]
     fails = False
     printed = []
@@ -2610,6 +2635,9 @@ def rhs_acceptance(checks: dict, reference: list[list[float]]) -> list[str]:
 
 
 def cmd_rhs(args: argparse.Namespace) -> None:
+    if args.system:
+        workstation().cmd_page("rhs", args)
+        return
     out = [RHS_HEADER, ""]
     fails, printed = False, []
     for system, name, into in SYSTEMS:
@@ -2997,6 +3025,9 @@ def thread_lines(into: Path) -> list[str]:
 
 
 def cmd_solves(args: argparse.Namespace) -> None:
+    if args.system:
+        workstation().cmd_page("solves", args)
+        return
     into = RUNS / "lrsb"
     if not all((into / n / "timing.json").exists() for n in SOLVE_RUNS):
         sys.exit(f"{into}: no cold and step runs")
@@ -3133,13 +3164,32 @@ def cmd_tree(args: argparse.Namespace) -> None:
             print(line)
 
 
+def workstation():
+    """The stand-ins' half (#7110), which imports this module."""
+    import workstation as w  # noqa: PLC0415 (beside this script, a cycle at the top)
+
+    return w
+
+
+def cmd_exec(args: argparse.Namespace) -> None:
+    code = workstation().exec_one(
+        args.card, Path(args.binary), Path(args.config), Path(args.log)
+    )
+    sys.exit(code)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run", help="run the path, the step and its two references")
     run.add_argument(
-        "--binary", default=str(ROOT / "target" / "release" / "free-breakfast")
+        "--binary",
+        help="default target/release/free-breakfast, or with --system the "
+        "card's target/<card>/release/free-breakfast",
     )
+    run.add_argument("--system", choices=STAND_INS, help="a workstation stand-in")
+    run.add_argument("--card", choices=("cuda", "hip"), default="cuda")
+    run.add_argument("--cap", type=int, help="with --system: device_cap_mib")
     run.add_argument("--lrsb", help="L-RSB's inputs, .temp/nevpt2/rsb/sim/")
     run.add_argument(
         "--only", help="the path's runs to make, comma-separated (default every one)"
@@ -3172,6 +3222,22 @@ def main() -> None:
     tree = sub.add_parser("tree", help="print a run's scope tree")
     tree.add_argument("run")
     tree.set_defaults(func=cmd_tree)
+    for page in (tab, walks, rhs, solves):
+        page.add_argument(
+            "--system",
+            choices=STAND_INS,
+            help="a workstation stand-in: its section of the workstation's page",
+        )
+    plans = sub.add_parser("plans", help="full L-RSB's step planned on both cards")
+    plans.add_argument("--lrsb", required=True, help="L-RSB's inputs")
+    plans.add_argument(
+        "--card", choices=("cuda", "hip"), help="plan on this card alone"
+    )
+    plans.set_defaults(func=lambda a: workstation().cmd_plans(a))
+    one = sub.add_parser("exec", help="one run, the lock held (run --system's own)")
+    for name in ("card", "binary", "config", "log"):
+        one.add_argument(name)
+    one.set_defaults(func=cmd_exec)
     args = parser.parse_args()
     args.func(args)
 

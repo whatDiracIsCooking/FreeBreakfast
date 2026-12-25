@@ -1,12 +1,33 @@
 # `step_redundancy`: one carried dynamics step, measured
 
-Milestone 90 (#4809) counted what one carried dynamics step repeated when
-it was two runs of the binary; milestone 95 (#4986) times the step with
-every port on, one run of the plan. A carried step needs two QD states'
-PC-QD-NEVPT2 gradients and the coupling between them, at a geometry one MD
-step from the last. Since #4845 a plan takes `[gradient] roots = [0, 1]`
-beside `[nac] states = [0, 1]` (`docs/nevpt2_gradient.md`, "Steps"), so the
-step is one run. This directory changes no workspace crate.
+A carried step needs two QD states' PC-QD-NEVPT2 gradients and the
+coupling between them, at a geometry one MD step from the last. A plan takes
+`[gradient] roots = [0, 1]` beside `[nac] states = [0, 1]`
+(`docs/nevpt2_gradient.md`, "Steps"), so the step is one run of the binary.
+This directory runs it and reads where its time goes. It changes no
+workspace crate.
+
+**The measured state.** L-RSB's SA(2)-CAS(12,12) step is **51.0 s** of steps'
+runs, 50.8 s of wall time, on one GH200 480GB under an 80 GB card's cap
+([`redundancy.md`](redundancy.md), #7006), against the 120 s target. The
+porting round "The x86 round" below asked for has landed: #5977, #5979,
+#5980, #5981, #6009, #6076, #6147 and #5106 are in the crates. The same
+step on an x86 H100 has not been measured since (#6154, open): its last
+number is #6010's 187.7 s, before the round. By stage, the GH200's step is
+
+- the class walks backwards, 10.2 s (20.0 %),
+- the CASSCF, 8.7 s (17.0 %),
+- the Z-vectors, 8.5 s (16.6 %),
+- the derivative pass, 4.8 s (9.4 %),
+- the right-hand sides, 4.2 s (8.3 %),
+- and every other stage under 4 s.
+
+Its gradients are `cold`'s within 4.6e-8 hartree/bohr and its coupling
+within 8.4e-8 relative, against 1e-6.
+
+**On the workstation** (one RTX 3080, one gfx1200) the step runs on the
+stand-ins of [`workstation.md`](workstation.md) (#7110), milestone 146's
+harness, `ledger.py`'s `--system`. Full L-RSB is only planned there.
 
 | File | What |
 |---|---|
@@ -24,6 +45,11 @@ step is one run. This directory changes no workspace crate.
 | `scope_cost.patch` | A by-hand test in `fb-core-gpu` timing one `trace` scope's open and close in a step of 256 rows, the cost `solves.md`'s 2 % line takes |
 | `threads.py` | A by-thread CPU sampler over `/proc` that needs no privilege (`record`), and its windows from a run's debug log (`windows`), for a box where `perf` cannot sample. Standard library only |
 | `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`, `write`, `rhs`, `solves`). Standard library only |
+| `workstation.py` | `ledger.py`'s `--system` and `plans`: the workstation's stand-ins, their configs, their runs under the card's lock, and their pages. What a later experiment imports. Standard library only |
+| `psb3_converged.toml`, `psb3_step.toml` | PSB3's converged run and carried step; the L-RSB stand-ins' configs come from `--lrsb`'s `261213/probe/` |
+| [`workstation.md`](workstation.md) | One step a stand-in on the 3080: seconds, device peak, counts, stages, acceptance; and full L-RSB's plan on both cards |
+| [`workstation_walks.md`](workstation_walks.md), [`workstation_rhs.md`](workstation_rhs.md), [`workstation_solves.md`](workstation_solves.md) | The stand-ins' class walks, right-hand sides and solves inside, a section a system and a column a card |
+| `workstation.json` | The rows those four pages are written from, a system and a card each, so a card's column outlives its `runs/` |
 | [`redundancy.md`](redundancy.md) | The step's stages beside #4981's, what each port took off, and the acceptance lines |
 | [`walks.md`](walks.md) | The class walks backwards inside, the seven classes' rows (#4951) |
 | [`write.md`](write.md) | The response's write by file, and what the next start reads (#5411) |
@@ -34,24 +60,28 @@ step is one run. This directory changes no workspace crate.
 
 The carried step is the third point of a path: its CASSCF starts from the
 orbitals extrapolated over the two points before it (#4967, `[casscf]
-earlier_input`), and its response from the last point's columns and ρ
-(#4983, `[nevpt2_response] start = "input"`). `ledger.py run` writes each
-run's config from the step's (`step.toml`, `carried_step.toml`) into
-`runs/` (decapentaene) or `runs/lrsb/` and runs them in this order:
+earlier_input`), and its Z-vectors from the last point's ρ and from columns
+extrapolated over the same two (#4983, #6076, `[nevpt2_response] start =
+"input"`). `ledger.py run` writes each run's config from the step's
+(`step.toml`, `carried_step.toml`) into `runs/` (decapentaene) or
+`runs/lrsb/`, or with `--system` into `runs/<system>/`, and runs them in
+this order:
 
 | Run | Geometry | Starts from | What it is |
 |---|---|---|---|
-| `earlier` | x₋₁ = 2 x₀ − x₁ (`earlier.xyz`, written) | the converged run | The CASSCF alone: the extrapolation's C₀ |
-| `previous` | x₀, the converged run's | the converged run | The whole step at the carried settings, cold, its response written (`[nevpt2_response] write = true`) |
-| `step` | x₁ | `previous`, `earlier_input` `earlier` | The carried step, its response from `previous`'s and written for the next |
-| `coupled` | x₁ | as `step` | The step with `[casscf] response_solve = "coupled"` (#4985), which refuses `start = "input"`, so its response is cold |
+| `earlier` | x₋₁ = 2 x₀ − x₁ (`earlier.xyz`, written) | the converged run | The whole step at the carried settings, its response cold and written (`[nevpt2_response] write = true`) |
+| `previous` | x₀, the converged run's | `earlier`, its response too | The whole step carried from `earlier`, its response written |
+| `step` | x₁ | `previous`, and `earlier_input` `earlier` | The carried step: its CASSCF and its Z-vectors each started extrapolated over the two points, its response written for the next |
+| `coupled` | x₁ | as `step` | The step with `[casscf] response_solve = "coupled"` (#4985), which refuses `start = "input"`, so its response is cold. With `--system`, only where `--only` names it |
 | `cold` | x₁ | the converged run | #4981's settings in one run: `response_tolerance` 1e-10, the gate on, the block solve, a cold response. The reference the step's gradients and coupling are held to |
 
 x₋₁ puts the path on a constant velocity through x₀ and x₁: for L-RSB x₁
 is the MD step (`md_step/lrsb_md.xyz`, one 0.5 fs step from
-`261213/LRSB_S1_trans.xyz`), for decapentaene `moved.xyz`. Every run is
-at `log_level = "debug"` (the Z-vectors' products are logged there) and
-`sync_stages = true`, with `host_compute_threads = 8`, #4981's.
+`261213/LRSB_S1_trans.xyz`), for decapentaene `moved.xyz`, for PSB3
+`close1.xyz` from `close0.xyz`. Every run is at `log_level = "debug"` (the
+Z-vectors' products are logged there) and `sync_stages = true`, with
+`host_compute_threads = 8`, #4981's, or the shared workstation's 6 with
+`--system`.
 
 ## Running it
 
@@ -91,9 +121,40 @@ and `rhs` reads only `runs/`, so #6010's order is `rhs` with the runs in
 `table --gh200 <runs dir>` first writes `baseline_5936.json` the same way
 from a GH200's `cold` runs (#5936), whose arrays the x86 column's
 gradients and coupling are checked against.
-`ledger.py tree <run dir>` prints a run's scope tree. `run --only
+`ledger.py tree <run dir>` prints a run's scope tree, a stand-in's too. `run --only
 earlier,previous,step` makes those of the path's runs alone, which is
 what `write` reads.
+
+### On the workstation
+
+Build the release binary into the gates' own target directory, then name a
+system. Each run takes the card's lock itself, one run a hold, so these
+commands are never wrapped in `with_gpu_card`. Between two holds the harness
+waits longer than the lock's poll, so another session's waiter gets the card:
+
+```bash
+cmake --preset cuda && cmake --build --preset cuda
+FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked \
+  --target-dir target/cuda -p fb-steps --bin free-breakfast
+cd experimental/step_redundancy
+python3 ledger.py run --system lrsb-cas10 --lrsb ../../.temp/nevpt2/rsb/sim
+python3 ledger.py table --system lrsb-cas10    # and walks, rhs, solves
+python3 ledger.py plans --lrsb ../../.temp/nevpt2/rsb/sim
+```
+
+The systems are `decapentaene`, `lrsb-cas10`, `lrsb-cas8` and `psb3`; only
+the two L-RSB ones need `--lrsb`. `--card hip` runs `target/hip`'s binary
+into `runs/<system>/hip/` and adds a gfx1200 column to the same pages.
+`--cap` is `[resources] device_cap_mib` (the L-RSB systems' default is 8000).
+`plans` needs both cards' binaries, or one's with `--card`; its table is
+written from every plan in `runs/plans/`. `table` exits 1 on a failed acceptance
+line. Each run leaves `<run>.meta.json` beside its log: the commit, the
+card, the load average and the device's sampled peak.
+
+A later experiment imports `workstation`: `configs(system, lrsb, into)`
+gives the path's configs as dictionaries to edit, `run_config` runs one
+under the lock, and `Run(into, name)` reads one back (`counts()`,
+`timing`), with `stage_rows` and `checks` over it.
 
 ## How the ledger reads a run
 
@@ -142,6 +203,9 @@ rows together stay under 1 s.
   `k × n_atom × 3`) and `nac.npy`, held to `cold`'s at #4969's bars. The
   coupling's overall sign is each run's own roots' gauge, so it is
   aligned first.
+
+The sections from here on are each round's record, at its own commit and on
+its own card. The measured state is at the top of this page.
 
 ## The verdict (#4986, one GH200)
 

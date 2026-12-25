@@ -1,0 +1,22 @@
+# The converged run PSB3's step is carried from: the DF-SA3-CASSCF(6,6) of
+# ../invariant_nevpt2/systems/psb3_meci (#4354), its geometry close0, Park's
+# QD-NEVPT2 13-14 intersection, where the CASSCF's S1-S0 gap is 6.0e-2 hartree.
+# The default active space, the SCF's six frontier orbitals, is the pi space.
+# `ledger.py run --system psb3` writes its output into runs/psb3/converged.
+
+[molecule]
+xyz = "../invariant_nevpt2/systems/psb3_meci/geoms/close0.xyz"
+charge = 1
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+ncas = 6
+nelecas = 6
+nroots = 3              # three singlets at equal weights, as #4354's
+conv_tol_grad = 1e-7
+max_cycle = 100
