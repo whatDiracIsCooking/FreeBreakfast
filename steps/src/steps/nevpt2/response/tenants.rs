@@ -9,7 +9,7 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, Layout, PinnedScratch, Span};
-use fb_core_gpu::device::Part;
+use fb_core_gpu::device::{OP_N, OP_T, Part};
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 use fb_mcscf::fock;
@@ -20,13 +20,14 @@ use fb_mcscf::nevpt2::lagrangian::{self, Spans};
 use fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host as seeds_host;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
+use fb_recipes::congruence;
 
 use super::{Nevpt2ResponseStep, parts::Parts, scratch};
 use crate::bus::Shared;
+use crate::steps::GPU0;
 use crate::steps::casscf::{CasscfStep, options::ResponseSolve};
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::selection::Space;
-use crate::steps::{GPU0, OP_N, OP_T};
 
 /// The functional's shape at `space`: every orbital an AO's, the lowest
 /// `[nevpt2] frozen_core` of the core frozen and the rest the walk's
@@ -338,9 +339,16 @@ pub(in crate::steps) fn integrals<'s, 'b, 'd: 'b>(
 ) -> Result<PinnedScratch<'s, f64>> {
     let gpu = held.gpu(GPU0);
     // Within an i32: mem_budget refuses n_aux n_ao² past one.
-    let ni = n as i32;
-    gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &h, ni, &c, ni, 0.0, hc, ni)?;
-    gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, &c, ni, &*hc, ni, 0.0, h_mo, ni)?;
+    congruence(
+        gpu,
+        (n, n, n, n),
+        (OP_T, &c),
+        &h,
+        (OP_N, &c),
+        (1.0, 0.0),
+        hc,
+        h_mo,
+    )?;
     manager.transform(dims, basis, held, (c, n), (c, n), (None, &mut h_b[..]))?;
     match b_mo.into() {
         Some(b_mo) => Ok(turn_read!(held.gpu(GPU0).stream().upload(b_mo, h_b)?)?),

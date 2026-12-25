@@ -2,6 +2,7 @@
 //! ([`relax`]), its files and its report (the parent's "Its files").
 
 use fb_cc::ccsd::relaxation::{relaxed_mo, separable};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::flow::View;
 use serde::Deserialize;
 use serde_json::json;
@@ -77,7 +78,7 @@ pub(super) fn files(dims: &Dims) -> Vec<File<CcsdResponseOutput>> {
 
 /// The step's report.
 pub(super) fn lines(out: &CcsdResponseOutput) -> Vec<String> {
-    let largest = out.z.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(&out.z);
     Vec::from([format!(
         "ccsd_response: the Z-vector in {} sweeps ({} fp32), true residual {:.2e}; max |z| = \
          {largest:.6e}",

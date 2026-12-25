@@ -6,8 +6,9 @@ use std::marker::PhantomData;
 
 use fb_cc::ccsd::hessian::response::part as traces;
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core::primitives::chunk_ranges;
+use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::device::{OP_N, OP_T, part, part_mut};
 use fb_core_gpu::flow::{Held, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager, Store};
@@ -16,6 +17,7 @@ use fb_integrals_host::one_electron_derivative::{
 };
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mp2::hessian::{dim, orbital_response};
+use fb_recipes::congruence;
 
 use super::{CcsdHessianResponseOutput, CcsdHessianResponseStep};
 use crate::bus::MainBus;
@@ -29,7 +31,7 @@ use crate::steps::gradient::df::DfGradient;
 use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{GPU0, OP_N, OP_T, aux_basis};
+use crate::steps::{GPU0, aux_basis};
 
 /// The step's scratch on gpu0: the derivative call's records first
 /// ([`EriManager::gradient_scratch`]), then `S C`, D_rel, a working
@@ -67,23 +69,6 @@ pub(super) fn tenants(eri: &EriDims, n_atom: usize, s: usize) -> Tenants {
         device,
         pinned,
     }
-}
-
-/// `out = Lᵀ X R` on gpu0, each `n × n` column-major, through `work`.
-fn to_mo(
-    gpu: &GpuResources,
-    dn: i32,
-    (left, right): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-    x: Part<'_, f64>,
-    work: &mut DeviceScratch<'_, f64>,
-    out: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    gpu.gemm(
-        OP_N, OP_N, dn, dn, dn, 1.0, &x, dn, right, dn, 0.0, work, dn,
-    )?;
-    gpu.gemm(
-        OP_T, OP_N, dn, dn, dn, 1.0, left, dn, &*work, dn, 0.0, out, dn,
-    )
 }
 
 /// `out += m`, `out` row-major and `m` the `n × n` column-major.
@@ -168,19 +153,23 @@ pub(super) fn compute(
             &mut sc,
             dn,
         )?;
-        to_mo(
+        congruence(
             gpu,
-            dn,
-            (&sc, &sc),
-            part(&slab, 0, n2),
+            (n, n, n, n),
+            (OP_T, &sc),
+            &part(&slab, 0, n2),
+            (OP_N, &sc),
+            (1.0, 0.0),
             &mut work,
             &mut part_mut(&mut mo, 0, n2),
         )?;
-        to_mo(
+        congruence(
             gpu,
-            dn,
-            (&c, &c),
-            part(core.h(), 0, n2),
+            (n, n, n, n),
+            (OP_T, &c),
+            &part(core.h(), 0, n2),
+            (OP_N, &c),
+            (1.0, 0.0),
             &mut work,
             &mut part_mut(&mut mo, n2, n2),
         )?;
@@ -200,8 +189,8 @@ pub(super) fn compute(
     // row-major.
     let stage = scope!("one-electron derivative");
     let charges = point_charges(&shared.molecule);
-    for first in (0..n_atom).step_by(s) {
-        let atoms = first..(first + s).min(n_atom);
+    for atoms in chunk_ranges(0..n_atom, s) {
+        let first = atoms.start;
         let (count, len) = (3 * atoms.len(), 3 * atoms.len() * n2);
         shared.host_pool().install(|| {
             kinetic_derivative_into(&shared.basis, atoms.clone(), &mut kinetic[..len]);
@@ -225,11 +214,13 @@ pub(super) fn compute(
             .stream()
             .upload(&mut part_mut(&mut slab, 0, len), staged)?;
         for k in 0..count {
-            to_mo(
+            congruence(
                 gpu,
-                dn,
-                (&c, &c),
-                part(&slab, k * n2, n2),
+                (n, n, n, n),
+                (OP_T, &c),
+                &part(&slab, k * n2, n2),
+                (OP_N, &c),
+                (1.0, 0.0),
                 &mut work,
                 &mut part_mut(&mut mo, k * n2, n2),
             )?;
@@ -275,11 +266,13 @@ pub(super) fn compute(
             let count = 3 * run.len();
             for k in 0..count {
                 // The store's index is a density's: `S C` carries it.
-                to_mo(
+                congruence(
                     gpu,
-                    dn,
-                    (&c, &sc),
-                    part(&z, k * n2, n2),
+                    (n, n, n, n),
+                    (OP_T, &c),
+                    &part(&z, k * n2, n2),
+                    (OP_N, &sc),
+                    (1.0, 0.0),
                     &mut work,
                     &mut part_mut(&mut mo, k * n2, n2),
                 )?;

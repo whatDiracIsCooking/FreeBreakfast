@@ -12,7 +12,9 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, OP_N, OP_T, Part, blas_extent, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_product::{product_len, qd_pc_uniform_hessian_product};
@@ -24,7 +26,7 @@ use super::pc_qd::lift_refusal;
 use super::product::Pc;
 use super::qd_product::QdTerms;
 use super::tenants::{BATCH, PcTenants, down};
-use crate::steps::{GPU0, OP_N, OP_T};
+use crate::steps::GPU0;
 
 /// Σ ⟨t_i, product(t_j)⟩ of a uniform PC-QD state, `pc.state`: every
 /// coordinate's [`qd_pc_uniform_hessian_product`] at `pc`'s floor, the
@@ -122,11 +124,7 @@ pub(super) fn pairing(
     let bq = f.counts.aux * m2;
     let k = stacks.0.len() / m2;
     let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::unsupported(format!(
-                "nevpt2_hessian_response: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
+        blas_extent(what, extent).map_err(|e| e.with_context("nevpt2_hessian_response"))
     };
     let ki = blas("k", k)?;
     // The product's fields over every direction: ḣ̄, then Λ̇, then ẏ.

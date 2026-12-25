@@ -4,6 +4,7 @@
 //! [`Nevpt2HessianResponseStep`]'s page.
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -344,9 +345,8 @@ impl Entry for Nevpt2HessianResponseStep {
 
     fn lines(out: &Nevpt2HessianResponseOutput, _: &Shared) -> Vec<String> {
         let r = &out.report;
-        let largest = |p: &[f64]| p.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         let parts: Vec<String> = (out.parts())
-            .map(|(name, p)| format!("{name} {:.3e}", largest(p)))
+            .map(|(name, p)| format!("{name} {:.3e}", max_abs(p)))
             .collect();
         let rounding: Vec<String> = (r.rounding.iter().flatten())
             .map(|r| format!("root {} {} {:.1e}", r.root, r.class, r.rho))

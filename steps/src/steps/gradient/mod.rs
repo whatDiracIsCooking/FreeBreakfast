@@ -23,6 +23,7 @@ pub mod df;
 pub mod sum;
 
 use fb_core::error_handling::{Error, Result};
+use fb_core::primitives::max_abs;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -329,7 +330,7 @@ pub(crate) fn terms(config: &crate::bus::Config) -> bool {
 
 /// The largest `|g_i|` and the root mean square of `g`.
 fn largest_and_rms(g: &[f64]) -> (f64, f64) {
-    let largest = g.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let largest = max_abs(g);
     let rms = (g.iter().map(|v| v * v).sum::<f64>() / g.len().max(1) as f64).sqrt();
     (largest, rms)
 }

@@ -210,6 +210,7 @@ impl Roots<'_> {
         ];
         for (from, to) in device {
             let piece = end.len();
+            // On gpu0's own stream: `Ring::download_chunked` copies on a fork stream.
             for (k, to) in to.chunks_mut(piece).enumerate() {
                 let len = to.len();
                 end = turn_read!(on.download(end, &part(from, k * piece, len))?)?;

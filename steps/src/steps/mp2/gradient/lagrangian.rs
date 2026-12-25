@@ -13,6 +13,7 @@
 //! in no file, so a loaded step's are not filled.
 
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -334,7 +335,7 @@ impl Entry for Mp2LagrangianStep {
     }
 
     fn lines(out: &Mp2LagrangianOutput, _: &Shared) -> Vec<String> {
-        let largest = out.lagrangian.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let largest = max_abs(&out.lagrangian);
         Vec::from([format!(
             "mp2_lagrangian: Λ° and Λᵛ in aux batches of at most {} and {} rows; max |ℓ| = \
              {largest:.6e}",

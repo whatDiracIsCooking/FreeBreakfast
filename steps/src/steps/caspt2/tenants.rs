@@ -6,7 +6,7 @@
 use fb_ci::rdm::{Parity, rdm3_scratch_len, rdm4_f_scratch_len};
 use fb_ci::strings::{Space as CiSpace, StringSet};
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Layout, Span};
+use fb_core_gpu::budget::{Layout, Span, widest_in};
 use fb_mcscf::caspt2::state::Spans;
 use fb_mcscf::caspt2::{Space, multistate};
 use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
@@ -112,15 +112,7 @@ fn tile(a: usize, dim: usize) -> usize {
         ));
         len.saturating_mul(size_of::<f64>()) <= TILE_BYTES
     };
-    let (mut lo, mut hi) = (1, dim.max(1));
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        match fits(mid) {
-            true => lo = mid,
-            false => hi = mid - 1,
-        }
-    }
-    lo
+    widest_in(1, dim.max(1), fits).unwrap_or(1)
 }
 
 /// [`Tenants`] over the reference, `lwork` syevd's work at an order on

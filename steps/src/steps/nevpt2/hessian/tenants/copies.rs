@@ -66,6 +66,7 @@ pub(in crate::steps::nevpt2::hessian) fn keep<S: DeviceSlice<f64>>(
     let mut end = io.take().expect("the copies' host end is home");
     let width = end.len();
     for (src, dst) in stacks.into_iter().zip(kept) {
+        // On gpu0's own stream: `Ring::download_chunked` copies on a fork stream.
         for (at, into) in dst.chunks_mut(width).enumerate() {
             let len = into.len();
             end = down(held, end, &part(src, at * width, len), len)?;

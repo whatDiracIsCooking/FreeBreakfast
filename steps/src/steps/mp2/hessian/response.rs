@@ -401,7 +401,7 @@ impl Entry for Mp2HessianResponseStep {
     }
 
     fn lines(out: &Mp2HessianResponseOutput, shared: &Shared) -> Vec<String> {
-        let largest = out.total().iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let largest = fb_core::primitives::max_abs(out.total());
         Vec::from([format!(
             "mp2_hessian_response: derivative runs of {} of {} atoms; max |response part| = \
              {largest:.6e} hartree/bohr²",

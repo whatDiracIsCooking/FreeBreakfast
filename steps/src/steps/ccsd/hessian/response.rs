@@ -15,6 +15,7 @@
 
 use fb_cc::ccsd::hessian::response::TERMS;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -328,7 +329,7 @@ impl Entry for CcsdHessianResponseStep {
     }
 
     fn lines(out: &CcsdHessianResponseOutput, shared: &Shared) -> Vec<String> {
-        let largest = out.total.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let largest = max_abs(&out.total);
         Vec::from([format!(
             "ccsd_hessian_response: derivative runs of {} of {} atoms; max |response part| = \
              {largest:.6e} hartree/bohr²",

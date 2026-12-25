@@ -33,6 +33,7 @@
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan};
 
@@ -184,7 +185,7 @@ fn the_kept_stacks_through_the_product_give_the_hvp_part_sc_and_pc() {
         let (_, hvp) = response.parts().find(|(name, _)| *name == "hvp").unwrap();
         let probe = plan.output(Probe);
         let paired = probe.paired.as_ref().expect("the stacks were kept");
-        let largest = hvp.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let largest = max_abs(hvp);
         let kept = (report.kept.iter().flatten())
             .filter(|k| **k > 0.0)
             .fold(f64::INFINITY, |l, k| l.min(*k));

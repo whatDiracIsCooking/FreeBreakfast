@@ -13,7 +13,9 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Lease, PinnedScratch, widest};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSliceMut, Part, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, HostSliceMut, OP_N, OP_T, Part, blas_extent, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian::{Coordinates, ProductTerms, sc_product_terms};
@@ -30,7 +32,7 @@ use super::qd_product::QdTerms;
 use super::refusals::rounding;
 use super::tenants::{BATCH, PcTenants, down};
 use crate::DEFAULT_MEM_PER_GPU;
-use crate::steps::{GPU0, OP_N, OP_T};
+use crate::steps::GPU0;
 
 /// PC's walks at the run's floor and `syevd`'s work at every order of
 /// its largest basis, `max(n_act³, 2 n_act²)`, as `nevpt2_response`'s
@@ -319,11 +321,7 @@ fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
         info,
     )?;
     let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::unsupported(format!(
-                "nevpt2_hessian_response: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
+        blas_extent(what, extent).map_err(|e| e.with_context("nevpt2_hessian_response"))
     };
     let ki = blas("k", k)?;
     // The product's fields over every direction: ḣ̄, then Λ̇, then ẏ.

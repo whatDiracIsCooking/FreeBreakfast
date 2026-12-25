@@ -9,13 +9,15 @@
 use fb_cc::eom::transition::TransitionPhase;
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::Lease;
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::{OP_N, OP_T, blas_extent, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, View};
 use fb_core_gpu::turn_read;
 use fb_integrals_host::r_moment::moment_into;
+use fb_recipes::congruence;
 
 use super::{EomTransitionOutput, EomTransitionStep, ORIGIN, spans};
 use crate::bus::MainBus;
+use crate::steps::GPU0;
 use crate::steps::ccsd::CcsdStep;
 use crate::steps::ccsd::gradient::CcsdLambdaStep;
 use crate::steps::ccsd::turn::ring_of;
@@ -23,7 +25,6 @@ use crate::steps::eom::EomStep;
 use crate::steps::eom::left::EomLeftStep;
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{GPU0, OP_N, OP_T};
 
 /// Every root's `M_0k`, `M_k0` and r0 into `out`, f's operands, and ω.
 ///
@@ -53,9 +54,8 @@ pub(super) fn run(
     let cut = out.cut;
     let roots = out.omega.len();
     let (n, ov, l2) = (cut.f + cut.o + cut.v, cut.o * cut.v, cut.l2());
-    let ni = i32::try_from(n).map_err(|_| {
-        Error::unsupported(format!("{n} orbitals are past the gemm's 32-bit index"))
-    })?;
+    // The congruences below take n as their i32 extent.
+    blas_extent("n_mo", n)?;
     let phase = TransitionPhase::new(cut.f, cut.o, cut.v);
     let (_, _, s) = spans(&cut, roots);
     let gpu = held.gpu(GPU0);
@@ -86,9 +86,17 @@ pub(super) fn run(
     let c = scf.c_device();
     for x in 0..3 {
         let ao = part(&r_ao, x * n * n, n * n);
-        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &ao, ni, c, ni, 0.0, &mut w, ni)?;
         let mut mo = part_mut(&mut r, x * n * n, n * n);
-        gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, c, ni, &w, ni, 0.0, &mut mo, ni)?;
+        congruence(
+            gpu,
+            (n, n, n, n),
+            (OP_T, c),
+            &ao,
+            (OP_N, c),
+            (1.0, 0.0),
+            &mut w,
+            &mut mo,
+        )?;
     }
 
     // (ia|jb) and F̃_ov at t1.

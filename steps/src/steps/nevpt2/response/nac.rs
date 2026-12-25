@@ -11,6 +11,7 @@ use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -360,7 +361,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         ediff: pq.ediff,
         heff_gap: pq.heff_gap,
         root_gap,
-        max_zeta: zeta.iter().fold(0.0_f64, |m, z| m.max(z.abs())),
+        max_zeta: max_abs(&zeta),
         residuals: [got.residual, solved[0].0, solved[1].0],
         products: [got.products, solved[0].1, solved[1].1],
         tolerances,

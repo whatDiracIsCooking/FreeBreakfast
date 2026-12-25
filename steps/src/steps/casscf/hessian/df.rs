@@ -11,6 +11,7 @@
 //! [`HessianSides`]: crate::steps::hessian::df::HessianSides
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -336,12 +337,11 @@ impl Entry for DfHessian<Casscf> {
         // Beside a QD [nevpt2], ζ's shares' largest.
         let zeta = match out.zeta() {
             [skeleton, mixed] if !skeleton.is_empty() => {
-                let top = |v: &[f64]| v.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
                 format!(
                     "; at the QD state's ρ, max |ζ's ∂²T/∂R∂R| = {:.6e} hartree/bohr², \
                      max |ζ's ∂²T/∂R∂λ| = {:.6e}",
-                    top(skeleton),
-                    top(mixed)
+                    max_abs(skeleton),
+                    max_abs(mixed)
                 )
             }
             _ => String::new(),

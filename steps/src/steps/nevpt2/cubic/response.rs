@@ -6,6 +6,7 @@
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -336,20 +337,19 @@ impl Entry for Nevpt2CubicResponseStep {
     }
 
     fn lines(out: &Nevpt2CubicResponseOutput, _: &Shared) -> Vec<String> {
-        let largest = |p: &[f64]| p.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
-        let residual = largest(&out.report.residuals);
+        let residual = max_abs(&out.report.residuals);
         let products: usize = out.report.products.iter().sum();
         let parts: Vec<String> = (PARTS.iter().zip(&out.parts))
-            .map(|(name, p)| format!("{name} {:.3e}", largest(p)))
+            .map(|(name, p)| format!("{name} {:.3e}", max_abs(p)))
             .collect();
         Vec::from([
             format!(
                 "{}: max |b^A| {:.3e}, max |z^c,A| {:.3e}, max |(Z, z)^A| {:.3e}; the solves' \
                  largest residual {residual:.1e} after {products} products",
                 Self::NAME,
-                largest(&out.b),
+                max_abs(&out.b),
                 out.report.max_zc,
-                largest(&out.z)
+                max_abs(&out.z)
             ),
             format!(
                 "{}: the parts' max |T|: {}; the product's raw asymmetry {:.1e}",

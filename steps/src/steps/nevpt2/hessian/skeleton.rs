@@ -4,6 +4,7 @@
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -315,7 +316,7 @@ impl Entry for Nevpt2HessianSkeletonStep {
     }
 
     fn lines(out: &Nevpt2HessianSkeletonOutput, _: &Shared) -> Vec<String> {
-        let largest = out.skeleton.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let largest = max_abs(&out.skeleton);
         Vec::from([format!("{}: max |skeleton| {largest:.6e}", Self::NAME)])
     }
 }

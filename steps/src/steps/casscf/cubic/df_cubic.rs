@@ -22,6 +22,7 @@ use std::marker::PhantomData;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -376,7 +377,7 @@ impl Entry for DfCubic<Casscf> {
     }
 
     fn lines(out: &DfCubicOutput, _: &Shared) -> Vec<String> {
-        let largest = out.k3().iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+        let largest = max_abs(out.k3());
         Vec::from([format!(
             "{}: k = 3 at the root's density, max |E3| = {largest:.6e} hartree/bohr³",
             <Self as Step<MainBus>>::NAME

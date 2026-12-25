@@ -212,8 +212,3 @@ pub(crate) const FILE: &str = "nac.npy";
 pub(crate) fn rows(x: &[f64]) -> Vec<[f64; 3]> {
     x.as_chunks::<3>().0.to_vec()
 }
-
-/// The largest magnitude of `x`, zero for none.
-pub(crate) fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
-}

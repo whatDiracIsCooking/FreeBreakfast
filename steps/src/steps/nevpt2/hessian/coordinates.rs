@@ -8,6 +8,7 @@
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
+use fb_core::primitives::chunk_ranges;
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -200,9 +201,8 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
         Some(_) => cartesian.theta.len() / x,
         None => 0,
     };
-    for start in (0..n_atom).step_by(RUN) {
-        let run = start..(start + RUN).min(n_atom);
-        let (first, k) = (3 * start, 3 * run.len());
+    for run in chunk_ranges(0..n_atom, RUN) {
+        let (first, k) = (3 * run.start, 3 * run.len());
         let block = first * m2..(first + k) * m2;
         walk.integrals(
             manager,

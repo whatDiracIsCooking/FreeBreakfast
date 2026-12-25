@@ -1060,6 +1060,7 @@ impl Entry for HessianResponseStep {
 mod tests {
     use super::*;
     use fb_core::error_handling::ErrorKind;
+    use fb_core::primitives::triangle_len;
 
     /// A batch's least in cc-pVDZ / cc-pVDZ-JKFIT, water at one atom and
     /// at every atom: with the products from the MO store, the default,
@@ -1482,7 +1483,7 @@ mod tests {
         let on = gpu0(&run);
         let d = &run.plan.bus().shared().dims;
         let (o, v) = (d.n_beta, d.n_ao - d.n_beta);
-        let len = EriManager::kept_exchange_len(d.eri.n_aux, (o, v), o * (o + 1) / 2, 1).unwrap();
+        let len = EriManager::kept_exchange_len(d.eri.n_aux, (o, v), triangle_len(o), 1).unwrap();
         let bytes = (len * size_of::<f32>()) as u64;
         println!("water: gpu0 {off} B without the key, {on} B with it, the blocks {bytes} B");
         assert!(on >= off + bytes, "{on} against {off} + {bytes}");
@@ -1494,7 +1495,7 @@ mod tests {
         let named = format!(
             "[scf.response] kept_pair_threshold = 0.0001: each GPU holds {bytes} bytes of the \
              kept exchange's blocks at the all-pairs bound, {} occupied pairs",
-            o * (o + 1) / 2
+            triangle_len(o)
         );
         assert!(error.context.iter().any(|c| c.contains(&named)), "{error}");
         let plain = kept_water("", Some(1))
@@ -1530,13 +1531,13 @@ mod tests {
         println!(
             "gly10: {} of {} pairs, {} B of blocks against {} B; gpu0 {} B against {} B",
             cap,
-            o * (o + 1) / 2,
+            triangle_len(o),
             bytes(cap),
-            bytes(o * (o + 1) / 2),
+            bytes(triangle_len(o)),
             gpu0(&capped),
             gpu0(&all)
         );
-        let fewer = (bytes(o * (o + 1) / 2) - bytes(cap)) as u64;
+        let fewer = (bytes(triangle_len(o)) - bytes(cap)) as u64;
         let charged = gpu0(&all) - gpu0(&capped);
         assert!(
             charged.abs_diff(fewer) < 64,
