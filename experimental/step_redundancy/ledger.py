@@ -3173,7 +3173,7 @@ def workstation():
 
 def cmd_exec(args: argparse.Namespace) -> None:
     code = workstation().exec_one(
-        args.card, Path(args.binary), Path(args.config), Path(args.log)
+        args.commit, args.card, Path(args.binary), Path(args.config), Path(args.log)
     )
     sys.exit(code)
 
@@ -3190,6 +3190,9 @@ def main() -> None:
     run.add_argument("--system", choices=STAND_INS, help="a workstation stand-in")
     run.add_argument("--card", choices=("cuda", "hip"), default="cuda")
     run.add_argument("--cap", type=int, help="with --system: device_cap_mib")
+    run.add_argument(
+        "--commit", help="with --system: the binary's commit (default this checkout's)"
+    )
     run.add_argument("--lrsb", help="L-RSB's inputs, .temp/nevpt2/rsb/sim/")
     run.add_argument(
         "--only", help="the path's runs to make, comma-separated (default every one)"
@@ -3235,7 +3238,7 @@ def main() -> None:
     )
     plans.set_defaults(func=lambda a: workstation().cmd_plans(a))
     one = sub.add_parser("exec", help="one run, the lock held (run --system's own)")
-    for name in ("card", "binary", "config", "log"):
+    for name in ("commit", "card", "binary", "config", "log"):
         one.add_argument(name)
     one.set_defaults(func=cmd_exec)
     args = parser.parse_args()
