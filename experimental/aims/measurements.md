@@ -485,7 +485,7 @@ $B half --samples 30 --threads 2 --keep DIR
 - **The box** of each is its own: where the packet's run in the frozen box above has
   all but 1e-8 of itself, wider at every end by the sample's distance `hypot(q, p)` in
   the mode, which is how far the common oscillator carries it, in coordinates and in
-  momenta. dt = 20, the base run's above. A run is made again wider if over 1e-8
+  momenta, and by 0.35 more. dt = 20, the base run's above. A run is made again wider if over 1e-8
   comes to the outer 5 % of a coordinate at any step or of the momenta at any second
   row.
 - **The engine's rows** are #7072's, mode `Crude` under `span` at caps of 20 and 60.

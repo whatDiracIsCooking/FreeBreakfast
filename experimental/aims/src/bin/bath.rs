@@ -117,6 +117,9 @@ const EXTENT: [(f64, f64, f64); 4] = [
     (-6.7, 4.7, 5.25),
     (-8.4, 8.4, 6.6),
 ];
+/// What a sample's first box adds at every end: without it the first sample put
+/// 1.1e-8 into the edge at 108 fs.
+const MARGIN: f64 = 0.35;
 /// The outer fraction of the momenta a grid holds that a sample stays out of, to
 /// [`grid::EDGE_POPULATION`]: a momentum past the last comes back as another.
 const MOMENTUM_EDGE: f64 = 0.05;
@@ -1568,7 +1571,7 @@ fn outer_momenta(w: &Wavepacket) -> f64 {
 /// second row, of its momenta, is made again half a unit wider at each end.
 fn exact_run(model: &Lvc, packet: &Packet, dt: f64) -> (Vec<Row>, String) {
     let clock = Instant::now();
-    for margin in [0.0, 0.5, 1.0, 1.5] {
+    for margin in [MARGIN, MARGIN + 0.5, MARGIN + 1.0] {
         let axes = moved(packet, margin);
         let mut momenta = 0.0_f64;
         let mut norm = 0.0_f64;
@@ -1767,7 +1770,7 @@ fn exact(model: &Model, cases: &[Case], keep: Option<&Path>) {
 /// against a tenth of the standard error of the samples' mean curve.
 fn exact_half(model: &Lvc, samples: u64, keep: Option<&Path>) {
     let points = |index: &u64| -> usize {
-        let axes = moved(&sampled(model, *index), 0.0);
+        let axes = moved(&sampled(model, *index), MARGIN);
         axes.iter().map(|a| a.n).product()
     };
     let index = (0..samples).max_by_key(points).unwrap_or(0);
