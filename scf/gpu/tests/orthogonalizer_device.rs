@@ -23,7 +23,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
 };
@@ -36,71 +39,17 @@ use fb_scf::{EIGENVALUE_FLOOR, Orthogonalizer};
 /// The bar: X's error relative to its largest element.
 const BAR: f64 = 1e-10;
 
-/// The eigenvalues (ascending) and eigenvectors (column-major) of the
-/// symmetric `n × n` `a`, by cyclic Jacobi to round-off.
-fn jacobi(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
-    let mut v = vec![0.0; n * n];
-    for i in 0..n {
-        v[i + n * i] = 1.0;
-    }
-    for _ in 0..100 {
-        let off: f64 = (0..n)
-            .flat_map(|j| (0..j).map(move |i| (i, j)))
-            .map(|(i, j)| a[i + n * j] * a[i + n * j])
-            .sum();
-        if off < 1e-32 {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                let apq = a[p + n * q];
-                if apq == 0.0 {
-                    continue;
-                }
-                let theta = (a[q + n * q] - a[p + n * p]) / (2.0 * apq);
-                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-                let t = if theta == 0.0 { 1.0 } else { t };
-                let c = 1.0 / (t * t + 1.0).sqrt();
-                let s = t * c;
-                for k in 0..n {
-                    let (akp, akq) = (a[k + n * p], a[k + n * q]);
-                    a[k + n * p] = c * akp - s * akq;
-                    a[k + n * q] = s * akp + c * akq;
-                }
-                for k in 0..n {
-                    let (apk, aqk) = (a[p + n * k], a[q + n * k]);
-                    a[p + n * k] = c * apk - s * aqk;
-                    a[q + n * k] = s * apk + c * aqk;
-                }
-                for k in 0..n {
-                    let (vkp, vkq) = (v[k + n * p], v[k + n * q]);
-                    v[k + n * p] = c * vkp - s * vkq;
-                    v[k + n * q] = s * vkp + c * vkq;
-                }
-            }
-        }
-    }
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&i, &j| a[i + n * i].total_cmp(&a[j + n * j]));
-    let values = order.iter().map(|&i| a[i + n * i]).collect();
-    let vectors = order
+/// The host's S^(-1/2) of the `n × n` `s`, and κ₂(S), by cyclic Jacobi
+/// to round-off.
+fn host_x(s: &[f64], n: usize) -> (Vec<f64>, f64) {
+    let (mut a, mut vectors) = (s.to_vec(), vec![0.0; n * n]);
+    jacobi(&mut a, &mut vectors, n);
+    let order = ascending(&a, n);
+    let w: Vec<f64> = order.iter().map(|&i| a[i + n * i]).collect();
+    let v: Vec<f64> = order
         .iter()
-        .flat_map(|&j| v[n * j..n * (j + 1)].to_vec())
+        .flat_map(|&j| vectors[n * j..n * (j + 1)].to_vec())
         .collect();
-    (values, vectors)
-}
-
-/// The host's S^(-1/2) of the packed `s`, and κ₂(S).
-fn host_x(packed: &[f64], n: usize) -> (Vec<f64>, f64) {
-    let mut s = vec![0.0; n * n];
-    for p in 0..n {
-        for q in 0..=p {
-            let v = packed[p * (p + 1) / 2 + q];
-            s[p + n * q] = v;
-            s[q + n * p] = v;
-        }
-    }
-    let (w, v) = jacobi(s, n);
     let scale: Vec<f64> = w
         .iter()
         .map(|&w| {
@@ -246,16 +195,10 @@ fn x_against_the_host(xyz: &str) {
         .place(&m)
         .unwrap();
     let n = basis.nao_sphe() as usize;
-    let packed = fb_integrals_host::s_overlap::overlap(&basis);
-    let (want, kappa) = host_x(&packed, n);
-    let mut s = vec![0.0; n * n];
-    for p in 0..n {
-        for q in 0..=p {
-            let v = packed[p * (p + 1) / 2 + q];
-            s[p + n * q] = v;
-            s[q + n * p] = v;
-        }
-    }
+    let mut s = fb_integrals_host::s_overlap::overlap(&basis);
+    s.resize(n * n, 0.0);
+    unpack_lower(n, &mut s);
+    let (want, kappa) = host_x(&s, n);
     let _card = fb_core_gpu::device::hold_the_card();
     let lwork = {
         let gpu = GpuResources::new(0, 0);
@@ -276,22 +219,13 @@ fn x_against_the_host(xyz: &str) {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     let got = &plan.output(Probe).host;
-    let largest = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    let error = got
-        .iter()
-        .zip(&want)
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0_f64, |m, d| if d.is_nan() { f64::NAN } else { m.max(d) })
-        / largest;
+    let error = max_abs_diff(got, &want) / max_abs(&want);
     println!(
         "{xyz}: n {n}, κ₂(S) {kappa:.3e}, ε κ₂ / 2 = {:.1e}, max |X - X_host| / max |X_host| = \
          {error:.2e} (bar {BAR:e})",
         f64::EPSILON * kappa / 2.0
     );
-    assert!(
-        !error.is_nan() && error <= BAR,
-        "{xyz}: {error:e} > {BAR:e}"
-    );
+    assert!(error <= BAR, "{xyz}: {error:e} > {BAR:e}");
 }
 
 /// Benzene, κ₂(S) a hundred times water's.
