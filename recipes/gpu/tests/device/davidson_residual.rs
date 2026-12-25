@@ -24,6 +24,7 @@
 
 use std::sync::Arc;
 
+use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
@@ -32,7 +33,7 @@ use fb_core_gpu::device::{DeviceSlice, Part, PartMut, sync_meter, wwr_blas_opera
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_recipes::davidson::{Davidson, Start, ascending, jacobi};
+use fb_recipes::davidson::{Davidson, Start};
 
 /// The augmented Hessian's order.
 const N: usize = 3;

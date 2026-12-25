@@ -22,6 +22,7 @@ use crate::common;
 use std::sync::Arc;
 
 use common::uniform;
+use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
@@ -30,7 +31,7 @@ use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_recipes::davidson::{Davidson, Preconditioner, Start, ascending, jacobi};
+use fb_recipes::davidson::{Davidson, Preconditioner, Start};
 
 /// The augmented operator's order: the head and M's 39.
 const N: usize = 40;

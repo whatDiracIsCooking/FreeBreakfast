@@ -48,6 +48,7 @@ use contracts::debug_requires;
 use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm1, trans_rdm3};
 use fb_ci::sigma::Layout;
 use fb_ci::strings::DeviceStringSet;
+use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
@@ -55,7 +56,6 @@ use fb_core_gpu::device::{
     syevd_lwork,
 };
 use fb_core_gpu::turn_read;
-use fb_recipes::davidson::{ascending, jacobi};
 
 use super::classes::{fill_rows, front_len, rows_len, rows_scratch, zeros_len};
 use super::{CLASSES, Canonical, Inputs, Solution, Space};

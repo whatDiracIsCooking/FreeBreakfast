@@ -34,6 +34,7 @@ use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::dense::jacobi;
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -62,7 +63,6 @@ use fb_mcscf::sa_terms;
 use fb_mcscf::third_derivative;
 use fb_mcscf::zeta_terms::xx::{self, Blocks};
 use fb_mcscf::zeta_terms::{self, Polarized, k0, third, xx_r, xxl, xyz};
-use fb_recipes::davidson::jacobi;
 
 use crate::common;
 use common::{fd, pyscf_rows};

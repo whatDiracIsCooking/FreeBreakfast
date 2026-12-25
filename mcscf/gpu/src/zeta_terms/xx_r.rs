@@ -42,6 +42,7 @@
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
+use fb_core::dense::jacobi;
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
@@ -49,7 +50,6 @@ use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_recipes::davidson::jacobi;
 
 use super::GPU0;
 use super::xx::Blocks;

@@ -726,7 +726,7 @@ const EXEMPT: &[(&str, &str, &str)] = &[
          quantity is differenced (#2643)",
     ),
     (
-        "recipes/gpu/src/davidson.rs",
+        "core/host/src/dense.rs",
         "jacobi",
         "a Jacobi rotation's angle, cot 2θ = (a_qq − a_pp) / (2 a_pq), no difference",
     ),

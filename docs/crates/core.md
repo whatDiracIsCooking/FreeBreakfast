@@ -22,6 +22,7 @@ it is its own. The reference is each item's doc comment.
 | `fb_core::types` | The point in space the host modules share |
 | `fb_core::primitives` | The exact-in-double combinatorics and the packed lower triangle's index |
 | `fb_core::constants` | The physical constants and isotope masses the host modules convert with |
+| `fb_core::dense` | The small dense linear algebra on the host, column-major: the cyclic Jacobi eigensolver and its eigenvalues' order, a product and a pivoted solve |
 | `fb_core::pack` | Step scratch packed by the DAG and the locks |
 | `fb_core::testing` | What the crates' tests share, behind the `test-support` feature: the seeded streams and fills, the comparers and the gates' fast switch |
 | `fb_recipes` | The kernels and algorithms more than one method calls, as functions over a GPU's guard, over its own kernel library `libfb_recipes_kernels.so`; its own crate because it links that library |

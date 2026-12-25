@@ -1164,8 +1164,8 @@ fn smallest(t: &[f64], order: usize, size: usize, count: usize) -> (Vec<Vec<f64>
     for c in 0..size {
         a[c * size..][..size].copy_from_slice(&t[c * order..][..size]);
     }
-    crate::davidson::jacobi(&mut a, &mut vectors, size);
-    let order_of = crate::davidson::ascending(&a, size);
+    fb_core::dense::jacobi(&mut a, &mut vectors, size);
+    let order_of = fb_core::dense::ascending(&a, size);
     let take = order_of.iter().take(count.min(size));
     (
         take.clone()
@@ -1365,7 +1365,7 @@ fn ritz_values(alphas: &[f64], betas: &[f64]) -> Vec<f64> {
             t[i + s * (i - 1)] = off;
         }
     }
-    crate::davidson::jacobi(&mut t, &mut vectors, s);
+    fb_core::dense::jacobi(&mut t, &mut vectors, s);
     let mut values: Vec<f64> = (0..s).map(|i| t[i + s * i]).collect();
     values.sort_by(f64::total_cmp);
     values

@@ -1,13 +1,16 @@
-//! Property tests of `fb_core::primitives`, on the tree's runner
+//! Property tests of `fb_core::primitives` and `fb_core::dense`, on the
+//! tree's runner
 //! (`docs/testing.md`, "Fuzzing"): a fixed seed over the gate's case
 //! count, or `PROPTEST_RNG_SEED` and `PROPTEST_CASES` where the caller
 //! sets them, as the weekly does for its large count. A failure names
 //! both and the command that runs the property alone.
 
+use fb_core::dense::{matmul, solve};
 use fb_core::primitives::{
     checked_triangle_len, chunk_ranges, lower_index, max_abs, pack_lower, permuted, split_rows,
     strict_index, sum_rule, symmetrize, triangle_len, unpack_lower,
 };
+use fb_core::testing::{Seeded, max_abs_diff};
 use proptest::prelude::*;
 
 #[path = "common/property.rs"]
@@ -258,6 +261,83 @@ fn chunk_ranges_tile_the_range() {
                 next = r.end;
             }
             prop_assert_eq!(next, start + len);
+            Ok(())
+        },
+    );
+}
+
+/// `A B` by the triple loop, each element summed over k in order, and
+/// the same of `|A| |B|`, the scale of its rounding.
+fn triple_loop(a: &[f64], b: &[f64], (m, k, n): (usize, usize, usize)) -> (Vec<f64>, Vec<f64>) {
+    let mut c = vec![0.0; m * n];
+    let mut scale = vec![0.0; m * n];
+    for j in 0..n {
+        for i in 0..m {
+            for p in 0..k {
+                c[i + m * j] += a[i + m * p] * b[p + k * j];
+                scale[i + m * j] += (a[i + m * p] * b[p + k * j]).abs();
+            }
+        }
+    }
+    (c, scale)
+}
+
+/// Catches an operand read transposed, a stride or an extent crossed:
+/// the product of seeded `m × k` and `k × n` draws is the triple loop's
+/// within twice `k ε` of `|A| |B|`'s largest element, the bound on each
+/// one's rounding (Higham, *Accuracy and Stability of Numerical
+/// Algorithms*, 2nd ed., §3.5).
+#[test]
+fn matmul_is_the_triple_loop() {
+    check(
+        "matmul_is_the_triple_loop",
+        (0usize..9, 0usize..9, 0usize..9, any::<u64>()),
+        |(m, k, n, seed)| {
+            let mut draws = Seeded::splitmix64(seed);
+            let (a, b) = (draws.uniform(m * k), draws.uniform(k * n));
+            let (want, scale) = triple_loop(&a, &b, (m, k, n));
+            let bar = 2.0 * k as f64 * f64::EPSILON * scale.iter().fold(0.0_f64, |l, v| l.max(*v));
+            let got = matmul(&a, &b, m, k, n);
+            prop_assert_eq!(got.len(), m * n);
+            prop_assert!(
+                max_abs_diff(&got, &want) <= bar,
+                "{:?} against {:?}",
+                got,
+                want
+            );
+            Ok(())
+        },
+    );
+}
+
+/// Catches a pivot row swapped in A but not in B, a multiplier applied
+/// to the wrong row or a back substitution out of order: the solution of
+/// a seeded `n × n` A and `n × rhs` B leaves a residual `A X − B` within
+/// GEPP's backward-error bound, `γ₃ₙ |L| |U| |X|` (Higham, Theorem 9.4),
+/// with `|L| ≤ 1` and `|U|` at most the growth factor's worst case
+/// `2ⁿ⁻¹` of A's largest magnitude.
+#[test]
+fn solve_leaves_a_residual_within_the_backward_error() {
+    check(
+        "solve_leaves_a_residual_within_the_backward_error",
+        (1usize..9, 0usize..4, any::<u64>()),
+        |(n, rhs, seed)| {
+            let mut draws = Seeded::splitmix64(seed);
+            let (a, b) = (draws.uniform(n * n), draws.uniform(n * rhs));
+            let Some(x) = solve(&a, &b, n, rhs) else {
+                return Err(TestCaseError::fail("a seeded draw refused as singular"));
+            };
+            let (ax, _) = triple_loop(&a, &x, (n, n, rhs));
+            let largest = |v: &[f64]| v.iter().fold(0.0_f64, |l, e| l.max(e.abs()));
+            let gamma = 3.0 * n as f64 * f64::EPSILON / (1.0 - 3.0 * n as f64 * f64::EPSILON);
+            let growth = f64::from(1_u32 << (n - 1));
+            let bar = gamma * (n * n) as f64 * growth * largest(&a) * largest(&x);
+            prop_assert!(
+                max_abs_diff(&ax, &b) <= bar,
+                "n {}, residual past {:e}",
+                n,
+                bar
+            );
             Ok(())
         },
     );
