@@ -458,7 +458,7 @@ The elements of four samples' last bases, 840 pairs, the worst of the four:
   A sample is a Gaussian of the packet's width at a point drawn from the packet's
   Wigner distribution, so the samples together have twice the packet's variance in every
   coordinate and momentum, and so twice its zero-point energy. Runs each exact would then still not average to the grid's curve. The same samples each run on the grid
-  would say by how much, and what the engine adds.
+  say by how much, and what the engine adds: the next section.
 
 The rows of 60 and 100 TBFs are affordable since a point's `S` is diagonalized once for the
 step, the next and every would-be child, and Jacobi's rotations run over rows: four samples at the
@@ -507,6 +507,57 @@ $B half --samples 30 --threads 2 --keep DIR
 - **Convergence:** the sample whose box takes the most points, at half the step. The
   rms over the times of what a population moves by is to be under a tenth of the rms
   standard error of the exact samples' mean curve; the largest is beside it.
+
+**What was measured** (2026-12-25; the 30 grids 3 hours at 2 threads beside other work, 2
+to 25 min each, 5.0 to 11.1 million points, under 1 GiB; `half` 10 min; built with
+`RUSTFLAGS="-C target-cpu=native"`). No sample came to an edge of its first box, the
+outer momenta held 9e-11 at most, and the norm stayed within 4e-13 of 1. The engine's
+rows are #7072's files, which this binary makes again to the byte (all 30 at the cap of 20,
+one at 60).
+
+| cap | samples | population | (a) exact samples against the packet | of the draw | left | (b) engine against the exact samples | (c) engine against the packet | (c) less (b) | paired error | the average accounts for a share |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 20 | 30 | S1 | 0.0299 ± 0.0060 | 0.0119 | 0.0274 | 0.0397 ± 0.0037 | 0.0430 ± 0.0069 | +0.0033 | 0.0053 | no |
+| | | lower | 0.0294 ± 0.0096 | 0.0151 | 0.0252 | 0.0362 ± 0.0067 | 0.0505 ± 0.0105 | +0.0143 | 0.0057 | **yes** |
+| 60 | 29 | S1 | 0.0303 ± 0.0062 | 0.0121 | 0.0278 | 0.0346 ± 0.0027 | 0.0329 ± 0.0046 | −0.0017 | 0.0046 | no |
+| | | lower | 0.0283 ± 0.0093 | 0.0154 | 0.0237 | 0.0278 ± 0.0048 | 0.0385 ± 0.0077 | +0.0107 | 0.0056 | no |
+
+The sample whose box takes the most points, 80 × 48 × 36 × 80, at half the step:
+
+| sample | population | moves by, rms | largest | a tenth of the standard error, rms |
+|---|---|---|---|---|
+| 25 | S1 | 2.3e-4 | 8.1e-4 | 1.2e-3 |
+| | lower | 2.2e-4 | 6.1e-4 | 1.5e-3 |
+
+The mean curves over the 30 samples, the engine at the cap of 20:
+
+| t (fs) | S1: packet | exact samples | engine | lower: packet | exact samples | engine |
+|---|---|---|---|---|---|---|
+| 0.0 | 0.000 | 0.017 ± 0.004 | 0.017 ± 0.004 | 0.019 | 0.021 ± 0.002 | 0.020 ± 0.001 |
+| 19.4 | 0.358 | 0.363 ± 0.011 | 0.317 ± 0.023 | 0.585 | 0.534 ± 0.037 | 0.581 ± 0.039 |
+| 38.7 | 0.757 | 0.726 ± 0.015 | 0.743 ± 0.019 | 0.854 | 0.815 ± 0.014 | 0.835 ± 0.017 |
+| 58.1 | 0.852 | 0.822 ± 0.009 | 0.794 ± 0.016 | 0.930 | 0.906 ± 0.008 | 0.862 ± 0.015 |
+| 77.4 | 0.741 | 0.684 ± 0.017 | 0.667 ± 0.023 | 0.924 | 0.880 ± 0.009 | 0.823 ± 0.014 |
+| 96.8 | 0.750 | 0.750 ± 0.014 | 0.733 ± 0.017 | 0.898 | 0.887 ± 0.007 | 0.848 ± 0.017 |
+| 116.1 | 0.802 | 0.785 ± 0.006 | 0.765 ± 0.020 | 0.915 | 0.901 ± 0.006 | 0.868 ± 0.017 |
+
+- **An exact engine would be 0.03 off from this start,** in both populations, by five and
+  three of its standard errors. Taken out in squares the 30 samples' own number leaves
+  0.027 and 0.025, the mixture's own, which no number of samples mends.
+- **By the criterion the average accounts for a share in one case of four:** the lower
+  state at the cap of 20, 2.5 paired errors, 0.014 of 0.050. At 60 it is 1.9 there, and
+  in S1 the difference is under one at both caps.
+- **The errors do not add.** In S1 (b) is as large as (c): the engine is as far from its
+  own samples' exact average as from the packet, on another side at enough times that
+  the average's part does not show in (c). Under 0.03 for (c) would be such a
+  cancelling and no better engine.
+- **The engine's own part is as large or larger,** 0.040 and 0.036 at the cap of 20 and
+  0.035 and 0.028 at 60, to (a)'s 0.030 and 0.029, 0.030 and 0.028. The two are within
+  their standard errors, or little over, of each other. In the lower state, at the times
+  above from 58 fs on, the engine is 0.03 to 0.06 under the exact samples and they 0.01
+  to 0.04 under the packet.
+- One model and one set of 30 draws. The exact samples say nothing of what in the
+  engine makes (b).
 
 ## The choice of mode on the family (`bath samples --model`, #6842)
 
