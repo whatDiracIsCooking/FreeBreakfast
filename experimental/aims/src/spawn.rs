@@ -50,6 +50,48 @@ pub enum Tested {
     Path,
 }
 
+/// The children made beside the first of a region whose coupling is a potential
+/// (#6927): `each_side` of them either way of its momentum, along the difference
+/// of the two states' forces at the spawn, the direction it parts from its
+/// parent in, each the overlap `|S^χ|` of its neighbours from the next.
+///
+/// They have the first child's centre, phase and state and not its energy.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beside {
+    pub each_side: usize,
+    /// Between 0 and 1, both left out.
+    pub overlap: f64,
+}
+
+impl Beside {
+    /// The step `Δ` between neighbours along the unit vector `u`, where
+    /// `|S^χ| = exp(−Δ² Σ_k u_k²/8α_k)` is the overlap.
+    fn step(&self, u: &[f64], width: &[f64]) -> f64 {
+        let c: f64 = u.iter().zip(width).map(|(u, a)| u * u / (8.0 * a)).sum();
+        (-self.overlap.ln() / c).sqrt()
+    }
+
+    /// `child`'s neighbours, the nearest first, each with its offset in
+    /// momentum; `parent` is at the same centre. None where the forces are equal:
+    /// there one child does not part from its parent.
+    pub(crate) fn of<C: Clone>(&self, parent: &Tbf<C>, child: &Tbf<C>) -> Vec<(f64, Tbf<C>)> {
+        let (from, to) = (&parent.motion().force, &child.motion().force);
+        let apart: Vec<f64> = to.iter().zip(from).map(|(a, b)| a - b).collect();
+        let Some(u) = unit(&apart) else {
+            return vec![];
+        };
+        let step = self.step(&u, &child.gaussian().width);
+        let offsets = (1..=self.each_side).flat_map(|k| [-1.0, 1.0].map(|s| s * k as f64 * step));
+        let p = &child.gaussian().momentum;
+        offsets
+            .map(|q| {
+                let moved = p.iter().zip(&u).map(|(p, u)| p + q * u).collect();
+                (q, child.clone().with_momentum(moved))
+            })
+            .collect()
+    }
+}
+
 /// When and how a TBF spawns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spawning {
@@ -87,6 +129,10 @@ pub struct Spawning {
     /// `Σ_c μ^c_IJ ε_c` with the carrier left out: with it a TBF makes a child
     /// a state by the pulse ([`crate::run::run`]).
     pub potential_threshold: Option<f64>,
+    /// The children made with the first of each region that is a potential's,
+    /// where one is too few; none by default. A field's child, a repeated one and
+    /// one by a `d_IJ` have none.
+    pub beside: Option<Beside>,
 }
 
 /// [`Spawning::new`]'s cap on the number of TBFs (#5190).
@@ -107,6 +153,7 @@ impl Spawning {
             tested: Tested::Spawn,
             parent_floor: None,
             potential_threshold: None,
+            beside: None,
         }
     }
 
@@ -135,8 +182,9 @@ pub struct Spawn {
     pub child: usize,
     /// The child's state.
     pub state: usize,
-    /// The child's classical energy less the parent's at the spawn; of a child
-    /// made under a field ([`crate::run::Settings::field`]) the gap, the photon's.
+    /// The child's classical energy less the parent's at the spawn: rounding, but
+    /// for a child made under a field ([`crate::run::Settings::field`]), whose is
+    /// the gap, the photon's, and one made [`Spawn::beside`] another.
     pub energy_error: f64,
     /// The child's back-propagation (zero steps if none).
     pub back: Back,
@@ -144,6 +192,9 @@ pub struct Spawn {
     /// force at [`Spawn::time`] and the child's start's, there before any
     /// back-propagation: infinite at equal forces.
     pub decoherence: f64,
+    /// Of a child made by [`Spawning::beside`], its momentum less the first
+    /// child's along the forces' difference.
+    pub beside: Option<f64>,
 }
 
 /// A back-propagation's length and its classical energy against velocity
@@ -618,6 +669,42 @@ mod tests {
             matches!(again, Err(Refusal::Overlapped(o)) if o > 0.99),
             "{again:?}"
         );
+    }
+
+    /// Children beside another are its neighbours' overlap apart along the
+    /// forces' difference, at unequal widths and masses too, and there are none
+    /// where the forces are equal.
+    #[test]
+    fn children_beside_one_overlap_by_what_was_asked() {
+        let rule = Beside {
+            each_side: 2,
+            overlap: 0.7,
+        };
+        let mut s = Surrogate::new(Cone::STANDARD, Signs::Seeded(6927));
+        let g = Gaussian::new(vec![0.7, 0.4], vec![12.0, -5.0], 0.3, vec![0.5, 2.0]);
+        let parent = Tbf::new(&mut s, g, 1, &[2000.0, 500.0], vec![]).unwrap();
+        let made = child(&mut s, &parent, 0, Direction::Momentum, vec![], &[]);
+        let first = made.unwrap().unwrap();
+        let mut row: Vec<(f64, Tbf<_>)> = rule.of(&parent, &first);
+        assert!(row[0].0.abs() < row[2].0.abs());
+        row.push((0.0, first.clone()));
+        row.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(row.len(), 5);
+        for w in row.windows(2) {
+            let (a, b) = (w[0].1.gaussian(), w[1].1.gaussian());
+            let x = Pair::new(a, b).overlap().norm();
+            assert!((x - 0.7).abs() <= 1e-12, "{x}");
+            assert_eq!((&a.centre, a.phase), (&b.centre, b.phase));
+        }
+        let force = |t: &Tbf<_>| t.motion().force;
+        let along: Vec<f64> = (force(&first).iter().zip(&force(&parent)))
+            .map(|(a, b)| a - b)
+            .collect();
+        let (a, b) = (row[0].1.gaussian(), row[4].1.gaussian());
+        let moved = [0, 1].map(|k| b.momentum[k] - a.momentum[k]);
+        let cross = moved[0] * along[1] - moved[1] * along[0];
+        assert!(cross.abs() <= 1e-12 && moved[0] * along[0] > 0.0);
+        assert!(rule.of(&parent, &parent).is_empty());
     }
 
     #[test]

@@ -1118,7 +1118,7 @@ one TBF on each of two flat surfaces at one centre under a constant field,
 against Rabi's formula, is 6.7e-9 off at most, of a population up to 0.26, in both
 modes and both propagators. The bar is 1e-8.
 
-## A crossing by a potential (`cut --model crossing`, #6839)
+## A crossing by a potential (`cut --model crossing`, #6839, #6927)
 
 ```bash
 cargo run --release --locked --bin cut -- --model crossing --threads 2
@@ -1127,30 +1127,51 @@ cargo run --release --locked --bin cut -- --model crossing --threads 2
 `models/crossing.toml`, the wide cut's two diabats, a block each, their constant
 coupling `W` a potential. The packet, the 50 samples, the seed, dt and the readout
 are the cut's; children along the momentum. The population is the one on the state
-crossed to, against the grid's of the same model whole; 8 s beside other work,
-2026-12-24. "Landau–Zener" is `1 − exp(−2πW²/(vΔF))` at the packet's centre.
+crossed to, against the grid's of the same model whole; 2026-12-25, some four minutes
+beside the crates' tests. "Landau–Zener" is `1 − exp(−2πW²/(vΔF))` at the packet's
+centre, "seven" `Spawning::beside` with three each side at an overlap of 0.85 (#6927),
+in orthonormal coordinates; one child is by the midpoint.
 
-| `W` | grid | Landau–Zener | threshold | AIMS | Δ grid | stderr |
-|---|---|---|---|---|---|---|
-| 0.005 | 0.4848 | 0.4851 | 0.05 | 0.4198 | −0.0649 | 0.0010 |
-| 0.005 | | | **0.1** | **0.4193** | **−0.0655** | 0.0010 |
-| 0.005 | | | 0.2 | 0.4263 | −0.0585 | 0.0012 |
-| 0.005 | | | 0.5 | 0.2631 | −0.2217 | 0.0012 |
-| 0.005 | | | 1 | 0.1858 | −0.2990 | 0.0008 |
-| 0.0005 | 0.0066 | 0.0066 | 0.005 | 0.0050 | −0.0016 | 0.0000 |
-| 0.0005 | | | 0.01 | 0.0050 | −0.0016 | 0.0000 |
-| 0.0005 | | | 0.02 | 0.0051 | −0.0015 | 0.0000 |
-| 0.0005 | | | 0.05 | 0.0030 | −0.0037 | 0.0000 |
-| 0.0005 | | | 0.1 | 0.0020 | −0.0046 | 0.0000 |
+| `W` | grid | Landau–Zener | threshold | one child | Δ grid | seven | Δ grid | stderr of seven |
+|---|---|---|---|---|---|---|---|---|
+| 0.005 | 0.4848 | 0.4851 | 0.02 | | | 0.4846 | −0.0002 | 0.0017 |
+| 0.005 | | | 0.05 | 0.4198 | −0.0649 | 0.4846 | −0.0002 | 0.0017 |
+| 0.005 | | | 0.07 | | | 0.4827 | −0.0021 | 0.0018 |
+| 0.005 | | | **0.1** | 0.4193 | −0.0655 | **0.4584** | **−0.0264** | 0.0019 |
+| 0.005 | | | 0.15 | | | 0.5723 | +0.0876 | 0.0013 |
+| 0.005 | | | 0.2 | 0.4263 | −0.0585 | 0.5404 | +0.0556 | 0.0024 |
+| 0.005 | | | 0.5 | 0.2631 | −0.2217 | 0.2910 | −0.1938 | 0.0016 |
+| 0.005 | | | 1 | 0.1858 | −0.2990 | 0.2150 | −0.2698 | 0.0011 |
+| 0.0005 | 0.0066 | 0.0066 | 0.005 | 0.0050 | −0.0016 | 0.0066 | −0.0000 | 0.0000 |
+| 0.0005 | | | 0.01 | 0.0050 | −0.0016 | 0.0062 | −0.0004 | 0.0000 |
+| 0.0005 | | | 0.02 | 0.0051 | −0.0015 | 0.0073 | +0.0006 | 0.0000 |
+| 0.0005 | | | 0.05 | 0.0030 | −0.0037 | 0.0036 | −0.0031 | 0.0000 |
+| 0.0005 | | | 0.1 | 0.0020 | −0.0046 | 0.0026 | −0.0041 | 0.0000 |
 
-- **The issue's bar, 3 standard errors plus 0.03, does not hold:** −0.0655 against
-  0.033, at the bold row. Modes `Vector` and `Overlap`, at the centroid and the
-  centres, are one row to the digits printed (`W` is constant and the pair's
-  elements are exact). The other rows are mode `Vector` at the centroid, not gated.
-- **Why:** one child a sample (two in some at the least threshold), and at first
-  order in `W` one child holds `1/√(1 + (ΔF/4αv)²) = 0.76` of the Landau–Zener
-  population (`note.md`, "A potential coupling between states"): 0.0050 of 0.0066.
-- **More TBFs give it back.** From one TBF at the packet's centre to t = 900 at
+- **#6839's bar, 3 standard errors plus 0.03, holds with seven** at its threshold,
+  the bold row: −0.0264 against 0.036. Modes `Vector` and `Overlap`, at the centroid
+  and the centres, are one row to the digits printed. By one child it does not:
+  −0.0655 against 0.033. Seven and the threshold were fixed before the rows were run;
+  the other rows are mode `Vector`'s and are not gated.
+- **The margin is thin there and the threshold is why.** Children that join where the
+  coupling is on already answer to its sudden start: −0.026, +0.088 and +0.056 at
+  0.1, 0.15 and 0.2. At 0.07 and under seven are within 0.0021 of the grid. At 0.05
+  the region is open from the packet's start, as the grid's coupling is.
+- **How many, and how close,** at the threshold 0.05:
+
+  | each side | overlap 0.6 | overlap 0.85 |
+  |---|---|---|
+  | 1 | 0.4918 | 0.5157 |
+  | 2 | 0.4859 | 0.4812 |
+  | 3 | 0.4824 | 0.4846 |
+
+  Two or three each side are within 0.004 of the grid's 0.4848, at either overlap.
+- **What it costs:** at the threshold 0.1 by the centroid 31936 evaluations a sample
+  for one child's 3674, 8.7 times; from the centres 11312.
+- **Why one is too few:** at first order in `W` one child holds
+  `1/√(1 + (ΔF/4αv)²) = 0.76` of the Landau–Zener population (`note.md`, "A potential
+  coupling between states"): 0.0050 of 0.0066.
+- **The same placed by hand.** From one TBF at the packet's centre to t = 900 at
   dt = 2, on state 0 the child alone, or seven that cross with it at momenta 0.8
   apart (`run::tests::children_beside_the_first_fill_what_it_leaves_out`):
 
@@ -1159,8 +1180,8 @@ crossed to, against the grid's of the same model whole; 8 s beside other work,
   | 0.005 | 0.4851 | 0.4215 | 0.4873 |
   | 0.0005 | 0.00662 | 0.00506 | 0.00666 |
 
-- **The rest of the acceptance holds:** a child's energy is its parent's within
-  5.6e-17, no `d_IJ` is asked, no sample reaches the cap.
+- **The rest of the acceptance holds:** the first child's energy is its parent's within
+  5.6e-17 (those beside it have their own), no `d_IJ` is asked, no sample reaches the cap.
 
 ## Evaluations kept across a rebuild
 

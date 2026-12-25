@@ -59,7 +59,8 @@ the propagator, and a file names another.
 | `Settings::prune` | none | none | On pyrazine it finds two dead TBFs in 30 samples and saves nothing ("Pruning dead TBFs"). On ethylene to t = 400 none could be removed at its default `time` (`experimental/aims-pyscf/README.md`, "The ensemble again, three ways") |
 | `Settings::flip` | `Refuse` | `Refuse` for samples; `Follow` to run a lattice on the symmetry plane | It removes the refusal and not the error: followed, the cone's lattices of 1, 3 and 5 put everything below, 0.41 to 0.42 over the grid ("A state that exchanges whole"). Not measured on the samples a flip takes |
 | `Settings::substeps` | 1 | 1; 4 where the electronic step is dear | "What the amplitude step costs" |
-| `Spawning::potential_threshold` | none | 0.05 to 0.2 for a crossing by a potential; for a pulse an eighth or less of its coupling's peak over the gap | Within the range the population that crosses varies by 0.007, and is 0.06 to 0.07 short of the grid throughout ("A crossing by a potential"). A child of the pulse joins where the threshold is passed and loses the pulse before it (`experimental/aims-pyscf/README.md`, "Under a light pulse") |
+| `Spawning::potential_threshold` | none | 0.05 or less for a crossing by a potential, with `beside`; for a pulse an eighth or less of its coupling's peak over the gap | With children beside the first the population that crosses is the grid's to 0.003 at 0.07 and under, and swings by up to 0.09 from 0.1 to 0.2 ("A crossing by a potential"). A child of the pulse joins where the threshold is passed and loses the pulse before it (`experimental/aims-pyscf/README.md`, "Under a light pulse") |
+| `Spawning::beside` | none | three each side at an overlap of 0.85, for a crossing by a potential | One child leaves the population 0.065 short of the grid, seven 0.0002 at a threshold of 0.05; at 0.1, by the same elements, for 8.7 times the evaluations ("A crossing by a potential"). One crossing of one coordinate, no other |
 | Start | one TBF | independent samples | No swarm tried on pyrazine is nearer in both populations, and none converges there; on the cuts' lattices one does, at a cut of 1e-3 ("Where a refusal looks, and why 33 fails") |
 
 **What the choice rests on.** Five models with a bath carry the choice of mode:
@@ -120,8 +121,9 @@ and what would move it:
   quarters of the error. On two of the drawn models it is 0.09 to 0.13 short, and it
   misses a packet that comes back: on model 0 at 77 fs S1 is 0.61 to 0.64 in the
   three modes where the grid's is 0.24. A lifetime from it wants that beside it.
-- **One child is too few for a slow crossing by a potential:** 0.419 crosses where
-  the grid has 0.485 ("A crossing by a potential").
+- **One child, the default, is too few for a slow crossing by a potential:** 0.419
+  crosses where the grid has 0.485. `Spawning::beside` mends it ("A crossing by a
+  potential").
 - **It gives no coherence.** Independent samples have none, and a swarm's
   `⟨ψ(0)|Ψ(t)⟩` and its density's node behind an intersection are not to be
   relied on.
@@ -151,9 +153,9 @@ and what would move it:
    repeated children, whose times move with dt. All those rows but one were made
    before the orbitals' axes turned with the molecule (#6836), which moved that one by
    0.0024 (`experimental/aims-pyscf/README.md`, "The time step").
-6. Which further children to make at a crossing by a potential, where one is too
-   few: seven TBFs spread in momentum give the population back, and no setting makes
-   them (#6927).
+6. Whether children beside the first (`Spawning::beside`) do as well at a crossing by
+   a potential in several coordinates, or one passed twice: they are measured on one
+   passage of one coordinate. A child of a pulse and one by a `d_IJ` get none.
 7. Whether a selection or pruning pays on a system that comes apart. On pyrazine,
    which is bound, neither does, a selection up to an `epsilon` of 1e-3; ethylene's
    ten samples were too short for pruning at its default to act.
@@ -1064,7 +1066,7 @@ children on a state J a potential couples it to. The strength it watches there i
 openfms's rule for an intersystem crossing. All else is as for `Λ`: the region is
 where it is above its threshold, the first child is made at its maximum (for a
 constant `W` the point where the gap is least), propagated back to the region's
-start, and refused by the same tests. A pair with a `d_IJ` keeps `Λ` and
+start, and refused by the same tests. `Spawning::beside` makes others with it. A pair with a `d_IJ` keeps `Λ` and
 `Spawning::threshold`, so one run can have both.
 
 - **The momentum is rescaled whole,** `Direction::Momentum`: there is no coupling
@@ -1076,16 +1078,32 @@ start, and refused by the same tests. A pair with a `d_IJ` keeps `Λ` and
   length and not whether a child is made, unless it is so high that no step's end
   lies above it. Under a threshold `x` a constant `W` between slopes `ΔF`
   apart has the region within `W / (x ΔF)` of the crossing. Too short a region
-  loses population: on the crossing below 0.05 to 0.2 agree to 0.007, and 0.5 gives
-  0.26 for 0.42.
+  loses population: by one child on the crossing below 0.05 to 0.2 agree to 0.007,
+  and 0.5 gives 0.26 for 0.42.
 - **One child is too few for a slow passage.** On `models/crossing.toml`, the wide
   cut's two diabats, 0.419 crosses where the grid has 0.485, whatever the mode or the
-  elements: outside the issue's bar of 3 standard errors plus 0.03. What is lost is
-  the one child's (`note.md`, "A potential coupling between states"): in one
-  coordinate every later child has the first one's energy and point, so its path,
-  and is refused as overlapping it. TBFs beside the child in momentum give the
-  population back (`run::tests::children_beside_the_first_fill_what_it_leaves_out`),
-  and no setting makes them. The table: `measurements.md`, "A crossing by a potential".
+  elements. What is lost is the one child's (`note.md`, "A potential coupling between
+  states"): in one coordinate every later child has the first one's energy and point,
+  so its path, and is refused as overlapping it.
+- **`Spawning::beside`, none by default, makes more with the first:** `each_side` of
+  them either way of its momentum, along the difference of the two forces, the
+  direction it parts from its parent in, each at the `overlap` `|S^χ|` from the next.
+  Seven, at 0.85, put 0.458 across at the threshold 0.1 and 0.485 at 0.05
+  (`measurements.md`, "A crossing by a potential").
+  - **Their energy is not the parent's,** by up to `P Δ/m` for an offset `Δ`:
+    `Spawn::energy_error` has it, and `Spawn::beside` the offset. A TBF's own
+    energy is kept as before, and the first child's is still its parent's.
+  - **They are past the overlap cap among themselves** and held to it, and to
+    `tested` and `parent_floor`, against the TBFs already there. `Spawning::cap` drops
+    the outer ones first. One refused is listed at the time the others joined.
+  - **None of them spawns at the crossing it was made at.** Each passes it at its own
+    time, and with children of its own there they filled the cap of 20 and the
+    population was one child's.
+  - **Take a threshold low enough,** 0.05: joining where the coupling is on already
+    they answer to its sudden start, which one child, still far from its parent
+    there, hardly feels.
+  - **Take `Propagator::Orthonormal`:** they are near-dependent by design. `Midpoint`
+    gives the same population and lets the norm go by 2.5e-7.
 - **Not here:** an ab initio spin-orbit coupling, a triplet's components, mode `Crude`.
 
 ## Under a light pulse (`Settings::field`, #6840)
