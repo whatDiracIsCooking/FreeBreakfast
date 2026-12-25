@@ -58,6 +58,8 @@ use crate::common;
 use fb_steps::Gradient;
 use std::marker::PhantomData;
 
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::Run;
@@ -146,7 +148,7 @@ fn check(name: &str, plan: &Plan<MainBus>) {
     println!(
         "{name}: largest {:.3e}, {off:.2e} off the Richardson reference; sums over atoms \
          {sums:?}; Z-vector residual {:.1e}",
-        common::max_abs(&reference),
+        max_abs(&reference),
         g.response_residual().expect("MP2's field")
     );
     assert!(off <= REFERENCE_BAR, "{name}: {off:e} off the reference");
@@ -227,7 +229,7 @@ fn least_eri(config: &Config, gpus: usize) -> u64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -284,11 +286,6 @@ fn tier5_every_device_gives_one_gpus_gradient() {
     println!("water on {n} devices: {off:.1e} off one GPU's gradient");
     assert!(g.iter().all(|x| x.is_finite()), "finite");
     assert!(off <= PLACEMENT_BAR, "{n} devices: {off:e}");
-}
-
-/// The bits of `a`.
-fn bits(a: &[f64]) -> Vec<u64> {
-    a.iter().map(|x| x.to_bits()).collect()
 }
 
 /// Water's MP2 `df_gradient` written, then loaded: the three-center term,

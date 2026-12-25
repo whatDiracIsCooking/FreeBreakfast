@@ -124,7 +124,7 @@ fn products(dir: &Path, tolerance: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64) {
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: one converged SA(2)-CASSCF of the case's own, which its three plans load.
 fn decapentaenes_two_states_and_coupling_are_the_joint_runs() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

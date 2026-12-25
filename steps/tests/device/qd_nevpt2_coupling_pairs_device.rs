@@ -137,7 +137,7 @@ fn kept(plan: &Plan<MainBus>) -> Vec<[Vec<f64>; 11]> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_skew_weighted_keeps_each_pairs_multipliers_and_densities() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let ran = common::fresh_output("qd_nevpt2_coupling_pairs_ran");

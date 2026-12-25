@@ -16,6 +16,7 @@
 use crate::common;
 
 use fb_core::error_handling::{ErrorKind, Result};
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_integrals::df_eri::EriManager;
@@ -208,7 +209,7 @@ fn the_unset_triangle_past_the_rest_of_the_plan_is_refused_by_name() {
     let [oo, vo, vv, chunk] = EriManager::mo_store_lens(558, (21, 93)).unwrap();
     let store = 8 * (oo + vo + vv + chunk) as u64;
     let n_vo = 21 * 93;
-    let triangle = 8 * (n_vo * (n_vo + 1) / 2) as u64;
+    let triangle = 8 * (triangle_len(n_vo)) as u64;
     assert_eq!(on - off, triangle + store, "the key's charges");
     // The least whole MiB that holds the key-off plan, its heap with the
     // pinned bytes, by halving from its heap's MiB to a cap that holds it.

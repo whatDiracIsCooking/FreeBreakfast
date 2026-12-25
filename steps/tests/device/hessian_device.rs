@@ -137,7 +137,10 @@ use common::dimer::{
     AtDefaults, REDUCED_EXPONENT, at_defaults, column_sensitivities, largest_distance,
     orbital_hessian_bounds,
 };
-use common::{fast_tests, fd, max_abs, max_abs_difference};
+use common::{fd, max_abs_difference};
+use fb_core::dense::jacobi;
+use fb_core::primitives::max_abs;
+use fb_core::testing::fast_tests;
 
 /// The bar on each element of a term and of the total, hartree/bohr².
 const TERM_BAR: f64 = 1e-7;
@@ -691,44 +694,9 @@ fn writes_the_difference_references() {
     fd::write(TEST, &TAKEN, &cases);
 }
 
-/// The eigenvalues of the symmetric `n × n` `a`, column-major, by cyclic
-/// Jacobi to round-off.
+/// The eigenvalues of the symmetric `n × n` `a`, column-major.
 fn eigenvalues(mut a: Vec<f64>, n: usize) -> Vec<f64> {
-    for _ in 0..100 {
-        let off: f64 = (0..n)
-            .flat_map(|j| (0..j).map(move |i| (i, j)))
-            .map(|(i, j)| a[i + n * j] * a[i + n * j])
-            .sum();
-        if off < 1e-40 {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                let apq = a[p + n * q];
-                if apq == 0.0 {
-                    continue;
-                }
-                let theta = (a[q + n * q] - a[p + n * p]) / (2.0 * apq);
-                let t = if theta == 0.0 {
-                    1.0
-                } else {
-                    theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt())
-                };
-                let c = 1.0 / (t * t + 1.0).sqrt();
-                let s = t * c;
-                for k in 0..n {
-                    let (akp, akq) = (a[k + n * p], a[k + n * q]);
-                    a[k + n * p] = c * akp - s * akq;
-                    a[k + n * q] = s * akp + c * akq;
-                }
-                for k in 0..n {
-                    let (apk, aqk) = (a[p + n * k], a[q + n * k]);
-                    a[p + n * k] = c * apk - s * aqk;
-                    a[q + n * k] = s * apk + c * aqk;
-                }
-            }
-        }
-    }
+    jacobi(&mut a, &mut vec![0.0; n * n], n);
     (0..n).map(|i| a[i + n * i]).collect()
 }
 

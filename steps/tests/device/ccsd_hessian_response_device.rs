@@ -46,6 +46,7 @@ use crate::common;
 
 use std::marker::PhantomData;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
@@ -165,7 +166,7 @@ fn residual(plan: &Plan<MainBus>, frozen: usize) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_response_part_matches_the_dense_script_and_is_symmetric() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let mut misses = Vec::new();
@@ -177,7 +178,7 @@ fn ccsd_hessian_response_part_matches_the_dense_script_and_is_symmetric() {
         let want = dense(name, "response");
         let off = common::max_abs_difference(got, &want);
         let tau = residual(&plan, frozen);
-        let bar = PART_BAR * common::max_abs(&want) + RESIDUAL_COEFFICIENT * tau;
+        let bar = PART_BAR * max_abs(&want) + RESIDUAL_COEFFICIENT * tau;
         let dense_field = dense_in("ccsd_hessian.json", name, "dipole_response");
         let field = out.field();
         assert!(
@@ -185,11 +186,11 @@ fn ccsd_hessian_response_part_matches_the_dense_script_and_is_symmetric() {
             "{name}: every field element"
         );
         let field_off = common::max_abs_difference(field, &dense_field);
-        let field_bar = PART_BAR * common::max_abs(&dense_field) + FIELD_RESIDUAL_COEFFICIENT * tau;
+        let field_bar = PART_BAR * max_abs(&dense_field) + FIELD_RESIDUAL_COEFFICIENT * tau;
         println!(
             "{name}: the field's block off the references' by {field_off:.2e} (its largest \
              {:.2e}, the bar {field_bar:.2e})",
-            common::max_abs(&dense_field)
+            max_abs(&dense_field)
         );
         assert!(
             field_off <= field_bar,
@@ -199,17 +200,17 @@ fn ccsd_hessian_response_part_matches_the_dense_script_and_is_symmetric() {
         let asymmetry = (0..x * x)
             .map(|at| (got[at] - got[at % x * x + at / x]).abs())
             .fold(0.0_f64, f64::max);
-        let symmetry_bar = ASYMMETRY_BAR * common::max_abs(&dense(name, "hessian"));
+        let symmetry_bar = ASYMMETRY_BAR * max_abs(&dense(name, "hessian"));
         let largest_term = out
             .terms()
-            .map(|(term, t)| format!("{term} {:.2e}", common::max_abs(t)))
+            .map(|(term, t)| format!("{term} {:.2e}", max_abs(t)))
             .collect::<Vec<_>>()
             .join(", ");
         println!(
             "{name}: the part off the dense script's by {off:.2e} (its largest {:.2e}, the bar \
              {bar:.2e}); asymmetry {asymmetry:.2e} (the bar {symmetry_bar:.2e}); runs of {} \
              atoms; terms' largest: {largest_term}",
-            common::max_abs(&want),
+            max_abs(&want),
             out.atoms()
         );
         misses.push((name, off, bar, asymmetry, symmetry_bar));

@@ -9,6 +9,7 @@
 
 use crate::common;
 
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, CoreHamiltonianStep, OverlapStep, run};
@@ -19,7 +20,7 @@ const OVERLAP: &str = "[molecule]\nxyz = \"h2o.xyz\"\n\
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// The overlap's round trip: `overlap.npy` written at the step's end, S

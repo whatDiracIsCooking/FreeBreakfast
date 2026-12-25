@@ -61,7 +61,8 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
 
 /// The bar on each component of a term, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;

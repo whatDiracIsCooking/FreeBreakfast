@@ -47,6 +47,9 @@ use crate::common;
 use fb_steps::Scf;
 use std::marker::PhantomData;
 
+use fb_core::primitives::max_abs;
+use fb_core::primitives::{lower_index, triangle_len};
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{
     Ccsd, CcsdDensityStep, CcsdStep, Config, DfGradient, EriStep, Gradient, MoStoreStep, Run,
@@ -137,7 +140,7 @@ fn check(name: &str, dir: &str, frozen: usize) {
     println!(
         "{name}: largest {:.3e}, {off:.2e} off the Richardson reference; sums over atoms \
          {sums:?}",
-        common::max_abs(&reference)
+        max_abs(&reference)
     );
     assert!(off <= REFERENCE_BAR, "{name}: {off:e} off the reference");
     assert!(
@@ -175,7 +178,7 @@ fn ammoniums_gradient_matches_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn carbon_monoxides_gradient_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -238,7 +241,7 @@ fn diagonal(n: usize, n_occ: usize, value: impl Fn(usize) -> f64) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_scf_densities_give_the_scfs_gradient() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -266,11 +269,11 @@ fn the_scf_densities_give_the_scfs_gradient() {
     let q = first.plan.output(CcsdDensityStep).gamma3().len() / (n * n);
     let eps = scf.epsilon().to_vec();
     // Γ3_HF from the store's occupied triangle, in aux rows.
-    let n_oo = n_occ * (n_occ + 1) / 2;
+    let n_oo = triangle_len(n_occ);
     let mut g3 = vec![0.0; q * n * n];
     for (qa, slab) in g3.chunks_exact_mut(n * n).enumerate() {
         let oo = &store.oo()[n_oo * qa..n_oo * (qa + 1)];
-        let b = |i: usize, j: usize| oo[i.max(j) * (i.max(j) + 1) / 2 + i.min(j)];
+        let b = |i: usize, j: usize| oo[lower_index(i.max(j), i.min(j))];
         let d: f64 = 2.0 * (0..n_occ).map(|i| b(i, i)).sum::<f64>();
         for i in 0..n_occ {
             for j in 0..n_occ {
@@ -306,7 +309,7 @@ fn the_scf_densities_give_the_scfs_gradient() {
     let off = common::max_abs_difference(g, &scf_gradient);
     println!(
         "the SCF's densities: {off:.1e} off the DF-RHF gradient, largest {:.3e}",
-        common::max_abs(&scf_gradient)
+        max_abs(&scf_gradient)
     );
     assert!(off <= BAR, "the SCF's gradient by the same path, {off:e}");
 }
@@ -347,7 +350,7 @@ fn least() -> (u64, u64) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -386,11 +389,6 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_gradient() {
 const WATER: &str = "[ccsd]\n[gradient]\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                      [eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
 
-/// The bits of `a`.
-fn bits(a: &[f64]) -> Vec<u64> {
-    a.iter().map(|x| x.to_bits()).collect()
-}
-
 /// CCSD's `df_gradient`'s files written, then loaded by a second plan
 /// (`docs/step_files.md`, "The round-trip tests"): its three-center term,
 /// W_PQ and pass two's width bit for bit, and the gradient read from them
@@ -401,7 +399,7 @@ fn bits(a: &[f64]) -> Vec<u64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_two_electron_terms_round_trip_through_their_files() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

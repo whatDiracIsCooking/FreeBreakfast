@@ -33,6 +33,7 @@
 
 use crate::common;
 
+use fb_core::testing::bits;
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, EriManager, EriStep, Mp2PairsStep, Mp2Step, Run, ScfStep, run};
@@ -191,7 +192,6 @@ fn the_steps_round_trip_through_their_files() {
     let _card = common::hold_the_card();
     let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \
                 \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n";
-    let bits = |a: &[f64]| a.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
 
     let (first, loaded) = common::round_trip::<Mp2PairsStep>(
         &format!("{base}[mp2]\n[mp2_pairs]\n"),

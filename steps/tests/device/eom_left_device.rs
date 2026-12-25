@@ -50,7 +50,7 @@ const EOM_CCSD: &str = "../../../cc/gpu/tests/data/eom_ccsd.json";
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_left_vectors_pair_with_the_right_ones() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();

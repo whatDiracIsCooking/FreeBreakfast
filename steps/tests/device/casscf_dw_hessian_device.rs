@@ -97,6 +97,7 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use std::marker::PhantomData;
 
+use fb_core::primitives::max_abs;
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep, Config, CoreHamiltonianStep,
     DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF, DfHessian, EriStep, GuessStep, Hessian,
@@ -293,7 +294,7 @@ fn root_matches_the_reference(beta: f64, root: usize) {
     println!(
         "beta {beta} root {root}: the gradient through z off {miss:.2e} of max {:.4e} \
          hartree/bohr (bar {LOOP_BAR:.0e})",
-        common::max_abs(&want)
+        max_abs(&want)
     );
     assert!(
         miss <= LOOP_BAR,
@@ -437,9 +438,9 @@ fn hessian_along_the_directions(
         println!(
             "beta {beta} root {root}: H·d off {off:.3e} of max {:.4e} (bar {bar:.3e}, the \
              estimate {estimate:.1e}); |H′d| {:.2e}, |H″d| {:.2e}, without them off {without:.2e}",
-            common::max_abs(&want),
-            common::max_abs(&first),
-            common::max_abs(&second)
+            max_abs(&want),
+            max_abs(&first),
+            max_abs(&second)
         );
         assert!(off <= bar, "beta {beta} root {root}: H·d is off by {off:e}");
     }
@@ -601,7 +602,7 @@ fn dipole_misses(beta: f64, root: usize, got: &[f64]) -> f64 {
     println!(
         "beta {beta} root {root}: dμ/dx off by {off:.3e} at most, {worst:.2} bars, max |dμ| \
          {:.4e}; sum over atoms {sum:.2e} e",
-        common::max_abs(&reference)
+        max_abs(&reference)
     );
     assert!(
         sum < DIPOLE_SUM_BAR,
@@ -703,7 +704,7 @@ fn skew_formaldehyde_at_beta_10_walks_a_root_at_a_time_under_the_cap() {
         said.is_some_and(|l| l.contains("walked a root at a time")),
         "the record says it walked: {report:?}"
     );
-    let largest = common::max_abs(&resident);
+    let largest = max_abs(&resident);
     let off =
         |a: &[f64], b: &[f64]| (a.iter().zip(b)).fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()));
     let walked = run
@@ -843,6 +844,6 @@ fn beside_a_qd_nevpt2_at_beta_3_each_roots_derivative_is_the_energies_difference
         );
         assert!(miss <= bar, "root {s}: d·dE_s/dx off by {miss:e}");
     }
-    let moved = d_a.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+    let moved = max_abs(d_a);
     println!("qd beta {beta}: worst {worst:.3} bars; max |D_x a_r| {moved:.3e}");
 }

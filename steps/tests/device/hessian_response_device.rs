@@ -53,6 +53,7 @@
 
 use crate::common;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
@@ -155,7 +156,7 @@ fn h_against_pyscf(name: &str, case: &Value, found: &Found) {
     let x = 3 * case["atoms"].as_array().unwrap().len();
     let h_ref = array(case, "response");
     let h_err = common::max_abs_difference(&found.h, &h_ref);
-    let largest = found.h.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
+    let largest = max_abs(&found.h);
     let asymmetry = (0..x)
         .flat_map(|r| (0..x).map(move |c| (r, c)))
         .map(|(r, c)| (found.h[r * x + c] - found.h[c * x + r]).abs())
@@ -234,7 +235,7 @@ fn waters_response_past_the_cap_builds_the_first_derivatives() {
         gathered.output(ResponseHessianStep),
         built.output(ResponseHessianStep),
     );
-    let largest = common::max_abs(want.response());
+    let largest = max_abs(want.response());
     let off = common::max_abs_difference(got.response(), want.response());
     println!(
         "h2o, S^x, T^x and V^x built against gathered: |H - H_gathered| {off:.1e} of max \
@@ -278,7 +279,7 @@ fn inner_outer_against_the_plain_solve(run: &str) {
             k.moment_response(1),
         ),
     ] {
-        let largest = common::max_abs(want);
+        let largest = max_abs(want);
         let off = common::max_abs_difference(got, want);
         println!("{run}, {what}: |kept - plain| {off:.1e} of max {largest:.3e}");
         assert!(off <= KEPT_BAR * largest, "{run}: {what} off by {off:e}");

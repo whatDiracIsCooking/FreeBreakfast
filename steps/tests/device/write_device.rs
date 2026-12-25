@@ -39,7 +39,9 @@ use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, Run, ScfStep, run};
 use serde_json::Value;
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 
 /// D's bar, relative to its largest element: `rohf_device.rs`'s.
 const DENSITY_BAR: f64 = 1e-12;
@@ -49,7 +51,7 @@ const SCF_FILES: [&str; 3] = ["scf.json", "orbitals.npy", "orbital_energies.npy"
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// The names in `dir`, sorted.

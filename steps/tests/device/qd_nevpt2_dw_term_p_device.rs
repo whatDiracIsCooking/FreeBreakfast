@@ -59,7 +59,8 @@ use fb_steps::{
     run,
 };
 
-use common::{fast_tests, fd};
+use common::fd;
+use fb_core::testing::fast_tests;
 use term_p::{GUARD, STATE};
 
 const TEST: &str = "qd_nevpt2_dw_term_p_device";

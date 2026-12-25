@@ -134,7 +134,7 @@ fn the_h8_ring_with_its_sa3_casscf_holds() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2nb_with_its_sa2_casscf_holds() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -149,7 +149,7 @@ fn h2nb_with_its_sa2_casscf_holds() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_weighted_skew_formaldehyde_holds() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -229,7 +229,7 @@ fn the_skew_water_in_cc_pvtz_holds() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_zinc_hydride_in_cc_pvtz_holds() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     holds("znh2_ccpvtz_accd");
@@ -263,7 +263,7 @@ fn triplet_methylene_holds() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_iron_chloride_trianion_holds() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     holds("fecl6_ccpvdz_accd");
@@ -279,7 +279,7 @@ fn the_iron_chloride_trianion_holds() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_planted_stale_fixture_is_found() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -313,7 +313,7 @@ fn a_planted_stale_fixture_is_found() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_planted_stale_ccsd_is_found() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -355,7 +355,7 @@ fn a_planted_stale_ccsd_is_found() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_planted_stale_casscf_is_found() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();

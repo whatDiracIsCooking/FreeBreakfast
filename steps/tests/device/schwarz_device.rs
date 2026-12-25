@@ -22,7 +22,8 @@ use crate::common;
 
 use fb_steps::{EriStep, ScfStep};
 
-use common::{BENZENE_ENERGY as RECORDED, converged, fast_tests};
+use common::{BENZENE_ENERGY as RECORDED, converged};
+use fb_core::testing::fast_tests;
 
 /// The energy bar between the two thresholds, hartree.
 const BAR: f64 = 1e-10;

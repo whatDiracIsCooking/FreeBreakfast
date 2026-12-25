@@ -32,10 +32,11 @@ use fb_core_gpu::flow::{Bus, Executor};
 use fb_steps::{Config, GuessStep, MainBus, ScfStep, plan, run};
 
 use common::ENERGY_BAR;
+use fb_core::testing::bits;
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// Water's chain to the SCF with the guess written, then loaded: D on

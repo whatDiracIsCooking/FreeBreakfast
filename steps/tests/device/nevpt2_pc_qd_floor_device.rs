@@ -28,6 +28,7 @@ use crate::common;
 use fb_core_gpu::budget::Backing;
 use std::marker::PhantomData;
 
+use fb_core::primitives::max_abs;
 use fb_steps::{Casscf, Config, Hessian, run};
 
 /// Two plans' rounding of the same arithmetic in one process, relative
@@ -97,7 +98,7 @@ fn dropped(record: &serde_json::Value) -> Vec<u64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_pc_qd_hessian_at_the_default_floor_is_floor_zeros_where_nothing_is_dropped() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -132,7 +133,7 @@ fn a_pc_qd_hessian_at_the_default_floor_is_floor_zeros_where_nothing_is_dropped(
     let (at_zero, at_floor) = (dropped(&zero_response), dropped(&floor_response));
     println!("dropped at floor 0 {at_zero:?}, at 1e-10 {at_floor:?}");
     assert_eq!(at_zero, at_floor, "the floor drops nothing more");
-    let top = common::max_abs(&zero);
+    let top = max_abs(&zero);
     let worst = common::max_abs_difference(&zero, &floor);
     println!(
         "total: max |H| {top:.6e}, max |H(1e-10) − H(0)| {worst:.2e}, {:.2e} of max |H|",
@@ -145,7 +146,7 @@ fn a_pc_qd_hessian_at_the_default_floor_is_floor_zeros_where_nothing_is_dropped(
         let miss = common::max_abs_difference(a, b);
         println!(
             "{name}: max |P| {:.6e}, max |P(1e-10) − P(0)| {miss:.2e}",
-            common::max_abs(a)
+            max_abs(a)
         );
         assert!(miss <= SAME * top, "{name}: {miss:e} of {top:e}");
     }

@@ -64,7 +64,9 @@ use std::path::{Path, PathBuf};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStart, CasscfStep, Config, Nevpt2EigenvectorResponseStep, Nevpt2Step, run};
 
-use common::{ANGSTROM_PER_BOHR, fast_tests, fd};
+use common::{ANGSTROM_PER_BOHR, fd};
+use fb_core::primitives::max_abs;
+use fb_core::testing::fast_tests;
 
 const TEST: &str = "qd_nevpt2_term_p_device";
 /// The step the reference was taken at; no random Γ and no seeded
@@ -264,7 +266,7 @@ pub(super) fn compare(case: &str, term: &[f64], reference: &fd::Case, moved_by: 
         "{case} QD state {STATE}: vᵀ term_P v = {got:.10} against the difference {want:.10}, \
          |d| {miss:.1e} (bar {BAR:e}); the guard moved {moved_by:.1e} of {GUARD:e}; \
          max |term_P| {:.3e}",
-        common::max_abs(term)
+        max_abs(term)
     );
     println!("{report}");
     assert!(miss <= BAR, "{report}");
@@ -344,6 +346,7 @@ pub(super) fn differences(
         );
         f.insert(step, value);
     }
+    // Not `fb_core::stencil::SECOND_5`: the reference was taken in this order of summation.
     let five = |s: i32| {
         let (hs, g) = (f64::from(s) * h, |k: i32| f[&(k * s)]);
         (-g(2) + 16.0 * g(1) - 30.0 * g(0) + 16.0 * g(-1) - g(-2)) / (12.0 * hs * hs)

@@ -50,7 +50,8 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
 
 /// E0 against the reference implementation, of its largest element.
 const REFERENCE_BAR: f64 = 1e-8;
@@ -134,7 +135,7 @@ fn least_calls(plan: &Plan<MainBus>) -> u64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_waters_response_groups_match_the_reference_and_their_widths() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

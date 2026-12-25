@@ -45,6 +45,8 @@ use std::marker::PhantomData;
 
 use crate::common;
 
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals_host::r_moment::components;
@@ -169,7 +171,6 @@ fn the_moments_round_trip_through_multipoles_json() {
         ran.plan.output(Multipoles::<Scf>(PhantomData)),
         loaded.plan.output(Multipoles::<Scf>(PhantomData)),
     );
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     for order in 1..=3 {
         let (a, b) = (a.moments(), b.moments());
         assert_eq!(
@@ -192,7 +193,7 @@ fn the_moments_round_trip_through_multipoles_json() {
     assert_eq!(json["scf"]["quadrupole"]["components"][1], "xy");
     let theta = numbers(&json["scf"]["traceless_quadrupole"]);
     let trace = theta[0] + theta[3] + theta[5];
-    assert!(trace.abs() <= 1e-12 * theta.iter().fold(0.0_f64, |m, t| m.max(t.abs())));
+    assert!(trace.abs() <= 1e-12 * max_abs(&theta));
 }
 
 /// `[multipoles] moment_matrices`: `moment_matrices.npy` written, `19 ×
@@ -261,7 +262,6 @@ fn the_moment_matrices_give_the_records_electronic_parts() {
     config.options_mut::<ScfStep>().load = true;
     let again = run(config, Backing::Real).expect("a load without the matrices");
     assert!(again.loaded("multipoles"), "the step loads");
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     let (a, b) = (
         ran.plan.output(Multipoles::<Scf>(PhantomData)),
         again.plan.output(Multipoles::<Scf>(PhantomData)),

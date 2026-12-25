@@ -47,6 +47,7 @@
 
 use crate::common;
 
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CcsdDensityStep, Config, Run, ScfStep, run};
 use serde_json::Value;
@@ -168,7 +169,7 @@ fn water_with_all_electrons_matches_pyscfs_density() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_logical_gpus_give_the_plain_runs_densities() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -220,7 +221,6 @@ fn the_densities_round_trip_through_their_files() {
         first.plan.output(CcsdDensityStep),
         loaded.plan.output(CcsdDensityStep),
     );
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     for (what, x, y) in [
         ("D", a.d(), b.d()),
         ("Γ3", a.gamma3(), b.gamma3()),

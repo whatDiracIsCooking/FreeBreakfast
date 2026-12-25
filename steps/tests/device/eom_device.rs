@@ -31,6 +31,7 @@
 
 use crate::common;
 
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{CcsdStep, Config, EomStep, Run, run};
@@ -143,7 +144,7 @@ fn water_with_all_electrons_matches_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_roots_round_trip_with_no_iteration() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -163,7 +164,6 @@ fn the_roots_round_trip_with_no_iteration() {
     assert!(second.loaded("eom"), "the roots are the files'");
     let (a, b) = (first.plan.output(EomStep), second.plan.output(EomStep));
     assert_eq!(b.iterations(), a.iterations(), "the record's count");
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(a.omega()), bits(b.omega()));
     assert_eq!(bits(a.residual_norms()), bits(b.residual_norms()));
     assert_eq!(bits(a.r1()), bits(b.r1()));

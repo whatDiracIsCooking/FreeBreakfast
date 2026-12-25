@@ -37,6 +37,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Backing, bytes};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 
+use fb_core::primitives::max_abs;
 use fb_steps::{
     Casscf, CasscfCubicResponseStep, CasscfHessianResponseStep, CasscfStep, Config,
     CoreHamiltonianStep, DfHessian, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
@@ -214,7 +215,7 @@ fn its_dry_budget_holds_three_cubes_and_the_managers_lock() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_groups_match_the_harness_and_round_trip() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let (hessian, cubic) = (json("casscf_hessian.json"), json("casscf_cubic.json"));
@@ -238,9 +239,9 @@ fn the_groups_match_the_harness_and_round_trip() {
         (plan.output(CasscfHessianResponseStep).residuals().iter()).fold(0.0_f64, |l, r| l.max(*r));
     let g = plan.output(CasscfStep).gradient_norm();
     let number = |key: &str| harness[key].as_f64().expect("a number");
-    let h_max = read(case["roots"][0]["arrays"]["hessian"].as_str().unwrap())
-        .iter()
-        .fold(0.0_f64, |l, v| l.max(v.abs()));
+    let h_max = max_abs(&read(
+        case["roots"][0]["arrays"]["hessian"].as_str().unwrap(),
+    ));
     let s = number("residual_term") + 3.0 * (tau + g) * number("a_inv_norm") * 2.0 * h_max;
     let at = |x: usize, y: usize, z: usize| (x * n3 + y) * n3 + z;
     let mut failed = Vec::new();
@@ -248,7 +249,7 @@ fn the_groups_match_the_harness_and_round_trip() {
         let entry = &harness["arrays"][*key];
         let want = read(entry["file"].as_str().unwrap());
         let error_bar = entry["error_bar"].as_f64().unwrap();
-        let largest = want.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let largest = max_abs(&want);
         let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * largest + s;
         let mut gap = 0.0_f64;
         for x in 0..n3 {

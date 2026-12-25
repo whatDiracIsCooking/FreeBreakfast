@@ -34,6 +34,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 
+use fb_core::primitives::max_abs;
 use fb_steps::{
     Casscf, CasscfStep, Config, CoreHamiltonianStep, DfCubic, DfHessian, EriStep, GuessStep,
     HessianShellStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
@@ -199,8 +200,8 @@ fn the_stretched_waters_k3_matches_the_harness() {
     let error_bar = entry["error_bar"].as_f64().unwrap();
     let a_inv = harness["a_inv_norm"].as_f64().unwrap();
     let hessian = read(point["roots"][0]["arrays"]["hessian"].as_str().unwrap());
-    let max_h = common::max_abs(&hessian);
-    let largest = common::max_abs(&want);
+    let max_h = max_abs(&hessian);
+    let largest = max_abs(&want);
     let s = 3.0 * (TAU + gradient) * a_inv * 2.0 * max_h;
     let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * largest + s;
     let at = |x: usize, y: usize, z: usize| (x * n3 + y) * n3 + z;
@@ -231,7 +232,7 @@ fn the_stretched_waters_k3_matches_the_harness() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_k3_group_round_trips_through_its_file() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();

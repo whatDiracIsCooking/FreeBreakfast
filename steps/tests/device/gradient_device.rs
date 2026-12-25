@@ -240,7 +240,7 @@ fn water_in_cc_pvdz_matches_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_screen_keeps_the_gradient() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -288,7 +288,7 @@ fn the_default_screen_keeps_the_gradient() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_scf_tolerances_keep_the_gradient() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

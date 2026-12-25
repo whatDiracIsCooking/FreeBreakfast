@@ -56,6 +56,7 @@ use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Gradient, LAMBDA_ROWS, Nac, Nevpt2, run};
 
@@ -90,7 +91,7 @@ struct Said {
 /// The largest |a − b| over the largest |b|, or over 1 with `absolute`.
 fn worst(a: &[f64], b: &[f64], absolute: bool) -> f64 {
     let d = (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    let scale = b.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let scale = max_abs(b);
     if absolute { d } else { d / scale }
 }
 
@@ -314,7 +315,7 @@ fn lambda_resident_gives_the_host_steps_water() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lambda_resident_gives_the_host_steps_decapentaene() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

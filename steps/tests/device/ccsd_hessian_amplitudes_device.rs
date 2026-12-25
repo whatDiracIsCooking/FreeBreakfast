@@ -69,6 +69,9 @@
 
 use crate::common;
 
+use fb_core::primitives::max_abs;
+use fb_core::primitives::symmetrize;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan};
 use fb_steps::{
@@ -172,17 +175,12 @@ fn term(name: &str, key: &str) -> Vec<f64> {
 
 /// The largest `|m_xy − m_yx|` of the square `m`, row-major.
 fn asymmetry(m: &[f64]) -> f64 {
-    let n = m.len().isqrt();
-    (0..n)
-        .flat_map(|x| (0..x).map(move |y| (x, y)))
-        .fold(0.0, |most, (x, y)| {
-            most.max((m[x * n + y] - m[y * n + x]).abs())
-        })
+    symmetrize(&mut m.to_vec(), m.len().isqrt())
 }
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// The bound on a coordinate's t^x residual norm in `plan` at the solve's
@@ -290,7 +288,7 @@ fn miss(got: &[f64], want: &[f64], (o, v): (usize, usize)) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let mut misses = Vec::new();
@@ -308,14 +306,14 @@ fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
         let q = out.quadratic();
         assert!(q.iter().all(|x| x.is_finite()), "{name}: every Q written");
         let (skew, q_off) = (asymmetry(q), common::max_abs_difference(q, &dense_q));
-        let q_largest = common::max_abs(&dense_q);
+        let q_largest = max_abs(&dense_q);
         assert!(
             rows.iter().all(|x| x.is_finite()),
             "{name}: every row written"
         );
         let off = common::max_abs_difference(rows, &dense);
         let tau = residual(&plan, frozen, (o, v));
-        let bar = PART_BAR * common::max_abs(&dense) + RESIDUAL_COEFFICIENT * tau;
+        let bar = PART_BAR * max_abs(&dense) + RESIDUAL_COEFFICIENT * tau;
         let dense_field = dense_reference(name, "dipole_amplitudes");
         let field = out.field();
         assert!(
@@ -323,11 +321,11 @@ fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
             "{name}: every field element written"
         );
         let field_off = common::max_abs_difference(field, &dense_field);
-        let field_bar = PART_BAR * common::max_abs(&dense_field) + FIELD_RESIDUAL_COEFFICIENT * tau;
+        let field_bar = PART_BAR * max_abs(&dense_field) + FIELD_RESIDUAL_COEFFICIENT * tau;
         println!(
             "{name}: the field's block off the references' by {field_off:.2e} (its largest \
              {:.2e}, the bar {field_bar:.2e})",
-            common::max_abs(&dense_field)
+            max_abs(&dense_field)
         );
         assert!(
             field_off <= field_bar,
@@ -337,18 +335,18 @@ fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
             "{name}: t^x and t^F off the reference's by {found:.2e} (its largest {:.2e}); the part off \
              the dense script's by {off:.2e} (its largest {:.2e}, the bar {bar:.2e}); batches \
              of {} atoms, at most {iterations} iterations, max |dt| {update:.1e}",
-            common::max_abs(&want),
-            common::max_abs(&dense),
+            max_abs(&want),
+            max_abs(&dense),
             out.atoms()
         );
         println!(
             "{name}: Q's asymmetry {skew:.2e} of its largest {:.2e}; Q off the dense script's by \
              {q_off:.2e} (its largest {q_largest:.2e})",
-            common::max_abs(q)
+            max_abs(q)
         );
         misses.push((name, found, off, bar));
         assert!(
-            skew <= ASYMMETRY_BAR * common::max_abs(q),
+            skew <= ASYMMETRY_BAR * max_abs(q),
             "{name}: Q's asymmetry {skew:e}"
         );
         assert!(
@@ -373,7 +371,7 @@ fn ccsd_hessian_amplitudes_t_x_and_part_match_the_dense_script() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_amplitudes_one_atom_a_batch_and_a_load_match_one_batch() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let narrowest = |limit: u64| water(0, &format!("mem_per_gpu = {limit}\n"));

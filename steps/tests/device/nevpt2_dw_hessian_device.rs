@@ -81,6 +81,7 @@ use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{
     Casscf, CasscfStep, Config, DYNAMIC_CORRECTIONS_OFF, Hessian, Run, WEIGHT_SLOT_OFF, run,
@@ -326,14 +327,14 @@ fn the_state_matches(contraction: &str, state: usize) -> (Run, f64) {
     let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     let mut largest = 0.0_f64;
     for (name, part) in out.terms() {
-        println!("{name}: max |part| {:.6e}", common::max_abs(part));
-        largest = largest.max(common::max_abs(part));
+        println!("{name}: max |part| {:.6e}", max_abs(part));
+        largest = largest.max(max_abs(part));
     }
     let record: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path.join("hessian.json")).unwrap()).unwrap();
     let repeat = repeatability(&record, largest);
     let (ratio, at) = worst_ratio(out.total(), contraction, state, repeat);
-    let top = common::max_abs(out.total());
+    let top = max_abs(out.total());
     println!(
         "{contraction} state {state}: worst {ratio:.3} of its bar at {at} (repeatability {repeat:.2e}); \
          asymmetry {:.2e} ({:.2e} of max |H|), sum rule {:.2e}",
@@ -407,7 +408,7 @@ fn worst_full_ratio(total: &[f64], repeat: f64) -> (f64, String) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dw_sc_qd_hessian_matches_the_differences_at_state_zero() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -421,7 +422,7 @@ fn the_dw_sc_qd_hessian_matches_the_differences_at_state_zero() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dw_sc_qd_hessian_matches_the_differences_at_state_one() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -435,7 +436,7 @@ fn the_dw_sc_qd_hessian_matches_the_differences_at_state_one() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dw_sc_qd_hessian_matches_the_differences_at_state_two() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -450,7 +451,7 @@ fn the_dw_sc_qd_hessian_matches_the_differences_at_state_two() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn without_the_corrections_it_misses() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -460,7 +461,7 @@ fn without_the_corrections_it_misses() {
     let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     for (name, part) in out.terms() {
         if name.starts_with("dynamic_") {
-            assert_eq!(common::max_abs(part), 0.0, "{name} is zero in the control");
+            assert_eq!(max_abs(part), 0.0, "{name} is zero in the control");
         }
     }
     let (ratio, at) = worst_ratio(out.total(), "sc", 0, 0.0);
@@ -483,7 +484,7 @@ fn without_the_corrections_it_misses() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn without_the_corrections_it_is_the_fixed_weight_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -509,12 +510,12 @@ fn without_the_corrections_it_is_the_fixed_weight_hessian() {
                 assert!(part.iter().all(|v| v.is_finite()), "{name}: finite");
                 common::max_abs_difference(part, want)
             }
-            None if name.starts_with("dynamic_") => common::max_abs(part),
+            None if name.starts_with("dynamic_") => max_abs(part),
             None => panic!("{name}: no part of the fixed-weight chain's"),
         };
         println!(
             "{name}: max |part| {:.3e}, max |control − fixed| {difference:.3e}",
-            common::max_abs(part)
+            max_abs(part)
         );
         if difference > worst.0 {
             worst = (difference, name);
@@ -541,7 +542,7 @@ fn without_the_corrections_it_is_the_fixed_weight_hessian() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn without_the_weight_slot_it_misses() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -572,7 +573,7 @@ fn without_the_weight_slot_it_misses() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dw_pc_qd_hessian_matches_the_differences_at_state_zero() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -592,7 +593,7 @@ fn the_dw_pc_qd_hessian_matches_the_differences_at_state_zero() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dw_pc_qd_hessian_matches_the_differences_at_state_one() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -606,7 +607,7 @@ fn the_dw_pc_qd_hessian_matches_the_differences_at_state_one() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dw_pc_qd_hessian_matches_the_differences_at_state_two() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

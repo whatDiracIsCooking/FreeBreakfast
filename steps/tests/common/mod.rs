@@ -32,20 +32,21 @@
 use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
-use fb_core_gpu::device::{DeviceSlice, Stream};
+use fb_core::primitives::{triangle_len, unpack_lower};
+use fb_core_gpu::budget::{Backing, DeviceBuf, Kind, Ledger};
+use fb_core_gpu::device::Stream;
+/// The card held by one case at a time, `fb-core-gpu`'s (its feature
+/// `test-support`).
+#[allow(
+    unused_imports,
+    reason = "each test binary uses its own part of what the tests share"
+)]
+pub use fb_core_gpu::device::hold_the_card;
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
     CasscfStart, CasscfStep, CcsdStep, Config, EriManager, EriStep, HessianResponseStep, MainBus,
     Mp2Step, Run, ScfStep, plan, run,
 };
-/// The gates' fast switch, `fb_core::testing`'s, and the card held by one
-/// case at a time, `fb-core-gpu`'s (each crate's feature `test-support`).
-#[allow(
-    unused_imports,
-    reason = "each test binary uses its own part of what the tests share"
-)]
-pub use {fb_core::testing::fast_tests, fb_core_gpu::device::hold_the_card};
 
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
 pub mod centres;
@@ -820,14 +821,9 @@ pub fn scope<'r>(run: &'r Run, step: &str, name: &str) -> Option<(usize, &'r Sco
     rows.iter().enumerate().find(|(_, r)| r.name == name)
 }
 
-/// The largest `|a_i|`, 0 for none; a NaN is passed over, as by
-/// [`f64::max`].
-pub fn max_abs(a: &[f64]) -> f64 {
-    a.iter().fold(0.0, |m, v| m.max(v.abs()))
-}
-
 /// The largest `|a_i - b_i|` over the pairs of `a` and `b` (the shorter's
 /// length), 0 for none; a NaN is passed over, as by [`f64::max`].
+// Not `fb_core::testing::max_abs_diff`: that refuses unequal lengths and counts a NaN infinite.
 pub fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
 }
@@ -835,28 +831,15 @@ pub fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
 /// `buf`, on `device`, brought back on a stream of the test's own into a
 /// pinned buffer of a ledger of its own.
 pub fn download(device: i32, buf: &DeviceBuf<f64>) -> Vec<f64> {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
-    let host = ledger.budget("test").pinned::<f64>(0, buf.len());
-    let host = Stream::new(device)
-        .download(host, buf)
-        .unwrap()
-        .sync()
-        .unwrap();
-    host.to_vec()
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
+    fb_core_gpu::testing::download(&ledger.budget("test"), 0, &Stream::new(device), buf).unwrap()
 }
 
 /// The full symmetric matrix of the packed lower triangle `packed`.
 pub fn unpack(packed: &[f64], n: usize) -> Vec<f64> {
-    let mut full = vec![0.0; n * n];
-    let mut at = 0;
-    for p in 0..n {
-        for q in 0..=p {
-            full[p * n + q] = packed[at];
-            full[q * n + p] = packed[at];
-            at += 1;
-        }
-    }
+    let mut full = packed[..triangle_len(n)].to_vec();
+    full.resize(n * n, 0.0);
+    unpack_lower(n, &mut full);
     full
 }
 

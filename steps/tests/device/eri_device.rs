@@ -38,9 +38,8 @@ use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{EriStep, MainBus, MetricStep, ScfStep, plan, run};
 
-use common::{
-    ENERGY_BAR, WATER_ENERGY, amdgpu_process_vram, converged, max_abs, max_abs_difference,
-};
+use common::{ENERGY_BAR, WATER_ENERGY, amdgpu_process_vram, converged, max_abs_difference};
+use fb_core::primitives::max_abs;
 
 /// Water's B, through a ring of `ring`, at `mem_per_gpu`, and its batches.
 fn b_of(ring: usize, mem_per_gpu: u64) -> (Vec<f64>, usize) {
@@ -362,7 +361,7 @@ fn under_a_written_cap_the_run_keeps_the_rows_the_dry_budget_granted() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn with_part_of_b_resident_the_heap_holds_the_rest_and_the_dry_budget_says_so() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();

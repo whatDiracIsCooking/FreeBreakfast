@@ -22,7 +22,7 @@
 use crate::common;
 use std::marker::PhantomData;
 
-use common::max_abs;
+use fb_core::primitives::max_abs;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
@@ -139,15 +139,7 @@ fn wide() -> Wide {
 fn metric(aux: &BasisSet) -> Vec<f64> {
     let packed = fb_integrals_host::df_metric::metric(aux);
     let q = aux.nao_sphe() as usize;
-    let mut m = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            m[p + q * r] = v;
-            m[r + q * p] = v;
-        }
-    }
-    m
+    common::unpack(&packed, q)
 }
 
 /// κ(L) of the metric `m`, `q × q`: `√(λ_max / λ_min)`, each by 300 power
@@ -248,7 +240,7 @@ const FIRST_ORDER_BAR: f64 = 1e-8;
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_waters_e1_fit_terms_match_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

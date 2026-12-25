@@ -35,6 +35,7 @@ use fb_integrals::conventional::Slab;
 use fb_steps::{Eri, EriStep, Run, ScfStep};
 
 use common::ENERGY_BAR;
+use fb_core::primitives::triangle_len;
 
 /// Water's chain to the SCF under the NaN fill, `[eri]` last with
 /// `keys`.
@@ -265,7 +266,7 @@ fn the_conventional_slabs_round_trip() {
             panic!("{what}: the conventional manager");
         };
         let n_pp = a.n_pp();
-        let len = n_pp * (n_pp + 1) / 2;
+        let len = triangle_len(n_pp);
         let dir = ran.plan.bus().shared().config.output.clone().unwrap();
         println!(
             "{what}: {files:?}, {len} doubles each, {:?} rows resident",

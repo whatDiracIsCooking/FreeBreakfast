@@ -309,7 +309,7 @@ fn largest(terms: impl IntoIterator<Item = f64>) -> f64 {
 // which only the chain's own CASSCF at β reaches, another shape than the
 // run directory's.
 fn dynamic_weights_keep_each_roots_solve_and_the_weight_terms() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

@@ -40,7 +40,9 @@ use fb_steps::{
     Config, DfHessian, Hessian, OneElectronHessian, OneElectronHessianOutput, Run, Scf, run,
 };
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 
 /// The bar of one run's Hessian against another's, of its largest element:
 /// `hessian_device.rs`'s `SAME_BAR`.
@@ -56,7 +58,7 @@ const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// `file` of `run`'s output is `3 n_atom × 3 n_atom` and holds `h`, at
@@ -116,7 +118,7 @@ fn refused(text: &str, input: Option<&std::path::Path>, opening: &str, names: &s
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 /// Slow: `waters_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_one_electron_hessian_gives_the_same_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -160,7 +162,7 @@ fn waters_loaded_one_electron_hessian_gives_the_same_hessian() {
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 /// Slow: `waters_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_df_hessian_gives_the_same_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

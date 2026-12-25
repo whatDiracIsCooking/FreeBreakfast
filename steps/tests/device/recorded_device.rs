@@ -33,9 +33,9 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{CoreHamiltonianStep, EriStep, MetricStep, OverlapStep, run};
 
-use common::{
-    ENERGY_BAR, converged, data, download, energy, fast_tests, max_abs, max_abs_difference,
-};
+use common::{ENERGY_BAR, converged, data, download, energy, max_abs_difference};
+use fb_core::primitives::max_abs;
+use fb_core::testing::fast_tests;
 
 /// The bar on S, H and the metric, relative to the largest element.
 const MATRIX_BAR: f64 = 1e-12;

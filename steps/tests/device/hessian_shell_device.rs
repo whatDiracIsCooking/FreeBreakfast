@@ -23,7 +23,9 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Hessian, HessianShellOutput, HessianShellStep, Run, Scf};
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 
 /// The bar of one run's Hessian against another's, of its largest element:
 /// `hessian_device.rs`'s `SAME_BAR`.
@@ -48,7 +50,7 @@ const FILES: [&str; 7] = [
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// The seven stores of `run`.
@@ -72,7 +74,7 @@ fn stores(run: &Run) -> [Vec<f64>; 7] {
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 /// Slow: `hessian_files_device.rs`' `waters_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_store_gives_the_same_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

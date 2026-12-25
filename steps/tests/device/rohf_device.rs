@@ -43,7 +43,8 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{EriStep, ScfStep, ScfTable, run};
 
-use common::{ENERGY_BAR, max_abs, max_abs_difference};
+use common::{ENERGY_BAR, max_abs_difference};
+use fb_core::primitives::max_abs;
 
 /// The orbital energy bar, hartree.
 const EPSILON_BAR: f64 = 1e-6;
@@ -212,7 +213,7 @@ fn the_triplet_hydrogen_molecule_with_no_beta_electron_matches_pyscfs() {
 #[ignore = "tier 4: needs a GPU"]
 fn fecl6_rohf_matches_pyscf() {
     const BAR: f64 = 1e-8;
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let reference: serde_json::Value =

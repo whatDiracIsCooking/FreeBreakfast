@@ -52,7 +52,9 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 
 /// The bar of one run's cubic against another's, of its largest element:
 /// `hessian_files_device.rs`'s `SAME_BAR` for the Hessian.
@@ -68,7 +70,7 @@ const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// `file` of `run`'s output, `(3 n_atom)³`, in C order: element `(a, b,
@@ -127,7 +129,7 @@ fn round_trip<S: Step<MainBus>>(name: &str, files: &[&str], terms: impl Fn(&Run)
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_one_electron_cubic_gives_the_same_cubic() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     round_trip::<OneElectronCubicStep>(
@@ -156,7 +158,7 @@ fn waters_loaded_one_electron_cubic_gives_the_same_cubic() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_df_cubic_gives_the_same_cubic() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -188,7 +190,7 @@ fn waters_loaded_df_cubic_gives_the_same_cubic() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_cubic_response_gives_the_same_cubic() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     round_trip::<CubicResponseStep>(
@@ -327,7 +329,7 @@ fn waters_cubic_round_trips_through_its_files() {
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: the run writing the groups runs the chain.
 fn waters_cubic_writes_its_groups_apart() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();

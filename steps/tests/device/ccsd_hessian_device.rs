@@ -63,6 +63,7 @@ use crate::common;
 
 use std::marker::PhantomData;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::flow::Plan;
 use fb_steps::{
     Ccsd, CcsdHessianAmplitudesStep, Config, Gradient, Hessian, HessianResponseStep, MainBus,
@@ -143,7 +144,7 @@ fn ran(config: Config) -> Plan<MainBus> {
             "the chain in {:.1?}: CPHF residual {:.1e}, Λ's last update {:.1e}, the Z-vector's \
          residual {:.1e}, t^x's most iterations {iterations} and worst update {update:.1e}",
             start.elapsed(),
-            common::max_abs(plan.output(HessianResponseStep).residuals()),
+            max_abs(plan.output(HessianResponseStep).residuals()),
             gradient.lambda_update().expect("CCSD's field"),
             gradient.response_residual().expect("CCSD's field"),
         );
@@ -165,7 +166,7 @@ fn check(name: &str, plan: &Plan<MainBus>) {
     assert_eq!(h.total().len(), reference.len(), "{name}: 3 n_atom square");
     assert!(h.total().iter().all(|x| x.is_finite()), "{name}: finite");
     let off = common::max_abs_difference(h.total(), &reference);
-    let largest = common::max_abs(&reference);
+    let largest = max_abs(&reference);
     let want = floats(&case["frequencies"]);
     let frequencies = h.frequencies();
     let worst = common::max_abs_difference(frequencies, &want);
@@ -221,7 +222,7 @@ fn check(name: &str, plan: &Plan<MainBus>) {
         "{name}: dipole derivative {off_fd:.2e} e off the Richardson reference, {off_dense:.2e} \
          off the dense one (its largest {:.3e}); sum over atoms less the charge {sum:.2e}; \
          intensities {intensities:?}, {intensity_off:.2e} km/mol off the reference's",
-        common::max_abs(&dense)
+        max_abs(&dense)
     );
     assert!(
         off_fd <= DIPOLE_BAR,
@@ -255,7 +256,7 @@ fn ccsd_hessian_matches_the_richardson_references() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_in_cc_pvdz_matches_the_richardson_references() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -271,7 +272,7 @@ fn ccsd_hessian_in_cc_pvdz_matches_the_richardson_references() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_with_its_core_frozen_and_on_two_gpus_matches_the_references() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -297,7 +298,7 @@ fn ccsd_hessian_with_its_core_frozen_and_on_two_gpus_matches_the_references() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_of_the_ammonium_matches_the_richardson_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();

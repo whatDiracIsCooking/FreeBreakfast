@@ -32,6 +32,7 @@
 
 use crate::common;
 
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{PopulationStep, run};
@@ -75,7 +76,7 @@ fn populations<T>(case: &str, read: impl Fn(&fb_steps::PopulationOutput) -> T) -
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_populations_match_pyscf() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     the_open_shells_charges_match();
@@ -218,7 +219,7 @@ fn the_population_files_round_trip() {
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 fn the_iron_d_block_population_files_round_trip() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let iron = concat!(
@@ -240,7 +241,6 @@ fn round_trip(text: &str, name: &str) -> Value {
         ran.plan.output(PopulationStep),
         loaded.plan.output(PopulationStep),
     );
-    let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
     for (name, x, y) in [
         ("alpha", a.alpha_populations(), b.alpha_populations()),
         ("beta", a.beta_populations(), b.beta_populations()),

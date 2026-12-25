@@ -41,6 +41,7 @@ use std::path::{Path, PathBuf};
 use fb_core_gpu::budget::Backing;
 use std::marker::PhantomData;
 
+use fb_core::primitives::max_abs;
 use fb_steps::{Casscf, CasscfStep, Config, Hessian, Run, run};
 
 /// The reference, under `fb-mcscf`'s test data.
@@ -187,10 +188,10 @@ fn the_state_matches(variant: &str, scheme: &str, state: usize) {
     let (ran, path) = chain(variant, scheme, state);
     let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     for (name, part) in out.terms() {
-        println!("{name}: max |part| {:.6e}", common::max_abs(part));
+        println!("{name}: max |part| {:.6e}", max_abs(part));
     }
     let (ratio, at) = worst_ratio(out.total(), variant, scheme, state);
-    let top = common::max_abs(out.total());
+    let top = max_abs(out.total());
     println!(
         "{variant} {scheme} state {state}: worst {ratio:.3} of its bar at {at}; asymmetry \
          {:.2e} ({:.2e} of max |H|), sum rule {:.2e}",
@@ -233,7 +234,7 @@ fn the_state_matches(variant: &str, scheme: &str, state: usize) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_doublets_sc_hessian_matches_the_differences() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -249,7 +250,7 @@ fn the_doublets_sc_hessian_matches_the_differences() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_doublets_pc_hessian_matches_the_differences() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -264,7 +265,7 @@ fn the_doublets_pc_hessian_matches_the_differences() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_doublets_sc_qd_states_match_the_differences() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -281,7 +282,7 @@ fn the_doublets_sc_qd_states_match_the_differences() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_doublets_pc_qd_states_match_the_differences() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

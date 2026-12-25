@@ -30,7 +30,8 @@ use std::process::{Command, Output};
 
 use fb_core::error_handling::ErrorKind;
 
-use common::{ENERGY_BAR, WATER_ENERGY, data, max_abs, max_abs_difference};
+use common::{ENERGY_BAR, WATER_ENERGY, data, max_abs_difference};
+use fb_core::primitives::max_abs;
 
 /// The bar on S, relative to its largest element, against the first Rust
 /// path's recorded S of the same water (`tests/data/old_path_h2o_s.npy`,
@@ -241,7 +242,7 @@ fn overlap_line(out: &Output) -> String {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn overlap_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let cwd = examples_copy("example_overlap");
@@ -303,7 +304,7 @@ fn the_binary_says_whether_a_step_ran_or_loaded() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn guess_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_guess", "guess.toml");
@@ -407,7 +408,7 @@ fn rhf_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn mixed_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_mixed", "mixed.toml");
@@ -428,7 +429,7 @@ fn mixed_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn resources_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_resources", "resources.toml");
@@ -446,7 +447,7 @@ fn resources_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn rohf_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_rohf", "rohf.toml");
@@ -500,7 +501,7 @@ fn conventional_case(name: &str) -> serde_json::Value {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn conventional_rhf_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_conventional_rhf", "conventional_rhf.toml");
@@ -518,7 +519,7 @@ fn conventional_rhf_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn conventional_rohf_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_conventional_rohf", "conventional_rohf.toml");
@@ -542,7 +543,7 @@ fn conventional_rohf_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn localization_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_localization", "localization.toml");
@@ -570,7 +571,7 @@ fn localization_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn population_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_population", "population.toml");
@@ -612,7 +613,7 @@ fn population_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn stability_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_stability", "stability.toml");
@@ -652,7 +653,7 @@ fn stability_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn multipoles_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_multipoles", "multipoles.toml");
@@ -701,7 +702,7 @@ fn multipoles_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gradient_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_gradient", "gradient.toml");
@@ -751,7 +752,7 @@ fn gradient_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn mp2_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_mp2", "mp2.toml");
@@ -797,7 +798,7 @@ fn mp2_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_ccsd", "ccsd.toml");
@@ -840,7 +841,7 @@ fn ccsd_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn eom_ccsd_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_eom_ccsd", "eom_ccsd.toml");
@@ -885,7 +886,7 @@ fn eom_ccsd_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn eom_ccsd_properties_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_eom_ccsd_properties", "eom_ccsd_properties.toml");
@@ -933,7 +934,7 @@ fn eom_ccsd_properties_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_gradient_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_ccsd_gradient", "ccsd_gradient.toml");
@@ -983,7 +984,7 @@ fn ccsd_gradient_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_ccsd_hessian", "ccsd_hessian.toml");
@@ -1051,7 +1052,7 @@ fn ccsd_hessian_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casci_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casci", "casci.toml");
@@ -1094,7 +1095,7 @@ fn casci_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn rasci_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/rasscf_df.json");
@@ -1155,7 +1156,7 @@ fn rasci_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn rasscf_examples() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/rasscf_df.json");
@@ -1256,7 +1257,7 @@ fn rasscf_examples() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_examples() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     for (file, roots) in [
@@ -1324,7 +1325,7 @@ fn casscf_examples() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn caspt2_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_caspt2", "caspt2.toml");
@@ -1383,7 +1384,7 @@ fn caspt2_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn caspt2_casci_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_caspt2_casci", "caspt2_casci.toml");
@@ -1482,7 +1483,7 @@ fn multistate_record(dir: &Path, form: &str, zeta: Option<f64>) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn xms_caspt2_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_xms_caspt2", "xms_caspt2.toml");
@@ -1501,7 +1502,7 @@ fn xms_caspt2_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn xdw_caspt2_dw_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_xdw_caspt2_dw", "xdw_caspt2_dw.toml");
@@ -1520,7 +1521,7 @@ fn xdw_caspt2_dw_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn caspt2_doublet_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_caspt2_doublet", "caspt2_doublet.toml");
@@ -1542,7 +1543,7 @@ fn caspt2_doublet_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn raspt2_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/rasscf_df.json");
@@ -1602,7 +1603,7 @@ fn raspt2_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn xms_raspt2_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/rasscf_df.json");
@@ -1636,7 +1637,7 @@ fn xms_raspt2_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nevpt2_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_nevpt2", "nevpt2.toml");
@@ -1690,7 +1691,7 @@ fn nevpt2_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nevpt2_open_shell_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_nevpt2_open_shell", "nevpt2_open_shell.toml");
@@ -1734,7 +1735,7 @@ fn nevpt2_open_shell_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nevpt2_casci_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_nevpt2_casci", "nevpt2_casci.toml");
@@ -1782,7 +1783,7 @@ fn nevpt2_casci_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_examples() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     for (file, contraction, frozen, perturbers) in [
@@ -1864,7 +1865,7 @@ const UNIFORM_BAR: f64 = 1e-6;
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_uniform_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_qd_nevpt2_uniform", "qd_nevpt2_uniform.toml");
@@ -1927,7 +1928,7 @@ fn qd_nevpt2_uniform_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_uniform_gradient_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let doubles = |v: &serde_json::Value| -> Vec<f64> {
@@ -2018,7 +2019,7 @@ fn qd_nevpt2_uniform_gradient_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_uniform_nac_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let doubles = |v: &serde_json::Value| -> Vec<f64> {
@@ -2103,7 +2104,7 @@ fn qd_nevpt2_uniform_nac_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nevpt2_gradient_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_nevpt2_gradient", "nevpt2_gradient.toml");
@@ -2163,7 +2164,7 @@ fn nevpt2_gradient_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_gradient_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_qd_nevpt2_gradient", "qd_nevpt2_gradient.toml");
@@ -2221,7 +2222,7 @@ fn qd_nevpt2_gradient_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_gradient_nac_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran(
@@ -2294,7 +2295,7 @@ fn qd_nevpt2_gradient_nac_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_roots_nac_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_qd_nevpt2_roots_nac", "qd_nevpt2_roots_nac.toml");
@@ -2358,7 +2359,7 @@ fn qd_nevpt2_roots_nac_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_nac_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_qd_nevpt2_nac", "qd_nevpt2_nac.toml");
@@ -2425,7 +2426,7 @@ fn qd_nevpt2_nac_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_dw_gradient_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran(
@@ -2538,7 +2539,7 @@ fn qd_nevpt2_dw_nac_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_hessian_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_qd_nevpt2_hessian", "qd_nevpt2_hessian.toml");
@@ -2615,7 +2616,7 @@ fn qd_nevpt2_hessian_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_uniform_hessian_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran(
@@ -2693,7 +2694,7 @@ fn qd_nevpt2_uniform_hessian_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_dw_hessian_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_qd_nevpt2_dw_hessian", "qd_nevpt2_dw_hessian.toml");
@@ -2759,7 +2760,7 @@ fn qd_nevpt2_dw_hessian_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nevpt2_hessian_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_nevpt2_hessian", "nevpt2_hessian.toml");
@@ -2817,7 +2818,7 @@ fn nevpt2_hessian_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_gradient_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casscf_gradient", "casscf_gradient.toml");
@@ -2828,7 +2829,7 @@ fn casscf_gradient_example() {
     println!("gradient.json: {text}");
     let terms = json["terms"].as_object().expect("the terms");
     assert_eq!(terms.len(), 5, "{text}");
-    let largest = g.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(&g.data);
     for a in 0..3 {
         for k in 0..3 {
             let sum: f64 = (terms.values()).map(|t| t[a][k].as_f64().unwrap()).sum();
@@ -2864,7 +2865,7 @@ fn casscf_gradient_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_sa_gradient_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casscf_sa_gradient", "casscf_sa_gradient.toml");
@@ -2907,7 +2908,7 @@ fn casscf_sa_gradient_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_hessian_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casscf_hessian", "casscf_hessian.toml");
@@ -2938,7 +2939,7 @@ fn casscf_hessian_example() {
         }
     }
     let asymmetry = json["asymmetry"].as_f64().unwrap();
-    let largest = h.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(&h.data);
     let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
     assert!(
         worst <= PAIR_MEAN * asymmetry + 1e-12 * largest,
@@ -2975,7 +2976,7 @@ fn casscf_hessian_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_sa_hessian_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casscf_sa_hessian", "casscf_sa_hessian.toml");
@@ -3020,7 +3021,7 @@ fn casscf_sa_hessian_example() {
         }
     }
     let asymmetry = json["asymmetry"].as_f64().unwrap();
-    let largest = h.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(&h.data);
     let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
     assert!(
         worst <= PAIR_MEAN * asymmetry + 1e-12 * largest,
@@ -3087,7 +3088,7 @@ fn casscf_dipole_and_intensities(json: &serde_json::Value, text: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_dw_hessian_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casscf_dw_hessian", "casscf_dw_hessian.toml");
@@ -3141,7 +3142,7 @@ fn casscf_dw_hessian_example() {
         }
     }
     let asymmetry = json["asymmetry"].as_f64().unwrap();
-    let largest = h.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(&h.data);
     let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
     assert!(
         worst <= PAIR_MEAN * asymmetry + 1e-12 * largest,
@@ -3172,7 +3173,7 @@ fn casscf_dw_hessian_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_dw_gradient_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casscf_dw_gradient", "casscf_dw_gradient.toml");
@@ -3216,7 +3217,7 @@ fn casscf_dw_gradient_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_dw_nac_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casscf_dw_nac", "casscf_dw_nac.toml");
@@ -3267,7 +3268,7 @@ fn casscf_dw_nac_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_nac_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casscf_nac", "casscf_nac.toml");
@@ -3287,7 +3288,7 @@ fn casscf_nac_example() {
     let (e0, e1) = (energies[0].as_f64().unwrap(), energies[1].as_f64().unwrap());
     let gap = json["gap"].as_f64().unwrap();
     assert!(e1 > e0 && (gap - (e1 - e0)).abs() <= 1e-15, "{text}");
-    let largest = d.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(&d.data);
     for a in 0..3 {
         for k in 0..3 {
             let h = json["numerator"][a][k].as_f64().unwrap();
@@ -3324,7 +3325,7 @@ fn casscf_nac_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn mp2_gradient_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_mp2_gradient", "mp2_gradient.toml");
@@ -3365,7 +3366,7 @@ fn mp2_gradient_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn cubic_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_cubic", "cubic.toml");
@@ -3458,7 +3459,7 @@ fn cubic_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_cubic_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casscf_cubic", "casscf_cubic.toml");
@@ -3526,7 +3527,7 @@ fn casscf_cubic_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nevpt2_cubic_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     nevpt2_cubic_examples("nevpt2_cubic", "sc");
@@ -3543,7 +3544,7 @@ fn nevpt2_cubic_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nevpt2_pc_cubic_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     nevpt2_cubic_examples("nevpt2_pc_cubic", "pc");
@@ -3648,7 +3649,7 @@ fn nevpt2_cubic_examples(name: &str, contraction: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_sa_cubic_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_casscf_sa_cubic", "casscf_sa_cubic.toml");
@@ -3709,7 +3710,7 @@ fn casscf_sa_cubic_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_dw_cubic_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let started = std::time::Instant::now();
@@ -3767,7 +3768,7 @@ fn casscf_dw_cubic_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_sa_equal_cubic_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran(
@@ -3817,7 +3818,7 @@ fn casscf_sa_equal_cubic_example() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn mp2_hessian_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let dir = ran("example_mp2_hessian", "mp2_hessian.toml");
@@ -3960,7 +3961,7 @@ fn hessian_scopes(dir: &Path) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn hessian_example() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let cwd = examples_copy("example_hessian");
@@ -4236,7 +4237,7 @@ const USAGE: &str = "usage: free-breakfast <config.toml> [--budget-only]";
 /// representative.
 #[test]
 fn the_command_line_is_the_config_and_budget_only() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let cwd = workdir("refused_arguments");

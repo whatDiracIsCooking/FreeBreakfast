@@ -42,6 +42,7 @@ use fb_core::error_handling::{Error, ErrorKind};
 use fb_core_gpu::budget::Backing;
 use std::marker::PhantomData;
 
+use fb_core::testing::bits;
 use fb_steps::{Casscf, CasscfResponseStep, Config, DfGradient, Gradient, Nac, Run, run};
 
 /// Two runs' gradients, each within 1e-8 hartree/bohr of the converged
@@ -86,11 +87,6 @@ fn refused(what: &str, config: Config, backing: Backing, file: &str) -> Error {
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{what}: {error}");
     assert!(error.message.contains(file), "{what}: {error}");
     error
-}
-
-/// The bits of `x`.
-fn bits(x: &[f64]) -> Vec<u64> {
-    x.iter().map(|v| v.to_bits()).collect()
 }
 
 /// The two runs' gradients within [`GRADIENT_BAR`].
@@ -173,7 +169,7 @@ fn waters_casscf_response_round_trips_through_its_files() {
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 /// Slow: `waters_casscf_response_round_trips_through_its_files` is its fast representative.
 fn waters_casscf_df_gradient_round_trips_through_its_files() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -209,7 +205,7 @@ fn waters_casscf_df_gradient_round_trips_through_its_files() {
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 /// Slow: `waters_casscf_response_round_trips_through_its_files` is its fast representative.
 fn waters_casscf_gradient_round_trips_through_its_files() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -278,7 +274,7 @@ fn waters_casscf_gradient_round_trips_through_its_files() {
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 /// Slow: `waters_casscf_response_round_trips_through_its_files` is its fast representative.
 fn waters_casscf_nac_round_trips_through_its_files() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

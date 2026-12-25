@@ -66,7 +66,10 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
+use fb_core::primitives::triangle_len;
+use fb_core::testing::bits;
 
 /// The bar of one run's Hessian against another's, of its largest element:
 /// `hessian_device.rs`'s `SAME_BAR`.
@@ -107,7 +110,7 @@ fn the_plan_charges_the_triangle_and_refuses_it_past_the_host_cap() {
     let blocks: usize = EriManager::mo_store_lens(q, (o, v)).unwrap().iter().sum();
     let on = dry("h2o.xyz", true, None).unwrap();
     let off = dry("h2o.xyz", false, None).unwrap();
-    assert_eq!(on - off, 8 * (n_vo * (n_vo + 1) / 2 + blocks) as u64);
+    assert_eq!(on - off, 8 * (triangle_len(n_vo) + blocks) as u64);
 
     let cap = 3000;
     dry("gly5.xyz", false, Some(cap)).expect("gly5's Hessian with the key off");
@@ -118,7 +121,7 @@ fn the_plan_charges_the_triangle_and_refuses_it_past_the_host_cap() {
     let n_vo = o * v;
     for named in [
         String::from("[scf.response] explicit_orbital_hessian"),
-        format!("takes {} bytes of the host heap", 8 * n_vo * (n_vo + 1) / 2),
+        format!("takes {} bytes of the host heap", 8 * triangle_len(n_vo)),
         format!("host cap's {}", cap << 20),
     ] {
         assert!(error.message.contains(&named), "{}", error.message);
@@ -215,7 +218,7 @@ struct Found {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -265,7 +268,7 @@ fn the_key_gives_the_fitted_passes_hessian_on_one_and_two_gpus_and_forced() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_cphf_block_past_a_one_atom_batch_gives_the_same_hessian_in_fewer_triangle_passes() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let whole = skew_water(true, true, &[0], false, 2);
@@ -308,7 +311,7 @@ const FILES: [&str; 3] = ["mo_store_oo.npy", "mo_store_vo.npy", "mo_store_vv.npy
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// Water's MO store written, then loaded under the key beside the SCF it
@@ -321,7 +324,7 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_mo_store_gives_the_same_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

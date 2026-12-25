@@ -39,6 +39,8 @@ use std::time::Instant;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 use fb_steps::{
     Casscf, CasscfStep, Config, CoreHamiltonianStep, DfCubic, DfHessian, EriStep, GuessStep,
     HessianShellStep, MainBus, MetricStep, Nevpt2CubicSkeletonStep, Nevpt2ResponseStep,
@@ -115,7 +117,7 @@ fn worst(ours: &[f64], want: &[f64], bar: &[f64]) -> (f64, f64) {
     let ratio = (ours.iter().zip(want).zip(bar))
         .map(|((o, w), b)| 0.5 * (o - w).abs() / b)
         .fold(0.0_f64, f64::max);
-    (ratio, common::max_abs(want))
+    (ratio, max_abs(want))
 }
 
 /// Check (a): the skeleton and the group against the harness's arrays.
@@ -182,7 +184,6 @@ fn the_skeleton_and_k3_round_trip_through_their_files() {
     let mut config = config("load = true\n");
     config.input = Some(input);
     let plan = ran(config);
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(
         bits(plan.output(Nevpt2CubicSkeletonStep).skeleton()),
         bits(&written.0),

@@ -29,6 +29,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::Path;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, Config, Gradient, Nac, run};
 
@@ -77,11 +78,6 @@ fn rows(v: &serde_json::Value) -> Vec<f64> {
 fn off(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len());
     (a.iter().zip(b)).fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-}
-
-/// The largest |a_i|.
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 /// `case`'s `[casscf]` at its weights with the coupled solve, `tail`
@@ -170,7 +166,7 @@ fn skew_formaldehyde_coupling_by_the_coupled_solve_matches_pyscfs() {
         .expect("the pair");
     let (h, csf, total) = (rows(&want["h"]), rows(&want["csf"]), rows(&want["total"]));
     let dot: f64 = out.numerator().iter().zip(&h).map(|(x, y)| x * y).sum();
-    let (sign, size) = (dot.signum(), largest(&total));
+    let (sign, size) = (dot.signum(), max_abs(&total));
     for (what, got, want) in [
         ("the numerator", out.numerator(), &h),
         ("the CSF term", out.csf(), &csf),

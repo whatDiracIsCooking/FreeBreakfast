@@ -50,6 +50,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
@@ -72,10 +73,6 @@ fn data() -> PathBuf {
 
 fn json(file: &str) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(data().join(file)).unwrap()).unwrap()
-}
-
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
 /// The harness's case at `beta`.
@@ -148,11 +145,11 @@ fn config_of(case: &serde_json::Value) -> Config {
 /// The run's S ("The residuals") at its τ, the CP columns' and z^x's
 /// largest unreduced residual.
 fn residual_estimate(run: &Run) -> f64 {
-    let cp = largest(run.plan.output(CasscfHessianResponseStep).residuals());
+    let cp = max_abs(run.plan.output(CasscfHessianResponseStep).residuals());
     let response = run.plan.output(CasscfCubicResponseStep);
-    let tau = cp.max(largest(response.zx_residuals()));
+    let tau = cp.max(max_abs(response.zx_residuals()));
     let g = run.plan.output(CasscfStep).gradient_norm();
-    let h = largest(run.plan.output(Hessian::<Casscf>(PhantomData)).total());
+    let h = max_abs(run.plan.output(Hessian::<Casscf>(PhantomData)).total());
     3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * h
 }
 
@@ -186,7 +183,7 @@ fn root_is_term_matches_the_harness(beta: f64) {
     let want: Vec<f64> = d.iter().zip(&a).map(|(d, a)| d + a).collect();
     let s = residual_estimate(&run);
     let bar =
-        2.0 * (d_bar + a_bar) + case["residual_term"].as_f64().unwrap() + s + FIT * largest(&want);
+        2.0 * (d_bar + a_bar) + case["residual_term"].as_f64().unwrap() + s + FIT * max_abs(&want);
     // The harness's x + n (y + n z) against the run's (x n + y) n + z.
     let off = (0..n).fold(0.0_f64, |l, at| {
         let (x, y, z) = (at % n3, at / n3 % n3, at / (n3 * n3));
@@ -194,7 +191,7 @@ fn root_is_term_matches_the_harness(beta: f64) {
     });
     println!(
         "T_I at β = {beta}: off {off:.3e} of {:.3e}, bar {bar:.3e} (S {s:.2e}), {:.3} of the bar",
-        largest(&want),
+        max_abs(&want),
         off / bar
     );
     assert!(off <= bar, "T_I: {:.2} of its bar", off / bar);
@@ -212,7 +209,7 @@ fn the_total_matches_the_harness(run: &Run, case: &serde_json::Value, s_bar: f64
     let bar = 2.0 * error_bar
         + case["residual_term"].as_f64().unwrap()
         + s_bar
-        + FIT * largest(&want)
+        + FIT * max_abs(&want)
         + cubic.asymmetry();
     // The harness's x + n (y + n z) against the run's (x n + y) n + z.
     let off = (want.iter().enumerate()).fold(0.0_f64, |l, (at, w)| {
@@ -221,7 +218,7 @@ fn the_total_matches_the_harness(run: &Run, case: &serde_json::Value, s_bar: f64
     });
     println!(
         "the total: off {off:.3e} of {:.3e}, bar {bar:.3e}, {:.3} of the bar",
-        largest(&want),
+        max_abs(&want),
         off / bar
     );
     assert!(off <= bar, "the total: {:.2} of its bar", off / bar);
@@ -233,8 +230,8 @@ fn each_roots_path_matches_the_harness(run: &Run, case: &serde_json::Value, s_ba
     let n3 = 3 * run.plan.bus().shared().dims.n_atom;
     let nx = n3 + 3;
     let roots = run.plan.output(CasscfCubicRootsStep);
-    let cp = largest(run.plan.output(CasscfHessianResponseStep).residuals());
-    let residual = cp.max(largest(
+    let cp = max_abs(run.plan.output(CasscfHessianResponseStep).residuals());
+    let residual = cp.max(max_abs(
         run.plan.output(CasscfCubicResponseStep).zx_residuals(),
     ));
     let number = |key: &str| case[key].as_f64().expect(key);
@@ -268,11 +265,11 @@ fn each_roots_path_matches_the_harness(run: &Run, case: &serde_json::Value, s_ba
         let (want, error_bar) = array(case, key);
         assert_eq!(got.len(), want.len(), "{key}'s length");
         let bar =
-            2.0 * error_bar + (vectors + 3.0 * solves) * covector + FIT * largest(&want) + point;
+            2.0 * error_bar + (vectors + 3.0 * solves) * covector + FIT * max_abs(&want) + point;
         let off = (got.iter().zip(&want)).fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
         println!(
             "{key}: off {off:.3e} of {:.3e}, bar {bar:.3e}, {:.3} of the bar",
-            largest(&want),
+            max_abs(&want),
             off / bar
         );
         assert!(off <= bar, "{key}: {:.2} of its bar", off / bar);
@@ -290,7 +287,7 @@ fn each_roots_third_matches_the_harness(run: &Run, case: &serde_json::Value, s_b
     assert_eq!(r, 2, "two roots' D_xyz E_s");
     let (want, error_bar) = array(case, "de_xyz");
     let bar =
-        2.0 * error_bar + case["residual_term"].as_f64().unwrap() + s_bar + FIT * largest(&want);
+        2.0 * error_bar + case["residual_term"].as_f64().unwrap() + s_bar + FIT * max_abs(&want);
     for s in 0..r {
         // The harness's s + r (x + n (y + n z)) against the run's root s
         // at (x n + y) n + z.
@@ -317,7 +314,7 @@ fn each_roots_third_matches_the_harness(run: &Run, case: &serde_json::Value, s_b
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn root_is_term_through_the_chain_matches_the_harness_at_beta_10() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     root_is_term_matches_the_harness(10.0);

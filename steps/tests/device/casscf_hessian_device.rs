@@ -103,6 +103,7 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use std::marker::PhantomData;
 
+use fb_core::primitives::max_abs;
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, DfHessian, EriStep,
     GuessStep, Hessian, HessianShellStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep,
@@ -298,10 +299,6 @@ fn ran(config: Config) -> (Arrays, usize, Plan<MainBus>) {
     (arrays, atoms, plan)
 }
 
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 fn gap(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len(), "lengths");
     a.iter()
@@ -315,7 +312,7 @@ fn gap(a: &[f64], b: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -355,7 +352,7 @@ fn the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width() {
     let off = gap(&exy, &want);
     println!(
         "E_xy: {off:.3e} of max {:.4e} hartree/bohr² (bar {EXY_BAR:.0e})",
-        largest(&want)
+        max_abs(&want)
     );
     assert!(off <= EXY_BAR, "E_xy is off by {off:e}");
     drop(plan);
@@ -381,7 +378,7 @@ fn the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width() {
     );
     drop(plan);
     for ((name, a), (_, b)) in whole.iter().zip(&runs) {
-        let (off, top) = (gap(a, b), largest(a));
+        let (off, top) = (gap(a, b), max_abs(a));
         println!("{name}: runs of {atoms} off by {off:.3e} of max {top:.4e}");
         assert!(
             off <= RUNS_BAR * top,
@@ -485,7 +482,7 @@ fn the_stretched_waters_hessian_matches_the_fixture() {
         let off = gap(got, &want);
         println!(
             "{name}: {off:.3e} of max {:.4e} hartree/bohr² (bar {TOTAL_BAR:.0e})",
-            largest(&want)
+            max_abs(&want)
         );
         assert!(off <= TOTAL_BAR, "{name} is off by {off:e}");
     }
@@ -638,7 +635,7 @@ fn formaldehyde_along_the_direction(name: &str, root: usize) {
     println!(
         "{name} root {root}: H·d {off:.3e} of max {:.4e} (bar {bar:.3e}, the estimate \
          {estimate:.1e}); asymmetry {:.2e}, sum rule {:.2e}",
-        largest(&want),
+        max_abs(&want),
         hessian.asymmetry(),
         hessian.sum_rule()
     );
@@ -739,7 +736,7 @@ fn dipole_derivative_matches(name: &str, root: usize, got: &[f64]) {
          over atoms {sum:.2e} e",
         worst.0,
         worst.1,
-        largest(&reference)
+        max_abs(&reference)
     );
     assert!(
         sum < DIPOLE_SUM_BAR,
@@ -844,7 +841,7 @@ fn field_matches_its_definitions(
         );
         let want = product(n, (&h, false), (&gamma, false));
         let got = &df.fock()[(n3 + k) * n2..][..n2];
-        let (off, top) = (gap(got, &want), largest(&want));
+        let (off, top) = (gap(got, &want), max_abs(&want));
         worst = worst.max(off / top);
         assert!(
             off <= FIELD_FOCK_BAR * top,
@@ -1046,8 +1043,8 @@ fn sa_total_matches_the_fixture(name: &str, root: usize) {
         "{name} root {root}: total {off:.3e} of max {:.4e} (bar {TOTAL_BAR:.0e}), against \
          `relaxed_fd` {off_fd:.3e} (bar {FD_BAR:.0e}); the rotation term's largest {:.3e}; \
          asymmetry {asymmetry:.3e}, sum rule {sum_rule:.3e}",
-        largest(&want),
-        largest(rotation.1)
+        max_abs(&want),
+        max_abs(rotation.1)
     );
     let response = run.plan.output(CasscfHessianResponseStep);
     let residual = (response.residuals().iter()).fold(0.0_f64, |l, r| l.max(*r));

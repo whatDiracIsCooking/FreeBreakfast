@@ -60,6 +60,7 @@ use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Gradient, run};
@@ -165,7 +166,7 @@ fn matches_pyscf(name: &str, fixture: &str) {
         let worst = (got.iter().zip(&want))
             .map(|(g, w)| (g - w).abs())
             .fold(0.0_f64, f64::max);
-        let size = want.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let size = max_abs(&want);
         println!("{name}: {term:17} off {worst:.2e} (max |g| {size:.2e})");
         assert!(worst <= TERM_BAR, "{name}: {term} is off by {worst:e}");
     }
@@ -253,7 +254,7 @@ fn state_average(
     for (term, rows) in want {
         let got = terms.iter().find(|(n, _)| n == term).expect("the term").1;
         let worst = off(got, rows);
-        let size = rows.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let size = max_abs(rows);
         println!("{name} root {root}: {term:17} off {worst:.2e} (max |g| {size:.2e})");
         assert!(
             worst <= bar,

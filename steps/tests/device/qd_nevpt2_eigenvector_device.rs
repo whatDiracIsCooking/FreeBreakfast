@@ -235,7 +235,7 @@ fn doubles(value: &serde_json::Value) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -269,7 +269,7 @@ fn h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_skew_sa3_every_pair_and_each_states_gradient_are_the_differences() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let reference = carried(&format!("qd_nevpt2_nac/coupling/{CASE}.json"));

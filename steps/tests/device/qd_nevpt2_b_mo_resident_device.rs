@@ -269,7 +269,7 @@ fn b_mo_resident_gives_the_host_steps_water() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn b_mo_resident_gives_the_host_steps_decapentaene() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

@@ -96,6 +96,8 @@ use crate::common;
 use std::marker::PhantomData;
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Plan, Step};
 use fb_steps::{
@@ -196,7 +198,7 @@ fn check(name: &str, plan: &Plan<MainBus>) {
     assert_eq!(h.total().len(), reference.len(), "{name}: 3 n_atom square");
     assert!(h.total().iter().all(|x| x.is_finite()), "{name}: finite");
     let off = common::max_abs_difference(h.total(), &reference);
-    let largest = common::max_abs(&reference);
+    let largest = max_abs(&reference);
     let want = floats(&case["frequencies"]);
     let frequencies = h.frequencies();
     println!(
@@ -207,7 +209,7 @@ fn check(name: &str, plan: &Plan<MainBus>) {
         h.asymmetry() / largest,
         h.sum_rule(),
         plan.output(HessianResponseStep).sweeps(),
-        common::max_abs(plan.output(HessianResponseStep).residuals()),
+        max_abs(plan.output(HessianResponseStep).residuals()),
     );
     assert!(off <= REFERENCE_BAR, "{name}: {off:e} off the reference");
     assert!(
@@ -245,7 +247,7 @@ fn check(name: &str, plan: &Plan<MainBus>) {
         "{name}: dipole derivative {off:.2e} e off the Richardson reference (max {:.3e}), its \
          sum over the atoms {sum:.2e} off the charge; intensities {got:?}, {worst:.2e} km/mol \
          off the reference's",
-        common::max_abs(&reference)
+        max_abs(&reference)
     );
     assert!(
         off <= DIPOLE_REFERENCE_BAR,
@@ -326,7 +328,7 @@ fn waters_hessian_matches_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_hessian_with_its_core_frozen_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -345,7 +347,7 @@ fn waters_hessian_with_its_core_frozen_matches_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ammoniums_hessian_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -362,7 +364,7 @@ fn ammoniums_hessian_matches_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn carbon_monoxides_hessian_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -399,7 +401,7 @@ fn the_three_parts_sum_to_the_total() {
         // formed again: the adds' rounding; the other two the steps' own.
         let off = common::max_abs_difference(term, step);
         assert!(
-            off <= TERMS_BAR * common::max_abs(step),
+            off <= TERMS_BAR * max_abs(step),
             "{name}: the steps' part, {off:e}"
         );
         sum.iter_mut().zip(term).for_each(|(s, t)| *s += t);
@@ -424,7 +426,7 @@ fn the_three_parts_sum_to_the_total() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -446,10 +448,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
     for (what, config) in [("the narrowest batches", narrow), ("two GPUs", two)] {
         let plan = common::planned_and_run(config);
         let got = plan.output(Hessian::<Mp2>(PhantomData)).total().to_vec();
-        let (off, largest) = (
-            common::max_abs_difference(&got, &want),
-            common::max_abs(&want),
-        );
+        let (off, largest) = (common::max_abs_difference(&got, &want), max_abs(&want));
         println!("{what}: {off:.2e} off the plain run, of {largest:.3e}");
         assert!(got.iter().all(|x| x.is_finite()), "{what}: finite");
         assert!(off <= PLACEMENT_BAR * largest, "{what}: {off:e}");
@@ -459,7 +458,7 @@ fn the_narrowest_batches_and_two_gpus_give_the_plain_hessian() {
             .to_vec();
         let (off, largest) = (
             common::max_abs_difference(&got, &want_dipole),
-            common::max_abs(&want_dipole),
+            max_abs(&want_dipole),
         );
         println!("{what}: dipole derivative {off:.2e} off the plain run's, of {largest:.3e}");
         assert!(off <= PLACEMENT_BAR * largest, "{what}: dipole {off:e}");
@@ -492,7 +491,7 @@ const KEPT_FILES: [&str; 7] = [
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_loaded_hessian_response_gives_the_same_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -543,7 +542,7 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
         ran.plan.output(Hessian::<Mp2>(PhantomData)),
         again.plan.output(Hessian::<Mp2>(PhantomData)),
     );
-    let largest = common::max_abs(want.total());
+    let largest = max_abs(want.total());
     let off = common::max_abs_difference(got.total(), want.total());
     println!(
         "water, response loaded: max |H_loaded - H| = {off:.2e} of max |H| {largest:.4} \
@@ -583,7 +582,7 @@ fn a_loaded_hessian_response_gives_the_same_hessian() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_triangle_gives_the_mo_store_s_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -615,15 +614,10 @@ fn the_default_triangle_gives_the_mo_store_s_hessian() {
             got.dipole_derivative(),
         ),
     ] {
-        let (off, largest) = (common::max_abs_difference(got, want), common::max_abs(want));
+        let (off, largest) = (common::max_abs_difference(got, want), max_abs(want));
         println!("{what}: the MO store's {off:.2e} off the triangle's, of {largest:.3e}");
         assert!(off <= PLACEMENT_BAR * largest, "{what}: {off:e}");
     }
-}
-
-/// The bits of `a`.
-fn bits(a: &[f64]) -> Vec<u64> {
-    a.iter().map(|x| x.to_bits()).collect()
 }
 
 /// Step `S`'s round trip over `files` (`common::round_trip`), then
@@ -643,7 +637,7 @@ fn round_trip_part<S: Step<MainBus>>(name: &str, files: &[&str]) -> (Run, Run) {
             .total()
             .to_vec()
     };
-    let largest = common::max_abs(&h(&ran));
+    let largest = max_abs(&h(&ran));
     let off = common::max_abs_difference(&h(&loaded), &h(&ran));
     println!(
         "water, {} loaded: max |H_loaded - H| = {off:.2e} of max |H| {largest:.4}",
@@ -660,7 +654,7 @@ fn round_trip_part<S: Step<MainBus>>(name: &str, files: &[&str]) -> (Run, Run) {
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 /// Slow: `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_mp2_hessian_amplitudes_gives_the_same_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -693,7 +687,7 @@ fn waters_loaded_mp2_hessian_amplitudes_gives_the_same_hessian() {
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 /// Slow: `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_mp2_hessian_response_gives_the_same_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -721,7 +715,7 @@ fn waters_loaded_mp2_hessian_response_gives_the_same_hessian() {
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 /// Slow: `waters_mp2_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_df_hessian_gives_the_same_hessian() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -806,13 +800,13 @@ fn waters_mp2_hessian_round_trips_through_its_files() {
             "dipole derivative",
             b.dipole_derivative(),
             a.dipole_derivative(),
-            PLACEMENT_BAR * common::max_abs(a.dipole_derivative()),
+            PLACEMENT_BAR * max_abs(a.dipole_derivative()),
         ),
         (
             "polarizability",
             b.polarizability(),
             a.polarizability(),
-            PLACEMENT_BAR * common::max_abs(a.polarizability()),
+            PLACEMENT_BAR * max_abs(a.polarizability()),
         ),
         (
             "intensities",

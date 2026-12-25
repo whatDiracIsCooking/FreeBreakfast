@@ -205,7 +205,7 @@ fn matches_openmolcas(reference: &Reference) {
 // DF-(RO)HF and DF-RASSCF reach from the config; the comparison of the
 // whole chain against an outside program is the case's subject.
 fn the_ras_rows_match_openmolcas() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let cation = common::geometry("caspt2_outside/nh3.xyz");

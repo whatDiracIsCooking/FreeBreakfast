@@ -38,6 +38,7 @@ use crate::common;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, PASS_AN_ADJOINT, run};
 
@@ -68,7 +69,7 @@ fn compare(shared: &Path, apart: &Path, bar: f64) {
         let npy = |dir: &Path| fb_io::npy::read_npy(&dir.join(file)).unwrap();
         let (want, got) = (npy(apart), npy(shared));
         assert_eq!(want.shape, got.shape, "{file}: one shape");
-        let scale = (want.data.iter()).fold(0.0_f64, |l, x| l.max(x.abs()));
+        let scale = max_abs(&want.data);
         let off = (want.data.iter().zip(&got.data)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
         println!(
             "{file} {:?}: the shared pass off a pass an adjoint by {off:.1e}, {:.1e} of its \
@@ -127,7 +128,7 @@ fn h8_rings_shared_pass_is_a_pass_an_adjoint() {
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: one converged SA(2)-CASSCF of the case's own, which both plans load.
 fn decapentaenes_shared_pass_is_a_pass_an_adjoint() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

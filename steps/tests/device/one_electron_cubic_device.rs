@@ -52,7 +52,9 @@ use fb_steps::{
     ScfStep,
 };
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::dense::matmul;
+use fb_core::primitives::max_abs;
 
 /// E2 against the difference, and the batched store against the whole,
 /// of each term's largest element.
@@ -84,19 +86,6 @@ fn executed(edit: impl FnOnce(&mut Config)) -> (Plan<MainBus>, Vec<StepTime>) {
     let times = plan.execute(&executor).expect("the chain and the step run");
     assert!(plan.output(ScfStep).converged());
     (plan, times)
-}
-
-/// `A B`, `n × n` column-major.
-fn product(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
-    let mut c = vec![0.0; n * n];
-    for q in 0..n {
-        for k in 0..n {
-            for p in 0..n {
-                c[p + n * q] += a[p + n * k] * b[k + n * q];
-            }
-        }
-    }
-    c
 }
 
 /// `Aᵀ`, `n × n` column-major.
@@ -184,7 +173,7 @@ fn the_skew_waters_one_electron_cubic_terms_match_their_definitions() {
     let layout = store.layout();
     let every = 0..shared.dims.n_atom;
     let ct = transpose(n, c);
-    let to_ao = |m: &[f64]| product(n, &product(n, c, m), &ct);
+    let to_ao = |m: &[f64]| matmul(&matmul(c, m, n, n, n), &ct, n, n, n);
     let hessians = |dm: &[f64], wm: &[f64]| {
         let (mut t, mut v, mut s) = (vec![0.0; x3 * x3], vec![0.0; x3 * x3], vec![0.0; x3 * x3]);
         layout.contract_invariant(store.kinetic(), every.clone(), dm, &mut t);
