@@ -241,6 +241,34 @@ OMP_NUM_THREADS=8 uv run --frozen --group tools python $D/reference.py \
     $D/h2co.xyz cc-pvdz h2co_cc-pvdz
 ```
 
+## The overlap between two bases (`overlap_mixed/`)
+
+libcint's Cartesian `gto.intor_cross('int1e_ovlp')` between two bases of
+water, for `tests/host/overlap_mixed.rs`, so the test needs no PySCF.
+Byte for byte `cpp-final:test/gtest/data/overlap_mixed/`, which
+`tools/extract_integral_golden.py` took from FelizJueves's oracle fixtures
+(each file's `source` and `provenance` name the revision and the command).
+
+| File | What |
+|---|---|
+| `h2o_sto3g_x_631g.json` | Rows STO-3G, columns 6-31G, one geometry |
+| `h2o_sto3g_x_631g_moved.json` | The same rows, columns 6-31G displaced and distorted, no column shell on a row shell's center |
+| `h2o_sto3g_x_ccpvdz.json` | The same rows, columns cc-pVDZ, d shells included |
+
+Each holds both bases as shells, in bohr, with the coefficients libcint
+used (its radial normalization folded in), and the `rows × cols` values,
+row-major. The test reads the shells as given, so the two sides compute the
+same thing with no basis digits, coordinates or norms to pin, and carries
+the Cartesian values to the spherical layout by each basis's
+`spherical_transform_matrix`.
+
+### A new reference
+
+FelizJueves's `PYTHONPATH=test uv run --group oracle python -m
+oracle.generate --regenerate <fixture>`, from its checkout
+(`deps/FelizJueves`), then the fixture's `rows`, `cols` and
+`int1e_ovlp_cross` kept.
+
 ## The plane-wave integrals (`plane_wave/`)
 
 PySCF's `<m| cos(s·r) |n>` and `<m| sin(s·r) |n>` from `ft_aopair`, the
