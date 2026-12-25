@@ -43,7 +43,8 @@ use fb_core_gpu::testing;
 
 use super::orbital_hessian::{build, cuts, product};
 use super::{EriManager, GPU0, GpuState};
-use crate::conventional::{cut_batches, largest_block, pidx, runs_by_area};
+use crate::conventional::{cut_batches, largest_block, runs_by_area};
+use fb_core::primitives::lower_index as pidx;
 
 const OCC: usize = 3;
 const VIR: usize = 7;

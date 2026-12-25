@@ -98,8 +98,8 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    DeviceSlice, DeviceSliceMut, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part, part,
+    part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -108,11 +108,6 @@ use fb_integrals_host::pool::HostPool;
 
 use super::{CubicE1Buffers, EriDims, EriManager, FirstDerivatives, ResidentScratch, sum_splits};
 
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
 /// gpu0, where every buffer of the call lives.
 const GPU0: usize = 0;
 

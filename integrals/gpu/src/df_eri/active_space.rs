@@ -11,16 +11,11 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, LockId, ManagerId, Span};
-use fb_core_gpu::device::{
-    DeviceSlice, Part, PartMut, part, part_mut, split_at_mut, wwr_blas_operation,
-};
+use fb_core_gpu::device::{DeviceSlice, OP_N, OP_T, Part, PartMut, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 
 use super::layout::Regions;
 use super::{Density, EriDims, EriManager, GPU0, JkSum};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// What [`EriManager::active_space`] leaves on gpu0 beside E_core, each
 /// column-major and in the layouts of `cpp-final:src/integrals/active_space`.
@@ -341,24 +336,15 @@ impl EriManager {
             } else {
                 gpu.stream().copy_device(&mut *f, &h)?;
             }
-            let mut ft = part_mut(&mut *t, 0, n * a);
-            gpu.gemm(
-                OP_N, OP_N, ni, ai, ni, 1.0, &*f, ni, &act, ni, 0.0, &mut ft, ni,
-            )?;
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ai,
-                ai,
-                ni,
-                1.0,
-                &act,
-                ni,
-                &part(&*t, 0, n * a),
-                ni,
-                0.0,
+            fb_recipes::congruence(
+                gpu,
+                (a, n, n, a),
+                (OP_T, &act),
+                &*f,
+                (OP_N, &act),
+                (1.0, 0.0),
+                &mut part_mut(&mut *t, 0, n * a),
                 &mut into.h_eff,
-                ai,
             )?;
             // E_core's sum: g ← h + F = 2h + G, then Σ C_core ∘ (g C_core).
             if n_core > 0 {
@@ -410,25 +396,16 @@ impl EriManager {
             let gpu = held.gpu(GPU0);
             let block = n_mo * n_mo;
             for ((u, v), j) in pairs(a).zip(j.iter()) {
-                let mut jc = part_mut(&mut *t, 0, n * n_mo);
-                gpu.gemm(
-                    OP_N, OP_N, ni, mi, ni, 1.0, j, ni, &all, ni, 0.0, &mut jc, ni,
-                )?;
                 let at = block * (u + a * v);
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    mi,
-                    mi,
-                    ni,
-                    1.0,
-                    &all,
-                    ni,
-                    &part(&*t, 0, n * n_mo),
-                    ni,
-                    0.0,
+                fb_recipes::congruence(
+                    gpu,
+                    (n_mo, n, n, n_mo),
+                    (OP_T, &all),
+                    j,
+                    (OP_N, &all),
+                    (1.0, 0.0),
+                    &mut part_mut(&mut *t, 0, n * n_mo),
                     &mut part_mut(&mut into.ppaa, at, block),
-                    mi,
                 )?;
                 if u != v {
                     // Block (v, u) is block (u, v), and lies before it.

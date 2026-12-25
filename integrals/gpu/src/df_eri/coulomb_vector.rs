@@ -13,22 +13,20 @@ use std::sync::PoisonError;
 use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{LockId, ManagerId};
+use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    DeviceSlice, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_T, Part, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{gather_tables, packed_gather};
 
 use super::fragments::broadcast;
-use super::layout::{Regions, widest};
+use super::layout::Regions;
 use super::manager::GpuState;
 use super::pass::pair_columns;
 use super::{EriDims, EriManager, GPU0};
-
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The ERI buffer and its staging during the call, at aux batches of at
 /// most `rows` rows: the gather weights (the J/K call's first region,
@@ -86,7 +84,7 @@ fn batch_width(d: &EriDims, jk_width: usize, room: (usize, usize)) -> Option<usi
     let most = jk_width
         .min(i32::MAX as usize / (d.n_ao * d.n_ao).max(1))
         .max(1);
-    let w = widest(1, most, &fits);
+    let w = widest_in(1, most, &fits).unwrap_or(1);
     fits(w).then_some(w)
 }
 
@@ -322,10 +320,10 @@ impl EriManager {
         let qi = q as i32;
         fb_recipes::trsm(
             gpu0,
-            wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-            wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
+            LEFT,
+            LOWER,
             OP_T,
-            wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
+            NON_UNIT,
             qi,
             1,
             1.0,
@@ -398,9 +396,8 @@ fn gpu_vector(
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then the gemv
     // into its rows of u.
-    let mut p0 = share.start;
-    while p0 < share.end {
-        let rows = rows_max.min(share.end - p0);
+    for cut in chunk_ranges(share.start..share.end, rows_max) {
+        let (p0, rows) = (cut.start, cut.len());
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
         if here > 0 {
             packed_gather(
@@ -448,7 +445,6 @@ fn gpu_vector(
         if let Some(packed_up) = packed_up {
             h_packed = Some(ring_wait!(packed_up)?);
         }
-        p0 += rows;
     }
     drop(gather);
     // u down on the ring stream, forked behind the last batch's compute.

@@ -8,18 +8,18 @@ use std::ops::Range;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::le;
-
-use super::pidx;
+use fb_core::primitives::lower_index;
 
 /// The rows of the packed pairs where each shell's row block starts, in
 /// order, and `n_pp` last: shell `s`'s rows are the pairs `(m, n)` whose
-/// larger AO `m` is one of its functions, `pidx(a, 0)..pidx(a + w, 0)` for
-/// its first AO `a` and its `w` functions. A row batch is a run of these
+/// larger AO `m` is one of its functions,
+/// `lower_index(a, 0)..lower_index(a + w, 0)` for its first AO `a` and its
+/// `w` functions. A row batch is a run of these
 /// blocks ("The build").
 pub(crate) fn shell_rows(basis: &BasisSet) -> Vec<usize> {
     (0..basis.nshells())
-        .map(|s| pidx(basis.ao_offset_sphe(s) as usize, 0))
-        .chain(std::iter::once(pidx(basis.nao_sphe() as usize, 0)))
+        .map(|s| lower_index(basis.ao_offset_sphe(s) as usize, 0))
+        .chain(std::iter::once(lower_index(basis.nao_sphe() as usize, 0)))
         .collect()
 }
 

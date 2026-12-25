@@ -43,10 +43,10 @@ use fb_core_gpu::testing;
 use fb_integrals_sys::pack_lower;
 
 use super::pass::{pass, pass_layout};
-use super::pidx;
 use super::rows::{GpuRows, cut_batches, largest_block, runs_by_area, shell_rows};
 use crate::df_eri::GPU0;
 use crate::df_eri::GpuState;
+use fb_core::primitives::lower_index as pidx;
 
 /// The bar, relative to the largest element of each J.
 const BAR: f64 = 1e-10;

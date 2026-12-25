@@ -58,8 +58,9 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 
-use super::{ConventionalManager, Slab, pidx};
+use super::{ConventionalManager, Slab};
 use crate::df_eri::{Density, EriDims, GPU0, JkSum};
+use fb_core::primitives::lower_index as pidx;
 
 /// The bar, relative to the slab's largest element.
 const BAR: f64 = 1e-10;

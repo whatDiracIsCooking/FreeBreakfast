@@ -11,14 +11,15 @@ use std::sync::PoisonError;
 use contracts::{debug_requires, requires};
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
+use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{
     DeviceBuf, DeviceScratch, DeviceTenant, Layout, LockId, ManagerId, PinnedBuf, PinnedTenant,
-    Span,
+    Span, widest_in,
 };
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, PartMut, part, part_mut,
-    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part,
+    PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -26,10 +27,11 @@ use fb_integrals_sys::{
     FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS, FB_THREE_CENTER_DERIVATIVE_CELL_TARGET, gather_tables,
     packed_gather, three_center_derivative_class, three_center_derivative_stack,
 };
+use fb_recipes::Parity;
 
 use super::fragments::broadcast;
 use super::gradient::{Carved, GpuRecords, ResidentScratch, aux_funcs, launches, records};
-use super::layout::{Regions, scratch_layout_past, widest};
+use super::layout::{Regions, scratch_layout_past};
 use super::manager::GpuState;
 use super::pass::pair_columns;
 use super::split::Split;
@@ -41,9 +43,6 @@ use crate::records::{BraRecords, class_of};
 pub(super) const CELL_FIELDS: usize = FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS as usize;
 /// The sub-cells one `ssxeri3` launch is cut toward, its launcher's.
 const CELL_TARGET: usize = FB_THREE_CENTER_DERIVATIVE_CELL_TARGET as usize;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The ERI buffer and its staging during a derivative J/K, at aux batches
 /// of `rows` rows of B and runs of `atoms` atoms: the gather weights (the
@@ -263,9 +262,8 @@ pub(super) fn walk_b(
     let (gather, tables_up) = gather_tables(up, (n, n_col), h_t, t_dev)?;
     drop(ring_wait!(tables_up)?);
     let mut h_packed = Some(pinned.tenant(&p.span::<f64>(h_packed, rows * n_col)));
-    let mut p0 = share.start;
-    while p0 < share.end {
-        let r = rows.min(share.end - p0);
+    for cut in chunk_ranges(share.start..share.end, rows) {
+        let (p0, r) = (cut.start, cut.len());
         let here = (share.start + on_card).saturating_sub(p0).min(r);
         if here > 0 {
             packed_gather(
@@ -300,7 +298,6 @@ pub(super) fn walk_b(
         if let Some(packed_up) = packed_up {
             h_packed = Some(ring_wait!(packed_up)?);
         }
-        p0 += r;
     }
     drop(gather);
     ring.record_join()?;
@@ -803,11 +800,7 @@ fn fit_block(
         )
     })?;
     drop(theirs);
-    let (side, lower, non_unit) = (
-        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
-    );
+    let (side, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
     if several {
         if gamma {
             sum_onto_gpu0(gpus, state, (&l.r, &l.p, l.h_x), (l.dv[i], 0, q), dv)?;
@@ -925,20 +918,7 @@ fn contract_block(
             let xk = part(x, k * n2 * nb, n2 * nb);
             // E, X[k] transposed: at r + n c + n² p it is
             // X[k][c][r][p], the derivative on the column's centre.
-            gpu.geam(
-                OP_T,
-                OP_T,
-                n2i,
-                nbi,
-                1.0,
-                &xk,
-                nbi,
-                0.0,
-                &xk,
-                nbi,
-                &mut part_mut(&mut *e, 0, n2 * nb),
-                n2i,
-            )?;
+            fb_recipes::transpose(gpu, (nb, n2, 1), &xk, &mut part_mut(&mut *e, 0, n2 * nb))?;
             let ek = part(e, 0, n2 * nb);
             // [P on A]: the block's own atom, in the run.
             {
@@ -1009,14 +989,12 @@ fn contract_block(
     // against B's rows of c packed, at p + nc (i + o n'),
     // the block's functions `nc` at a time, at most the
     // largest atom's, which the packed rows' room holds.
-    for c0 in (0..nb).step_by(nb_max) {
-        let nc = nb_max.min(nb - c0);
+    for cut in chunk_ranges(0..nb, nb_max) {
+        let (c0, nc) = (cut.start, cut.len());
         let nci = nc as i32;
         let cc = part(cf, p0 + c0, q * onr - p0 - c0);
         let onri = onr as i32;
-        gpu.geam(
-            OP_N, OP_N, nci, onri, 1.0, &cc, qi, 0.0, &cc, qi, &mut *cfb, nci,
-        )?;
+        gpu.stream().copy_2d(&mut *cfb, nci, &cc, qi, nci, onri)?;
         for k in 0..3 {
             for a in run.clone() {
                 let ma = &orbital[a];
@@ -1128,19 +1106,11 @@ fn contract_block(
         for k in 0..3 {
             let atk = (3 * (a - run.start) + k) * nnr;
             let xa = part(x, nb * (k * n_row * n + n * (m0 - r0)), nb * n * w);
-            gpu.geam(
-                OP_T,
-                OP_T,
-                ni * wi,
-                nbi,
-                1.0,
+            fb_recipes::transpose(
+                gpu,
+                (nb, n * w, 1),
                 &xa,
-                nbi,
-                0.0,
-                &xa,
-                nbi,
                 &mut part_mut(&mut *e, 0, n * w * nb),
-                ni * wi,
             )?;
             gpu.gemm(
                 OP_N,
@@ -1961,10 +1931,10 @@ impl EriManager {
                  a plan)",
             ));
         }
-        let kb = widest(1, k, &|kb| fits(1, 1, kb, 1));
-        let group = widest(1, m, &|gn| fits(1, 1, kb, gn));
-        let per_run = widest(1, most.min(atoms.len()), &|s| fits(1, s, kb, group));
-        let rows = widest(1, self.jk_width.max(1), &|r| fits(r, per_run, kb, group));
+        let kb = widest_in(1, k, |kb| fits(1, 1, kb, 1)).unwrap_or(1);
+        let group = widest_in(1, m, |gn| fits(1, 1, kb, gn)).unwrap_or(1);
+        let per_run = widest_in(1, most.min(atoms.len()), |s| fits(1, s, kb, group)).unwrap_or(1);
+        let rows = widest_in(1, self.jk_width.max(1), |r| fits(r, per_run, kb, group)).unwrap_or(1);
         let cols = in_all(kb);
         let l = derivative_layout(
             d,
@@ -1974,18 +1944,14 @@ impl EriManager {
         );
         let ride = ride.map(|blocks| (rider_regions(&l, d, blocks), blocks));
         let reads = (d, basis, b, rows);
-        let (side, lower, non_unit) = (
-            wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-            wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-            wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
-        );
+        let (side, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
         let (ni, qi, n2i) = (n as i32, q as i32, n2 as i32);
         let l_fac = &self.l[GPU0];
         let blocks = atom_blocks(aux);
         let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
 
-        for g0 in (0..m).step_by(group) {
-            let gn = group.min(m - g0);
+        for slice in chunk_ranges(0..m, group) {
+            let (g0, gn) = (slice.start, slice.len());
             let dens = &densities[g0..g0 + gn];
             // gpu0's tenants of each density's D, d and c, the group's; a
             // run carves the rest, past the rider's fit. Every other GPU
@@ -2081,8 +2047,8 @@ impl EriManager {
                 // 2. The run's terms on gpu0 a block of the factors' columns
                 //    at a time, J's and G's in the first, through
                 //    G = L⁻¹ (u^x − M^x d).
-                for j0 in (0..k).step_by(kb) {
-                    let o = kb.min(k - j0);
+                for cut in chunk_ranges(0..k, kb) {
+                    let (j0, o) = (cut.start, cut.len());
                     let (no, oi) = (n * o, o as i32);
                     let noi = no as i32;
                     if fitted != Some(j0) {
@@ -2126,9 +2092,7 @@ impl EriManager {
                             let qai = qa as i32;
                             // L's c's rows on A, packed at p + qa (i + o s).
                             let cs = part(cf, lc + pa.start, q * no - pa.start);
-                            gpu.geam(
-                                OP_N, OP_N, qai, noi, 1.0, &cs, qi, 0.0, &cs, qi, &mut cfb, qai,
-                            )?;
+                            gpu.stream().copy_2d(&mut cfb, qai, &cs, qi, qai, noi)?;
                             for k in 0..3 {
                                 let xl = 3 * (a - run.start) + k;
                                 let m1k = part(&m1, k * q * q + pa.start, q * q - pa.start);
@@ -2355,19 +2319,12 @@ impl EriManager {
                 for xl in 0..3 * s * gn {
                     let at = xl * n2;
                     let khx = part(&kh, at, n2);
-                    gpu.geam(
-                        OP_N,
-                        OP_T,
-                        ni,
-                        ni,
-                        2.0,
+                    fb_recipes::symmetrize(
+                        gpu,
+                        n,
+                        (2.0, Parity::Symmetric),
                         &khx,
-                        ni,
-                        2.0,
-                        &khx,
-                        ni,
                         &mut part_mut(&mut ko, at, n2),
-                        ni,
                     )?;
                     gpu.geam(
                         OP_N,
@@ -2384,19 +2341,12 @@ impl EriManager {
                         ni,
                     )?;
                     let khx = part(&kh, at, n2);
-                    gpu.geam(
-                        OP_N,
-                        OP_T,
-                        ni,
-                        ni,
-                        1.0,
+                    fb_recipes::symmetrize(
+                        gpu,
+                        n,
+                        (1.0, Parity::Symmetric),
                         &khx,
-                        ni,
-                        1.0,
-                        &khx,
-                        ni,
                         &mut part_mut(&mut jh, at, n2),
-                        ni,
                     )?;
                 }
                 carry(
@@ -2588,9 +2538,9 @@ impl EriManager {
                  asks the same of a plan)",
             ));
         }
-        let mb = widest(1, m, &|mb| fits(1, 1, mb));
-        let per_run = widest(1, most.min(atoms.len()), &|s| fits(1, s, mb));
-        let rows = widest(1, self.jk_width.max(1), &|r| fits(r, per_run, mb));
+        let mb = widest_in(1, m, |mb| fits(1, 1, mb)).unwrap_or(1);
+        let per_run = widest_in(1, most.min(atoms.len()), |s| fits(1, s, mb)).unwrap_or(1);
+        let rows = widest_in(1, self.jk_width.max(1), |r| fits(r, per_run, mb)).unwrap_or(1);
         let l = derivative_layout(
             d,
             (rows, per_run, k, sizes.0, Some(mb)),
@@ -2667,20 +2617,8 @@ impl EriManager {
                 &mut e,
                 ri,
             )?;
-            gpu.geam(
-                OP_N,
-                OP_N,
-                ri,
-                ki,
-                1.0,
-                &e,
-                ri,
-                0.0,
-                &e,
-                ri,
-                &mut part_mut(&mut cf, r0, q * nk - r0),
-                qki,
-            )?;
+            gpu.stream()
+                .copy_2d(&mut part_mut(&mut cf, r0, q * nk - r0), qki, &e, ri, ri, ki)?;
         }
         let st = &mut state[GPU0];
         let (ring, pinned) = (&st.ring[0], &mut st.pinned);
@@ -2695,8 +2633,8 @@ impl EriManager {
             let outside = (nb_max * n / rows.len().max(1), cells_max, h_max);
             let walk = walk_blocks(aux, &blocks, &run, (&run_kept, &bra_recs), outside);
             gpu.stream().zero(&mut jh)?;
-            for y0 in (0..m).step_by(mb) {
-                let yb = mb.min(m - y0);
+            for cut in chunk_ranges(0..m, mb) {
+                let (y0, yb) = (cut.start, cut.len());
                 gpu.stream().zero(&mut part_mut(&mut v, 0, yb * slab))?;
                 for (own, shells, funcs) in &walk {
                     let whole = own.is_some();
@@ -2735,19 +2673,12 @@ impl EriManager {
                 if y0 == 0 {
                     for xl in 0..3 * s {
                         let jx = part(&jh, xl * n2, n2);
-                        gpu.geam(
-                            OP_N,
-                            OP_T,
-                            ni,
-                            ni,
-                            1.0,
+                        fb_recipes::symmetrize(
+                            gpu,
+                            n,
+                            (1.0, Parity::Symmetric),
                             &jx,
-                            ni,
-                            1.0,
-                            &jx,
-                            ni,
                             &mut part_mut(&mut jp, xl * n2, n2),
-                            ni,
                         )?;
                     }
                 }
@@ -2965,9 +2896,9 @@ impl EriManager {
                  EriManager::three_center_walk_least",
             ));
         }
-        let side = widest(1, nc.max(ns), &|b| fits(b.min(nc), b.min(ns), 1));
+        let side = widest_in(1, nc.max(ns), |b| fits(b.min(nc), b.min(ns), 1)).unwrap_or(1);
         let (cb, sb) = (side.min(nc), side.min(ns));
-        let pb = widest(1, sizes.0, &|p| fits(cb, sb, p));
+        let pb = widest_in(1, sizes.0, |p| fits(cb, sb, p)).unwrap_or(1);
         let l = walk_layout(d, (k, cb, sb, pb), sizes);
 
         let buf0 = &mut state[GPU0].buf;
@@ -3026,33 +2957,20 @@ impl EriManager {
                 &mut cells_dev,
                 &mut x,
             )?;
-            for c0 in (0..nc).step_by(cb) {
-                let kc = cb.min(nc - c0);
+            for columns in chunk_ranges(0..nc, cb) {
+                let (c0, kc) = (columns.start, columns.len());
                 let kci = kc as i32;
                 // Lr, the block's left factors transposed: L_c,mi at
                 // i + k (c + kc m).
                 let lb = part(&lefts, nk * c0, nk * kc);
-                gpu.geam(
-                    OP_T,
-                    OP_N,
-                    ki * kci,
-                    ni,
-                    1.0,
-                    &lb,
-                    ni,
-                    0.0,
-                    &lb,
-                    ki * kci,
-                    &mut lr,
-                    ki * kci,
-                )?;
-                for s0 in (0..ns).step_by(sb) {
-                    let ks = sb.min(ns - s0);
+                fb_recipes::transpose(gpu, (n, k * kc, 1), &lb, &mut lr)?;
+                for slice in chunk_ranges(0..ns, sb) {
+                    let (s0, ks) = (slice.start, slice.len());
                     let (ksi, cs) = (ks as i32, kc * ks);
                     // The atom's aux functions a chunk at a time, h summed
                     // over the chunks: every gemm below is linear in them.
-                    for q0 in (0..nb).step_by(pb) {
-                        let pq = pb.min(nb - q0);
+                    for cut in chunk_ranges(0..nb, pb) {
+                        let (q0, pq) = (cut.start, cut.len());
                         let (kpq, kpqi) = (k * pq, (k * pq) as i32);
                         let pqi = pq as i32;
                         let at = p0 + q0;

@@ -15,14 +15,15 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
 use fb_core::error_handling::{Error, Status};
+use fb_core::primitives::{chunk_ranges, lower_index, triangle_len};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{
     DeviceBuf, DeviceScratch, DeviceTenant, Layout, Lease, LockId, ManagerId, PinnedBuf,
-    PinnedScratch, PinnedTenant, Span,
+    PinnedScratch, PinnedTenant, Span, widest_in,
 };
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Part, PartMut, Pending, part, part_mut,
-    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    DeviceSlice, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part, PartMut,
+    Pending, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -38,7 +39,6 @@ use super::builder::upload_aux;
 use super::fragments::broadcast;
 use super::layout::{
     Regions, ScratchLayout, jk_layout, ring_layout, scratch_layout, scratch_layout_past, share,
-    widest,
 };
 use super::manager::{GpuState, batch_widths, sized};
 use super::pass::pair_columns;
@@ -50,9 +50,6 @@ use crate::records::{BraRecords, class_of};
 const GRADIENT_CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usize;
 /// The densities one `ssgeri3` launch takes at most.
 const MAX_DENSITIES: usize = FB_THREE_CENTER_GRADIENT_MAX_DENSITIES as usize;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// Where a gradient pass ([`EriManager::gradient`]) leaves its terms, on
 /// the host: the caller's slices, which the pass only writes.
@@ -928,7 +925,7 @@ impl EriManager {
     ) -> Option<(usize, usize)> {
         let fits = |w| batch_fits(d, aux, kept, (shapes, copies, dens), (buf, pinned), w);
         let index = i32::MAX as usize / (d.n_ao * d.n_ao * dens).max(1);
-        let staged = widest(1, self.jk_width.min(index).max(1), &|w| fits((w, w)));
+        let staged = widest_in(1, self.jk_width.min(index).max(1), |w| fits((w, w))).unwrap_or(1);
         if !fits((staged, staged)) {
             return None;
         }
@@ -937,7 +934,10 @@ impl EriManager {
         }
         let longest = share(d.n_aux, 0, n_gpus.max(1)).len();
         let most = longest.min(index).max(staged);
-        Some((staged, widest(staged, most, &|w| fits((staged, w)))))
+        Some((
+            staged,
+            widest_in(staged, most, |w| fits((staged, w))).unwrap_or(staged),
+        ))
     }
 
     /// The cut of the Hessian's explicit pass on `n_gpus` GPUs, from
@@ -1039,10 +1039,11 @@ impl EriManager {
                 &copies,
             )
         };
-        let slot = widest(cells_max, most, &|cells| {
+        let slot = widest_in(cells_max, most, |cells| {
             let l = layout(cells);
             l.r.bytes() <= room.0 && l.p.bytes() <= room.1
-        });
+        })
+        .unwrap_or(cells_max);
         let gl = layout(slot);
         Some(Plan {
             d,
@@ -1847,14 +1848,14 @@ impl EriManager {
     /// rows of the outer orbital p on gpu0, whole `n_aux × n_l` rows, and
     /// the rest on the host, laid out as the whole's after them; `(None,
     /// host)` is the slab on the host. A batch's rows of the device part's
-    /// columns come into its slot by one `geam` from the device part, the
+    /// columns come into its slot by one 2-D copy from the device part, the
     /// host columns gathered and up as for a host slab; the gemms and the
     /// launches are the same calls on the same batches, and a copy changes
     /// no double, so a density's slice is the same at any device part but
     /// for the order of the kernels' adds. On
     /// several GPUs with a device part, gpu0 runs its share first, reading
     /// the device part in place, then each other GPU in turn, every
-    /// batch's rows of the device part copied on gpu0 by the same `geam`,
+    /// batch's rows of the device part copied on gpu0 by the same 2-D copy,
     /// down through gpu0's pinned end and up among the host columns: the
     /// GPUs then run one at a time.
     ///
@@ -2533,9 +2534,8 @@ fn pass_one(
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then u and
     // every factor's A, A down into `pairs`.
-    let mut p0 = share.start;
-    while p0 < share.end {
-        let rows = rows_max.min(share.end - p0);
+    for cut in chunk_ranges(share.start..share.end, rows_max) {
+        let (p0, rows) = (cut.start, cut.len());
         let r = rows as i32;
         let stage = scope!(trace, "rows");
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
@@ -2652,7 +2652,6 @@ fn pass_one(
         }
         h_ab = Some(a_host);
         stage.end([up])?;
-        p0 += rows;
     }
     drop(gather);
     // This GPU's rows of u down, the rest zero as formed.
@@ -2694,11 +2693,7 @@ fn fit(
         st.pinned
             .tenant(&gl.p.span::<f64>(gl.h_packed, (p.rows_max * n_col).max(q))),
     );
-    let (left, lower, non_unit) = (
-        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
-    );
+    let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
     let qi = q as i32;
     // u up, then d = L⁻ᵀ u on the GPU's stream.
     let stage = scope!(trace, "d");
@@ -2800,7 +2795,7 @@ fn packed_column(diagonal: bool, k: usize, t: usize) -> (usize, usize) {
 fn occupied_column(oo: &[f64], k: usize, c: usize, col: &mut [f64]) {
     let (i, j) = (c % k, c / k);
     let (hi, lo) = (i.max(j), i.min(j));
-    let (at, run) = (hi * (hi + 1) / 2 + lo, k * (k + 1) / 2);
+    let (at, run) = (lower_index(hi, lo), triangle_len(k));
     for (row, x) in col.iter_mut().enumerate() {
         *x = oo[run * row + at];
     }
@@ -2809,9 +2804,9 @@ fn occupied_column(oo: &[f64], k: usize, c: usize, col: &mut [f64]) {
 /// `u_Q = 2 Σ_i A_Q,ii` into `u`, a row of the MO store's occupied block
 /// `oo` of k orbitals each: pass one's `B_Q · D` at `D = 2 C Cᵀ`.
 fn trace_of(oo: &[f64], k: usize, u: &mut [f64]) {
-    let run = k * (k + 1) / 2;
+    let run = triangle_len(k);
     for (v, row) in u.iter_mut().zip(oo.chunks_exact(run)) {
-        *v = 2.0 * (0..k).map(|i| row[i * (i + 1) / 2 + i]).sum::<f64>();
+        *v = 2.0 * (0..k).map(|i| row[lower_index(i, i)]).sum::<f64>();
     }
 }
 
@@ -2842,14 +2837,10 @@ fn fit_chunks(
     (alpha, weights): (f64, &mut [PartMut<'_, f64>]),
 ) -> Status {
     let up = ring.stream();
-    let (left, lower, non_unit) = (
-        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
-    );
+    let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
     let qi = q as i32;
-    for c0 in (0..cols).step_by(chunk) {
-        let count = chunk.min(cols - c0);
+    for cut in chunk_ranges(0..cols, chunk) {
+        let (c0, count) = (cut.start, cut.len());
         let ci = count as i32;
         let len = q * count;
         let mut partner_up = None;
@@ -3005,7 +2996,7 @@ fn fit_store(
     let room = st.buf.len().min(st.pinned.len());
     let fits = |c: usize| fit_rooms(q, c, n_stores - 1).0.bytes() <= room;
     let most = width.min(i32::MAX as usize / q.max(1)).max(1);
-    let chunk = widest(1, most, &fits);
+    let chunk = widest_in(1, most, &fits).unwrap_or(1);
     if !fits(chunk) {
         return Err(Error::unsupported(
             "[eri] mem_per_gpu: no chunk of one column of the store and its partner fits the \
@@ -3083,15 +3074,11 @@ fn fit_device(
     room: &mut DeviceTenant<f64>,
     weights: &mut [PartMut<'_, f64>],
 ) -> Status {
-    let (left, lower, non_unit) = (
-        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
-    );
+    let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
     let (qi, cols) = (q as i32, b.len() / q);
     let chunk = chunk.min(DEVICE_CHUNK);
-    for c0 in (0..cols).step_by(chunk) {
-        let count = chunk.min(cols - c0);
+    for cut in chunk_ranges(0..cols, chunk) {
+        let (c0, count) = (cut.start, cut.len());
         let (ci, len) = (count as i32, q * count);
         let stage = scope!(trace, "trsm");
         let mut ps = part_mut(room, 0, len);
@@ -3370,9 +3357,9 @@ impl Kernel {
 ///
 /// A store's slab is `(device, host)`, its leading rows p on gpu0 and the
 /// rest on the host ([`EriManager::three_center_run`]): on gpu0 a batch's
-/// rows of the device columns come by one `geam` into its slot behind the
+/// rows of the device columns come by one 2-D copy into its slot behind the
 /// host columns' upload; on another GPU, which `from0` is then, gpu0
-/// copies them by the same `geam` into its own slot, down through its
+/// copies them by the same 2-D copy into its own slot, down through its
 /// pinned end, and they go up with the host columns, gpu0 idle.
 #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
 #[allow(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
@@ -3443,7 +3430,7 @@ pub(super) fn three_center(
         "a device part is read on gpu0 alone"
     );
     // The device columns' rows of a batch from its stores' device parts
-    // into `to`, at each store's slot, by one geam a store, on `on`.
+    // into `to`, at each store's slot, by one 2-D copy a store, on `on`.
     let device_rows =
         |on: &GpuResources, to: &mut DeviceTenant<f64>, (p0, rows): (usize, usize)| -> Status {
             for ((store, &at), &m) in stores.iter().zip(&p.at_pair).zip(&dev_cols) {
@@ -3451,19 +3438,13 @@ pub(super) fn three_center(
                     continue;
                 };
                 let src = part(dev, p0, q * (m - 1) + rows);
-                on.geam(
-                    OP_N,
-                    OP_N,
-                    rows as i32,
-                    m as i32,
-                    1.0,
-                    &src,
-                    q as i32,
-                    0.0,
-                    &src,
-                    q as i32,
+                on.stream().copy_2d(
                     &mut part_mut(to, rows * at, rows * m),
                     rows as i32,
+                    &src,
+                    q as i32,
+                    rows as i32,
+                    m as i32,
                 )?;
             }
             Ok(())

@@ -11,23 +11,21 @@ use std::sync::PoisonError;
 use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{LockId, ManagerId};
+use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Part, PartMut, part, part_mut, wwr_blas_operation,
+    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
 use fb_integrals_sys::{gather_tables, packed_gather};
 
 use super::fragments::broadcast;
-use super::layout::{Regions, widest};
+use super::layout::Regions;
 use super::manager::GpuState;
 use super::pass::pair_columns;
 use super::{EriDims, EriManager, GPU0};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The ERI buffer and its staging during a transform, at aux batches of at
 /// most `rows` rows: the gather weights (the J/K call's first region,
@@ -98,7 +96,7 @@ fn batch_width(
     let most = jk_width
         .min(i32::MAX as usize / (d.n_ao * d.n_ao).max(1))
         .max(1);
-    let w = widest(1, most, &fits);
+    let w = widest_in(1, most, &fits).unwrap_or(1);
     fits(w).then_some(w)
 }
 
@@ -215,14 +213,14 @@ impl EriManager {
     ///    by `split_at_mut` before the fan-out, so each GPU writes its own
     ///    slices and no pointer is shared; the cut is a slice an orbital
     ///    pair a GPU, a GPU's in one `Vec`. **The device part's rows** of a
-    ///    batch on gpu0 are written on the card instead, by one `geam`
-    ///    (`1·x + 0`, at the slab's leading dimension `n_aux`) from the
-    ///    batch's block, and only the host part's rows come down.
+    ///    batch on gpu0 are written on the card instead, by one 2-D copy
+    ///    (at the slab's leading dimension `n_aux`) from the batch's
+    ///    block, and only the host part's rows come down.
     ///
     /// **A device part on several GPUs.** Another GPU's batch comes down
     /// whole into its pinned end, its host part's rows are scattered as
     /// above, and its device part's rows go up from that end into gpu0's
-    /// block and are written by gpu0's `geam`. That needs gpu0's stream in
+    /// block and are written by gpu0's 2-D copy. That needs gpu0's stream in
     /// the middle of the other GPU's loop, so gpu0 runs its share first
     /// and then each other GPU in turn: the GPUs run one at a time.
     ///
@@ -231,7 +229,7 @@ impl EriManager {
     /// alone, so the slab does not depend on which rows are resident, on
     /// the batch width, nor on how many GPUs share the rows: each element
     /// is the same double sum over `n_ao²` terms, to the rounding of the
-    /// gemms' order. A copy and a `geam`'s `1·x + 0` change no double, so
+    /// gemms' order. A copy changes no double, so
     /// the slab's parts do not move it either.
     ///
     /// **Its stage** is one scope of the caller's step at `trace`,
@@ -486,9 +484,8 @@ fn gpu_transform(
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then the two
     // gemms and the block down into the slab.
-    let mut p0 = share.start;
-    while p0 < share.end {
-        let rows = rows_max.min(share.end - p0);
+    for batch in chunk_ranges(share.start..share.end, rows_max) {
+        let (p0, rows) = (batch.start, batch.len());
         let r = rows as i32;
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
         if here > 0 {
@@ -641,7 +638,6 @@ fn gpu_transform(
             };
             h_out = Some(block);
         }
-        p0 += rows;
     }
     drop(gather);
     // The pass joins the manager's stream before it returns: the wrapper
@@ -652,7 +648,7 @@ fn gpu_transform(
 
 /// A batch's `rows × cols` block at leading dimension `rows` in `from`
 /// into the slab's device part at row `p0`, leading dimension `q`: one
-/// `geam`, `1·x + 0`, on the GPU's stream.
+/// 2-D copy on the GPU's stream.
 fn rows_into(
     gpu: &GpuResources,
     from: &Part<'_, f64>,
@@ -663,7 +659,7 @@ fn rows_into(
 ) -> Status {
     let mut to = part_mut(device, p0, q * (cols - 1) + rows);
     let (r, c, qi) = (rows as i32, cols as i32, q as i32);
-    gpu.geam(OP_N, OP_N, r, c, 1.0, from, r, 0.0, from, r, &mut to, qi)
+    gpu.stream().copy_2d(&mut to, qi, from, r, r, c)
 }
 
 #[cfg(test)]

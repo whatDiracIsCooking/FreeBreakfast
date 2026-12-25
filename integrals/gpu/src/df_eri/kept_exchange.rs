@@ -12,20 +12,17 @@ use std::ops::Range;
 
 use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{chunk_ranges, lower_index, triangle_len, unpack_lower};
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{LockId, ManagerId};
+use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Part, PartMut, part, part_mut, wwr_blas_operation,
-    wwr_blas_side_mode,
+    DeviceSlice, ForkStream, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
-use super::layout::{Regions, widest};
+use super::layout::Regions;
 use super::manager::GpuState;
 use super::{EriManager, Fragment, GPU0, broadcast, reduce};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// What [`EriManager::kept_exchange_blocks`] found: the kept pairs, in
 /// their blocks' order across the GPUs, and every pair's fitted norm.
@@ -156,8 +153,8 @@ fn build_widths(
     }
     let half = (room.0 / 2, room.1 / 2);
     let share = if within(half, 1, 1) { half } else { room };
-    let pb = widest(1, kept.max(1), &|pb| within(share, pb, 1));
-    let rows = widest(1, q.max(1), &|rows| within(room, pb, rows));
+    let pb = widest_in(1, kept.max(1), |pb| within(share, pb, 1)).unwrap_or(1);
+    let rows = widest_in(1, q.max(1), |rows| within(room, pb, rows)).unwrap_or(1);
     Some((pb, rows))
 }
 
@@ -465,7 +462,7 @@ pub(super) fn build(
 ) -> Result<KeptExchange> {
     let n_gpus = gpus.len();
     let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-    let n_oo = o * (o + 1) / 2;
+    let n_oo = triangle_len(o);
     let Some((_, norm_rows)) = build_widths((o, v), (1, q), room) else {
         let need = build_bytes((o, v), (1, 1));
         return Err(Error::unsupported(format!(
@@ -480,7 +477,7 @@ pub(super) fn build(
     let mut pairs = Vec::new();
     for i in 0..o {
         for j in 0..=i {
-            if norms[i * (i + 1) / 2 + j] >= tau {
+            if norms[lower_index(i, j)] >= tau {
                 pairs.push((i, j));
             }
         }
@@ -533,7 +530,7 @@ fn norms(
     oo: &[f64],
     u: &[f64],
 ) -> Result<Vec<f64>> {
-    let (o2, n_oo) = (o * o, o * (o + 1) / 2);
+    let (o2, n_oo) = (o * o, triangle_len(o));
     let l = norm_layout(o, rows_max);
     let GpuState { buf, pinned, .. } = st;
     let mut d_u = buf.tenant(&l.r.span::<f64>(l.u, o2));
@@ -553,9 +550,8 @@ fn norms(
     let mut sums = vec![0.0; n_oo];
     // In range: the caller's contracts hold a square to i32.
     let oi = o as i32;
-    let mut q0 = 0;
-    while q0 < q {
-        let nr = rows_max.min(q - q0);
+    for cut in chunk_ranges(0..q, rows_max) {
+        let (q0, nr) = (cut.start, cut.len());
         let mut hosq = h_osq.take().expect("the host end is home");
         unpack_squares(o, &oo[q0 * n_oo..(q0 + nr) * n_oo], &mut hosq[..nr * o2]);
         let up = stream.upload(&mut part_mut(&mut osq, 0, nr * o2), hosq)?;
@@ -591,12 +587,11 @@ fn norms(
         for square in ht[..nr * o2].chunks_exact(o2) {
             for i in 0..o {
                 for j in 0..=i {
-                    sums[i * (i + 1) / 2 + j] += square[i + o * j].powi(2);
+                    sums[lower_index(i, j)] += square[i + o * j].powi(2);
                 }
             }
         }
         (h_osq, h_turned) = (Some(hosq), Some(ht));
-        q0 += nr;
     }
     drop(ring_wait!(up_u)?);
     for s in &mut sums {
@@ -607,17 +602,10 @@ fn norms(
 
 /// The packed `(ij|Q)` rows of `rows` as `o × o` squares into `squares`.
 fn unpack_squares(o: usize, rows: &[f64], squares: &mut [f64]) {
-    for (row, square) in rows
-        .chunks_exact(o * (o + 1) / 2)
-        .zip(squares.chunks_exact_mut(o * o))
-    {
-        for i in 0..o {
-            for j in 0..=i {
-                let x = row[i * (i + 1) / 2 + j];
-                square[i + o * j] = x;
-                square[j + o * i] = x;
-            }
-        }
+    let n_oo = triangle_len(o);
+    for (row, square) in rows.chunks_exact(n_oo).zip(squares.chunks_exact_mut(o * o)) {
+        square[..n_oo].copy_from_slice(row);
+        unpack_lower(o, square);
     }
 }
 
@@ -643,7 +631,7 @@ fn gpu_build(
     u: &[f64],
     out: &mut PartMut<'_, f32>,
 ) -> Status {
-    let (o2, n_vo, v2, n_oo, n_vv) = (o * o, v * o, v * v, o * (o + 1) / 2, v * (v + 1) / 2);
+    let (o2, n_vo, v2, n_oo, n_vv) = (o * o, v * o, v * v, triangle_len(o), triangle_len(v));
     let l = build_layout((o, v), (pb_max, rows_max));
     let GpuState { buf, pinned, .. } = st;
     let stream = gpu.stream();
@@ -662,9 +650,8 @@ fn gpu_build(
             stream.upload(&mut part_mut(out, 0, o2), h_u32)?
         )?);
         let mut h_w32 = Some(pinned.tenant(&l.p.span::<f32>(l.h_w32, rows_max * n_vo)));
-        let mut r0 = rows.start;
-        while r0 < rows.end {
-            let nr = rows_max.min(rows.end - r0);
+        for cut in chunk_ranges(rows.start..rows.end, rows_max) {
+            let (r0, nr) = (cut.start, cut.len());
             let mut hw = h_w32.take().expect("the host end is home");
             for (to, &from) in hw.iter_mut().zip(&vo[r0 * n_vo..(r0 + nr) * n_vo]) {
                 *to = narrow(from);
@@ -672,7 +659,6 @@ fn gpu_build(
             let at = o2 + (r0 - rows.start) * n_vo;
             let up = stream.upload(&mut part_mut(out, at, nr * n_vo), hw)?;
             h_w32 = Some(ring_wait!(up)?);
-            r0 += nr;
         }
     }
     if pairs.is_empty() {
@@ -697,9 +683,8 @@ fn gpu_build(
     // In range: the caller's contracts hold each square and row to i32,
     // and a batch of pairs is at most n_occ², of rows at most n_aux.
     let (oi, vi, vo_i, o2_i, v2_i) = (o as i32, v as i32, n_vo as i32, o2 as i32, v2 as i32);
-    let mut p0 = 0;
-    while p0 < pairs.len() {
-        let pb = pb_max.min(pairs.len() - p0);
+    for slice in chunk_ranges(0..pairs.len(), pb_max) {
+        let (p0, pb) = (slice.start, slice.len());
         let batch = &pairs[p0..p0 + pb];
         let pbi = pb as i32;
         // The selector: column p is vec(U_i U_jᵀ), so its dot with a row's
@@ -714,9 +699,8 @@ fn gpu_build(
         }
         let up_z = stream.upload(&mut part_mut(&mut z, 0, o2 * pb), hz)?;
         stream.zero(&mut part_mut(&mut acc, 0, v2 * pb))?;
-        let mut q0 = 0;
-        while q0 < q {
-            let nr = rows_max.min(q - q0);
+        for cut in chunk_ranges(0..q, rows_max) {
+            let (q0, nr) = (cut.start, cut.len());
             let ri = nr as i32;
             let (mut hosq, mut hw, mut hvsq) = (
                 h_osq.take().expect("the host end is home"),
@@ -778,7 +762,6 @@ fn gpu_build(
             }
             let ((hosq, hw), hvsq) = ring_wait!(up_osq.join(up_w)?.join(up_vsq)?)?;
             (h_osq, h_w, h_vsq) = (Some(hosq), Some(hw), Some(hvsq));
-            q0 += nr;
         }
         fb_recipes::cast(
             gpu,
@@ -786,7 +769,6 @@ fn gpu_build(
             &mut part_mut(out, blocks_at + p0 * v2, v2 * pb),
         )?;
         h_z = Some(ring_wait!(up_z)?);
-        p0 += pb;
     }
     drop(ring_wait!(up_u)?);
     Ok(())
@@ -823,11 +805,10 @@ pub(super) fn product(
             need.0, need.1, room.0, room.1
         )));
     }
-    let k = widest(1, m, &within);
+    let k = widest_in(1, m, &within).unwrap_or(1);
     let kept = pairs.len();
-    let mut c0 = 0;
-    while c0 < m {
-        let kc = k.min(m - c0);
+    for cut in chunk_ranges(0..m, k) {
+        let (c0, kc) = (cut.start, cut.len());
         let l = product_layout(n, (kc, rows_most), across);
         let cols = part(input, c0 * n, kc * n);
         if across {
@@ -872,7 +853,6 @@ pub(super) fn product(
             &mut out,
         )];
         reduce(gpus, state, &mut fragments)?;
-        c0 += kc;
     }
     Ok(())
 }
@@ -917,7 +897,7 @@ fn gpu_product(
     let blocks_at = o2 + rows * n;
     match here {
         Some((_, gap)) => {
-            let left = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
+            let left = LEFT;
             gpu.dgmm(left, ni, ki, &x64, ni, gap, &mut frag, ni)?;
         }
         None => stream.zero(&mut frag)?,

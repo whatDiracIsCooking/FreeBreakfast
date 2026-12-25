@@ -13,23 +13,20 @@ use std::ops::Range;
 
 use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{chunk_ranges, lower_index, triangle_len, unpack_lower};
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{LockId, ManagerId};
+use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, Part, PartMut, part, part_mut, wwr_blas_operation,
-    wwr_blas_side_mode,
+    DeviceSlice, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
-use super::layout::{Regions, widest};
+use super::layout::Regions;
 use super::manager::GpuState;
 use super::{EriDims, EriManager, GPU0, PASS_STAGING_BYTES};
 use crate::conventional::{
-    GpuRows, cut_batches, largest_block, pass, pass_layout, pidx, rectangle, runs_by_area,
+    GpuRows, cut_batches, largest_block, pass, pass_layout, rectangle, runs_by_area,
 };
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// Where each virtual orbital's row block starts, `n_vo` last: row
 /// `(a, i)` is `i + n_occ a`, so a block is one virtual orbital with every
@@ -67,7 +64,7 @@ struct BuildLayout {
 }
 
 fn build_layout((o, v): (usize, usize), most: usize, rows: usize) -> BuildLayout {
-    let (n_vo, n_vv) = (v * o, v * (v + 1) / 2);
+    let (n_vo, n_vv) = (v * o, triangle_len(v));
     let (mut r, mut p) = (Regions::default(), Regions::default());
     BuildLayout {
         rect: r.add::<f64>(most),
@@ -106,8 +103,8 @@ fn widths(
     }
     let half = (room.0 / 2, room.1 / 2);
     let share = if within(half, least, 1) { half } else { room };
-    let most = widest(least, cap.0, &|m| within(share, m, 1));
-    let width = widest(1, cap.1, &|w| within(room, most, w));
+    let most = widest_in(least, cap.0, |m| within(share, m, 1)).unwrap_or(least);
+    let width = widest_in(1, cap.1, |w| within(room, most, w)).unwrap_or(1);
     Some((most, width))
 }
 
@@ -188,7 +185,7 @@ impl EriManager {
             .is_some_and(|l| oo.len() == l[0] && vo.len() == l[1] && vv.len() == l[2]),
         "the blocks are mo_store_lens' lengths"
     )]
-    #[debug_requires(eq!(store.len(), pidx(o * v, 0)), "the store is the packed triangle")]
+    #[debug_requires(eq!(store.len(), lower_index(o * v, 0)), "the store is the packed triangle")]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -255,7 +252,7 @@ impl EriManager {
         "n_vir n_occ and the columns are 32-bit extents"
     )]
     #[debug_requires(le!(1, o) && le!(1, v) && le!(1, m), "an orbital of each kind, a column")]
-    #[debug_requires(eq!(store.len(), pidx(o * v, 0)), "the store is the packed triangle")]
+    #[debug_requires(eq!(store.len(), lower_index(o * v, 0)), "the store is the packed triangle")]
     #[debug_requires(eq!(gap.len(), o * v), "a difference a rotation")]
     #[debug_requires(
         le!(m * o * v, input.len()) && le!(m * o * v, output.len()),
@@ -332,7 +329,7 @@ pub(super) fn build(
     let mut parts = Vec::new();
     let mut rest = store;
     for run in &runs {
-        let (here, after) = rest.split_at_mut(pidx(run.end, 0) - pidx(run.start, 0));
+        let (here, after) = rest.split_at_mut(lower_index(run.end, 0) - lower_index(run.start, 0));
         parts.push(here);
         rest = after;
     }
@@ -391,9 +388,8 @@ pub(super) fn product(
         })
         .collect();
     let (oi, vi, vo_i) = (o as i32, v as i32, n_vo as i32);
-    let mut c0 = 0;
-    while c0 < m {
-        let kc = k.min(m - c0);
+    for cut in chunk_ranges(0..m, k) {
+        let (c0, kc) = (cut.start, cut.len());
         let l = pass_layout((n_vo, 0), (1, kc), most, depth, fp32);
         let st0 = &mut state[GPU0];
         let mut x = st0.buf.tenant(&l.r.span::<f64>(l.xs, l.x_len()));
@@ -401,13 +397,7 @@ pub(super) fn product(
         let cols = part(input, c0 * n_vo, kc * n_vo);
         let gpu0 = &*gpus[GPU0];
         // Each column into the store's row order: U as n_occ × n_vir.
-        for c in 0..kc {
-            let col = part(&cols, c * n_vo, n_vo);
-            let mut to = part_mut(&mut x, c * n_vo, n_vo);
-            gpu0.geam(
-                OP_T, OP_T, oi, vi, 1.0, &col, vi, 0.0, &col, vi, &mut to, oi,
-            )?;
-        }
+        fb_recipes::transpose(gpu0, (v, o, kc), &cols, &mut part_mut(&mut x, 0, kc * n_vo))?;
         let x_all = part(&x, 0, l.x_len());
         let mut y_all = part_mut(&mut y, 0, l.y_len());
         // No row is resident: every GPU streams the host's, cast to `f32`
@@ -422,7 +412,7 @@ pub(super) fn product(
         let gpu0 = &*gpus[GPU0];
         // The diagonal's product into x, which the pass has read, then
         // each column of A U back to U's order onto it.
-        let left = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
+        let left = LEFT;
         gpu0.dgmm(left, vo_i, kc as i32, &cols, vo_i, gap, &mut x, vo_i)?;
         let mut out = part_mut(output, c0 * n_vo, kc * n_vo);
         for c in 0..kc {
@@ -432,7 +422,6 @@ pub(super) fn product(
                 OP_T, OP_N, vi, oi, 1.0, &a_u, oi, 1.0, &d_u, vi, &mut to, vi,
             )?;
         }
-        c0 += kc;
     }
     Ok(())
 }
@@ -456,8 +445,8 @@ fn gpu_build(
     batches: &[Range<usize>],
     out: &mut [f64],
 ) -> Status {
-    let (n_vo, n_oo, n_vv, o2) = (v * o, o * (o + 1) / 2, v * (v + 1) / 2, o * o);
-    let first = batches.first().map_or(0, |b| pidx(b.start, 0));
+    let (n_vo, n_oo, n_vv, o2) = (v * o, triangle_len(o), triangle_len(v), o * o);
+    let first = batches.first().map_or(0, |b| lower_index(b.start, 0));
     let stream = gpu.stream();
     let GpuState { buf, pinned, .. } = st;
     let rect_len = batches.iter().map(rectangle).max().unwrap_or(0);
@@ -471,7 +460,7 @@ fn gpu_build(
     let mut h_vv = Some(pinned.tenant(&l.p.span::<f64>(l.h_vv, rows_max * n_vv)));
     let mut h_oo = Some(pinned.tenant(&l.p.span::<f64>(l.h_oo, rows_max * o2)));
     // In range: `orbital_hessian`'s contracts hold each block's row to i32.
-    let (oi, vi, vo_i, vv_i, o2_i) = (o as i32, v as i32, n_vo as i32, n_vv as i32, o2 as i32);
+    let (oi, vo_i, vv_i, o2_i) = (o as i32, n_vo as i32, n_vv as i32, o2 as i32);
     for b in batches {
         let (start, end) = (b.start, b.end);
         let len = rectangle(b);
@@ -479,9 +468,8 @@ fn gpu_build(
         {
             let mut t = part_mut(&mut rect, 0, len);
             stream.zero(&mut t)?;
-            let mut q0 = 0;
-            while q0 < q {
-                let rows = rows_max.min(q - q0);
+            for cut in chunk_ranges(0..q, rows_max) {
+                let (q0, rows) = (cut.start, cut.len());
                 let r = rows as i32;
                 let (n_up, n_vv_up, n_oo_up) = (rows * n_vo, rows * n_vv, rows * o2);
                 // INVARIANT: each host end is joined home before the next
@@ -494,26 +482,15 @@ fn gpu_build(
                 for (row, square) in (oo[q0 * n_oo..][..rows * n_oo].chunks_exact(n_oo))
                     .zip(hoo[..n_oo_up].chunks_exact_mut(o2))
                 {
-                    for i in 0..o {
-                        for j in 0..=i {
-                            let x = row[i * (i + 1) / 2 + j];
-                            square[j + o * i] = x;
-                            square[i + o * j] = x;
-                        }
-                    }
+                    square[..n_oo].copy_from_slice(row);
+                    unpack_lower(o, square);
                 }
                 let up_vo = stream.upload(&mut part_mut(&mut d_vo, 0, n_up), hvo)?;
                 let up_vv = stream.upload(&mut part_mut(&mut d_vv, 0, n_vv_up), hvv)?;
                 let up_oo = stream.upload(&mut part_mut(&mut d_oo, 0, n_oo_up), hoo)?;
                 // (ai|Q) with the occupied index fastest, an aux row at a
                 // time: each n_vir × n_occ row as n_occ × n_vir.
-                for k in 0..rows {
-                    let src = part(&d_vo, k * n_vo, n_vo);
-                    let mut to = part_mut(&mut d_vot, k * n_vo, n_vo);
-                    gpu.geam(
-                        OP_T, OP_T, oi, vi, 1.0, &src, vi, 0.0, &src, vi, &mut to, oi,
-                    )?;
-                }
+                fb_recipes::transpose(gpu, (v, o, rows), &d_vo, &mut d_vot)?;
                 let vot = part(&d_vot, 0, n_up);
                 // 4 (ai|bj): Tᵀ[c, r − start] += 4 Σ_Q X[c, Q] X[r, Q], X
                 // the transposed rows, n_vo × rows at leading dimension
@@ -540,7 +517,7 @@ fn gpu_build(
                     // dimension n_occ.
                     let at = (o * a - start) * end;
                     let mut c = part_mut(&mut t, at, (o - 1) * end + o * (a + 1));
-                    let (ai, row_a) = ((a + 1) as i32, pidx(a, 0));
+                    let (ai, row_a) = ((a + 1) as i32, lower_index(a, 0));
                     // −(ab|ij): (ij|Q) squares against row a of (ab|Q).
                     gpu.gemm_strided_batched(
                         OP_N,
@@ -584,14 +561,13 @@ fn gpu_build(
                 }
                 let ((hvo, hvv), hoo) = ring_wait!(up_vo.join(up_vv)?.join(up_oo)?)?;
                 (h_vo, h_vv, h_oo) = (Some(hvo), Some(hvv), Some(hoo));
-                q0 += rows;
             }
         }
         // INVARIANT: as the blocks' host ends'.
         let hr = h_rect.take().expect("the host end is home");
         let hr = ring_wait!(stream.download(hr, &part(&rect, 0, len))?)?;
         for row in start..end {
-            let (to, at) = ((row - start) * end, pidx(row, 0) - first);
+            let (to, at) = ((row - start) * end, lower_index(row, 0) - first);
             out[at..=at + row].copy_from_slice(&hr[to..=to + row]);
         }
         h_rect = Some(hr);

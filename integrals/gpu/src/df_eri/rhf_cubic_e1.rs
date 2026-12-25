@@ -21,7 +21,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{Part, part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::{OP_N, OP_T, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals_host::hessian_store::HessianLayout;
@@ -33,8 +33,6 @@ use fb_integrals_host::v_potential_en::point_charges;
 
 use super::{EriDims, EriManager, ResidentScratch};
 
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// gpu0, where the left factors and the buffers live.
 const GPU0: usize = 0;
 

@@ -30,6 +30,7 @@
 
 use contracts::requires;
 use fb_core::error_handling::Result;
+use fb_core::primitives::{lower_index, triangle_len};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Pending, ScopedDevice, Stream,
@@ -52,12 +53,6 @@ const ROLE_FIELDS: usize = FB_CONVENTIONAL_ROLE_FIELDS as usize;
 const KERNEL: &str = "fb_conventional_eri_class";
 /// The scatter pass's.
 const PASS_KERNEL: &str = "fb_conventional_eri_pass";
-
-/// `n (n + 1) / 2`, the packed pairs of `n` functions, or the first row
-/// of AO `n`'s row block.
-const fn tri(n: usize) -> usize {
-    n * (n + 1) / 2
-}
 
 /// The packed pair index on the device, as [`pair_index`] wrote and
 /// uploaded it: the device slice is held here by value, so no one else
@@ -92,7 +87,7 @@ impl<D> PairIndex<'_, D> {
     /// The packed pairs, `n_ao (n_ao + 1) / 2`: the rows of the triangle.
     #[must_use]
     pub fn n_pp(&self) -> usize {
-        tri(self.n_ao)
+        triangle_len(self.n_ao)
     }
 }
 
@@ -129,7 +124,7 @@ pub fn pair_index<'s, H: HostSliceMut<i32>, D: DeviceSliceMut<i32>>(
         for m in 0..n_ao {
             for n in 0..n_ao {
                 // Below n_ao (n_ao + 1) / 2, an i32 by the contract.
-                h[m * n_ao + n] = (tri(m.max(n)) + m.min(n)) as i32;
+                h[m * n_ao + n] = lower_index(m.max(n), m.min(n)) as i32;
             }
         }
     }
@@ -204,7 +199,7 @@ fn quartets<'t>(
     let first_ao = |row: usize| {
         let ao = ((8 * row + 1).isqrt() - 1) / 2;
         assert!(
-            tri(ao) == row,
+            triangle_len(ao) == row,
             "{kernel}: row {row} is not the first of an AO's row block"
         );
         ao as i64

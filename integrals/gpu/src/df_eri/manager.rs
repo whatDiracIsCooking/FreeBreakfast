@@ -10,7 +10,7 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{
-    Budget, DeviceBuf, HeapResident, Kind, Lease, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, HeapResident, Kind, Lease, LockId, ManagerId, PinnedBuf, widest_in,
 };
 use fb_core_gpu::device::{DeviceSlice, ForkStream};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
@@ -19,7 +19,7 @@ use fb_core_gpu::scope;
 use super::builder::{gpu_build, gpu_load};
 use super::fragments::{Fragment, broadcast, reduce};
 use super::layout::{
-    PassShape, batches, jk_layout, ring_layout, scratch_layout, share, staging_layout, widest,
+    PassShape, batches, jk_layout, ring_layout, scratch_layout, share, staging_layout,
 };
 use super::pass::gpu_pass;
 use super::slab::{Slab, row_bytes};
@@ -51,9 +51,10 @@ pub(super) fn batch_widths(
         .min(i32::MAX as usize / q.max(1))
         .min(BUILD_STAGING_BYTES / (8 * q.max(1)))
         .max(least);
-    let width = widest(least, most, &|w| {
+    let width = widest_in(least, most, |w| {
         ring_layout(d, w, depth, 0).r.bytes() as u64 <= limit
-    });
+    })
+    .unwrap_or(least);
     let longest = (0..n_gpus).map(|g| share(q, g, n_gpus).len()).max();
     let most_p = longest
         .unwrap_or(1)
@@ -61,9 +62,10 @@ pub(super) fn batch_widths(
         .min(PASS_STAGING_BYTES / (8 * d.n_col.max(1)))
         .max(1);
     let shape = sized(d, densities);
-    let jk_width = widest(1, most_p, &|p| {
+    let jk_width = widest_in(1, most_p, |p| {
         jk_layout(d, &shape, p, depth, false).r.bytes() as u64 <= limit
-    });
+    })
+    .unwrap_or(1);
     let narrow = (width == least && most > least) || (jk_width == 1 && most_p > 1);
     (width, jk_width, narrow)
 }
@@ -505,7 +507,7 @@ impl EriManager {
             let shape = PassShape::uniform(n, factor, k, each).uncopied(n_gpus, false);
             pass_fits(dims, &shape, (1, false), ring, buffer)
         };
-        let k = widest(0, most, &fits);
+        let k = widest_in(0, most, &fits).unwrap_or(0);
         if fits(k) { k } else { 0 }
     }
 
@@ -1072,7 +1074,7 @@ impl EriManager {
         } else {
             self.jk_width
         };
-        let w = widest(1, most, &fits);
+        let w = widest_in(1, most, &fits).unwrap_or(1);
         fits(w).then_some(w)
     }
 

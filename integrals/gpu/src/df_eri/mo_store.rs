@@ -55,6 +55,7 @@ fn triangle(n: usize) -> Option<usize> {
 fn calls(cols: usize, (n_occ, n_vir): (usize, usize)) -> Vec<Call> {
     let mut calls = Vec::new();
     triangle_calls(&mut calls, Block::OccOcc, n_occ, cols);
+    // Not `budget::rows_under`: with no virtuals this takes `cols`, not `n_occ`.
     let k = (cols / n_vir.max(1)).clamp(1, n_occ.max(1));
     let mut i0 = 0;
     while i0 < n_occ {

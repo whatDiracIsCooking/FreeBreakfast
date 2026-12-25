@@ -30,15 +30,15 @@ use std::ops::Range;
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::lower_index;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, PinnedTenant, Plain};
 use fb_core_gpu::device::{
-    Blas, DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, PartMut, part, part_mut,
-    wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    Blas, DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, LEFT, OP_N, OP_T, Part, PartMut,
+    UPPER, part, part_mut,
 };
 use fb_core_gpu::flow::fan_out;
 
-use super::pidx;
 use super::rows::{GpuRows, rectangle};
 use crate::df_eri::{Fragment, GPU0, GpuState, Regions, broadcast, reduce, rotate};
 
@@ -438,7 +438,7 @@ fn gpu_pass<T: Element, S: Copy + Into<f64>>(
             let mut h = homes[s].take().expect("the buffer's pinned end is home");
             for r in b.clone() {
                 let to = (r - b.start) * b.end;
-                let row = &host[pidx(r, 0)..=pidx(r, r)];
+                let row = &host[lower_index(r, 0)..=lower_index(r, r)];
                 for (h, &x) in h[to..=to + r].iter_mut().zip(row) {
                     *h = T::of(x.into());
                 }
@@ -483,11 +483,7 @@ fn apply<T: Element>(
     let (start, end) = (b.start, b.end);
     let (s, w, e) = (start as i32, b.len() as i32, end as i32);
     let (n_pp, k) = (l.n_pp as i32, l.k as i32);
-    let (op_n, op_t) = (
-        wwr_blas_operation::WWR_BLAS_OP_N,
-        wwr_blas_operation::WWR_BLAS_OP_T,
-    );
-    let upper = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_UPPER;
+    let upper = UPPER;
     let one = T::ONE;
     // The square's `beta`: onto what `L x` wrote, when there is an `L`.
     let square = if start > 0 { one } else { beta };
@@ -499,7 +495,7 @@ fn apply<T: Element>(
         if start > 0 {
             let lower = part(x, 0, start);
             gpu.gemv(
-                op_t,
+                OP_T,
                 s,
                 w,
                 one,
@@ -511,7 +507,7 @@ fn apply<T: Element>(
             )?;
             let rows = part(x, start, b.len());
             gpu.gemv(
-                op_n,
+                OP_N,
                 s,
                 w,
                 one,
@@ -537,8 +533,8 @@ fn apply<T: Element>(
     if start > 0 {
         let mut y_rows = part_mut(y, start, tail);
         gpu.gemm(
-            op_t,
-            op_n,
+            OP_T,
+            OP_N,
             w,
             k,
             s,
@@ -552,9 +548,9 @@ fn apply<T: Element>(
             n_pp,
         )?;
         let x_rows = part(x, start, tail);
-        gpu.gemm(op_n, op_n, s, k, w, one, t, e, &x_rows, n_pp, beta, y, n_pp)?;
+        gpu.gemm(OP_N, OP_N, s, k, w, one, t, e, &x_rows, n_pp, beta, y, n_pp)?;
     }
-    let left = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
+    let left = LEFT;
     let x_rows = part(x, start, tail);
     let mut y_rows = part_mut(y, start, tail);
     gpu.symm(

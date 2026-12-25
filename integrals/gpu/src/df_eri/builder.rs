@@ -14,12 +14,13 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
+use fb_core::primitives::chunk_ranges;
 use fb_core_gpu::budget::{
     DeviceBuf, DeviceScratch, DeviceTenant, Lease, PinnedBuf, PinnedScratch, PinnedTenant, Span,
 };
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Pending, Stream, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    DeviceSlice, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Pending, Stream,
+    part, part_mut,
 };
 use fb_core_gpu::flow::GpuStreams;
 use fb_integrals_sys::{FB_THREE_CENTER_PACKED_CELL_TARGET, three_center_spherical_class};
@@ -196,7 +197,7 @@ fn fork_streams(gpu: &GpuResources, st: &mut GpuState, depth: usize) {
 
 /// The metric's factor, `L L^T = metric`, into `l` on the GPU's stream,
 /// in the step's scratch, `(tile, flag, pivots)` its spans, then L's
-/// diagonal gathered into the pivots' span: a geam of the 1 × `n_aux`
+/// diagonal gathered into the pivots' span: a 2-D copy of the 1 × `n_aux`
 /// matrix at leading dimension `n_aux + 1` that starts at `L[0][0]`,
 /// which is L's diagonal. Returns the three, the flag and the diagonal
 /// for [`weights_and_flag`] to read.
@@ -221,8 +222,7 @@ fn factor<'l>(
     fb_recipes::cholesky(gpu, d.n_aux, l, &mut tile, &mut flag)?;
     // n_aux² fits an i32 (the factor's contract), so n_aux + 1 does.
     let (q, ld) = (d.n_aux as i32, d.n_aux as i32 + 1);
-    let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
-    gpu.geam(op_n, op_n, 1, q, 1.0, l, ld, 0.0, l, ld, &mut pivots, 1)?;
+    gpu.stream().copy_2d(&mut pivots, 1, l, ld, 1, q)?;
     Ok((tile, flag, pivots))
 }
 
@@ -570,8 +570,8 @@ fn ring<'l>(
     if rows32.is_some() && !placed.is_empty() {
         let len = placed.len() * n_col;
         let step = u32::MAX as usize;
-        for at in (0..len).step_by(step) {
-            let n = step.min(len - at);
+        for cut in chunk_ranges(0..len, step) {
+            let (at, n) = (cut.start, cut.len());
             fb_recipes::cast(
                 gpu,
                 &part(&st.resident, at, n),
@@ -720,10 +720,10 @@ fn fit(
     let mut fitted = part_mut(tensor, 0, q * cols);
     fb_recipes::trsm(
         gpu,
-        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-        wwr_blas_operation::WWR_BLAS_OP_N,
-        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
+        LEFT,
+        LOWER,
+        OP_N,
+        NON_UNIT,
         q as i32,
         cols as i32,
         1.0,
@@ -735,14 +735,13 @@ fn fit(
     // The placing: rows `placed` of the fitted batch, aux fastest, into
     // the resident rows, then the rows before them and those after into
     // the staging, each a transposing geam (`B` is `A` at weight 0).
-    let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
     if !placed.is_empty() {
         let a = part(tensor, placed.start, q * cols - placed.start);
         let mut c = part_mut(resident, at, n_col * (placed.len() - 1) + cols);
         let (m, n, ld) = (cols as i32, placed.len() as i32, q as i32);
         gpu.geam(
-            op_t,
-            op_t,
+            OP_T,
+            OP_T,
             m,
             n,
             1.0,
@@ -762,7 +761,7 @@ fn fit(
         let a = part(tensor, first, q * cols - first);
         let mut c = part_mut(wide, to * cols, (end - first) * cols);
         let (m, n, ld) = (cols as i32, (end - first) as i32, q as i32);
-        gpu.geam(op_t, op_t, m, n, 1.0, &a, ld, 0.0, &a, ld, &mut c, m)?;
+        gpu.geam(OP_T, OP_T, m, n, 1.0, &a, ld, 0.0, &a, ld, &mut c, m)?;
     }
     let streamed = q - placed.len();
     if streamed > 0 {

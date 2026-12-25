@@ -18,6 +18,7 @@ use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::le;
+use fb_core::primitives::chunk_ranges;
 use fb_core_gpu::budget::{
     Budget, Claim, DeviceBuf, HeapResident, Layout, PinnedBuf, PinnedTenant, Plain, Rank, Resident,
 };
@@ -92,8 +93,8 @@ fn fetch<T: Plain>(
     out: &mut [T],
 ) -> Status {
     let step = (pinned.len() / size_of::<T>()).max(1);
-    for at in (0..out.len()).step_by(step) {
-        let n = step.min(out.len() - at);
+    for cut in chunk_ranges(0..out.len(), step) {
+        let (at, n) = (cut.start, cut.len());
         let h = pinned.tenant(&Layout::new().span::<T>(n));
         let h = ring_wait!(stream.download(h, &part(src, at, n))?)?;
         out[at..at + n].copy_from_slice(&h);

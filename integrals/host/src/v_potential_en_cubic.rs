@@ -58,6 +58,7 @@ use std::f64::consts::PI;
 
 use contracts::debug_requires;
 use fb_basis::{BasisSet, SolidHarmonics};
+use fb_core::primitives::max_abs;
 use fb_core::{eq, le, lt};
 
 use crate::boys::MAX_ORDER;
@@ -335,7 +336,7 @@ pub fn potential_en_cubic_into(
             cartesian_block(m, n, (a, va), (b, vb), &mut scratch.block);
             let ncb = vb.ncart();
             let block = &scratch.block[..va.ncart() * ncb];
-            let largest = block.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            let largest = max_abs(block);
             if largest == 0.0 {
                 return;
             }
