@@ -1680,7 +1680,7 @@ fn shares(exact: &[Vec<f64>], engine: &[Vec<f64>], packet: &[f64]) -> Shares {
 }
 
 /// `exact`'s tables: [`Shares`] of each case over its samples that finished, and the
-/// mean curves of the first at every tenth time.
+/// mean curves of each at every tenth time.
 fn exact(model: &Model, cases: &[Case], keep: Option<&Path>) {
     let packet = kept(model, "frozen");
     let grids: Vec<Vec<Row>> = (0..cases[0].samples)
@@ -1691,7 +1691,8 @@ fn exact(model: &Model, cases: &[Case], keep: Option<&Path>) {
          (b) engine, exact samples | of the draw | (c) engine, packet | (c) less (b) | paired | share |"
     );
     println!("|{}", "---|".repeat(12));
-    for (k, case) in cases.iter().enumerate() {
+    let mut curves = String::new();
+    for case in cases {
         let runs: Vec<Ran> = (0..case.samples)
             .into_par_iter()
             .map(|index| kept_or_ran(&model.lvc, case, index, keep))
@@ -1702,7 +1703,6 @@ fn exact(model: &Model, cases: &[Case], keep: Option<&Path>) {
         if both.len() < 2 {
             continue;
         }
-        let mut means = vec![];
         for (name, of) in POPULATIONS {
             let own: Vec<f64> = packet.iter().map(of).collect();
             let (a, b): (Vec<Vec<f64>>, Vec<Vec<f64>>) = (both.iter())
@@ -1731,10 +1731,21 @@ fn exact(model: &Model, cases: &[Case], keep: Option<&Path>) {
                     "no"
                 }
             );
-            means.push((name, own, a, b));
-        }
-        if k > 0 {
-            continue;
+            for t in (0..=ROWS).step_by(10) {
+                let mean = |c: &[Vec<f64>]| {
+                    let at: Vec<Vec<f64>> = c.iter().map(|c| vec![c[t]]).collect();
+                    let m = at.iter().map(|c| c[0]).sum::<f64>() / at.len() as f64;
+                    format!("{m:.4} ± {:.4}", chance(&at))
+                };
+                curves += &format!(
+                    "| {} | {name} | {:.1} | {:.4} | {} | {} |\n",
+                    case.name(),
+                    packet[t].time * FS,
+                    own[t],
+                    mean(&a),
+                    mean(&b)
+                );
+            }
         }
         let start = (both.iter()).fold(0.0_f64, |most, (g, r)| {
             most.max((g[0].s1 - r.curve[0].s1).abs())
@@ -1743,26 +1754,12 @@ fn exact(model: &Model, cases: &[Case], keep: Option<&Path>) {
             "{}: S1 at t = 0 of a sample and of its grid at most {start:.4} apart",
             case.name()
         );
-        eprintln!(
-            "| t (fs) | population | packet | exact samples | engine |\n|---|---|---|---|---|"
-        );
-        for (name, own, a, b) in means {
-            for t in (0..=ROWS).step_by(10) {
-                let mean = |c: &[Vec<f64>]| {
-                    let at: Vec<Vec<f64>> = c.iter().map(|c| vec![c[t]]).collect();
-                    let m = at.iter().map(|c| c[0]).sum::<f64>() / at.len() as f64;
-                    format!("{m:.4} ± {:.4}", chance(&at))
-                };
-                eprintln!(
-                    "| {:.1} | {name} | {:.4} | {} | {} |",
-                    packet[t].time * FS,
-                    own[t],
-                    mean(&a),
-                    mean(&b)
-                );
-            }
-        }
     }
+    println!(
+        "\n| run | population | t (fs) | packet | exact samples | engine |\n|{}",
+        "---|".repeat(6)
+    );
+    print!("{curves}");
 }
 
 /// The one of the first `samples` whose box takes the most points, so the one of the
