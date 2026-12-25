@@ -1,0 +1,333 @@
+{
+  "guard": {
+    "sc": [
+      -74.39194848397186
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic/directional.json": "22b98ee3f633ac8c5000643b4f6f7167bedf1c0b41bd603a89bb9ebb7600dfad",
+    "tests/data/nevpt2_cubic/directional_qd_doublet_sc.npy": "23288534d2a2c25b4cc1264709d1de3a23bd0191808ba97b11448f39ed65ad96",
+    "tests/data/nevpt2_cubic_point/qd_doublet_couplings.json": "fe175b737a8faaebfeca654bb7fa45faa0867fcff9c58155c30403dadcf062d6",
+    "tests/data/nevpt2_cubic_point/qd_doublet_couplings_first_sc.npy": "a75b0107870d65f77152f4517d593d74226e8a9f9f0bc77c05aa5e489dad42db",
+    "tests/data/nevpt2_cubic_point/qd_doublet_couplings_second_sc.npy": "14341e6885174d1cf5267a47c77907f0a66ce4b35663f781ec750e11d4b1d3a6",
+    "tests/data/nevpt2_cubic_point/qd_doublet_point.json": "1dabc5bd9b47f75103cd3f24691d96bda1dbeab82684670cf3a7a885ccca32dd",
+    "tests/data/nevpt2_cubic_point/qd_doublet_responses.json": "51fa2f3447d3e9ece94d7ff678390a23aef5056934a89698ea44926dda20fff9",
+    "tests/data/nevpt2_cubic_point/qd_doublet_responses_zetax_sc.npy": "d7ec29c7cb9e84ffc6e2276dc62cb9a8e0e888bbbf4fe4a0fffd75429848c59e",
+    "tests/data/nevpt2_cubic_point/qd_doublet_responses_zx_sc.npy": "736aa53c430c6a8723bc31784cf5426ad106fea0cc7d561b9c03bcc0beb6e253",
+    "tests/data/nevpt2_cubic_point/qd_doublet_total_couplings_sc.npy": "f1226b21aad17ec1d05917df9d7d3e969c951870ab9d49af42620363c0aea202",
+    "tests/data/nevpt2_cubic_point/qd_doublet_total_sc.npy": "87135aa939efb88282678267ecd78a8d032b51b18a95d6f9ad50b4792055403e",
+    "tests/data/nevpt2_cubic_point/qd_doublet_zc.json": "cdea4cf1a841651ed0228981f8303123d9d8ae59a69506f5263d8e7e5f747346",
+    "tests/data/nevpt2_cubic_point/qd_doublet_zcx_sc.npy": "c58f023452a0cf37b04aaf2f70c2bee979f0ffd206cfdadcd99d313c74613d4f"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_doublet_total_device::writes_the_difference_references --test-threads=1",
+    "revision": "988d73241c01-dirty"
+  },
+  "record": {
+    "layout": {
+      "columns": [
+        "value",
+        "error",
+        "third",
+        "third_error",
+        "multiplier",
+        "multiplier_error",
+        "eigenvalue",
+        "pair_bound",
+        "reference",
+        "reference_error"
+      ],
+      "couplings": "[2][n² + 3n]: h^v at Q′ n + Q, then h^av_PQ, h^vb_PQ and h^cv_PQ over Q; values, then bars",
+      "pairs": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "rows": "PAIRS over the straight set's directions, then v",
+      "rungs": [
+        1.0,
+        2.0,
+        4.0
+      ]
+    },
+    "sc": {
+      "chi": 4.062118592116091,
+      "couplings_agree": 0.05829043383900608,
+      "dh": 0.000012477304634161182,
+      "dh_ab": 0.0011748798263982565,
+      "directions": [
+        [
+          0.17952973847302747,
+          -0.053889632729847814,
+          0.17825455510530766,
+          -0.46861123536185006,
+          0.1027256618395736,
+          -0.3175156107663797,
+          -0.34886572826533824,
+          0.012745894509660738,
+          0.011846872665727134
+        ],
+        [
+          -0.08741550704056687,
+          -0.062111881518601086,
+          0.2573323722906604,
+          0.5958381629451963,
+          0.0019278835111087508,
+          -0.11253279403031863,
+          0.3184960433656436,
+          -0.09835197983319799,
+          0.3269398525644893
+        ],
+        [
+          0.5755137635845993,
+          -0.016263731540145543,
+          -0.038094456333618645,
+          0.4808796122995604,
+          -0.0823420876621063,
+          0.23595961564996432,
+          0.15918490616285436,
+          0.054567318608636506,
+          -0.24059670703478492
+        ]
+      ],
+      "epsilon_kept": 0.0,
+      "eta": 0.0,
+      "extra": 8.539615254367789e-8,
+      "gap_error": 1e-9,
+      "h": {
+        "first": 0.0009765625,
+        "first_v": [
+          0.0009765625,
+          0.00048828125
+        ],
+        "multiplier": 0.0009765625,
+        "second": 0.0009765625,
+        "second_v": [
+          0.0009765625,
+          0.00048828125
+        ]
+      },
+      "inverse_norm": 209.74577532034996,
+      "max_hessian": 0.6071137145776814,
+      "phi": 0.09274201016354358,
+      "reach": 0.00625,
+      "rows": [
+        {
+          "allowed": 0.04878737624302263,
+          "h_cas": 0.00048828125,
+          "h_e_corr": 0.00048828125,
+          "invisible": [
+            "eigenvalue"
+          ],
+          "ladders": [
+            {
+              "d": [
+                -1.7978515625,
+                -1.7977981567382812,
+                -1.7975938320159912
+              ],
+              "h": 0.00048828125,
+              "ratio": 3.825892857142857,
+              "resolved": false,
+              "sigma": 1.0569149219840038e-12,
+              "term": "e_rho"
+            },
+            {
+              "d": [
+                2.374637357890606,
+                2.374445886351168,
+                2.3736841465579346
+              ],
+              "h": 0.00048828125,
+              "ratio": 3.978344747581363,
+              "resolved": true,
+              "sigma": 2.582499025123177e-16,
+              "term": "e_corr"
+            },
+            {
+              "d": [
+                1.4063066794622436,
+                1.4062744111394014,
+                1.406144605995446
+              ],
+              "h": 0.00048828125,
+              "ratio": 4.022680217689401,
+              "resolved": false,
+              "sigma": 4.2813466700843027e-13,
+              "term": "orbital"
+            },
+            {
+              "d": [
+                0.588452857352957,
+                0.5884327581028687,
+                0.5883521320771099
+              ],
+              "h": 0.00048828125,
+              "ratio": 4.011394723892137,
+              "resolved": false,
+              "sigma": 1.5010457226874756e-13,
+              "term": "ci"
+            },
+            {
+              "d": [
+                -0.023208010273671476,
+                -0.023207564732638464,
+                -0.023206290904020946
+              ],
+              "h": 0.00048828125,
+              "ratio": 2.8590601608725406,
+              "resolved": false,
+              "sigma": 1.819314603788689e-14,
+              "term": "pairs"
+            },
+            {
+              "d": [
+                0.000013046561675030335,
+                0.00001304634459585864,
+                0.00001304530944047286
+              ],
+              "h": 0.00048828125,
+              "ratio": 4.768561523864894,
+              "resolved": false,
+              "sigma": 7.900997778356832e-17,
+              "term": "phi"
+            }
+          ],
+          "multiplier_own_error": 0.00007305647871166075,
+          "multiplier_ratio": [
+            3.9975977327503878,
+            true
+          ],
+          "off": 0.000023749512719106747,
+          "own_allowed": 0.0412563510801033,
+          "visibility": 398.81976024007173,
+          "without_eigenvalue": 0.3258855478613061,
+          "without_multiplier": 12.196852497389203
+        },
+        {
+          "allowed": 0.04961141678565512,
+          "h_cas": 0.00048828125,
+          "h_e_corr": 0.00048828125,
+          "invisible": [
+            "eigenvalue"
+          ],
+          "ladders": [
+            {
+              "d": [
+                -2.025421142578125,
+                -2.0250892639160156,
+                -2.0249249935150146
+              ],
+              "h": 0.00048828125,
+              "ratio": 0.4949712643678161,
+              "resolved": false,
+              "sigma": 1.0569149219840038e-12,
+              "term": "e_rho"
+            },
+            {
+              "d": [
+                2.3817319124937057,
+                2.3815732854418457,
+                2.3809452676214278
+              ],
+              "h": 0.00048828125,
+              "ratio": 3.9590839838073792,
+              "resolved": true,
+              "sigma": 2.582499025123177e-16,
+              "term": "e_corr"
+            },
+            {
+              "d": [
+                1.367278551900398,
+                1.3672544883018336,
+                1.3671570475373622
+              ],
+              "h": 0.00048828125,
+              "ratio": 4.049301446350468,
+              "resolved": false,
+              "sigma": 4.2813466700843027e-13,
+              "term": "orbital"
+            },
+            {
+              "d": [
+                0.5200456643906353,
+                0.5200292921767073,
+                0.519963649869368
+              ],
+              "h": 0.00048828125,
+              "ratio": 4.0093726864492805,
+              "resolved": false,
+              "sigma": 1.5010457226874756e-13,
+              "term": "ci"
+            },
+            {
+              "d": [
+                -0.022038069282377382,
+                -0.022038395550767274,
+                -0.022038102162510072
+              ],
+              "h": 0.00048828125,
+              "ratio": -0.8992236646022188,
+              "resolved": false,
+              "sigma": 1.819314603788689e-14,
+              "term": "pairs"
+            },
+            {
+              "d": [
+                0.000012169097317593462,
+                0.000012169118412844009,
+                0.000012168259416715766
+              ],
+              "h": 0.00048828125,
+              "ratio": -40.719882722120914,
+              "resolved": false,
+              "sigma": 7.900997778356832e-17,
+              "term": "phi"
+            }
+          ],
+          "multiplier_own_error": 0.0000716546881110434,
+          "multiplier_ratio": [
+            3.997622539115532,
+            true
+          ],
+          "off": 0.0003898769303383176,
+          "own_allowed": 0.04203902446626496,
+          "visibility": 373.4278533317151,
+          "without_eigenvalue": 0.2936705595566682,
+          "without_multiplier": 11.394822239149901
+        }
+      ],
+      "s": 8.539615254367789e-8,
+      "state": 2,
+      "v": [
+        0.3083767100051195,
+        -0.07826249731542168,
+        0.2504754441764114,
+        0.421559194297473,
+        0.016834018683650732,
+        -0.13987305083848117,
+        -0.7950650893645668,
+        0.015929891319546603,
+        0.07809335124466121
+      ],
+      "v_in_plane": [
+        0.3083767100051195,
+        -0.07826249731542168,
+        0.2504754441764114,
+        0.421559194297473,
+        0.016834018683650726,
+        -0.13987305083848117,
+        -0.7950650893645668,
+        0.015929891319546616,
+        0.07809335124466121
+      ],
+      "v_out_of_plane": 1.3877787807814457e-17
+    }
+  }
+}
