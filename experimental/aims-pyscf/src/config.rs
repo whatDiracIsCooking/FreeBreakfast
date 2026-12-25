@@ -2,7 +2,7 @@
 //! initial condition per run of it (README, "The `aims` binary").
 //!
 //! [`Config::parse`] reads the tables, `[system]`, `[dynamics]`,
-//! `[sampling]`, `[output]`, `[analysis]` and `[field]`, refusing an unknown key by name, and checks
+//! `[sampling]`, `[output]`, `[analysis]`, `[field]` and `[minimum]`, refusing an unknown key by name, and checks
 //! every value it can without the Hessian; [`Config::start`] reads the
 //! Hessian file, refuses a mode with `ω² ≤ 0` by name, and draws sample
 //! `index`; [`run`] runs it over [`Backend`], from the start or resumed
@@ -31,7 +31,7 @@ use serde::{Deserialize, Deserializer};
 use crate::analysis::Coordinate;
 use crate::pool::{self, Backend};
 use crate::spectrum::{Choice, Vertical};
-use crate::{Converged, Frame, Problem, spawning};
+use crate::{Converged, Frame, Problem, geometry, spawning};
 
 /// One configuration file, every path in it resolved against the file's
 /// directory.
@@ -48,6 +48,19 @@ pub struct Config {
     /// `[field]`: the light pulse the run is under (#6845); absent, none.
     #[serde(default)]
     pub field: Option<Field>,
+    /// `[minimum]`: what `aims minimum` and `aims hessian` read; no run does.
+    #[serde(default)]
+    pub minimum: Minimum,
+}
+
+/// The minimum the samples are drawn about (`crate::minimum`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Minimum {
+    /// The geometry file the optimiser starts from.
+    pub start: Option<PathBuf>,
+    /// The state optimised, and differenced for the Hessian, from 0 (0).
+    pub state: usize,
 }
 
 /// The molecule and the state-averaged active space.
@@ -58,6 +71,13 @@ pub struct System {
     pub atoms: Vec<String>,
     /// The orbital basis, by a name PySCF knows.
     pub basis: String,
+    /// The net charge (0 by default).
+    #[serde(default)]
+    pub charge: i32,
+    /// The geometry file ([`crate::geometry`]) `aims minimum` writes and
+    /// `aims hessian` reads; no run reads it.
+    #[serde(default)]
+    pub geometry: Option<PathBuf>,
     /// Active orbitals.
     pub ncas: usize,
     /// Active electrons.
@@ -551,6 +571,9 @@ impl Config {
         let mut c: Config = toml::from_str(text).map_err(|e| Error::Config(e.to_string()))?;
         c.sampling.hessian = base.join(&c.sampling.hessian);
         c.output.dir = base.join(&c.output.dir);
+        for path in [&mut c.system.geometry, &mut c.minimum.start] {
+            *path = path.take().map(|p| base.join(p));
+        }
         c.check().map_err(Error::Config)?;
         Ok(c)
     }
@@ -577,6 +600,12 @@ impl Config {
             return Err(format!(
                 "dynamics.initial_state = {}: not below system.states = {}",
                 d.initial_state, s.states
+            ));
+        }
+        if self.minimum.state >= s.states {
+            return Err(format!(
+                "minimum.state = {}: not below system.states = {}",
+                self.minimum.state, s.states
             ));
         }
         positive("dynamics.dt", d.dt)?;
@@ -649,11 +678,30 @@ impl Config {
         Problem {
             symbols: s.atoms.clone(),
             basis: s.basis.clone(),
+            charge: s.charge,
             ncas: s.ncas,
             nelecas: s.nelecas,
             two_s: s.two_s,
             nstates: s.states,
         }
+    }
+
+    /// The geometry `system.geometry` names, read, its atoms `system.atoms`; or
+    /// the refusal naming the key.
+    pub fn geometry(&self) -> Result<Vec<f64>, Error> {
+        self.read_geometry("system.geometry", self.system.geometry.as_deref())
+    }
+
+    /// The geometry `minimum.start` names, as [`Config::geometry`].
+    pub fn minimum_start(&self) -> Result<Vec<f64>, Error> {
+        self.read_geometry("minimum.start", self.minimum.start.as_deref())
+    }
+
+    fn read_geometry(&self, key: &str, path: Option<&Path>) -> Result<Vec<f64>, Error> {
+        let path =
+            path.ok_or_else(|| Error::Config(format!("{key} is needed: a geometry file")))?;
+        geometry::load(path, &self.system.atoms)
+            .map_err(|e| Error::Config(format!("{key} = {}: {e}", path.display())))
     }
 
     /// Each worker's share of `threads` PySCF threads, `jobs` runs at once

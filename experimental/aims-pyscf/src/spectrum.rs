@@ -136,6 +136,7 @@ impl Pyscf {
                 let args = (
                     problem.symbols.clone(),
                     problem.basis.as_str(),
+                    problem.charge,
                     problem.ncas,
                     (alpha, problem.nelecas - alpha),
                     PyArray1::from_slice(py, &point.geometry).reshape([natom, 3])?,

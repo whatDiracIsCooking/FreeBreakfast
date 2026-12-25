@@ -22,12 +22,12 @@ from scipy.sparse.linalg import LinearOperator, gmres
 CALLS = {"casscf": 0, "gradient": 0, "coupling": 0, "overlap": 0}
 
 
-def _molecule(symbols, geometry, basis):
+def _molecule(symbols, geometry, basis, charge=0):
     atoms = list(zip(symbols, geometry.tolist(), strict=True))
-    return gto.M(atom=atoms, basis=basis, unit="Bohr", verbose=0)
+    return gto.M(atom=atoms, basis=basis, charge=charge, unit="Bohr", verbose=0)
 
 
-def _start(mol, symbols, basis, start, carry):
+def _start(mol, symbols, basis, charge, start, carry):
     """The previous orbitals on mol's basis, orthonormalised in its metric.
 
     carry "follow" keeps their coefficients, each AO having moved with its
@@ -38,7 +38,7 @@ def _start(mol, symbols, basis, start, carry):
     s_new = mol.intor_symmetric("int1e_ovlp")
     c0 = start["mo"]
     if carry == "overlap":
-        old = _molecule(symbols, start["geometry"], basis)
+        old = _molecule(symbols, start["geometry"], basis, charge)
         s_cross = gto.intor_cross("int1e_ovlp", mol, old)
         c0 = np.linalg.solve(s_new, s_cross @ c0)
     elif carry != "follow":
@@ -361,15 +361,15 @@ def _spins(nelecas, two_s):
     return na, nelecas - na
 
 
-def between(symbols, basis, ncas, nelecas, two_s, frame, a, b):
+def between(symbols, basis, charge, ncas, nelecas, two_s, frame, a, b):
     """The state overlap of two converged points, O_IJ = <φ_I(a)|φ_J(b)>."""
-    at_a, at_b = (_molecule(symbols, p["geometry"], basis) for p in (a, b))
+    at_a, at_b = (_molecule(symbols, p["geometry"], basis, charge) for p in (a, b))
     s_mo = _mo_overlap(at_a, a["mo"], at_b, b["mo"], frame)
     nc = (at_a.nelectron - nelecas) // 2
     return _states(s_mo, nc, ncas, _spins(nelecas, two_s), a["ci"], b["ci"])
 
 
-def dipoles(symbols, basis, ncas, nelec, geometry, mo, ci, pairs):
+def dipoles(symbols, basis, charge, ncas, nelec, geometry, mo, ci, pairs):
     """<S²> of each state, and <φ_I|μ|φ_J> for each (I, J), I = J among them.
 
     μ = Σ_A Z_A R_A - Σr about the centre of nuclear charge, where the
@@ -378,7 +378,7 @@ def dipoles(symbols, basis, ncas, nelec, geometry, mo, ci, pairs):
     and on the diagonal the doubly occupied core's, which enters an I != J
     only times <φ_I|φ_J> = 0.
     """
-    mol = _molecule(symbols, geometry, basis)
+    mol = _molecule(symbols, geometry, basis, charge)
     z = mol.atom_charges()
     with mol.with_common_orig(z @ mol.atom_coords() / z.sum()):
         r = mol.intor_symmetric("int1e_r")
@@ -410,7 +410,8 @@ def evaluate(
     carried,
 ):
     lib.num_threads(settings["threads"])
-    mol = _molecule(symbols, geometry, basis)
+    charge = settings["charge"]
+    mol = _molecule(symbols, geometry, basis, charge)
     mf = scf.RHF(mol)
     if start is None:
         mf.conv_tol = settings["scf_conv_tol"]
@@ -419,7 +420,7 @@ def evaluate(
             raise RuntimeError("the RHF behind the cold start did not converge")
         mo0, ci0 = None, None
     else:
-        mo0 = _start(mol, symbols, basis, start, settings["carry"])
+        mo0 = _start(mol, symbols, basis, charge, start, settings["carry"])
         ci0 = list(start["ci"])
     nelec = _spins(nelecas, two_s)
     mc = mcscf.CASSCF(mf, ncas, nelec)
@@ -452,7 +453,7 @@ def evaluate(
         frame = settings["frame"]
         nacs = _couplings(mc, couplings, frame)
         if carried is not None:
-            old = _molecule(symbols, carried["geometry"], basis)
+            old = _molecule(symbols, carried["geometry"], basis, charge)
             s_mo = _mo_overlap(old, carried["mo"], mol, mc.mo_coeff, frame)
             overlap = _states(s_mo, mc.ncore, ncas, nelec, carried["ci"], mc.ci)
     return {

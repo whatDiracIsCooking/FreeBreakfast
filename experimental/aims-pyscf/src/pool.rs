@@ -262,6 +262,7 @@ fn hello_out(problem: &Problem, settings: &Settings) -> Vec<u8> {
     let Problem {
         symbols,
         basis,
+        charge,
         ncas,
         nelecas,
         two_s,
@@ -286,6 +287,7 @@ fn hello_out(problem: &Problem, settings: &Settings) -> Vec<u8> {
     out.count(symbols.len());
     symbols.iter().for_each(|s| out.bytes(s.as_bytes()));
     out.bytes(basis.as_bytes());
+    out.word(i64::from(*charge) as u64);
     for n in [ncas, nelecas, two_s, nstates] {
         out.count(*n);
     }
@@ -312,6 +314,7 @@ fn hello_in(words: &mut Words<'_>) -> Result<(Problem, Settings), String> {
     let problem = Problem {
         symbols: words.list(Words::string)?,
         basis: words.string()?,
+        charge: i32::try_from(words.word()? as i64).map_err(|e| format!("a charge: {e}"))?,
         ncas: words.index()?,
         nelecas: words.index()?,
         two_s: words.index()?,
@@ -355,6 +358,7 @@ mod tests {
         let problem = Problem {
             symbols: vec!["C".into(), "Cl".into()],
             basis: "cc-pvdz".into(),
+            charge: -2,
             ncas: 3,
             nelecas: 4,
             two_s: 2,

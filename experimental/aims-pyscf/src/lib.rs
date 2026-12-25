@@ -30,7 +30,9 @@ pub mod config;
 pub mod electronic;
 pub mod ensemble;
 pub mod ethylene;
+pub mod geometry;
 pub mod hessian;
+pub mod minimum;
 pub mod pool;
 pub mod spawning;
 pub mod spectrum;
@@ -56,6 +58,8 @@ pub struct Problem {
     pub symbols: Vec<String>,
     /// The orbital basis, by a name PySCF knows.
     pub basis: String,
+    /// The molecule's net charge.
+    pub charge: i32,
     /// Active orbitals.
     pub ncas: usize,
     /// Active electrons.
@@ -327,6 +331,13 @@ impl Pyscf {
         })
     }
 
+    /// The same interpreter and module, held twice.
+    pub(crate) fn again(&self) -> Self {
+        Python::attach(|py| Self {
+            module: self.module.clone_ref(py),
+        })
+    }
+
     /// The PySCF calls this interpreter's module has made, by kind.
     ///
     /// # Errors
@@ -438,6 +449,7 @@ impl Pyscf {
                 let args = (
                     problem.symbols.clone(),
                     problem.basis.as_str(),
+                    problem.charge,
                     problem.ncas,
                     problem.nelecas,
                     problem.two_s,
@@ -470,6 +482,8 @@ impl Pyscf {
             Carry::Follow => "follow",
             Carry::Overlap => "overlap",
         };
+        // PyO3 takes no more than twelve arguments.
+        options.set_item("charge", problem.charge)?;
         options.set_item("carry", carry)?;
         options.set_item("frame", frame_name(settings.frame))?;
         options.set_item("threads", settings.threads)?;
