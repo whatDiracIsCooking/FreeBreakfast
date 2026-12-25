@@ -1237,15 +1237,16 @@ run's `Elements`; each amplitude substep reads `ε` at its own midpoint
 - **Back-propagation is needed.** By `Spawning::back_propagation`, the default, the
   child joins at its region's start. Without it, joining at the top, it misses
   the pulse's first half: on the wide cut the upper population is 0.034 where the
-  grid has 0.131, and 0.123 with it (`measurements.md`, "A pulse on the wide cut").
+  grid has 0.131, and 0.1235 with it (`measurements.md`, "A pulse on the wide cut").
 - **What it asks:** under `Centroid` every pair not under the screen is an
   evaluation, in mode `Overlap` pairs on two states too; under `Centres` none.
-- **dt resolves the gap.** `Settings::substeps` resolves the carrier for it, but the
-  element between a TBF and its child turns by `Δ dt` a step, and its line across
-  the step is short by `sinc²(Δ dt / 2)` in amplitude at any `substeps`: 0.74 at
-  ethylene's gap, 0.375, and dt = 5 (`experimental/aims-pyscf/README.md`, "Under a
-  light pulse"). `Refine::coupling` does not follow the field, and `norm_bound` reads
-  it at the steps' ends only.
+- **The substeps resolve the carrier and the gap, not dt.** The element between a
+  TBF and its child turns by `Δ dt` a step. It is interpolated across the step with
+  that turn taken out and put back at each substep's midpoint (#6976; `note.md`, "A
+  field"), so dt has the nuclei's motion alone to resolve: at ethylene's gap,
+  0.375, dt = 5 keeps 0.9965 of the transfer, where a line kept 0.535
+  (`experimental/aims-pyscf/README.md`, "Under a light pulse"). `Refine::coupling`
+  does not follow the field, and `norm_bound` reads it at the steps' ends only.
 - **A state followed through an exchange** (`Settings::flip`) keeps the pulse's
   region and its one child, by the new label.
 - **Mode `Crude`** under a field is refused, `basis::Error::CrudeField`.

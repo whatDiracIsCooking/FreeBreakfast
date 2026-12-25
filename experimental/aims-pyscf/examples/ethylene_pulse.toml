@@ -15,7 +15,7 @@ initial_state = 0          # S0; the pulse makes the child on S1
 mode = "vector"            # "crude", the default, takes no field
 elements = "centres"
 propagator = "orthonormal"
-dt = 1.875                 # resolves the gap, which no substep does: 0.92 of the transfer
+dt = 1.875                 # the substeps resolve the gap: 5 is within 1 % of it (README)
 time = 165.0
 potential_threshold = 1e-7 # the child joins at the pulse's first point (1e-5 by default)
 
