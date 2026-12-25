@@ -8,24 +8,24 @@
 //! ([`RelaxedHessian::at_weights`]). Its third place, E_xy at ρ, is
 //! `DfHessian<Casscf>`'s explicit pass.
 
-use fb_ci::rdm;
-use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
+use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
-use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian::{self, Hessian};
-use fb_mcscf::nevpt2::hessian_share::{every_pair, share};
-use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
+use fb_mcscf::fock;
+use fb_mcscf::hessian::{self, Blocking};
+use fb_mcscf::nevpt2::hessian_share::coupling;
+use fb_mcscf::relaxed_hessian::{Responding, Response};
 use fb_mcscf::sa_terms::Rhs;
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::bus::Shared;
 use crate::steps::GPU0;
+
+mod piece;
 
 /// The columns of x the operator's coupled product takes at a time: one,
 /// whose block's J/K call is the least the step already demands
@@ -116,226 +116,169 @@ pub(super) struct Reused<'s, 'l> {
     pub(super) matrices: [&'s mut DeviceScratch<'l, f64>; 4],
 }
 
-/// E_ρ's L_Ax and L_xx (the module's doc), each `k × k` row-major at
-/// `a k + b` over x's `k` Cartesian columns, hartree/bohr²: x is `(x_o,
-/// x_c, x_t)`, the CP columns' orbital and CI parts and every pair's θ
-/// (`third_derivative`'s layout at every pair), `count` pairs and `rows`
-/// CI rows a column; `rhs` the CP right-hand side at ρ, `DfHessian<Casscf>`'s
-/// root stacks there, `[orbital, ci, theta]` a column a coordinate (Θ
-/// every pair r < s, zero where ρ's two weights are equal), of which the
-/// first `k` columns are read. ρ is `rho`, the QD state's diag W, the
-/// operator built here at ρ's RDMs and Fock over `point`, in `t`; or with
-/// `one_hot`, at dynamic weights, the mix v = ρ + q + u, which may have
-/// negative entries: L_xx is then Σ_s v_s of each root's one-hot piece,
-/// the operator built at its RDMs and Fock in turn, and L_Ax v's from
-/// `rhs` at v (`docs/nevpt2_hessian.md`, "Dynamic weights").
-///
-/// # Errors
-/// `InvalidConfig` for a ρ that is not a mixture
-/// ([`mixture`](fb_mcscf::nevpt2::hessian_share::mixture)); an enqueue's,
-/// a copy's, a read's, the Fock's, H's or the product's failure.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the manager, the point, its sigma and scratch, ρ, x, the right-hand side and the tenants"
-)]
-#[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
-pub(super) fn places(
-    (manager, shared): (&EriManager, &Shared),
-    held: &mut Held<'_>,
-    point: &Point<'_>,
-    (sigma, reuse): (&mut Sigma<'_>, Reused<'_, '_>),
-    (rho, one_hot): (&[f64], bool),
-    (x_o, x_c, x_t): (&[f64], &[f64], &[f64]),
-    (count, rows): (usize, usize),
-    rhs: [&[f64]; 3],
-    (t, scratch): (ERhoTenants, &Lease<'_>),
-) -> Result<(Vec<f64>, Vec<f64>)> {
-    let dims = &shared.dims;
-    let k = x_o.len() / count.max(1);
-    let m = dims.n_ao;
-    let (h, c) = point.h_c;
-    let (n_core, a) = point.space;
-    let (e_core, into) = point.active;
-    let r = rho.len();
-    let every = r * r.saturating_sub(1) / 2;
-    let Reused {
-        rdms: [gamma, gamma2, rdm_scratch],
-        matrices: [inactive, active, generalized, g_packed],
-    } = reuse;
+/// Where E_ρ's places are taken: at a mixture ρ through its own operator
+/// and right-hand side; at dynamic weights' mix v, whose entries may be
+/// negative, Σ_s v_s of each root's one-hot piece with none
+/// (`docs/nevpt2_hessian.md`, "Dynamic weights"); at a coupling's
+/// trace-0 ρ = diag W^PQ through
+/// [`coupling`](fb_mcscf::nevpt2::hessian_share::coupling) over the
+/// one-hot pieces [`ERho::hot`] gave, a root's after another.
+pub(super) enum Rho<'a> {
+    /// A mixture's.
+    Mixture(&'a [f64]),
+    /// Dynamic weights' mix.
+    Mix(&'a [f64]),
+    /// A coupling's, beside the one-hot pieces.
+    Coupling(&'a [f64], &'a [Vec<f64>]),
+}
 
-    // H₀ into the sigma, as the CP solve's: (tu|vw) column-major is its
-    // row-major order, by its 8-fold symmetry, and h_eff is symmetric.
-    let on = held.gpu(GPU0).stream();
-    let [h_h_eff, h_eri] = t.h_integrals.map(|s| scratch.pinned(GPU0, s));
-    let reads = on
-        .download(h_h_eff, &into.h_eff)?
-        .join(on.download(h_eri, &into.eri)?)?;
-    let (h_h_eff, h_eri) = turn_read!(reads)?;
-    let staging = scratch.pinned(GPU0, t.h_staging);
-    drop(sigma.set_integrals(on, e_core, &h_h_eff[..a * a], &h_eri[..a.pow(4)], staging)?);
+/// E_ρ's places' tenants carved once ([`ERhoTenants`]), each host end in
+/// its home between runs, beside the scratch they share with the step's
+/// point.
+pub(super) struct ERho<'s, 'l> {
+    store: DeviceScratch<'l, f64>,
+    blocking: Blocking<'l>,
+    response_sigma: Sigma<'l>,
+    responding: Responding<'l>,
+    fock: DeviceScratch<'l, f64>,
+    columns: [DeviceScratch<'l, f64>; 2],
+    h_hessian: Option<PinnedScratch<'l, f64>>,
+    h_energy: Option<PinnedScratch<'l, f64>>,
+    h_integrals: Option<[PinnedScratch<'l, f64>; 2]>,
+    h_staging: Option<PinnedScratch<'l, f64>>,
+    io: Option<PinnedScratch<'l, f64>>,
+    reuse: Reused<'s, 'l>,
+}
 
-    // The right-hand side at ρ, its Θ cut to the pairs that rotate at ρ,
-    // as `share` reads it.
-    let [rhs_o, rhs_c, rhs_t] = rhs;
-    let rotates: Vec<bool> = rotating_pairs(rho).collect();
-    let theta: Vec<f64> = (0..k)
-        .flat_map(|j| {
-            let column = &rhs_t[j * every..][..every];
-            column
-                .iter()
-                .zip(&rotates)
-                .filter_map(|(v, &on)| on.then_some(*v))
-        })
-        .collect();
+/// x, `(x_o, x_c, x_t)`, the CP columns' orbital and CI parts and every
+/// pair's θ over the Cartesians (`third_derivative`'s layout at every
+/// pair), beside `count` pairs and `rows` CI rows a column.
+pub(super) type X<'a> = ((&'a [f64], &'a [f64], &'a [f64]), (usize, usize));
 
-    // The pieces E_ρ's L_xx is summed over: ρ itself with its right-hand
-    // side, or with `one_hot` every root's one-hot e_s at v_s with none,
-    // ρ then the mix v, which may have negative entries
-    // (`docs/nevpt2_hessian.md`, "Dynamic weights").
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "the pieces' weights and zero right-hand sides on the host"
-    )]
-    let (zero_o, zero_c, zero_t) = (
-        vec![0.0; k * count],
-        vec![0.0; k * rows],
-        vec![0.0; k * r.saturating_sub(1)],
-    );
-    let pieces: Vec<(Vec<f64>, f64)> = match one_hot {
-        false => Vec::from([(rho.to_vec(), 1.0)]),
-        true => (0..r)
-            .map(|s| {
-                (
-                    (0..r).map(|q| f64::from(u8::from(q == s))).collect(),
-                    rho[s],
-                )
-            })
-            .collect(),
-    };
-    let mut store = scratch.device(GPU0, t.store);
-    let mut blocking = t.block.carve(scratch);
-    let mut response_sigma = t.response_sigma.carve(scratch, GPU0);
-    let mut responding = t.response.carve(scratch);
-    let mut fock_scratch = scratch.device(GPU0, t.fock);
-    let mut h_hessian = Some(scratch.pinned(GPU0, t.h_hessian));
-    let mut h_energy = Some(scratch.pinned(GPU0, t.h_energy));
-    let [mut v, mut y] = t.columns.map(|s| scratch.device(GPU0, s));
-    let mut io: Option<PinnedScratch<'_, f64>> = Some(scratch.pinned(GPU0, t.h_io));
-    #[allow(clippy::disallowed_macros, reason = "the k × k share on the host")]
-    let mut both = vec![0.0; k * k];
-    for (at, coefficient) in &pieces {
-        // γ and Γ at the piece's weights, and the Fock matrices there.
-        rdm::rdm12(
-            held.gpu(GPU0),
-            point.strings,
-            CiLayout::Full,
-            at,
-            &point.roots,
-            &mut *gamma,
-            &mut *gamma2,
-            &mut *rdm_scratch,
-        )?;
-        let mut matrices = Matrices {
-            inactive: part_mut(&mut *inactive, 0, m * m),
-            active: part_mut(&mut *active, 0, m * m),
-            generalized: part_mut(&mut *generalized, 0, m * m),
-            gradient: part_mut(&mut *g_packed, 0, count),
-        };
-        let energy = h_energy.take().expect("the Fock's host end is home");
-        let (_, energy) = fock::build(
-            manager,
-            (&dims.eri, &shared.basis),
-            held,
-            (h, c, m),
-            (n_core, a),
-            (e_core, into),
-            (part(&*gamma, 0, a * a), part(&*gamma2, 0, a.pow(4))),
-            (&mut fock_scratch, energy),
-            &mut matrices,
-        )?;
-        h_energy = Some(energy);
-
-        // H̃ at the piece's RDMs and Fock, its products at its weights.
-        let (hessian, host) = Hessian::new(
-            manager,
-            (&dims.eri, &shared.basis),
-            held,
-            (h, c, m),
-            (n_core, a),
-            into,
-            (part(&*gamma, 0, a * a), part(&*gamma2, 0, a.pow(4))),
-            &matrices,
-            (&mut store, h_hessian.take().expect("H's host end is home")),
-        )?;
-        h_hessian = Some(host);
-        let roots = part(&point.roots, 0, point.roots.len());
-        let mut relaxed = RelaxedHessian::new(
-            hessian.block(&mut blocking),
-            held,
-            (&mut *sigma, &mut response_sigma),
-            point.strings,
-            (point.energies, point.weights, roots),
-            (
-                part(&matrices.inactive, 0, m * m),
-                part(&into.ppaa, 0, m * m * a * a),
-                part(&into.papa, 0, m * m * a * a),
-            ),
-            &mut responding,
-        )?
-        .at_weights(at);
-        let at_rhs = match one_hot {
-            false => Rhs {
-                orbital: &rhs_o[..k * count],
-                ci: &rhs_c[..k * rows],
-                theta: &theta,
-                weights: at,
-            },
-            true => Rhs {
-                orbital: &zero_o,
-                ci: &zero_c,
-                theta: &zero_t,
-                weights: at,
-            },
-        };
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "one piece's k × k share on the host"
-        )]
-        let mut piece = vec![0.0; k * k];
-        share(
-            held,
-            &mut relaxed,
-            at,
-            (x_o, x_c, x_t),
-            (count, rows),
-            &at_rhs,
-            COLUMNS,
-            (&mut v, &mut y),
-            &mut io,
-            &mut piece,
-        )?;
-        for (b, p) in both.iter_mut().zip(&piece) {
-            *b += coefficient * p;
+impl<'s, 'l> ERho<'s, 'l> {
+    /// `t` carved from `scratch`, beside the point's `reuse`.
+    pub(super) fn carve(t: ERhoTenants, scratch: &'l Lease<'_>, reuse: Reused<'s, 'l>) -> Self {
+        let pinned = |s| Some(scratch.pinned(GPU0, s));
+        Self {
+            store: scratch.device(GPU0, t.store),
+            blocking: t.block.carve(scratch),
+            response_sigma: t.response_sigma.carve(scratch, GPU0),
+            responding: t.response.carve(scratch),
+            fock: scratch.device(GPU0, t.fock),
+            columns: t.columns.map(|s| scratch.device(GPU0, s)),
+            h_hessian: pinned(t.h_hessian),
+            h_energy: pinned(t.h_energy),
+            h_integrals: Some(t.h_integrals.map(|s| scratch.pinned(GPU0, s))),
+            h_staging: pinned(t.h_staging),
+            io: pinned(t.h_io),
+            reuse,
         }
     }
 
-    // L_Ax alone, G_ρ^a · x^b + G_ρ^b · x^a, the Θ every pair's (zero
-    // where ρ's pair is equal, `every_pair`'s layout of the same rows);
-    // L_xx the rest.
-    let rhs_theta = every_pair(rho, &theta, k);
-    let dot = |u: &[f64], w: &[f64]| u.iter().zip(w).map(|(p, q)| p * q).sum::<f64>();
-    let g = |a: usize, b: usize| {
-        dot(&rhs_o[a * count..][..count], &x_o[b * count..][..count])
-            + dot(&rhs_c[a * rows..][..rows], &x_c[b * rows..][..rows])
-            + dot(&rhs_theta[a * every..][..every], &x_t[b * every..][..every])
-    };
-    let cp: Vec<f64> = (0..k * k)
-        .map(|ab| g(ab / k, ab % k) + g(ab % k, ab / k))
-        .collect();
-    // At ρ `share` added L_Ax to L_xx; the one-hot pieces had none.
-    let root_hessian = match one_hot {
-        false => both.iter().zip(&cp).map(|(s, p)| s - p).collect(),
-        true => both,
-    };
-    Ok((cp, root_hessian))
+    /// E_ρ's L_Ax and L_xx (the module's doc) at `rho`, each `k × k`
+    /// row-major at `a k + b` over x's `k` Cartesian columns,
+    /// hartree/bohr²; `rhs` the CP right-hand side at ρ, `[orbital, ci,
+    /// theta]` a column a coordinate (Θ every pair r < s, zero where ρ's
+    /// two weights are equal), of which the first `k` columns are read:
+    /// `DfHessian<Casscf>`'s root stacks, or at a coupling its pair's.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for a ρ that is not a mixture
+    /// ([`mixture`](fb_mcscf::nevpt2::hessian_share::mixture)) or, at a
+    /// coupling, of trace other than 0 ([`coupling`]); an enqueue's, a
+    /// copy's, a read's, the Fock's, H's or the product's failure.
+    pub(super) fn places(
+        &mut self,
+        (manager, shared): (&EriManager, &Shared),
+        held: &mut Held<'_>,
+        (point, sigma): (&Point<'_>, &mut Sigma<'_>),
+        rho: &Rho<'_>,
+        ((x_o, x_c, x_t), (count, rows)): X<'_>,
+        rhs: [&[f64]; 3],
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
+        let k = x_o.len() / count.max(1);
+        let x = ((x_o, x_c, x_t), (count, rows));
+        let [rhs_o, rhs_c, rhs_t] = rhs;
+        let at = match rho {
+            Rho::Mixture(rho) | Rho::Mix(rho) | Rho::Coupling(rho, _) => *rho,
+        };
+        let r = at.len();
+        let every = r * r.saturating_sub(1) / 2;
+        // The right-hand side's Θ every pair's: a mixture's zero where ρ's
+        // pair is equal, a coupling's Σ_s ρ_s of the one-hot ones, as kept.
+        let rotates: Vec<bool> = match rho {
+            Rho::Coupling(..) => (0..every).map(|_| true).collect(),
+            _ => rotating_pairs(at).collect(),
+        };
+        let rhs_theta: Vec<f64> = (rhs_t[..k * every].iter().enumerate())
+            .map(|(i, v)| if rotates[i % every.max(1)] { *v } else { 0.0 })
+            .collect();
+        let both = match rho {
+            // ρ itself with its right-hand side, Θ cut to the pairs that
+            // rotate at ρ, as `share` reads it.
+            Rho::Mixture(rho) => {
+                let theta: Vec<f64> = (rhs_theta.iter().enumerate())
+                    .filter_map(|(i, v)| rotates[i % every.max(1)].then_some(*v))
+                    .collect();
+                let rhs = Rhs {
+                    orbital: &rhs_o[..k * count],
+                    ci: &rhs_c[..k * rows],
+                    theta: &theta,
+                    weights: rho,
+                };
+                self.piece((manager, shared), held, (point, sigma), rho, x, Some(&rhs))?
+            }
+            Rho::Mix(v) => {
+                let hot = self.hot((manager, shared), held, (point, sigma), r, x)?;
+                let mut sum: Vec<f64> = (0..k * k).map(|_| 0.0).collect();
+                for (piece, w) in hot.iter().zip(*v) {
+                    sum.iter_mut().zip(piece).for_each(|(s, p)| *s += w * p);
+                }
+                sum
+            }
+            Rho::Coupling(rho, hot) => coupling(rho, k, |e| {
+                let s = e.iter().position(|&w| w == 1.0).unwrap_or_default();
+                Ok(hot[s].clone())
+            })?,
+        };
+
+        // L_Ax alone, G_ρ^a · x^b + G_ρ^b · x^a; L_xx the rest.
+        let dot = |u: &[f64], w: &[f64]| u.iter().zip(w).map(|(p, q)| p * q).sum::<f64>();
+        let g = |a: usize, b: usize| {
+            dot(&rhs_o[a * count..][..count], &x_o[b * count..][..count])
+                + dot(&rhs_c[a * rows..][..rows], &x_c[b * rows..][..rows])
+                + dot(&rhs_theta[a * every..][..every], &x_t[b * every..][..every])
+        };
+        let cp: Vec<f64> = (0..k * k)
+            .map(|ab| g(ab / k, ab % k) + g(ab % k, ab / k))
+            .collect();
+        // At a mixture `share` added L_Ax to L_xx; the one-hot pieces had
+        // none.
+        let root_hessian = match rho {
+            Rho::Mixture(_) => both.iter().zip(&cp).map(|(s, p)| s - p).collect(),
+            Rho::Mix(_) | Rho::Coupling(..) => both,
+        };
+        Ok((cp, root_hessian))
+    }
+
+    /// Each of `r` roots' one-hot piece of L_xx, the share at e_s with no
+    /// right-hand side, `k × k` each ([`Self::places`]' layout).
+    ///
+    /// # Errors
+    /// [`Self::places`]'.
+    pub(super) fn hot(
+        &mut self,
+        (manager, shared): (&EriManager, &Shared),
+        held: &mut Held<'_>,
+        (point, sigma): (&Point<'_>, &mut Sigma<'_>),
+        r: usize,
+        x: X<'_>,
+    ) -> Result<Vec<Vec<f64>>> {
+        (0..r)
+            .map(|s| {
+                let e: Vec<f64> = (0..r).map(|q| f64::from(u8::from(q == s))).collect();
+                self.piece((manager, shared), held, (point, sigma), &e, x, None)
+            })
+            .collect()
+    }
 }

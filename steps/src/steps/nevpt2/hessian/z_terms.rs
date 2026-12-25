@@ -14,30 +14,23 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Step};
+use fb_core_gpu::flow::{Held, Step};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::derivative;
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::sa_terms;
 use fb_mcscf::third_derivative::{self, Rotations, ThirdDerivative};
 
-use super::eigenvector::{
-    CouplingPair, Nevpt2EigenvectorResponseOutput, Nevpt2EigenvectorResponseStep, PairRequest,
-};
+use super::eigenvector::{CouplingPair, Nevpt2EigenvectorResponseOutput};
 use super::files::Nevpt2HessianResponseOutput;
 use super::request::Nevpt2HessianRequest;
 use super::response::Nevpt2HessianResponseStep;
 use super::tenants::{copy_up, down, up};
-use crate::bus::{Dims, MainBus, Shared};
-use crate::files::{File, HostArray};
+use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::beside_qd;
 use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
-
-/// Each pair's Z terms' file, `pairs × 2 × 3 n_atom × 3 n_atom` in C
-/// order: a pair's `z_lx` then its `z_third`.
-const PAIRS: &str = "nevpt2_hessian_pair_z_terms.npy";
 
 /// Whose (Z, z, Θ) a call takes: the state's own, gpu0's, or a coupling
 /// pair's, the host's.
@@ -298,18 +291,6 @@ fn multipliers(
     Ok(())
 }
 
-/// Under [`Nevpt2HessianRequest::coupling_pairs`], `nevpt2_eigenvector_response`'s pairs kept,
-/// which each pair's Z terms take.
-pub(super) fn demands(on: &mut Demands<'_, MainBus, Nevpt2HessianResponseStep>) {
-    if on.requested().coupling_pairs {
-        let pairs = PairRequest {
-            every_pair: false,
-            coupling_pairs: true,
-        };
-        on.request(Some(Nevpt2EigenvectorResponseStep), pairs);
-    }
-}
-
 /// Under [`Nevpt2HessianRequest::coupling_pairs`], every pair's Z terms on the heap, a pair's
 /// two `3 n_atom × 3 n_atom` blocks after another's; none without it.
 ///
@@ -328,23 +309,6 @@ pub(super) fn pairs(shared: &Shared, budget: &Budget<'_>) -> Result<Option<HeapB
         shared.options::<CasscfStep>().nroots,
     );
     Ok(asked.then(|| budget.heap(r * r.saturating_sub(1) / 2 * 2 * x * x)))
-}
-
-/// Each pair's Z terms' file ([`PAIRS`]), kept at the request, at `r`
-/// roots.
-pub(super) fn files(dims: &Dims, r: usize) -> File<Nevpt2HessianResponseOutput> {
-    let x = 3 * dims.n_atom;
-    let array: HostArray<Nevpt2HessianResponseOutput> = (
-        |o| o.z_pairs.as_deref().unwrap_or_default(),
-        |o| o.z_pairs.as_deref_mut().unwrap_or_default(),
-    );
-    File::host(
-        PAIRS,
-        Vec::from([r * r.saturating_sub(1) / 2, 2, x, x]),
-        true,
-        array,
-    )
-    .kept(|o| o.z_pairs.is_some())
 }
 
 impl Nevpt2HessianResponseOutput {

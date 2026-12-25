@@ -22,7 +22,9 @@ use super::coordinates::coordinates;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 pub use super::files::Nevpt2HessianResponseOutput;
 use super::files::{PARTS, Report};
+use super::request;
 pub use super::request::Nevpt2HessianRequest;
+use super::rho_zeta;
 use super::tenants::layout;
 use super::z_terms;
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -175,7 +177,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// [`Nevpt2HessianRequest::coupling_pairs`] the eigenvector response's
     /// pairs kept.
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
-        z_terms::demands(on);
+        request::demands(on);
         let (Ok((space, _)), Some(aux)) = (space(shared), &shared.aux) else {
             return;
         };
@@ -266,6 +268,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
             kept: kept.transpose()?,
             degenerate: Vec::new(),
             z_pairs: z_terms::pairs(shared, budget)?,
+            rho_pairs: rho_zeta::pairs(shared, budget),
         })
     }
 
@@ -339,7 +342,7 @@ impl Entry for Nevpt2HessianResponseStep {
     fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutput>> {
         let r = config.options::<CasscfStep>().nroots;
         (response_files(dims).into_iter())
-            .chain([z_terms::files(dims, r)])
+            .chain(request::files(dims, r))
             .collect()
     }
 
