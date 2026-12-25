@@ -410,14 +410,12 @@ impl DensityPhase {
     /// The row blocks of the ladder's part in order, each its first
     /// virtual and width.
     fn row_blocks(&self) -> impl Iterator<Item = (usize, usize)> + use<> {
-        let (v, w) = (self.n_vir, self.width);
-        chunk_ranges(0..v, w).map(|block| (block.start, block.len()))
+        chunk_ranges(0..self.n_vir, self.width).map(|block| (block.start, block.len()))
     }
 
     /// The aux batches in order, each its first row and row count.
     fn batches(&self) -> impl Iterator<Item = (usize, usize)> + use<> {
-        let (q, nb) = (self.n_aux, self.batch);
-        chunk_ranges(0..q, nb).map(|batch| (batch.start, batch.len()))
+        chunk_ranges(0..self.n_aux, self.batch).map(|batch| (batch.start, batch.len()))
     }
 
     /// `host` cut into the tasks' parts of `lens` doubles in order, dealt
