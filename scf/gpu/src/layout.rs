@@ -149,7 +149,6 @@ pub fn layout(
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     // The caller's bytes, never carved here.
     pin.span::<u8>(staged);
-    let h_identity = open.map(|_| pin.span(n2));
     // One spin's densities, or both spins' with their Fock matrices.
     let spins = if open.is_some() { 2 } else { 1 };
     Ok(ScfLayout {
@@ -189,7 +188,7 @@ pub fn layout(
             h_w: pin.span(n),
             h_open_info: pin.span(1),
         },
-        open: (open.zip(h_identity)).map(|(m, h)| OpenSpans::new(&mut dev, h, n, m)),
+        open: open.map(|m| OpenSpans::new(&mut dev, n, m)),
         gdm: match gdm {
             true => Some(GdmSpans::new(&mut dev, &mut pin, n, n_beta)?),
             false => None,

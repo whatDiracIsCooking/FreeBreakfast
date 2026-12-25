@@ -9,7 +9,7 @@ overlap                    4.50 KiB            -            -
 scf                       13.69 KiB            -     9.19 KiB
 outputs (sum)              7.36 MiB    87.95 MiB     9.19 KiB
 scratch (packed)         216.75 KiB     2.43 MiB            -
-  plain sum              367.00 KiB     2.46 MiB            -
+  plain sum              367.00 KiB     2.45 MiB            -
   lower bound            216.75 KiB     2.43 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                  1.37 MiB            -            -
@@ -23,13 +23,13 @@ scratch device 0: packed 216.75 KiB, plain sum 367.00 KiB, lower bound 216.75 Ki
   orthogonalizer           9.25 KiB at offset 0 B
   overlap                  2.50 KiB at offset 214.25 KiB
   scf                    141.00 KiB at offset 0 B
-scratch pinned 0: packed 2.43 MiB, plain sum 2.46 MiB, lower bound 2.43 MiB (core_hamiltonian + eri + guess)
+scratch pinned 0: packed 2.43 MiB, plain sum 2.45 MiB, lower bound 2.43 MiB (core_hamiltonian + eri + guess)
   core_hamiltonian         4.75 KiB at offset 2.43 MiB
   eri                      2.43 MiB at offset 0 B
   guess                    4.50 KiB at offset 2.43 MiB
   orthogonalizer              256 B at offset 0 B
   overlap                  2.50 KiB at offset 2.43 MiB
-  scf                     18.75 KiB at offset 0 B
+  scf                     14.25 KiB at offset 0 B
 remainder device 0: EriRows, eri takes 12 of 12 units, 1.37 MiB
 heap of eri: 0 bytes, 0 B, held of a slab of 361200, its first 45150 rows on a device
 heap of eri: 0 bytes, 0 B, held of a slab of 361200, its first 45150 rows on a device

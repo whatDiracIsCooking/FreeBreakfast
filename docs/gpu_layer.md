@@ -101,7 +101,7 @@ only in review. Each library exports two entries,
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
 reaches (`FB_CORE_ABI_VERSION` is 2, `FB_RECIPES_ABI_VERSION` is 22,
-`FB_INTEGRALS_ABI_VERSION` is 38, `FB_LOCALIZATION_ABI_VERSION` is 1,
+`FB_INTEGRALS_ABI_VERSION` is 38, `FB_LOCALIZATION_ABI_VERSION` is 2,
 `FB_MP2_ABI_VERSION` is 3, `FB_CI_ABI_VERSION` is 24 and
 `FB_CC_ABI_VERSION` is 3; what each bump changed is git's; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:

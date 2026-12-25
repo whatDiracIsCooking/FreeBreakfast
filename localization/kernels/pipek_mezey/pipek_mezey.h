@@ -103,14 +103,6 @@ fb_launch_status fb_pm_rotate_columns(wwr_stream stream, int32_t n_occ, const do
 fb_launch_status fb_pm_functional(wwr_stream stream, int32_t exponent, int32_t n_atoms,
                                   int32_t n_occ, const double *pops, double *out);
 
-/// Writes the n x n identity into the column-major matrix, on stream. matrix
-/// is a device pointer.
-///
-/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
-/// or past FB_PM_MAX_OCCUPIED, or a null matrix; otherwise the launch's
-/// status. Launch errors only.
-fb_launch_status fb_pm_identity(wwr_stream stream, int32_t n, double *matrix);
-
 #ifdef __cplusplus
 }
 #endif

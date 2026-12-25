@@ -46,10 +46,7 @@ pub(super) fn orbitals_layout(
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     let (h_c, c) = (pin.span(n2), dev.span(n2));
     let carry = Carry::new((&mut dev, &mut pin), (n, dims.n_beta, n_open), lwork)?;
-    let open = (n_open > 0).then(|| {
-        let h_identity = pin.span(n2);
-        OpenSpans::new(&mut dev, h_identity, n, n_open)
-    });
+    let open = (n_open > 0).then(|| OpenSpans::new(&mut dev, n, n_open));
     Ok(OrbitalsLayout {
         h_c,
         c,
