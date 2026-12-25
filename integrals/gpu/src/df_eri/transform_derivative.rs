@@ -15,10 +15,10 @@ use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, fits_i32, le, lt};
-use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, LockId, ManagerId};
+use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, LockId, ManagerId, rows_under, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, wwr_blas_diag_type,
-    wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    DeviceSlice, DeviceSliceMut, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part, PartMut,
+    part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -29,12 +29,9 @@ use super::jk_derivative::{
     CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_on, kept_pairs,
     sum_onto_gpu0, walk_b,
 };
-use super::layout::{Regions, scratch_layout_past, widest};
+use super::layout::{Regions, scratch_layout_past};
 use super::manager::GpuState;
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The ERI buffer and its staging during a fitted derivative transform, at
 /// aux batches of `rows` rows of B, between blocks of `n_left` and
@@ -131,7 +128,7 @@ fn batch_rows(
             && l.r.bytes() <= room.0
             && l.p.bytes() <= room.1
     };
-    let w = widest(1, jk_width.max(1), &fits);
+    let w = widest_in(1, jk_width.max(1), &fits).unwrap_or(1);
     fits(w).then_some(w)
 }
 
@@ -921,18 +918,7 @@ fn fit(
         }
     }
     fb_recipes::trsm(
-        gpus[GPU0],
-        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-        OP_T,
-        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
-        qi,
-        lr as i32,
-        1.0,
-        l_fac,
-        qi,
-        cf,
-        qi,
+        gpus[GPU0], LEFT, LOWER, OP_T, NON_UNIT, qi, lr as i32, 1.0, l_fac, qi, cf, qi,
     )
 }
 
@@ -1010,10 +996,10 @@ pub(super) fn solve(
     let qi = q as i32;
     fb_recipes::trsm(
         gpu,
-        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
+        LEFT,
+        LOWER,
         OP_N,
-        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
+        NON_UNIT,
         qi,
         (slab.len() / q) as i32,
         1.0,
@@ -1047,7 +1033,7 @@ pub(super) fn w_block(
     let (nb, p0) = (funcs.len(), funcs.start);
     let blk = q * n_left * n_right;
     let cols = slab.len();
-    let chunk = (g.len() / (n * n_left.min(n_right))).clamp(1, nb.max(1));
+    let chunk = rows_under(g.len(), n * n_left.min(n_right), nb);
     for k in 0..3 {
         // [P on A]: every row, onto the block's own atom's coordinate;
         // [m on A]: each run atom's rows, off its own.

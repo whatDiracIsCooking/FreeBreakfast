@@ -5,7 +5,8 @@
 use std::ops::Range;
 
 use contracts::debug_requires;
-use fb_core_gpu::budget::{Layout, Span};
+use fb_core::primitives::chunk_ranges;
+use fb_core_gpu::budget::{Layout, Span, rows_under, widest_in};
 use fb_core_gpu::device::DeviceSlice;
 use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, shells_len, tables_len};
 use fb_recipes::CHOLESKY_TILE;
@@ -65,7 +66,7 @@ pub(crate) struct RingLayout {
 
 /// The pairs of class `c` in one batch of `w` pair columns.
 pub(crate) fn pairs_per_batch(d: &EriDims, c: usize, w: usize) -> usize {
-    (w / d.classes[c].sph()).clamp(1, d.classes[c].n_pair.max(1))
+    rows_under(w, d.classes[c].sph(), d.classes[c].n_pair)
 }
 
 /// The most pair columns a batch of width `w` has.
@@ -128,10 +129,11 @@ pub(crate) fn build_slot(
         .map(|c| pairs_per_batch(d, c, w) * d.n_aux_shell)
         .max()
         .unwrap_or(0);
-    widest(0, whole + 4 * target, &|slot| {
+    widest_in(0, whole + 4 * target, |slot| {
         let l = ring_layout(d, w, depth, slot);
         l.r.bytes() <= buffer.0 && l.p.bytes() <= buffer.1
     })
+    .unwrap_or(0)
 }
 
 /// What a J/K call's layout is sized by: each density's matrix, in
@@ -467,12 +469,12 @@ pub(crate) fn batches(d: &EriDims, w: usize) -> Vec<Batch> {
     let mut col = 0;
     for (c, class) in d.classes.iter().enumerate() {
         let per = pairs_per_batch(d, c, w);
-        for first_pair in (0..class.n_pair).step_by(per) {
+        for pairs in chunk_ranges(0..class.n_pair, per) {
             out.push(Batch {
                 class: c,
-                first_pair,
-                n_pair: per.min(class.n_pair - first_pair),
-                first_col: col + first_pair * class.sph(),
+                first_pair: pairs.start,
+                n_pair: pairs.len(),
+                first_col: col + pairs.start * class.sph(),
             });
         }
         col += class.n_pair * class.sph();
@@ -525,20 +527,6 @@ pub(crate) fn share(q: usize, g: usize, n: usize) -> Range<usize> {
 /// The class index of `(la, lb)` in the dimensions' ascending list.
 pub(crate) fn class_of(d: &EriDims, la: i32, lb: i32) -> usize {
     records::class_of(&d.classes, la, lb)
-}
-
-/// The widest of `lo..=hi` that `fits`, `lo` when none past it does.
-pub(crate) fn widest(lo: usize, hi: usize, fits: &dyn Fn(usize) -> bool) -> usize {
-    let (mut lo, mut hi) = (lo, hi.max(lo));
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        if fits(mid) {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    lo
 }
 
 #[cfg(test)]

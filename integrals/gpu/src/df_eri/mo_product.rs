@@ -13,20 +13,18 @@ use std::ops::Range;
 
 use contracts::requires;
 use fb_core::error_handling::{Error, Status};
+use fb_core::primitives::{chunk_ranges, lower_index, triangle_len, unpack_lower};
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId, Plain};
+use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId, Plain, widest_in};
 use fb_core_gpu::device::{
-    Blas, DeviceSlice, ForkStream, GpuResources, Part, PartMut, part, part_mut, wwr_blas_fill_mode,
-    wwr_blas_operation, wwr_blas_side_mode,
+    Blas, DeviceSlice, ForkStream, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, UPPER, part,
+    part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
-use super::layout::{Regions, widest};
+use super::layout::Regions;
 use super::manager::GpuState;
 use super::{EriManager, Fragment, GPU0, broadcast, reduce};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// What a product's columns are: a rotation `U`, `n_vir × n_occ`, whose
 /// density is `D_U = 2 (C_v U C_oᵀ + C_o Uᵀ C_vᵀ)`, its two-electron
@@ -93,7 +91,7 @@ impl Precision for f64 {
         x: &Part<'_, f64>,
         y: &mut DeviceTenant<f64>,
     ) -> Status {
-        let upper = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_UPPER;
+        let upper = UPPER;
         fb_recipes::mirror_triangle(gpu, upper, v, vsq, v)?;
         gpu.gemm(OP_N, OP_N, v, cols, v, 1.0, &*vsq, v, x, v, 0.0, y, v)
     }
@@ -128,10 +126,7 @@ impl Precision for f32 {
         x: &Part<'_, f32>,
         y: &mut DeviceTenant<f32>,
     ) -> Status {
-        let (left, upper) = (
-            wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-            wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_UPPER,
-        );
+        let (left, upper) = (LEFT, UPPER);
         gpu.symm(left, upper, v, cols, 1.0, &*vsq, v, x, v, 0.0, y, v)
     }
 }
@@ -237,8 +232,8 @@ fn widths(
     }
     let half = (room.0 / 2, room.1 / 2);
     let share = if within(half, 1, 1) { half } else { room };
-    let kc = widest(1, m, &|kc| within(share, kc, 1));
-    let rows = widest(1, q.max(1), &|rows| within(room, kc, rows));
+    let kc = widest_in(1, m, |kc| within(share, kc, 1)).unwrap_or(1);
+    let rows = widest_in(1, q.max(1), |rows| within(room, kc, rows)).unwrap_or(1);
     Some((kc, rows))
 }
 
@@ -494,9 +489,8 @@ fn product_in<T: Precision>(
     };
     let (vo, o2) = (v * o, o * o);
     let width = if kind == Kind::Occupied { o2 } else { vo };
-    let mut c0 = 0;
-    while c0 < m {
-        let kc = k.min(m - c0);
+    for cut in chunk_ranges(0..m, k) {
+        let (c0, kc) = (cut.start, cut.len());
         let l = product_layout::<T>(kind, (o, v), (kc, rows), across);
         let cols = part(input, c0 * width, kc * width);
         if across {
@@ -546,7 +540,6 @@ fn product_in<T: Precision>(
             })
             .collect();
         reduce(gpus, state, &mut fragments)?;
-        c0 += kc;
     }
     Ok(())
 }
@@ -562,7 +555,7 @@ fn stage<T: Precision>(
     rows: Range<usize>,
     (h_osq, h_w, h_vsq): (&mut [T], &mut [T], &mut [T]),
 ) {
-    let (n_oo, n_vo, n_vv) = (o * (o + 1) / 2, v * o, v * (v + 1) / 2);
+    let (n_oo, n_vo, n_vv) = (triangle_len(o), v * o, triangle_len(v));
     let len = rows.len();
     for (to, &from) in h_w[..len * n_vo]
         .iter_mut()
@@ -573,20 +566,17 @@ fn stage<T: Precision>(
     for (row, square) in (oo[rows.start * n_oo..rows.end * n_oo].chunks_exact(n_oo))
         .zip(h_osq[..len * o * o].chunks_exact_mut(o * o))
     {
-        for i in 0..o {
-            for j in 0..=i {
-                let x = T::of(row[i * (i + 1) / 2 + j]);
-                square[j + o * i] = x;
-                square[i + o * j] = x;
-            }
+        for (to, &from) in square[..n_oo].iter_mut().zip(row) {
+            *to = T::of(from);
         }
+        unpack_lower(o, square);
     }
     if let Some(vv) = vv {
         for (row, square) in (vv[rows.start * n_vv..rows.end * n_vv].chunks_exact(n_vv))
             .zip(h_vsq[..len * v * v].chunks_exact_mut(v * v))
         {
             for a in 0..v {
-                let at = a * (a + 1) / 2;
+                let at = lower_index(a, 0);
                 for (to, &from) in square[a * v..=a * v + a].iter_mut().zip(&row[at..=at + a]) {
                     *to = T::of(from);
                 }
@@ -647,7 +637,7 @@ fn gpu_product<T: Precision>(
     let stream = gpu.stream();
     match gap {
         Some(gap) => {
-            let left = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
+            let left = LEFT;
             let vo_i = n_vo as i32;
             gpu.dgmm(left, vo_i, kc as i32, &x64, vo_i, gap, &mut vo_frag, vo_i)?;
         }
@@ -663,9 +653,8 @@ fn gpu_product<T: Precision>(
     let c = T::of;
     // In range: the callers' contracts hold each block and the columns to i32.
     let (oi, vi, vo_i, o2_i, ki) = (o as i32, v as i32, n_vo as i32, o2 as i32, kc as i32);
-    let mut q0 = rows.start;
-    while q0 < rows.end {
-        let nr = rows_max.min(rows.end - q0);
+    for cut in chunk_ranges(rows.start..rows.end, rows_max) {
+        let (q0, nr) = (cut.start, cut.len());
         let ri = nr as i32;
         // INVARIANT: each host end is joined home before the next aux
         // batch takes it.
@@ -897,7 +886,6 @@ fn gpu_product<T: Precision>(
         if let Some(up) = up_vsq {
             h_vsq = Some(ring_wait!(up)?);
         }
-        q0 += nr;
     }
     Ok(())
 }

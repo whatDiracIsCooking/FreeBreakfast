@@ -12,9 +12,10 @@ use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceTenant, Lease, LockId, ManagerId};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
+use fb_recipes::Parity;
 
 use super::builder::upload_aux;
 use super::gradient::{CoulombPair, Store};
@@ -24,9 +25,6 @@ use super::jk_derivative::{
 use super::layout::{Regions, scratch_layout};
 use super::{EriDims, EriManager, GPU0};
 use crate::records::BraRecords;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The ERI buffer and its staging during the call, for a store of
 /// `n_occ × k` orbitals and `pairs` Coulomb pairs, the largest aux atom
@@ -400,19 +398,12 @@ impl EriManager {
 
         // 1. Each pair's density symmetrised.
         for (r, (_, density)) in coulomb.iter().enumerate() {
-            gpu.geam(
-                OP_N,
-                OP_T,
-                ni,
-                ni,
-                0.5,
+            fb_recipes::symmetrize(
+                gpu,
+                n,
+                (0.5, Parity::Symmetric),
                 density,
-                ni,
-                0.5,
-                density,
-                ni,
                 &mut part_mut(&mut ds, r * n2, n2),
-                ni,
             )?;
         }
 

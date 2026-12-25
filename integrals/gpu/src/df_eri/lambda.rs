@@ -15,24 +15,22 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId, PinnedTenant};
+use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId, PinnedTenant, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, Pending, Stream, part, part_mut,
-    wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, OP_N, OP_T, Part, Pending, Stream, part,
+    part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
 use fb_integrals_sys::{gather_tables, packed_gather};
 
 use super::fragments::broadcast;
-use super::layout::{Regions, widest};
+use super::layout::Regions;
 use super::manager::GpuState;
 use super::pass::pair_columns;
 use super::{EriDims, EriManager, GPU0};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The aux rows the blocked host loop copies a pass, down every `r` of a
 /// free orbital: its writes stay on as many lines a pass, its reads are
@@ -129,7 +127,7 @@ fn batch_width(
     let most = jk_width
         .min(i32::MAX as usize / (d.n_ao * d.n_ao).max(1))
         .max(1);
-    let w = widest(1, most, &fits);
+    let w = widest_in(1, most, &fits).unwrap_or(1);
     fits(w).then_some(w)
 }
 
@@ -599,9 +597,8 @@ fn gpu_lambda(
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, its rows of the
     // slab staged up or permuted on the card, then the two gemms into Λ.
-    let mut p0 = share.start;
-    while p0 < share.end {
-        let rows = rows_max.min(share.end - p0);
+    for cut in chunk_ranges(share.start..share.end, rows_max) {
+        let (p0, rows) = (cut.start, cut.len());
         let r = rows as i32;
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
         if here > 0 {
@@ -737,7 +734,6 @@ fn gpu_lambda(
             (None, Some(packed_up)) => h_packed = Some(ring_wait!(packed_up)?),
             (None, None) => {}
         }
-        p0 += rows;
     }
     drop(gather);
     // Λ down on the ring stream, forked behind the last batch's compute.

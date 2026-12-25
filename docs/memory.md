@@ -766,8 +766,9 @@ above has it.
   slabs (#3039), each moved with its plans unchanged. `df_cubic`'s bytes
   are still a formula beside its layout, `run_bytes`, until #3047. The
   DF-MP2 response phase still fits by hand. The ERI manager's batch
-  widths keep their own bisection (`layout::widest`): it fits a share
-  of a buffer already made, not a step's own limit.
+  widths bisect by the range form, `fb_core_gpu::budget::widest_in`,
+  taking the least when none fits: they fit a share of a buffer already
+  made, not a step's own limit.
 
 ### Demands
 

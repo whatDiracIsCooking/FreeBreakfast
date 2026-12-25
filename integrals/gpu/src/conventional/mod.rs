@@ -44,10 +44,3 @@ pub use manager::{ConventionalManager, Slab};
 // (`crate::df_eri`'s `orbital_hessian.rs`).
 pub(crate) use pass::{pass, pass_layout};
 pub(crate) use rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area};
-
-/// The packed index of the AO pair `(m, n)`, `n <= m`:
-/// `m (m + 1) / 2 + n`, and the first element of packed row `m` of a
-/// lower triangle.
-pub(crate) const fn pidx(m: usize, n: usize) -> usize {
-    m * (m + 1) / 2 + n
-}

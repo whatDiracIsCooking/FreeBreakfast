@@ -12,11 +12,11 @@ use std::sync::{PoisonError, RwLockReadGuard};
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::Status;
+use fb_core::primitives::lower_index;
 use fb_core_gpu::budget::{DeviceBuf, HeapResident, Plain};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{GpuStreams, StepStreams, fan_out};
 
-use super::pidx;
 use super::rows::{GpuRows, rectangle};
 use super::{ConventionalManager, Slab};
 use crate::df_eri::{GpuState, Regions};
@@ -113,7 +113,7 @@ impl ConventionalManager {
                 let h32 = h32.get_mut().unwrap_or_else(PoisonError::into_inner);
                 for r in &self.rows {
                     let rows = r.resident_rows();
-                    let at = pidx(rows.start, 0)..pidx(rows.end, 0);
+                    let at = lower_index(rows.start, 0)..lower_index(rows.end, 0);
                     cast(&host[at.clone()], &mut h32[at]);
                 }
             }
@@ -170,7 +170,7 @@ fn resident_parts<'a, T: Plain>(
                 part.push((resident, &mut []));
                 continue;
             }
-            let (start, end) = (pidx(rows.start, 0), pidx(rows.end, 0));
+            let (start, end) = (lower_index(rows.start, 0), lower_index(rows.end, 0));
             let (_, after) = rest.split_at_mut(start - at);
             let (mine, after) = after.split_at_mut(end - start);
             (rest, at) = (after, end);
@@ -208,7 +208,7 @@ fn gpu_copy<T: Plain + Default>(
     let mut p = Regions::default();
     let at = p.add::<T>(most);
     let span = p.span::<T>(at, most);
-    let first = pidx(rows.run().start, 0);
+    let first = lower_index(rows.run().start, 0);
     for (resident, host) in slabs {
         let mut at = 0;
         for b in &rows.batches[..rows.resident] {
@@ -218,7 +218,7 @@ fn gpu_copy<T: Plain + Default>(
                 h = ring_wait!(stream.download(h, &part(&*resident, at, n))?)?;
                 for r in b.clone() {
                     let from = (r - b.start) * b.end;
-                    host[pidx(r, 0) - first..=pidx(r, r) - first]
+                    host[lower_index(r, 0) - first..=lower_index(r, r) - first]
                         .copy_from_slice(&h[from..=from + r]);
                 }
             } else {
@@ -226,7 +226,9 @@ fn gpu_copy<T: Plain + Default>(
                 h[..n].fill(T::default());
                 for r in b.clone() {
                     let to = (r - b.start) * b.end;
-                    h[to..=to + r].copy_from_slice(&host[pidx(r, 0) - first..=pidx(r, r) - first]);
+                    h[to..=to + r].copy_from_slice(
+                        &host[lower_index(r, 0) - first..=lower_index(r, r) - first],
+                    );
                 }
                 drop(ring_wait!(
                     stream.upload(&mut part_mut(&mut *resident, at, n), h)?

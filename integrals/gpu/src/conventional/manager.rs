@@ -6,9 +6,11 @@ use std::sync::{Mutex, PoisonError, RwLock};
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::lower_index;
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{
     Budget, Claim, DeviceBuf, HeapResident, Kind, Lease, LockId, ManagerId, Rank, Resident,
+    widest_in,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
@@ -19,7 +21,6 @@ use fb_integrals_sys::{FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES, p
 use super::build::{GpuSlab, PASSES, build_layout, build_scratch, gpu_build};
 use super::pack::combine;
 use super::pass::{Element, Homes, PassLayout, pass, pass_layout};
-use super::pidx;
 use super::rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area, shell_rows};
 use crate::df_eri::{
     DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, GpuState, JkSum, PASS_STAGING_BYTES,
@@ -113,7 +114,7 @@ fn buffer_bytes(
 ) -> (usize, usize) {
     let build = build_layout(d, most, depth);
     let pass = pass_layout(
-        (pidx(d.n_ao, 0), d.n_ao * d.n_ao),
+        (lower_index(d.n_ao, 0), d.n_ao * d.n_ao),
         product,
         most,
         depth,
@@ -136,28 +137,19 @@ fn widest_rectangle(
     depth: usize,
     limit: u64,
 ) -> usize {
-    let n_pp = pidx(d.n_ao, 0);
+    let n_pp = lower_index(d.n_ao, 0);
     let most = (n_pp * n_pp)
         .min(PASS_STAGING_BYTES / size_of::<f64>())
         .min(i32::MAX as usize)
         .max(least);
     let fits = |m: usize| buffer_bytes(d, product, m, depth, fp32).0 as u64 <= limit;
-    let (mut lo, mut hi) = (least, most);
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        if fits(mid) {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    lo
+    widest_in(least, most, fits).unwrap_or(least)
 }
 
 /// The conventional ERI's slabs and what builds them: [`Slab::G`] always
 /// and [`Slab::X`] when asked for, over the packed spherical AO pairs
-/// `pidx(m, n) = m (m + 1) / 2 + n`, `m >= n`, each a symmetric `n_pp ×
-/// n_pp` matrix held as its lower triangle, allocated by [`Self::new`] and
+/// [`lower_index`]`(m, n) = m (m + 1) / 2 + n`, `m >= n`, each a symmetric
+/// `n_pp × n_pp` matrix held as its lower triangle, allocated by [`Self::new`] and
 /// built by [`Self::build`] (`docs/conventional_eri.md`, "The tensors",
 /// "The build", "The layout").
 ///
@@ -393,7 +385,7 @@ impl ConventionalManager {
         }
         let (d, depth) = (dims, ring);
         let cuts = shell_rows(basis);
-        let n_pp = pidx(d.n_ao, 0);
+        let n_pp = lower_index(d.n_ao, 0);
         let least = Self::least_mem_per_gpu(d, basis, depth, products, fp32);
         let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
         if limit < least {
@@ -450,7 +442,7 @@ impl ConventionalManager {
         let claims: Vec<Claim> = match mem_per_gpu {
             Some(_) => (rows.iter().enumerate())
                 .map(|(gpu, r)| {
-                    let at = pidx(r.run().start, 0);
+                    let at = lower_index(r.run().start, 0);
                     let rows = r.resident_rows();
                     budget.claim(
                         gpu,
@@ -464,11 +456,11 @@ impl ConventionalManager {
                 .map(|(gpu, r)| {
                     let units = (r.blocks(&cuts).into_iter())
                         .map(|(b, grows)| {
-                            let packed = pidx(b.end, 0) - pidx(b.start, 0);
+                            let packed = lower_index(b.end, 0) - lower_index(b.start, 0);
                             (element * grows * held.len(), home(packed))
                         })
                         .collect();
-                    budget.claim(gpu, Rank::EriRows, pidx(r.run().start, 0), units)
+                    budget.claim(gpu, Rank::EriRows, lower_index(r.run().start, 0), units)
                 })
                 .collect(),
         };
@@ -486,7 +478,7 @@ impl ConventionalManager {
         }
         // Each slab's home on the host heap, outside the ranges the claims
         // make resident, and its fp32 copy's beside it alike.
-        let len = pidx(n_pp, 0);
+        let len = lower_index(n_pp, 0);
         let slabs: Vec<Home> = (held.iter())
             .map(|&slab| {
                 // Each GPU's resident rows in both precisions are one
@@ -609,7 +601,7 @@ impl ConventionalManager {
                 let len = if run.is_empty() {
                     0
                 } else {
-                    pidx(run.end, 0) - pidx(run.start, 0)
+                    lower_index(run.end, 0) - lower_index(run.start, 0)
                 };
                 let (mine, after) = rest.split_at_mut(len);
                 rest = after;
@@ -977,7 +969,8 @@ impl ConventionalManager {
                 let h = h.sync().unwrap();
                 for row in b.clone() {
                     let from = (row - b.start) * b.end;
-                    whole[pidx(row, 0)..=pidx(row, row)].copy_from_slice(&h[from..=from + row]);
+                    whole[lower_index(row, 0)..=lower_index(row, row)]
+                        .copy_from_slice(&h[from..=from + row]);
                 }
                 at += n;
             }

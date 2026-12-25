@@ -77,7 +77,7 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -87,8 +87,6 @@ use fb_integrals_host::pool::HostPool;
 
 use super::{CubicInto, EriDims, EriManager, ResidentScratch, Store};
 
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// gpu0, where the run's own buffers live.
 const GPU0: usize = 0;
 
@@ -306,25 +304,7 @@ fn transposed<'s>(
 ) -> Result<PinnedScratch<'s, f64>> {
     let blk = q * oo;
     let h = turn_read!(gpu.stream().upload(&mut part_mut(zt, 0, blk * k), h)?)?;
-    // In range: the caller held `n_aux n_occ²` to an i32.
-    let (qi, ooi) = (q as i32, oo as i32);
-    for zl in 0..k {
-        let from = part(&*zt, blk * zl, blk);
-        gpu.geam(
-            OP_T,
-            OP_N,
-            ooi,
-            qi,
-            1.0,
-            &from,
-            qi,
-            0.0,
-            &from,
-            ooi,
-            &mut part_mut(yt, blk * zl, blk),
-            ooi,
-        )?;
-    }
+    fb_recipes::transpose(gpu, (q, oo, k), &*zt, yt)?;
     Ok(h)
 }
 

@@ -6,7 +6,7 @@
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::Status;
-use fb_core_gpu::device::{DeviceSliceMut, GpuResources, wwr_blas_operation};
+use fb_core_gpu::device::{DeviceSliceMut, GpuResources, OP_N, OP_T};
 
 use crate::df_eri::Density;
 
@@ -31,24 +31,20 @@ pub(crate) fn combine(
 ) -> Status {
     gpu.stream().zero(&mut *m)?;
     let ni = n as i32;
-    let (op_n, op_t) = (
-        wwr_blas_operation::WWR_BLAS_OP_N,
-        wwr_blas_operation::WWR_BLAS_OP_T,
-    );
     for (density, &w) in d.iter().zip(w) {
         if w == 0.0 {
             continue;
         }
         match *density {
             Density::Dense(dense) => {
-                gpu.geam(op_n, op_n, ni, ni, w, &dense, ni, 1.0, &*m, ni, &mut *t, ni)?;
+                gpu.geam(OP_N, OP_N, ni, ni, w, &dense, ni, 1.0, &*m, ni, &mut *t, ni)?;
                 gpu.stream().copy_device(&mut *m, &*t)?;
             }
             Density::Occupied(c, k) if k > 0 => {
                 let ki = k as i32;
                 gpu.gemm(
-                    op_n,
-                    op_t,
+                    OP_N,
+                    OP_T,
                     ni,
                     ni,
                     ki,
@@ -64,8 +60,8 @@ pub(crate) fn combine(
             }
             Density::Shared(l, r, k) if k > 0 => {
                 let ki = k as i32;
-                gpu.gemm(op_n, op_t, ni, ni, ki, w, &l, ni, &r, ni, 1.0, &mut *m, ni)?;
-                gpu.gemm(op_n, op_t, ni, ni, ki, w, &r, ni, &l, ni, 1.0, &mut *m, ni)?;
+                gpu.gemm(OP_N, OP_T, ni, ni, ki, w, &l, ni, &r, ni, 1.0, &mut *m, ni)?;
+                gpu.gemm(OP_N, OP_T, ni, ni, ki, w, &r, ni, &l, ni, 1.0, &mut *m, ni)?;
             }
             Density::Occupied(..) | Density::Shared(..) => {}
         }

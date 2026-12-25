@@ -7,8 +7,7 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, PinnedTenant, Plain};
 use fb_core_gpu::device::{
-    Blas, DeviceSlice, GpuResources, Part, Pending, Stream, part, part_mut, wwr_blas_fill_mode,
-    wwr_blas_operation,
+    Blas, DeviceSlice, GpuResources, LOWER, OP_N, OP_T, Part, Pending, Stream, part, part_mut,
 };
 use fb_core_gpu::scope;
 use fb_integrals_sys::{GatherTables, Gathered, gather_tables, packed_gather};
@@ -414,13 +413,7 @@ pub(crate) fn gpu_pass<T: Element>(
             // the GPU's stream after the last syrk, so the sum is read in
             // full.
             let ni = n as i32;
-            fb_recipes::mirror_triangle(
-                gpu,
-                wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-                ni,
-                s,
-                ni,
-            )?;
+            fb_recipes::mirror_triangle(gpu, LOWER, ni, s, ni)?;
         }
     }
     // The fragments are read on the manager's first stream: it is forked
@@ -459,8 +452,6 @@ fn fold(
     s: &mut DeviceTenant<f64>,
     scratch: &mut DeviceTenant<f64>,
 ) -> Status {
-    let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
-    let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
     let width = (scratch.len() / n.max(1)).min(n);
     if width == 0 {
         return Err(Error::unsupported(
@@ -478,25 +469,19 @@ fn fold(
         let across = part(&*s, at, cols + n * (rows - 1));
         let mut tmp = part_mut(scratch, 0, rows * cols);
         gpu.geam(
-            op_n, op_t, ri, ci, 1.0, &block, ni, 1.0, &across, ni, &mut tmp, ri,
+            OP_N, OP_T, ri, ci, 1.0, &block, ni, 1.0, &across, ni, &mut tmp, ri,
         )?;
         let tmp = part(scratch, 0, rows * cols);
-        gpu.geam(
-            op_n,
-            op_n,
-            ri,
-            ci,
-            1.0,
-            &tmp,
-            ri,
-            0.0,
-            &tmp,
-            ri,
+        gpu.stream().copy_2d(
             &mut part_mut(s, at, rows + n * (cols - 1)),
             ni,
+            &tmp,
+            ri,
+            ri,
+            ci,
         )?;
     }
-    fb_recipes::mirror_triangle(gpu, wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER, ni, s, ni)
+    fb_recipes::mirror_triangle(gpu, LOWER, ni, s, ni)
 }
 
 /// A GPU's batches of its `share` of a slab's rows, at most `width` rows
@@ -568,9 +553,7 @@ fn contract(
     ),
 ) -> Status {
     let (ni, n2i) = (n as i32, (n * n) as i32);
-    let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
-    let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
-    let lower = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
+    let lower = LOWER;
     let r = rows as i32;
     let folded = folds(dms);
     // Every B_Q times a factor of `k` columns, `m`, into `out`: the blocks
@@ -578,8 +561,8 @@ fn contract(
     let half = |gpu: &GpuResources, m: &Part<'_, f64>, k: usize, out: &mut DeviceTenant<f64>| {
         let (ki, nk) = (k as i32, i64::from((n * k) as i32));
         gpu.gemm_strided_batched(
-            op_n,
-            op_n,
+            OP_N,
+            OP_N,
             ni,
             ki,
             ni,
@@ -612,7 +595,7 @@ fn contract(
                 // γ_Q = B_Q · D; K += Σ_Q (B_Q D) B_Qᵀ, the blocks side by
                 // side as one n × (n rows) matrix times B's.
                 let stage = scope!(trace, "J");
-                gpu.gemv(op_t, n2i, r, 1.0, sq, n2i, &m, 0.0, gamma)?;
+                gpu.gemv(OP_T, n2i, r, 1.0, sq, n2i, &m, 0.0, gamma)?;
                 stage.end([gpu.stream()])?;
                 if wants_k {
                     let stage = scope!(trace, "half-transform");
@@ -627,7 +610,7 @@ fn contract(
                 stage.end([gpu.stream()])?;
                 let no = (n * k) as i32;
                 let stage = scope!(trace, "J");
-                gpu.gemv(op_t, no, r, 2.0, bd, no, &c, 0.0, gamma)?;
+                gpu.gemv(OP_T, no, r, 2.0, bd, no, &c, 0.0, gamma)?;
                 stage.end([gpu.stream()])?;
             }
             Density::Shared(l, _, k) => {
@@ -635,7 +618,7 @@ fn contract(
                 // K += Y Xᵀ + X Yᵀ.
                 let no = (n * k) as i32;
                 let stage = scope!(trace, "J");
-                gpu.gemv(op_t, no, r, 2.0, x, no, &l, 0.0, gamma)?;
+                gpu.gemv(OP_T, no, r, 2.0, x, no, &l, 0.0, gamma)?;
                 stage.end([gpu.stream()])?;
                 if wants_k {
                     let stage = scope!(trace, "half-transform");
@@ -649,7 +632,7 @@ fn contract(
                 // J += Σ_Q γ_Q B_Q.
                 let stage = scope!(trace, "J");
                 let wj = symmetric(folded, wj);
-                gpu.gemv(op_n, n2i, r, wj, sq, n2i, gamma, 1.0, s)?;
+                gpu.gemv(OP_N, n2i, r, wj, sq, n2i, gamma, 1.0, s)?;
                 stage.end([gpu.stream()])?;
             }
             if wk == 0.0 {
@@ -659,7 +642,7 @@ fn contract(
             match dm {
                 Density::Dense(_) => {
                     let wk = symmetric(folded, wk);
-                    gpu.gemm(op_n, op_t, ni, ni, ni * r, wk, bd, ni, sq, ni, 1.0, s, ni)?;
+                    gpu.gemm(OP_N, OP_T, ni, ni, ni * r, wk, bd, ni, sq, ni, 1.0, s, ni)?;
                 }
                 Density::Occupied(_, k) => {
                     let kr = k as i32 * r;
@@ -669,13 +652,13 @@ fn contract(
                     // (#1858), and −13% on the gfx1200 with rocBLAS's
                     // hipBLASLt routing off (#2233; `docs/gpu_layer.md`,
                     // "The runtime").
-                    gpu.syrk(lower, op_n, ni, kr, 2.0 * wk, bd, ni, 1.0, s, ni)?;
+                    gpu.syrk(lower, OP_N, ni, kr, 2.0 * wk, bd, ni, 1.0, s, ni)?;
                 }
                 Density::Shared(_, _, k) => {
                     // Folded: Y Xᵀ alone, its transpose added once the
                     // pass's batches are done.
                     let kr = k as i32 * r;
-                    gpu.gemm(op_n, op_t, ni, ni, kr, wk, bd, ni, x, ni, 1.0, s, ni)?;
+                    gpu.gemm(OP_N, OP_T, ni, ni, kr, wk, bd, ni, x, ni, 1.0, s, ni)?;
                 }
             }
             stage.end([gpu.stream()])?;
@@ -707,9 +690,7 @@ fn contract32(
     cast: &mut Cast32,
 ) -> Status {
     let (ni, n2i) = (n as i32, (n * n) as i32);
-    let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
-    let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
-    let lower = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
+    let lower = LOWER;
     let r = rows as i32;
     let folded = folds(dms);
     let Cast32 { d: mats, right, jk } = cast;
@@ -718,8 +699,8 @@ fn contract32(
     let half = |gpu: &GpuResources, m: &Part<'_, f32>, k: usize, out: &mut DeviceTenant<f32>| {
         let (ki, nk) = (k as i32, i64::from((n * k) as i32));
         gpu.gemm_strided_batched(
-            op_n,
-            op_n,
+            OP_N,
+            OP_N,
             ni,
             ki,
             ni,
@@ -754,7 +735,7 @@ fn contract32(
         match dm {
             Density::Dense(_) => {
                 let stage = scope!(trace, "J");
-                gpu.gemv(op_t, n2i, r, 1.0, sq, n2i, &m, 0.0, gamma)?;
+                gpu.gemv(OP_T, n2i, r, 1.0, sq, n2i, &m, 0.0, gamma)?;
                 stage.end([gpu.stream()])?;
                 if wants_k {
                     let stage = scope!(trace, "half-transform");
@@ -768,13 +749,13 @@ fn contract32(
                 stage.end([gpu.stream()])?;
                 let no = (n * k) as i32;
                 let stage = scope!(trace, "J");
-                gpu.gemv(op_t, no, r, 2.0, bd, no, &m, 0.0, gamma)?;
+                gpu.gemv(OP_T, no, r, 2.0, bd, no, &m, 0.0, gamma)?;
                 stage.end([gpu.stream()])?;
             }
             Density::Shared(_, _, k) => {
                 let no = (n * k) as i32;
                 let stage = scope!(trace, "J");
-                gpu.gemv(op_t, no, r, 2.0, x, no, &m, 0.0, gamma)?;
+                gpu.gemv(OP_T, no, r, 2.0, x, no, &m, 0.0, gamma)?;
                 stage.end([gpu.stream()])?;
                 if wants_k {
                     let stage = scope!(trace, "half-transform");
@@ -786,7 +767,7 @@ fn contract32(
         // The batch's J = Σ_Q γ_Q B_Q, once, then into each sum.
         if on_j().any(|w| w != 0.0) {
             let stage = scope!(trace, "J");
-            gpu.gemv(op_n, n2i, r, 1.0, sq, n2i, gamma, 0.0, jk)?;
+            gpu.gemv(OP_N, n2i, r, 1.0, sq, n2i, gamma, 0.0, jk)?;
             for (s, wj) in sums.iter_mut().zip(on_j()) {
                 if wj != 0.0 {
                     fb_recipes::axpy(gpu, symmetric(folded, wj), jk, s)?;
@@ -803,16 +784,16 @@ fn contract32(
         // the pass's batches are done, as `contract`'s.
         match dm {
             Density::Dense(_) => {
-                gpu.gemm(op_n, op_t, ni, ni, ni * r, 1.0, bd, ni, sq, ni, 0.0, jk, ni)?;
+                gpu.gemm(OP_N, OP_T, ni, ni, ni * r, 1.0, bd, ni, sq, ni, 0.0, jk, ni)?;
             }
             Density::Occupied(_, k) => {
                 let kr = k as i32 * r;
-                gpu.syrk(lower, op_n, ni, kr, 2.0, bd, ni, 0.0, jk, ni)?;
+                gpu.syrk(lower, OP_N, ni, kr, 2.0, bd, ni, 0.0, jk, ni)?;
             }
             Density::Shared(_, _, k) => {
                 // Folded, as `contract`'s: Y Xᵀ alone.
                 let kr = k as i32 * r;
-                gpu.gemm(op_n, op_t, ni, ni, kr, 1.0, bd, ni, x, ni, 0.0, jk, ni)?;
+                gpu.gemm(OP_N, OP_T, ni, ni, kr, 1.0, bd, ni, x, ni, 0.0, jk, ni)?;
             }
         }
         // K from D is symmetric, so halved in a folded pass; Y Xᵀ is not.

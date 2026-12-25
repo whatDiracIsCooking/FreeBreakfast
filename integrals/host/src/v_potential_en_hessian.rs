@@ -61,6 +61,7 @@ use std::ops::Range;
 
 use contracts::debug_requires;
 use fb_basis::{BasisSet, SolidHarmonics};
+use fb_core::primitives::max_abs;
 use fb_core::{eq, le, lt};
 
 use crate::boys::MAX_ORDER;
@@ -383,9 +384,7 @@ pub fn potential_en_hessian(basis: &BasisSet, charges: &[PointCharge], m: &[f64]
                         top_b = top_b.max(lb);
                         order = Some(order.map_or(la + lb, |o: usize| o.max(la + lb)));
                         let size = views[la].ncart() * views[lb].ncart();
-                        largest = scratch.blocks[at..at + size]
-                            .iter()
-                            .fold(largest, |m, v| m.max(v.abs()));
+                        largest = largest.max(max_abs(&scratch.blocks[at..at + size]));
                     }
                     let Some(order) = order else { continue };
                     let p = ea + eb;

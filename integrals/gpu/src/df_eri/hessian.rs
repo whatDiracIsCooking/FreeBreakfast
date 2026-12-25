@@ -10,13 +10,14 @@ use std::sync::atomic::Ordering;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{
-    DeviceBuf, DeviceScratch, Lease, LockId, ManagerId, PinnedBuf, PinnedScratch, Span,
+    DeviceBuf, DeviceScratch, Lease, LockId, ManagerId, PinnedBuf, PinnedScratch, Span, widest_in,
 };
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, part, part_mut, split_at_mut,
-    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part,
+    part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{FB_THREE_CENTER_HESSIAN_MAX_DENSITIES, transpose_squares};
@@ -29,16 +30,13 @@ use super::gradient::{
 use super::jk_derivative::{
     CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_pairs,
 };
-use super::layout::{Regions, ScratchLayout, scratch_layout_past, share, widest};
+use super::layout::{Regions, ScratchLayout, scratch_layout_past, share};
 use super::manager::GpuState;
 use super::{EriDims, EriManager, GPU0};
 use crate::records::BraRecords;
 
 /// The densities one `ssd2eri3` launch takes at most, the launcher's cap.
 const MAX_DENSITIES: usize = FB_THREE_CENTER_HESSIAN_MAX_DENSITIES as usize;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// Where the explicit pass ([`EriManager::hessian`]) leaves its terms, on
 /// the host: the caller's slices, which the pass only writes.
@@ -1027,7 +1025,10 @@ fn cross_batches(
     };
     let walks = |held: bool| {
         let at = |columns| fits(columns, held);
-        at(1).then(|| k.div_ceil(widest(1, k, &at)).max(n_gpus.min(k)))
+        at(1).then(|| {
+            k.div_ceil(widest_in(1, k, &at).unwrap_or(1))
+                .max(n_gpus.min(k))
+        })
     };
     let free = walks(false)?;
     let held = walks(true).is_some_and(|w| w <= free);
@@ -1349,11 +1350,7 @@ fn cross_columns(
     });
     let mut gram = buf.tenant(&l.r.span::<f64>(l.gram, n3 * n3));
     let mut rot = buf.tenant(&l.r.span::<f64>(l.rot, o * o));
-    let (left, lower, non_unit) = (
-        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
-    );
+    let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
     let (ni, qi, n3i) = (n as i32, q as i32, n3 as i32);
     for t in ts.iter_mut().flatten() {
         gpu.stream().zero(t)?;
@@ -1885,8 +1882,8 @@ fn gather(
     let whole = q * o * jb;
     let (qi, oi, jbi, qoi) = (q as i32, o as i32, jb as i32, (q * o) as i32);
     // Ŝ = S U[:, js], a run of store columns at a time through cf.
-    for c0 in (0..o).step_by(columns) {
-        let nc = columns.min(o - c0);
+    for cut in chunk_ranges(0..o, columns) {
+        let (c0, nc) = (cut.start, cut.len());
         ring.fork_from(gpu.stream())?;
         let mut h_col = pinned.tenant(&lp.span::<f64>(h_pairs, q * o));
         for c in 0..nc {
@@ -1941,8 +1938,8 @@ fn gather(
     // N = Lᵀ S′ into the third block, a panel of L's lower columns at a
     // time, then ‖N_ab‖² into the first.
     let pw = q.min(x.len() / q);
-    for p0 in (0..q).step_by(pw) {
-        let pn = pw.min(q - p0);
+    for cut in chunk_ranges(0..q, pw) {
+        let (p0, pn) = (cut.start, cut.len());
         let mut panel = part_mut(&mut *x, 0, q * pn);
         gpu.stream().zero(&mut panel)?;
         for c in 0..pn {
@@ -2016,19 +2013,13 @@ fn gather(
     let obi = (q * ob) as i32;
     for &(g, a, len) in &runs {
         let turned = part(&*r, whole + q * a, whole - q * a);
-        gpu.geam(
-            OP_N,
-            OP_N,
-            (q * len) as i32,
-            jbi,
-            1.0,
-            &turned,
-            qoi,
-            0.0,
-            &turned,
-            qoi,
+        gpu.stream().copy_2d(
             &mut part_mut(&mut *cf, q * g, q * ob * jb - q * g),
             obi,
+            &turned,
+            qoi,
+            (q * len) as i32,
+            jbi,
         )?;
     }
     Ok((runs, ob))
@@ -2892,11 +2883,7 @@ impl EriManager {
             &mut part_mut(&mut t, pa.start, blk - pa.start),
             qi,
         )?;
-        let (left, lower, non_unit) = (
-            wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
-            wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
-            wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
-        );
+        let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
         let l_fac = &self.l[GPU0];
         fb_recipes::trsm(
             gpu, left, lower, OP_N, non_unit, qi, oo, 1.0, l_fac, qi, &mut t, qi,

@@ -17,6 +17,7 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
+use fb_core::primitives::{chunk_ranges, lower_index};
 use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, Layout, Lease, PinnedTenant, Span};
 use fb_core_gpu::device::{GpuResources, Pending, part, part_mut};
 use fb_core_gpu::flow::GpuStreams;
@@ -26,7 +27,6 @@ use fb_integrals_sys::{
     conventional_eri_pass, pair_index, pass_tasks, shells_len, tables_len,
 };
 
-use super::pidx;
 use super::rows::{GpuRows, rectangle};
 use crate::df_eri::{EriDims, GpuState, Regions, for_each_pair, rotate};
 use crate::records::{BraRecords, RecordsLayout, class_of};
@@ -487,7 +487,7 @@ pub(super) fn gpu_build(
         .collect();
     let mut raw = scratch.pinned(g, sl.h_raw);
     let mut sub = SubPairs::new();
-    let base = pidx(rows.run().start, 0);
+    let base = lower_index(rows.run().start, 0);
     let mut dropped = [[(0usize, 0.0f64); PASSES]; 2];
     let resident_count = rows.resident;
     let mut at_resident = [0; 2];
@@ -590,14 +590,15 @@ pub(super) fn gpu_build(
                     let host = &mut *hosts[k];
                     for r in b.clone() {
                         let from = (r - b.start) * b.end;
-                        host[pidx(r, 0) - base..=pidx(r, r) - base]
+                        host[lower_index(r, 0) - base..=lower_index(r, r) - base]
                             .copy_from_slice(&h[from..=from + r]);
                     }
                     if let Some((_, host32)) = copies[k].as_mut() {
                         for r in b.clone() {
                             let from = (r - b.start) * b.end;
                             let row = &h[from..=from + r];
-                            let to = &mut host32[pidx(r, 0) - base..=pidx(r, r) - base];
+                            let to =
+                                &mut host32[lower_index(r, 0) - base..=lower_index(r, r) - base];
                             for (to, &x) in to.iter_mut().zip(row) {
                                 *to = x as f32;
                             }
@@ -625,8 +626,8 @@ pub(super) fn gpu_build(
                 continue;
             };
             let step = u32::MAX as usize;
-            for at in (0..len).step_by(step) {
-                let n = step.min(len - at);
+            for cut in chunk_ranges(0..len, step) {
+                let (at, n) = (cut.start, cut.len());
                 fb_recipes::cast(
                     gpu,
                     &part(&**resident, at, n),
