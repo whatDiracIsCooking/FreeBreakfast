@@ -8,7 +8,7 @@
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, ErrorKind, Result};
-use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
 };
@@ -22,6 +22,7 @@ use super::coordinates::Found;
 use super::eigenvector::Nevpt2EigenvectorResponseOutput;
 use super::files::Report;
 use super::product::Product;
+use super::qd_pairs::QdCarve;
 use super::refusals::{Rounding, rounding};
 use super::tenants::{BATCH, down};
 use crate::steps::GPU0;
@@ -64,10 +65,11 @@ pub(super) struct QdTerms {
 /// taken again as each other's partners through `pair`'s two sets, each
 /// pair's two elements replaced. `stacks`' fourth entry is the
 /// coordinates' weight slot ẇ (`k × n` at `j n + r`), each direction's
-/// its coordinate's, `None` at fixed weights; a partner takes none. The spans are the layout's, carved from
-/// `lease` here: `products` and `paired`, `pair` and the pairing's read
-/// `h_hvp`; `pool` is the step's, the pair walks' rows' slabs; `end`,
-/// `h_work` and `work` are its host end, host work and device scratch.
+/// its coordinate's, `None` at fixed weights; a partner takes none. The
+/// tenants are `carve`'s, each host end home again after: `products` and
+/// `paired`, the pairs' two sets and the pairing's read; `pool` is the
+/// step's, the pair walks' rows' slabs; `end`, `h_work` and `work` are
+/// its host end, host work and device scratch.
 ///
 /// # Errors
 /// `Unsupported` for an extent past the BLAS's 32-bit dispatch;
@@ -95,21 +97,21 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
     (weights, vectors): (&[f64], Part<'_, f64>),
     (w, z): (&[f64], Part<'_, f64>),
     (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    ([products, paired], pair, h_hvp, (lease, pool)): (
-        [Span<f64>; 2],
-        [Span<f64>; 2],
-        Span<f64>,
-        (&Lease<'_>, &HeldPool),
-    ),
+    (carve, pool): (&mut QdCarve<'_>, &HeldPool),
     (end, h_work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
     work: &mut D,
 ) -> Result<QdTerms> {
-    let (mut products, mut paired) = (lease.device(GPU0, products), lease.device(GPU0, paired));
-    let [mut two, mut swap] = pair.map(|span| lease.device(GPU0, span));
-    let (products, paired, two, swap) = (&mut products, &mut paired, &mut two, &mut swap);
+    let QdCarve {
+        products,
+        paired,
+        two,
+        swap,
+        h_hvp: home,
+        ..
+    } = carve;
     let stacks = (h_dot, b_dot, c_dot);
     let roots = weights.len();
-    let h_hvp = lease.pinned(GPU0, h_hvp);
+    let h_hvp = home.take().expect("the pairing's host end is home");
     let (m2, rd) = (f.n_mo() * f.n_mo(), vectors.len());
     let bq = f.counts.aux * m2;
     let k = stacks.0.len() / m2;
@@ -272,6 +274,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         }
         h_hvp = Some(read);
     }
+    *home = h_hvp;
     if !refused.is_empty() {
         return Err(Error::numerical(format!(
             "nevpt2_hessian_response: SC-QD-NEVPT2 has no Hessian on these coordinate pairs: \

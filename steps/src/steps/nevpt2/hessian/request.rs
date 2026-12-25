@@ -9,20 +9,26 @@ use fb_core_gpu::flow::Demands;
 
 use super::eigenvector::{Nevpt2EigenvectorResponseStep, PairRequest};
 use super::files::Nevpt2HessianResponseOutput;
+use super::qd_pairs::BLOCKS;
 use super::response::Nevpt2HessianResponseStep;
 use super::rho_zeta::PARTS;
-use crate::bus::{Dims, MainBus};
+use fb_core_gpu::budget::{Budget, HeapBuf};
+
+use crate::bus::{Dims, MainBus, Shared};
 use crate::files::{File, HostArray};
+use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::CouplingPairs;
 use crate::steps::densities::Casscf;
 use crate::steps::hessian::df::DfHessian;
 
 /// Each pair's files, `pairs ×` its blocks `× 3 n_atom × 3 n_atom` in C
-/// order: the Z terms, a pair's `z_lx` then `z_third`, and the E_ρ and ζ
-/// parts, its `cp`, `root_hessian` then `zeta`.
-const PAIRS: [&str; 2] = [
+/// order: the Z terms, a pair's `z_lx` then `z_third`; the E_ρ and ζ
+/// parts, its `cp`, `root_hessian` then `zeta`; and the product and
+/// rotation rows, its `hvp` to `degenerate`.
+const PAIRS: [&str; 3] = [
     "nevpt2_hessian_pair_z_terms.npy",
     "nevpt2_hessian_pair_e_rho.npy",
+    "nevpt2_hessian_pair_product.npy",
 ];
 
 /// What a reader asks of `nevpt2_hessian_response` (`docs/nevpt2_cubic.md`,
@@ -30,10 +36,11 @@ const PAIRS: [&str; 2] = [
 /// kept on the host heap
 /// ([`Nevpt2HessianResponseOutput::kept`]),
 /// which the NEVPT2 cubic's response reads; with `coupling_pairs` each
-/// coupling pair's Z terms and E_ρ and ζ parts
-/// ([`Nevpt2HessianResponseOutput::z_pairs`],
-/// [`Nevpt2HessianResponseOutput::rho_pairs`]), which term (i) at W^PQ
-/// reads. Each folded by union; absent, the step
+/// coupling pair's Z terms, E_ρ and ζ parts, and product and rotation
+/// rows ([`Nevpt2HessianResponseOutput::z_pairs`],
+/// [`Nevpt2HessianResponseOutput::rho_pairs`],
+/// [`Nevpt2HessianResponseOutput::product_pairs`]), which term (i) at
+/// W^PQ reads. Each folded by union; absent, the step
 /// keeps neither.
 ///
 /// ```
@@ -51,7 +58,7 @@ const PAIRS: [&str; 2] = [
 pub struct Nevpt2HessianRequest {
     /// The tangents' stacks and Q kept.
     pub kept_tangents: bool,
-    /// Each coupling pair's Z terms and E_ρ and ζ parts kept.
+    /// Each coupling pair's W-dependent parts kept.
     pub coupling_pairs: bool,
 }
 
@@ -78,7 +85,7 @@ pub(super) fn demands(on: &mut Demands<'_, MainBus, Nevpt2HessianResponseStep>) 
 }
 
 /// Each pair's files ([`PAIRS`]), kept at the request, at `r` roots.
-pub(super) fn files(dims: &Dims, r: usize) -> [File<Nevpt2HessianResponseOutput>; 2] {
+pub(super) fn files(dims: &Dims, r: usize) -> [File<Nevpt2HessianResponseOutput>; 3] {
     let (x, pairs) = (3 * dims.n_atom, r * r.saturating_sub(1) / 2);
     let z: HostArray<Nevpt2HessianResponseOutput> = (
         |o| o.z_pairs.as_deref().unwrap_or_default(),
@@ -88,9 +95,47 @@ pub(super) fn files(dims: &Dims, r: usize) -> [File<Nevpt2HessianResponseOutput>
         |o| o.rho_pairs.as_deref().unwrap_or_default(),
         |o| o.rho_pairs.as_deref_mut().unwrap_or_default(),
     );
+    let product: HostArray<Nevpt2HessianResponseOutput> = (
+        |o| o.product_pairs.as_deref().unwrap_or_default(),
+        |o| o.product_pairs.as_deref_mut().unwrap_or_default(),
+    );
     [
         File::host(PAIRS[0], Vec::from([pairs, 2, x, x]), true, z).kept(|o| o.z_pairs.is_some()),
         File::host(PAIRS[1], Vec::from([pairs, PARTS, x, x]), true, rho)
             .kept(|o| o.rho_pairs.is_some()),
+        File::host(PAIRS[2], Vec::from([pairs, BLOCKS, x, x]), true, product)
+            .kept(|o| o.product_pairs.is_some()),
     ]
+}
+
+/// Under [`Nevpt2HessianRequest::coupling_pairs`], every pair's `blocks`
+/// `3 n_atom × 3 n_atom` blocks on the heap, a pair's after another's;
+/// none without it.
+pub(super) fn pairs(shared: &Shared, budget: &Budget<'_>, blocks: usize) -> Option<HeapBuf<f64>> {
+    let asked = budget.request::<Nevpt2HessianRequest>().coupling_pairs;
+    let (x, r) = (
+        3 * shared.dims.n_atom,
+        shared.options::<CasscfStep>().nroots,
+    );
+    asked.then(|| budget.heap(r * r.saturating_sub(1) / 2 * blocks * x * x))
+}
+
+impl Nevpt2HessianResponseOutput {
+    /// At [`Nevpt2HessianRequest::coupling_pairs`] every pair's E_ρ and ζ
+    /// parts, a pair after another in row order, its `cp`, `root_hessian`
+    /// and `zeta`, `3 n_atom × 3 n_atom` each; none without it.
+    #[must_use]
+    pub fn rho_pairs(&self) -> Option<&[f64]> {
+        self.rho_pairs.as_deref()
+    }
+
+    /// At [`Nevpt2HessianRequest::coupling_pairs`] every pair's product
+    /// and rotation rows at its W^PQ, a pair after another in row order,
+    /// its `hvp`, `rotation_tau`, `rotation_kappa`, `koo_rows` and
+    /// `degenerate`, `3 n_atom × 3 n_atom` each in Cartesians; none
+    /// without it.
+    #[must_use]
+    pub fn product_pairs(&self) -> Option<&[f64]> {
+        self.product_pairs.as_deref()
+    }
 }

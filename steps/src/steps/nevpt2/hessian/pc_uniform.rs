@@ -11,7 +11,7 @@
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::{Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, OP_N, OP_T, Part, blas_extent, part, part_mut,
 };
@@ -24,15 +24,16 @@ use fb_mcscf::nevpt2::pc_lift::Lift;
 
 use super::pc_qd::lift_refusal;
 use super::product::Pc;
+use super::qd_pairs::QdCarve;
 use super::qd_product::QdTerms;
-use super::tenants::{BATCH, PcTenants, down};
+use super::tenants::{BATCH, down};
 use crate::steps::GPU0;
 
 /// Σ ⟨t_i, product(t_j)⟩ of a uniform PC-QD state, `pc.state`: every
 /// coordinate's [`qd_pc_uniform_hessian_product`] at `pc`'s floor, the
 /// point `(h_mo, b_mo)`, the roots `vectors` at `weights`, W and z^c `z`,
 /// along the `stacks` (ḣ, Ḃ, every root's ċ and, at dynamic weights, the
-/// weight slot ẇ), into `tenants`' products and paired with the stacks
+/// weight slot ẇ), into `carve`'s products and paired with the stacks
 /// ([`pairing`]); then every coordinate and class whose t\* on the stacked
 /// metric is under `LIFT_BOUND` refused in one error. `end`, `h_work`,
 /// `pool` (`qd_pc_uniform_hessian_product_pool`'s slabs) and `work` its host end, host work,
@@ -58,14 +59,18 @@ pub(super) fn qd_pc_uniform_product<'h, D: DeviceSliceMut<f64>>(
     (weights, vectors): (&[f64], Part<'_, f64>),
     (w, z): (&[f64], Part<'_, f64>),
     (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    (tenants, lease, pool): (PcTenants, &Lease<'_>, &HeldPool),
+    (carve, pool): (&mut QdCarve<'_>, &HeldPool),
     (end, h_work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
     work: &mut D,
 ) -> Result<QdTerms> {
-    let [products, paired]: [Span<f64>; 2] = tenants.products;
-    let (mut products, mut paired) = (lease.device(GPU0, products), lease.device(GPU0, paired));
-    let mut info = lease.device(GPU0, tenants.info);
-    let mut host_info = Some(lease.pinned(GPU0, tenants.h_info));
+    let QdCarve {
+        products,
+        paired,
+        info,
+        h_info: host_info,
+        h_hvp,
+        ..
+    } = carve;
     let (m2, rd) = (f.n_mo() * f.n_mo(), vectors.len());
     let k = h_dot.len() / m2;
     let got = qd_pc_uniform_hessian_product(
@@ -77,10 +82,10 @@ pub(super) fn qd_pc_uniform_product<'h, D: DeviceSliceMut<f64>>(
         (w, z),
         (BATCH, pc.floor, pc.lwork),
         (h_dot, b_dot, c_dot, w_dot),
-        &mut part_mut(&mut products, 0, k * product_len(f, rd)),
-        (end, &mut host_info, h_work, pool),
+        &mut part_mut(&mut *products, 0, k * product_len(f, rd)),
+        (end, host_info, h_work, pool),
         work,
-        &mut info,
+        &mut *info,
     )?;
     let stacked: Vec<[_; 1]> = got.lifts.iter().map(|l| [*l]).collect();
     lift_refusal(&stacked, pc.keyed, false).map_err(|e| {
@@ -90,13 +95,7 @@ pub(super) fn qd_pc_uniform_product<'h, D: DeviceSliceMut<f64>>(
         ))
     })?;
     let stacks = (h_dot, b_dot, c_dot);
-    let hvp = pairing(
-        held,
-        (&products, &mut paired),
-        stacks,
-        (f, rd),
-        (lease, tenants.h_hvp),
-    )?;
+    let hvp = pairing(held, (&*products, &mut *paired), stacks, (f, rd), h_hvp)?;
     let lift_step = Vec::from([least_steps(got.lifts.iter())]);
     Ok(terms(&got.adjoint.walked, w, (hvp, lift_step, got.p_dot)).0)
 }
@@ -118,7 +117,7 @@ pub(super) fn pairing(
     (products, paired): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
     stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     (f, rd): (&Functional, usize),
-    (lease, h_hvp): (&Lease<'_>, Span<f64>),
+    h_hvp: &mut Option<PinnedScratch<'_, f64>>,
 ) -> Result<Vec<f64>> {
     let m2 = f.n_mo() * f.n_mo();
     let bq = f.counts.aux * m2;
@@ -142,8 +141,11 @@ pub(super) fn pairing(
             OP_T, OP_N, ki, ki, rows, 1.0, stack, rows, &field, rows, beta, pairing, ki,
         )?;
     }
-    let h_hvp = down(held, lease.pinned(GPU0, h_hvp), &*paired, k * k)?;
-    Ok(h_hvp[..k * k].to_vec())
+    let end = h_hvp.take().expect("the pairing's host end is home");
+    let end = down(held, end, &*paired, k * k)?;
+    let hvp = end[..k * k].to_vec();
+    *h_hvp = Some(end);
+    Ok(hvp)
 }
 
 /// Each class's least t\* over `lifts`, none where nothing lifts.

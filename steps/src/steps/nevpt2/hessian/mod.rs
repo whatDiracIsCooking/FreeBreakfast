@@ -75,6 +75,7 @@ mod pc_qd;
 mod pc_uniform;
 mod product;
 mod qd;
+mod qd_pairs;
 mod qd_product;
 mod refusals;
 mod request;

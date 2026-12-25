@@ -22,6 +22,7 @@ use super::coordinates::coordinates;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 pub use super::files::Nevpt2HessianResponseOutput;
 use super::files::{PARTS, Report};
+use super::qd_pairs;
 use super::request;
 pub use super::request::Nevpt2HessianRequest;
 use super::rho_zeta;
@@ -268,7 +269,8 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
             kept: kept.transpose()?,
             degenerate: Vec::new(),
             z_pairs: z_terms::pairs(shared, budget)?,
-            rho_pairs: rho_zeta::pairs(shared, budget),
+            rho_pairs: request::pairs(shared, budget, rho_zeta::PARTS),
+            product_pairs: request::pairs(shared, budget, qd_pairs::BLOCKS),
         })
     }
 
