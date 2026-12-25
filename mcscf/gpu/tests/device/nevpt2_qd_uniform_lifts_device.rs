@@ -61,7 +61,8 @@ use fb_mcscf::nevpt2::qd_hvp::{
 use fb_mcscf::nevpt2::sc::{Class, EnergyInputs};
 
 use crate::common::fd::direction;
-use crate::common::qd_point::{OnCard, Point, case_dir, download, ledger, load, must, upload};
+use crate::common::qd_point::{OnCard, Point, case_dir, ledger, load, must};
+use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
 /// The open-shell cation SA-3.
@@ -138,7 +139,10 @@ fn gamma(
 ) -> [Vec<f64>; 3] {
     let stream = gpu.stream();
     let n = sets.0.n_orbitals();
-    let (b, k) = (upload(budget, stream, bra), upload(budget, stream, ket));
+    let (b, k) = (
+        upload(budget, 0, stream, bra).unwrap(),
+        upload(budget, 0, stream, ket).unwrap(),
+    );
     let mut out = [n.pow(2), n.pow(4), n.pow(6)].map(|len| budget.device::<f64>(0, len));
     let [dm1, dm2, dm3] = &mut out;
     trans_rdm3(
@@ -150,7 +154,7 @@ fn gamma(
         work,
     )
     .unwrap();
-    out.map(|o| download(budget, stream, &part(&o, 0, o.len())))
+    out.map(|o| download(budget, 0, stream, &part(&o, 0, o.len())).unwrap())
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -373,7 +377,7 @@ fn pair_rdms(
                     [0, 1, 2].map(|k| axpy(&uc[k], 1.0, &cu[k]))
                 }
             };
-            out.push(got.map(|x| upload(budget, stream, &x)));
+            out.push(got.map(|x| upload(budget, 0, stream, &x).unwrap()));
         }
     }
     out
@@ -402,7 +406,7 @@ fn lifts(
     let pairs = card.pairs(&case.point);
     let (n, dim) = (case.ci.roots.len(), case.dim());
     let mut work = case.work(budget);
-    let flat = |c: &[Vec<f64>]| upload(budget, stream, &c.concat());
+    let flat = |c: &[Vec<f64>]| upload(budget, 0, stream, &c.concat()).unwrap();
     let roots = flat(&case.ci.roots);
     let tangents: Vec<Vec<[DeviceBuf<f64>; 3]>> = dots
         .iter()

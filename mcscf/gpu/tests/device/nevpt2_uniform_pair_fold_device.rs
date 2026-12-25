@@ -47,7 +47,8 @@ use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::qd_adjoint::{uniform_pair_fold, uniform_pair_fold_scratch};
 
 use crate::common::fd;
-use crate::common::qd_point::{download, ledger, upload};
+use crate::common::qd_point::ledger;
+use fb_core_gpu::testing::{download, upload};
 
 /// The goldens' cases: the name, the active electrons of each spin, and
 /// the vectors' declared swap parity.
@@ -149,7 +150,7 @@ fn transition_dm3(
         &mut work,
     )
     .unwrap();
-    download(budget, gpu.stream(), &part(&dm3, 0, a6))
+    download(budget, 0, gpu.stream(), &part(&dm3, 0, a6)).unwrap()
 }
 
 #[test]
@@ -209,7 +210,7 @@ fn the_uniform_pair_folds_tangent_is_the_five_point_stencil() {
         let identity: Vec<f64> = (0..a2)
             .map(|k| if k / ACT == k % ACT { 1.0 } else { 0.0 })
             .collect();
-        let delta = upload(&budget, stream, &identity);
+        let delta = upload(&budget, 0, stream, &identity).unwrap();
         let delta = part(&delta, 0, a2);
         let fold_need = uniform_pair_fold_scratch(&f, n_det, parity).unwrap();
         let rdm_need = a2 + a4 + rdm3_scratch_len(ACT, n_det, n_det, parity);
@@ -221,18 +222,18 @@ fn the_uniform_pair_folds_tangent_is_the_five_point_stencil() {
             let x: Vec<_> = point
                 .iter()
                 .zip(&along)
-                .map(|(p, d)| upload(&budget, stream, &moved(p, d, s)))
+                .map(|(p, d)| upload(&budget, 0, stream, &moved(p, d, s)).unwrap())
                 .collect();
             let (bra, ket) = (part(&x[0], 0, n_det), part(&x[1], 0, n_det));
             let dm3 = transition_dm3(&gpu, &budget, (sets, parity), (&bra, &ket), &mut scratch);
-            let dm3 = upload(&budget, stream, &dm3);
+            let dm3 = upload(&budget, 0, stream, &dm3).unwrap();
             let mut bars: Vec<_> = (3..9)
-                .map(|k| upload(&budget, stream, &moved(&point[k], &along[k], s)))
+                .map(|k| upload(&budget, 0, stream, &moved(&point[k], &along[k], s)).unwrap())
                 .collect();
             let mut out = [
-                upload(&budget, stream, &vec![0.0; n_det]),
-                upload(&budget, stream, &vec![0.0; n_det]),
-                upload(&budget, stream, &vec![0.0; a4]),
+                upload(&budget, 0, stream, &vec![0.0; n_det]).unwrap(),
+                upload(&budget, 0, stream, &vec![0.0; n_det]).unwrap(),
+                upload(&budget, 0, stream, &vec![0.0; a4]).unwrap(),
             ];
             {
                 let [m3, mca, mac, o3, oca, oac] = &mut bars[..] else {
@@ -261,33 +262,41 @@ fn the_uniform_pair_folds_tangent_is_the_five_point_stencil() {
                 .unwrap();
             }
             let lens = [n_det, n_det, a4];
-            [0, 1, 2].map(|k| download(&budget, stream, &part(&out[k], 0, lens[k])))
+            [0, 1, 2].map(|k| download(&budget, 0, stream, &part(&out[k], 0, lens[k])).unwrap())
         };
         let stencil: Vec<[Vec<f64>; 3]> = [STEP, -STEP, 2.0 * STEP, -2.0 * STEP]
             .into_iter()
             .map(&mut forward)
             .collect();
 
-        let x: Vec<_> = point.iter().map(|p| upload(&budget, stream, p)).collect();
-        let d: Vec<_> = along.iter().map(|p| upload(&budget, stream, p)).collect();
+        let x: Vec<_> = point
+            .iter()
+            .map(|p| upload(&budget, 0, stream, p).unwrap())
+            .collect();
+        let d: Vec<_> = along
+            .iter()
+            .map(|p| upload(&budget, 0, stream, p).unwrap())
+            .collect();
         let (bra, ket) = (part(&x[0], 0, n_det), part(&x[1], 0, n_det));
         let (bra_dot, ket_dot) = (part(&d[0], 0, n_det), part(&d[1], 0, n_det));
         let mut dm3_at = |bra: &Part<'_, f64>, ket: &Part<'_, f64>| {
             transition_dm3(&gpu, &budget, (sets, parity), (bra, ket), &mut scratch)
         };
-        let dm3 = upload(&budget, stream, &dm3_at(&bra, &ket));
+        let dm3 = upload(&budget, 0, stream, &dm3_at(&bra, &ket)).unwrap();
         let dm3_dot: Vec<f64> = dm3_at(&bra_dot, &ket)
             .iter()
             .zip(dm3_at(&bra, &ket_dot))
             .map(|(p, q)| p + q)
             .collect();
-        let dm3_dot = upload(&budget, stream, &dm3_dot);
+        let dm3_dot = upload(&budget, 0, stream, &dm3_dot).unwrap();
         let bars: [Part<'_, f64>; 6] = [3, 4, 5, 6, 7, 8].map(|k| part(&x[k], 0, a6));
-        let mut bars_dot: Vec<_> = (3..9).map(|k| upload(&budget, stream, &along[k])).collect();
+        let mut bars_dot: Vec<_> = (3..9)
+            .map(|k| upload(&budget, 0, stream, &along[k]).unwrap())
+            .collect();
         let mut out = [
-            upload(&budget, stream, &vec![0.0; n_det]),
-            upload(&budget, stream, &vec![0.0; n_det]),
-            upload(&budget, stream, &vec![0.0; a4]),
+            upload(&budget, 0, stream, &vec![0.0; n_det]).unwrap(),
+            upload(&budget, 0, stream, &vec![0.0; n_det]).unwrap(),
+            upload(&budget, 0, stream, &vec![0.0; a4]).unwrap(),
         ];
         {
             let [m3, mca, mac, o3, oca, oac] = &mut bars_dot[..] else {
@@ -321,7 +330,7 @@ fn the_uniform_pair_folds_tangent_is_the_five_point_stencil() {
         }
         let lens = [n_det, n_det, a4];
         for (k, what) in ["ȳ_I", "ȳ_J", "(tu|vw)'s bar"].into_iter().enumerate() {
-            let tangent = download(&budget, stream, &part(&out[k], 0, lens[k]));
+            let tangent = download(&budget, 0, stream, &part(&out[k], 0, lens[k])).unwrap();
             let largest = tangent.iter().fold(0.0_f64, |l, t| l.max(t.abs()));
             assert!(largest > 0.0, "{name}: {what} moved");
             let worst = (0..lens[k]).fold(0.0_f64, |worst, i| {

@@ -28,6 +28,8 @@
 
 use std::path::{Path, PathBuf};
 
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, max_abs_diff};
 use fb_mcscf::cubic::dynamic::{Roots, products};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use serde_json::Value;
@@ -37,25 +39,10 @@ const STEPS: [f64; 3] = [0.02, 0.01, 0.005];
 /// Check (a)'s coordinates.
 const N: usize = 3;
 
-/// splitmix64's stream from `seed`, uniform in [-1, 1).
-fn seeded(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-        })
-        .collect()
-}
-
 /// `n` roots' energies from `seed` at β, hartree, the least at a seeded
 /// place and the rest at least 0.2/β above it.
 fn energies(seed: u64, n: usize, beta: f64) -> Vec<f64> {
-    let u = seeded(seed, n + 1);
+    let u = Seeded::splitmix64(seed).uniform(n + 1);
     let least = ((u[n] + 1.0) / 2.0 * n as f64) as usize % n;
     (0..n)
         .map(|r| {
@@ -66,17 +53,6 @@ fn energies(seed: u64, n: usize, beta: f64) -> Vec<f64> {
             }
         })
         .collect()
-}
-
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
-fn missed(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
 }
 
 /// A polynomial's derivatives at 0 for `r` quantities in `N` coordinates,
@@ -90,7 +66,7 @@ struct Cubic {
 
 impl Cubic {
     fn seeded(seed: u64, r: usize) -> Cubic {
-        let s = seeded(seed, r * (N + N * N + N * N * N));
+        let s = Seeded::splitmix64(seed).uniform(r * (N + N * N + N * N * N));
         let (first, rest) = s.split_at(r * N);
         let (second, third) = rest.split_at(r * N * N);
         let second = (0..r * N * N)
@@ -143,7 +119,7 @@ fn the_products_match_the_third_difference_of_the_weighted_sum() {
             for seed in [1, 2, 3] {
                 let seed = seed + 10 * r as u64;
                 let e = energies(seed, r, beta);
-                let a0 = seeded(200 + seed, r);
+                let a0 = Seeded::splitmix64(200 + seed).uniform(r);
                 let (de, da) = (Cubic::seeded(300 + seed, r), Cubic::seeded(400 + seed, r));
                 let dw = DynamicWeights::new(beta).unwrap();
                 let f = |d: [f64; N]| -> f64 {
@@ -196,7 +172,7 @@ fn the_products_match_the_third_difference_of_the_weighted_sum() {
                 };
                 let what = format!("P at β {beta} {e:?}");
                 let d: Vec<Vec<f64>> = STEPS.iter().map(|c| stencil(c / beta)).collect();
-                let misses: Vec<f64> = d.iter().map(|d| missed(d, &analytic)).collect();
+                let misses: Vec<f64> = d.iter().map(|d| max_abs_diff(d, &analytic)).collect();
                 for pair in misses.windows(2) {
                     let ratio = pair[0] / pair[1];
                     assert!(
@@ -210,13 +186,13 @@ fn the_products_match_the_third_difference_of_the_weighted_sum() {
                         .collect()
                 };
                 let (coarse, fine) = (richardson(&d[1], &d[0]), richardson(&d[2], &d[1]));
-                let size = 1.0 + largest(&a0);
+                let size = 1.0 + max_abs(&a0);
                 let rounding = 5.0 * f64::EPSILON * size / (STEPS[2] / beta).powi(3);
-                let error_bar = missed(&coarse, &fine) / 15.0 + rounding;
-                let got = missed(&fine, &analytic);
+                let error_bar = max_abs_diff(&coarse, &fine) / 15.0 + rounding;
+                let got = max_abs_diff(&fine, &analytic);
                 println!(
                     "{what}: off {got:.3e} of {:.3e}, error bar {error_bar:.3e}",
-                    largest(&analytic)
+                    max_abs(&analytic)
                 );
                 assert!(
                     got <= 2.0 * error_bar,
@@ -287,10 +263,10 @@ fn the_products_are_the_harnesss_at_beta_3_and_10() {
             ("the splits", at(&zero_r, &a_x, &a_xy), &splits, splits_bar),
             ("the weights'", at(&a, &zero_x, &zero_xy), &weights, w_bar),
         ] {
-            let off = missed(&got, want);
+            let off = max_abs_diff(&got, want);
             println!(
                 "{name} {what}: off {off:.3e} of {:.3e}, bar {:.3e}",
-                largest(want),
+                max_abs(want),
                 2.0 * bar
             );
             assert!(
@@ -302,7 +278,7 @@ fn the_products_are_the_harnesss_at_beta_3_and_10() {
         let without: Vec<f64> = (at(&a, &zero_x, &zero_xy).iter().zip(&w3))
             .map(|(p, w3)| p - w3)
             .collect();
-        let off = missed(&without, &weights);
+        let off = max_abs_diff(&without, &weights);
         println!("{name} without W‴: off {off:.3e}");
         assert!(
             off > 20.0 * w_bar,
@@ -318,7 +294,7 @@ fn one_root_has_no_products() {
     for w in [dw.jacobian(&e), dw.hessian(&e), dw.third(&e)] {
         assert!(w.iter().all(|&w| w == 0.0), "one root's derivatives {w:?}");
     }
-    let s = seeded(7, 3 * (1 + N + N * N));
+    let s = Seeded::splitmix64(7).uniform(3 * (1 + N + N * N));
     let roots = Roots {
         energies: &e,
         energy_x: &s[..N],

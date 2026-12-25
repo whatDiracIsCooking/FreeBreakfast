@@ -52,12 +52,13 @@ use std::collections::BTreeMap;
 
 use common::fd;
 use common::qd_point::{
-    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, direction, download, forward, functional,
-    ledger, load, terms, upload,
+    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, direction, forward, functional, ledger, load,
+    terms,
 };
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::qd_hvp::{
     QdEmptyReport, sc_effective_hamiltonian_hvp, sc_effective_hamiltonian_hvp_partnered,
@@ -157,13 +158,14 @@ fn read_back(
     let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
     let (shared, _) = &sets[0];
     for f in 0..5 {
-        fields[f] = download(budget, stream, &part(&shared[f], 0, p.fields[f].len()));
+        fields[f] = download(budget, 0, stream, &part(&shared[f], 0, p.fields[f].len())).unwrap();
     }
     fields[5] = cores[0].clone();
     fields[6] = virts[0].clone();
     for (j, (bufs, lens)) in sets.iter().enumerate() {
         for k in 0..RDMS.len() {
-            fields[p.rdm(j, j, k)] = download(budget, stream, &part(&bufs[5 + k], 0, lens[5 + k]));
+            fields[p.rdm(j, j, k)] =
+                download(budget, 0, stream, &part(&bufs[5 + k], 0, lens[5 + k])).unwrap();
         }
     }
     assert_eq!(handed.len(), n * (n - 1), "every ordered pair handed once");
@@ -172,7 +174,7 @@ fn read_back(
             fields[p.rdm(bra, ket, k)] = bar.clone();
         }
     }
-    let lambda = download(budget, stream, &part(lambda, 0, p.b.len()));
+    let lambda = download(budget, 0, stream, &part(lambda, 0, p.b.len())).unwrap();
     Bars { fields, lambda }
 }
 
@@ -185,7 +187,7 @@ fn adjoint(budget: &Budget<'_>, gpu: &GpuResources, c: &Counts, p: &Point, w: &[
         (0..n).map(|_| bar_buffers(budget, stream, p)).collect();
     let mut cores = vec![vec![0.0; c.core]; n];
     let mut virts = vec![vec![0.0; c.virt]; n];
-    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
     let (dev, pinned) = sc_effective_hamiltonian_adjoint_scratch(c, Batch::Width(0)).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
@@ -208,7 +210,10 @@ fn adjoint(budget: &Budget<'_>, gpu: &GpuResources, c: &Counts, p: &Point, w: &[
             &mut bars,
             (&mut part_mut(&mut lambda, 0, len), 0),
             |bra, ket, rdms| {
-                let got: Vec<Vec<f64>> = rdms.iter().map(|r| download(budget, stream, r)).collect();
+                let got: Vec<Vec<f64>> = rdms
+                    .iter()
+                    .map(|r| download(budget, 0, stream, r).unwrap())
+                    .collect();
                 assert!(
                     handed.insert((bra, ket), got).is_none(),
                     "({bra}, {ket}) twice"
@@ -285,7 +290,7 @@ fn product(
     let mut cores = vec![vec![0.0; c.core]; m * n];
     let mut virts = vec![vec![0.0; c.virt]; m * n];
     let mut lambdas: Vec<DeviceBuf<f64>> = (0..m)
-        .map(|_| upload(budget, stream, &vec![0.0; p.b.len()]))
+        .map(|_| upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap())
         .collect();
     let (dev, pinned) = if one_root {
         class_energies_hvp_scratch(c, Batch::Width(0))
@@ -346,7 +351,10 @@ fn product(
                         bra: usize,
                         ket: usize,
                         rdms: [fb_core_gpu::device::Part<'_, f64>; 3]| {
-                let got: Vec<Vec<f64>> = rdms.iter().map(|r| download(budget, stream, r)).collect();
+                let got: Vec<Vec<f64>> = rdms
+                    .iter()
+                    .map(|r| download(budget, 0, stream, r).unwrap())
+                    .collect();
                 assert!(
                     handed[u].insert((bra, ket), got).is_none(),
                     "({u}, {bra}, {ket}) twice"

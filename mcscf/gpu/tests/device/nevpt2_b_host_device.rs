@@ -32,7 +32,8 @@ use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::qd_adjoint;
 
 use crate::common::fd;
-use crate::common::qd_point::{download, ledger, upload};
+use crate::common::qd_point::ledger;
+use fb_core_gpu::testing::{download, upload};
 
 /// The aux functions, the core (the frozen among it), active and virtual
 /// orbitals.
@@ -96,9 +97,9 @@ fn the_builders_from_bs_host_end_in_row_batches_are_bs_whole_bit_for_bit() {
         roots.extend(v.iter().map(|x| x / norm));
     }
     let (h_dev, b_dev, roots_dev) = (
-        upload(&budget, stream, &h),
-        upload(&budget, stream, &b),
-        upload(&budget, stream, &roots),
+        upload(&budget, 0, stream, &h).unwrap(),
+        upload(&budget, 0, stream, &b).unwrap(),
+        upload(&budget, 0, stream, &roots).unwrap(),
     );
     let cap = ROWS * m * AUX * size_of::<f64>();
 
@@ -162,7 +163,10 @@ fn the_builders_from_bs_host_end_in_row_batches_are_bs_whole_bit_for_bit() {
                         .epsilon()
                         .to_vec(),
                     };
-                    (download(&budget, stream, &part(&arrays, 0, len)), epsilon)
+                    (
+                        download(&budget, 0, stream, &part(&arrays, 0, len)).unwrap(),
+                        epsilon,
+                    )
                 }
             };
             let (from_gpu, eps_gpu) = run(BMo::Device(part(&b_dev, 0, whole)));

@@ -47,9 +47,9 @@ use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common::fd;
 use crate::common::qd_point::{
-    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, download, ledger, load, must, terms,
-    upload,
+    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, ledger, load, must, terms,
 };
+use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
 /// The directions' seed.
@@ -199,7 +199,7 @@ fn with_pair_bars<R>(
     let mut energies: Vec<(Vec<f64>, Vec<f64>)> = (0..n * n)
         .map(|_| (vec![0.0; c.core], vec![0.0; c.virt]))
         .collect();
-    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
     let mut h_bar = vec![0.0; n * n];
     let got = {
         let mut bars: Vec<EnergyBars<'_>> = sets
@@ -234,7 +234,7 @@ fn with_pair_bars<R>(
     let mut rdms = Vec::new();
     for ((bufs, lens), (e_core, e_virt)) in sets.iter().zip(&energies) {
         for (f, (b, &l)) in bufs.iter().zip(lens).enumerate() {
-            let got = download(budget, stream, &part(b, 0, l));
+            let got = download(budget, 0, stream, &part(b, 0, l)).unwrap();
             if f < 5 {
                 for (to, x) in fields[f].iter_mut().zip(&got) {
                     *to += x;
@@ -252,7 +252,7 @@ fn with_pair_bars<R>(
     }
     fields.extend(rdms);
     assert_eq!(fields.len(), SHARED.len() + n * n * RDMS.len());
-    let lambda = download(budget, stream, &part(&lambda, 0, p.b.len()));
+    let lambda = download(budget, 0, stream, &part(&lambda, 0, p.b.len())).unwrap();
     (got, Bars { fields, lambda }, h_bar)
 }
 

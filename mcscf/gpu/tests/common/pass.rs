@@ -39,6 +39,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager, GradientInto};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient::{self, MoAdjoint};
@@ -484,14 +485,8 @@ pub fn upload(
     host: &[f64],
     device: &mut DeviceBuf<f64>,
 ) -> Result<()> {
-    let mut end = staging.take().expect("the staging is home");
-    end[..host.len()].copy_from_slice(host);
-    let end = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), end)?
-        .sync()?;
-    *staging = Some(end);
+    let end = staging.take().expect("the staging is home");
+    *staging = Some(upload_at(held.gpu(0).stream(), host, device, 0, end)?);
     Ok(())
 }
 
@@ -503,12 +498,7 @@ pub fn download(
     len: usize,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = held
-        .gpu(0)
-        .stream()
-        .download(end, &part(device, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(held.gpu(0).stream(), device, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }
@@ -521,12 +511,7 @@ pub fn download_part(
     len: usize,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = held
-        .gpu(0)
-        .stream()
-        .download(end, &part(from, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(held.gpu(0).stream(), from, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }

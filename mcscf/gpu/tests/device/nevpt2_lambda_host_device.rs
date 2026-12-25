@@ -53,7 +53,8 @@ use fb_mcscf::nevpt2::sc_adjoint::{
 };
 
 use crate::common::fd;
-use crate::common::qd_point::{download, ledger, upload};
+use crate::common::qd_point::ledger;
+use fb_core_gpu::testing::{download, upload};
 
 /// The aux functions, the core (the frozen among it), active and virtual
 /// orbitals.
@@ -165,9 +166,9 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
         roots.extend(v.iter().map(|x| x / norm));
     }
     let (h_dev, b_dev, roots_dev) = (
-        upload(&budget, stream, &h),
-        upload(&budget, stream, &b),
-        upload(&budget, stream, &roots),
+        upload(&budget, 0, stream, &h).unwrap(),
+        upload(&budget, 0, stream, &b).unwrap(),
+        upload(&budget, 0, stream, &roots).unwrap(),
     );
     let whole = AUX * m * m;
     let cap = ROWS * m * AUX * size_of::<f64>();
@@ -249,9 +250,9 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
             }
             .unwrap();
             let want = (
-                download(&budget, stream, &part(&lambda, 0, whole)),
-                download(&budget, stream, &part(&h_bar, 0, m * m)),
-                download(&budget, stream, &part(&y, 0, dim)),
+                download(&budget, 0, stream, &part(&lambda, 0, whole)).unwrap(),
+                download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
+                download(&budget, 0, stream, &part(&y, 0, dim)).unwrap(),
             );
             let mut on_host = vec![f64::NAN; whole];
             {
@@ -291,13 +292,13 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                 &case,
                 "h̄",
                 &want.1,
-                &download(&budget, stream, &part(&h_bar, 0, m * m)),
+                &download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
             );
             same(
                 &case,
                 "y",
                 &want.2,
-                &download(&budget, stream, &part(&y, 0, dim)),
+                &download(&budget, 0, stream, &part(&y, 0, dim)).unwrap(),
             );
         }
 
@@ -364,9 +365,9 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
             }
             .unwrap();
             let want = (
-                download(&budget, stream, &part(&lambda, 0, whole)),
-                download(&budget, stream, &part(&h_bar, 0, m * m)),
-                download(&budget, stream, &part(&y, 0, n * dim)),
+                download(&budget, 0, stream, &part(&lambda, 0, whole)).unwrap(),
+                download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
+                download(&budget, 0, stream, &part(&y, 0, n * dim)).unwrap(),
             );
             let mut on_host = vec![f64::NAN; whole];
             {
@@ -409,13 +410,13 @@ fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
                 &case,
                 "h̄",
                 &want.1,
-                &download(&budget, stream, &part(&h_bar, 0, m * m)),
+                &download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
             );
             same(
                 &case,
                 "ȳ",
                 &want.2,
-                &download(&budget, stream, &part(&y, 0, n * dim)),
+                &download(&budget, 0, stream, &part(&y, 0, n * dim)).unwrap(),
             );
         }
     }

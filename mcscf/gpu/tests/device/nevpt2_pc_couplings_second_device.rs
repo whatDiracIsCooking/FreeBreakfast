@@ -53,10 +53,11 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use common::fd;
-use common::qd_point::{OnCard, Point, RDMS, direction, download, ledger, load, upload};
+use common::qd_point::{OnCard, Point, RDMS, direction, ledger, load};
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, PartMut, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc::ClassEnergy;
 use fb_mcscf::nevpt2::pc_adjoint::{
@@ -175,7 +176,7 @@ fn with_bars<R>(
     let stream = gpu.stream();
     let mut bufs: Vec<DeviceBuf<f64>> = (0..10)
         .chain([12, 13])
-        .map(|k| upload(budget, stream, &vec![0.0; lens[k].max(1)]))
+        .map(|k| upload(budget, 0, stream, &vec![0.0; lens[k].max(1)]).unwrap())
         .collect();
     let mut e_core = vec![0.0; lens[10]];
     let mut e_virt = vec![0.0; lens[11]];
@@ -218,12 +219,12 @@ fn with_bars<R>(
         )
     };
     let mut out: Vec<Vec<f64>> = (0..10)
-        .map(|k| download(budget, stream, &part(&bufs[k], 0, lens[k])))
+        .map(|k| download(budget, 0, stream, &part(&bufs[k], 0, lens[k])).unwrap())
         .collect();
     out.push(e_core);
     out.push(e_virt);
     for k in [12, 13] {
-        out.push(download(budget, stream, &part(&bufs[k - 2], 0, lens[k])));
+        out.push(download(budget, 0, stream, &part(&bufs[k - 2], 0, lens[k])).unwrap());
     }
     (got, out)
 }

@@ -44,7 +44,8 @@ use fb_mcscf::nevpt2::tangent::{
 };
 
 use crate::common::fd;
-use crate::common::qd_point::{download, ledger, upload};
+use crate::common::qd_point::ledger;
+use fb_core_gpu::testing::{download, upload};
 
 /// The class walk's frame: every space present, the active one over every
 /// index pattern of the f3 reversal's rows.
@@ -231,7 +232,8 @@ fn the_uniform_tangent_is_the_central_difference() {
                    (hd, bd, cd): (&[f64], &[f64], &[f64])|
      -> (Vec<f64>, Vec<Vec<f64>>) {
         let dirs = hd.len() / m2;
-        let at: [DeviceBuf<f64>; 6] = [h, b, c, hd, bd, cd].map(|x| upload(&budget, stream, x));
+        let at: [DeviceBuf<f64>; 6] =
+            [h, b, c, hd, bd, cd].map(|x| upload(&budget, 0, stream, x).unwrap());
         let mut value = budget.device::<f64>(0, len);
         let mut tangents = budget.device::<f64>(0, (dirs * len).max(1));
         let (got, along) = qd_builders_tangent_uniform(
@@ -253,20 +255,20 @@ fn the_uniform_tangent_is_the_central_difference() {
         )
         .unwrap();
         let f3s = got.f3s.expect("the uniform outputs carry the pairs' f3s");
-        let viewed = download(&budget, stream, &f3s);
+        let viewed = download(&budget, 0, stream, &f3s).unwrap();
         assert!(
             along.iter().all(|o| o.f3s.is_some()),
             "each direction's f3s"
         );
         drop((got, along));
-        let value = download(&budget, stream, &part(&value, 0, len));
+        let value = download(&budget, 0, stream, &part(&value, 0, len)).unwrap();
         assert_eq!(
             viewed,
             value[qd_outputs_len(&f, n)..],
             "the f3s' view is the outputs' tail"
         );
         let tangents = (0..dirs)
-            .map(|k| download(&budget, stream, &part(&tangents, k * len, len)))
+            .map(|k| download(&budget, 0, stream, &part(&tangents, k * len, len)).unwrap())
             .collect();
         (value, tangents)
     };

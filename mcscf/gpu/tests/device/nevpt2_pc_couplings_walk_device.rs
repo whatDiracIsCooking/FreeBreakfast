@@ -22,9 +22,10 @@
 use crate::common;
 
 use common::fd;
-use common::qd_point::{Bars, OnCard, Point, RDMS, bar_buffers, download, ledger, load, upload};
+use common::qd_point::{Bars, OnCard, Point, RDMS, bar_buffers, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::pc_adjoint::{
@@ -125,14 +126,14 @@ fn laid(
     let stream = gpu.stream();
     let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
     for (f, field) in fields.iter_mut().take(5).enumerate() {
-        *field = download(budget, stream, &part(&all[0].bufs[f], 0, all[0].lens[f]));
+        *field = download(budget, 0, stream, &part(&all[0].bufs[f], 0, all[0].lens[f])).unwrap();
     }
     fields[5].clone_from(&all[0].core);
     fields[6].clone_from(&all[0].virt);
     for (j, s) in all.iter().enumerate() {
         for k in 0..RDMS.len() {
             fields[p.rdm(j, j, k)] =
-                download(budget, stream, &part(&s.bufs[5 + k], 0, s.lens[5 + k]));
+                download(budget, 0, stream, &part(&s.bufs[5 + k], 0, s.lens[5 + k])).unwrap();
         }
     }
     for (bra, ket, got) in pairs {
@@ -142,7 +143,7 @@ fn laid(
     }
     Bars {
         fields,
-        lambda: download(budget, stream, &part(lambda, 0, p.b.len())),
+        lambda: download(budget, 0, stream, &part(lambda, 0, p.b.len())).unwrap(),
     }
 }
 
@@ -178,7 +179,7 @@ fn at_the_own_walks_multipliers_it_is_the_couplings_adjoint() {
 
         // The adjoint's bars.
         let mut theirs = sets(&budget, &gpu, &c, &at);
-        let mut their_lambda = upload(&budget, stream, &vec![0.0; at.b.len()]);
+        let mut their_lambda = upload(&budget, 0, stream, &vec![0.0; at.b.len()]).unwrap();
         let mut handed = Vec::new();
         let elements: Vec<pc::ClassEnergies> = {
             let mut bars: Vec<EnergyBars<'_>> = Vec::new();
@@ -198,7 +199,10 @@ fn at_the_own_walks_multipliers_it_is_the_couplings_adjoint() {
                 &mut bars,
                 (&mut part_mut(&mut their_lambda, 0, at.b.len()), 0),
                 |bra, ket, rdms| {
-                    let got = rdms.iter().map(|r| download(&budget, stream, r)).collect();
+                    let got = rdms
+                        .iter()
+                        .map(|r| download(&budget, 0, stream, r).unwrap())
+                        .collect();
                     handed.push((bra, ket, got));
                     Ok(())
                 },
@@ -213,11 +217,11 @@ fn at_the_own_walks_multipliers_it_is_the_couplings_adjoint() {
         // Per ket and class the own walk, reported, then the fixed walk at
         // what it reported, onto ours.
         let mut ours = sets(&budget, &gpu, &c, &at);
-        let mut our_lambda = upload(&budget, stream, &vec![0.0; at.b.len()]);
+        let mut our_lambda = upload(&budget, 0, stream, &vec![0.0; at.b.len()]).unwrap();
         let mut scrap = sets(&budget, &gpu, &c, &at);
-        let mut scrap_lambda = upload(&budget, stream, &vec![0.0; at.b.len()]);
-        let mut pair_bars = upload(&budget, stream, &vec![0.0; (n - 1) * plen]);
-        let mut scrap_pairs = upload(&budget, stream, &vec![0.0; (n - 1) * plen]);
+        let mut scrap_lambda = upload(&budget, 0, stream, &vec![0.0; at.b.len()]).unwrap();
+        let mut pair_bars = upload(&budget, 0, stream, &vec![0.0; (n - 1) * plen]).unwrap();
+        let mut scrap_pairs = upload(&budget, 0, stream, &vec![0.0; (n - 1) * plen]).unwrap();
         let mut ours_handed = Vec::new();
         let mut dropped_any = false;
         let mut ys_bar_any = false;
@@ -289,15 +293,16 @@ fn at_the_own_walks_multipliers_it_is_the_couplings_adjoint() {
                 .unwrap();
             }
             for (b, &i) in others.iter().enumerate() {
-                let got = [(0, n2), (n2, n4), (n2 + n4, plen - n2 - n4)]
-                    .map(|(o, l)| download(&budget, stream, &part(&pair_bars, b * plen + o, l)));
+                let got = [(0, n2), (n2, n4), (n2 + n4, plen - n2 - n4)].map(|(o, l)| {
+                    download(&budget, 0, stream, &part(&pair_bars, b * plen + o, l)).unwrap()
+                });
                 ours_handed.push((j, i, got.to_vec()));
             }
         }
         // Sijrs once at weight 1, then tr W̄ of it onto ours.
         let trace: f64 = (0..n).map(|j| w[idx(j, j)]).sum();
         let mut sijrs = sets(&budget, &gpu, &c, &at);
-        let mut sijrs_lambda = upload(&budget, stream, &vec![0.0; at.b.len()]);
+        let mut sijrs_lambda = upload(&budget, 0, stream, &vec![0.0; at.b.len()]).unwrap();
         pc_adjoint::class_energy_adjoint(
             &gpu,
             Class::Sijrs,

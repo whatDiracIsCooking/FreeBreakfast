@@ -66,7 +66,8 @@ use fb_mcscf::nevpt2::sc::{Batch, Class, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common::fd::direction;
-use crate::common::qd_point::{OnCard, Point, case_dir, download, ledger, load, must, upload};
+use crate::common::qd_point::{OnCard, Point, case_dir, ledger, load, must};
+use fb_core_gpu::testing::{download, upload};
 
 /// The Hessian's conditioning floor (`[hessian] pc_floor`'s default).
 const FLOOR: f64 = 1e-10;
@@ -152,7 +153,10 @@ fn gamma(
 ) -> [Vec<f64>; 3] {
     let stream = gpu.stream();
     let n = sets.0.n_orbitals();
-    let (b, k) = (upload(budget, stream, bra), upload(budget, stream, ket));
+    let (b, k) = (
+        upload(budget, 0, stream, bra).unwrap(),
+        upload(budget, 0, stream, ket).unwrap(),
+    );
     let mut out = [n.pow(2), n.pow(4), n.pow(6)].map(|len| budget.device::<f64>(0, len));
     let [dm1, dm2, dm3] = &mut out;
     trans_rdm3(
@@ -164,7 +168,7 @@ fn gamma(
         work,
     )
     .unwrap();
-    out.map(|o| download(budget, stream, &part(&o, 0, o.len())))
+    out.map(|o| download(budget, 0, stream, &part(&o, 0, o.len())).unwrap())
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -302,9 +306,9 @@ fn pair_rdms(
                     (first, second)
                 }
             };
-            out[0].push(first.map(|x| upload(budget, stream, &x)));
+            out[0].push(first.map(|x| upload(budget, 0, stream, &x).unwrap()));
             if plane.is_some() {
-                out[1].push(second.map(|x| upload(budget, stream, &x)));
+                out[1].push(second.map(|x| upload(budget, 0, stream, &x).unwrap()));
             }
         }
     }

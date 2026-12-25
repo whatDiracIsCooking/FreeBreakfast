@@ -47,7 +47,10 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, Ledger};
+use fb_core::dense::matmul;
+use fb_core::stencil::{FIRST_5, SECOND_5};
+use fb_core::testing::Seeded;
+use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{GpuResources, Stream, part, syevd_lwork};
 
 use super::{span_bar_second, span_turn_second};
@@ -71,35 +74,6 @@ const H_BAR: f64 = 3e-5;
 /// The bar's relative part.
 const BAR: f64 = 1e-7;
 
-/// `n` draws from `seed`, uniform in [-1, 1) (splitmix64).
-fn draws(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-        })
-        .collect()
-}
-
-/// `a b`, a `r × k` and b `k × c`, column-major.
-fn mul(a: &[f64], b: &[f64], (r, k, c): (usize, usize, usize)) -> Vec<f64> {
-    let mut out = vec![0.0; r * c];
-    for j in 0..c {
-        for p in 0..k {
-            let x = b[p + k * j];
-            for i in 0..r {
-                out[i + r * j] += a[i + r * p] * x;
-            }
-        }
-    }
-    out
-}
-
 /// `aᵀ`, a `r × c`.
 fn tr(a: &[f64], (r, c): (usize, usize)) -> Vec<f64> {
     let mut out = vec![0.0; r * c];
@@ -122,31 +96,9 @@ fn sum(terms: &[(f64, &[f64])]) -> Vec<f64> {
     out
 }
 
-/// An `n × n` orthogonal matrix from `seed`, Gram–Schmidt twice over
-/// seeded columns.
-fn orthogonal(seed: u64, n: usize) -> Vec<f64> {
-    let mut q = draws(seed, n * n);
-    for j in 0..n {
-        for _ in 0..2 {
-            for p in 0..j {
-                let dot: f64 = (0..n).map(|i| q[i + n * p] * q[i + n * j]).sum();
-                for i in 0..n {
-                    q[i + n * j] -= dot * q[i + n * p];
-                }
-            }
-        }
-        let norm = (0..n).map(|i| q[i + n * j].powi(2)).sum::<f64>().sqrt();
-        for i in 0..n {
-            q[i + n * j] /= norm;
-        }
-    }
-    q
-}
-
 /// A symmetric `n × n` matrix of unit Frobenius norm from `seed`.
 fn symmetric(seed: u64, n: usize) -> Vec<f64> {
-    let a = draws(seed, n * n);
-    let s = sum(&[(0.5, &a), (0.5, &tr(&a, (n, n)))]);
+    let s = Seeded::splitmix64(seed).symmetric(n);
     let norm = s.iter().map(|x| x * x).sum::<f64>().sqrt();
     s.into_iter().map(|x| x / norm).collect()
 }
@@ -182,23 +134,6 @@ fn inverse(a: &[f64], n: usize) -> Vec<f64> {
     inv
 }
 
-/// The five-point second difference of `f` at step `h`.
-fn second(f: &[Vec<f64>; 5], h: f64) -> Vec<f64> {
-    let hh = h * h;
-    (0..f[0].len())
-        .map(|i| {
-            (-f[0][i] + 16.0 * f[1][i] - 30.0 * f[2][i] + 16.0 * f[3][i] - f[4][i]) / (12.0 * hh)
-        })
-        .collect()
-}
-
-/// The five-point first difference of `f` at step `h`.
-fn first(f: &[Vec<f64>; 5], h: f64) -> Vec<f64> {
-    (0..f[0].len())
-        .map(|i| (f[0][i] - 8.0 * f[1][i] + 8.0 * f[3][i] - f[4][i]) / (12.0 * h))
-        .collect()
-}
-
 /// The largest of `|a − b|` and of `|b|`.
 fn gap_of(a: &[f64], b: &[f64]) -> (f64, f64) {
     a.iter().zip(b).fold((0.0_f64, 0.0_f64), |(e, s), (x, y)| {
@@ -222,7 +157,7 @@ const CLUSTERS: [&[usize]; 9] = [
 /// The point (the module's "The point"): S, Ṡ and S̈.
 fn point() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     // The spectrum, ascending, the dropped first.
-    let jitter = draws(SEED, D);
+    let jitter = Seeded::splitmix64(SEED).uniform(D);
     let kept_at = [0.01, 0.03, 0.08, 0.2, 0.2, 0.45, 0.7, 1.0];
     let mut sigma0 = vec![1e-4, 1e-4, 1e-4, 1e-3];
     for (k, &x) in kept_at.iter().enumerate() {
@@ -234,7 +169,7 @@ fn point() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
         sigma0.push(x * moved);
     }
     sigma0[ND + 4] = sigma0[ND + 3] * (1.0 + 1e-12);
-    let w = orthogonal(SEED + 1, D);
+    let w = Seeded::splitmix64(SEED + 1).orthogonal(D);
     let diag: Vec<f64> = (0..D * D)
         .map(|i| {
             if i % (D + 1) == 0 {
@@ -244,7 +179,7 @@ fn point() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
             }
         })
         .collect();
-    let s0 = mul(&mul(&w, &diag, (D, D, D)), &tr(&w, (D, D)), (D, D, D));
+    let s0 = matmul(&matmul(&w, &diag, D, D, D), &tr(&w, (D, D)), D, D, D);
     let s0 = sum(&[(0.5, &s0), (0.5, &tr(&s0, (D, D)))]);
     (s0, symmetric(SEED + 2, D), symmetric(SEED + 3, D))
 }
@@ -273,8 +208,7 @@ fn on_card(
 fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -308,7 +242,7 @@ fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
     };
     let kept_projector = |v: &[f64]| {
         let v_k = &v[D * ND..];
-        mul(v_k, &tr(v_k, (D, M)), (D, M, D))
+        matmul(v_k, &tr(v_k, (D, M)), D, M, D)
     };
     let ladder =
         |h: f64, eig: &mut dyn FnMut(f64) -> (Vec<f64>, Vec<f64>)| -> [(Vec<f64>, Vec<f64>); 5] {
@@ -323,14 +257,14 @@ fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
             let (_, v, _) = eig(s);
             (Vec::new(), kept_projector(&v))
         });
-        second(&rungs.map(|r| r.1), H_SPAN)
+        SECOND_5.accumulate(H_SPAN, |k| &rungs[(k + 2) as usize].1)
     };
     let sigma_ref = {
         let rungs = ladder(H_SIGMA, &mut |s| {
             let (sigma, _, _) = eig(s);
             (sigma, Vec::new())
         });
-        let d2 = second(&rungs.map(|r| r.0), H_SIGMA);
+        let d2 = SECOND_5.accumulate(H_SIGMA, |k| &rungs[(k + 2) as usize].0);
         clusters
             .iter()
             .map(|c| c.iter().map(|&i| d2[i]).sum())
@@ -338,7 +272,7 @@ fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
     };
 
     // E on the host, for σ̈'s first-order pairs within a side.
-    let e_host = mul(&tr(&v, (D, D)), &mul(&s_dot, &v, (D, D, D)), (D, D, D));
+    let e_host = matmul(&tr(&v, (D, D)), &matmul(&s_dot, &v, D, D, D), D, D, D);
     let v_n = &v[..D * ND];
     let v_k = &v[D * ND..];
     let s_dot_dev = on_card(&budget, &gpu, &mut host, &s_dot, D * D);
@@ -348,7 +282,7 @@ fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
         (tile(), tile(), tile(), tile(), tile(), tile());
     let (mut x_ddot, mut q_ddot) = (budget.device::<f64>(0, ND * M), tile());
 
-    let gauge = orthogonal(SEED + 4, M);
+    let gauge = Seeded::splitmix64(SEED + 4).orthogonal(M);
     let scaled: Vec<f64> = (0..M * M)
         .map(|i| {
             if i % (M + 1) == 0 {
@@ -366,7 +300,7 @@ fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
         ("V_k σ_k^-1/2", &scaled),
         ("V_k Q", &gauge),
     ] {
-        let u = mul(v_k, c0, (D, M, M));
+        let u = matmul(v_k, c0, D, M, M);
         let u_dev = on_card(&budget, &gpu, &mut host, &u, D * M);
         let (sp, x_dot) = span_turn(
             &gpu,
@@ -395,27 +329,27 @@ fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
         let q_ddot_host = with_read(&gpu, &mut host, &q_ddot, <[f64]>::to_vec).unwrap();
 
         // U(s) = U + s A + ½ s² B: P̈ of U (UᵀU)⁻¹ Uᵀ by the product rule.
-        let a = mul(v_n, &x_dot, (D, ND, M));
-        let b = mul(v_n, &x_ddot_host, (D, ND, M));
+        let a = matmul(v_n, &x_dot, D, ND, M);
+        let b = matmul(v_n, &x_ddot_host, D, ND, M);
         let (u_t, a_t, b_t) = (tr(&u, (D, M)), tr(&a, (D, M)), tr(&b, (D, M)));
-        let g = mul(&u_t, &u, (M, D, M));
+        let g = matmul(&u_t, &u, M, D, M);
         let g_dot = sum(&[
-            (1.0, &mul(&a_t, &u, (M, D, M))),
-            (1.0, &mul(&u_t, &a, (M, D, M))),
+            (1.0, &matmul(&a_t, &u, M, D, M)),
+            (1.0, &matmul(&u_t, &a, M, D, M)),
         ]);
         let g_ddot = sum(&[
-            (1.0, &mul(&b_t, &u, (M, D, M))),
-            (2.0, &mul(&a_t, &a, (M, D, M))),
-            (1.0, &mul(&u_t, &b, (M, D, M))),
+            (1.0, &matmul(&b_t, &u, M, D, M)),
+            (2.0, &matmul(&a_t, &a, M, D, M)),
+            (1.0, &matmul(&u_t, &b, M, D, M)),
         ]);
         let hinv = inverse(&g, M);
-        let hm = |x: &[f64], y: &[f64]| mul(x, y, (M, M, M));
+        let hm = |x: &[f64], y: &[f64]| matmul(x, y, M, M, M);
         let h_dot = sum(&[(-1.0, &hm(&hm(&hinv, &g_dot), &hinv))]);
         let h_ddot = sum(&[
             (-1.0, &hm(&hm(&hinv, &g_ddot), &hinv)),
             (2.0, &hm(&hm(&hm(&hm(&hinv, &g_dot), &hinv), &g_dot), &hinv)),
         ]);
-        let three = |x: &[f64], y: &[f64], z: &[f64]| mul(&mul(x, y, (D, M, M)), z, (D, M, D));
+        let three = |x: &[f64], y: &[f64], z: &[f64]| matmul(&matmul(x, y, D, M, M), z, D, M, D);
         let p_ddot = sum(&[
             (1.0, &three(&b, &hinv, &u_t)),
             (1.0, &three(&u, &h_ddot, &u_t)),
@@ -452,7 +386,7 @@ fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
                     }
                 }
             }
-            let p = mul(&mul(&v, &pq, (D, D, D)), &tr(&v, (D, D)), (D, D, D));
+            let p = matmul(&matmul(&v, &pq, D, D, D), &tr(&v, (D, D)), D, D, D);
             let want: Vec<f64> = span_ref.iter().map(|x| sign * x).collect();
             let (err, scale) = gap_of(&p, &want);
             println!("{name}: V̈'s {side} projector {err:e} of {scale:e}");
@@ -501,8 +435,7 @@ fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
 fn the_span_bars_second_derivative_is_its_first_orders_difference() {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -512,7 +445,7 @@ fn the_span_bars_second_derivative_is_its_first_orders_difference() {
     let mut host_info = Some(budget.pinned::<i32>(0, 1));
     let (s0, s_dot, s_ddot) = point();
     let at = |s: f64| sum(&[(1.0, &s0), (s, &s_dot), (0.5 * s * s, &s_ddot)]);
-    let u_bar = draws(SEED + 5, D * M);
+    let u_bar = Seeded::splitmix64(SEED + 5).uniform(D * M);
     let identity = |n: usize| -> Vec<f64> {
         (0..n * n)
             .map(|i| if i % (n + 1) == 0 { 1.0 } else { 0.0 })
@@ -543,16 +476,18 @@ fn the_span_bars_second_derivative_is_its_first_orders_difference() {
         assert_eq!(end[0], 0, "the solver converges at s = {s:e}");
         host_info = Some(end);
         let sigma = with_read(&gpu, host, &w_dev, <[f64]>::to_vec).unwrap();
-        let v = mul(
+        let v = matmul(
             &with_read(&gpu, host, &a, <[f64]>::to_vec).unwrap(),
             mix,
-            (D, D, D),
+            D,
+            D,
+            D,
         );
         let v_dev = on_card(&budget, &gpu, host, &v, D * D);
         let line = sum(&[(1.0, &s_dot), (s, &s_ddot)]);
         let line_dev = on_card(&budget, &gpu, host, &line, D * D);
         let u_dev = on_card(&budget, &gpu, host, u, D * M);
-        let vu = mul(&tr(&v, (D, D)), &u_bar, (D, D, M));
+        let vu = matmul(&tr(&v, (D, D)), &u_bar, D, D, M);
         let vu_dev = on_card(&budget, &gpu, host, &vu, D * M);
         let (v_p, u_p, vu_p) = (
             part(&v_dev, 0, D * D),
@@ -628,8 +563,8 @@ fn the_span_bars_second_derivative_is_its_first_orders_difference() {
         .collect();
     // V's turn within the dropped triple and the kept pair.
     let mut mix = identity(D);
-    let triple = orthogonal(SEED + 6, 3);
-    let pair = orthogonal(SEED + 7, 2);
+    let triple = Seeded::splitmix64(SEED + 6).orthogonal(3);
+    let pair = Seeded::splitmix64(SEED + 7).orthogonal(2);
     for (at, q, n) in [(0, &triple, 3), (ND + 3, &pair, 2)] {
         for j in 0..n {
             for i in 0..n {
@@ -638,13 +573,19 @@ fn the_span_bars_second_derivative_is_its_first_orders_difference() {
         }
     }
     for (name, u) in [
-        ("U seeded, R V_n ≠ 0", draws(SEED + 8, D * M)),
+        (
+            "U seeded, R V_n ≠ 0",
+            Seeded::splitmix64(SEED + 8).uniform(D * M),
+        ),
         ("U = V_k", v_k.to_vec()),
-        ("U = V_k σ_k^-1/2", mul(v_k, &scaled, (D, M, M))),
-        ("U = V_k Q", mul(v_k, &orthogonal(SEED + 4, M), (D, M, M))),
+        ("U = V_k σ_k^-1/2", matmul(v_k, &scaled, D, M, M)),
+        (
+            "U = V_k Q",
+            matmul(v_k, &Seeded::splitmix64(SEED + 4).orthogonal(M), D, M, M),
+        ),
     ] {
         let rungs = |h: f64, bar_at: &mut dyn FnMut(f64) -> Vec<f64>| {
-            first(&[-2.0, -1.0, 0.0, 1.0, 2.0].map(|k| bar_at(k * h)), h)
+            FIRST_5.accumulate(h, |k| bar_at(f64::from(k) * h))
         };
         let mut forward = |s: f64| bar_at(s, &u, &identity(D), false)[2].clone();
         let want = rungs(H_BAR, &mut forward);

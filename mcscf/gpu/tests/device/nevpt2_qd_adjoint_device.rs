@@ -118,13 +118,14 @@ use std::collections::BTreeMap;
 
 use common::fd;
 use common::qd_point::{
-    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, direction, download, forward,
-    functional, ledger, load, must, terms, upload,
+    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, direction, forward, functional,
+    ledger, load, must, terms,
 };
 use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::pc_adjoint::{
@@ -193,7 +194,7 @@ fn adjoint(
         (0..n).map(|_| bar_buffers(budget, stream, p)).collect();
     let mut cores = vec![vec![0.0; c.core]; n];
     let mut virts = vec![vec![0.0; c.virt]; n];
-    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
     let (dev, pinned) = if one_root {
         class_energies_adjoint_scratch(c, Batch::Width(0))
     } else {
@@ -256,7 +257,10 @@ fn adjoint(
                 &mut bars,
                 lambda,
                 |bra, ket, rdms| {
-                    let got = rdms.iter().map(|r| download(budget, stream, r)).collect();
+                    let got = rdms
+                        .iter()
+                        .map(|r| download(budget, 0, stream, r).unwrap())
+                        .collect();
                     assert!(
                         handed.insert((bra, ket), got).is_none(),
                         "({bra}, {ket}) twice"
@@ -272,13 +276,14 @@ fn adjoint(
     let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
     let (shared, _) = &sets[0];
     for f in 0..5 {
-        fields[f] = download(budget, stream, &part(&shared[f], 0, p.fields[f].len()));
+        fields[f] = download(budget, 0, stream, &part(&shared[f], 0, p.fields[f].len())).unwrap();
     }
     fields[5] = cores[0].clone();
     fields[6] = virts[0].clone();
     for (j, (bufs, lens)) in sets.iter().enumerate() {
         for k in 0..RDMS.len() {
-            fields[p.rdm(j, j, k)] = download(budget, stream, &part(&bufs[5 + k], 0, lens[5 + k]));
+            fields[p.rdm(j, j, k)] =
+                download(budget, 0, stream, &part(&bufs[5 + k], 0, lens[5 + k])).unwrap();
         }
     }
     assert_eq!(handed.len(), n * (n - 1), "every ordered pair handed once");
@@ -287,7 +292,7 @@ fn adjoint(
             fields[p.rdm(bra, ket, k)] = bar;
         }
     }
-    let lambda = download(budget, stream, &part(&lambda, 0, p.b.len()));
+    let lambda = download(budget, 0, stream, &part(&lambda, 0, p.b.len())).unwrap();
     (elements, Bars { fields, lambda })
 }
 
@@ -311,7 +316,7 @@ fn seeded(
     let mut cores = vec![vec![vec![0.0; c.core]; n]; k];
     let mut virts = vec![vec![vec![0.0; c.virt]; n]; k];
     let mut lambdas: Vec<DeviceBuf<f64>> = (0..k)
-        .map(|_| upload(budget, stream, &vec![0.0; p.b.len()]))
+        .map(|_| upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap())
         .collect();
     let (dev, pinned) = sc_effective_hamiltonian_adjoint_seeds_scratch(c, batch, k).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
@@ -350,7 +355,10 @@ fn seeded(
         let len = p.b.len();
         let pairs = card.pairs(p);
         let mut hand = |s: usize, bra: usize, ket: usize, rdms: [Part<'_, f64>; 3]| {
-            let got = rdms.iter().map(|r| download(budget, stream, r)).collect();
+            let got = rdms
+                .iter()
+                .map(|r| download(budget, 0, stream, r).unwrap())
+                .collect();
             assert!(
                 handed.insert((s, bra, ket), got).is_none(),
                 "seed {s} ({bra}, {ket}) twice"
@@ -406,14 +414,15 @@ fn seeded(
             let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
             let (shared, _) = &sets[s][0];
             for f in 0..5 {
-                fields[f] = download(budget, stream, &part(&shared[f], 0, p.fields[f].len()));
+                fields[f] =
+                    download(budget, 0, stream, &part(&shared[f], 0, p.fields[f].len())).unwrap();
             }
             fields[5] = cores[s][0].clone();
             fields[6] = virts[s][0].clone();
             for (j, (bufs, lens)) in sets[s].iter().enumerate() {
                 for r in 0..RDMS.len() {
                     fields[p.rdm(j, j, r)] =
-                        download(budget, stream, &part(&bufs[5 + r], 0, lens[5 + r]));
+                        download(budget, 0, stream, &part(&bufs[5 + r], 0, lens[5 + r])).unwrap();
                 }
             }
             for ((_, bra, ket), got) in handed.range((s, 0, 0)..(s + 1, 0, 0)) {
@@ -421,7 +430,7 @@ fn seeded(
                     fields[p.rdm(*bra, *ket, r)] = bar.clone();
                 }
             }
-            let lambda = download(budget, stream, &part(&lambdas[s], 0, p.b.len()));
+            let lambda = download(budget, 0, stream, &part(&lambdas[s], 0, p.b.len())).unwrap();
             Bars { fields, lambda }
         })
         .collect();
@@ -652,8 +661,11 @@ fn rdms(budget: &Budget<'_>, gpu: &GpuResources, ci: &Ci, roots: &[Vec<f64>]) ->
     let beta = strings(budget, stream, lease.device(0, span_b), &ci.beta);
     let n = ci.alpha.n_orbitals();
     let dim = ci.alpha.count() * ci.beta.count();
-    let vectors: Vec<DeviceBuf<f64>> = roots.iter().map(|v| upload(budget, stream, v)).collect();
-    let eri = upload(budget, stream, &ci.eri);
+    let vectors: Vec<DeviceBuf<f64>> = roots
+        .iter()
+        .map(|v| upload(budget, 0, stream, v).unwrap())
+        .collect();
+    let eri = upload(budget, 0, stream, &ci.eri).unwrap();
     let mut out =
         [n.pow(2), n.pow(4), n.pow(6), n.pow(6), n.pow(6)].map(|len| budget.device::<f64>(0, len));
     let mut work = budget.device::<f64>(0, rdm3_scratch_len(n, dim, dim, Parity::None));
@@ -673,7 +685,7 @@ fn rdms(budget: &Budget<'_>, gpu: &GpuResources, ci: &Ci, roots: &[Vec<f64>]) ->
             )
             .unwrap();
             for o in &out[..3] {
-                fields.push(download(budget, stream, &part(o, 0, o.len())));
+                fields.push(download(budget, 0, stream, &part(o, 0, o.len())).unwrap());
             }
             if i == j {
                 let [_, _, dm3, f3ca, f3ac] = &mut out;
@@ -689,7 +701,7 @@ fn rdms(budget: &Budget<'_>, gpu: &GpuResources, ci: &Ci, roots: &[Vec<f64>]) ->
                 )
                 .unwrap();
                 for o in &out[3..] {
-                    fields.push(download(budget, stream, &part(o, 0, o.len())));
+                    fields.push(download(budget, 0, stream, &part(o, 0, o.len())).unwrap());
                 }
             } else {
                 fields.extend([vec![0.0; n.pow(6)], vec![0.0; n.pow(6)]]);
@@ -899,7 +911,7 @@ fn pc_adjoint(
         (0..n).map(|_| bar_buffers(budget, stream, p)).collect();
     let mut cores = vec![vec![0.0; c.core]; n];
     let mut virts = vec![vec![0.0; c.virt]; n];
-    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
     let lw = lwork(gpu, c);
     let (dev, pinned) = if one_root {
         pc_adjoint::class_energies_adjoint_scratch(c, Batch::Width(0), lw)
@@ -969,7 +981,10 @@ fn pc_adjoint(
                 &mut bars,
                 lambda,
                 |bra, ket, rdms| {
-                    let got = rdms.iter().map(|r| download(budget, stream, r)).collect();
+                    let got = rdms
+                        .iter()
+                        .map(|r| download(budget, 0, stream, r).unwrap())
+                        .collect();
                     handed.push((bra, ket, got));
                     Ok(())
                 },
@@ -983,13 +998,14 @@ fn pc_adjoint(
     let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
     let (shared, _) = &sets[0];
     for f in 0..5 {
-        fields[f] = download(budget, stream, &part(&shared[f], 0, p.fields[f].len()));
+        fields[f] = download(budget, 0, stream, &part(&shared[f], 0, p.fields[f].len())).unwrap();
     }
     fields[5] = cores[0].clone();
     fields[6] = virts[0].clone();
     for (j, (bufs, lens)) in sets.iter().enumerate() {
         for k in 0..RDMS.len() {
-            fields[p.rdm(j, j, k)] = download(budget, stream, &part(&bufs[5 + k], 0, lens[5 + k]));
+            fields[p.rdm(j, j, k)] =
+                download(budget, 0, stream, &part(&bufs[5 + k], 0, lens[5 + k])).unwrap();
         }
     }
     // Every ordered pair once, in row-major order.
@@ -1004,7 +1020,7 @@ fn pc_adjoint(
             fields[p.rdm(bra, ket, k)] = bar;
         }
     }
-    let lambda = download(budget, stream, &part(&lambda, 0, p.b.len()));
+    let lambda = download(budget, 0, stream, &part(&lambda, 0, p.b.len())).unwrap();
     (elements, Bars { fields, lambda })
 }
 
@@ -1133,7 +1149,7 @@ fn pc_seeded(
     let mut cores = vec![vec![vec![0.0; c.core]; n]; k];
     let mut virts = vec![vec![vec![0.0; c.virt]; n]; k];
     let mut lambdas: Vec<DeviceBuf<f64>> = (0..k)
-        .map(|_| upload(budget, stream, &vec![0.0; p.b.len()]))
+        .map(|_| upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap())
         .collect();
     let lw = lwork(gpu, c);
     let (dev, pinned) = pc_effective_hamiltonian_adjoint_seeds_scratch(c, n, batch, lw, k).unwrap();
@@ -1175,7 +1191,10 @@ fn pc_seeded(
         let len = p.b.len();
         let pairs = card.pairs(p);
         let mut hand = |s: usize, bra: usize, ket: usize, rdms: [Part<'_, f64>; 3]| {
-            let got = rdms.iter().map(|r| download(budget, stream, r)).collect();
+            let got = rdms
+                .iter()
+                .map(|r| download(budget, 0, stream, r).unwrap())
+                .collect();
             assert!(
                 handed.insert((s, bra, ket), got).is_none(),
                 "seed {s} ({bra}, {ket}) twice"
@@ -1234,14 +1253,15 @@ fn pc_seeded(
             let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
             let (shared, _) = &sets[s][0];
             for f in 0..5 {
-                fields[f] = download(budget, stream, &part(&shared[f], 0, p.fields[f].len()));
+                fields[f] =
+                    download(budget, 0, stream, &part(&shared[f], 0, p.fields[f].len())).unwrap();
             }
             fields[5] = cores[s][0].clone();
             fields[6] = virts[s][0].clone();
             for (j, (bufs, lens)) in sets[s].iter().enumerate() {
                 for r in 0..RDMS.len() {
                     fields[p.rdm(j, j, r)] =
-                        download(budget, stream, &part(&bufs[5 + r], 0, lens[5 + r]));
+                        download(budget, 0, stream, &part(&bufs[5 + r], 0, lens[5 + r])).unwrap();
                 }
             }
             for ((_, bra, ket), got) in handed.range((s, 0, 0)..(s + 1, 0, 0)) {
@@ -1249,7 +1269,7 @@ fn pc_seeded(
                     fields[p.rdm(*bra, *ket, r)] = bar.clone();
                 }
             }
-            let lambda = download(budget, stream, &part(&lambdas[s], 0, p.b.len()));
+            let lambda = download(budget, 0, stream, &part(&lambdas[s], 0, p.b.len())).unwrap();
             Bars { fields, lambda }
         })
         .collect();
@@ -1454,7 +1474,10 @@ fn the_streamed_qd_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_spli
         v.iter().map(|x| x / norm).collect::<Vec<_>>()
     };
     let roots: Vec<f64> = root.iter().copied().chain(other).collect();
-    let (h_dev, roots_dev) = (upload(&budget, stream, &h), upload(&budget, stream, &roots));
+    let (h_dev, roots_dev) = (
+        upload(&budget, 0, stream, &h).unwrap(),
+        upload(&budget, 0, stream, &roots).unwrap(),
+    );
     let (n, weights) = (2, [0.6, 0.4]);
     let u = [0.8, 0.6];
     let w: Vec<f64> = (0..4).map(|k| u[k / 2] * u[k % 2]).collect();
@@ -1544,17 +1567,15 @@ fn the_streamed_qd_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_spli
                 lambda[..k * row].iter().all(|v| v.is_nan()),
                 "{frozen} frozen, split {k1} + {k2}: the host's device rows are written"
             );
-            lambda[..k1 * row].copy_from_slice(&download(&budget, stream, &part(&d0, 0, k1 * row)));
-            lambda[k1 * row..k * row].copy_from_slice(&download(
-                &budget,
-                stream,
-                &part(&d1, 0, k2 * row),
-            ));
+            lambda[..k1 * row]
+                .copy_from_slice(&download(&budget, 0, stream, &part(&d0, 0, k1 * row)).unwrap());
+            lambda[k1 * row..k * row]
+                .copy_from_slice(&download(&budget, 0, stream, &part(&d1, 0, k2 * row)).unwrap());
             runs.push((
                 [k1, k2],
                 lambda,
-                download(&budget, stream, &part(&h_bar, 0, m * m)),
-                download(&budget, stream, &part(&y, 0, n * dim)),
+                download(&budget, 0, stream, &part(&h_bar, 0, m * m)).unwrap(),
+                download(&budget, 0, stream, &part(&y, 0, n * dim)).unwrap(),
             ));
         }
         let (_, want, want_h, want_y) = &runs[0];

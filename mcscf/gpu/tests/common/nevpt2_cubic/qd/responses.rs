@@ -59,9 +59,11 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::dense::jacobi;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::zc;
@@ -80,10 +82,6 @@ use super::point::{Point, Qd};
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
-}
-
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 /// The CAS rows: κ_nr's packed pairs, the roots' full layouts side by
@@ -251,7 +249,7 @@ pub fn dense_operator(p: &Point) -> Dense {
     dense.reduced = columns.concat();
     let a = &dense.reduced;
     let skew = (0..r * r).fold(0.0_f64, |l, k| l.max((a[k] - a[k / r + r * (k % r)]).abs()));
-    dense.asymmetry = skew / largest(a);
+    dense.asymmetry = skew / max_abs(a);
     // σ_min² = λ_min(AᵀA).
     let mut gram = vec![0.0; r * r];
     for i in 0..r {
@@ -348,8 +346,7 @@ pub fn phi_gradient(p: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
     let get =
         |host: &mut Option<PinnedBuf<f64>>, from: &DeviceBuf<f64>, n: usize| -> Result<Vec<f64>> {
             let end = host.take().expect("the host end is home");
-            let end = stream.download(end, &part(from, 0, n))?.sync()?;
-            let v = end[..n].to_vec();
+            let (v, end) = download_at(stream, from, (0, n), end)?;
             *host = Some(end);
             Ok(v)
         };
@@ -500,7 +497,7 @@ pub fn responses(
                 bar[i] += g[i].abs() * zb;
             }
         }
-        out.phi_largest = out.phi_largest.max(largest(&f_z));
+        out.phi_largest = out.phi_largest.max(max_abs(&f_z));
         rhs.iter_mut().zip(&f_z).for_each(|(r, f)| *r -= f);
         let reduced = dense.reduce(&rhs);
         let back = dense.expand(&reduced);
@@ -706,10 +703,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
         let got = got.get_mut().expect("unpoisoned");
         sa.run(s, manager, held, lease, |held, p| {
             let end = p.staging.take().expect("the staging is home");
-            let end = (held.gpu(0).stream())
-                .download(end, &part(&p.roots, 0, len))?
-                .sync()?;
-            let roots = end[..len].to_vec();
+            let (roots, end) = download_at(held.gpu(0).stream(), &p.roots, (0, len), end)?;
             *p.staging = Some(end);
             let [x_o, x_c, y_o, y_c] = columns;
             let mut products = Vec::with_capacity(n);
@@ -721,10 +715,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                     (&v[..count], &mut *x_o),
                     (&v[count..count + len], &mut *x_c),
                 ] {
-                    end[..from.len()].copy_from_slice(from);
-                    end = (held.gpu(0).stream())
-                        .upload(&mut part_mut(to, 0, from.len()), end)?
-                        .sync()?;
+                    end = upload_at(held.gpu(0).stream(), from, to, 0, end)?;
                 }
                 let mut y_theta = vec![0.0; pairs];
                 p.relaxed.apply_coupled(

@@ -37,7 +37,8 @@ use fb_mcscf::nevpt2::sc::EnergyInputs;
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common::fd::direction;
-use crate::common::qd_point::{download, ledger, upload};
+use crate::common::qd_point::ledger;
+use fb_core_gpu::testing::{download, upload};
 
 /// The bar of (a), of the chain's largest element, and of (b), relative.
 const BAR: f64 = 1e-12;
@@ -124,7 +125,7 @@ fn forward(
     chain: &[I],
     scratch: &mut DeviceBuf<f64>,
 ) -> Vec<f64> {
-    let fields = upload(budget, stream, fields);
+    let fields = upload(budget, 0, stream, fields).unwrap();
     let energy = inputs(&fields, delta);
     let total: usize = chain.iter().map(|b| b.len(N)).sum();
     let mut made = budget.device::<f64>(0, total);
@@ -143,7 +144,7 @@ fn forward(
             .unwrap_or_else(|e| panic!("{which:?}: {e}"));
         at += which.len(N);
     }
-    download(budget, stream, &part(&made, 0, total))
+    download(budget, 0, stream, &part(&made, 0, total)).unwrap()
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -164,17 +165,20 @@ fn every_class_tangent_is_the_difference_and_its_adjoint_the_transpose() {
     let delta: Vec<f64> = (0..N * N)
         .map(|k| f64::from(u8::from(k / N == k % N)))
         .collect();
-    let delta = upload(&budget, stream, &delta);
+    let delta = upload(&budget, 0, stream, &delta).unwrap();
     let delta = part(&delta, 0, N * N);
     let len: usize = RANKS.iter().map(|&r| N.pow(r)).sum();
     let x = seeded(SEEDS[0], len);
     let v = seeded(SEEDS[1], len);
-    let (x_dev, v_dev) = (upload(&budget, stream, &x), upload(&budget, stream, &v));
+    let (x_dev, v_dev) = (
+        upload(&budget, 0, stream, &x).unwrap(),
+        upload(&budget, 0, stream, &v).unwrap(),
+    );
     let (base, along) = (inputs(&x_dev, delta), inputs(&v_dev, delta));
     for (class, chain) in CHAINS {
         let total: usize = chain.iter().map(|b| b.len(N)).sum();
         let made_host = forward(&gpu, &budget, stream, &x, delta, chain, &mut scratch);
-        let made = upload(&budget, stream, &made_host);
+        let made = upload(&budget, 0, stream, &made_host).unwrap();
         let made = part(&made, 0, total);
 
         // (a) The tangent against the central difference.
@@ -190,7 +194,7 @@ fn every_class_tangent_is_the_difference_and_its_adjoint_the_transpose() {
             &mut scratch,
         )
         .unwrap_or_else(|e| panic!("{class} tangent: {e}"));
-        let tangent = download(&budget, stream, &part(&tangent, 0, total));
+        let tangent = download(&budget, 0, stream, &part(&tangent, 0, total)).unwrap();
         let plus = forward(
             &gpu,
             &budget,
@@ -220,8 +224,8 @@ fn every_class_tangent_is_the_difference_and_its_adjoint_the_transpose() {
 
         // (b) The adjoint by the dot-product test.
         let w = seeded(SEEDS[2], total);
-        let mut made_bar = upload(&budget, stream, &w);
-        let mut bars = upload(&budget, stream, &vec![0.0; len]);
+        let mut made_bar = upload(&budget, 0, stream, &w).unwrap();
+        let mut bars = upload(&budget, 0, stream, &vec![0.0; len]).unwrap();
         let offs = offsets();
         {
             let (mut h1e, mut rest) = split_at_mut(&mut bars, offs[1]);
@@ -259,7 +263,7 @@ fn every_class_tangent_is_the_difference_and_its_adjoint_the_transpose() {
             )
             .unwrap_or_else(|e| panic!("{class} adjoint: {e}"));
         }
-        let bars = download(&budget, stream, &part(&bars, 0, len));
+        let bars = download(&budget, 0, stream, &part(&bars, 0, len)).unwrap();
         let (lhs, rhs) = (dot(&w, &tangent), dot(&bars, &v));
         let off = (lhs - rhs).abs() / lhs.abs().max(rhs.abs());
         eprintln!("{class} (b): ⟨W̄, K̇⟩ {lhs:.6e}, ⟨bars, v⟩ {rhs:.6e}, off {off:.1e}");

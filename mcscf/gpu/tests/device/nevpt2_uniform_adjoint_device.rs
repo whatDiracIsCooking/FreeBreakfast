@@ -62,9 +62,9 @@ use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common::fd;
 use crate::common::qd_point::{
-    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, download, ledger, load, must, terms,
-    upload,
+    Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, ledger, load, must, terms,
 };
+use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
 /// The stencil's step.
@@ -286,7 +286,7 @@ fn uniform(
     let mut energies: Vec<(Vec<f64>, Vec<f64>)> = (0..n * n)
         .map(|_| (vec![0.0; c.core], vec![0.0; c.virt]))
         .collect();
-    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
     let mut h_bar = vec![0.0; n * n];
     let (dev, pinned) = uniform_adjoint_scratch(c, n, batch, lwork(gpu, c, n)).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
@@ -344,7 +344,7 @@ fn uniform(
         let all: Vec<Vec<f64>> = bufs
             .iter()
             .zip(lens)
-            .map(|(b, &l)| download(budget, stream, &part(b, 0, l)))
+            .map(|(b, &l)| download(budget, 0, stream, &part(b, 0, l)).unwrap())
             .collect();
         PairBars {
             shared: all[..5].to_vec(),
@@ -374,7 +374,7 @@ fn uniform(
         fields.extend(pb.rdms.iter().cloned());
     }
     assert_eq!(fields.len(), SHARED.len() + n * n * RDMS.len());
-    let lambda = download(budget, stream, &part(&lambda, 0, p.b.len()));
+    let lambda = download(budget, 0, stream, &part(&lambda, 0, p.b.len())).unwrap();
     let energies = got.iter().map(|e| e.energy).collect();
     (energies, Bars { fields, lambda }, h_bar)
 }
@@ -392,7 +392,7 @@ fn conventional(
     let card = OnCard::new(budget, stream, c, p);
     let (mut bufs, lens) = bar_buffers(budget, stream, p);
     let (mut e_core, mut e_virt) = (vec![0.0; c.core], vec![0.0; c.virt]);
-    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
     let batch = Batch::Width(0);
     let (dev, pinned) = adjoint_scratch(class, c, batch, lwork(gpu, c, 1)).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
@@ -439,13 +439,13 @@ fn conventional(
     let all: Vec<Vec<f64>> = bufs
         .iter()
         .zip(&lens)
-        .map(|(b, &l)| download(budget, stream, &part(b, 0, l)))
+        .map(|(b, &l)| download(budget, 0, stream, &part(b, 0, l)).unwrap())
         .collect();
     let mut fields = all[..5].to_vec();
     fields.push(e_core);
     fields.push(e_virt);
     fields.extend(all[5..].iter().cloned());
-    let lambda = download(budget, stream, &part(&lambda, 0, p.b.len()));
+    let lambda = download(budget, 0, stream, &part(&lambda, 0, p.b.len())).unwrap();
     (got.energy, got.kept, Bars { fields, lambda })
 }
 
@@ -740,7 +740,7 @@ fn at_one_root_make_and_make_transition_move_alike_along_h() {
         chain
             .iter()
             .zip(&made)
-            .map(|(&w, m)| download(&budget, gpu.stream(), &part(m, 0, w.len(n))))
+            .map(|(&w, m)| download(&budget, 0, gpu.stream(), &part(m, 0, w.len(n))).unwrap())
             .collect()
     };
     let central = |transition: bool| -> Vec<Vec<f64>> {

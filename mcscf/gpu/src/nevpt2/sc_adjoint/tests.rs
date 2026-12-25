@@ -16,8 +16,11 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_core::testing::Seeded;
+pub(in crate::nevpt2) use fb_core::testing::bits;
+use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut};
+use fb_core_gpu::testing::upload;
 
 use super::{EnergyBars, Seed, adjoint_scratch, fixed, fixed_into, reverse, reverse_into};
 use crate::nevpt2::integrals::{Counts, MoBlocks};
@@ -33,34 +36,9 @@ pub(in crate::nevpt2) const COUNTS: Counts = Counts {
 /// The point's seed.
 const SEED: u64 = 4862;
 
-/// `n` doubles from `seed` (splitmix64, uniform in [-1, 1)).
+/// `n` draws of `seed`'s splitmix64 stream: `sc_hvp`'s tests' name for it.
 pub(in crate::nevpt2) fn uniform(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-        })
-        .collect()
-}
-
-/// `values` on GPU 0.
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// Each double's bits.
-pub(in crate::nevpt2) fn bits(x: &[f64]) -> Vec<u64> {
-    x.iter().map(|v| v.to_bits()).collect()
+    Seeded::splitmix64(seed).uniform(n)
 }
 
 /// The lengths of `EnergyInputs`' ten device fields, in its order.
@@ -97,10 +75,10 @@ pub(in crate::nevpt2) fn with_bars<R>(
     let lens = field_lens(c);
     let mut bufs: Vec<DeviceBuf<f64>> = lens
         .iter()
-        .map(|&l| upload(budget, stream, &vec![0.0; l]))
+        .map(|&l| upload(budget, 0, stream, &vec![0.0; l]).unwrap())
         .collect();
     let n_mo = c.core + c.act + c.virt;
-    let mut lambda = upload(budget, stream, &vec![0.0; n_mo * n_mo * c.aux]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; n_mo * n_mo * c.aux]).unwrap();
     let (mut e_core, mut e_virt) = (vec![0.0; c.core], vec![0.0; c.virt]);
     let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] = &mut bufs[..] else {
         unreachable!()
@@ -140,7 +118,9 @@ impl Point {
         let fields = field_lens(c)
             .iter()
             .zip(0..)
-            .map(|(&l, k)| upload(budget, stream, &uniform(seed + k, l)))
+            .map(|(&l, k)| {
+                upload(budget, 0, stream, &Seeded::splitmix64(seed + k).uniform(l)).unwrap()
+            })
             .collect();
         let identity: Vec<f64> = (0..n * n)
             .map(|k| if k / n == k % n { 1.0 } else { 0.0 })
@@ -148,14 +128,24 @@ impl Point {
         let b = block_lens(c)
             .iter()
             .zip(20..)
-            .map(|(&l, k)| upload(budget, stream, &uniform(seed + k, l)))
+            .map(|(&l, k)| {
+                upload(budget, 0, stream, &Seeded::splitmix64(seed + k).uniform(l)).unwrap()
+            })
             .collect();
         Point {
             fields,
-            delta: upload(budget, stream, &identity),
+            delta: upload(budget, 0, stream, &identity).unwrap(),
             b,
-            e_core: uniform(seed + 30, c.core).iter().map(|x| x - 2.0).collect(),
-            e_virt: uniform(seed + 31, c.virt).iter().map(|x| x + 2.0).collect(),
+            e_core: Seeded::splitmix64(seed + 30)
+                .uniform(c.core)
+                .iter()
+                .map(|x| x - 2.0)
+                .collect(),
+            e_virt: Seeded::splitmix64(seed + 31)
+                .uniform(c.virt)
+                .iter()
+                .map(|x| x + 2.0)
+                .collect(),
         }
     }
 
@@ -197,8 +187,7 @@ impl Point {
 fn the_into_forms_are_the_vec_forms_to_the_bit() {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
@@ -217,7 +206,7 @@ fn the_into_forms_are_the_vec_forms_to_the_bit() {
         let (dev, pinned) = adjoint_scratch(class, c, Batch::Budget).unwrap();
         let mut work = budget.device::<f64>(0, dev.max(1));
         let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
-        let at = |j: u64| uniform(SEED + 100 * (k + 1) + j, count);
+        let at = |j: u64| Seeded::splitmix64(SEED + 100 * (k + 1) + j).uniform(count);
         let (p, q, r, a, bar) = (at(0), at(1), at(2), at(3), at(4));
         let seed = Seed::Fixed {
             p: &p,

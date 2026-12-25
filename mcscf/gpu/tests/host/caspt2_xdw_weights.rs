@@ -11,6 +11,7 @@
 
 #![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
+use fb_core::testing::Seeded;
 use fb_mcscf::caspt2::xdw::weights;
 
 /// The rows' sums against 1.
@@ -20,26 +21,15 @@ const DRAWS: u64 = 64;
 /// ζ, Eh⁻², ascending to RMS's.
 const LADDER: [f64; 8] = [0.0, 0.5, 5.0, 50.0, 500.0, 5e4, 5e8, f64::INFINITY];
 
-/// splitmix64's stream from `seed`, uniform in [-1, 1).
-fn seeded(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * ((z >> 11) as f64 / (1_u64 << 53) as f64) - 1.0
-        })
-        .collect()
-}
-
 #[test]
 fn rows_sum_to_one_and_reach_the_identity() {
     for draw in 0..DRAWS {
         let n = 1 + (draw % 5) as usize;
-        let h: Vec<f64> = seeded(4716 + draw, n).iter().map(|x| x - 76.0).collect();
+        let h: Vec<f64> = Seeded::splitmix64(4716 + draw)
+            .uniform(n)
+            .iter()
+            .map(|x| x - 76.0)
+            .collect();
         let mut last = vec![f64::INFINITY; n];
         for zeta in LADDER {
             let w = weights(&h, zeta);

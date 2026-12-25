@@ -31,7 +31,8 @@ use fb_mcscf::nevpt2::qd_adjoint::{
 };
 
 use crate::common::fd;
-use crate::common::qd_point::{download, ledger, upload};
+use crate::common::qd_point::ledger;
+use fb_core_gpu::testing::{download, upload};
 
 /// The active orbitals: every index pattern of the tables' rows, two equal
 /// and three distinct, is taken.
@@ -74,7 +75,7 @@ fn the_tangent_is_the_central_difference_and_the_adjoint_its_transpose() {
     let identity: Vec<f64> = (0..ACT * ACT)
         .map(|k| if k / ACT == k % ACT { 1.0 } else { 0.0 })
         .collect();
-    let delta = upload(&budget, stream, &identity);
+    let delta = upload(&budget, 0, stream, &identity).unwrap();
     let delta = part(&delta, 0, ACT * ACT);
     let need = reversed_f3_scratch(ACT)
         .unwrap()
@@ -88,12 +89,12 @@ fn the_tangent_is_the_central_difference_and_the_adjoint_its_transpose() {
             .zip(&v)
             .map(|(a, d)| {
                 let moved: Vec<f64> = a.iter().zip(d).map(|(a, d)| a + s * d).collect();
-                upload(&budget, stream, &moved)
+                upload(&budget, 0, stream, &moved).unwrap()
             })
             .collect();
         let mut out = [
-            upload(&budget, stream, &vec![0.0; n6]),
-            upload(&budget, stream, &vec![0.0; n6]),
+            upload(&budget, 0, stream, &vec![0.0; n6]).unwrap(),
+            upload(&budget, 0, stream, &vec![0.0; n6]).unwrap(),
         ];
         let [ca, ac] = &mut out;
         reversed_f3(
@@ -105,16 +106,22 @@ fn the_tangent_is_the_central_difference_and_the_adjoint_its_transpose() {
             &mut scratch,
         )
         .unwrap();
-        out.map(|o| download(&budget, stream, &part(&o, 0, n6)))
+        out.map(|o| download(&budget, 0, stream, &part(&o, 0, n6)).unwrap())
     };
     let (plus, minus) = (forward(STEP), forward(-STEP));
 
-    let x: Vec<_> = at.iter().map(|a| upload(&budget, stream, a)).collect();
-    let d: Vec<_> = v.iter().map(|a| upload(&budget, stream, a)).collect();
+    let x: Vec<_> = at
+        .iter()
+        .map(|a| upload(&budget, 0, stream, a).unwrap())
+        .collect();
+    let d: Vec<_> = v
+        .iter()
+        .map(|a| upload(&budget, 0, stream, a).unwrap())
+        .collect();
     let (eri, dm3) = (part(&x[0], 0, n4), part(&x[1], 0, n6));
     let mut moved = [
-        upload(&budget, stream, &vec![0.0; n6]),
-        upload(&budget, stream, &vec![0.0; n6]),
+        upload(&budget, 0, stream, &vec![0.0; n6]).unwrap(),
+        upload(&budget, 0, stream, &vec![0.0; n6]).unwrap(),
     ];
     {
         let [ca, ac] = &mut moved;
@@ -134,7 +141,7 @@ fn the_tangent_is_the_central_difference_and_the_adjoint_its_transpose() {
         )
         .unwrap();
     }
-    let tangent = moved.map(|o| download(&budget, stream, &part(&o, 0, n6)));
+    let tangent = moved.map(|o| download(&budget, 0, stream, &part(&o, 0, n6)).unwrap());
     for (k, what) in ["f3ca", "f3ac"].into_iter().enumerate() {
         let largest = tangent[k].iter().fold(0.0_f64, |l, t| l.max(t.abs()));
         assert!(largest > 0.0, "(J, I)'s {what}: moved");
@@ -149,10 +156,13 @@ fn the_tangent_is_the_central_difference_and_the_adjoint_its_transpose() {
         );
     }
 
-    let bars: Vec<_> = w.iter().map(|b| upload(&budget, stream, b)).collect();
+    let bars: Vec<_> = w
+        .iter()
+        .map(|b| upload(&budget, 0, stream, b).unwrap())
+        .collect();
     let mut onto: Vec<_> = lens
         .iter()
-        .map(|&l| upload(&budget, stream, &vec![0.0; l]))
+        .map(|&l| upload(&budget, 0, stream, &vec![0.0; l]).unwrap())
         .collect();
     {
         let [eri_bar, dm3_bar, ca_bar, ac_bar] = &mut onto[..] else {
@@ -173,7 +183,7 @@ fn the_tangent_is_the_central_difference_and_the_adjoint_its_transpose() {
         .iter()
         .zip(&v)
         .zip(lens)
-        .map(|((o, v), l)| dot(&download(&budget, stream, &part(o, 0, l)), v))
+        .map(|((o, v), l)| dot(&download(&budget, 0, stream, &part(o, 0, l)).unwrap(), v))
         .sum();
     let moved = dot(&w[0], &tangent[0]) + dot(&w[1], &tangent[1]);
     assert!(moved.abs() > 0.0, "⟨w, tangent(v)⟩ is not zero");

@@ -30,10 +30,10 @@
 
 use std::path::Path;
 
-use fb_core_gpu::budget::{
-    AllocationRecord, Backing, Budget, Caps, DeviceBuf, Ledger, RECORD_THRESHOLD,
-};
+use fb_core::testing::Seeded;
+use fb_core_gpu::budget::{AllocationRecord, Budget, DeviceBuf, RECORD_THRESHOLD};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, split_at_mut, syevd_lwork};
+use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 
 use super::{Pair, Rotation, class_couplings_hvp_at, each_tuple, hvp_scratch, pair_closed};
@@ -102,29 +102,9 @@ fn must(name: &str) -> (Vec<usize>, Vec<f64>) {
 
 /// A unit vector of `n` from `seed` (splitmix64, uniform in [-1, 1)).
 fn unit(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    let v: Vec<f64> = (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-        })
-        .collect();
+    let v = Seeded::splitmix64(seed).uniform(n);
     let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
     v.into_iter().map(|x| x / norm).collect()
-}
-
-/// `values` on GPU 0.
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
 }
 
 /// A point (or a direction) on GPU 0: the five B blocks `[x][y][Q]`, the
@@ -142,7 +122,7 @@ impl OnCard {
         stream: &Stream,
         (fields, b): (&[Vec<f64>], &[Vec<f64>; 5]),
     ) -> OnCard {
-        let up = |v: &[f64]| upload(budget, stream, v);
+        let up = |v: &[f64]| upload(budget, 0, stream, v).unwrap();
         let n = (fields[5].len() as f64).sqrt().round() as usize;
         let identity: Vec<f64> = (0..n * n)
             .map(|k| if k / n == k % n { 1.0 } else { 0.0 })
@@ -229,9 +209,9 @@ fn with_bars<R>(
 ) -> R {
     let mut bufs: Vec<DeviceBuf<f64>> = lens
         .iter()
-        .map(|&l| upload(budget, stream, &vec![0.0; l]))
+        .map(|&l| upload(budget, 0, stream, &vec![0.0; l]).unwrap())
         .collect();
-    let mut lam = upload(budget, stream, &vec![0.0; lambda]);
+    let mut lam = upload(budget, 0, stream, &vec![0.0; lambda]).unwrap();
     let (mut e_core, mut e_virt) = (vec![0.0; e[0]], vec![0.0; e[1]]);
     let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] = &mut bufs[..] else {
         unreachable!()
@@ -258,8 +238,7 @@ fn with_bars<R>(
 fn the_product_makes_no_allocation_past_the_record_at_n_act_8() {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();

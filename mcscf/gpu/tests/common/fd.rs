@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use fb_core::testing::Seeded;
 use serde_json::{Value, json};
 
 /// The variable that makes a generator case write its file; without it the
@@ -73,17 +74,7 @@ pub struct Taken {
 /// A unit direction in `n` coordinates from `seed`: uniform entries in
 /// [-1, 1) (splitmix64), normalized, so every atom moves along a skew line.
 pub fn direction(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    let v: Vec<f64> = (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-        })
-        .collect();
+    let v = Seeded::splitmix64(seed).uniform(n);
     let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
     v.into_iter().map(|x| x / norm).collect()
 }

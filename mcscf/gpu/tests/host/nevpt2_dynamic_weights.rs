@@ -19,7 +19,10 @@
 
 #![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
+use fb_core::dense;
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, relative_diff};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::hessian::{dynamic_first, dynamic_second};
 use fb_mcscf::nevpt2::hessian_tangents::{WEIGHT_FLOOR, weight_tangents};
@@ -31,40 +34,10 @@ const R: usize = 3;
 const K: usize = 3;
 const N: usize = 4;
 
-/// splitmix64's stream from `seed`, uniform in [-1, 1).
-fn seeded(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-        })
-        .collect()
-}
-
-/// The largest |a|.
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
-/// The largest |a − b| over the largest |b|.
-fn relative(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    let worst = a
-        .iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    worst / largest(b)
-}
-
 /// The roots' energies, spread over about 0.3 Eh so every weight at β is
 /// well over the floor.
 fn energies() -> Vec<f64> {
-    let jitter = seeded(11, R);
+    let jitter = Seeded::splitmix64(11).uniform(R);
     (0..R)
         .map(|r| -1.0 + 0.15 * r as f64 + 0.03 * jitter[r])
         .collect()
@@ -95,37 +68,10 @@ fn a_weight_under_the_floor_is_refused_naming_beta() {
     );
 }
 
-/// Column-major `rows × cols` `m`'s element (i, j).
-fn at(m: &[f64], rows: usize, i: usize, j: usize) -> f64 {
-    m[i + rows * j]
-}
-
 /// x for A x = b, A `n × n` column-major, by Gaussian elimination with
 /// partial pivoting.
 fn solve(a: &[f64], b: &[f64]) -> Vec<f64> {
-    let n = b.len();
-    let (mut a, mut x) = (a.to_vec(), b.to_vec());
-    for c in 0..n {
-        let pivot = (c..n)
-            .max_by(|&i, &j| at(&a, n, i, c).abs().total_cmp(&at(&a, n, j, c).abs()))
-            .unwrap();
-        for j in 0..n {
-            a.swap(c + n * j, pivot + n * j);
-        }
-        x.swap(c, pivot);
-        for i in c + 1..n {
-            let f = at(&a, n, i, c) / at(&a, n, c, c);
-            for j in c..n {
-                a[i + n * j] -= f * a[c + n * j];
-            }
-            x[i] -= f * x[c];
-        }
-    }
-    for c in (0..n).rev() {
-        let s: f64 = (c + 1..n).map(|j| at(&a, n, c, j) * x[j]).sum();
-        x[c] = (x[c] - s) / at(&a, n, c, c);
-    }
-    x
+    dense::solve(a, b, b.len(), 1).expect("the model's matrix is regular")
 }
 
 /// The host model of the module doc: v = (x, λ), m = k + n of them, and
@@ -159,7 +105,11 @@ impl Model {
         let dw = DynamicWeights::new(BETA).unwrap();
         let e0 = energies();
         let w0 = dw.weights(&e0);
-        let mut c: Vec<f64> = seeded(21, R * M).iter().map(|x| 0.5 * x).collect();
+        let mut c: Vec<f64> = Seeded::splitmix64(21)
+            .uniform(R * M)
+            .iter()
+            .map(|x| 0.5 * x)
+            .collect();
         // The last root's λ gradient cancels the others' at the point.
         for i in K..M {
             let rest: f64 = (0..R - 1).map(|r| w0[r] * c[r + R * i]).sum();
@@ -167,7 +117,7 @@ impl Model {
         }
         let q = (0..R as u64)
             .map(|r| {
-                let a = seeded(31 + r, M * M);
+                let a = Seeded::splitmix64(31 + r).uniform(M * M);
                 let mut q: Vec<f64> = (0..M * M)
                     .map(|at| 0.3 * (a[at] + a[at / M + M * (at % M)]))
                     .collect();
@@ -179,13 +129,13 @@ impl Model {
             })
             .collect();
         let rho = vec![0.5, 0.3, 0.2];
-        let n1: Vec<f64> = seeded(41, D);
-        let a = seeded(42, D * D);
+        let n1: Vec<f64> = Seeded::splitmix64(41).uniform(D);
+        let a = Seeded::splitmix64(42).uniform(D * D);
         let n2: Vec<f64> = (0..D * D)
             .map(|at| 0.5 * (a[at] + a[at / D + D * (at % D)]))
             .collect();
         // T symmetric in its three indices: the mean of its permutations.
-        let t = seeded(43, D * D * D);
+        let t = Seeded::splitmix64(43).uniform(D * D * D);
         let ix = |i: usize, j: usize, k: usize| i + D * (j + D * k);
         let mut n3 = vec![0.0; D * D * D];
         for i in 0..D {
@@ -201,7 +151,7 @@ impl Model {
                 }
             }
         }
-        let offset = seeded(44, D);
+        let offset = Seeded::splitmix64(44).uniform(D);
         let centre = (0..D)
             .map(|i| if i < R { w0[i] } else { 0.0 } - 0.3 * offset[i])
             .collect();
@@ -482,17 +432,17 @@ fn the_corrections_complete_the_hessian_on_a_model() {
     let model = Model::new();
     let reference = model.exact();
     let (whole, corrections) = model.assembled();
-    let error = relative(&whole, &reference);
+    let error = relative_diff(&whole, &reference);
     let asymmetry = (0..K * K)
         .map(|at| (whole[at] - whole[at / K + K * (at % K)]).abs())
         .fold(0.0_f64, f64::max)
-        / largest(&whole);
+        / max_abs(&whole);
     let without: Vec<f64> = whole.iter().zip(&corrections).map(|(w, c)| w - c).collect();
-    let missed = relative(&without, &reference);
+    let missed = relative_diff(&without, &reference);
     eprintln!(
         "the model's Hessian: {error:.2e} relative, asymmetry {asymmetry:.2e}; without the \
          corrections {missed:.2e}; largest {:.3e}",
-        largest(&reference)
+        max_abs(&reference)
     );
     assert!(
         error < 1e-10,
@@ -510,11 +460,23 @@ fn the_corrections_complete_the_hessian_on_a_model() {
 #[test]
 fn at_no_beta_the_weight_slot_and_the_corrections_vanish() {
     let mut w_dot = vec![1.0; R * K];
-    let total = seeded(51, R * K);
+    let total = Seeded::splitmix64(51).uniform(R * K);
     weight_tangents(None, &energies(), &total, &mut w_dot).unwrap();
     assert!(w_dot.iter().all(|&w| w == 0.0));
     let mut h = vec![0.0; K * K];
-    dynamic_first((&w_dot, &seeded(52, R * K), &seeded(53, R * K)), &mut h);
-    dynamic_second(None, (&energies(), &seeded(54, R), &total), &mut h).unwrap();
+    dynamic_first(
+        (
+            &w_dot,
+            &Seeded::splitmix64(52).uniform(R * K),
+            &Seeded::splitmix64(53).uniform(R * K),
+        ),
+        &mut h,
+    );
+    dynamic_second(
+        None,
+        (&energies(), &Seeded::splitmix64(54).uniform(R), &total),
+        &mut h,
+    )
+    .unwrap();
     assert!(h.iter().all(|&x| x == 0.0));
 }

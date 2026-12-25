@@ -42,15 +42,16 @@ use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::unpack_lower;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Layout, Lease, Ledger, LockId, ManagerId,
-    PinnedBuf,
+    Budget, DeviceBuf, DeviceScratch, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::upload_at;
 use fb_integrals::df_eri::{
     ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager, pair_columns,
 };
@@ -395,15 +396,9 @@ where
     let aux = place(fb_io::basis::resolve_aux_basis(aux).unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let alpha = StringSet::new(water.n_act, water.electrons.0).unwrap();
     let beta = StringSet::new(water.n_act, water.electrons.1).unwrap();
     let a = water.n_act;
@@ -417,9 +412,8 @@ where
         syevd_lwork(1..=order, |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: fb_core_gpu::testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,
@@ -588,12 +582,7 @@ fn flip_active<E>(
         (&gamma[..], gamma_dev),
         (&gamma2[..], gamma2_dev),
     ] {
-        staging[..from.len()].copy_from_slice(from);
-        staging = held
-            .gpu(0)
-            .stream()
-            .upload(&mut part_mut(to, 0, from.len()), staging)?
-            .sync()?;
+        staging = upload_at(held.gpu(0).stream(), from, to, 0, staging)?;
     }
     Ok(staging)
 }
@@ -773,12 +762,7 @@ impl Cas {
         // The mixed C and h up.
         let mut staging = self.staging.take().expect("the staging is home");
         for (host, device) in [(&w.c[..], &mut self.c), (&w.h[..], &mut self.h)] {
-            staging[..host.len()].copy_from_slice(host);
-            staging = held
-                .gpu(0)
-                .stream()
-                .upload(&mut part_mut(device, 0, host.len()), staging)?
-                .sync()?;
+            staging = upload_at(held.gpu(0).stream(), host, device, 0, staging)?;
         }
 
         // The active space, H₀ and its lowest root.
@@ -891,12 +875,7 @@ impl Cas {
         let host_b = host_b_mo(&s.dims, &s.basis, &b_rows, &host_c, m);
         let host_h = host_h_mo(n, &w.h, &host_c, m);
         for (host, device) in [(&host_h[..], &mut self.h_mo), (&host_b[..], &mut self.b_mo)] {
-            staging[..host.len()].copy_from_slice(host);
-            staging = held
-                .gpu(0)
-                .stream()
-                .upload(&mut part_mut(device, 0, host.len()), staging)?
-                .sync()?;
+            staging = upload_at(held.gpu(0).stream(), host, device, 0, staging)?;
         }
         let e_core = manager.active_space(
             &s.dims,
@@ -1139,12 +1118,7 @@ impl Moved {
             (&host_h[..], &mut self.h_mo),
             (&host_b[..], &mut self.b_mo),
         ] {
-            end[..host.len()].copy_from_slice(host);
-            end = held
-                .gpu(0)
-                .stream()
-                .upload(&mut part_mut(device, 0, host.len()), end)?
-                .sync()?;
+            end = upload_at(held.gpu(0).stream(), host, device, 0, end)?;
         }
         self.host = Some(end);
 
@@ -1728,12 +1702,7 @@ impl Sa {
             if host.is_empty() {
                 continue;
             }
-            staging[..host.len()].copy_from_slice(host);
-            staging = held
-                .gpu(0)
-                .stream()
-                .upload(&mut part_mut(device, 0, host.len()), staging)?
-                .sync()?;
+            staging = upload_at(held.gpu(0).stream(), host, device, 0, staging)?;
         }
         let guess = committed.is_some().then(|| part(&self.guess, 0, nr * dim));
 
@@ -1932,12 +1901,7 @@ impl Sa {
         let host_b = host_b_mo(&s.dims, &s.basis, &b_rows, &host_c, m);
         let host_h = host_h_mo(n, &w.h, &host_c, m);
         for (host, device) in [(&host_h[..], &mut self.h_mo), (&host_b[..], &mut self.b_mo)] {
-            staging[..host.len()].copy_from_slice(host);
-            staging = held
-                .gpu(0)
-                .stream()
-                .upload(&mut part_mut(device, 0, host.len()), staging)?
-                .sync()?;
+            staging = upload_at(held.gpu(0).stream(), host, device, 0, staging)?;
         }
         let (g, back) = read(held, &matrices.gradient, count, staging)?;
         let (hessian, host) = Hessian::new(
@@ -2292,12 +2256,7 @@ impl QdMoved {
             (&host_h[..], &mut self.h_mo),
             (&host_b[..], &mut self.b_mo),
         ] {
-            end[..host.len()].copy_from_slice(host);
-            end = held
-                .gpu(0)
-                .stream()
-                .upload(&mut part_mut(device, 0, host.len()), end)?
-                .sync()?;
+            end = upload_at(held.gpu(0).stream(), host, device, 0, end)?;
         }
         self.host = Some(end);
         Ok(())
@@ -2429,12 +2388,7 @@ impl QdMoved {
             (&gamma[..], &mut self.gamma),
             (&gamma2[..], &mut self.gamma2),
         ] {
-            end[..host.len()].copy_from_slice(host);
-            end = held
-                .gpu(0)
-                .stream()
-                .upload(&mut part_mut(device, 0, host.len()), end)?
-                .sync()?;
+            end = upload_at(held.gpu(0).stream(), host, device, 0, end)?;
         }
         self.host = Some(end);
         let (_, g, _, _) = self.fock(s, manager, held, p)?;

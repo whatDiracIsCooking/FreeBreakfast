@@ -27,8 +27,10 @@
 use std::path::{Path, PathBuf};
 
 use super::fd;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part};
+use fb_core::primitives::{max_abs, permuted};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
+use fb_core_gpu::device::{GpuResources, Stream, part};
+use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian;
@@ -47,31 +49,6 @@ pub fn case_dir(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// `data`, row-major of extents `dims`, with out axis `k` its axis
-/// `axes[k]`, row-major.
-pub fn permuted(data: &[f64], dims: &[usize], axes: &[usize]) -> Vec<f64> {
-    let rank = dims.len();
-    let mut strides = vec![1; rank];
-    for k in (0..rank.saturating_sub(1)).rev() {
-        strides[k] = strides[k + 1] * dims[k + 1];
-    }
-    let out_dims: Vec<usize> = axes.iter().map(|&a| dims[a]).collect();
-    let mut out = Vec::with_capacity(data.len());
-    let mut index = vec![0; rank];
-    for _ in 0..data.len() {
-        let at: usize = (0..rank).map(|k| index[k] * strides[axes[k]]).sum();
-        out.push(data[at]);
-        for k in (0..rank).rev() {
-            index[k] += 1;
-            if index[k] < out_dims[k] {
-                break;
-            }
-            index[k] = 0;
-        }
-    }
-    out
-}
-
 /// The golden array `name` under `dir`, its shape and its elements
 /// row-major.
 pub fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
@@ -83,27 +60,10 @@ pub fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     (a.shape, permuted(&a.data, &reversed, &axes))
 }
 
-pub fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-pub fn download(budget: &Budget<'_>, stream: &Stream, buf: &Part<'_, f64>) -> Vec<f64> {
-    let len = buf.len();
-    let host = budget.pinned::<f64>(0, len.max(1));
-    let host = stream.download(host, buf).unwrap().sync().unwrap();
-    host[..len].to_vec()
-}
-
 pub fn ledger() -> Ledger {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 /// The shared fields, in this order, then each ordered pair's `RDMS`.
@@ -201,9 +161,9 @@ pub fn skew(p: &mut Point, c: &Counts) {
     let n_mo = c.core + c.act + c.virt;
     let q = c.aux;
     let uniform = |seed: u64, a: &[f64]| -> Vec<f64> {
-        let largest = a.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let largest = max_abs(a);
         let d = fd::direction(seed, a.len());
-        let top = d.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let top = max_abs(&d);
         d.into_iter().map(|x| SKEW * largest * x / top).collect()
     };
     let d = uniform(SKEW_SEED, &p.b);
@@ -375,7 +335,7 @@ impl OnCard {
     pub fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> OnCard {
         let (nc, a, nv) = (c.core, c.act, c.virt);
         let on = (c, nc + a + nv);
-        let up = |v: &[f64]| upload(budget, stream, v);
+        let up = |v: &[f64]| upload(budget, 0, stream, v).unwrap();
         let blocks = MoBlocks {
             aa: up(&corner(&p.b, on, (nc, a), (nc, a), false)),
             ca: up(&corner(&p.b, on, (0, nc), (nc, a), false)),
@@ -479,7 +439,7 @@ pub fn bar_buffers(
         .collect();
     let bufs = lens
         .iter()
-        .map(|&l| upload(budget, stream, &vec![0.0; l]))
+        .map(|&l| upload(budget, 0, stream, &vec![0.0; l]).unwrap())
         .collect();
     (bufs, lens)
 }

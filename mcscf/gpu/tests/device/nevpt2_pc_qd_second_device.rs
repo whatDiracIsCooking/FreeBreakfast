@@ -52,11 +52,10 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use common::fd;
-use common::qd_point::{
-    Bars, OnCard, Point, RDMS, bar_buffers, direction, download, ledger, load, terms, upload,
-};
+use common::qd_point::{Bars, OnCard, Point, RDMS, bar_buffers, direction, ledger, load, terms};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::pc_adjoint::{
     Held, class_couplings_walk, matrices_len, transition_matrices_len,
@@ -175,13 +174,14 @@ fn read_back(
     let mut fields: Vec<Vec<f64>> = p.fields.iter().map(|f| vec![0.0; f.len()]).collect();
     let (shared, _) = &sets[0];
     for (f, field) in fields.iter_mut().enumerate().take(5) {
-        *field = download(budget, stream, &part(&shared[f], 0, p.fields[f].len()));
+        *field = download(budget, 0, stream, &part(&shared[f], 0, p.fields[f].len())).unwrap();
     }
     fields[5].clone_from(&cores[0]);
     fields[6].clone_from(&virts[0]);
     for (j, (bufs, lens)) in sets.iter().enumerate() {
         for k in 0..RDMS.len() {
-            fields[p.rdm(j, j, k)] = download(budget, stream, &part(&bufs[5 + k], 0, lens[5 + k]));
+            fields[p.rdm(j, j, k)] =
+                download(budget, 0, stream, &part(&bufs[5 + k], 0, lens[5 + k])).unwrap();
         }
     }
     assert_eq!(handed.len(), n * (n - 1), "every ordered pair handed once");
@@ -190,7 +190,7 @@ fn read_back(
             fields[p.rdm(ket, bra, k)].clone_from(bar);
         }
     }
-    let lambda = download(budget, stream, &part(lambda, 0, p.b.len()));
+    let lambda = download(budget, 0, stream, &part(lambda, 0, p.b.len())).unwrap();
     Bars { fields, lambda }
 }
 
@@ -257,8 +257,8 @@ fn bases(
             let mut host_info = Some(budget.pinned::<i32>(0, 1));
             let mut set = bar_buffers(budget, stream, p);
             let (mut e_core, mut e_virt) = (vec![0.0; c.core], vec![0.0; c.virt]);
-            let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
-            let mut pair = upload(budget, stream, &vec![0.0; ((n - 1) * plen).max(1)]);
+            let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
+            let mut pair = upload(budget, 0, stream, &vec![0.0; ((n - 1) * plen).max(1)]).unwrap();
             let mut bars = energy_bars(&mut set, &mut e_core, &mut e_virt);
             let (energy, _, got) = class_couplings_walk(
                 gpu,
@@ -324,7 +324,7 @@ fn bars(
     let mut sets: Vec<Set> = (0..n).map(|_| bar_buffers(budget, stream, p)).collect();
     let mut cores = vec![vec![0.0; c.core]; n];
     let mut virts = vec![vec![0.0; c.virt]; n];
-    let mut lambda = upload(budget, stream, &vec![0.0; p.b.len()]);
+    let mut lambda = upload(budget, 0, stream, &vec![0.0; p.b.len()]).unwrap();
     let (dev, pinned) = match call {
         Call::Tangent(_) => pc_effective_hamiltonian_hvp_scratch(c, n, BATCH, lwork(gpu, c)),
         Call::Second(..) => pc_effective_hamiltonian_second_scratch(c, n, BATCH, lwork(gpu, c), 0),
@@ -348,7 +348,10 @@ fn bars(
             .map(|(k, d)| k.pairs(d))
             .collect();
         let mut keep = |ket: usize, bra: usize, rdms: [Part<'_, f64>; 3]| {
-            let got: Vec<Vec<f64>> = rdms.iter().map(|r| download(budget, stream, r)).collect();
+            let got: Vec<Vec<f64>> = rdms
+                .iter()
+                .map(|r| download(budget, 0, stream, r).unwrap())
+                .collect();
             assert!(
                 handed.insert((ket, bra), got).is_none(),
                 "({ket}, {bra}) twice"
