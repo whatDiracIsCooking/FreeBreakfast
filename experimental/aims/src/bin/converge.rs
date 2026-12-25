@@ -14,6 +14,13 @@
 //! refused without it. The table is on standard
 //! output, markdown; each row's wall time on standard error.
 //!
+//! `--tested spawn|entry|path` holds a first child to the refusal there
+//! (`spawn::Tested`) and prints what each test refused; `--rule span|state`
+//! keeps mode `Crude`'s rows under one refusal; `--drop w` leaves out of the
+//! start the members that hold less than `w` of the packet each; `--cut c`
+//! drops the directions of `S` at `c` for [`CUT`]; `--track h` prints every row
+//! again at each multiple of `h` ([`Sample`]).
+//!
 //! **The refusal of a child.** Mode `Crude` refuses one by its projection onto
 //! the span of the whole basis (`Spawning::span`, #6232). Its rows are run a
 //! second time, `Crude (state)`, with the other modes' test, the overlap with
@@ -33,17 +40,18 @@
 //! density over x > 0 on that line over its largest at any y. The node
 //! `appears` in a row where the upper one is below [`NODE`].
 
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::time::Instant;
 
 use fb_aims::basis::{Basis, Coupling, Elements, Propagator};
 use fb_aims::electronic::{Eigenvectors, Signs, Surrogate};
-use fb_aims::gaussian::Gaussian;
+use fb_aims::gaussian::{Gaussian, Pair};
 use fb_aims::grid::{Axis, Packet, Wavepacket};
 use fb_aims::initial::{self, Placement};
 use fb_aims::model::{Cone, Cut, Diabatic, Lvc, diagonalize};
-use fb_aims::run::{self, Counted, Evaluations, Settings, pool, run_overlapping};
-use fb_aims::spawn::{Direction, Refusal, Spawning};
+use fb_aims::run::{self, Counted, Evaluations, Settings, pool, run_watched};
+use fb_aims::spawn::{Direction, Refusal, Spawning, Tested};
 use fb_aims::trajectory::Flip;
 use num_complex::Complex64;
 use rayon::prelude::*;
@@ -62,7 +70,8 @@ const SPACING: f64 = 1.0;
 /// take minutes each.
 const DRAWS: u64 = 10;
 const CONE_DRAWS: u64 = 2;
-/// The eigenvalue of `S` under which a direction is dropped, the swarm's and the run's.
+/// The eigenvalue of `S` under which a direction is dropped, the swarm's and the
+/// run's, unless `--cut` names another.
 const CUT: f64 = 1e-6;
 /// The most TBFs a run may hold (#6238; the draft's largest run held 23).
 const CAP: usize = 60;
@@ -70,6 +79,8 @@ const CAP: usize = 60;
 const NODE: f64 = 0.1;
 /// The bar on mode `Crude`'s norm, apart from what was projected out (#6238).
 const NORM: f64 = 1e-10;
+/// `--track`: an initial TBF that holds less of the packet is an outer one.
+const OUTER: f64 = 1e-3;
 const LOWER: usize = 0;
 const UPPER: usize = 1;
 
@@ -82,6 +93,12 @@ struct Study<M> {
     time: f64,
     draws: u64,
     flip: Flip,
+    tested: Tested,
+    cut: f64,
+    /// `--drop`: a member that holds less of the packet is left out.
+    floor: f64,
+    /// `--track`: the time between two [`Sample`]s.
+    track: Option<f64>,
 }
 
 /// The packet both binaries start: upper state, x = −4, P = 20, α = ½.
@@ -111,6 +128,10 @@ fn cut(name: &'static str, model: Cut) -> Study<Cut> {
         time: 900.0,
         draws: DRAWS,
         flip: Flip::Refuse,
+        tested: Tested::Spawn,
+        cut: CUT,
+        floor: 0.0,
+        track: None,
     }
 }
 
@@ -129,6 +150,10 @@ fn cone(name: &'static str, offset: f64) -> Study<Cone> {
         time: 600.0,
         draws: CONE_DRAWS,
         flip: Flip::Refuse,
+        tested: Tested::Spawn,
+        cut: CUT,
+        floor: 0.0,
+        track: None,
     }
 }
 
@@ -282,6 +307,47 @@ struct Run {
     norm: f64,
     /// The smallest eigenvalue of `S` in the run.
     smallest: f64,
+    spawned: usize,
+    refused: Refused,
+    /// Empty without `--track`.
+    samples: Vec<Sample>,
+}
+
+/// First children refused by the overlap test at each of its places, and the
+/// repeated ones, tested at the spawn alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Refused {
+    spawn: usize,
+    entry: usize,
+    path: usize,
+    repeated: usize,
+}
+
+/// A run at one of `--track`'s times.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sample {
+    time: f64,
+    tbfs: usize,
+    /// The lower state's share, the engine's.
+    share: f64,
+    /// The same of the adiabatic states, read off the run's wavefunction, and
+    /// the grid's.
+    lower: [f64; 2],
+    /// Mode `Crude`: the wavefunction's fidelity with the grid's.
+    fidelity: Option<f64>,
+    /// The norm projected out by then.
+    projected: f64,
+    /// The eigenvalues of `S` at most the cut, and the least of the others.
+    under: usize,
+    least: f64,
+    /// The Mulliken share of the [`OUTER`] initial TBFs, and with all that
+    /// descend from them.
+    outer: [f64; 2],
+}
+
+/// `|⟨χ|ψ_0⟩|²`, what a member holds of the packet by itself.
+fn held(member: &Gaussian, packet: &Gaussian) -> f64 {
+    Pair::new(member, packet).overlap().norm_sqr()
 }
 
 /// The diabatic components at `r` of a basis whose TBFs carry their own
@@ -312,6 +378,16 @@ struct Exact {
     start: [f64; 2],
     known: Option<usize>,
     run: Option<Reference>,
+}
+
+fn refused<C>(o: &run::Outcome<C>) -> Refused {
+    let count = |f: fn(&Refusal) -> bool| o.refusals.iter().filter(|(_, r)| f(r)).count();
+    Refused {
+        spawn: count(|r| matches!(r, Refusal::Overlapped(_))),
+        entry: count(|r| matches!(r, Refusal::AtEntry(_))),
+        path: count(|r| matches!(r, Refusal::OnPath(_))),
+        repeated: o.overlapped,
+    }
 }
 
 struct References {
@@ -350,6 +426,7 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
             spawning: Spawning {
                 cap: CAP,
                 span: case.span,
+                tested: self.tested,
                 ..Spawning::new(Direction::Coupling)
             },
             dt,
@@ -358,11 +435,16 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
             substeps: 1,
             refine: None,
             selection: None,
-            propagator: Propagator::Orthonormal { cut: CUT },
+            propagator: Propagator::Orthonormal { cut: self.cut },
             prune: None,
             flip: self.flip,
             field: None,
         }
+    }
+
+    fn whole(&self) -> Gaussian {
+        let p = &self.packet;
+        Gaussian::new(p.centre.clone(), p.momentum.clone(), 0.0, p.alpha.clone())
     }
 
     /// A case's swarm as a prepared basis, and its captured fraction.
@@ -372,20 +454,20 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
         dt: f64,
         backend: &mut Counted<Surrogate<M>>,
     ) -> (Basis<Eigenvectors>, f64) {
-        let p = &self.packet;
-        let whole = Gaussian::new(p.centre.clone(), p.momentum.clone(), 0.0, p.alpha.clone());
+        let whole = self.whole();
         let settings = self.settings(case, dt);
-        let members = case.placement.members(&whole, case.size);
-        let swarm = initial::swarm(&whole, members, CUT, 0.0).expect("no floor to miss");
-        let masses = vec![self.model.mass(); p.centre.len()];
+        let mut members = case.placement.members(&whole, case.size);
+        members.retain(|g| held(g, &whole) >= self.floor);
+        let swarm = initial::swarm(&whole, members, self.cut, 0.0).expect("no floor to miss");
+        let masses = vec![self.model.mass(); whole.dim()];
         let mut basis = run::swarm(backend, &swarm, UPPER, &masses, 2, &settings)
             .expect("the members of a swarm 4 bohr from the intersection");
         basis.prepare(backend).expect("the first point");
         (basis, swarm.captured)
     }
 
-    /// The grid's run from the case's own start.
-    fn exact(&self, case: &Case, dt: f64, refs: &References) -> Exact {
+    /// The case's own start on the grid.
+    fn begun(&self, case: &Case, dt: f64) -> Wavepacket {
         let mut backend = Counted::new(Surrogate::new(self.model.clone(), Signs::Off));
         let (basis, _) = self.swarm(case, dt, &mut backend);
         let begun = |r: &[f64]| -> Vec<Complex64> {
@@ -395,10 +477,14 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
             let g = nuclear(&basis, UPPER, r);
             self.upper(r).map(|x| x * g).to_vec()
         };
-        let own = self
-            .wavepacket(dt)
+        self.wavepacket(dt)
             .starting_from(begun)
-            .expect("the swarm is on the grid");
+            .expect("the swarm is on the grid")
+    }
+
+    /// The grid's run from the case's own start.
+    fn exact(&self, case: &Case, dt: f64, refs: &References) -> Exact {
+        let own = self.begun(case, dt);
         let start = [&refs.adiabatic, &refs.frozen].map(|x| fidelity(own.components(), &x.start));
         // A start that is a reference's to rounding needs no run of its own.
         let known = start.iter().position(|f| (1.0 - f).abs() < 1e-12);
@@ -408,6 +494,98 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
         Exact { start, known, run }
     }
 
+    /// A basis's components on `grid`'s points, diabatic in mode `Crude` and
+    /// else per adiabatic state, and what they show.
+    fn read(
+        &self,
+        case: &Case,
+        basis: &Basis<Eigenvectors>,
+        grid: &Wavepacket,
+    ) -> (Vec<Vec<Complex64>>, Seen) {
+        let points = 0..self.axes.iter().map(|a| a.n).product();
+        let states: Vec<([Complex64; 2], [f64; 2])> = points
+            .map(|index| {
+                let r = grid.point(index);
+                if case.mode != Coupling::Crude {
+                    let on = [LOWER, UPPER].map(|state| nuclear(basis, state, &r));
+                    return (on, on.map(|z| z.norm_sqr()));
+                }
+                let psi = frozen(basis, &r);
+                let v = diagonalize(&self.model.w(&r)).1;
+                let on = [LOWER, UPPER]
+                    .map(|state| (psi[0] * v[0][state] + psi[1] * v[1][state]).norm_sqr());
+                (psi, on)
+            })
+            .collect();
+        let column = |state: usize| states.iter().map(|s| s.1[state]).collect::<Vec<_>>();
+        let component = |k: usize| states.iter().map(|s| s.0[k]).collect::<Vec<_>>();
+        (
+            vec![component(0), component(1)],
+            seen(&self.axes, [&column(LOWER), &column(UPPER)]),
+        )
+    }
+
+    /// [`Sample`]s of a run: what the bases at each of the `track`'s times
+    /// say, the grid's population and what the run projected out by then.
+    fn samples(
+        &self,
+        case: &Case,
+        dt: f64,
+        bases: &BTreeMap<usize, (f64, Basis<Eigenvectors>)>,
+        initial: usize,
+        o: &run::Outcome<Eigenvectors>,
+    ) -> Vec<Sample> {
+        if bases.is_empty() {
+            return vec![];
+        }
+        let whole = self.whole();
+        let first = &bases[&0].1.tbfs()[..initial];
+        let outer: Vec<bool> = (first.iter())
+            .map(|t| held(t.gaussian(), &whole) < OUTER)
+            .collect();
+        // A child's index is the basis's length when it was made: ascending.
+        let mut from = outer.clone();
+        for s in &o.spawns {
+            assert_eq!(s.child, from.len(), "the children in order");
+            from.push(from[s.parent]);
+        }
+        let mut grid = self.begun(case, dt);
+        (bases.values())
+            .map(|(time, basis)| {
+                grid.run_to(*time).expect("the grid's run");
+                let density = [LOWER, UPPER].map(|state| grid.adiabatic_density(state));
+                let exact = seen(grid.axes(), density.each_ref().map(|d| &d[..])).lower;
+                let (psi, read) = self.read(case, basis, &grid);
+                let crude = case.mode == Coupling::Crude;
+                let s = basis.overlap();
+                let c = basis.amplitudes();
+                let norm = basis.norm();
+                let share = |i: usize| {
+                    let sc: Complex64 = (0..c.len()).map(|j| s[(i, j)] * c[j]).sum();
+                    (c[i].conj() * sc).re / norm
+                };
+                let of = |set: &[bool]| {
+                    let on = (0..c.len()).filter(|i| set.get(*i).copied().unwrap_or(false));
+                    on.map(share).fold(0.0, |sum, x| sum + x)
+                };
+                let values = s.eigenvalues();
+                let under = values.iter().filter(|x| **x <= self.cut).count();
+                let past = o.projected.iter().take_while(|(t, _)| t <= time);
+                Sample {
+                    time: *time,
+                    tbfs: c.len(),
+                    share: basis.populations(2)[LOWER] / norm,
+                    lower: [read.lower, exact],
+                    fidelity: crude.then(|| fidelity(&psi, grid.components())),
+                    projected: past.fold(0.0, |sum, (_, p)| sum + p.norm),
+                    under,
+                    least: values[under],
+                    outer: [of(&outer), of(&from)],
+                }
+            })
+            .collect()
+    }
+
     fn row(&self, case: &Case, stream: usize, dt: f64, start: [f64; 2], exact: &Reference) -> Row {
         let signs = Signs::Seeded(SEED + stream as u64);
         let mut backend = Counted::new(Surrogate::new(self.model.clone(), signs));
@@ -415,26 +593,17 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
         let settings = self.settings(case, dt);
         let crude = case.mode == Coupling::Crude;
         let before = basis.norm();
-        let ran = run_overlapping(&mut backend, basis, 2, &settings);
+        let initial = basis.tbfs().len();
+        let every = self.track.map_or(0, |h| (h / dt).round() as usize);
+        let mut bases = BTreeMap::new();
+        let mut keep = |t: f64, b: &Basis<Eigenvectors>| {
+            if every > 0 {
+                bases.insert((t / dt).round() as usize, (t, b.clone()));
+            }
+        };
+        let ran = run_watched(&mut backend, basis, 2, &settings, every, &mut keep);
         let outcome = ran.map_err(|e| e.to_string()).map(|o| {
-            let grid = self.wavepacket(dt);
-            let points = 0..self.axes.iter().map(|a| a.n).product();
-            let states: Vec<([Complex64; 2], [f64; 2])> = points
-                .map(|index| {
-                    let r = grid.point(index);
-                    if !crude {
-                        let on = [LOWER, UPPER].map(|state| nuclear(&o.basis, state, &r));
-                        return (on, on.map(|z| z.norm_sqr()));
-                    }
-                    let psi = frozen(&o.basis, &r);
-                    let v = diagonalize(&self.model.w(&r)).1;
-                    let on = [LOWER, UPPER]
-                        .map(|state| (psi[0] * v[0][state] + psi[1] * v[1][state]).norm_sqr());
-                    (psi, on)
-                })
-                .collect();
-            let column = |state: usize| states.iter().map(|s| s.1[state]).collect::<Vec<_>>();
-            let component = |k: usize| states.iter().map(|s| s.0[k]).collect::<Vec<_>>();
+            let (psi, seen) = self.read(case, &o.basis, &self.wavepacket(dt));
             let projected = o.projected.iter().fold(0.0, |sum, (_, p)| sum + p.norm);
             let balance = (o.basis.norm() - before + projected).abs();
             Run {
@@ -442,11 +611,14 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
                 capped: (o.refusals.iter()).any(|(_, r)| matches!(r, Refusal::Capped(_))),
                 count: backend.count,
                 share: o.populations(2)[LOWER],
-                seen: seen(&self.axes, [&column(LOWER), &column(UPPER)]),
-                fidelity: crude.then(|| fidelity(&[component(0), component(1)], &exact.end)),
+                seen,
+                fidelity: crude.then(|| fidelity(&psi, &exact.end)),
                 projected,
                 norm: balance.max(o.norm_drift - projected),
                 smallest: o.basis.record().smallest_eigenvalue,
+                spawned: o.spawns.len(),
+                refused: refused(&o),
+                samples: self.samples(case, dt, &bases, initial, &o),
             }
         });
         Row {
@@ -494,6 +666,10 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
     /// which a refused row, with no norm to read, does not break.
     fn report(mut self, options: &Options, cases: &[(usize, Case)]) -> bool {
         self.flip = options.flip;
+        self.tested = options.tested.unwrap_or_default();
+        self.cut = options.cut;
+        self.floor = options.floor;
+        self.track = options.track;
         if options.model.as_deref().is_some_and(|m| m != self.name) {
             return true;
         }
@@ -594,7 +770,73 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
             println!("{out}");
         }
         self.draws(cases, &rows);
+        if options.tested.is_some() {
+            self.refusals(cases, &rows);
+        }
+        for ((_, case), row) in cases.iter().zip(&rows) {
+            if let (Some(_), Ok(run)) = (self.track, &row.outcome) {
+                self.tracked(case, &run.samples);
+            }
+        }
         held
+    }
+
+    fn refusals(&self, cases: &[(usize, Case)], rows: &[Row]) {
+        println!(
+            "\n{}, first children refused, tested at the {:?}:\n\n| placement | mode | initial \
+             TBFs | children | first refused at the spawn | at the entry | on the path | repeated \
+             refused |\n{}|",
+            self.name,
+            self.tested,
+            "|---".repeat(8)
+        );
+        for ((_, case), row) in cases.iter().zip(rows) {
+            let head = format!(
+                "| {} | {} | {} |",
+                case.placement(),
+                named(case.mode, case.span),
+                case.size
+            );
+            match &row.outcome {
+                Ok(run) => {
+                    let r = run.refused;
+                    println!(
+                        "{head} {} | {} | {} | {} | {} |",
+                        run.spawned, r.spawn, r.entry, r.path, r.repeated
+                    );
+                }
+                Err(_) => println!("{head} refused |{}", " |".repeat(4)),
+            }
+        }
+    }
+
+    fn tracked(&self, case: &Case, samples: &[Sample]) {
+        println!(
+            "\n{}, {}, {}, {} initial TBFs, by time:\n\n| t | TBFs | lower | read at r | exact | \
+             fidelity | projected | under the cut | least kept eigenvalue | outer TBFs | and their \
+             descendants |\n{}|",
+            self.name,
+            case.placement(),
+            named(case.mode, case.span),
+            case.size,
+            "|---".repeat(11)
+        );
+        for s in samples {
+            println!(
+                "| {} | {} | {:.4} | {:.4} | {:.4} | {} | {:.1e} | {} | {:.1e} | {:+.1e} | {:+.1e} |",
+                s.time,
+                s.tbfs,
+                s.share,
+                s.lower[0],
+                s.lower[1],
+                s.fidelity.map_or("-".into(), |f| format!("{f:.4}")),
+                s.projected,
+                s.under,
+                s.least,
+                s.outer[0],
+                s.outer[1]
+            );
+        }
     }
 
     /// The Wigner rows of each mode and size over their sets: means, the
@@ -689,12 +931,19 @@ struct Options {
     threads: usize,
     check: bool,
     flip: Flip,
+    tested: Option<Tested>,
+    /// Mode `Crude`'s rows under this [`Case::span`] alone.
+    rule: Option<bool>,
+    cut: f64,
+    floor: f64,
+    track: Option<f64>,
 }
 
 impl Options {
     fn parse(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut o = Options {
             dt: 1.0,
+            cut: CUT,
             ..Default::default()
         };
         fn number<T: std::str::FromStr>(name: &str, v: &str) -> Result<T, String> {
@@ -720,6 +969,18 @@ impl Options {
                 "--model" => o.model = one_of(&["wide", "narrow", "cone0", "cone1", "cone3"])?,
                 "--mode" => o.mode = one_of(&["vector", "overlap", "crude"])?,
                 "--placement" => o.placement = one_of(&["lattice", "wigner"])?,
+                "--tested" => {
+                    o.tested = Some(match value.as_str() {
+                        "spawn" => Tested::Spawn,
+                        "entry" => Tested::Entry,
+                        "path" => Tested::Path,
+                        _ => return Err(format!("--tested takes no {value}")),
+                    });
+                }
+                "--rule" => o.rule = one_of(&["span", "state"])?.map(|r| r == "span"),
+                "--cut" => o.cut = number(&name, &value)?,
+                "--drop" => o.floor = number(&name, &value)?,
+                "--track" => o.track = Some(number(&name, &value)?),
                 "--size" => {
                     let sizes: Result<_, _> = value.split(',').map(|n| number(&name, n)).collect();
                     o.sizes = Some(sizes?);
@@ -727,6 +988,15 @@ impl Options {
                 "--dt" => o.dt = number(&name, &value)?,
                 "--threads" => o.threads = number(&name, &value)?,
                 _ => return Err(format!("no option {name}")),
+            }
+        }
+        if let Some(h) = o.track {
+            let steps = h / o.dt;
+            if steps < 1.0 || steps.fract() != 0.0 {
+                return Err(format!(
+                    "--track {h} is no whole number of steps of {}",
+                    o.dt
+                ));
             }
         }
         Ok(o)
@@ -743,6 +1013,7 @@ impl Options {
             .filter(|(_, c)| {
                 keeps(&self.mode, named(c.mode, c.span))
                     && keeps(&self.placement, c.placement())
+                    && (self.rule).is_none_or(|r| c.mode == Coupling::Crude && c.span == r)
                     && (self.sizes.as_ref()).is_none_or(|n| n.contains(&c.size))
             })
             .collect()
@@ -760,11 +1031,24 @@ fn main() -> ExitCode {
     let cases = options.cases();
     println!(
         "seed {SEED}, lattice spacing {SPACING}, {DRAWS} Wigner sets at scale 1 ({CONE_DRAWS} on the cone), dt = {}, cut \
-         {CUT:e}, at most {CAP} TBFs, direction d, repeated spawning{}",
+         {:e}, at most {CAP} TBFs, direction d, repeated spawning{}{}{}",
         options.dt,
+        options.cut,
         match options.flip {
             Flip::Refuse => "",
             Flip::Follow => ", whole flips followed",
+        },
+        match options.tested {
+            None => String::new(),
+            Some(t) => format!(", a first child tested at the {t:?}"),
+        },
+        if options.floor > 0.0 {
+            format!(
+                ", without the members under {:e} of the packet",
+                options.floor
+            )
+        } else {
+            String::new()
         }
     );
     let held = [
@@ -829,6 +1113,47 @@ mod tests {
                 let own = row.start[usize::from(crude)];
                 assert!((1.0 - own).abs() < 1e-12, "{case:?}: {:?}", row.start);
             }
+        }
+    }
+
+    /// The drop leaves the lattice of 33 its 21 nearest members and the
+    /// packet, to what the cut takes. The samples end on the row's own
+    /// numbers, with no outer TBF in a lattice of 5, and each test names its
+    /// own refusals.
+    #[test]
+    fn samples_and_refusals_are_the_runs_own() {
+        let case = |size| Case {
+            mode: Coupling::Crude,
+            placement: Placement::Lattice { spacing: SPACING },
+            size,
+            span: true,
+        };
+        let mut study = cut("wide", Cut::WIDE);
+        study.floor = OUTER;
+        let mut backend = Counted::new(Surrogate::new(Cut::WIDE, Signs::Off));
+        let (basis, captured) = study.swarm(&case(33), 4.0, &mut backend);
+        assert_eq!(basis.tbfs().len(), 21);
+        assert!(1.0 - captured < 1e-8, "{captured}");
+        study.floor = 0.0;
+        study.track = Some(100.0);
+        for tested in [Tested::Spawn, Tested::Entry, Tested::Path] {
+            study.tested = tested;
+            let refs = study.references(4.0);
+            let row = study.rows(&[(0, case(5))], 4.0, &refs).remove(0);
+            let run = row.outcome.expect("the run");
+            let last = run.samples.last().expect("the readout");
+            assert_eq!((run.samples.len(), last.time), (10, 900.0));
+            assert_eq!(last.share, run.share);
+            assert_eq!(last.lower[0], run.seen.lower);
+            let close = |a: f64, b: Option<f64>| (a - b.expect("mode Crude's")).abs() < 1e-9;
+            assert!(close(last.fidelity.expect("mode Crude's"), run.fidelity));
+            assert!((last.lower[1] - row.exact.lower).abs() < 1e-9);
+            assert_eq!((last.tbfs, last.outer), (run.tbfs, [0.0; 2]));
+            let r = run.refused;
+            assert!(tested == Tested::Entry || r.entry == 0, "{tested:?} {r:?}");
+            assert!(tested == Tested::Path || r.path == 0, "{tested:?} {r:?}");
+            assert!(tested != Tested::Entry || r.spawn == 0, "{tested:?} {r:?}");
+            assert!(r.spawn + r.entry + r.path > 0, "{tested:?} {r:?}");
         }
     }
 }
