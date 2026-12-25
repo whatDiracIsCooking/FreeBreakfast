@@ -446,8 +446,8 @@ Over the samples that finished in both:
   0.005 from its error with them; and with every sample counted for as long as it
   ran in both, all sixteen margins stay positive, 0.019 to 0.215, none lower by
   more than 0.012.
-- Not measured: the flips followed (`Settings::flip`), the other refusal rule, and a
-  cap over 20, which every run but a few of model 2's fills.
+- Not measured: the other refusal rule, and a cap over 20, which every run but a few of
+  model 2's fills. The flips followed (`Settings::flip`) are below.
 
 ### The flips followed, on models 0 and 3 (`bath samples --flip follow`, #7073)
 
@@ -476,6 +476,61 @@ $B --model models/family/0.toml --rule span --elements centres    # the tables b
   comparisons, each as it falls. The default stays `Refuse` either way.
 - **The return** of model 0's packet is read at 77 fs, where the grid's S1 is 0.24: a
   mode follows it if its S1 there comes within two standard errors.
+
+**What was measured** (2026-12-25; 119 to 602 s a row on 2 threads, other work on the
+box). **Every run finished, `Vector`'s too:** no centroid's sign refuses it, since
+`Elements::Centres` asks for none. So all is over the 50 samples:
+
+| Model | Run | finished | evaluations | overlaps | S1 | lower adiabatic | without the lost: S1 | lower |
+|---|---|---|---|---|---|---|---|---|
+| 0 | `Crude`, span | 50 of 50 | 17703 | 147159 | 0.1925 ± 0.0077 | 0.1185 ± 0.0064 | 0.1955 | 0.1178 |
+| | `Vector`, centres | 50 | 17920 | 0 | 0.2178 ± 0.0091 | 0.1364 ± 0.0065 | 0.2212 | 0.1386 |
+| | `Overlap`, centres | 50 | 17973 | 0 | 0.2311 ± 0.0086 | 0.1399 ± 0.0070 | 0.2333 | 0.1420 |
+| 3 | `Crude`, span | 50 | 18595 | 163047 | 0.0531 ± 0.0035 | 0.0808 ± 0.0113 | 0.0552 | 0.0858 |
+| | `Vector`, centres | 50 | 18640 | 0 | 0.1144 ± 0.0122 | 0.2803 ± 0.0354 | 0.1246 | 0.3155 |
+| | `Overlap`, centres | 50 | 18695 | 0 | 0.1152 ± 0.0127 | 0.2865 ± 0.0372 | 0.1244 | 0.3186 |
+
+The last two columns are the rows with `--flip refuse`, run again: they give the
+table above to every digit it has.
+
+| Model | beside | population | margin | errors combined | margin over it | paired error |
+|---|---|---|---|---|---|---|
+| 0 | `Vector` | S1 | 0.0253 | 0.0119 | 2.13 | 0.0082 |
+| | | lower | 0.0179 | 0.0091 | **1.96** | 0.0070 |
+| | `Overlap` | S1 | 0.0386 | 0.0115 | 3.4 | 0.0092 |
+| | | lower | 0.0214 | 0.0094 | 2.3 | 0.0073 |
+| 3 | `Vector` | S1 | 0.0614 | 0.0127 | 4.8 | 0.0110 |
+| | | lower | 0.1995 | 0.0372 | 5.4 | 0.0285 |
+| | `Overlap` | S1 | 0.0621 | 0.0132 | 4.7 | 0.0118 |
+| | | lower | 0.2057 | 0.0388 | 5.3 | 0.0307 |
+
+- **Model 0 is still undecided.** Its S1 margin over `Vector`, 1.99 standard errors
+  without the lost samples, is 2.13 with them; its lower state's, 2.02, is 1.96. The
+  criterion asks for more than 2 in both. Over `Overlap` it sides with `Crude`. By the
+  paired error, which is not the criterion, all four margins are 2.6 to 4.2 of it.
+  The margins sit at the bar and the ten samples more did not move them off it.
+- **Model 3 sides with `Crude` over both, by 4.7 to 5.4,** where it was 4.2 to 5.4.
+- **`Refuse` stays the advice for samples, by one comparison of twelve.** `Crude`'s
+  lower state on model 0 is 0.1185 with the lost samples and 0.1178 without, a tenth
+  of its standard error; the other eleven errors are smaller with them. The rule was
+  "none larger", so it is not met; nothing here says that following does harm.
+- **No mode follows the return, followed flips or not.** At 77 fs model 0's S1 is
+  0.635 ± 0.023, 0.613 ± 0.021 and 0.619 ± 0.019 in the three modes, where the grid's
+  is 0.24 from the frozen start and 0.21 from the adiabatic: 17 standard errors and
+  more. The lost samples do not hold it either: 0.60 to 0.63 over those alone.
+- **What the modes do on the samples a flip takes** (a count over the kept files, by no
+  binary here): 12 of model 0's samples are lost in one mode or another, 10 of model
+  3's, 4 of each in all three. Over those, `Crude`'s error is again the smallest in
+  both populations of both models, by 0.3 to 2.0 combined errors: S1 and lower
+  0.200 and 0.136 on model 0 against 0.214 and 0.146 (`Vector`), 0.226 and 0.141
+  (`Overlap`); 0.087 and 0.055 on model 3 against 0.104 and 0.156, 0.115 and 0.210.
+  So few decide nothing alone.
+- **The flag changes the samples a flip took and no other:** the files of the rest are
+  equal to the byte, and a lost one's curve is the followed one's up to the refusal,
+  but in 4 of the 44 for its last row, past the place of a child it was
+  refused before making.
+- Not measured: models 1 and 2 followed, which lost 18 and 4 of 150, and more samples
+  than 50 on model 0, which is what its margins want.
 
 ## Pruning dead TBFs (`bath samples --prune`, #6830)
 
