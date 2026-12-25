@@ -11,7 +11,11 @@
 //! x₀'s files, so all are at the same orbitals, whose phases two CASSCFs
 //! of one process may pick apart, and start their carried solves from the
 //! same input. Decapentaene's is x₁'s carried step from x₀'s files;
-//! water's, the gate's representative, one cold point.
+//! water's, one cold point. The gate's representative takes its runs from
+//! `common::qd_water::resident`, which `qd_nevpt2_b_mo_resident_device.rs`'
+//! and `qd_nevpt2_lambda_resident_device.rs`' share: its prep a CASSCF
+//! alone, its host run every claim's at none, its cut run B's corners alone
+//! beside the cut stores.
 //!
 //! **The bars, by analysis, one run.** The pass's arithmetic on the
 //! device rows is the host's but for the order of the fit's and the
@@ -42,12 +46,12 @@
 
 use crate::common;
 
-use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
+use common::qd_water::{Said, apart, gather, granted};
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Casscf, CasscfStep, Config, Gradient, Nac, Nevpt2, STORE_ROWS, run};
+use fb_steps::{CasscfStep, Config, STORE_ROWS, run};
 
 /// The gradients' bar and the coupling's numerator's (the module's).
 const APART: f64 = 1e-8;
@@ -63,20 +67,6 @@ struct Case<'a> {
     casscf: &'a str,
     carried: bool,
     cut: usize,
-}
-
-/// What a run says: the gradients, the coupling, H_eff's gap and the
-/// budget table.
-struct Said {
-    gradient: Vec<f64>,
-    coupling: Vec<f64>,
-    gap: f64,
-    table: String,
-}
-
-/// The largest |a − b|.
-fn worst(a: &[f64], b: &[f64]) -> f64 {
-    (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
 }
 
 /// `case`'s runs and their bars (the module's).
@@ -147,21 +137,20 @@ fn resident(case: &Case<'_>) {
     let whole = step("whole", usize::MAX, false);
     let cut = step("cut", case.cut, false);
     STORE_ROWS.store(usize::MAX, Ordering::Relaxed);
+    holds(case.name, &host, &whole, &cut, case.cut);
+}
+
+/// The module's bars on `name`'s `host`, `whole` and `cut` runs, the last
+/// cut at `rows`.
+fn holds(name: &str, host: &Said, whole: &Said, cut: &Said, rows: usize) {
     let mut failed = Vec::new();
-    for (label, run) in [("whole", &whole), ("cut", &cut)] {
-        let dot: f64 = (run.coupling.iter().zip(&host.coupling))
-            .map(|(a, b)| a * b)
-            .sum();
-        let aligned: Vec<f64> = (run.coupling.iter()).map(|x| x * dot.signum()).collect();
-        let (gradient, coupling) = (
-            worst(&run.gradient, &host.gradient),
-            worst(&aligned, &host.coupling),
-        );
+    for (label, run) in [("whole", whole), ("cut", cut)] {
+        let (gradient, coupling) = apart(run, host);
         let bar = APART / host.gap;
         println!(
-            "{} {label}: the gradients max |d| {gradient:.1e} (bar {APART:.0e}), the coupling \
+            "{name} {label}: the gradients max |d| {gradient:.1e} (bar {APART:.0e}), the coupling \
              {coupling:.1e} (bar {bar:.1e}, gap {:.3e})",
-            case.name, host.gap,
+            host.gap,
         );
         if gradient > APART || coupling > bar {
             failed.push(format!(
@@ -170,76 +159,55 @@ fn resident(case: &Case<'_>) {
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
-    // The claim's granted units and its units; a claim of none has no line.
-    let granted = |run: &Said| {
-        let Some(line) = (run.table.lines()).find(|l| l.contains("GammaStores, df_gradient takes"))
-        else {
-            return (0, 0);
-        };
-        println!("{} {line}", case.name);
-        let units: Vec<usize> = (line.split_whitespace())
-            .filter_map(|w| w.parse().ok())
-            .collect();
-        (units[0], units[1])
-    };
-    let (taken, of) = granted(&whole);
+    let granted = |run: &Said| granted(&run.table, "GammaStores", "df_gradient");
+    let (taken, of) = granted(whole);
+    println!(
+        "{name}: GammaStores takes {taken} of {of} whole, {:?} cut",
+        granted(cut)
+    );
     assert!(
-        taken == of && of > case.cut,
+        taken == of && of > rows,
         "the whole run's GammaStores takes {taken} of {of}"
     );
-    assert_eq!(
-        granted(&cut),
-        (case.cut, case.cut),
-        "the cut run's GammaStores"
-    );
-    assert_eq!(granted(&host), (0, 0), "the host run claims no row");
-}
-
-/// `into` made of each of `dirs`' files, in order, each `(dir, every)`'s
-/// every file, else its files but `nevpt2_*`.
-fn gather(into: &Path, dirs: &[(&Path, bool)]) {
-    std::fs::create_dir_all(into).unwrap();
-    for (from, every) in dirs.iter().filter(|(d, _)| d.is_dir()) {
-        for entry in std::fs::read_dir(from).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            if *every || !name.starts_with("nevpt2_") {
-                std::fs::copy(&path, into.join(&name)).unwrap();
-            }
-        }
-    }
+    assert_eq!(granted(cut), (rows, rows), "the cut run's GammaStores");
+    assert_eq!(granted(host), (0, 0), "the host run claims no row");
 }
 
 /// A run of `config` with `rows` of the stores claimed: what it says.
 fn said(case: &Case<'_>, label: &str, rows: usize, config: Config) -> Said {
     STORE_ROWS.store(rows, Ordering::Relaxed);
-    let (started, writes) = (std::time::Instant::now(), config.output.is_some());
-    let ran = run(config, Backing::Real).unwrap_or_else(|e| panic!("{} {label}: {e}", case.name));
-    if writes {
-        ran.write().unwrap();
-    }
-    println!(
-        "{} {label}: ran in {:.1} s",
-        case.name,
-        started.elapsed().as_secs_f64()
+    common::qd_water::said(&format!("{} {label}", case.name), config)
+}
+
+/// [`common::qd_water::resident`]'s C1 water at its cold point, its prep a
+/// CASSCF alone, the host run every claim's at none, the cut run B's
+/// corners alone beside it: [`holds`]. The gate's representative of the
+/// family, its runs shared with `qd_nevpt2_b_mo_resident_device.rs`' and
+/// `qd_nevpt2_lambda_resident_device.rs`'.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn gamma_stores_resident_give_the_host_steps_shared_water() {
+    let runs = common::qd_water::resident();
+    holds(
+        "shared water",
+        &runs.host,
+        &runs.whole,
+        &runs.cut,
+        common::qd_water::STORE_CUT,
     );
-    let nac = ran.plan.output(Nac::<Nevpt2>(PhantomData));
-    let response = ran.plan.output(fb_steps::Nevpt2ResponseStep);
-    let gap = (response.coupling_report().map(|r| r.0.abs())).unwrap_or(1.0);
-    Said {
-        gradient: (ran.plan.output(Gradient::<Casscf>(PhantomData)).total()).to_vec(),
-        coupling: nac.total().to_vec(),
-        gap,
-        table: ran.table.clone(),
-    }
 }
 
 /// C1 water's SA(3)-CAS(4,4) at unequal weights at one cold point, both
 /// O-H bonds stretched, cut at 12 of its 24 rows (7 occupied):
-/// [`resident`].
+/// [`resident`]. A slow case, the nightly's (`docs/testing.md`, "Slow
+/// cases"), the shared water's its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gamma_stores_resident_give_the_host_steps_water() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     resident(&Case {
         name: "water",
         xyz: Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_skew.xyz"),
@@ -253,7 +221,8 @@ fn gamma_stores_resident_give_the_host_steps_water() {
 /// Decapentaene's SA(2)-CAS(10,10) over its π orbitals, x₁'s carried step,
 /// its first C moved, cut at 100 of its 200 rows (41 occupied):
 /// [`resident`]. A slow case, the nightly's
-/// (`docs/testing.md`, "Slow cases"), the water's its representative.
+/// (`docs/testing.md`, "Slow cases"), the shared water's its
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gamma_stores_resident_give_the_host_steps_decapentaene() {

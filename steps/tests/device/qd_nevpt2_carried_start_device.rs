@@ -7,7 +7,10 @@
 //! in one process. The points are x₀ and x₁, one atom moved +0.02 bohr
 //! along x; x₀'s chain runs from the SCF, and x₁'s CASSCF, cold and
 //! carried alike, starts from x₀'s files (`[casscf] start = "input"`), so
-//! both converge to one stationary point.
+//! both converge to one stationary point. The gate's representative takes
+//! its runs from `common::qd_water::carried`, x₀ written without Λ's two
+//! files, which the carried start does not read; the water's full case, x₀
+//! a full write, is the nightly's.
 //!
 //! **The bars, by analysis, one run.** The two runs solve the same
 //! systems at the same point from different starts, so they differ by
@@ -34,11 +37,11 @@
 
 use crate::common;
 
-use std::marker::PhantomData;
 use std::path::PathBuf;
 
+use common::qd_water::{Said, apart, said};
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Casscf, CasscfStep, Config, Gradient, Nac, Nevpt2, Nevpt2ResponseStep, run};
+use fb_steps::{CasscfStep, Nevpt2ResponseStep, run};
 
 /// The gradient's bar, and the coupling's numerator's (the module's).
 const APART: f64 = 1e-8;
@@ -53,28 +56,10 @@ struct Case<'a> {
     contraction: &'a str,
 }
 
-/// What a run at x₁ says: the gradient, the coupling, H_eff's spectrum,
-/// `nevpt2_response`'s ρ and products, and each column's residual and
-/// tolerance.
-#[derive(Debug)]
-struct Step {
-    gradient: Vec<f64>,
-    coupling: Vec<f64>,
-    spectrum: Vec<f64>,
-    rho: Option<f64>,
-    products: usize,
-    residuals: [(f64, f64); 2],
-}
-
-/// The largest |a − b|.
-fn worst(a: &[f64], b: &[f64]) -> f64 {
-    (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
-}
-
-/// `case`'s step: x₀'s chain written, then x₁ cold and carried; their
-/// [`Step`]s and x₀'s ρ.
+/// `case`'s step: x₀'s chain written, then x₁ cold and carried; what each
+/// says and x₀'s ρ.
 // FULL CHAIN: x₀ runs from its SCF; x₁'s CASSCF starts from x₀'s files.
-fn step(case: &Case<'_>) -> (Step, Step, f64, f64) {
+fn step(case: &Case<'_>) -> (Said, Said, f64) {
     let dir = common::fresh_output(&format!("qd_nevpt2_carried_start_{}", case.name));
     std::fs::create_dir_all(&dir).unwrap();
     let text = std::fs::read_to_string(&case.xyz).unwrap();
@@ -121,43 +106,17 @@ fn step(case: &Case<'_>) -> (Step, Step, f64, f64) {
     let rho = (ran.plan.output(Nevpt2ResponseStep).rho()).expect("x0's ρ");
     drop(ran);
     let from = "start = \"input\"\n";
-    let tolerance = point(1, from).options::<CasscfStep>().response_tolerance;
-    let at_x1 = |label: &str, config: Config| {
-        let started = std::time::Instant::now();
-        let ran =
-            run(config, Backing::Real).unwrap_or_else(|e| panic!("{} {label}: {e}", case.name));
-        println!(
-            "{} x1 {label}: ran in {:.1} s",
-            case.name,
-            started.elapsed().as_secs_f64()
-        );
-        let response = ran.plan.output(Nevpt2ResponseStep);
-        let (residual, _) = response.residual(0);
-        let (_, _, _, _, [residuals, tolerances]) =
-            response.coupling_report().expect("the coupling");
-        let nac = ran.plan.output(Nac::<Nevpt2>(PhantomData));
-        let record = nac.nevpt2().expect("NEVPT2's record");
-        Step {
-            gradient: (ran.plan.output(Gradient::<Casscf>(PhantomData)).total()).to_vec(),
-            coupling: nac.total().to_vec(),
-            spectrum: record.spectrum().0.to_vec(),
-            rho: response.rho(),
-            products: response.products(),
-            residuals: [(residual, tolerance), (residuals[0], tolerances[0])],
-        }
-    };
-    let cold = at_x1("cold", point(1, from));
+    let cold = said(&format!("{} x1 cold", case.name), point(1, from));
     let mut carried = point(1, from);
     carried.set_table("nevpt2_response", from).unwrap();
-    let carried = at_x1("carried", carried);
-    (cold, carried, rho, tolerance)
+    let carried = said(&format!("{} x1 carried", case.name), carried);
+    (cold, carried, rho)
 }
 
-/// [`step`]'s bars (the module's).
-fn carries(case: &Case<'_>) {
-    let (cold, carried, rho, tolerance) = step(case);
-    println!("{}: cold {cold:?}; carried {carried:?}", case.name);
-    for (label, run) in [("cold", &cold), ("carried", &carried)] {
+/// The module's bars on `name`'s x₁ `cold` and `carried`, x₀'s ρ `rho`.
+fn carries(name: &str, cold: &Said, carried: &Said, rho: f64) {
+    println!("{name}: cold {cold:?}; carried {carried:?}");
+    for (label, run) in [("cold", cold), ("carried", carried)] {
         for (column, (residual, t)) in run.residuals.iter().enumerate() {
             assert!(
                 residual <= t,
@@ -165,20 +124,12 @@ fn carries(case: &Case<'_>) {
             );
         }
     }
-    let gap = (carried.spectrum[1] - carried.spectrum[0]).abs();
-    // The coupling's overall sign is each run's root gauge: aligned first.
-    let dot: f64 = (carried.coupling.iter().zip(&cold.coupling))
-        .map(|(a, b)| a * b)
-        .sum();
-    let aligned: Vec<f64> = (cold.coupling.iter()).map(|x| x * dot.signum()).collect();
-    let (gradient, coupling) = (
-        worst(&carried.gradient, &cold.gradient),
-        worst(&carried.coupling, &aligned),
-    );
+    let gap = carried.gap;
+    let (gradient, coupling) = apart(cold, carried);
+    let tolerance = carried.residuals[0].1;
     println!(
-        "{}: the gradient max |d| {gradient:.1e} (bar {APART:.0e}), the coupling {coupling:.1e} \
+        "{name}: the gradient max |d| {gradient:.1e} (bar {APART:.0e}), the coupling {coupling:.1e} \
          (bar {:.1e}, gap {gap:.3e}); 2t/ρ {:.1e} at ρ {rho:.4e}; products {} cold, {} carried",
-        case.name,
         APART / gap,
         2.0 * tolerance / rho,
         cold.products,
@@ -199,12 +150,36 @@ fn carries(case: &Case<'_>) {
     );
 }
 
+/// [`step`] of `case` and [`carries`].
+fn full(case: &Case<'_>) {
+    let (cold, carried, rho) = step(case);
+    carries(case.name, &cold, &carried, rho);
+}
+
+/// [`common::qd_water::carried`]'s Cs water, x₀ written without Λ's two
+/// files, which a carried start does not read
+/// (`qd_nevpt2_write_lambda_device.rs`): [`carries`]. The gate's
+/// representative of the family, its x₀ and x₁ shared with
+/// `qd_nevpt2_write_lambda_device.rs`'.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_carried_start_is_the_cold_steps_in_fewer_products_shared_water() {
+    let runs = common::qd_water::carried();
+    carries("shared water", &runs.cold, &runs.carried, runs.rho);
+}
+
 /// Skew water's SA(3)-CAS(4,4) at unequal weights (every pair rotating,
-/// so each column carries a Θ), its first H moved: [`carries`].
+/// so each column carries a Θ), its first H moved, x₀ a full write:
+/// [`full`]. A slow case, the nightly's (`docs/testing.md`, "Slow cases"),
+/// the shared water's its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_carried_start_is_the_cold_steps_in_fewer_products_water() {
-    carries(&Case {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    full(&Case {
         name: "water",
         xyz: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_cs.xyz"),
         line: 3,
@@ -217,7 +192,7 @@ fn a_carried_start_is_the_cold_steps_in_fewer_products_water() {
 /// moved, in `contraction`, in a test binary, its allocation record
 /// armed: [`carries`].
 fn decapentaene(name: &str, contraction: &str) {
-    carries(&Case {
+    full(&Case {
         name,
         xyz: common::geometry("decapentaene.xyz"),
         line: 2,
@@ -228,7 +203,7 @@ fn decapentaene(name: &str, contraction: &str) {
 }
 
 /// [`decapentaene`] in SC. A slow case, the nightly's (`docs/testing.md`,
-/// "Slow cases"), the water's its representative.
+/// "Slow cases"), the shared water's its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene() {
@@ -240,7 +215,7 @@ fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene() {
 }
 
 /// [`decapentaene`] in PC. A slow case, the nightly's (`docs/testing.md`,
-/// "Slow cases"), the water's its representative.
+/// "Slow cases"), the shared water's its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene_pc() {
