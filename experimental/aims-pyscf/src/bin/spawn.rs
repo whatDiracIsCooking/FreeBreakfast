@@ -342,6 +342,7 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         dir: args.out.clone(),
         every: args.every,
         stop: args.stop,
+        ..Default::default()
     };
     println!(
         "ethylene SA-2-CASSCF(2,2)/6-31G*, one TBF on S1 beside the seam (twist {}°, \
@@ -406,7 +407,7 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let wall = began.elapsed().as_secs_f64();
     let outcome = match ended {
         Ended::Done(outcome) => outcome,
-        Ended::Stopped { point } => {
+        Ended::Stopped { point, .. } => {
             println!("stopped at point {point}, its checkpoint written; wall {wall:.1} s");
             return Ok(());
         }

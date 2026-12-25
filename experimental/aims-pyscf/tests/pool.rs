@@ -173,6 +173,7 @@ fn two_workers_make_the_run_of_one() {
             dir: root.join(name),
             every: 0,
             stop: None,
+            ..Default::default()
         };
         let mut counted = Counted::new(backend);
         let began = Instant::now();

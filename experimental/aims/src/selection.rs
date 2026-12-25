@@ -658,6 +658,7 @@ mod tests {
                 dir: root.join(format!("{mode:?}-{name}")),
                 every: 10,
                 stop,
+                ..Default::default()
             };
             let mut s = fresh();
             let b = begin(&mut s);
@@ -684,7 +685,7 @@ mod tests {
             let b = begin(&mut s);
             let ended =
                 run::start_overlapping(&mut s, b, 2, &st, &files("cut", Some(stop))).unwrap();
-            assert!(matches!(ended, run::Ended::Stopped { point } if point == stop));
+            assert!(matches!(ended, run::Ended::Stopped { point, .. } if point == stop));
             let mut other = Surrogate::new(model, Signs::Seeded(1));
             let (ended, _) = run::resume_overlapping(&mut other, &files("cut", None)).unwrap();
             let run::Ended::Done(cut) = ended else {
@@ -947,6 +948,7 @@ mod tests {
             dir: root.join(name),
             every: 500,
             stop,
+            ..Default::default()
         };
         let mut s = fresh();
         let b = begin(&mut s);
@@ -961,7 +963,7 @@ mod tests {
         let mut s = fresh();
         let b = begin(&mut s);
         let ended = run::start(&mut s, b, 2, &st, &files("cut", Some(stop))).unwrap();
-        assert!(matches!(ended, run::Ended::Stopped { point } if point == stop));
+        assert!(matches!(ended, run::Ended::Stopped { point, .. } if point == stop));
         let mut other = Surrogate::new(Cut::WIDE, Signs::Seeded(1));
         let (ended, _) = run::resume(&mut other, &files("cut", None)).unwrap();
         let run::Ended::Done(cut) = ended else {

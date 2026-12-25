@@ -448,6 +448,28 @@ and at `stop` if given, where it returns `Ended::Stopped`; `run::resume`
 reads the directory's checkpoint and runs on to the readout (or the next
 `stop`). The resumed run is the uninterrupted one to the bit.
 
+**A wall-time limit and a stop file** (#7067) end a run the same way:
+`run::Files`' `deadline` and `stop_file`, looked at once a step (the grid's
+`dt`, whatever refinement does within it), after the checkpoint due there,
+one being written where the run stops if none was due. `Ended::Stopped`'s
+`by` says which of the three it was. A run at its readout is done, whatever
+the two say.
+
+- `deadline` is an `Instant`: the caller takes `Instant::now()` as its
+  process starts and adds the limit. It is in no checkpoint, so each resumed
+  piece has its own. The step under way at the limit is finished, so leave
+  the longest step and a checkpoint before a job's own limit. A limit
+  already past takes one step all the same: a series of pieces ends however
+  short they are.
+- `stop_file` stops the run once a file is there, and is only looked at,
+  never removed. Found before a run's first step it stops the run with
+  nothing evaluated by it, at point 0 of a new one (whose checkpoint is then
+  the start as it was given) or where a resumed one stood; remove it before
+  resuming.
+
+No model binary writes checkpoints or takes a stop, so none has a flag for
+these.
+
 **What a checkpoint holds:** the settings and state count; the basis (every
 TBF's Gaussian, state, masses, couplings, signs, `Point` and `Carried`, the
 amplitudes, and the last step's assembled end, which the next step reuses);

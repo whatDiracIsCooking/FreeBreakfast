@@ -209,7 +209,7 @@ fn single(args: &[String]) -> Result<(), String> {
     let counts = ran.backend.count;
     let retries = ran.backend.inner.retries();
     let outcome = match ran.ended {
-        Ended::Stopped { point } => {
+        Ended::Stopped { point, .. } => {
             println!("stopped at point {point}, its checkpoint written; wall {wall:.1} s");
             return Ok(());
         }

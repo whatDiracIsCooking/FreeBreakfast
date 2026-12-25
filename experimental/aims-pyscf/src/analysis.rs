@@ -1099,6 +1099,7 @@ mod tests {
                 dir: dir.clone(),
                 every: 25,
                 stop: (k == 3).then_some(100),
+                ..Default::default()
             };
             let ended = run::start(&mut s, basis, 2, &settings, &files).unwrap();
             let r = read(&dir, 2, &[]).unwrap();
@@ -1317,6 +1318,7 @@ mod tests {
                 dir: root.join(name),
                 every: 50,
                 stop: None,
+                ..Default::default()
             };
             match run::start_overlapping(&mut s, basis, 2, settings, &files).unwrap() {
                 Ended::Done(o) => o,

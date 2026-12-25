@@ -859,6 +859,7 @@ pub fn run(
         dir: config.run_dir(index),
         every: config.output.every,
         stop,
+        ..Default::default()
     };
     let s = run::Settings {
         selection: config.selection(index),
