@@ -50,8 +50,8 @@ use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{
-    BAR, CHECK, DELTA, KS, Ladder, RATIO_WINDOW, STENCIL, bars, check_a, check_coordinates,
-    check_moves, coordinate_widths, direction_widths, dot, epsilon, named, numbers, sc_step, unit,
+    BAR, CHECK, DELTA, KS, Ladder, RATIO_WINDOW, bars, check_a, check_coordinates, check_moves,
+    coordinate_widths, direction_widths, dot, epsilon, named, numbers, sc_step, unit,
 };
 use crate::nevpt2_cubic_qd_unequal_lx_device::{AT_POINT, DIRECTIONS, directions, key};
 
@@ -62,6 +62,7 @@ use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::{self, Contraction};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 
 /// The set.
 const SET: &str = "qd_equal_b";
@@ -256,18 +257,20 @@ fn writes_the_difference_references() {
     /// Each of L's terms' five-point difference along each direction, at its
     /// step in `steps`, from the values at `check_moves`.
     fn along_v(values: &[[f64; 7]], (all, steps): (&[f64], [usize; 6])) -> Vec<[f64; 6]> {
-        let per = all.len() * STENCIL.len();
+        let per = all.len() * FIRST_5.points().len();
         values
             .chunks(per)
             .map(|at| {
                 std::array::from_fn(|j| {
                     let step = steps[j];
                     let t = all[step];
-                    let at = &at[step * STENCIL.len()..(step + 1) * STENCIL.len()];
-                    (STENCIL.iter().zip(at))
-                        .map(|((_, w), v)| w * v[j + 1])
+                    let at =
+                        &at[step * FIRST_5.points().len()..(step + 1) * FIRST_5.points().len()];
+                    // The table alone: `Sum` starts from −0.0, `accumulate` from +0.0.
+                    (FIRST_5.points().iter().zip(at))
+                        .map(|(&(_, w), v)| f64::from(w) * v[j + 1])
                         .sum::<f64>()
-                        / (12.0 * t)
+                        / (f64::from(FIRST_5.denominator()) * t)
                 })
             })
             .collect()
@@ -375,9 +378,16 @@ fn writes_the_difference_references() {
                     }
                 }
             }
+            let (values, bars) = fb_core::testing::fd::Ladder {
+                d: [&d[0][..], &d[1][..], &d[2][..]],
+                h,
+                derivative: 1,
+                sigma: &[eps],
+            }
+            .richardson();
+            // The ratio's window, and its reading only past ten bars, are not fd's.
             for (i, ((&d1, &d2), &d4)) in d[0].iter().zip(&d[1]).zip(&d[2]).enumerate() {
-                let (r1, r2) = ((4.0 * d1 - d2) / 3.0, (4.0 * d2 - d4) / 3.0);
-                let bar = (r1 - r2).abs() + 1.5 * eps / h;
+                let (r1, bar) = (values[i], bars[i]);
                 ladder.value[i * n3 + x] = r1;
                 ladder.bar[i * n3 + x] = bar;
                 if r1.abs() > 10.0 * bar {

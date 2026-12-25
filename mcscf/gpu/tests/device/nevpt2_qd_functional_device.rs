@@ -82,7 +82,8 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::primitives::{max_abs, symmetrize, unpack_lower};
+use fb_core::stencil::FIRST_5;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -225,11 +226,10 @@ struct Direction {
 /// `seed`'s direction over `m` orbitals, `q` aux functions and `len`
 /// doubles of vectors.
 fn direction(seed: u64, m: usize, q: usize, len: usize) -> Direction {
-    let h = fd::direction(seed * 100, m * m);
+    let mut h = fd::direction(seed * 100, m * m);
+    symmetrize(&mut h, m);
     let b = fd::direction(seed * 100 + 1, m * m * q);
-    let h = (0..m * m)
-        .map(|k| 0.5 * (h[k] + h[(k % m) * m + k / m]))
-        .collect();
+    // Over the trailing aux axis, which `symmetrize` does not take.
     let b = (0..m * m * q)
         .map(|k| {
             let (p, r, l) = (k / (m * q), (k / q) % m, k % q);
@@ -2053,7 +2053,17 @@ fn writes_the_difference_references() {
     let plan = run(Some(TAKEN.h));
     let probe = plan.output(Probe);
     let h = TAKEN.h;
-    let five = |f: &[f64; 4]| vec![(f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)];
+    // `f` at -2, -1, 1 and 2 steps.
+    let five = |f: &[f64; 4]| {
+        FIRST_5.accumulate(h, |k| {
+            [f[match k {
+                -2 => 0,
+                -1 => 1,
+                1 => 2,
+                _ => 3,
+            }]]
+        })
+    };
     let mut cases = BTreeMap::new();
     for st in &probe.stencils {
         assert!(

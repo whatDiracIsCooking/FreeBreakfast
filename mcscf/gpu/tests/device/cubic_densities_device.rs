@@ -45,6 +45,7 @@ use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::stencil::FIRST_5;
 use fb_core::testing::Seeded;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -70,13 +71,6 @@ const BAR: f64 = 1e-10;
 const SEED: u64 = 0x4734;
 /// The ring of the manager's passes.
 const RING: usize = 2;
-/// The five-point polarization's offsets and weights, times `1 / h`.
-const FIVE: [(f64, f64); 4] = [
-    (-2.0, 1.0 / 12.0),
-    (-1.0, -8.0 / 12.0),
-    (1.0, 8.0 / 12.0),
-    (2.0, -1.0 / 12.0),
-];
 
 /// `len` numbers in ±½ from `seed` (splitmix64).
 fn seeded(seed: u64, len: usize) -> Vec<f64> {
@@ -578,7 +572,12 @@ impl Step<Run> for Probe {
                 (&mut store, &mut partner),
                 (pieces(value), pieces(&mut spare)),
             )?;
-            for &(offset, weight) in &FIVE {
+            // Each weight over W before the step, as each term lands.
+            for &(offset, weight) in FIRST_5.points() {
+                let (offset, weight) = (
+                    f64::from(offset),
+                    f64::from(weight) / f64::from(FIRST_5.denominator()),
+                );
                 let moved = displaced(&s.c, n, m, generator_m, offset * H);
                 staging = upload_at(held.gpu(0).stream(), &moved, &mut out.c, 0, staging)?;
                 let mut f = five(s);

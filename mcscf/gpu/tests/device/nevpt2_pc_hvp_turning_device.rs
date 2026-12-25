@@ -297,6 +297,7 @@ fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_
         );
         let second = |v: &[ClassEnergies], h: f64| {
             let f: Vec<f64> = v.iter().map(|e| e.classes[k].energy).collect();
+            // Over (12 h) h, not SECOND_5's 12 h²: kept for its rounding.
             (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h)
         };
         let (diff, diff_wide) = (second(&narrow, STEP), second(&wide, 2.0 * STEP));

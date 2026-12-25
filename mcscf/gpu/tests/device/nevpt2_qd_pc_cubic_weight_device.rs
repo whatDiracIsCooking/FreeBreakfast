@@ -38,6 +38,7 @@ use crate::nevpt2_qd_pc_cubic_product_device::{Ask, Eval, evaluate, qd_pc_point}
 use crate::nevpt2_qd_sc_cubic_product_device::{WEIGHTS, line};
 use crate::nevpt2_sc_cubic_product_device::{BAR, GUARD, NAMES, key};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core::testing::max_abs_diff;
 
 const TEST: &str = "nevpt2_qd_pc_cubic_weight_device";
@@ -172,15 +173,7 @@ fn writes_the_difference_references() {
             );
             outputs(&got).concat()
         };
-        let five = |h: f64| -> Vec<f64> {
-            let f: Vec<Vec<f64>> = [-2.0, -1.0, 1.0, 2.0]
-                .iter()
-                .map(|t| tangent(t * h))
-                .collect();
-            (0..f[0].len())
-                .map(|i| (f[0][i] - 8.0 * f[1][i] + 8.0 * f[2][i] - f[3][i]) / (12.0 * h))
-                .collect()
-        };
+        let five = |h: f64| -> Vec<f64> { FIRST_5.accumulate(h, |k| tangent(f64::from(k) * h)) };
         let (one, half, twice) = (five(TAKEN.h), five(TAKEN.h / 2.0), five(2.0 * TAKEN.h));
         eprintln!(
             "line {k} (a): the difference's largest {:.3e}, moved at h / 2 by {:.1e}, at 2h by \

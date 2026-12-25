@@ -49,7 +49,7 @@ use crate::common::fd;
 use crate::common::qd_point::{
     Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, ledger, load, must, terms,
 };
-use fb_core::primitives::max_abs;
+use fb_core::primitives::{max_abs, symmetrize};
 use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
@@ -97,10 +97,9 @@ fn model_h(n: usize) -> Vec<f64> {
 
 /// W̄, seeded and symmetric.
 fn model_w(n: usize) -> Vec<f64> {
-    let r = fd::direction(POINT_SEED + 2, n * n);
-    (0..n * n)
-        .map(|at| 0.5 * (r[at] + r[(at % n) * n + at / n]))
-        .collect()
+    let mut r = fd::direction(POINT_SEED + 2, n * n);
+    symmetrize(&mut r, n);
+    r
 }
 
 /// h′'s smallest eigenvalue gap.
@@ -399,6 +398,7 @@ fn at_a_turning_frame_every_classs_uniform_product_is_symmetric_and_the_second_d
         };
         let second = |v: &[Vec<ClassEnergies>], h: f64| {
             let f: Vec<f64> = v.iter().map(|g| value(g)).collect();
+            // Over (12 h) h, not `SECOND_5`'s 12 h²: kept for its rounding.
             (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h)
         };
         let (diff, diff_wide) = (second(&narrow, STEP), second(&wide, 2.0 * STEP));

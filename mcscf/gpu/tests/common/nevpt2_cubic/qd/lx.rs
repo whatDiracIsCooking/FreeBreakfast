@@ -53,6 +53,7 @@
 use fb_ci::rdm::{self, Parity};
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -74,8 +75,6 @@ use super::super::point::PC_FLOOR;
 use super::point::CONTRACTIONS;
 use super::point::{Point, Qd, turned};
 
-/// The stencil's offsets and weights, d/dε F = Σ_k w_k F(o_k s) / (12 s).
-const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
 /// The stencil's reach: max |s K(Z)|.
 const REACH: f64 = 0.1;
 
@@ -808,7 +807,9 @@ impl Bufs {
         let (mut g_z, mut h_zc) = (vec![0.0; mm], vec![vec![0.0; dim]; nr]);
         if reach > 0.0 {
             let step = REACH / reach;
-            for (o, weight) in STENCIL {
+            // Each term over W s as it lands, not `accumulate`'s one division.
+            for &(o, weight) in FIRST_5.points() {
+                let (o, weight) = (f64::from(o), f64::from(weight));
                 let eps = o * step;
                 let mut moved = job.c.clone();
                 for j in 0..m {
@@ -823,7 +824,7 @@ impl Bufs {
                 }
                 upload(held, &mut self.host, &moved, &mut self.c_moved)?;
                 let at = self.fock_at(s, manager, held, p, true)?;
-                let scale = weight / (12.0 * step);
+                let scale = weight / (f64::from(FIRST_5.denominator()) * step);
                 for (o, g) in g_z.iter_mut().zip(antisymmetric(&at.f, m)) {
                     *o += scale * g;
                 }

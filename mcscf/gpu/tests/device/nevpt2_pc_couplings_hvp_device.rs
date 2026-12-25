@@ -54,6 +54,7 @@ use common::fd;
 use common::qd_point::{OnCard, Point, RDMS, ledger, load};
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, PartMut, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
@@ -411,9 +412,8 @@ fn writes_the_difference_references() {
     };
     let w = weight(&s.lens);
     let h = TAKEN.h;
-    let first = |f: &dyn Fn(f64) -> f64, h: f64| {
-        (f(-2.0 * h) - 8.0 * f(-h) + 8.0 * f(h) - f(2.0 * h)) / (12.0 * h)
-    };
+    let first =
+        |f: &dyn Fn(f64) -> f64, h: f64| FIRST_5.accumulate(h, |k| [f(f64::from(k) * h)])[0];
     let mut cases = BTreeMap::new();
     for j in 0..s.at.n {
         for class in SOLVED {

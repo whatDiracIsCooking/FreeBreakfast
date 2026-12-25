@@ -54,6 +54,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::json;
 
 use crate::common;
+use fb_core::testing::fd::extrapolated;
 
 use common::fd;
 use common::nevpt2_cubic::multiplier::{self, Second, Term};
@@ -400,7 +401,8 @@ fn stationary(
             .sum::<f64>();
         for share in [0, 1] {
             let (d1, d2) = (v[0][share], v[1][share]);
-            let r = (4.0 * d1 - d2) / 3.0;
+            // Two rungs, the bar |D(h) − D(2h)| plus the propagated terms: not fd's ladder.
+            let r = extrapolated(d1, d2);
             let bar = (d1 - d2).abs() + 1.5 * sigma * norm / h + STATIONARY * scale;
             println!(
                 "{tag} direction {a} {name} share {share}: D_a ⟨λ, g⟩ {r:.3e} (D(h) {d1:.3e}, \

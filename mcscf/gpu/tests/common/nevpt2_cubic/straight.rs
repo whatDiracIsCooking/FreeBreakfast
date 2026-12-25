@@ -43,6 +43,7 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
@@ -535,7 +536,9 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                     let count = pairs.len();
                     let len = count * product_len(&f, dim);
                     let mut difference = 0.0;
-                    for (o, weight) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
+                    // Each term over W h as it lands, not `accumulate`'s one division.
+                    for &(o, weight) in FIRST_5.points() {
+                        let (o, weight) = (f64::from(o), f64::from(weight));
                         let g = o * h;
                         let hs = moved(&job.h_mo, &[(g, &tc.h)]);
                         let bs = moved(&job.b_mo, &[(g, &tc.b)]);
@@ -578,7 +581,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                             }
                             pairing += w * value;
                         }
-                        difference += weight * pairing / (12.0 * h);
+                        difference += weight * pairing / (f64::from(FIRST_5.denominator()) * h);
                     }
                     got.push(difference);
                 }

@@ -50,6 +50,7 @@ use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::{self, Contraction};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 
 /// The set.
 const SET: &str = "point";
@@ -113,18 +114,19 @@ fn stacked(h: &[f64], b: &[f64], c: &[f64]) -> Vec<f64> {
 }
 
 /// The five-point central difference of the inputs along (d, x^d).
-// Stays: each term is divided by 12 H before the sum, not `FIRST_5`'s one division.
+// Each term over W H as it lands, not `accumulate`'s one division.
 fn difference(p: &Point, d: &[f64]) -> Vec<f64> {
     let x = p.along(d);
     let mut out: Vec<f64> = Vec::new();
-    for (o, weight) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
+    for &(o, weight) in FIRST_5.points() {
+        let (o, weight) = (f64::from(o), f64::from(weight));
         let s = o * H;
         let scale = |v: &[f64]| v.iter().map(|x| s * x).collect::<Vec<f64>>();
         let at = p.inputs_at(&scale(d), (&scale(&x.kappa), &scale(&x.c_dot)));
         let v = stacked(&at.h_mo, &at.b_mo, &at.root);
         out.resize(v.len(), 0.0);
         for (o, v) in out.iter_mut().zip(v) {
-            *o += weight * v / (12.0 * H);
+            *o += weight * v / (f64::from(FIRST_5.denominator()) * H);
         }
     }
     out

@@ -52,6 +52,7 @@ use std::cell::RefCell;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -111,6 +112,7 @@ fn unit(seed: u64, n: usize) -> Vec<f64> {
 
 /// `x` symmetrized as an `m × m` matrix over its last `q` axis.
 fn symmetric(x: &[f64], m: usize, q: usize) -> Vec<f64> {
+    // Over a trailing q axis and out of place, which `symmetrize` is not.
     (0..m * m * q)
         .map(|k| {
             let (pq, l) = (k / q, k % q);
@@ -250,6 +252,8 @@ fn model_w(n: usize) -> Vec<f64> {
 /// The eigenvectors of the symmetric `n × n` `h` by cyclic Jacobi, column
 /// k at `[r n + k]`.
 fn eigenvectors(h: &[f64], n: usize) -> Vec<f64> {
+    // atan2 rotations over 64 fixed sweeps, not `dense::jacobi`'s: the point's
+    // frame, its vectors' signs and order, rests on these.
     let mut a = h.to_vec();
     let mut v: Vec<f64> = (0..n * n)
         .map(|k| f64::from(u8::from(k / n == k % n)))
@@ -498,10 +502,7 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
                     &moved(&c, cd, t),
                 ))
             };
-            let (e0, e1, e2, e3) = (e(-2.0 * STEP), e(-STEP), e(STEP), e(2.0 * STEP));
-            (0..e0.len())
-                .map(|k| (e0[k] - 8.0 * e1[k] + 8.0 * e2[k] - e3[k]) / (12.0 * STEP))
-                .collect()
+            FIRST_5.accumulate(STEP, |k| e(f64::from(k) * STEP))
         })
         .collect();
     // The null vector of the 3 × 4 matrix of ḣ_rs over four seeded
@@ -543,10 +544,7 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
                 &moved(&c, cd, t),
             ))
         };
-        let (e0, e1, e2, e3) = (e(-2.0 * STEP), e(-STEP), e(STEP), e(2.0 * STEP));
-        let rate: Vec<f64> = (0..e0.len())
-            .map(|i| (e0[i] - 8.0 * e1[i] + 8.0 * e2[i] - e3[i]) / (12.0 * STEP))
-            .collect();
+        let rate = FIRST_5.accumulate(STEP, |k| e(f64::from(k) * STEP));
         let scale = h_dots.iter().fold(0.0_f64, |s, x| s.max(max_abs(x)));
         println!(
             "direction {k}: ḣ off the diagonal {:.3e}, of the seeded ones' {scale:.3e}",
@@ -803,16 +801,16 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
             .collect();
         for (k, name) in names.iter().enumerate() {
             let of = |s: &Adjoint| -> Vec<f64> { [&s.0, &s.1, &s.2][k].clone() };
+            // `stencil`'s points from `o` at -2, -1, 1 and 2 steps of `step`.
             let five = |o: usize, step: f64| -> Vec<f64> {
-                let (e0, e1, e2, e3) = (
-                    of(&stencil[o]),
-                    of(&stencil[o + 1]),
-                    of(&stencil[o + 2]),
-                    of(&stencil[o + 3]),
-                );
-                (0..e0.len())
-                    .map(|i| (e0[i] - 8.0 * e1[i] + 8.0 * e2[i] - e3[i]) / (12.0 * step))
-                    .collect()
+                FIRST_5.accumulate(step, |k| {
+                    of(&stencil[o + match k {
+                        -2 => 0,
+                        -1 => 1,
+                        1 => 2,
+                        _ => 3,
+                    }])
+                })
             };
             let (diff, coarse) = (five(0, STEP), five(4, 2.0 * STEP));
             let l = [m2, bq, ny][k];

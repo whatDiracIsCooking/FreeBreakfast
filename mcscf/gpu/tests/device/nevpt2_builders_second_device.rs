@@ -580,6 +580,7 @@ fn writes_the_difference_references() {
             .iter()
             .map(|&seed| {
                 let d = direction(seed, n_det);
+                // Stays: over (12 h) h, not `SECOND_5.accumulate`'s 12 h², other last bits.
                 let [a, b, c, e] = [2.0, 1.0, -1.0, -2.0]
                     .map(|t| project(&evaluate(&base.moved(&d, t * h), &[], average).0));
                 (0..at.len())

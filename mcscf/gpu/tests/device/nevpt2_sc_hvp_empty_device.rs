@@ -512,6 +512,7 @@ fn writes_the_difference_references() {
             .map(|t| si(&at.moved(&u, f64::from(t) * k)))
             .collect();
         let pair = |j: usize| f[4 - j] + f[4 + j];
+        // The nine-point second difference: `fb_core::stencil` has none.
         (-9.0 * pair(4) + 128.0 * pair(3) - 1008.0 * pair(2) + 8064.0 * pair(1) - 14350.0 * f[4])
             / (10080.0 * k * k)
     };

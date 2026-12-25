@@ -57,6 +57,7 @@ use std::time::Instant;
 
 use common::fd;
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -424,13 +425,7 @@ fn writes_the_difference_references() {
             "{class:?}: one first tangent in {:.2} s",
             started.elapsed().as_secs_f64()
         );
-        let five = |h: f64| -> f64 {
-            let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-                .iter()
-                .map(|t| tangent_at(t * h))
-                .collect();
-            (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)
-        };
+        let five = |h: f64| -> f64 { FIRST_5.accumulate(h, |k| [tangent_at(f64::from(k) * h)])[0] };
         for e in 12..=20 {
             let h = 0.5_f64.powi(e);
             eprintln!("{class:?} (a): the difference at 2^-{e} {:.12e}", five(h));
@@ -450,6 +445,7 @@ fn writes_the_difference_references() {
         cases.insert(key(class, "tangent"), differences(class, (&u, &a)));
         let v = straight(&u);
         let e = |t: f64| energy(&budget, &gpu, &c, class, &at.moved(&v, t));
+        // Paired terms over 240 h³, not THIRD_9's ascending sum: kept for its rounding.
         let nine = |h: f64| -> Option<f64> {
             let f: Vec<f64> = [4.0, 3.0, 2.0, 1.0, -1.0, -2.0, -3.0, -4.0]
                 .iter()

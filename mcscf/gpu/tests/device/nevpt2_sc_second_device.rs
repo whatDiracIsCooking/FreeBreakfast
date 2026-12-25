@@ -53,6 +53,7 @@ use std::time::Instant;
 
 use common::fd;
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::GpuResources;
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -309,13 +310,8 @@ fn writes_the_difference_references() {
                 "{point} {class:?}: one first tangent in {:.2} s",
                 started.elapsed().as_secs_f64()
             );
-            let five = |h: f64| -> f64 {
-                let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-                    .iter()
-                    .map(|t| tangent_at(t * h))
-                    .collect();
-                (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * h)
-            };
+            let five =
+                |h: f64| -> f64 { FIRST_5.accumulate(h, |k| [tangent_at(f64::from(k) * h)])[0] };
             let (one, half, twice) = (five(TAKEN.h), five(TAKEN.h / 2.0), five(2.0 * TAKEN.h));
             eprintln!(
                 "{point} {class:?} (a): the difference {one:.12e}, at h / 2 {half:.12e}, at 2h \
@@ -331,6 +327,7 @@ fn writes_the_difference_references() {
             );
             let e = |t: f64| energy(&budget, &gpu, &c, class, &at.moved(&u, t));
             let nine = |h: f64| -> f64 {
+                // THIRD_9's weights in paired antisymmetric sums, descending: kept.
                 let f: Vec<f64> = [4.0, 3.0, 2.0, 1.0, -1.0, -2.0, -3.0, -4.0]
                     .iter()
                     .map(|t| e(t * h))

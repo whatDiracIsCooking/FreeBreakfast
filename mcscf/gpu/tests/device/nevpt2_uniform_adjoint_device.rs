@@ -47,6 +47,8 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
+use fb_core::primitives::symmetrize;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -101,10 +103,9 @@ fn model_h(n: usize) -> Vec<f64> {
 
 /// W̄, seeded and symmetric.
 fn model_w(n: usize) -> Vec<f64> {
-    let r = fd::direction(SEED + 2, n * n);
-    (0..n * n)
-        .map(|at| 0.5 * (r[at] + r[(at % n) * n + at / n]))
-        .collect()
+    let mut r = fd::direction(SEED + 2, n * n);
+    symmetrize(&mut r, n);
+    r
 }
 
 /// The active rotation's generator: a seeded antisymmetric `n × n`
@@ -177,10 +178,8 @@ fn raw(at: &Point, n: usize) -> (Point, Vec<f64>) {
             .collect(),
         b: fd::direction(SEED * 1000 + 999, at.b.len()),
     };
-    let r = fd::direction(SEED * 1000 + 998, n * n);
-    let h: Vec<f64> = (0..n * n)
-        .map(|k| 0.5 * (r[k] + r[(k % n) * n + k / n]))
-        .collect();
+    let mut h = fd::direction(SEED * 1000 + 998, n * n);
+    symmetrize(&mut h, n);
     (d, h)
 }
 
@@ -527,7 +526,17 @@ fn every_classs_uniform_bars_are_the_five_point_difference_of_its_couplings() {
             );
         }
         let v: Vec<f64> = points.iter().map(|g| class_value(g, k)).collect();
-        let five = |v: &[f64], h: f64| (v[0] - 8.0 * v[1] + 8.0 * v[2] - v[3]) / (12.0 * h);
+        // `v` at -2, -1, 1 and 2 steps of `h`.
+        let five = |v: &[f64], h: f64| {
+            FIRST_5.accumulate(h, |k| {
+                [v[match k {
+                    -2 => 0,
+                    -1 => 1,
+                    1 => 2,
+                    _ => 3,
+                }]]
+            })[0]
+        };
         let (diff, wide) = (five(&v[..4], STEP), five(&v[4..], 2.0 * STEP));
         let (energies, bars, h_bar) =
             uniform(&budget, &gpu, (&c, class, Batch::Width(0)), &at, (&h, &w));

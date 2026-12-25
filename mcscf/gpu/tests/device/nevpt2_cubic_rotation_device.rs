@@ -43,6 +43,7 @@
 
 use std::collections::BTreeMap;
 
+use fb_core::testing::fd::extrapolated;
 use fb_core_gpu::budget::{DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::testing::upload;
@@ -414,7 +415,8 @@ fn writes_the_difference_references() {
         let difference = (0..K * K * K)
             .map(|e| {
                 let (a, b, c) = (e / (K * K), (e / K) % K, e % K);
-                (4.0 * mixed(a, b, c, h) - mixed(a, b, c, 2.0 * h)) / 3.0
+                // Two rungs of the mixed third difference, no bar: not fd's ladder.
+                extrapolated(mixed(a, b, c, h), mixed(a, b, c, 2.0 * h))
             })
             .collect();
         cases.insert(

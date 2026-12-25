@@ -185,9 +185,15 @@ fn the_first_difference_is_the_gradient(
     for d in &dirs[..2] {
         let start = std::time::Instant::now();
         let [d1, d2, d4] = third::first(p, qd, d, h);
-        let (r1, r2) = ((4.0 * d1 - d2) / 3.0, (4.0 * d2 - d4) / 3.0);
+        let (r, bar) = fb_core::testing::fd::Ladder {
+            d: [&[d1], &[d2], &[d4]],
+            h,
+            derivative: 1,
+            sigma: &[sigma],
+        }
+        .richardson();
+        let (r1, error) = (r[0], bar[0]);
         let want: f64 = qd.gradient.iter().zip(d).map(|(g, d)| g * d).sum();
-        let error = (r1 - r2).abs() + 1.5 * sigma / h;
         let off = (r1 - want).abs();
         println!(
             "{}: D_d L {r1:+.12e} ± {error:.1e} against the gradient {want:+.12e}, off {off:.1e} \

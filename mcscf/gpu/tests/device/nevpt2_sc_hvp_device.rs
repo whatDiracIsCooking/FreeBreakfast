@@ -70,6 +70,7 @@ use std::path::{Path, PathBuf};
 
 use common::fd;
 use fb_core::primitives::{max_abs, permuted};
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
@@ -909,11 +910,7 @@ fn writes_the_difference_references() {
                 // The step and its half: the ladder's change is the
                 // truncation's size, which the bar must clear.
                 let at_step = |step: f64| -> f64 {
-                    let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-                        .iter()
-                        .map(|t| a(&at.moved(d, t * step)))
-                        .collect();
-                    (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * step)
+                    FIRST_5.accumulate(step, |k| [a(&at.moved(d, f64::from(k) * step))])[0]
                 };
                 let step = h * v.step;
                 let (one, half) = (at_step(step), at_step(step / 2.0));
@@ -944,6 +941,7 @@ fn writes_the_difference_references() {
                 .map(|t| total(&at.moved(&d, f64::from(t) * k)))
                 .collect();
             let pair = |j: usize| f[4 - j] + f[4 + j];
+            // The nine-point second difference: `fb_core::stencil` has none.
             (-9.0 * pair(4) + 128.0 * pair(3) - 1008.0 * pair(2) + 8064.0 * pair(1)
                 - 14350.0 * f[4])
                 / (10080.0 * k * k)

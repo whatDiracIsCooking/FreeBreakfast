@@ -48,6 +48,7 @@ use std::time::Instant;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, part};
@@ -446,15 +447,7 @@ fn writes_the_difference_references() {
             "line {k}: one product in {:.2} s",
             started.elapsed().as_secs_f64()
         );
-        let five = |h: f64| -> Vec<f64> {
-            let f: Vec<Vec<f64>> = [-2.0, -1.0, 1.0, 2.0]
-                .iter()
-                .map(|t| product(t * h))
-                .collect();
-            (0..f[0].len())
-                .map(|i| (f[0][i] - 8.0 * f[1][i] + 8.0 * f[2][i] - f[3][i]) / (12.0 * h))
-                .collect()
-        };
+        let five = |h: f64| -> Vec<f64> { FIRST_5.accumulate(h, |k| product(f64::from(k) * h)) };
         let (one, half, twice) = (five(TAKEN.h), five(TAKEN.h / 2.0), five(2.0 * TAKEN.h));
         eprintln!(
             "line {k} (a): the difference's largest {:.3e}, moved at h / 2 by {:.1e}, at 2h by \
@@ -464,6 +457,7 @@ fn writes_the_difference_references() {
             max_abs_diff(&one, &twice)
         );
         let nine = |h: f64| -> f64 {
+            // THIRD_9's weights in paired antisymmetric sums, descending: kept.
             let f: Vec<f64> = [4.0, 3.0, 2.0, 1.0, -1.0, -2.0, -3.0, -4.0]
                 .iter()
                 .map(|t| energy(t * h))

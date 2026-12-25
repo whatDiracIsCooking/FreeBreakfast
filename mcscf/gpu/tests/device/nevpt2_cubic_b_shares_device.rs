@@ -313,6 +313,8 @@ fn writes_the_difference_references() {
 
 /// The generator cases' shared body, so the stencil stays in a generator.
 pub(crate) mod generator {
+    use fb_core::testing::fd::extrapolated;
+
     use super::{
         COORDINATE, DIRECTION, EPSILON, Evaluated, Ladder, Manifest, PARTS, Point, RATIO_WINDOW,
         SCHEMES, SET, STEPS, b, b_shares, check_a, committed_b, direction, each, fd, guard, json,
@@ -387,7 +389,6 @@ pub(crate) mod generator {
             b::cross_irrep(sc).iter().map(|c| !c).collect(),
             vec![true; rows],
         ];
-        let richardson = |d1: f64, d2: f64| (4.0 * d1 - d2) / 3.0;
         for x in 0..n3 {
             let start = std::time::Instant::now();
             let d = differences_along((sc, pc), (x, h), along);
@@ -395,11 +396,17 @@ pub(crate) mod generator {
                 ladders.iter_mut().zip(&d).zip(SCHEMES).zip(&kept)
             {
                 for i in (0..rows).filter(|&i| kept[i]) {
-                    ladder.total[i * n3 + x] = richardson(d[0][0][i], d[0][1][i]);
+                    ladder.total[i * n3 + x] = extrapolated(d[0][0][i], d[0][1][i]);
                     for (k, part) in PARTS.iter().enumerate() {
                         let (d1, d2, d4) = (d[k + 1][0][i], d[k + 1][1][i], d[k + 1][2][i]);
-                        let (r1, r2) = (richardson(d1, d2), richardson(d2, d4));
-                        let bar = (r1 - r2).abs() + 1.5 * EPSILON / h;
+                        let (r, bars) = fb_core::testing::fd::Ladder {
+                            d: [&[d1], &[d2], &[d4]],
+                            h,
+                            derivative: 1,
+                            sigma: &[EPSILON],
+                        }
+                        .richardson();
+                        let (r1, bar) = (r[0], bars[0]);
                         ladder.value[k][i * n3 + x] = r1;
                         ladder.bar[k][i * n3 + x] = bar;
                         if r1.abs() > 10.0 * bar {

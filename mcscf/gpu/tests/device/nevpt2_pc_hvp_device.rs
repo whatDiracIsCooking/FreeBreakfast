@@ -50,6 +50,7 @@ use std::path::{Path, PathBuf};
 
 use common::fd;
 use fb_core::primitives::{max_abs, permuted};
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
@@ -703,11 +704,7 @@ fn writes_the_difference_references() {
         for &s in &TAKEN.directions {
             let d = direction(s, &at);
             let at_step = |step: f64| -> f64 {
-                let f: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
-                    .iter()
-                    .map(|t| a(&at.moved(&d, t * step)))
-                    .collect();
-                (f[0] - 8.0 * f[1] + 8.0 * f[2] - f[3]) / (12.0 * step)
+                FIRST_5.accumulate(step, |k| [a(&at.moved(&d, f64::from(k) * step))])[0]
             };
             let (one, half, quarter) = (at_step(h), at_step(h / 2.0), at_step(h / 4.0));
             eprintln!(

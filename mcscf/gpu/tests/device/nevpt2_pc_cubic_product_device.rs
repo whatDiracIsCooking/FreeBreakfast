@@ -64,6 +64,7 @@ use crate::nevpt2_sc_cubic_product_device::{
     multipliers, point, set,
 };
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::testing::{download, upload};
 
@@ -377,15 +378,7 @@ fn writes_the_difference_references() {
             same(&got, s);
             got.e_corr() + got.phi
         };
-        let five = |h: f64| -> Vec<f64> {
-            let f: Vec<Vec<f64>> = [-2.0, -1.0, 1.0, 2.0]
-                .iter()
-                .map(|t| product(t * h))
-                .collect();
-            (0..f[0].len())
-                .map(|i| (f[0][i] - 8.0 * f[1][i] + 8.0 * f[2][i] - f[3][i]) / (12.0 * h))
-                .collect()
-        };
+        let five = |h: f64| -> Vec<f64> { FIRST_5.accumulate(h, |k| product(f64::from(k) * h)) };
         let (one, half, twice) = (five(TAKEN.h), five(TAKEN.h / 2.0), five(2.0 * TAKEN.h));
         eprintln!(
             "line {k} (a): the difference's largest {:.3e}, moved at h / 2 by {:.1e}, at 2h by \
@@ -394,6 +387,7 @@ fn writes_the_difference_references() {
             max_abs_diff(&one, &half),
             max_abs_diff(&one, &twice)
         );
+        // Paired terms over 240 h³, not THIRD_9's ascending sum: kept for its rounding.
         let nine = |h: f64| -> f64 {
             let f: Vec<f64> = [4.0, 3.0, 2.0, 1.0, -1.0, -2.0, -3.0, -4.0]
                 .iter()

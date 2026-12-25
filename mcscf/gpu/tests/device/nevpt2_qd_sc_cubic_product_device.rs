@@ -62,6 +62,7 @@ use crate::nevpt2_sc_cubic_product_device::{
     point as one_root, set,
 };
 use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::testing::{download, upload};
 
@@ -304,6 +305,7 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
                 &mut scratch,
             )
             .unwrap();
+            // FIRST_5's weights over 12, paired and folded into the multipliers: kept.
             for (k, weight) in [(1.0, 2.0 / 3.0), (2.0, -1.0 / 12.0)] {
                 for sign in [1.0, -1.0] {
                     let s = sign * k * PHI_STEP;
@@ -441,13 +443,7 @@ fn writes_the_difference_references() {
             started.elapsed().as_secs_f64()
         );
         let five = |h: f64| -> Vec<f64> {
-            let f: Vec<Vec<f64>> = [-2.0, -1.0, 1.0, 2.0]
-                .iter()
-                .map(|t| tangent(t * h).outputs.concat())
-                .collect();
-            (0..f[0].len())
-                .map(|i| (f[0][i] - 8.0 * f[1][i] + 8.0 * f[2][i] - f[3][i]) / (12.0 * h))
-                .collect()
+            FIRST_5.accumulate(h, |k| tangent(f64::from(k) * h).outputs.concat())
         };
         let (one, half, twice) = (five(TAKEN.h), five(TAKEN.h / 2.0), five(2.0 * TAKEN.h));
         eprintln!(
@@ -462,6 +458,7 @@ fn writes_the_difference_references() {
             got.energy + got.phi
         };
         let nine = |h: f64| -> f64 {
+            // THIRD_9's weights in paired antisymmetric sums, descending: kept.
             let f: Vec<f64> = [4.0, 3.0, 2.0, 1.0, -1.0, -2.0, -3.0, -4.0]
                 .iter()
                 .map(|t| energy(t * h))

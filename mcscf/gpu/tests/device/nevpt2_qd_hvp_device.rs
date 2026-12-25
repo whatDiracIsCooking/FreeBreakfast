@@ -56,6 +56,7 @@ use common::qd_point::{
     terms,
 };
 use fb_core::error_handling::{ErrorKind, Result};
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
@@ -675,18 +676,12 @@ fn writes_the_difference_references() {
         let difference = dirs
             .iter()
             .map(|d_a| {
-                let f: Vec<Vec<f64>> = [-2.0, -1.0, 1.0, 2.0]
-                    .iter()
-                    .map(|t| {
-                        let bars = adjoint(&budget, &gpu, &c, &at.moved(d_a, t * h), &w);
-                        dirs.iter()
-                            .map(|d_b| terms(&bars, d_b).iter().sum())
-                            .collect()
-                    })
-                    .collect();
-                (0..dirs.len())
-                    .map(|b| (f[0][b] - 8.0 * f[1][b] + 8.0 * f[2][b] - f[3][b]) / (12.0 * h))
-                    .collect()
+                FIRST_5.accumulate(h, |k| {
+                    let bars = adjoint(&budget, &gpu, &c, &at.moved(d_a, f64::from(k) * h), &w);
+                    dirs.iter()
+                        .map(|d_b| terms(&bars, d_b).iter().sum())
+                        .collect::<Vec<f64>>()
+                })
             })
             .collect();
         let value = vec![functional(&forward(&budget, &gpu, &c, &at), &w)];

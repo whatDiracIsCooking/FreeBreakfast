@@ -40,10 +40,12 @@ use crate::nevpt2_cubic_qd_dynamic_b_device::{
     TERMS as TERM_NAMES, check_moves, directions, steps_v,
 };
 use crate::nevpt2_cubic_qd_unequal_b_device::{
-    BAR, KS, RATIO_WINDOW, STENCIL, check_coordinates, dot, epsilon, numbers, unit,
+    BAR, KS, RATIO_WINDOW, check_coordinates, dot, epsilon, numbers, unit,
 };
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::committed_b;
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, key};
+use fb_core::stencil::FIRST_5;
+use fb_core::testing::fd::extrapolated;
 
 use common::fd;
 use common::nevpt2_cubic::qd::b as qd_b;
@@ -99,7 +101,7 @@ fn check_a(
     vs: &[Vec<f64>],
     (all, of): (&[f64], [[usize; 7]; 2]),
 ) -> (f64, Vec<Value>) {
-    let per = all.len() * STENCIL.len();
+    let per = all.len() * FIRST_5.points().len();
     let value = |k: usize, t: usize| {
         if t < 6 {
             got.evaluated.values[k][t + 1]
@@ -111,11 +113,11 @@ fn check_a(
     let mut rows = Vec::new();
     for (j, v) in vs.iter().enumerate() {
         let differences: [f64; 7] = std::array::from_fn(|t| {
-            let from = j * per + of[j][t] * STENCIL.len();
-            let sum: f64 = (STENCIL.iter().enumerate())
-                .map(|(k, (_, w))| w * value(from + k, t))
-                .sum();
-            sum / (12.0 * all[of[j][t]])
+            let from = j * per + of[j][t] * FIRST_5.points().len();
+            let mut at = (from..from + FIRST_5.points().len()).map(|k| value(k, t));
+            FIRST_5.accumulate(all[of[j][t]], |_| {
+                [at.next().expect("a value at each offset")]
+            })[0]
         });
         let shares: [f64; 7] = std::array::from_fn(|t| dot(&got.evaluated.shares[t], v));
         let limit = BAR * max_abs(&differences);
@@ -338,14 +340,19 @@ fn writes_the_difference_references() {
                     values.extend(held(&plus, &vs));
                 }
             }
-            let rich = |d1: f64, d2: f64| (4.0 * d1 - d2) / 3.0;
             for i in 0..rows {
                 let at_i = i * n3 + x;
-                b_run[at_i] = rich(d_total[0][i], d_total[1][i]);
+                b_run[at_i] = extrapolated(d_total[0][i], d_total[1][i]);
                 for q in 0..5 {
                     let (d1, d2, d4) = (d[0][q][i], d[1][q][i], d[2][q][i]);
-                    let (r1, r2) = (rich(d1, d2), rich(d2, d4));
-                    let b = (r1 - r2).abs() + 1.5 * eps / h;
+                    let (r, bars) = fb_core::testing::fd::Ladder {
+                        d: [&[d1], &[d2], &[d4]],
+                        h,
+                        derivative: 1,
+                        sigma: &[eps],
+                    }
+                    .richardson();
+                    let (r1, b) = (r[0], bars[0]);
                     value[q][at_i] = r1;
                     bar[q][at_i] = b;
                     if r1.abs() > 10.0 * b {
