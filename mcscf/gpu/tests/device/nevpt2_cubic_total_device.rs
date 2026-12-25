@@ -41,7 +41,9 @@
 //!   [`REPORTS`]' third and fourth): the `qd_unequal_` and `qd_equal_`
 //!   sets' arrays, each invisible one named with its reason here
 //!   ([`QD_UNEQUAL_INVISIBLE`], [`QD_EQUAL_INVISIBLE`]) and held to its own
-//!   set's recorded visibility, since neither point's total names any.
+//!   set's recorded visibility, since neither point's total names any;
+//!   as at the dynamic weights and at the SA-3 of doublets (SC alone, its
+//!   [`Report`]'s `tags`).
 //!
 //! Slow: `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
@@ -85,6 +87,8 @@ pub(crate) struct Set {
 /// and the arrays named invisible by their own set's record.
 struct Report {
     total: &'static str,
+    /// The contractions its arrays are written under.
+    tags: &'static [&'static str],
     sets: &'static [&'static str],
     arrays: &'static [(&'static str, &'static str, Layout)],
     without_bars: &'static [(&'static str, &'static str)],
@@ -122,11 +126,15 @@ pub(crate) const DOUBLET_TOTAL: Set = Set {
     multiplier: &DOUBLET_MULTIPLIER,
 };
 
+/// Both contractions' tags, the reports' that write each.
+const BOTH: [&str; 2] = ["sc", "pc"];
+
 /// The points the report covers: the water's, the doublet's and the
 /// unequal-weight QD point's.
-static REPORTS: [Report; 5] = [
+static REPORTS: [Report; 6] = [
     Report {
         total: "total",
+        tags: &BOTH,
         sets: &SETS,
         arrays: &ARRAYS,
         without_bars: &WITHOUT_BARS,
@@ -134,6 +142,7 @@ static REPORTS: [Report; 5] = [
     },
     Report {
         total: "doublet_total",
+        tags: &BOTH,
         sets: &DOUBLET_SETS,
         arrays: &DOUBLET_ARRAYS,
         without_bars: &DOUBLET_WITHOUT_BARS,
@@ -141,6 +150,7 @@ static REPORTS: [Report; 5] = [
     },
     Report {
         total: "qd_unequal_total",
+        tags: &BOTH,
         sets: &QD_UNEQUAL_SETS,
         arrays: &QD_UNEQUAL_ARRAYS,
         without_bars: &QD_UNEQUAL_WITHOUT_BARS,
@@ -148,6 +158,7 @@ static REPORTS: [Report; 5] = [
     },
     Report {
         total: "qd_equal_total",
+        tags: &BOTH,
         sets: &QD_EQUAL_SETS,
         arrays: &QD_EQUAL_ARRAYS,
         without_bars: &QD_EQUAL_WITHOUT_BARS,
@@ -155,10 +166,19 @@ static REPORTS: [Report; 5] = [
     },
     Report {
         total: "qd_dynamic_total",
+        tags: &BOTH,
         sets: &QD_DYNAMIC_SETS,
         arrays: &QD_DYNAMIC_ARRAYS,
         without_bars: &QD_DYNAMIC_WITHOUT_BARS,
         invisible: &QD_DYNAMIC_INVISIBLE,
+    },
+    Report {
+        total: "qd_doublet_total",
+        tags: &["sc"],
+        sets: &QD_DOUBLET_SETS,
+        arrays: &QD_DOUBLET_ARRAYS,
+        without_bars: &QD_DOUBLET_WITHOUT_BARS,
+        invisible: &QD_DOUBLET_INVISIBLE,
     },
 ];
 
@@ -877,6 +897,141 @@ const QD_DYNAMIC_WITHOUT_BARS: [(&str, &str); 6] = [
     ),
 ];
 
+/// The SA-3 of doublets' QD point's sets, SC alone.
+const QD_DOUBLET_SETS: [&str; 11] = [
+    "qd_doublet_point",
+    "qd_doublet_zc",
+    "qd_doublet_b",
+    "qd_doublet_straight",
+    "qd_doublet_responses",
+    "qd_doublet_b_shares",
+    "qd_doublet_multiplier",
+    "qd_doublet_skeleton",
+    "qd_doublet_third",
+    "qd_doublet_couplings",
+    "qd_doublet_total",
+];
+
+/// The SA-3 of doublets' QD point's arrays with a bar, as
+/// [`QD_EQUAL_ARRAYS`], SC alone.
+const QD_DOUBLET_ARRAYS: [(&str, &str, Layout); 16] = [
+    ("qd_doublet_b", "qd_doublet_b", Layout::Beside { parts: 1 }),
+    (
+        "qd_doublet_b_shares",
+        "qd_doublet_b_shares",
+        Layout::Beside { parts: 4 },
+    ),
+    ("qd_doublet_zc", "qd_doublet_zcx", Layout::Halves),
+    (
+        "qd_doublet_responses",
+        "qd_doublet_responses_zx",
+        Layout::Halves,
+    ),
+    (
+        "qd_doublet_responses",
+        "qd_doublet_responses_zcx_from_b",
+        Layout::Halves,
+    ),
+    (
+        "qd_doublet_responses",
+        "qd_doublet_responses_zetax",
+        Layout::Halves,
+    ),
+    (
+        "qd_doublet_skeleton",
+        "qd_doublet_skeleton_adjoint",
+        Layout::Fifths,
+    ),
+    (
+        "qd_doublet_skeleton",
+        "qd_doublet_skeleton_relaxed",
+        Layout::Fifths,
+    ),
+    (
+        "qd_doublet_skeleton",
+        "qd_doublet_skeleton_relaxed_moved",
+        Layout::Fifths,
+    ),
+    (
+        "qd_doublet_skeleton",
+        "qd_doublet_skeleton_root",
+        Layout::Fifths,
+    ),
+    (
+        "qd_doublet_skeleton",
+        "qd_doublet_skeleton_root_moved",
+        Layout::Fifths,
+    ),
+    (
+        "qd_doublet_straight",
+        "qd_doublet_straight",
+        Layout::Rows {
+            width: 6,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_doublet_multiplier",
+        "qd_doublet_multiplier",
+        Layout::Rows {
+            width: 11,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_doublet_third",
+        "qd_doublet_third",
+        Layout::Rows {
+            width: 6,
+            at: 0,
+            terms: 7,
+        },
+    ),
+    (
+        "qd_doublet_total",
+        "qd_doublet_total",
+        Layout::Rows {
+            width: 10,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_doublet_total",
+        "qd_doublet_total_couplings",
+        Layout::Halves,
+    ),
+];
+
+/// The SA-3 of doublets' QD point's arrays with no bar of their own, as
+/// [`QD_EQUAL_WITHOUT_BARS`].
+const QD_DOUBLET_WITHOUT_BARS: [(&str, &str); 4] = [
+    (
+        "qd_doublet_point_fd.npy",
+        "a five-point difference of the inputs, t_A's check, no bar",
+    ),
+    (
+        "qd_doublet_zc_ladder_",
+        "zcx's ladder and rounding, the bar zcx's own",
+    ),
+    (
+        "qd_doublet_couplings_first_",
+        "the first differences' ladder, each rung's; the bar the record's σ through the \
+         Richardson step, which the total's couplings carry",
+    ),
+    (
+        "qd_doublet_couplings_second_",
+        "the second differences' ladder, each rung's; the bar the record's σ through the \
+         Richardson step, which the total's couplings carry",
+    ),
+];
+
+/// The SA-3 of doublets' QD point's arrays within ten bars, as
+/// [`QD_UNEQUAL_INVISIBLE`].
+const QD_DOUBLET_INVISIBLE: [Invisible; 0] = [];
+
 /// The QD point at dynamic weights' arrays within ten bars, as
 /// [`QD_UNEQUAL_INVISIBLE`].
 const QD_DYNAMIC_INVISIBLE: [Invisible; 4] = [
@@ -1091,7 +1246,7 @@ fn visibility(value: &[f64], bar: &[f64]) -> f64 {
 /// Every array's visibility at `set`'s point, by name.
 fn visibilities(set: &Report) -> Vec<(String, f64)> {
     let mut out = Vec::new();
-    for (_, tag) in SCHEMES {
+    for tag in set.tags {
         for &array in set.arrays {
             for (n, v, b) in split(array, tag) {
                 out.push((n, visibility(&v, &b)));
