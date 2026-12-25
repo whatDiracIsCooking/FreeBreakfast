@@ -1,0 +1,82 @@
+{
+  "guard": {
+    "e_corr_sc": [
+      -0.01817272132379602
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_doublet_point.json": "1dabc5bd9b47f75103cd3f24691d96bda1dbeab82684670cf3a7a885ccca32dd",
+    "tests/data/nevpt2_cubic_point/qd_doublet_straight_sc.npy": "4f2796059feaee273cd8924e4fff9d79759e985f46b05a5f9499a495b20292bb"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_doublet_straight_device::writes_the_difference_references --test-threads=1",
+    "revision": "695dcefd7cfd-dirty"
+  },
+  "record": {
+    "case": "water_cation_skew_sto3g",
+    "columns": [
+      "value",
+      "error",
+      "ratio",
+      "d_h",
+      "d_2h",
+      "d_4h"
+    ],
+    "directions": "each seed's in-plane part, not normalized",
+    "epsilon_g": 1e-12,
+    "files": [
+      "qd_doublet_straight_sc.npy"
+    ],
+    "h": {
+      "sc": [
+        0.0001220703125,
+        0.0001220703125,
+        0.0001220703125
+      ]
+    },
+    "reach": 0.00625,
+    "rungs": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sc_widths": {
+      "of": "the least √(2 N / N″) over every root's own SC norms along the triple's lines and straight::spanned's",
+      "w": [
+        0.009158363471025438,
+        0.007421274815504138,
+        0.007298828324914177
+      ]
+    },
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "sigma_e": 2e-15,
+    "symmetric": 1e-10,
+    "triples": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ]
+    ],
+    "weights": [
+      0.3333333333333333,
+      0.3333333333333333,
+      0.3333333333333333
+    ]
+  }
+}

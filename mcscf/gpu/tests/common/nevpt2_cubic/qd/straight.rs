@@ -19,7 +19,8 @@
 //! - **The lines** ([`lines`]): t_a = Σ_A a_A t_A over the point's
 //!   tangents (`Point::along`), ċ every root's as the tangents carry it,
 //!   at equal weights the pairs' rotation θ among it, at dynamic weights
-//!   the weight slot ẇ after it.
+//!   the weight slot ẇ after it. At the Cs doublet point each line keeps
+//!   the point's irreps, its parts across them zeroed ([`across`]).
 //! - **The third** ([`straight_third`]): the one-root's mixed third
 //!   central difference over I + α t_a + β t_b + γ t_c, the eight corners
 //!   at s = h, 2h and 4h, coincident corners taken once; R = D(h) + (D(h)
@@ -62,8 +63,8 @@ use super::super::super::qd_point::ledger;
 use super::super::super::water::{BATCH, Contraction};
 use super::super::point::PC_FLOOR;
 use super::super::straight::{Line, Lines, RUNGS, SIGMA_E, Third};
-use super::b;
-use super::point::{Point, Qd};
+use super::point::{self, Point, Qd};
+use super::{b, lx};
 
 /// The pairing ⟨t_a, ∇F⟩'s own rounding, ε_g, a bound: the pairing is
 /// about 4e-2 over sums of n_aux n_mo² terms, so 1e-12 is a hundred ulps
@@ -90,6 +91,15 @@ pub struct Value {
 /// The line along the coordinate direction `d` at `p`: t_d, raw, ẇ after
 /// the roots' ċ at dynamic weights.
 fn line(p: &Point, d: &[f64]) -> Line {
+    let mut l = raw_line(p, d);
+    if p.case.name == point::DOUBLET_SA3.name {
+        across_irreps(p, &mut l);
+    }
+    l
+}
+
+/// [`line`] before the irreps are kept.
+fn raw_line(p: &Point, d: &[f64]) -> Line {
     let t = p.along(d);
     let mut c = t.c_dot;
     c.extend(t.w_dot);
@@ -98,6 +108,45 @@ fn line(p: &Point, d: &[f64]) -> Line {
         b: t.b_dot,
         c,
     }
+}
+
+/// `l`'s parts across the point's irreps zeroed (`b::cross_irrep`'s
+/// rule): ḣ_pq at orbitals p, q of different irreps (`b::orbital_irreps`;
+/// h is totally symmetric, so its tangent along an in-plane line keeps
+/// h_MO's blocks, where Ḃ_pq,Q pairs such p, q with the other irrep's
+/// aux functions and is left whole), and each root's ċ over the other
+/// irrep's determinants, the θ of a pair across the irreps among them.
+/// Hands back the largest |part| zeroed of the largest |ḣ| or |ċ|.
+fn across_irreps(p: &Point, l: &mut Line) -> f64 {
+    let m = p.water.n_mo;
+    let irrep = b::orbital_irreps(p);
+    let cross = b::cross_irrep(p);
+    let count = lx::blocks(p)[0];
+    let (mut zeroed, mut largest) = (0.0_f64, 0.0_f64);
+    let mut keep = |x: &mut f64, across: bool| {
+        largest = largest.max(x.abs());
+        if across {
+            zeroed = zeroed.max(x.abs());
+            *x = 0.0;
+        }
+    };
+    for i in 0..m {
+        for j in 0..m {
+            keep(&mut l.h[i * m + j], irrep[i] != irrep[j]);
+        }
+    }
+    for (k, x) in l.c[..p.roots.len()].iter_mut().enumerate() {
+        keep(x, cross[count + k]);
+    }
+    zeroed / largest
+}
+
+/// The largest |part| of the raw line along `d` across the point's irreps,
+/// of its largest |part|, which [`lines`] zeroes at the Cs doublet point
+/// (`point::DOUBLET_SA3`): the tangents' own solve where the line keeps
+/// the symmetry.
+pub fn across(p: &Point, d: &[f64]) -> f64 {
+    across_irreps(p, &mut raw_line(p, d))
 }
 
 /// The lines along the unit coordinate directions `(a, b, c)` at `p`.
