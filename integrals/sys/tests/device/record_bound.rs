@@ -18,14 +18,15 @@
 
 use crate::common;
 
-use common::{device, ledger, pinned, refusal};
+use common::{device, pinned, refusal};
 use fb_core_gpu::device::{Stream, part};
+use fb_core_gpu::testing;
 use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records, record_bound};
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn an_s_pairs_bound_is_its_closed_form_and_a_short_slice_is_refused() {
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let (alpha, beta, ca, cb) = (1.3, 0.4, 0.7, -0.9);

@@ -37,13 +37,14 @@
 //! changes no bit.
 
 use crate::common;
-use crate::one_electron_hessian::fast_tests;
+use fb_core::testing::fast_tests;
 
 use std::collections::BTreeMap;
 
 use common::{basis, displaced, fd, molecule, same_bits_on_one_and_eight_threads};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_core::primitives::max_abs;
 use fb_integrals_host::r_moment::{MAX_ORDER, components};
 use fb_integrals_host::r_moment_gradient::moment_gradient;
 use fb_integrals_host::r_moment_hessian::moment_hessian;
@@ -81,10 +82,6 @@ fn recipe(n: usize) -> Vec<f64> {
     (0..n * n)
         .map(|i| 1.0 / ((i % n + i / n) as f64 + 1.0))
         .collect()
-}
-
-fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
 /// `name` placed on `m`, primitive-normalized as the pipeline does.
@@ -244,6 +241,7 @@ fn writes_the_difference_references() {
         let m = molecule(xyz);
         for order in 1..=MAX_ORDER {
             let g = |by: f64, v: &[f64]| gradient(&placed(name, &displaced(&m, by, v)), order);
+            // FIRST_5 summed as the committed reference was, not as fb_core::stencil sums.
             let difference = DIRECTIONS
                 .iter()
                 .map(|&seed| {

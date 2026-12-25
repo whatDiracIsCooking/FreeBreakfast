@@ -134,15 +134,15 @@ use centres::{centres, density, gamma, seeded_factors};
 use fb_basis::molecule::Molecule;
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::unpack_lower;
 use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{CubicInto, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 use fb_integrals_sys::FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM;
 
@@ -234,16 +234,10 @@ fn bases(m: &Molecule, (orbital, aux): (&str, &str)) -> (BasisSet, BasisSet) {
 
 /// The metric (P|Q), square, column-major.
 fn metric(aux: &BasisSet) -> Vec<f64> {
-    let packed = fb_integrals_host::df_metric::metric(aux);
     let q = aux.nao_sphe() as usize;
-    let mut m = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            m[p + q * r] = v;
-            m[r + q * p] = v;
-        }
-    }
+    let mut m = fb_integrals_host::df_metric::metric(aux);
+    m.resize(q * q, 0.0);
+    unpack_lower(q, &mut m);
     m
 }
 
@@ -615,12 +609,7 @@ fn plan(case: &Case, m: &Molecule, (orbitals, pairs): (&[f64], &[f64]), cubic: b
     let o = case.n_occ;
     let least = EriManager::three_center_least(&dims, &aux, (o, o), 1, 1);
     let bus = Arc::new(Run {
-        ledger: Ledger::new(
-            Caps::read(&[0], &[None], None, Backing::Real).unwrap(),
-            Backing::Real,
-            vec![0],
-            false,
-        ),
+        ledger: testing::ledger(&[0]).unwrap(),
         locks: Locks::new(&[0]),
         shared: Shared {
             metric: metric(&aux),
@@ -647,7 +636,7 @@ fn plan(case: &Case, m: &Molecule, (orbitals, pairs): (&[f64], &[f64]), cubic: b
 
 fn largest(v: &[f64]) -> f64 {
     assert!(v.iter().all(|x| x.is_finite()), "not finite");
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
+    fb_core::primitives::max_abs(v)
 }
 
 fn sum(a: &[f64], b: &[f64]) -> Vec<f64> {

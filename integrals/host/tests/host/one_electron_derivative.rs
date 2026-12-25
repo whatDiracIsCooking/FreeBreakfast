@@ -14,13 +14,14 @@
 //! its own primitive sums, so within 1e-12 of the matrix's largest entry.
 
 use crate::common;
-use crate::one_electron_hessian::fast_tests;
+use fb_core::testing::fast_tests;
 
 use std::ops::Range;
 
 use common::same_bits_on_one_and_eight_threads;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_core::primitives::max_abs;
 use fb_core::types::Double3;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -66,34 +67,6 @@ fn orbital(name: &str, m: &Molecule) -> BasisSet {
         .expect("the basis covers the molecule")
 }
 
-/// A symmetric `n × n` matrix of uniform entries in [-1, 1), from a fixed
-/// seed (splitmix64).
-fn random_symmetric(n: usize) -> Vec<f64> {
-    let mut state: u64 = 0x2146;
-    let mut next = || {
-        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-    };
-    let mut w = vec![0.0; n * n];
-    for j in 0..n {
-        for i in 0..=j {
-            let v = next();
-            w[i + n * j] = v;
-            w[j + n * i] = v;
-        }
-    }
-    w
-}
-
-/// The largest magnitude of `v`.
-fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
 /// The runs each case takes: each atom alone, then every atom.
 fn runs(natom: usize) -> Vec<Range<usize>> {
     let mut runs: Vec<Range<usize>> = (0..natom).map(|a| a..a + 1).collect();
@@ -113,7 +86,7 @@ fn check(
     for name in SETS {
         let basis = orbital(name, &m);
         let n = basis.nao_sphe() as usize;
-        let w = random_symmetric(n);
+        let w = common::random_symmetric(0x2146, n);
         let want = gradient(&basis, &w);
         let scale = max_abs(&want);
         for run in runs(m.atoms().len()) {

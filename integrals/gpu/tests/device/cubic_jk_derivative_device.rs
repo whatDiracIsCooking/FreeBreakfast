@@ -45,14 +45,15 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::testing::Seeded;
 use fb_core::testing::fast_tests;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{part, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, ResidentScratch};
 
 /// The bar against the gradient pass, relative to the largest half.
@@ -370,14 +371,6 @@ struct Found {
     three_center: Vec<f64>,
 }
 
-/// A seeded value in `[-½, ½)`.
-fn seeded(state: &mut u64) -> f64 {
-    *state = state
-        .wrapping_mul(6_364_136_223_846_793_005)
-        .wrapping_add(1_442_695_040_888_963_407);
-    (*state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
-}
-
 /// The water in an orbital set, its fit and the seeded left factors.
 struct Water {
     basis: BasisSet,
@@ -397,18 +390,12 @@ fn water(orbital: &str) -> Water {
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let nk = dims.n_ao * K;
-    let mut state = 2800;
-    let lefts: Vec<f64> = (0..nk * LEFTS).map(|_| seeded(&mut state)).collect();
+    let mut stream = Seeded::lcg64(2800);
+    let lefts: Vec<f64> = (0..nk * LEFTS).map(|_| 0.5 * stream.next_f64()).collect();
     Water {
         basis,
         aux,
@@ -423,9 +410,8 @@ fn run(
     job: Job,
     (mem_per_gpu, least_atoms, least_cols): (Option<u64>, usize, usize),
 ) -> Found {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, vec![0], false),
+        ledger: testing::ledger(&[0]).unwrap(),
         locks: Locks::new(&[0]),
         shared: Shared {
             basis: w.basis.clone(),
@@ -459,7 +445,7 @@ fn run(
 fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
     assert!(a.iter().all(|v| v.is_finite()), "not finite");
     let off = (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    (off, b.iter().fold(0.0_f64, |m, v| m.max(v.abs())))
+    (off, max_abs(b))
 }
 
 /// The water in STO-3G: every check of the module's list, the family's
@@ -501,7 +487,7 @@ fn check(w: &Water) {
     };
     let traced: Vec<f64> = (0..n3).map(|z| 2.0 * dot(0, 0, z)).collect();
     let (off, largest) = worst(&traced, &g);
-    let half = wide.v.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let half = max_abs(&wide.v);
     println!("against the gradient: max |g| = {largest:.3e}, max |V| = {half:.3e}, off {off:.2e}");
     assert!(largest > 1e-2, "the gradient is not empty");
     assert!(

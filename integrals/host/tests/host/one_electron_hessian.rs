@@ -43,6 +43,8 @@ use std::collections::BTreeMap;
 use common::{displaced, fd, random_symmetric, same_bits_on_one_and_eight_threads, skew_water};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_core::primitives::max_abs;
+use fb_core::testing::fast_tests;
 use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
@@ -125,11 +127,6 @@ fn orbital(name: &str, m: &Molecule) -> BasisSet {
         .primitive_normalized()
         .place(m)
         .expect("the basis covers the molecule")
-}
-
-/// The largest magnitude of `v`.
-fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
 /// A bound on V's gradient's terms apart: each nucleus's attraction alone,
@@ -243,12 +240,6 @@ fn the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz() {
     check(Integral::V, SETS[1]);
 }
 
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-pub(crate) fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
-}
-
 /// The generator (`docs/testing.md`, "Finite-difference references are
 /// generated, not recomputed"): for each integral and set, the gradient at
 /// the skew water, the guard's value, and its five-point central
@@ -273,6 +264,7 @@ fn writes_the_difference_references() {
         let w = random_symmetric(SEED, orbital(name, &m).nao_sphe() as usize);
         for integral in [Integral::S, Integral::T, Integral::V] {
             let g = |by: f64, v: &[f64]| integral.gradient(name, &displaced(&m, by, v), &w);
+            // FIRST_5 summed as the committed reference was, not as fb_core::stencil sums.
             let difference = DIRECTIONS
                 .iter()
                 .map(|&seed| {

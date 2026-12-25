@@ -42,14 +42,14 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{EriDims, EriManager, Store};
 
 /// One of the reference's cases.
@@ -411,18 +411,11 @@ fn run_on(
     let (basis, aux) = bases(molecule);
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis,
@@ -451,7 +444,7 @@ fn run_on(
 fn bar(molecule: &Molecule, case: &Case) -> (f64, f64) {
     let (basis, aux) = bases(molecule);
     let dims = EriDims::count(&basis, Some(&aux));
-    let largest = case.z.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let largest = max_abs(&case.z);
     let unit = (dims.n_aux * dims.n_ao) as f64 * f64::EPSILON;
     (unit * largest, largest)
 }
@@ -459,9 +452,7 @@ fn bar(molecule: &Molecule, case: &Case) -> (f64, f64) {
 /// The largest difference of `a` from `b`.
 fn worst(a: &[f64], b: &[f64]) -> f64 {
     assert!(a.iter().all(|v| v.is_finite()), "not finite");
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
+    fb_core::testing::max_abs_diff(a, b)
 }
 
 /// Against PySCF at the seeded store and at the DF-RHF store, the sum over

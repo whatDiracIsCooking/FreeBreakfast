@@ -23,6 +23,7 @@ use crate::common;
 
 use common::{basis, data, random_symmetric, same_bits_on_one_and_eight_threads};
 use fb_basis::BasisSet;
+use fb_core::primitives::{max_abs, permuted};
 use fb_integrals_host::s_overlap_gradient::{overlap_gradient, overlap_half_gradient};
 
 const DIR: &str = "s_overlap_half_gradient";
@@ -41,14 +42,6 @@ fn read(file: &str) -> Vec<f64> {
     fb_io::npy::read_npy(&data(DIR, &format!("{STEM}_{file}.npy")))
         .expect("the reference reads")
         .data
-}
-
-fn transpose(a: &[f64], n: usize) -> Vec<f64> {
-    (0..n * n).map(|i| a[(i % n) * n + i / n]).collect()
-}
-
-fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
 /// `got` against `want` within `bar` of `max |want|`, the error printed.
@@ -77,7 +70,10 @@ fn the_bra_and_the_ket_halves_are_the_whole() {
     let a = read("a");
     let split: Vec<f64> = overlap_half_gradient(&basis, &a)
         .iter()
-        .zip(overlap_half_gradient(&basis, &transpose(&a, n)))
+        .zip(overlap_half_gradient(
+            &basis,
+            &permuted(&a, &[n, n], &[1, 0]),
+        ))
         .map(|(bra, ket)| bra + ket)
         .collect();
     within(
@@ -118,7 +114,11 @@ fn the_atoms_sum_is_not_zero_at_an_antisymmetric_a() {
     let basis = h2co();
     let n = basis.nao_sphe() as usize;
     let a = read("a");
-    let antisymmetric: Vec<f64> = a.iter().zip(transpose(&a, n)).map(|(x, y)| x - y).collect();
+    let antisymmetric: Vec<f64> = a
+        .iter()
+        .zip(permuted(&a, &[n, n], &[1, 0]))
+        .map(|(x, y)| x - y)
+        .collect();
     let g = overlap_half_gradient(&basis, &antisymmetric);
     let reference = read("g");
     let sum = |g: &[f64], k: usize| g.iter().skip(k).step_by(3).sum::<f64>();

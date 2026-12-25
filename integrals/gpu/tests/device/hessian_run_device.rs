@@ -27,14 +27,14 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::unpack_lower;
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{EriDims, EriManager, HessianInto, ResidentScratch, Store};
 
 /// The seed of the stores.
@@ -88,30 +88,17 @@ fn bases(m: &Molecule) -> (BasisSet, BasisSet) {
 
 /// The metric (P|Q), square, column-major.
 fn metric(aux: &BasisSet) -> Vec<f64> {
-    let packed = fb_integrals_host::df_metric::metric(aux);
     let q = aux.nao_sphe() as usize;
-    let mut m = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            m[p + q * r] = v;
-            m[r + q * p] = v;
-        }
-    }
+    let mut m = fb_integrals_host::df_metric::metric(aux);
+    m.resize(q * q, 0.0);
+    unpack_lower(q, &mut m);
     m
 }
 
-/// `len` seeded numbers in ±½.
+/// `len` seeded numbers in ±½ (xorshift64).
 fn seeded(seed: u64, len: usize) -> Vec<f64> {
-    let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-    (0..len)
-        .map(|_| {
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
-            (s >> 11) as f64 / (1u64 << 53) as f64 - 0.5
-        })
-        .collect()
+    let mut stream = fb_core::testing::Seeded::xorshift64(seed);
+    (0..len).map(|_| 0.5 * stream.next_f64()).collect()
 }
 
 /// Every store's host data: the slab, its factors `[L | R]` one after the
@@ -414,7 +401,7 @@ impl Step<Run> for Probe {
 
 fn largest(v: &[f64]) -> f64 {
     assert!(v.iter().all(|x| x.is_finite()), "not finite");
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
+    fb_core::primitives::max_abs(v)
 }
 
 /// A run of seven general stores against each store's own
@@ -434,12 +421,7 @@ fn a_run_of_general_stores_is_each_stores_own_hessian() {
     let least = EriManager::three_center_least(&dims, &aux, widest, PAIRS, 1);
     let slice = (3 * basis.natoms() as usize).pow(2);
     let bus = Arc::new(Run {
-        ledger: Ledger::new(
-            Caps::read(&[0], &[None], None, Backing::Real).unwrap(),
-            Backing::Real,
-            vec![0],
-            false,
-        ),
+        ledger: testing::ledger(&[0]).unwrap(),
         locks: Locks::new(&[0]),
         shared: Shared {
             metric: metric(&aux),

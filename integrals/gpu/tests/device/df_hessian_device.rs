@@ -111,15 +111,15 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, symmetrize, unpack_lower};
 use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{part, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
     CrossSide, EriDims, EriManager, GradientInto, HessianInto, Localized, ResidentScratch, Store,
 };
@@ -839,18 +839,11 @@ fn run_full(
     let (n, q) = (dims.n_ao, dims.n_aux);
     let c = c.map_or_else(|| c_of(n, N_OCC), <[f64]>::to_vec);
     let n_occ = c.len() / n;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis,
@@ -908,7 +901,7 @@ fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
         .iter()
         .zip(b)
         .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    (off, b.iter().fold(0.0_f64, |m, v| m.max(v.abs())))
+    (off, max_abs(b))
 }
 
 /// The least `[eri] mem_per_gpu` of water's plan.
@@ -1193,15 +1186,6 @@ fn aux_of(m: &Molecule) -> BasisSet {
         .unwrap()
 }
 
-/// The largest `|a − aᵀ|` of a square `n × n`.
-fn asymmetry(a: &[f64], n: usize) -> f64 {
-    (0..n)
-        .flat_map(|x| (0..n).map(move |y| (x, y)))
-        .fold(0.0_f64, |m, (x, y)| {
-            m.max((a[x * n + y] - a[y * n + x]).abs())
-        })
-}
-
 /// Coulomb's and exchange's explicit two-electron terms against PySCF's,
 /// and the cross terms alone against the reference's, within 1e-9
 /// hartree/bohr²; each term's asymmetry within 1e-12 of its largest
@@ -1233,7 +1217,7 @@ fn explicit_terms_match_pyscf_on_a_skew_water_and_formaldehyde() {
                 .collect();
             let (off, largest) = worst(&term, want);
             let (cross_off, cross_largest) = worst(&out.cross[k], cross_want);
-            let asym = asymmetry(&term, n3);
+            let asym = symmetrize(&mut term.clone(), n3);
             println!(
                 "{name} {what}: max |term| {largest:.3e}, against PySCF {off:.2e}; max |cross| \
                  {cross_largest:.3e}, against the reference {cross_off:.2e}; asymmetry \
@@ -1768,18 +1752,11 @@ fn store_on(devices: &[i32], mem_per_gpu: Option<u64>, pieces: bool) -> StoreFou
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis,

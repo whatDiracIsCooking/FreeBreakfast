@@ -12,19 +12,15 @@
 //! `tests/host/r_moment_gradient.rs`'.
 
 use crate::common;
-use crate::one_electron_hessian::fast_tests;
+use fb_core::testing::fast_tests;
 
 use common::{BAR, basis, data, same_bits_on_one_and_eight_threads};
-use fb_core::primitives::{binomial, lower_index};
+use fb_core::primitives::{binomial, lower_index, max_abs};
 use fb_integrals_host::r_moment::{MAX_ORDER, components, moment_into, moment_via_cartesian};
 use fb_integrals_host::s_overlap::overlap;
 
 /// The references' origin, bohr: `reference.py`'s `ORIGIN`.
 const ORIGIN: [f64; 3] = [0.7, -0.4, 0.25];
-
-fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
 
 /// The moments of `order` about `origin`, one full `n × n` matrix per
 /// component.

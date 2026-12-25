@@ -64,10 +64,13 @@ use common::{cut, fd};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::{max_abs, sum_rule};
+use fb_core::testing::Seeded;
 use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
-use fb_core_gpu::device::{DeviceSlice, Stream};
+use fb_core_gpu::budget::{Budget, DeviceBuf};
+use fb_core_gpu::device::Stream;
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
@@ -161,21 +164,6 @@ fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
     atom_of
 }
 
-/// A real ledger on device 0, for the buffers.
-fn ledger() -> Ledger {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
-
-/// `data` uploaded into a device buffer.
-fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, data: &[T]) -> DeviceBuf<T> {
-    let mut host = budget.pinned::<T>(0, data.len());
-    host.copy_from_slice(data);
-    let mut d = budget.device::<T>(0, data.len());
-    drop(stream.upload(&mut d, host).unwrap().sync().unwrap());
-    d
-}
-
 /// One shell pair of a class: its record range, its shells' first
 /// spherical functions and their atoms.
 struct Pair {
@@ -233,7 +221,7 @@ impl Geometry {
                 h_shells[centre_at(n_shell, n_prim, axis) + s] = x;
             }
         }
-        let d_shells = device(budget, stream, &h_shells);
+        let d_shells = testing::upload(budget, 0, stream, &h_shells).unwrap();
 
         let mut ls: Vec<(i32, i32)> = Vec::new();
         let mut by_class: Vec<Vec<(u32, u32)>> = Vec::new();
@@ -341,7 +329,7 @@ impl Geometry {
             n_atom: basis.natoms() as usize,
             classes,
             n_aux_rec,
-            aux: device(budget, stream, &h_aux),
+            aux: testing::upload(budget, 0, stream, &h_aux).unwrap(),
             aux_shells,
         }
     }
@@ -437,8 +425,7 @@ impl Geometry {
                 );
             }
         }
-        let host = budget.pinned::<f64>(0, g.len());
-        stream.download(host, &g).unwrap().sync().unwrap().to_vec()
+        testing::download(budget, 0, stream, &g).unwrap()
     }
 
     /// `Σ_mnP Γ_mnP d²(mn|P)/dR_x dR_y`, `3 n_atom × 3 n_atom`, through
@@ -492,38 +479,14 @@ impl Geometry {
                 );
             }
         }
-        let host = budget.pinned::<f64>(0, h.len());
-        stream.download(host, &h).unwrap().sync().unwrap().to_vec()
+        testing::download(budget, 0, stream, &h).unwrap()
     }
 }
 
 /// `Γ`, `n_ao × n_ao × n_aux` uniform in [-1, 1) from [`SEED`], with no
 /// symmetry in `(m, n)`.
 fn gamma(len: usize) -> Vec<f64> {
-    uniform(SEED, len)
-}
-
-/// A unit direction over the `n` nuclear coordinates, uniform in [-1, 1)
-/// from `seed` before it is scaled: every atom moves, along a skew axis.
-fn direction(seed: u64, n: usize) -> Vec<f64> {
-    let v = uniform(seed, n);
-    let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-    v.into_iter().map(|x| x / norm).collect()
-}
-
-/// `len` numbers uniform in [-1, 1) from `seed` (splitmix64).
-fn uniform(seed: u64, len: usize) -> Vec<f64> {
-    let mut state = seed;
-    (0..len)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * ((z >> 11) as f64 / (1u64 << 53) as f64) - 1.0
-        })
-        .collect()
+    Seeded::splitmix64(SEED).uniform(len)
 }
 
 /// This file's finite-difference reference (`tests/data/`).
@@ -566,11 +529,6 @@ fn displaced(m: &Molecule, by: f64, v: &[f64]) -> Molecule {
     moved(m, &at)
 }
 
-/// The largest of `x`'s magnitudes.
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
-}
-
 /// The analytic second derivative along each direction against the
 /// committed difference of the gradient, each row's sum over the atoms,
 /// and the guard, for `label`'s case.
@@ -579,13 +537,13 @@ fn check(label: &str) {
     let case = case(label);
     let (_, molecule, names) = case;
     let reference = fd::read(TEST, &TAKEN, &key(case));
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let m = molecule();
     let here = Geometry::new(&budget, &stream, &m, names);
     let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
-    let d_gamma = device(&budget, &stream, &gamma);
+    let d_gamma = testing::upload(&budget, 0, &stream, &gamma).unwrap();
     let terms = (here.n_ao * here.n_ao * here.n_aux) as f64;
     let n = 3 * here.n_atom;
 
@@ -595,7 +553,7 @@ fn check(label: &str) {
     let g: Vec<f64> = (0..n)
         .map(|x| (0..3).map(|r| g_centres[r * n + x]).sum())
         .collect();
-    let g_unit = f64::EPSILON * terms.sqrt() * largest(&g_centres);
+    let g_unit = f64::EPSILON * terms.sqrt() * max_abs(&g_centres);
     let moved_by = g
         .iter()
         .zip(&reference.value)
@@ -621,23 +579,15 @@ fn check(label: &str) {
     // difference of the gradient along v.
     let mut worst = 0.0_f64;
     for (seed, want) in DIRECTIONS.iter().zip(&reference.difference) {
-        let v = direction(*seed, n);
+        let v = fd::direction(*seed, n);
         for y in 0..n {
             let hv: f64 = (0..n).map(|x| got[x * n + y] * v[x]).sum();
             worst = worst.max((hv - want[y]).abs());
         }
     }
-    let largest_h = largest(&got);
-    let largest_sum = (0..n)
-        .flat_map(|y| (0..3).map(move |k| (y, k)))
-        .map(|(y, k)| {
-            (0..here.n_atom)
-                .map(|a| got[(3 * a + k) * n + y])
-                .sum::<f64>()
-                .abs()
-        })
-        .fold(0.0_f64, f64::max);
-    let scale = largest(&centres);
+    let largest_h = max_abs(&got);
+    let largest_sum = sum_rule(&got, n);
+    let scale = max_abs(&centres);
     let unit = f64::EPSILON * terms.sqrt() * scale;
     println!(
         "{label} {} / {}: seed {SEED:#x}, directions {DIRECTIONS:#x?}, guard moved \
@@ -694,7 +644,7 @@ fn writes_the_difference_references() {
         return;
     }
     check_library().expect("the library is the bindings'");
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let mut cases = std::collections::BTreeMap::new();
@@ -703,16 +653,17 @@ fn writes_the_difference_references() {
         let m = molecule();
         let here = Geometry::new(&budget, &stream, &m, names);
         let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
-        let d_gamma = device(&budget, &stream, &gamma);
+        let d_gamma = testing::upload(&budget, 0, &stream, &gamma).unwrap();
         let value = |by: f64, v: &[f64]| {
             Geometry::new(&budget, &stream, &displaced(&m, by, v), names)
                 .gradient(&budget, &stream, &d_gamma, false)
         };
         let n = 3 * here.n_atom;
+        // FIRST_5 summed as the committed reference was, not as fb_core::stencil sums.
         let difference = DIRECTIONS
             .iter()
             .map(|&seed| {
-                let v = direction(seed, n);
+                let v = fd::direction(seed, n);
                 let (plus, minus) = (value(H, &v), value(-H, &v));
                 let (far_plus, far_minus) = (value(2.0 * H, &v), value(-2.0 * H, &v));
                 (0..n)
@@ -739,7 +690,7 @@ fn writes_the_difference_references() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_stray_atom_is_refused_before_anything_is_enqueued() {
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let here = Geometry::new(&budget, &stream, &water(), ("cc-pvdz", "cc-pvdz-jkfit"));
@@ -752,7 +703,13 @@ fn a_stray_atom_is_refused_before_anything_is_enqueued() {
     let mut h_cells = budget.pinned::<i32>(0, one.len());
     h_cells.copy_from_slice(&one);
     let mut d_cells = budget.device::<i32>(0, one.len());
-    let d_gamma = device(&budget, &stream, &gamma(here.n_ao * here.n_ao * here.n_aux));
+    let d_gamma = testing::upload(
+        &budget,
+        0,
+        &stream,
+        &gamma(here.n_ao * here.n_ao * here.n_aux),
+    )
+    .unwrap();
     let n = 3 * here.n_atom;
     let mut h = budget.device::<f64>(0, n * n);
     stream.zero(&mut h).unwrap();
@@ -781,8 +738,7 @@ fn a_stray_atom_is_refused_before_anything_is_enqueued() {
         message.contains("fb_three_center_hessian_class: cell 0's aux atom 3"),
         "{message}"
     );
-    let host = budget.pinned::<f64>(0, h.len());
-    let h = stream.download(host, &h).unwrap().sync().unwrap().to_vec();
+    let h = testing::download(&budget, 0, &stream, &h).unwrap();
     assert!(h.iter().all(|&v| v == 0.0), "nothing was added: {h:?}");
 }
 

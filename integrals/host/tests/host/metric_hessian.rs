@@ -34,6 +34,7 @@ use std::collections::BTreeMap;
 use common::{displaced, fd, random_symmetric, same_bits_on_one_and_eight_threads, skew_water};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_core::primitives::max_abs;
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 
@@ -63,11 +64,6 @@ fn aux(name: &str, m: &Molecule) -> BasisSet {
         .primitive_normalized()
         .place(m)
         .expect("the aux basis covers the molecule")
-}
-
-/// The largest magnitude of `v`.
-fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
 #[test]
@@ -131,6 +127,7 @@ fn writes_the_difference_references() {
     for name in SETS {
         let w = random_symmetric(SEED, aux(name, &m).nao_sphe() as usize);
         let g = |by: f64, v: &[f64]| metric_gradient(&aux(name, &displaced(&m, by, v)), &w);
+        // FIRST_5 summed as the committed reference was, not as fb_core::stencil sums.
         let difference = DIRECTIONS
             .iter()
             .map(|&seed| {

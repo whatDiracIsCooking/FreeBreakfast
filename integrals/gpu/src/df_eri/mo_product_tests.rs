@@ -32,8 +32,9 @@
     reason = "a test's small host arrays, outside any step's body"
 )]
 
-use fb_core_gpu::budget::{Backing, Caps, Ledger};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core::primitives::{lower_index, triangle_len};
+use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::testing;
 
 use super::mo_product::{Kind, product};
 use super::{EriManager, GPU0, GpuState};
@@ -50,8 +51,7 @@ fn value(seed: usize) -> f64 {
 
 /// The packed pair of `p` and `q`.
 fn tri(p: usize, q: usize) -> usize {
-    let (hi, lo) = (p.max(q), p.min(q));
-    hi * (hi + 1) / 2 + lo
+    lower_index(p.max(q), p.min(q))
 }
 
 /// The products of the seeded blocks on `n_gpus` logical GPUs of device 0
@@ -63,7 +63,7 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
     let lens = EriManager::mo_store_lens(AUX, (o, v)).unwrap();
     let [oo, vo, vv]: [Vec<f64>; 3] =
         std::array::from_fn(|k| (0..lens[k]).map(|i| value(1000 * k + i)).collect());
-    let (n_oo, n_vv) = (o * (o + 1) / 2, v * (v + 1) / 2);
+    let (n_oo, n_vv) = (triangle_len(o), triangle_len(v));
     // (pq|Q) over every orbital, occupied first.
     let mo = |p: usize, q: usize, r: usize| -> f64 {
         match (p < o, q < o) {
@@ -75,8 +75,7 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
     };
     let gpus: Vec<_> = (0..n_gpus).map(|g| GpuResources::new(g, 0)).collect();
     let mut held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
-    let caps = Caps::read(&vec![0; n_gpus], &vec![None; n_gpus], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0; n_gpus], false);
+    let ledger = testing::ledger(&vec![0; n_gpus]).unwrap();
     let budget = ledger.budget("test");
     let mut state: Vec<GpuState> = (0..n_gpus)
         .map(|g| GpuState {
@@ -89,28 +88,10 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
         .collect();
     let mut refs: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
     let up = |refs: &[&mut GpuResources], host: &[f64]| {
-        let mut d = budget.device::<f64>(GPU0, host.len());
-        let mut staged = budget.pinned::<f64>(GPU0, host.len());
-        staged.copy_from_slice(host);
-        drop(
-            refs[GPU0]
-                .stream()
-                .upload(&mut d, staged)
-                .unwrap()
-                .sync()
-                .unwrap(),
-        );
-        d
+        testing::upload(&budget, GPU0, refs[GPU0].stream(), host).unwrap()
     };
     let down = |refs: &[&mut GpuResources], d: &fb_core_gpu::budget::DeviceBuf<f64>| {
-        let back = budget.pinned::<f64>(GPU0, d.len());
-        refs[GPU0]
-            .stream()
-            .download(back, d)
-            .unwrap()
-            .sync()
-            .unwrap()
-            .to_vec()
+        testing::download(&budget, GPU0, refs[GPU0].stream(), d).unwrap()
     };
 
     // M x of three rotations, U_ai at a + v i.

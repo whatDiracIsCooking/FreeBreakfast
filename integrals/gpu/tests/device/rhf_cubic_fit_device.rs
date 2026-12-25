@@ -69,16 +69,18 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_core::dense::matmul;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::unpack_lower;
+use fb_core::testing::Seeded;
 use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
     CrossSide, CubicFitSpans, EriDims, EriManager, HessianInto, ResidentScratch, Store,
 };
@@ -156,16 +158,10 @@ fn bases(m: &Molecule) -> (BasisSet, BasisSet) {
 
 /// The metric (P|Q), square, column-major.
 fn metric(aux: &BasisSet) -> Vec<f64> {
-    let packed = fb_integrals_host::df_metric::metric(aux);
     let q = aux.nao_sphe() as usize;
-    let mut m = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            m[p + q * r] = v;
-            m[r + q * p] = v;
-        }
-    }
+    let mut m = fb_integrals_host::df_metric::metric(aux);
+    m.resize(q * q, 0.0);
+    unpack_lower(q, &mut m);
     m
 }
 
@@ -202,11 +198,7 @@ fn kappa_l(m: &[f64], q: usize) -> f64 {
         }
         lambda
     };
-    let max = power(&|v| {
-        (0..q)
-            .map(|i| (0..q).map(|j| m[i + q * j] * v[j]).sum())
-            .collect()
-    });
+    let max = power(&|v| matmul(m, v, q, q, 1));
     let inv = power(&|v| {
         let mut b = v.to_vec();
         solve(&mut b);
@@ -215,17 +207,10 @@ fn kappa_l(m: &[f64], q: usize) -> f64 {
     (max * inv).sqrt()
 }
 
-/// `len` seeded numbers in ±½.
+/// `len` seeded numbers in ±½ (xorshift64).
 fn seeded(seed: u64, len: usize) -> Vec<f64> {
-    let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-    (0..len)
-        .map(|_| {
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
-            (s >> 11) as f64 / (1u64 << 53) as f64 - 0.5
-        })
-        .collect()
+    let mut stream = Seeded::xorshift64(seed);
+    (0..len).map(|_| 0.5 * stream.next_f64()).collect()
 }
 
 /// `D = 2 C Cᵀ` of `c`, `n × o`.
@@ -725,12 +710,7 @@ fn run(m: &Molecule, orbitals: &[f64], call: Option<Inputs>) -> Plan<Run> {
     .fold((0, 0), |(a, b), (x, y)| (a.max(x), b.max(y)));
     let fit = call.is_some();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(
-            Caps::read(&[0], &[None], None, Backing::Real).unwrap(),
-            Backing::Real,
-            vec![0],
-            false,
-        ),
+        ledger: testing::ledger(&[0]).unwrap(),
         locks: Locks::new(&[0]),
         shared: Shared {
             metric: metric(&aux),
@@ -825,7 +805,7 @@ fn writes_the_difference_references() {
 
 fn max_abs(v: &[f64]) -> f64 {
     assert!(v.iter().all(|x| x.is_finite()), "not finite");
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
+    fb_core::primitives::max_abs(v)
 }
 
 /// The call's elements `x, y ≠ z` against the difference of the Hessian's

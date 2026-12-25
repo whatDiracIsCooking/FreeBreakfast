@@ -64,6 +64,8 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::testing::max_abs_diff;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -72,6 +74,7 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
     EriDims, EriManager, GradientInto, ResidentScratch, Store, pair_columns,
 };
@@ -131,15 +134,9 @@ fn bases() -> (BasisSet, BasisSet, EriDims) {
 
 /// The metric (P|Q) of `aux`, square, column-major.
 fn metric_of(aux: &BasisSet, q: usize) -> Vec<f64> {
-    let packed = fb_integrals_host::df_metric::metric(aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let x = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = x;
-            metric[r + q * p] = x;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     metric
 }
 
@@ -567,24 +564,12 @@ fn limit_holding(dims: &EriDims, n_gpus: usize, rows: usize) -> u64 {
     hi
 }
 
-/// The largest magnitude of `a`.
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0, |m, x| m.max(x.abs()))
-}
-
-/// The largest difference of `a` and `b`.
-fn worst(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
-}
-
 /// A bus of the plan on a GPU on each device of `devices`.
 fn bus_on(devices: &[i32], mem_per_gpu: Option<u64>) -> Arc<Run> {
     let (basis, aux, dims) = bases();
     let metric = metric_of(&aux, dims.n_aux);
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
     Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis,
@@ -757,8 +742,8 @@ fn check(what: &str, found: &Found) {
             d.iter().all(|x| x.is_finite()),
             "{what}, {which}: every element is written"
         );
-        let size = largest(host);
-        let (of_host, of_wide) = (worst(d, host), worst(d, &wide.d[k]));
+        let size = max_abs(host);
+        let (of_host, of_wide) = (max_abs_diff(d, host), max_abs_diff(d, &wide.d[k]));
         println!(
             "{what}, {which}: batches of {} rows, resident {:?} of {}, max |d| = {size:.3e}, \
              against the host {:.2e} of it, against the widest run {:.2e} of it, bar {bar:.2e} \
@@ -793,7 +778,7 @@ fn the_vector_is_the_hosts_and_the_gradient_passs_own_d() {
     assert_eq!(found.resident, [found.n_aux], "every row is resident");
     assert!(!found.on_host, "the host holds no resident row");
     let hf = found.hf.as_ref().expect("the gradient pass ran");
-    let (size, off) = (largest(hf), worst(&found.d[0], hf));
+    let (size, off) = (max_abs(hf), max_abs_diff(&found.d[0], hf));
     let bar = (found.n_aux * found.n_ao * found.n_ao) as f64 * f64::EPSILON * found.kappa;
     println!(
         "against the gradient pass's own d: max |d| = {size:.3e}, {:.2e} of it, bar {bar:.2e}",
@@ -1186,20 +1171,23 @@ fn one_step_against_two(what: &str, devices: &[i32]) {
     let m = (N_OCC * bus.shared.dims.n_ao) as f64;
     let raw = store_and_partner(bus.shared.dims.n_aux, N_OCC * bus.shared.dims.n_ao).0;
     assert!(
-        worst(&fit.store, &raw) > 1e-3,
+        max_abs_diff(&fit.store, &raw) > 1e-3,
         "{what}: the fit moved the store"
     );
-    let term = largest(&three.three_center);
+    let term = max_abs(&three.three_center);
     assert!(
         three.three_center.iter().all(|x| x.is_finite()) && term > 1e-2,
         "{what}: the term is written and not empty: {:?}",
         three.three_center
     );
-    let off = worst(&both.three_center, &three.three_center);
-    let (off_store, off_w) = (worst(&both.store, &fit.store), worst(&both.w, &fit.w));
+    let off = max_abs_diff(&both.three_center, &three.three_center);
+    let (off_store, off_w) = (
+        max_abs_diff(&both.store, &fit.store),
+        max_abs_diff(&both.w, &fit.w),
+    );
     let (bar_store, bar_w) = (
-        m * f64::EPSILON * largest(&fit.store),
-        m * f64::EPSILON * largest(&fit.w),
+        m * f64::EPSILON * max_abs(&fit.store),
+        m * f64::EPSILON * max_abs(&fit.w),
     );
     println!(
         "{what}: max |term| = {term:.3e}, one step against two {off:.2e} (bar {SAME_BAR:.0e}); \
@@ -1216,7 +1204,7 @@ fn one_step_against_two(what: &str, devices: &[i32]) {
     // bitwise against its first call and the step of its own, the term
     // within the atomic adds' bar of its first.
     let [first_store, first_w, first_term] = both.first.as_ref().expect("the first calls");
-    let again = worst(&both.three_center, first_term);
+    let again = max_abs_diff(&both.three_center, first_term);
     println!("{what}: the pass again against its first {again:.2e} (bar {SAME_BAR:.0e})");
     assert!(
         again <= SAME_BAR,

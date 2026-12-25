@@ -41,6 +41,7 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
@@ -48,6 +49,7 @@ use fb_core_gpu::device::part_mut;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 
 use super::{ConventionalManager, Slab, pidx};
 use crate::df_eri::{Density, EriDims, GPU0, JkSum};
@@ -335,12 +337,7 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, load: Option<PathBuf>, fp32
     let plan = dag.build(bus).unwrap();
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
-    let reader = Ledger::new(
-        Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap(),
-        Backing::Real,
-        devices.to_vec(),
-        false,
-    );
+    let reader = testing::ledger(devices).unwrap();
     let read = reader.budget("read");
     let manager = plan.output(Eri);
     let slabs = [Slab::G, Slab::X];
@@ -508,7 +505,7 @@ fn a_loaded_manager_gives_the_writers_j_and_k() {
         }
         for (i, (got, want)) in loaded.jk.iter().zip(&built.jk).enumerate() {
             let name = ["J", "K", "fp32 J", "fp32 K"][i];
-            let largest = want.iter().fold(0f64, |m, v| m.max(v.abs()));
+            let largest = max_abs(want);
             let error = (got.iter().zip(want)).fold(0f64, |m, (g, w)| m.max((g - w).abs()));
             println!("{what}: {name} loaded against built, off by {error:e} of {largest:e}");
             assert!(largest > 0.1, "{what}: {name} is not empty");

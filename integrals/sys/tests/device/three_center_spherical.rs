@@ -21,8 +21,10 @@ use crate::common;
 
 use std::path::{Path, PathBuf};
 
-use common::{SENTINEL, device, filled, ledger, pinned, read, refusal};
+use common::{SENTINEL, device, filled, pinned, read, refusal};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::device::Stream;
+use fb_core_gpu::testing;
 use fb_integrals_sys::{check_library, three_center_spherical_class};
 
 /// The class the reference holds.
@@ -70,7 +72,7 @@ fn reference() -> Reference {
 fn equals_the_experiments_output_on_water() {
     check_library().expect("the library is the bindings'");
     let r = reference();
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let d_records = device(&budget, &stream, &r.records);
@@ -96,7 +98,7 @@ fn equals_the_experiments_output_on_water() {
     let cells = cells.sync().expect("the sync");
     assert_eq!(cells[..], r.cells[..], "the cells come back as they went");
     let got = read(&budget, &stream, &eri3);
-    let max = r.eri3.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let max = max_abs(&r.eri3);
     let worst = got
         .iter()
         .zip(&r.eri3)
@@ -115,7 +117,7 @@ fn a_short_slice_or_a_stray_cell_is_refused_before_anything_is_enqueued() {
     let r = reference();
     let (n_rec, n_aux_rec, n_cell) = (r.records.len() / 11, r.aux.len() / 5, r.cells.len() / 6);
     let (n_col, n_aux) = (r.n_col, r.n_aux);
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let records = device(&budget, &stream, &r.records);

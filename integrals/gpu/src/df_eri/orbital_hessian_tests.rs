@@ -37,8 +37,9 @@
     reason = "a test's small host arrays, outside any step's body"
 )]
 
-use fb_core_gpu::budget::{Backing, Caps, Ledger};
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::testing;
 
 use super::orbital_hessian::{build, cuts, product};
 use super::{EriManager, GPU0, GpuState};
@@ -65,7 +66,7 @@ fn blocks() -> [Vec<f64>; 3] {
 /// magnitudes' sum `S_rc`.
 fn host_element([oo, vo, vv]: &[Vec<f64>; 3], r: usize, c: usize) -> (f64, f64) {
     let (o, v) = (OCC, VIR);
-    let (n_oo, n_vo, n_vv) = (o * (o + 1) / 2, o * v, v * (v + 1) / 2);
+    let (n_oo, n_vo, n_vv) = (triangle_len(o), o * v, triangle_len(v));
     let (i, a, j, b) = (r % o, r / o, c % o, c / o);
     let tri = |p: usize, q: usize| pidx(p.max(q), p.min(q));
     let (mut sum, mut mag) = (0.0, 0.0);
@@ -87,8 +88,7 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
     let blocks = blocks();
     let gpus: Vec<_> = (0..n_gpus).map(|g| GpuResources::new(g, 0)).collect();
     let mut held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
-    let caps = Caps::read(&vec![0; n_gpus], &vec![None; n_gpus], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0; n_gpus], false);
+    let ledger = testing::ledger(&vec![0; n_gpus]).unwrap();
     let budget = ledger.budget("test");
     let mut state: Vec<GpuState> = (0..n_gpus)
         .map(|g| GpuState {
@@ -122,21 +122,9 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
     let x: Vec<f64> = (0..COLUMNS * n_vo).map(|i| value(7000 + i)).collect();
     let gap: Vec<f64> = (0..n_vo).map(|i| 0.5 + (i % 5) as f64).collect();
     let gpu0 = &*refs[GPU0];
-    let mut d_x = budget.device::<f64>(GPU0, COLUMNS * n_vo);
-    let mut d_gap = budget.device::<f64>(GPU0, n_vo);
+    let d_x = testing::upload(&budget, GPU0, gpu0.stream(), &x).unwrap();
+    let d_gap = testing::upload(&budget, GPU0, gpu0.stream(), &gap).unwrap();
     let mut d_y = budget.device::<f64>(GPU0, COLUMNS * n_vo);
-    let mut up = budget.pinned::<f64>(GPU0, COLUMNS * n_vo);
-    up.copy_from_slice(&x);
-    drop(gpu0.stream().upload(&mut d_x, up).unwrap().sync().unwrap());
-    let mut up = budget.pinned::<f64>(GPU0, n_vo);
-    up.copy_from_slice(&gap);
-    drop(
-        gpu0.stream()
-            .upload(&mut d_gap, up)
-            .unwrap()
-            .sync()
-            .unwrap(),
-    );
     for fp32 in [false, true] {
         product(
             (&mut refs, &mut state),
@@ -148,13 +136,7 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
             &mut part_mut(&mut d_y, 0, COLUMNS * n_vo),
         )
         .unwrap();
-        let back = budget.pinned::<f64>(GPU0, COLUMNS * n_vo);
-        let y = refs[GPU0]
-            .stream()
-            .download(back, &d_y)
-            .unwrap()
-            .sync()
-            .unwrap();
+        let y = testing::download(&budget, GPU0, refs[GPU0].stream(), &d_y).unwrap();
         // U's order is a + n_vir i; the store's i + n_occ a.
         let at = |r: usize| (r / o) + v * (r % o);
         let mut past_fp64 = false;

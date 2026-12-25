@@ -23,17 +23,13 @@ use crate::common;
 use common::{BAR, basis, data, geometry, same_bits_on_one_and_eight_threads};
 use fb_basis::BasisSet;
 use fb_core::constants::BOHR_PER_ANGSTROM;
-use fb_core::primitives::{factorial, lower_index};
+use fb_core::primitives::{factorial, lower_index, max_abs};
 use fb_core::testing::max_abs_diff;
 use fb_integrals_host::plane_wave::{plane_wave, plane_wave_into, plane_wave_via_cartesian};
 use fb_integrals_host::r_moment::{components, moment_into};
 use fb_integrals_host::s_overlap::overlap;
 
 const DIR: &str = "plane_wave";
-
-fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
 
 /// The reference's scattering vectors, `reference.py`'s `S_POINTS`, which
 /// the reader hands over in Fortran order.

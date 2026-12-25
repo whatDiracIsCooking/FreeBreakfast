@@ -11,19 +11,13 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null;
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, PinnedBuf, Plain};
+use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf, Plain};
 use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals_sys::fb_primitive_pair_class_view;
 
 /// The byte a writable buffer is filled with, to see whether anything
 /// wrote it.
 pub const SENTINEL: u8 = 0xA5;
-
-/// A real ledger on device 0, for the buffers.
-pub fn ledger() -> Ledger {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
 
 /// `data` in pinned memory, the host end of a call.
 pub fn pinned<T: Plain>(budget: &Budget<'_>, data: &[T]) -> PinnedBuf<T> {
@@ -34,6 +28,7 @@ pub fn pinned<T: Plain>(budget: &Budget<'_>, data: &[T]) -> PinnedBuf<T> {
 
 /// `data` uploaded into a device buffer.
 pub fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, data: &[T]) -> DeviceBuf<T> {
+    // Over any `Plain`, the i32 tables too: `fb_core_gpu::testing::upload` is f64 alone.
     let mut d = budget.device::<T>(0, data.len());
     drop(
         stream
@@ -54,6 +49,7 @@ pub fn filled<T: Plain>(budget: &Budget<'_>, stream: &Stream, len: usize) -> Dev
 
 /// `d` downloaded.
 pub fn read<T: Plain>(budget: &Budget<'_>, stream: &Stream, d: &DeviceBuf<T>) -> Vec<T> {
+    // Over any `Plain`, as `device` is: `fb_core_gpu::testing::download` is f64 alone.
     let host = budget.pinned::<T>(0, d.len());
     stream.download(host, d).unwrap().sync().unwrap().to_vec()
 }

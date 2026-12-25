@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use common::{displaced, fd, same_bits_on_one_and_eight_threads, skew_water};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
-use fb_core::primitives::lower_index;
+use fb_core::primitives::{lower_index, max_abs};
 use fb_integrals_host::df_metric::metric;
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::s_overlap::overlap;
@@ -184,7 +184,7 @@ fn check(integral: Integral) {
     let sums: Vec<f64> = (0..3)
         .map(|k| got.iter().skip(k).step_by(3).sum())
         .collect();
-    let largest_sum = sums.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
+    let largest_sum = max_abs(&sums);
     println!(
         "{what}: directions {DIRECTIONS:#x?}, guard moved {moved_by:.2e} of \
          {guard_bar:.2e}, max |g · v - difference| = {worst:.2e}, max |Σ_A| = {largest_sum:.2e}"

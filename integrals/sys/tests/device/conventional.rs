@@ -47,11 +47,13 @@ use crate::common;
 
 use std::path::{Path, PathBuf};
 
-use common::{SENTINEL, device, filled, ledger, pinned, read, refusal};
+use common::{SENTINEL, device, filled, pinned, read, refusal};
 use fb_basis::BasisSet;
+use fb_core::primitives::{lower_index, max_abs, triangle_len};
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::Stream;
+use fb_core_gpu::testing;
 use fb_integrals_sys::{
     FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_ROLE_FIELDS, FB_CONVENTIONAL_TASK_FIELDS,
     G_PASSES, PairIndex, Pass, RECORD_F64_FIELDS, RECORD_I32_FIELDS, Term, X_PASSES, ao_offset_at,
@@ -85,10 +87,6 @@ fn basis(xyz: &Path, basis: &str) -> BasisSet {
 /// The workspace's shared water.
 fn water_xyz() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/h2o.xyz")
-}
-
-const fn tri(n: usize) -> usize {
-    n * (n + 1) / 2
 }
 
 /// One pair class: its momenta, its records on the device, and its pair
@@ -278,7 +276,7 @@ fn compare(
     (start, end): (usize, usize),
 ) {
     let sentinel = f64::from_ne_bytes([SENTINEL; 8]).to_bits();
-    let max = reference.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let max = max_abs(reference);
     let (mut worst, mut at, mut k) = (0.0f64, 0, 0);
     for r in start..end {
         for c in 0..end {
@@ -335,7 +333,7 @@ fn water_in_cc_pvdz_matches_pyscf_in_three_batches() {
     let water = basis(&water_xyz(), "cc-pvdz");
     let n_ao = water.nao_sphe() as usize;
     assert_eq!(n_ao, 24, "water's spherical AOs in cc-pVDZ");
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let (pidx, classes) = setup(&budget, &stream, &water);
@@ -351,14 +349,14 @@ fn water_in_cc_pvdz_matches_pyscf_in_three_batches() {
         n_ao,
     ];
     for w in cuts.windows(2) {
-        let rows = (tri(w[0]), tri(w[1]));
+        let rows = (triangle_len(w[0]), triangle_len(w[1]));
         let rect = batch(&budget, &stream, &pidx, &classes, rows);
         // The packed rows of the batch: row r's r + 1 elements at
         // r (r + 1) / 2.
         compare(
             &format!("water, AOs [{}, {})", w[0], w[1]),
             &rect,
-            (&reference[tri(rows.0)..tri(rows.1)], 1),
+            (&reference[triangle_len(rows.0)..triangle_len(rows.1)], 1),
             rows,
         );
     }
@@ -380,14 +378,14 @@ fn hydrogen_fluoride_in_def2_tzvp_matches_pyscf_in_the_f_shells_rows() {
         (3, 30, 37),
         "fluorine's f shell is the last, AOs [30, 37)"
     );
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let (pidx, classes) = setup(&budget, &stream, &hf);
     let reference = fb_io::npy::read_npy(&data("hf_def2-tzvp_eri.npy"))
         .expect("the reference reads")
         .data;
-    let rows = (tri(30), tri(37));
+    let rows = (triangle_len(30), triangle_len(37));
     let rect = batch(&budget, &stream, &pidx, &classes, rows);
     compare(
         "hydrogen fluoride, the f shell's rows",
@@ -401,7 +399,7 @@ fn hydrogen_fluoride_in_def2_tzvp_matches_pyscf_in_the_f_shells_rows() {
 #[ignore = "tier 4: needs a GPU"]
 fn a_stray_entry_or_a_short_batch_is_refused_before_anything_is_enqueued() {
     let water = basis(&water_xyz(), "cc-pvdz");
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let (pidx, classes) = setup(&budget, &stream, &water);
@@ -481,13 +479,13 @@ fn pair_tables(basis: &BasisSet) -> Vec<((i32, i32), Vec<i32>)> {
 
 /// `pidx(m, n)` for any order.
 fn pidx(m: usize, n: usize) -> usize {
-    tri(m.max(n)) + m.min(n)
+    lower_index(m.max(n), m.min(n))
 }
 
 /// The packed pair `r` as `(m, n)`, `m >= n`.
 fn unpair(r: usize) -> (usize, usize) {
     let m = ((8 * r + 1).isqrt() - 1) / 2;
-    (m, r - tri(m))
+    (m, r - triangle_len(m))
 }
 
 /// The integral `(p q|r t)` up to its eight-fold symmetry.
@@ -517,8 +515,11 @@ fn batches(basis: &BasisSet) -> Vec<(usize, usize)> {
         basis.ao_offset_sphe(2 * n_shell / 3) as usize,
         n_ao,
     ];
-    let mut out = vec![(0, tri(n_ao))];
-    out.extend(cuts.windows(2).map(|w| (tri(w[0]), tri(w[1]))));
+    let mut out = vec![(0, triangle_len(n_ao))];
+    out.extend(
+        cuts.windows(2)
+            .map(|w| (triangle_len(w[0]), triangle_len(w[1]))),
+    );
     out
 }
 
@@ -681,8 +682,8 @@ fn the_passes_build_x_and_g_of_hydrogen_fluoride_in_one_batch_and_several() {
     check_library().expect("the library is the bindings'");
     let hf = hydrogen_fluoride();
     let n_ao = hf.nao_sphe() as usize;
-    let n_pp = tri(n_ao);
-    let ledger = ledger();
+    let n_pp = triangle_len(n_ao);
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let (pidx_dev, classes) = setup(&budget, &stream, &hf);
@@ -764,7 +765,7 @@ fn the_passes_build_g_of_water_in_cc_pvqz_in_the_g_shells_rows() {
         (vec![46], 115),
         "oxygen's g shell is the one, AOs [46, 55) of 115"
     );
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let (pidx, classes) = setup(&budget, &stream, &water);
@@ -776,7 +777,7 @@ fn the_passes_build_g_of_water_in_cc_pvqz_in_the_g_shells_rows() {
     let reference = fb_io::npy::read_npy(&data("h2o_cc-pvqz_g_rows.npy"))
         .expect("the reference reads")
         .data;
-    let rows = (tri(46), tri(55));
+    let rows = (triangle_len(46), triangle_len(55));
     let rect = slab(&budget, &stream, &pidx, &classes, &G_PASSES, rows);
     compare(
         "water in cc-pVQZ, G in the g shell's rows",
@@ -790,7 +791,7 @@ fn the_passes_build_g_of_water_in_cc_pvqz_in_the_g_shells_rows() {
 #[ignore = "tier 4: needs a GPU"]
 fn a_stray_role_is_refused_before_anything_is_enqueued() {
     let water = basis(&water_xyz(), "cc-pvdz");
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let (pidx, classes) = setup(&budget, &stream, &water);
