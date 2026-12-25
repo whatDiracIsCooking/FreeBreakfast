@@ -16,12 +16,12 @@
 //! entry sums k = 2's three splits, so k = 2 and k = 0 over a set of
 //! coordinates give every entry whose three indices are in the set.
 //!
-//! The gate checks β = 10's one entry (2, 2, 2) at coordinate 2, the
-//! carbon's z, in the plan the family's gate cases share
-//! ([`one_coordinate`]). The same entry from a plan of its own, CP columns
-//! alone, coordinates 2 and 4, the carbon's z and the oxygen's y, and the
-//! `2³` entries over them, and the whole tensors at β = 3 and 10 are slow,
-//! the nightly's (`docs/testing.md`, "Slow cases").
+//! Every case is slow, the nightly's (`docs/testing.md`, "Slow cases"):
+//! β = 10's one entry (2, 2, 2) at coordinate 2, the carbon's z, in the
+//! plan the family shares ([`one_coordinate`]) and from a plan of its own,
+//! CP columns alone, coordinates 2 and 4, the carbon's z and the oxygen's
+//! y, and the `2³` entries over them, and the whole tensors at β = 3 and
+//! 10.
 
 #![allow(
     clippy::disallowed_macros,
@@ -119,9 +119,16 @@ fn root_is_term_matches(plan: &Plan<Run>) {
     );
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the shared plan's nineteen steps;
+/// `the_dynamic_cubics_pieces_match_the_harness_at_beta_10` and
+/// `k2_first_order_values_are_the_harness_g_xy_a` are its family's
+/// representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn root_is_term_matches_the_harness_in_the_shared_plan() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     root_is_term_matches(one_coordinate());
 }
 

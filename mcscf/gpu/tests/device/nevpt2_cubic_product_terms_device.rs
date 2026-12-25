@@ -17,10 +17,10 @@
 //!   1e-7 of its largest element.
 //! - **The guard** (`straight.json`): the points' E_corr, within its bars.
 //!
-//! The push gate runs PC along a, one line, N‴(t_a, t_a, t_a); PC over
-//! (a, b), four lines, and SC and PC over (a, b, c), nine lines each, are
-//! slow, the nightly's (`docs/testing.md`, "Slow cases"). Each line's seconds are printed: n² lines at n = 3 n_atom is
-//! the whole cubic's cost.
+//! Every case is slow, the nightly's (`docs/testing.md`, "Slow cases"): PC
+//! along a, one line, N‴(t_a, t_a, t_a), PC over (a, b), four lines, and SC
+//! and PC over (a, b, c), nine lines each. Each line's seconds are printed:
+//! n² lines at n = 3 n_atom is the whole cubic's cost.
 
 #![allow(
     clippy::disallowed_macros,
@@ -377,15 +377,22 @@ fn product_terms_are_the_straight_thirds(c: Contraction, n: usize) {
     }
 }
 
-/// The push gate's: PC along a, one line.
+/// PC along a, one line.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a line's whole cubic product;
+/// `the_ci_lines_second_tangent_matches_the_differences` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_product_terms_along_one_line_are_the_straight_third() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     product_terms_are_the_straight_thirds(Contraction::Pc, 1);
 }
 
 /// Slow ("Slow cases"): PC over (a, b), four lines;
-/// `pc_product_terms_along_one_line_are_the_straight_third` is its family's
+/// `the_ci_lines_second_tangent_matches_the_differences` is its family's
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

@@ -37,9 +37,8 @@
 //!   numerators at round-off where a bra's are not: the product skips such
 //!   a mode only on a pole, as the reverse does.
 //! - **At floor 0 `Rotation::In` is `Rotation::Out`'s product** within
-//!   1e-12 of the largest term, every class, the RDMs held; the gate's
-//!   case at Sijr, Sir and Sr, every class slow (`docs/testing.md`, "Slow
-//!   cases").
+//!   1e-12 of the largest term, every class, the RDMs held; a case at
+//!   Sijr, Sir and Sr alone, both slow (`docs/testing.md`, "Slow cases").
 //! - **The refusal**: at three roots `Rotation::Out` at a base walked at
 //!   a floor that drops a mode above the round-off cut.
 //! - **At one root** (pair (0, 0) alone, h = E₀) the uniform walk's energy
@@ -380,8 +379,8 @@ fn paired(got: &(Bars, Vec<f64>), (a, ah): (&Point, &[f64])) -> Vec<f64> {
 }
 
 /// Slow (`docs/testing.md`, "Slow cases"): every class's second difference;
-/// `at_one_root_the_uniform_walk_is_the_class_energy` is its family's
-/// representative.
+/// `along_one_direction_the_uniform_product_is_the_second_difference` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
@@ -392,8 +391,8 @@ fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
 }
 
 /// Slow (`docs/testing.md`, "Slow cases"): every class's second difference;
-/// `at_one_root_the_uniform_walk_is_the_class_energy` is its family's
-/// representative.
+/// `along_one_direction_the_uniform_product_is_the_second_difference` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_the_cation_every_classs_uniform_product_is_symmetric_and_the_second_difference() {
@@ -587,10 +586,17 @@ fn at_floor_0_in_is_out(classes: &[Class]) {
     }
 }
 
-/// At Sijr, Sir and Sr, three inactive indices, two and one, the gate's.
+/// At Sijr, Sir and Sr, three inactive indices, two and one.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): both products of three classes;
+/// `along_one_direction_the_uniform_product_is_the_second_difference` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_floor_0_the_kept_spans_rotation_is_the_product_without_it_at_three_classes() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     at_floor_0_in_is_out(&[Class::Sijr, Class::Sir, Class::Sr]);
 }
 
@@ -664,9 +670,15 @@ fn one_root(p: &Point) -> Point {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): every class at each root;
+/// `along_one_direction_the_uniform_product_is_the_second_difference` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_one_root_the_uniform_walk_is_the_class_energy() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

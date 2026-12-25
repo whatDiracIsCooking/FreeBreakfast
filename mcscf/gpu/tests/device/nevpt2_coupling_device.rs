@@ -67,8 +67,8 @@
 //! none, so d^PT2 is held by its antisymmetry alone.
 //!
 //! Slow (`docs/testing.md`, "Slow cases"): β = 3, β = 10, the β → 0 limit
-//! and the doublet at SC beside PC each return at once under
-//! `FREE_BREAKFAST_FAST_TESTS`; the doublet at PC alone is the gate's.
+//! and the doublet, at SC beside PC and at PC alone, each return at once
+//! under `FREE_BREAKFAST_FAST_TESTS`.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars", its row of the coupling's pieces):
@@ -667,7 +667,7 @@ fn at_beta_to_zero_every_piece_is_the_fixed_weight_couplings() {
 /// N_α = 3, N_β = 2 from `scf.json`'s `water_cation_skew_sto3g`, SC then
 /// PC (the module's "Open shells"): every pair P < Q against the
 /// reference's differences, and (Q, P) its negative, every piece. Slow:
-/// [`doublet_sa3_pairs_are_the_differences_and_antisymmetric_pc`] is the
+/// [`h8_ring_pc_coupling_is_the_brute_force_and_the_differences`] is the
 /// gate's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -680,9 +680,16 @@ fn doublet_sa3_pairs_are_the_differences_and_antisymmetric() {
 }
 
 /// The same doublet's pairs at PC alone.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): three solves and three passes a
+/// pair; `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn doublet_sa3_pairs_are_the_differences_and_antisymmetric_pc() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     doublet_pairs(&["pc"]);
 }
 

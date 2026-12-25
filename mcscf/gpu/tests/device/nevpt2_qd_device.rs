@@ -219,6 +219,15 @@ const CASES: [&str; 9] = [
     "ch2_triplet_sto3g_sa3",
 ];
 
+/// Of [`CASES`], the coupling checks' on the gate: a chain's, a ring's and
+/// both open shells'.
+const GATE_CASES: [&str; 4] = [
+    "h6_631g_sa2",
+    "h8_ring_sto3g_sa3_polished",
+    "h2o_skew_cation_sto3g_sa3",
+    "ch2_triplet_sto3g_sa3",
+];
+
 /// Against the goldens, hartree.
 const GOLDEN: f64 = 1e-10;
 /// A diagonal element against `class_energies`.
@@ -395,13 +404,11 @@ fn couplings(
     )
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
+fn sc_couplings_are_the_goldens(names: &[&str]) {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
-    for name in CASES {
+    for name in names {
         let case = Case::load(&budget, &gpu, &case(name));
         let n = case.n;
         let dir = self::case(name);
@@ -527,6 +534,27 @@ fn sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
         );
         assert_eq!(short.err().map(|e| e.kind), Some(ErrorKind::InvalidConfig));
     }
+}
+
+/// Over [`GATE_CASES`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
+    sc_couplings_are_the_goldens(&GATE_CASES);
+}
+
+/// Over every case.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): five more cases;
+/// `sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies`
+/// is its representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn every_sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
+    if fast_tests() {
+        return;
+    }
+    sc_couplings_are_the_goldens(&CASES);
 }
 
 /// Slow: `h8_ring_sa3_states_are_the_richardson_values` is its fast representative.
@@ -771,13 +799,11 @@ fn pc_against_goldens(name: &str, case: &Case, got: &[Option<pc::ClassEnergies>]
     worst
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
+fn pc_couplings_are_the_goldens(names: &[&str]) {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
     let gpu = gpu.lock().unwrap();
-    for name in CASES {
+    for name in names {
         let case = Case::load(&budget, &gpu, &case(name));
         let n = case.n;
         let all = pc_couplings(
@@ -911,6 +937,27 @@ fn pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
         let short = into(&mut span[..len - 1]);
         assert_eq!(short.err().map(|e| e.kind), Some(ErrorKind::InvalidConfig));
     }
+}
+
+/// Over [`GATE_CASES`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
+    pc_couplings_are_the_goldens(&GATE_CASES);
+}
+
+/// Over every case.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): five more cases;
+/// `pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies`
+/// is its representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn every_pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies() {
+    if fast_tests() {
+        return;
+    }
+    pc_couplings_are_the_goldens(&CASES);
 }
 
 #[test]
@@ -1837,8 +1884,8 @@ const WEIGHT_TERMS_BAR: f64 = 1e-10;
 
 /// The skew formaldehyde SA3 at β = 3: every QD state, SC and PC.
 ///
-/// Slow: `nevpt2_qd_lagrangian_dynamic_device.rs`'
-/// `q_and_u_each_sum_to_zero_at_beta_3_pc` is its fast representative.
+/// Slow: `fb-steps`' `qd_nevpt2_dw_nac_example` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dynamically_weighted_states_at_beta_3_are_the_differences() {

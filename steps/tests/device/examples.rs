@@ -2014,9 +2014,9 @@ fn qd_nevpt2_uniform_gradient_example() {
 /// "The bars" coupling row.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `qd_nevpt2_uniform_nac_device.rs`'
-/// `the_uniform_coupling_is_the_differences_and_folds_to_its_pieces` is its
-/// fast representative, and [`rhf_example`] the gate's run of an example.
+/// `fb-mcscf`'s `nevpt2_qd_uniform_gradient_device.rs`'
+/// `the_water_cation_couples_as_the_reference` is its fast representative, and
+/// [`rhf_example`] the gate's run of an example.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_uniform_nac_example() {
@@ -2159,8 +2159,8 @@ fn nevpt2_gradient_example() {
 /// check.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `qd_nevpt2_gradient_device.rs`'
-/// `h8_ring_sa3_states_are_the_richardson_values` is its fast
+/// `qd_nevpt2_uniform_gradient_device.rs`'
+/// `the_uniform_states_gradients_are_the_references_and_load_back` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2217,9 +2217,9 @@ fn qd_nevpt2_gradient_example() {
 /// `qd_nevpt2_gradient_and_nac_device.rs`'s to check, against the runs
 /// apart.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): that file's
-/// `the_gradient_and_the_coupling_in_one_run_are_each_alone` is its fast
-/// representative, and [`rhf_example`] the gate's run of an example.
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// [`qd_nevpt2_dw_nac_example`] is its fast representative, and [`rhf_example`]
+/// the gate's run of an example.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_gradient_nac_example() {
@@ -2421,8 +2421,7 @@ fn qd_nevpt2_nac_example() {
 /// 1e-8. The values are `qd_nevpt2_gradient_device.rs`'s to check.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `fb-mcscf`'s `nevpt2_qd_lagrangian_dynamic_device.rs`'
-/// `q_and_u_each_sum_to_zero_at_beta_3_pc` is its fast representative, and
+/// [`qd_nevpt2_dw_nac_example`] is its fast representative, and
 /// [`rhf_example`] the gate's run of an example.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2972,8 +2971,7 @@ fn casscf_hessian_example() {
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `casscf_hessian_device.rs`'
-/// `a_partly_equal_averages_total_matches_the_fixture` is its
-/// representative.
+/// `the_stretched_waters_hessian_matches_the_fixture` is its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_sa_hessian_example() {

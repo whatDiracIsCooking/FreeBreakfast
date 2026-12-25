@@ -92,9 +92,17 @@ fn reference(case: &serde_json::Value, family: &str) -> (f64, f64) {
 
 /// The pair's pieces against the references, and the fold's total against
 /// theirs (the module's doc).
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the pieces' run and the fold's;
+/// `the_water_cation_couples_as_the_reference` and
+/// `h8_ring_sc_folded_coupling_is_the_pieces_total` are its family's
+/// representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_coupling_is_the_differences_and_folds_to_its_pieces() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mcscf/gpu/tests/data/qd_nevpt2_uniform_gradient")
         .join(format!("{FIXTURE}.json"));

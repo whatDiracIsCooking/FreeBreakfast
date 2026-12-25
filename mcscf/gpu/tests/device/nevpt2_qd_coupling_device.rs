@@ -69,9 +69,8 @@
 //! the solve's own, at or under the solve's stopping tolerance,
 //! [`Pair::tolerance`]'s, `[casscf] response_tolerance`'s 1e-10 at P = Q.
 //!
-//! PC's case (`_pc`) is the gate's; the `_sc_and_pc` case runs SC beside
-//! it, the point's SA solve again, and is the nightly's
-//! (`docs/testing.md`, "Slow cases").
+//! Both cases are the nightly's (`docs/testing.md`, "Slow cases"): PC's
+//! (`_pc`), and `_sc_and_pc`, SC beside it, the point's SA solve again.
 
 #![allow(
     clippy::disallowed_macros,
@@ -828,9 +827,17 @@ fn stationary(contractions: &'static [(Contraction, &'static str)]) {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the SA solve and a Lagrangian a
+/// pair;
+/// `the_qd_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc`
+/// and `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` are its
+/// family's representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     stationary(&CONTRACTIONS[1..]);
 }
 

@@ -1077,8 +1077,15 @@ fn sa_total_matches_the_fixture(name: &str, root: usize) {
 /// Hessian's one chain run, `casscf_response` planned beside the three
 /// Hessian steps (the module's list). Every root's numbers are
 /// `fb-mcscf`'s `casscf_hessian_roots_device`.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the chain at three roots;
+/// `the_stretched_waters_hessian_matches_the_fixture` and
+/// `an_equal_pairs_root_matches_the_fixture` are its family's representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_partly_equal_averages_total_matches_the_fixture() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 0);
 }

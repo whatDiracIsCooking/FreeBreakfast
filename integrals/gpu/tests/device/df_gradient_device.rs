@@ -2102,9 +2102,16 @@ fn densities_on(devices: &[i32], mem_per_gpu: Option<u64>) -> (Vec<f64>, Vec<f64
 /// one-density pass's, and the several-density kernel adds each density's
 /// terms as the one-density kernel does, so only the order of the atomic
 /// adds and the kernels' contractions differ.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): seven densities in three
+/// layouts; `the_shared_pass_on_water_is_each_adjoints_own` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pass_two_over_several_densities_is_each_density_alone() {
+    if fast_tests() {
+        return;
+    }
     let m = water();
     let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
     let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());

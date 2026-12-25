@@ -573,8 +573,9 @@ impl Step<Run> for ProbeS {
     no_files!();
 }
 
-/// The cases of the harness, each at its point in `casscf_hessian.json`.
-fn shared() -> Shared {
+/// The harness's case `only`, or every one, each at its point in
+/// `casscf_hessian.json`.
+fn shared(only: Option<&str>) -> Shared {
     let cubic = json("casscf_cubic.json");
     let points = json("casscf_hessian.json");
     let all = points["cases"].as_array().expect("cases");
@@ -608,6 +609,7 @@ fn shared() -> Shared {
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let order = pyscf_rows(&basis);
     let cases = (cubic["cases"].as_array().expect("cases").iter())
+        .filter(|rec| only.is_none_or(|name| rec["name"] == name))
         .map(|rec| {
             let point = (all.iter())
                 .find(|c| c["name"] == rec["point"]["case"])
@@ -674,12 +676,12 @@ fn shared() -> Shared {
 }
 
 /// The plan on gpu0, budgeted and run.
-fn run() -> Plan<Run> {
+fn run(only: Option<&str>) -> Plan<Run> {
     let devices = [0];
     let bus = Arc::new(Run {
         ledger: testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
-        shared: shared(),
+        shared: shared(only),
         eri: Slot::new(),
         probe: Slot::new(),
     });
@@ -711,13 +713,12 @@ fn held_to(what: &str, mine: &[f64], (want, error_bar): (&[f64], f64), n3: usize
     assert!(gap <= bar, "{what} is off by {gap:e}");
 }
 
-/// Each piece, and their sum, against the harness's arrays at each case's
-/// random density.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_connection_terms_are_the_harness_arrays() {
-    let plan = run();
+/// Each piece, and their sum, against the harness's arrays at the random
+/// density of the case `only`, or of every one.
+fn the_terms_are_the_arrays(only: Option<&str>) {
+    let plan = run(only);
     let s = &plan.bus().shared;
+    assert!(!s.cases.is_empty(), "no case {only:?}");
     let n3 = 3 * s.molecule.natoms() as usize;
     for (case, got) in s.cases.iter().zip(&plan.output(ProbeS).got) {
         for ((key, mine), (want, error_bar)) in KEYS.iter().zip(got).zip(&case.want) {
@@ -748,4 +749,25 @@ fn the_connection_terms_are_the_harness_arrays() {
             n3,
         );
     }
+}
+
+/// The gate's: two roots at weights (0.7, 0.3).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_connection_terms_are_the_harness_arrays_at_unequal_weights() {
+    the_terms_are_the_arrays(Some("h2o_631g_sa2_unequal"));
+}
+
+/// Every case of the harness.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): four cases;
+/// `the_connection_terms_are_the_harness_arrays_at_unequal_weights_at_unequal_weights`
+/// is its family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_connection_terms_are_the_harness_arrays() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    the_terms_are_the_arrays(None);
 }

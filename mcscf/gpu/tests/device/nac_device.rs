@@ -45,8 +45,7 @@
 //! orbitals' energies and the natural occupations at 1e-6, its guards.
 //!
 //! **The combinations of couplings** (`*_combination_is_the_pairs_couplings`,
-//! the same plan with them, built once a case and read by the pairs' checks
-//! too; [`nac`]'s "A combination of couplings"), each
+//! the same plan with them, built once a case; [`nac`]'s "A combination of couplings"), each
 //! through [`nac::Tenants::combination`]: its pair coefficients, its
 //! right-hand side (the pairs' transition RDMs folded, [`fock::build`] and
 //! [`nac::transition_gradient`] there, or [`nac::density_gradient`] of a
@@ -1772,9 +1771,8 @@ fn check(plan: &Plan<Run>) {
 }
 
 /// The SA-2 (`0`) or the skew SA-3 (`1`) plan with its combinations,
-/// built once for the binary: the solve and the pairs are the cost, the
-/// combinations a superset of the pairs' plan, and both of its cases
-/// ([`check`] and [`check_combination`]) read it.
+/// built once for the binary for its slow cases. The gate's pairs run in a
+/// plan of their own without the combinations, the cost.
 fn shared(at: usize) -> &'static Plan<Run> {
     static PLANS: [OnceLock<Plan<Run>>; 2] = [OnceLock::new(), OnceLock::new()];
     PLANS[at].get_or_init(|| run([formaldehyde, skew][at](), true))
@@ -1784,7 +1782,7 @@ fn shared(at: usize) -> &'static Plan<Run> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sa2_coupling_densities_match_pyscf() {
-    check(shared(0));
+    check(&run(formaldehyde(), false));
 }
 
 /// The skew H₂CO SA-3: all six ordered pairs against PySCF's DF couplings.
@@ -2052,9 +2050,17 @@ fn check_combination(plan: &Plan<Run>) {
 /// H₂CO SA-2: the combination's right-hand side and basis-motion matrix
 /// alone, by [`nac::Tenants::combination_rhs`] along (δT, δD^X), against
 /// the central difference of [`nac::Tenants::combination`]'s.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the plan with its five
+/// combinations;
+/// `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sa2_combination_rhs_is_its_tangent() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let plan = shared(0);
     let name = &plan.bus().shared.reference.name;
     let probe = plan.output(Probe);
@@ -2080,15 +2086,23 @@ fn formaldehyde_sa2_combination_rhs_is_its_tangent() {
 
 /// H₂CO SA-2: each ordered pair as a combination against the pair's
 /// coupling, a random T against Σ T_MN d_MN, and a caller's D^X.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the plan with its five
+/// combinations; `h8_ring_sc_folded_coupling_is_the_pieces_total` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sa2_combination_is_the_pairs_couplings() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     check_combination(shared(0));
 }
 
 /// The skew H₂CO SA-3: as the SA-2's, T over three roots.
 ///
-/// Slow: `formaldehyde_sa2_combination_is_the_pairs_couplings` is its fast representative.
+/// Slow: `h8_ring_sc_folded_coupling_is_the_pieces_total` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_sa3_combination_is_the_pairs_couplings() {

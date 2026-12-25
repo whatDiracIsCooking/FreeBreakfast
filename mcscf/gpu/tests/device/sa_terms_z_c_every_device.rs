@@ -643,9 +643,16 @@ fn run(case: &serde_json::Value, point: &serde_json::Value) -> Plan<Run> {
 
 /// Path agreement: z_c at `Every` is z_c at `Unequal` when the pair that
 /// does not rotate carries no Θ.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): every coordinate's walk in two
+/// layouts; `lxl_at_every_pairs_rotation_is_the_fixtures` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn z_c_at_every_pair_agrees_with_the_rotating_pairs_layout() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let (case, point) = cases(CASE);
     let plan = run(&case, &point);
     let got = &plan.output(ProbeS).got;

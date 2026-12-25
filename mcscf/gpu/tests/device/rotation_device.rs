@@ -1248,7 +1248,8 @@ fn check(what: &str, got: &[f64], want: &[f64], bar: f64) {
 /// Every check, over one run.
 ///
 /// Slow: `sa_terms_device.rs`'s
-/// `lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights` is its fast representative.
+/// `lxl_and_lxf_are_the_fixtures_and_linear_at_unequal_weights` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_rotations_are_their_central_differences() {

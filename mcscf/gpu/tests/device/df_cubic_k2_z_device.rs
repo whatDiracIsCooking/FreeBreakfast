@@ -12,13 +12,13 @@
 //! `error_bar` plus the fit's rounding ε κ(M) max|e2|, κ(M) = 2e6 for the
 //! JKFIT metric (`docs/casscf_cubic.md`, "The bars"). An entry (x, y, z)
 //! sums the three splits, so runs over a set of coordinates give every
-//! entry whose three indices are in the set. The gate's case takes z = 2,
-//! oxygen's z, and its one entry (2, 2, 2); the slow cases z = 2 and 4,
-//! oxygen's z and the first hydrogen's y, the `2³` entries over them, and
-//! every coordinate and the whole tensor ("Slow cases"), about eight
+//! entry whose three indices are in the set. The cases take z = 2,
+//! oxygen's z, and its one entry (2, 2, 2); z = 2 and 4, oxygen's z and
+//! the first hydrogen's y, and the `2³` entries over them; and every
+//! coordinate and the whole tensor: each slow ("Slow cases"), about eight
 //! active-space builds and Fock walks a coordinate. Each case over a set
 //! also runs at z = 0 for the z terms' share of its entries, which the
-//! check would miss were the values not built: printed, and at the gate's
+//! check would miss were the values not built: printed, and at the
 //! one entry held past the check's bar, so the check sees them.
 //!
 //! Path agreement at one root of weight 1 is
@@ -765,11 +765,20 @@ fn over(set: &[usize]) -> (f64, f64) {
     (share, bar)
 }
 
-/// Check (a) at the gate: z = 2, oxygen's, its one entry, and the z
+/// Check (a) at z = 2, oxygen's, its one entry, and the z
 /// terms' share of it past the check's bar.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a coordinate's eight active-space
+/// builds and Fock walks, with z and without;
+/// `k2_first_order_values_are_the_harness_g_xy_a` and
+/// `the_z_terms_at_one_root_but_a_xy_zeta_are_the_harness_arrays` are its
+/// family's representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k2_at_a_nonzero_z_is_the_harness_e2_at_oxygens_z() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let (share, bar) = over(&[2]);
     assert!(share > bar, "the z terms' share {share:e} within the bar");
 }

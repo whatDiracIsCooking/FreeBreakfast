@@ -21,8 +21,9 @@
 //! - **The term is what the case tests**: with ẇ dropped from the line,
 //!   some output misses by more than ten times the bar.
 //!
-//! The guard is E\[W\] and Φ^SA at the point, within 1e-10. The whole line
-//! is slow, and the CI line is its representative on the push gate.
+//! The guard is E\[W\] and Φ^SA at the point, within 1e-10. Both
+//! lines are slow: the push gate's are `nevpt2_qd_pc_cubic_product_device`'s
+//! CI line, with no weight slot, and `nevpt2_qd_sc_cubic_weight_device`'s.
 
 #![allow(
     clippy::disallowed_macros,
@@ -120,11 +121,17 @@ fn check(k: usize, dropped: bool) {
     }
 }
 
-/// The CI line (0, 0, {ċ_r}, ẇ), the push gate's representative of the
-/// slow whole line.
+/// The CI line (0, 0, {ċ_r}, ẇ), beside the slow whole line.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): two products of the CI line;
+/// `the_qd_pc_ci_lines_second_tangent_matches_the_differences` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_pc_ci_lines_weight_slot_matches_the_differences() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     check(1, false);
 }
 

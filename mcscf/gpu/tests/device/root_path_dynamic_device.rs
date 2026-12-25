@@ -25,10 +25,9 @@
 //! Σ_s v_s D_xy E_s + Σ_s w_s z·𝗀_s^xy, the mix v's and the converged
 //! weights' sums of the roots', to [`PATH`] of the largest summand.
 //!
-//! The gate checks β = 10 in the plan the family's gate cases share
-//! ([`one_coordinate`]: the paths do not depend on its coordinate); β = 10
-//! from a plan of its own and β = 3 are slow, the nightly's
-//! (`docs/testing.md`, "Slow cases").
+//! Every case is slow, the nightly's (`docs/testing.md`, "Slow cases"):
+//! β = 10 in the plan the family shares ([`one_coordinate`]: the paths do
+//! not depend on its coordinate) and from a plan of its own, and β = 3.
 
 #![allow(
     clippy::disallowed_macros,
@@ -193,9 +192,16 @@ fn the_roots_paths_match(plan: &Plan<Run>) {
     check("path agreement", &symmetric, &whole, PATH * summand);
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the shared plan's nineteen steps;
+/// `the_dynamic_cubics_pieces_match_the_harness_at_beta_10` and
+/// `a_state_averages_root_matches_the_fixture` are its family's
+/// representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_roots_paths_match_the_harness_in_the_shared_plan() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     the_roots_paths_match(one_coordinate());
 }
 

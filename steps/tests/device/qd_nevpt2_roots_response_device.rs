@@ -158,9 +158,16 @@ const ARRAYS: [&str; 6] = [
 /// loading them writes the record and every array again byte for byte, its
 /// carried start the first's; and they are refused loaded at
 /// `roots = [0, 1]`, naming the key and the file. A file is bytes: no bar.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): three plans and a load;
+/// `a_roots_plans_gradient_json_loads_back_byte_for_byte` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_states_and_the_coupling_are_each_one_states() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let dry = ["roots = [0, 2]\n", "root = 0\n"].map(|k| scratch(&ran(k, Backing::Dry)));
     println!(
         "nevpt2_response's scratch: two states {:?}, one {:?}",

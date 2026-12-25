@@ -58,9 +58,9 @@
 //!   (`ResponseCounts::columns`), the unreduced residual at or under t and
 //!   λ the start.
 //!
-//! One plan a contraction, each built once for the binary. Each check's
-//! `_pc` case is the gate's and its `_sc_and_pc` case, which adds SC's
-//! plan, the nightly's (`docs/testing.md`, "Slow cases"); the
+//! One plan a contraction, each built once for the binary. Every case is
+//! slow, the nightly's (`docs/testing.md`, "Slow cases"): each check's
+//! `_pc` case and its `_sc_and_pc` case, which adds SC's plan; the
 //! orientation reads no contraction, and PC's plan holds it.
 
 #![allow(
@@ -750,9 +750,15 @@ fn folded(contraction: Contraction) {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): PC's plan, the SA solve and every
+/// root's Z-vectors; `qd_nevpt2_dw_nac_example` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_folded_solve_is_the_sum_of_its_two_at_beta_3_pc() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     folded(Contraction::Pc);
 }
 
@@ -769,9 +775,15 @@ fn the_folded_solve_is_the_sum_of_its_two_at_beta_3_sc_and_pc() {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): PC's plan, the SA solve and every
+/// root's Z-vectors; `qd_nevpt2_dw_nac_example` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_transposed_solves_u_is_the_casscf_gradients() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let [reference, transposed, cp] = &plan(Contraction::Pc).output(Probe).got.orientation;
     let (got, other) = (off(transposed, reference), off(cp, reference));
     println!("u off dynamic_response's by {got:.1e} transposed, {other:.1e} in the CP orientation");
@@ -785,14 +797,15 @@ fn the_transposed_solves_u_is_the_casscf_gradients() {
     );
 }
 
-// Each `_pc` case below is the gate's; its `_sc_and_pc` twin adds SC's
-// plan, the SA solve and the roots' Z-vectors again with SC's calls, and
-// is the nightly's, the `_pc` case its fast representative
-// (`docs/testing.md`, "Slow cases").
-
+/// Slow (`docs/testing.md`, "Slow cases"): PC's plan, the SA solve and every
+/// root's Z-vectors; `qd_nevpt2_dw_nac_example` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn q_and_u_each_sum_to_zero_at_beta_3_pc() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     sums(Contraction::Pc);
 }
 
@@ -810,9 +823,15 @@ fn q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc() {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): PC's plan, the SA solve and every
+/// root's Z-vectors; `qd_nevpt2_dw_nac_example` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_pc() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     beta_to_zero(Contraction::Pc);
 }
 
@@ -856,9 +875,15 @@ fn started(contraction: Contraction) {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): PC's plan, the SA solve and every
+/// root's Z-vectors; `qd_nevpt2_dw_nac_example` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn from_its_own_lambda_the_dynamic_call_takes_no_product_pc() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     started(Contraction::Pc);
 }
 

@@ -90,9 +90,17 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
 /// `[gradient] root = 1` and `[nac] states = [0, 1]` in one run: the plan
 /// holds both, and the module's quantities are the runs' apart within its
 /// bars.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): three runs and a load;
+/// `qd_nevpt2_dw_nac_example` and
+/// `a_roots_plans_gradient_json_loads_back_byte_for_byte` are its family's
+/// representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_gradient_and_the_coupling_in_one_run_are_each_alone() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let base = common::fresh_output("qd_nevpt2_gradient_and_nac");
     // The ring's fragment with `extra` after its `[nevpt2]` table, the SCF
     // and the CASSCF loaded from its run directory, writing into `dir`.
