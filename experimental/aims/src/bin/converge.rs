@@ -19,7 +19,9 @@
 //! keeps mode `Crude`'s rows under one refusal; `--drop w` leaves out of the
 //! start the members that hold less than `w` of the packet each; `--cut c`
 //! drops the directions of `S` at `c` for [`CUT`]; `--track h` prints every row
-//! again at each multiple of `h` ([`Sample`]).
+//! again at each multiple of `h` ([`Sample`]). `--set i,…` keeps those Wigner
+//! sets alone, and `--placement wigner --size 33` runs sets of 33, which no other
+//! command does, for their time (#7071).
 //!
 //! **The refusal of a child.** Mode `Crude` refuses one by its projection onto
 //! the span of the whole basis (`Spawning::span`, #6232). Its rows are run a
@@ -60,7 +62,8 @@ use rayon::prelude::*;
 const SEED: u64 = 6238;
 /// The initial TBFs. In one coordinate the lattice closes a shell at 1, 5, 9
 /// and 13, in two at 1, 9 and 33: the others are not symmetric about the packet.
-/// The Wigner sets stop at [`DRAWN`], for time: 33 take minutes a row.
+/// The Wigner sets stop at [`DRAWN`], for time: 33 take minutes a row, and are
+/// run where `--placement wigner` and `--size` both ask for them.
 const SIZES: [usize; 6] = [1, 3, 5, 9, 15, 33];
 const DRAWN: usize = 15;
 /// The lattice's step: neighbours overlap by `exp(−1/2) = 0.61`, about what
@@ -189,7 +192,8 @@ impl Case {
     }
 }
 
-/// Every case, the lattice's first, and within a placement by mode and size.
+/// Every case, the lattice's first, and within a placement by mode and size; the
+/// Wigner sets past [`DRAWN`] after all others, whose sign streams stand.
 fn cases() -> Vec<Case> {
     let lattice = Placement::Lattice { spacing: SPACING };
     let draws = (0..DRAWS).map(|index| Placement::Wigner {
@@ -210,6 +214,12 @@ fn cases() -> Vec<Case> {
             }));
         }
     }
+    let past = out
+        .clone()
+        .into_iter()
+        .filter(|c| c.size == SIZES[0] && matches!(c.placement, Placement::Wigner { .. }));
+    let sizes = SIZES.into_iter().filter(|n| *n > DRAWN);
+    out.extend(past.flat_map(|c| sizes.clone().map(move |size| Case { size, ..c })));
     out
 }
 
@@ -929,6 +939,8 @@ struct Options {
     mode: Option<String>,
     placement: Option<String>,
     sizes: Option<Vec<usize>>,
+    /// The Wigner sets kept.
+    sets: Option<Vec<u64>>,
     dt: f64,
     threads: usize,
     check: bool,
@@ -987,6 +999,10 @@ impl Options {
                     let sizes: Result<_, _> = value.split(',').map(|n| number(&name, n)).collect();
                     o.sizes = Some(sizes?);
                 }
+                "--set" => {
+                    let sets: Result<_, _> = value.split(',').map(|n| number(&name, n)).collect();
+                    o.sets = Some(sets?);
+                }
                 "--dt" => o.dt = number(&name, &value)?,
                 "--threads" => o.threads = number(&name, &value)?,
                 _ => return Err(format!("no option {name}")),
@@ -1017,6 +1033,14 @@ impl Options {
                     && keeps(&self.placement, c.placement())
                     && (self.rule).is_none_or(|r| c.mode == Coupling::Crude && c.span == r)
                     && (self.sizes.as_ref()).is_none_or(|n| n.contains(&c.size))
+                    && match c.placement {
+                        Placement::Lattice { .. } => true,
+                        Placement::Wigner { index, .. } => {
+                            let asked = self.placement.is_some() && self.sizes.is_some();
+                            (asked || c.size <= DRAWN)
+                                && self.sets.as_ref().is_none_or(|s| s.contains(&index))
+                        }
+                    }
             })
             .collect()
     }
@@ -1116,6 +1140,35 @@ mod tests {
                 assert!((1.0 - own).abs() < 1e-12, "{case:?}: {:?}", row.start);
             }
         }
+    }
+
+    /// Wigner sets of 33 come only where both flags ask for them, after every
+    /// other case, and `--set` keeps the sets it names.
+    #[test]
+    fn drawn_sets_past_the_largest_are_asked_for() {
+        let of = |args: &str| {
+            let o = Options::parse(args.split_whitespace().map(String::from));
+            o.expect("the flags").cases()
+        };
+        let largest = |c: &[(usize, Case)]| c.iter().map(|(at, _)| *at).max().unwrap();
+        let usual = of("");
+        assert_eq!(
+            usual.len(),
+            MODES.len() * (SIZES.len() + 10 * (SIZES.len() - 1))
+        );
+        assert_eq!(largest(&usual), usual.len() - 1);
+        assert!(
+            of("--size 33")
+                .iter()
+                .all(|(_, c)| c.placement() == "lattice")
+        );
+        let drawn = of("--placement wigner --size 15,33 --mode crude --rule state --set 1,4");
+        let named: Vec<_> = (drawn.iter())
+            .map(|(_, c)| (c.placement(), c.size))
+            .collect();
+        let set = |i: u64, n| (format!("Wigner {i}"), n);
+        assert_eq!(named, [set(1, 15), set(4, 15), set(1, 33), set(4, 33)]);
+        assert!(drawn[2].0 >= usual.len());
     }
 
     /// The drop leaves the lattice of 33 its 21 nearest members and the

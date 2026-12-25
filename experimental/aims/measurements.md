@@ -1218,6 +1218,39 @@ norm's bar.
   cuts are one coordinate, and chose it), that it is the best, or that anything
   settles past 33.
 
+## `span` off and the cut at 1e-3, elsewhere (`converge --cut`, `bath swarms --cut`, #7071)
+
+**Fixed before any row was read** (2026-12-25). Mode `Crude` alone, with
+`Spawning::span` off and one cut for the swarm's projection and
+`Propagator::Orthonormal`, 1e-3 but where a row names another; everything else as in
+"Does the basis converge to the grid?" (the cuts and the cone: dt = 1, t = 900 and
+600, seed 6238, Wigner sets at scale 1, 60 TBFs at most) and "The engine on pyrazine"
+(dt = 5, 120 fs, seed 6243, sets drawn at half the packet's spread, 60 TBFs at most).
+
+- **The rows:** sizes of 9, 15 and 33. On each cut the ten Wigner sets a size. On the
+  cone the lattice at one width and at three, and two Wigner sets a size at one width
+  and at offset 0, whose lattice is refused; 9 and 33 first and 15 after, as time
+  allows. On pyrazine the drawn sets of 9 and 33 that its table has, and a second draw
+  of each. A row that does not finish in 30 minutes gives way to the largest that does.
+- **An error.** On the cuts and the cone a set's departure is the engine's lower
+  population at the end less the grid's from that set's own start; a size's error is
+  the root mean square of its sets' departures, so that two of opposite sign do not
+  cancel. The mean and its standard error stand beside it. On pyrazine it is the root
+  mean square over the 63 times and the draws, against the frozen curve, in S1 or in
+  the lower state, whichever is larger.
+- **The settings settle a model** when the error at its largest size is within twice
+  that at its smallest and within 0.010, the cuts' own figure. The cone is three
+  models, one an offset. A size with a refused run has no error, and a model does not
+  settle at it. A run refused a child at the cap of 60 is marked (cap): what it settles
+  is that size at that cap.
+- **The cut:** 1e-4, 1e-3 and 1e-2 on the narrow cut's sets, the harder of the two. A
+  cut is better than another if its error is the smaller at 15 and at 33.
+
+Known before: the first of pyrazine's rows, 9 TBFs, is that of the earlier table at
+0.068 and 0.049, since no eigenvalue of its `S` comes under 1.5e-2; and the drawn sets
+of 9 and 15 on the cuts at 1e-6. The rows were timed first with their tables thrown
+away.
+
 ## Mode `Crude` on the cone (`cone --crude`)
 
 `cargo run --release --locked --bin cone -- --crude [--offset 0|1|3]`: 50
