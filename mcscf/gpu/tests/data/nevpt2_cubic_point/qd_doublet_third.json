@@ -1,0 +1,342 @@
+{
+  "guard": {
+    "ci_sc": [
+      -9.776948361502072e-16
+    ],
+    "e_corr_sc": [
+      -0.01817272132379603
+    ],
+    "e_rho_sc": [
+      -74.37377576264835
+    ],
+    "l_sc": [
+      -74.39194848397214
+    ],
+    "orbital_sc": [
+      -5.8610540113647425e-16
+    ],
+    "pairs_sc": [
+      2.2932914505779274e-17
+    ],
+    "phi_sc": [
+      1.1038340355710793e-18
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_doublet_point.json": "1dabc5bd9b47f75103cd3f24691d96bda1dbeab82684670cf3a7a885ccca32dd",
+    "tests/data/nevpt2_cubic_point/qd_doublet_third_sc.npy": "e257edfea12dbfaaa920f4277ad9a4b1e9995d5aa8a8321f460c4abdb9e44296"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_doublet_third_device::writes_the_difference_references --test-threads=1",
+    "revision": "84d9004d74c5-dirty"
+  },
+  "record": {
+    "check_a_over_its_bar": {
+      "sc": 0.003433912451097608
+    },
+    "columns": [
+      "value",
+      "error",
+      "ratio",
+      "d_h",
+      "d_2h",
+      "d_4h"
+    ],
+    "files": [
+      "qd_doublet_third_sc.npy"
+    ],
+    "h": {
+      "sc": [
+        [
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125
+        ],
+        [
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125
+        ],
+        [
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125,
+          0.00048828125
+        ]
+      ]
+    },
+    "reach": 0.00625,
+    "rungs": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sc_widths": {
+      "sc": [
+        0.011048359577794632,
+        0.010751688664340132,
+        0.011402101134179396
+      ]
+    },
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "sigma": {
+      "sc": [
+        1.6536845671792158e-12,
+        1.0569149219840078e-12,
+        2.5824990251231883e-16,
+        4.2813466700829633e-13,
+        1.5010457226872608e-13,
+        1.8193146037889877e-14,
+        7.900997778357188e-17
+      ]
+    },
+    "terms": [
+      "l",
+      "e_rho",
+      "e_corr",
+      "orbital",
+      "ci",
+      "pairs",
+      "phi"
+    ],
+    "triples": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ]
+    ],
+    "under_ten_bars": {
+      "sc": [
+        {
+          "over_error": 3.924327828574073,
+          "term": "phi",
+          "triple": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    "visibility": {
+      "sc": [
+        {
+          "over_error": 86.42441663263757,
+          "term": "l",
+          "triple": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "over_error": 75.77861475294618,
+          "term": "e_rho",
+          "triple": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "over_error": 291001.0844321728,
+          "term": "e_corr",
+          "triple": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "over_error": 168.13468359357503,
+          "term": "orbital",
+          "triple": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "over_error": 221.07533637469845,
+          "term": "ci",
+          "triple": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "over_error": 73.26799568706143,
+          "term": "pairs",
+          "triple": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "over_error": 17.35261743486388,
+          "term": "phi",
+          "triple": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "over_error": 97.15911316728793,
+          "term": "l",
+          "triple": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "over_error": 126.10983662289712,
+          "term": "e_rho",
+          "triple": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "over_error": 531868.0618215667,
+          "term": "e_corr",
+          "triple": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "over_error": 208.6089737086344,
+          "term": "orbital",
+          "triple": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "over_error": 251.4704747643046,
+          "term": "ci",
+          "triple": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "over_error": 80.59770056772346,
+          "term": "pairs",
+          "triple": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "over_error": 15.724640392420028,
+          "term": "phi",
+          "triple": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "over_error": 69.7571144354063,
+          "term": "l",
+          "triple": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "over_error": 154.35150366110076,
+          "term": "e_rho",
+          "triple": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "over_error": 435782.54587845475,
+          "term": "e_corr",
+          "triple": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "over_error": 195.20511285354272,
+          "term": "orbital",
+          "triple": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "over_error": 223.01908096595636,
+          "term": "ci",
+          "triple": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "over_error": 79.11725041013472,
+          "term": "pairs",
+          "triple": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "over_error": 3.924327828574073,
+          "term": "phi",
+          "triple": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    }
+  }
+}
