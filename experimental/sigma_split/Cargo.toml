@@ -9,6 +9,10 @@ description = "fb-ci's sigma timed by launch group, its gemm against its two gat
 name = "split"
 path = "src/bin/split.rs"
 
+[[bin]]
+name = "compressed"
+path = "src/bin/compressed.rs"
+
 [dependencies]
 # The sigma, its two gathers' C ABI and the string sets.
 fb-ci = { path = "../../ci/gpu" }
@@ -16,6 +20,12 @@ fb-ci = { path = "../../ci/gpu" }
 fb-core = { path = "../../core/host", features = ["test-support"] }
 # The ledger's buffers, the stream, the gemm and the device round trips.
 fb-core-gpu = { path = "../../core/gpu", features = ["test-support"] }
+# The launch status's type, which the kernels' C ABI returns.
+fb-kernel-abi = { path = "../../core/kernel_abi" }
+# The stream handle's type alone: every call goes through fb-core-gpu.
+wwr-sys = { path = "../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+    "runtime_api",
+] }
 
 # The workspace's patch: its crates are built against vendor/contracts.
 [patch.crates-io]

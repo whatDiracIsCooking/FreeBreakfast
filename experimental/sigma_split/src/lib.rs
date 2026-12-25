@@ -30,6 +30,8 @@ use fb_core_gpu::device::{
 use fb_core_gpu::testing::{ledger, upload};
 use std::time::Instant;
 
+pub mod singlet;
+
 /// `fb_ci::sigma`'s cap on one chunk of D (`CHUNK_BYTES`, private there).
 const CHUNK_BYTES: usize = 64 << 20;
 
@@ -491,4 +493,10 @@ impl Card<'_> {
             self.timed(|| (0..calls).try_for_each(|_| stream.copy_device(&mut to, &from)))?;
         Ok((2 * 8 * len * calls) as f64 / seconds)
     }
+}
+
+/// The middle of `values`, sorted: a sample's timing.
+pub fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
 }

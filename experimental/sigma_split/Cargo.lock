@@ -112,6 +112,8 @@ dependencies = [
  "fb-ci",
  "fb-core",
  "fb-core-gpu",
+ "fb-kernel-abi",
+ "wwr-sys",
 ]
 
 [[package]]
