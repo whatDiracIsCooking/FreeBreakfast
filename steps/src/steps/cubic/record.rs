@@ -3,6 +3,7 @@
 //! `cubic.rs` stays within its length's ceiling.
 
 use fb_core::error_handling::Status;
+use fb_core::primitives::max_abs;
 use fb_scf::cubic::reduced_constant;
 use serde_json::{Value, json};
 
@@ -96,7 +97,7 @@ pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
     let mut record = json!({
         "asymmetry": out.asymmetry,
         "sum_rule": out.sum_rule,
-        "max_abs": out.total.iter().fold(0.0_f64, |a, e| a.max(e.abs())),
+        "max_abs": max_abs(&out.total),
         "normal_modes": {
             "frequencies": w,
             "modes": rows(&modes, m),

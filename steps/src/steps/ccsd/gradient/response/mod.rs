@@ -18,7 +18,7 @@
 use fb_cc::ccsd::relaxation::{frozen_left, frozen_rhs, occupied_scaled, without_z};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
-use fb_core_gpu::device::part;
+use fb_core_gpu::device::{OP_N, OP_T, part};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_mp2::relaxed_densities;
@@ -32,7 +32,7 @@ use crate::steps::ccsd::options::CcsdResponseTable;
 use crate::steps::eri::EriStep;
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, OP_N, OP_T, StepKind, aux_basis, lock_eri_and_every_gpu};
+use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
 
 mod record;
 mod tenants;
@@ -251,7 +251,7 @@ impl Step<MainBus> for CcsdResponseStep {
             drop(stream.upload(&mut p0, h_p0)?);
             drop(stream.upload(&mut x0, h_x0)?);
             drop(stream.upload(&mut c_eps, h_c_eps)?);
-            // P⁰ in the AO basis, C P⁰ Cᵀ.
+            // P⁰ in the AO basis, (C P⁰) Cᵀ; congruence's C (P⁰ Cᵀ) rounds otherwise.
             gpu.gemm(
                 OP_N, OP_N, dn, dn, dn, 1.0, c_device, dn, &p0, dn, 0.0, &mut half, dn,
             )?;

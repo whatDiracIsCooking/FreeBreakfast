@@ -30,6 +30,7 @@
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::conventional::{ConventionalManager, Slab};
@@ -321,8 +322,7 @@ fn slab_file(slab: Slab) -> &'static str {
 /// A conventional slab's packed rows, `n_pp (n_pp + 1) / 2` doubles,
 /// `n_pp = n_ao (n_ao + 1) / 2`: the orbital basis's alone.
 fn slab_len(dims: &Dims) -> usize {
-    let n_pp = dims.n_ao * (dims.n_ao + 1) / 2;
-    n_pp * (n_pp + 1) / 2
+    triangle_len(triangle_len(dims.n_ao))
 }
 
 /// `b.npy`, `n_aux × n_col`: the two bases' alone. In the conventional
@@ -396,8 +396,9 @@ pub(crate) mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
 
+    use fb_core::primitives::max_abs;
     use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Layout, Ledger};
-    use fb_core_gpu::device::{Stream, part, part_mut};
+    use fb_core_gpu::device::{OP_N, OP_T, Stream, part, part_mut};
     use fb_core_gpu::flow::{Bus, Dag, Executor};
     // The negative control of the event before the fit: set, the fit no
     // longer waits for its batch's kernels on the ring buffer's stream
@@ -408,7 +409,7 @@ pub(crate) mod tests {
     use fb_integrals::df_eri::{DROP_THE_FIT_EVENT, Density, JkSum};
 
     use crate::bus::Config;
-    use crate::steps::{GPU0, OP_N, OP_T};
+    use crate::steps::GPU0;
 
     /// Held by every device case of this module, so the control's switch
     /// is never set while another builds B.
@@ -790,7 +791,7 @@ pub(crate) mod tests {
     /// `got` against `want` at 1e-12 of `want`'s largest element, every
     /// element of `got` finite.
     fn within(what: &str, got: &[f64], want: &[f64]) {
-        let largest = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let largest = max_abs(want);
         let worst = got
             .iter()
             .zip(want)
@@ -884,7 +885,7 @@ pub(crate) mod tests {
             eri.b().expect("no pass ran: B is on the host").to_vec()
         };
         let first = b(false);
-        let largest = first.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let largest = max_abs(&first);
         let off = |other: &[f64]| {
             other.iter().zip(&first).fold(0.0f64, |m, (a, b)| {
                 if (a - b).is_nan() {
@@ -953,7 +954,7 @@ pub(crate) mod tests {
             let (b, b32, resident) = b_and_copy(&eri);
             assert_eq!(resident, [rows], "{what}");
             assert_eq!(b.len(), b32.len(), "{what}");
-            let largest = b.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let largest = max_abs(&b);
             assert!(largest > 0.1, "{what}: B is built");
             for (i, (x, y)) in b.iter().zip(&b32).enumerate() {
                 assert_eq!(
@@ -1128,7 +1129,7 @@ pub(crate) mod tests {
             ];
             for (name, got, want, t) in pairs {
                 let (got, want) = (&jk[got], &jk[want]);
-                let largest = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+                let largest = max_abs(want);
                 assert!(largest > 1e-3, "{what}, {name}: empty");
                 assert!(
                     got.iter().all(|v| v.is_finite()),

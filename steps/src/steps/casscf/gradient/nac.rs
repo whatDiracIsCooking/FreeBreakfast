@@ -19,6 +19,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
@@ -32,7 +33,7 @@ use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::{Casscf, Method};
 use crate::steps::gradient::df::DfGradient;
-use crate::steps::nac::{FILE, Nac, NacOutput, NacTable, RECORD, largest, rows};
+use crate::steps::nac::{FILE, Nac, NacOutput, NacTable, RECORD, rows};
 use crate::steps::{Entry, StepKind, aux_basis};
 
 /// The CASSCF's part of [`NacOutput`], `Nac<Casscf>`'s: the coupling
@@ -223,9 +224,9 @@ impl Entry for Nac<Casscf> {
             "nac: <{bra}|d{ket}> at a gap of {:.6e} hartree: max |d| = {:.6e}, max |h| = {:.6e}, \
              max |d^CSF| = {:.6e}{}{}, Z-vector residual {:.1e}",
             c.energies.1 - c.energies.0,
-            largest(&out.total),
-            largest(&out.numerator),
-            largest(&out.csf),
+            max_abs(&out.total),
+            max_abs(&out.numerator),
+            max_abs(&out.csf),
             if c.options.0 { ", times the gap" } else { "" },
             if c.options.1 { ", no CSF term" } else { "" },
             c.response.0

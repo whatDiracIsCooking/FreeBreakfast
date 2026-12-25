@@ -468,7 +468,7 @@ impl Entry for Mp2HessianAmplitudesStep {
     }
 
     fn lines(out: &Mp2HessianAmplitudesOutput, shared: &Shared) -> Vec<String> {
-        let largest = out.b.rows.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let largest = fb_core::primitives::max_abs(&out.b.rows);
         let phase = out.sizing.phases[0];
         Vec::from([format!(
             "mp2_hessian_amplitudes: batches of {} of {} atoms, the phase {} in blocks of {}, \

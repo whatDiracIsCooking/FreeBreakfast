@@ -19,7 +19,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_scf::stability::{self, layout, mode, subspace};
+use fb_scf::stability::{self, layout, mode};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -279,7 +279,7 @@ impl Step<MainBus> for StabilityStep {
             )));
         }
         let fits_i32 = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
-        if !(fits_i32(vo.checked_mul(subspace(vo, k)))
+        if !(fits_i32(vo.checked_mul(fb_recipes::davidson::default_subspace(k, vo)))
             && fits_i32(n.checked_mul(n))
             && fits_i32(w.checked_mul(n * a)))
         {

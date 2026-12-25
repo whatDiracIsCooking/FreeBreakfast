@@ -9,7 +9,9 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian::{breaking_pairs, clusters};
@@ -22,8 +24,8 @@ use super::files::Report;
 use super::product::Product;
 use super::refusals::{Rounding, rounding};
 use super::tenants::{BATCH, down};
+use crate::steps::GPU0;
 use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
-use crate::steps::{GPU0, OP_N, OP_T};
 
 /// What a QD state's product hands the step: Σ ⟨t_i, product(t_j)⟩, `k ×
 /// k` column-major, (i, j) at `i + k j`, not symmetrized; under SC the
@@ -113,11 +115,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
     let k = stacks.0.len() / m2;
     let len = product_len(f, rd);
     let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::unsupported(format!(
-                "nevpt2_hessian_response: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
+        blas_extent(what, extent).map_err(|e| e.with_context("nevpt2_hessian_response"))
     };
     let (ki, rows) = (
         blas("k", k)?,

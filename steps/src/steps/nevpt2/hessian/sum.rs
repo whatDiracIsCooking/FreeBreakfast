@@ -9,6 +9,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_core_gpu::scope;
@@ -260,7 +261,6 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
             let (_, vectors) = t.spectrum();
             let n = eigenvalues.len();
             let r = &vectors[state * n..(state + 1) * n];
-            let largest = |v: &[f64]| v.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
             let beta = shared.options::<crate::CasscfStep>().dynamic_weights_beta;
             Some(QdRecord {
                 state,
@@ -271,7 +271,7 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
                 dynamic: beta.map(|b| (b, casscf.weights().to_vec(), lagrangian.mix(0).to_vec())),
                 eigenvalues: eigenvalues.to_vec(),
                 max_zeta,
-                term_ii_share: largest(t.term()) / largest(&out.total),
+                term_ii_share: max_abs(t.term()) / max_abs(&out.total),
                 gaps: lagrangian.gaps().unwrap_or_default(),
             })
         }
@@ -340,7 +340,7 @@ pub(crate) fn requests(shared: &Shared) -> Vec<&'static str> {
 
 /// The step's line beside `[nevpt2]`, its record `n`'s contraction.
 pub(crate) fn lines(out: &HessianOutput, n: &Nevpt2HessianRecord) -> Vec<String> {
-    let largest = out.total.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
+    let largest = max_abs(&out.total);
     let modes = out.frequencies();
     Vec::from([format!(
         "hessian: {:?}: max |H| = {largest:.6e} hartree/bohr², asymmetry {:.2e}, sum rule \

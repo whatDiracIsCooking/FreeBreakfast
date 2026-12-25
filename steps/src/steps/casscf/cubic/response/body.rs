@@ -13,6 +13,7 @@ use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Status;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Lease, PinnedScratch};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Step, View};
@@ -88,7 +89,7 @@ pub(super) fn compute(
             (s, (&space, &sets), scratch),
             (first, &mut ends),
         )?;
-        let largest = ends.block[1].iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let largest = max_abs(&ends.block[1]);
         out.phi = s.eliminates().then_some(largest);
     }
     // λ^x, and at a state average z and z^x, a column a coordinate.
@@ -160,7 +161,7 @@ pub(super) fn compute(
             .filter(|&(k, _)| k != s.root)
             .map(|(k, row)| {
                 let gap = (energies[s.root] - energies[k]).abs();
-                row.iter().fold(0.0_f64, |l, v| l.max(v.abs())) / gap
+                max_abs(row) / gap
             })
             .fold(0.0_f64, f64::max);
         out.chi = Some(chi);

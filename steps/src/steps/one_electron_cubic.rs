@@ -28,7 +28,7 @@
 //! read into the terms by the generic load.
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
+use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, rows_under};
 use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::v_potential_en::point_charges;
@@ -84,9 +84,8 @@ fn weight_run(shared: &Shared) -> usize {
         .options::<crate::HessianShellStep>()
         .one_electron_bytes)
         .unwrap_or(RUN_BYTES);
-    let per = (2 * n * n * size_of::<f64>()) as u64;
-    let fits = usize::try_from(bytes / per.max(1)).unwrap_or(usize::MAX);
-    fits.clamp(1, 3 * shared.dims.n_atom)
+    let cap = usize::try_from(bytes).unwrap_or(usize::MAX);
+    rows_under(cap, 2 * n * n * size_of::<f64>(), 3 * shared.dims.n_atom)
 }
 
 impl Step<MainBus> for OneElectronCubicStep {

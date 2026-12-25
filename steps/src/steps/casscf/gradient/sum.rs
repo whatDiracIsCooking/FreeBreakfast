@@ -32,6 +32,7 @@ use std::marker::PhantomData;
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::lt;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
@@ -313,7 +314,7 @@ impl Entry for Gradient<Casscf> {
         (c.roots.iter().enumerate())
             .map(|(k, root)| {
                 let g = &out.total()[k * len..(k + 1) * len];
-                let largest = g.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+                let largest = max_abs(g);
                 let rms = (g.iter().map(|x| x * x).sum::<f64>() / g.len().max(1) as f64).sqrt();
                 format!(
                     "gradient: root {root}: max |dE/dR| = {largest:.6e}, rms {rms:.6e} \

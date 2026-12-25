@@ -17,7 +17,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::{sum_rule, symmetrize};
+use fb_core::primitives::{max_abs, sum_rule, symmetrize};
 use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
@@ -216,11 +216,7 @@ where
         let x = 3 * shared.dims.n_atom;
         out.asymmetry = symmetrize(&mut out.total, x);
         out.sum_rule = sum_rule(&out.total, x);
-        out.gradient_max_abs = view
-            .read(Gradient::<M>(PhantomData))
-            .total()
-            .iter()
-            .fold(0.0_f64, |m, g| m.max(g.abs()));
+        out.gradient_max_abs = max_abs(view.read(Gradient::<M>(PhantomData)).total());
         drop(sum_scope);
         finish(out, view, held, scratch)
     }
@@ -329,7 +325,7 @@ where
     }
 
     fn lines(out: &HessianOutput, _: &Shared) -> Vec<String> {
-        let largest = out.total.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
+        let largest = max_abs(&out.total);
         let modes = out.frequencies();
         Vec::from([format!(
             "hessian: max |H| = {largest:.6e} hartree/bohr², asymmetry {:.2e}, sum rule {:.2e}; \

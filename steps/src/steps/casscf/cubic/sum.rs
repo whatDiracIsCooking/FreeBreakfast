@@ -21,6 +21,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Placement, Read, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
@@ -215,15 +216,14 @@ pub(crate) const A_INVERSE_NORM: f64 = 20.0;
 /// ‖g‖ the CASSCF's, z = 0 state-specific and max|H| `hessian`'s largest
 /// element.
 fn residuals(view: &View<'_, MainBus, Cubic<Casscf>>, hessian: &[f64]) -> Result<[f64; 2]> {
-    let largest = |a: &[f64]| a.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
     let response = cubic_response(view)?;
-    let cp = largest(view.read(CasscfHessianResponseStep).residuals());
-    let tau = cp.max(largest(response.zx_residuals()));
+    let cp = max_abs(view.read(CasscfHessianResponseStep).residuals());
+    let tau = cp.max(max_abs(response.zx_residuals()));
     let g = view.read(CasscfStep).gradient_norm();
     let z = response.z_norm();
     Ok([
         tau,
-        3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + z) * largest(hessian),
+        3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + z) * max_abs(hessian),
     ])
 }
 

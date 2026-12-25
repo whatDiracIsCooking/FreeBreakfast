@@ -25,6 +25,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
@@ -40,7 +41,7 @@ use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::{Casscf, Method, Nevpt2};
 use crate::steps::gradient::df::DfGradient;
-use crate::steps::nac::{FILE, Nac, NacOutput, NacTable, RECORD, largest, rows};
+use crate::steps::nac::{FILE, Nac, NacOutput, NacTable, RECORD, rows};
 use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::{Entry, StepKind, aux_basis};
 
@@ -382,8 +383,8 @@ impl Entry for Nac<Nevpt2> {
             r.states[0],
             r.states[1],
             r.ediff,
-            largest(&out.total),
-            largest(&out.csf),
+            max_abs(&out.total),
+            max_abs(&out.csf),
             if r.mult_ediff { ", times the gap" } else { "" },
             if r.use_etfs { ", no CSF term" } else { "" },
             r.residuals[0],

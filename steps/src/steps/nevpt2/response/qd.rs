@@ -16,6 +16,7 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::{device::Part, flow::Held, scope};
 use fb_integrals::df_eri::{EriDims, EriManager};
@@ -307,7 +308,7 @@ pub(super) fn set<T>(
     };
     q.eigenvalues.copy_from_slice(eigenvalues);
     q.report[at] = QdReport {
-        max_zeta: zeta.iter().fold(0.0, |m, z| m.max(z.abs())),
+        max_zeta: max_abs(zeta),
         root_gap,
         heff_gap,
         min_denominator: elements.min_denominator,

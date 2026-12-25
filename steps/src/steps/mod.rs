@@ -44,9 +44,8 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::triangle_len;
+use fb_core::primitives::{lower_index, triangle_len};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, LockId, ManagerId};
-use fb_core_gpu::device::wwr_blas_operation;
 use fb_core_gpu::flow::{Step, staging};
 use serde::de::DeserializeOwned;
 
@@ -58,11 +57,6 @@ pub(crate) use crate::registry::{Entry, StepKind};
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;
-
-/// BLAS's untransposed operand.
-pub(crate) const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-/// BLAS's transposed operand.
-pub(crate) const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// `[eri]`'s aux basis, which step `S` reads.
 ///
@@ -183,7 +177,7 @@ pub(crate) fn read_triangle<S: Step<MainBus>>(
     read_file::<S>(shared, file, &[n, n], host)?;
     // Element (p, q), q <= p, of the column-major copy, row by row.
     for p in 0..n {
-        let at = p * (p + 1) / 2;
+        let at = lower_index(p, 0);
         for (q, packed) in staged[at..=at + p].iter_mut().enumerate() {
             *packed = host[p + q * n];
         }

@@ -25,20 +25,14 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::syevd_lwork;
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, blas_extent, part, split_at_mut,
+    syevd_lwork,
+};
 use fb_core_gpu::turn_read;
 use fb_scf::Orthogonalizer;
 
-use crate::steps::{GPU0, OP_N, OP_T};
-
-/// `k` as a BLAS extent.
-///
-/// # Errors
-/// `Unsupported` past an i32.
-fn extent(k: usize) -> Result<i32> {
-    i32::try_from(k).map_err(|_| Error::unsupported(format!("the carry: {k} past an i32")))
-}
+use crate::steps::GPU0;
 
 /// The carry's tenants of gpu0's step scratch: S B, the products' small
 /// matrix and its inverse root, `n_ao²` each, and one [`Orthogonalizer`]
@@ -99,21 +93,24 @@ impl Carry {
         c: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
         let n = self.n;
-        let ni = extent(n)?;
+        let ni = blas_extent("the carry's n_ao", n)?;
         let mut sb = scratch.device(GPU0, self.sb);
         let mut m = scratch.device(GPU0, self.m);
         let mut x = scratch.device(GPU0, self.x);
         for (first, width, root) in self.blocks {
             let (p, mut rest) = split_at_mut(c, first * n);
             let mut b = split_at_mut(&mut rest, width * n).0;
-            let (f, w) = (extent(first)?, extent(width)?);
+            let (f, w) = (
+                blas_extent("a carried block's start", first)?,
+                blas_extent("a carried block's width", width)?,
+            );
             // B ← B − P (Pᵀ S B).
             if first > 0 {
                 gpu.gemm(OP_N, OP_N, ni, w, ni, 1.0, s, ni, &b, ni, 0.0, &mut sb, ni)?;
                 gpu.gemm(OP_T, OP_N, f, w, ni, 1.0, &p, ni, &sb, ni, 0.0, &mut m, f)?;
                 gpu.gemm(OP_N, OP_N, ni, w, f, -1.0, &p, ni, &m, f, 1.0, &mut b, ni)?;
             }
-            // B ← B (Bᵀ S B)^(-1/2).
+            // B ← B (Bᵀ S B)^(-1/2); `Eigensolver::lowdin`'s (B V D) Vᵀ rounds otherwise.
             gpu.gemm(OP_N, OP_N, ni, w, ni, 1.0, s, ni, &b, ni, 0.0, &mut sb, ni)?;
             gpu.gemm(OP_T, OP_N, w, w, ni, 1.0, &b, ni, &sb, ni, 0.0, &mut m, w)?;
             let square = width * width;
@@ -211,7 +208,7 @@ impl Extrapolation {
         (c1, c0): (&mut C, &mut C),
         f: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        let ni = extent(self.n)?;
+        let ni = blas_extent("the carry's n_ao", self.n)?;
         let mut sf = scratch.device(GPU0, self.sf);
         let [t0, t1, t2] = self.work;
         let mut u = scratch.device(GPU0, self.u);
@@ -255,13 +252,13 @@ fn frame<D: DeviceSliceMut<f64>>(
     (h_active, roots): (PinnedScratch<'_, f64>, [Option<Orthogonalizer>; 2]),
     c: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let ni = extent(n)?;
+    let ni = blas_extent("the carry's n_ao", n)?;
     // U = Cᵀ S F.
     gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, &*c, ni, sf, ni, 0.0, u, ni)?;
     // The core and the virtuals: C_b ← C_b U_bb (U_bbᵀ U_bb)^(-1/2).
     for ((first, m), root) in [(0, nc), (nc + na, n - nc - na)].into_iter().zip(roots) {
         let Some(root) = root else { continue };
-        let mi = extent(m)?;
+        let mi = blas_extent("a carried polar block's order", m)?;
         let square = m * m;
         let at = first * (n + 1);
         let block = part(&*u, at, n * n - at);
@@ -287,7 +284,7 @@ fn frame<D: DeviceSliceMut<f64>>(
     }
     // The active block: F's orbital i is σ_i times C's π(i), π(i) the row
     // of column i's largest |U_aa|.
-    let ai = extent(na)?;
+    let ai = blas_extent("the carry's n_act", na)?;
     let at = nc * (n + 1);
     let block = part(&*u, at, n * n - at);
     gpu.geam(OP_N, OP_N, ai, ai, 1.0, &block, ni, 0.0, &block, ni, t0, ai)?;

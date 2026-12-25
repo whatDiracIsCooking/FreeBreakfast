@@ -20,6 +20,7 @@
 //! transformed `cderi`, `(n_aux, n_pair)`.
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -40,9 +41,9 @@ fn shapes(dims: &Dims) -> [Vec<usize>; 3] {
     let (o, v) = (dims.n_beta, dims.n_ao.saturating_sub(dims.n_beta));
     let q = dims.eri.n_aux;
     [
-        Vec::from([o * (o + 1) / 2, q]),
+        Vec::from([triangle_len(o), q]),
         Vec::from([v * o, q]),
-        Vec::from([v * (v + 1) / 2, q]),
+        Vec::from([triangle_len(v), q]),
     ]
 }
 

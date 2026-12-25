@@ -31,6 +31,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
@@ -377,7 +378,7 @@ impl Entry for Hessian<Casscf> {
         let Some(c) = &out.casscf else {
             return Vec::new();
         };
-        let largest = out.total.iter().fold(0.0_f64, |m, h| m.max(h.abs()));
+        let largest = max_abs(&out.total);
         let modes = out.frequencies();
         if let Some(n) = &c.nevpt2 {
             return nevpt2_sum::lines(out, n);

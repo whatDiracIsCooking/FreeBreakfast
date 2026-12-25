@@ -19,6 +19,7 @@
 //! are. Each step's module lists its own.
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::device::blas_extent;
 use fb_core_gpu::flow::Step;
 
 use super::orbitals_of;
@@ -80,8 +81,7 @@ fn slab_len(shared: &Shared, (o, v): (usize, usize), copies: usize, what: &str) 
 /// # Errors
 /// `Unsupported` past an `i32`, naming the step.
 fn dim<S: Step<MainBus>>(n: usize) -> Result<i32> {
-    i32::try_from(n)
-        .map_err(|_| Error::unsupported(format!("{}: {n} is past a gemm's dimension", S::NAME)))
+    blas_extent("a gemm's dimension", n).map_err(|e| e.with_context(S::NAME))
 }
 
 /// Setup's refusal of step `S`'s write (`writes`) or load beside

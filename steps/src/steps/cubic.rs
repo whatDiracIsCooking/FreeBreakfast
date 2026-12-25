@@ -27,6 +27,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
@@ -351,9 +352,9 @@ pub(crate) fn cubic_files(config: &Config, dims: &Dims) -> Vec<File<CubicOutput>
 /// Any method's `cubic` step's line: the tensor's largest element and
 /// checks, and the normal-mode constants'; the root's beside `[casscf]`.
 pub(crate) fn cubic_lines(out: &CubicOutput) -> Vec<String> {
-    let largest = out.total.iter().fold(0.0_f64, |m, e| m.max(e.abs()));
+    let largest = max_abs(&out.total);
     let phi = out.normal_mode_constants();
-    let largest_phi = phi.iter().fold(0.0_f64, |m, e| m.max(e.abs()));
+    let largest_phi = max_abs(phi);
     let root = out.root.map(|r| format!("root {r}: ")).unwrap_or_default();
     Vec::from([format!(
         "cubic: {root}max |E| = {largest:.6e} hartree/bohr³, asymmetry {:.2e}, sum rule \

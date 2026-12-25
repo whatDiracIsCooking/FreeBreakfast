@@ -4,6 +4,7 @@
 //! [`Nevpt2CubicSkeletonStep`]'s page.
 
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -228,7 +229,7 @@ impl Entry for Nevpt2CubicSkeletonStep {
     }
 
     fn lines(out: &Nevpt2CubicSkeletonOutput, _: &Shared) -> Vec<String> {
-        let largest = out.skeleton.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let largest = max_abs(&out.skeleton);
         Vec::from([format!(
             "{}: max |skeleton| {largest:.6e} hartree/bohr³",
             Self::NAME

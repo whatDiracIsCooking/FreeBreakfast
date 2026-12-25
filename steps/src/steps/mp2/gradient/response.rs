@@ -10,7 +10,7 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, Span};
-use fb_core_gpu::device::part;
+use fb_core_gpu::device::{OP_N, part};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_mp2::{relaxed_densities, relaxed_mo, x_without_z};
@@ -23,7 +23,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{Entry, GPU0, OP_N, aux_basis, lock_eri_and_every_gpu};
+use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 /// The `mp2_response` step: all-GPU under the manager's lock, its work on
 /// gpu0, reading the manager, the SCF, the density phase's `Output` and
@@ -459,7 +459,7 @@ impl Entry for Mp2ResponseStep {
     }
 
     fn lines(out: &Mp2ResponseOutput, _: &Shared) -> Vec<String> {
-        let largest = out.z.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let largest = fb_core::primitives::max_abs(&out.z);
         Vec::from([format!(
             "mp2_response: the Z-vector in {} sweeps ({} fp32), true residual {:.2e}; max |z| = \
              {largest:.6e}",

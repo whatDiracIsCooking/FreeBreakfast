@@ -3,13 +3,13 @@
 
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{GpuResources, part};
+use fb_core_gpu::device::{GpuResources, OP_N, OP_T, part};
 use fb_core_gpu::turn_read;
 
 use crate::bus::Shared;
+use crate::steps::GPU0;
 use crate::steps::scf::ScfOutput;
 use crate::steps::scf::localization::options::LocalizationTable;
-use crate::steps::{GPU0, OP_N, OP_T};
 use fb_localization::{Block, BlockSpans, localize_block};
 
 /// gpu0's scratch for the cross terms' localized orbitals: the

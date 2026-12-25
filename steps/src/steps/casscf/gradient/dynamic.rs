@@ -11,7 +11,7 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, OP_N, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_mcscf::dynamic_response;
@@ -19,7 +19,7 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector;
 
-use crate::steps::{GPU0, OP_N};
+use crate::steps::GPU0;
 
 use super::coupled;
 

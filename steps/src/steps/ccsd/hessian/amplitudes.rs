@@ -24,6 +24,7 @@
 use fb_cc::ccsd::hessian::store;
 use fb_cc::eom::solve::{Work, zeta};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -361,7 +362,6 @@ impl Entry for CcsdHessianAmplitudesStep {
     }
 
     fn lines(out: &CcsdHessianAmplitudesOutput, shared: &Shared) -> Vec<String> {
-        let largest = |m: &[f64]| m.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
         Vec::from([format!(
             "ccsd_hessian_amplitudes: batches of {} of {} atoms; the first-order amplitudes in \
              at most {} iterations (max |dt| = {:.1e}); max |amplitudes' part| = {:.6e}, max \
@@ -370,8 +370,8 @@ impl Entry for CcsdHessianAmplitudesStep {
             shared.dims.n_atom,
             out.iterations,
             out.update,
-            largest(&out.rows),
-            largest(&out.quadratic)
+            max_abs(&out.rows),
+            max_abs(&out.quadratic)
         )])
     }
 }

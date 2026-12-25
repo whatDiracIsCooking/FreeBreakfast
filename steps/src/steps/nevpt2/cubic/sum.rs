@@ -11,6 +11,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_core_gpu::scope;
@@ -164,12 +165,11 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
             "the cubic step beside [nevpt2]: the hessian step holds no NEVPT2 record",
         ));
     };
-    let largest = |a: &[f64]| a.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
     let (max_zc, gap, residual) = n.multipliers;
-    let cp = largest(view.read(CasscfHessianResponseStep).residuals());
-    let tau = cp.max(largest(response.residuals().0)).max(residual);
+    let cp = max_abs(view.read(CasscfHessianResponseStep).residuals());
+    let tau = cp.max(max_abs(response.residuals().0)).max(residual);
     let g = view.read(CasscfStep).gradient_norm();
-    let s = 3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * largest(hessian.total());
+    let s = 3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * max_abs(hessian.total());
     out.residuals = Some([tau, s]);
     let mut keys = Map::new();
     for (key, value) in [
