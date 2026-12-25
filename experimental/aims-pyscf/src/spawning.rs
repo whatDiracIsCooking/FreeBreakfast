@@ -21,7 +21,8 @@
 //! it, or with it alone, is checked by [`frame`], [`own_elements`] and
 //! [`curvature`], and [`propagator`] reads the amplitude step of any mode.
 //! [`tested`], [`parent_floor`], [`flip`] and [`prune`] read the engine's
-//! settings of those names (#6846), in any mode.
+//! settings of those names (#6846), in any mode, and [`bound`] and
+//! [`siblings`] the norm's bounds and the children beside a first (#7077).
 //! [`members`] is the swarm the `spawn` binary starts from with `--swarm`.
 
 use std::fmt;
@@ -33,7 +34,7 @@ use fb_aims::initial::Placement;
 use fb_aims::refine::Refine;
 use fb_aims::run::{self, Prune, Settings};
 use fb_aims::selection::Selection;
-use fb_aims::spawn::{Direction, Spawning, Tested};
+use fb_aims::spawn::{Beside, Direction, Spawning, Tested};
 use fb_aims::trajectory::Flip;
 
 use crate::{Converged, Frame, ethylene};
@@ -280,6 +281,53 @@ pub fn parent_floor(floor: Option<f64>) -> Result<Option<f64>, String> {
         Some(x) if !(x > 0.0 && x < 1.0) => Err(format!("parent_floor = {x}: not between 0 and 1")),
         floor => Ok(floor),
     }
+}
+
+/// A bound on the norm (#7068), `run::Settings`' `norm_step` or `norm_run` as
+/// `key` says, checked: positive and finite.
+///
+/// # Errors
+///
+/// Any other value, the message naming `key`.
+pub fn bound(key: &str, bound: Option<f64>) -> Result<Option<f64>, String> {
+    match bound {
+        Some(x) if !(x.is_finite() && x > 0.0) => {
+            Err(format!("{key} = {x}: not a positive number"))
+        }
+        bound => Ok(bound),
+    }
+}
+
+/// [`siblings`]' children each side of the first and their overlap when not
+/// given: what `fb_aims`' README measured to do ("The defaults, and what to use").
+pub const SIBLINGS: Beside = Beside {
+    each_side: 3,
+    overlap: 0.85,
+};
+
+/// `Spawning::beside` (#6927), checked: at least one child each side, an
+/// overlap between 0 and 1, and a run whose children a potential can make
+/// (`potential`: it has a `Spawning::potential_threshold`).
+///
+/// # Errors
+///
+/// A value out of range, or any without `potential`, the message naming the key.
+pub fn siblings(siblings: Option<Beside>, potential: bool) -> Result<Option<Beside>, String> {
+    let Some(Beside { each_side, overlap }) = siblings else {
+        return Ok(None);
+    };
+    if each_side == 0 {
+        return Err("siblings.each_side = 0: not at least 1".into());
+    }
+    if !(overlap > 0.0 && overlap < 1.0) {
+        return Err(format!("siblings.overlap = {overlap}: not between 0 and 1"));
+    }
+    if !potential {
+        return Err(
+            "siblings: refused without [field], whose potential_threshold they go with".into(),
+        );
+    }
+    Ok(siblings)
 }
 
 /// `prune` (#6830), checked: `population` between 0 and 1, the run's norm,

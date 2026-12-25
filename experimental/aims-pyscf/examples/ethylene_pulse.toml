@@ -18,6 +18,7 @@ propagator = "orthonormal"
 dt = 1.875                 # the substeps resolve the gap: 5 is within 1 % of it (README)
 time = 165.0
 potential_threshold = 1e-7 # the child joins at the pulse's first point (1e-5 by default)
+# siblings = {}            # taken beside a potential's child, which the pulse's is not: none is made
 
 [sampling]
 hessian = "ethylene-s0.hessian"

@@ -1243,13 +1243,15 @@ mod spawning_on_ethylene {
 mod the_aims_binary {
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::time::Instant;
 
+    use fb_aims::checkpoint::LATEST;
     use fb_aims::electronic::{Signs, Surrogate};
     use fb_aims::grid::Packet;
     use fb_aims::hessian::Hessian;
     use fb_aims::initial::{self, NormalModes};
     use fb_aims::model::{Cone, Diabatic};
-    use fb_aims::run::{self, Ended, Files, POPULATIONS, TBFS};
+    use fb_aims::run::{self, Ended, Files, POPULATIONS, StoppedBy, TBFS};
     use rand::SeedableRng;
     use rand_chacha::ChaCha8Rng;
 
@@ -1533,20 +1535,23 @@ mod the_aims_binary {
         let root = scratch("resume-crude");
         let short = example().replace("time = 400.0", "time = 20.0");
         let keys = "dt = 10.0\nmode = \"crude\"\npropagator = \"orthonormal\"\ncut = 1e-5\n\
-                    refuse_by = \"state\"\nflip = \"follow\"\nprune = { time = 5.0 }";
+                    refuse_by = \"state\"\nflip = \"follow\"\nprune = { time = 5.0 }\n\
+                    norm_step = 0.5\nnorm_run = 0.25";
+        let short = short.replace("every = 5 ", "every = 1 ");
         let mut whole = Config::parse(&short.replace("dt = 10.0", keys), &examples()).unwrap();
         whole.output.dir = root.join("whole");
         let mut cut = whole.clone();
         cut.output.dir = root.join("cut");
         let mut silent = Config::parse(&vector_example(), &examples()).unwrap();
         silent.dynamics.time = whole.dynamics.time;
+        silent.output.every = 1;
         silent.output.dir = root.join("cut");
         let settings = Settings {
             threads: THREADS,
             ..Settings::default()
         };
         let run = |c: &Config, begin, stop| {
-            let ran = config::run(c, 0, settings.clone(), begin, stop).unwrap();
+            let ran = config::run(c, 0, settings.clone(), begin, stop, Instant::now()).unwrap();
             (ran.ended, ran.backend)
         };
         let (Ended::Done(a), counted) = run(&whole, Begin::Start, None) else {
@@ -1565,6 +1570,20 @@ mod the_aims_binary {
         assert_eq!(b.basis.curvature(), k.as_deref());
         assert_eq!(b.basis.flip(), Flip::Follow);
         assert_eq!(silent.settings().flip, Flip::Refuse);
+        // The last checkpoint, the resumed run's own, has the first piece's bounds.
+        let held = fs::read_to_string(cut.run_dir(0).join(LATEST)).unwrap();
+        let first = fs::read_to_string(whole.run_dir(0).join(LATEST)).unwrap();
+        let bounds = |text: &str| -> Vec<String> {
+            let of = |l: &&str| l.starts_with("norm_step ") || l.starts_with("norm_run ");
+            text.lines().filter(of).map(str::to_owned).collect()
+        };
+        assert_eq!(bounds(&held), bounds(&first));
+        assert_eq!(bounds(&held).len(), 2);
+        assert!(bounds(&held).iter().all(|l| !l.ends_with(" -")), "{held}");
+        assert_eq!(
+            (silent.dynamics.norm_step, silent.dynamics.norm_run),
+            (None, None)
+        );
         // The rows of a run that prunes have its column to the end.
         let rows = lines(&cut.run_dir(0), POPULATIONS);
         assert_eq!(rows.iter().map(Vec::len).collect::<Vec<_>>(), [5, 5, 5]);
@@ -1720,6 +1739,9 @@ mod the_aims_binary {
     /// orbital+CI gradient, an energy error of its square; the bars are
     /// that difference carried through the steps' Verlet motion with a
     /// margin of orders, not a fit to a run.
+    ///
+    /// The third run is stopped by `output.wall` (#7077): a limit shorter than a
+    /// step, so that each piece takes one, and the readout ends the sixth.
     #[test]
     fn a_resumed_pyscf_run_matches_the_uninterrupted_one() {
         if backend("a_resumed_pyscf_run_matches_the_uninterrupted_one").is_none() {
@@ -1738,12 +1760,14 @@ mod the_aims_binary {
             threads: THREADS,
             ..Settings::default()
         };
-        let began = std::time::Instant::now();
-        let ran = config::run(&whole, 0, settings.clone(), Begin::Start, None).unwrap();
+        let began = Instant::now();
+        let now = Instant::now;
+        let ran = config::run(&whole, 0, settings.clone(), Begin::Start, None, now()).unwrap();
         assert!(matches!(ran.ended, Ended::Done(_)));
-        let stopped = config::run(&cut, 0, settings.clone(), Begin::Start, Some(STOP)).unwrap();
+        let stop = Some(STOP);
+        let stopped = config::run(&cut, 0, settings.clone(), Begin::Start, stop, now()).unwrap();
         assert!(matches!(stopped.ended, Ended::Stopped { point: STOP, .. }));
-        let resumed = config::run(&cut, 0, settings, Begin::Resume, None).unwrap();
+        let resumed = config::run(&cut, 0, settings.clone(), Begin::Resume, None, now()).unwrap();
         assert!(matches!(resumed.ended, Ended::Done(_)));
         assert!(resumed.resumed.unwrap().refused.is_none());
         println!(
@@ -1754,6 +1778,31 @@ mod the_aims_binary {
         );
         assert_eq!(ran.backend.count, resumed.backend.count);
 
+        let mut limited = whole.clone();
+        limited.output.dir = root.join("limited");
+        limited.output.wall = Some(1e-3);
+        let mut begin = Begin::Start;
+        for piece in 1..=6 {
+            let ran_on = config::run(&limited, 0, settings.clone(), begin, None, now()).unwrap();
+            begin = Begin::Resume;
+            match ran_on.ended {
+                Ended::Stopped { point, by } => {
+                    assert_eq!((point, by), (piece, StoppedBy::Deadline));
+                }
+                Ended::Done(_) => {
+                    assert_eq!(piece, 6);
+                    assert_eq!(ran.backend.count, ran_on.backend.count);
+                }
+            }
+        }
+        println!("cut by the limit at every point:");
+        same(&whole, &limited);
+        println!("stopped at point {STOP}:");
+        same(&whole, &cut);
+    }
+
+    /// The bars of `a_resumed_pyscf_run_matches_the_uninterrupted_one`.
+    fn same(whole: &Config, cut: &Config) {
         let (pa, pb) = (
             lines(&whole.run_dir(0), POPULATIONS),
             lines(&cut.run_dir(0), POPULATIONS),
@@ -1779,7 +1828,7 @@ mod the_aims_binary {
             }
         }
         println!(
-            "after the stop at point {STOP}: worst energy difference {worst_energy:.3e} hartree, \
+            "worst energy difference {worst_energy:.3e} hartree, \
              worst population or norm difference {worst_population:.3e}"
         );
         assert!(worst_energy <= 1e-8, "{worst_energy:e}");
@@ -1891,7 +1940,8 @@ mod refinement {
         };
         let began = Instant::now();
         let go = |c: &Config| {
-            let ran = config::run(c, 0, settings.clone(), Begin::Start, None).unwrap();
+            let ran =
+                config::run(c, 0, settings.clone(), Begin::Start, None, Instant::now()).unwrap();
             let Ended::Done(o) = ran.ended else {
                 panic!("no stop was set");
             };
@@ -3165,11 +3215,11 @@ mod where_a_child_is_tested_flips_and_pruning {
     use fb_aims::gaussian::Gaussian;
     use fb_aims::model::{Cone, Diabatic};
     use fb_aims::run::{self, Prune};
-    use fb_aims::spawn::{Direction, Spawning, Tested};
+    use fb_aims::spawn::{Beside, Direction, Spawning, Tested};
     use fb_aims::trajectory::Flip;
 
-    use super::the_aims_binary::{example, examples, refusal};
-    use crate::config::Config;
+    use super::the_aims_binary::{example, examples, refusal, vector_example};
+    use crate::config::{Config, FIELD_THRESHOLD};
     use crate::spawning::CUT;
 
     fn with(keys: &str) -> String {
@@ -3232,6 +3282,84 @@ mod where_a_child_is_tested_flips_and_pruning {
         let text = example().replace("\n[sampling]\n", table);
         let c = Config::parse(&text, &examples()).unwrap();
         assert_eq!(c.settings(), pruned(1e-4, 0.0));
+
+        // #7077
+        let bounds = |norm_step, norm_run| run::Settings {
+            norm_step,
+            norm_run,
+            ..before
+        };
+        assert_eq!(settings("norm_step = 1e-4"), bounds(Some(1e-4), None));
+        assert_eq!(settings("norm_run = 0.01"), bounds(None, Some(0.01)));
+    }
+
+    /// The example in mode `"vector"` with `keys` and a pulse (#7077).
+    fn lit(keys: &str) -> String {
+        let text = vector_example().replace("dt = 10.0", &format!("dt = 10.0\n{keys}"));
+        format!(
+            "{text}\n[field]\npolarisation = [0.0, 0.0, 1.0]\namplitude = 1e-3\n\
+             omega = 0.36\nduration = 160.0\ncentre = 90.0\n"
+        )
+    }
+
+    /// `[dynamics.siblings]` (#7077) goes with `[field]`'s threshold: with it each
+    /// key reaches `Spawning::beside`, three each side at 0.85 by default, and
+    /// absent it is none.
+    #[test]
+    fn siblings_go_with_a_field() {
+        let beside = |keys: &str| {
+            let s = Config::parse(&lit(keys), &examples()).unwrap().settings();
+            assert_eq!(s.spawning.potential_threshold, Some(FIELD_THRESHOLD));
+            s.spawning.beside
+        };
+        let of = |each_side, overlap| Some(Beside { each_side, overlap });
+        assert_eq!(beside(""), None);
+        assert_eq!(beside("siblings = {}"), of(3, 0.85));
+        assert_eq!(beside("siblings = { each_side = 1 }"), of(1, 0.85));
+        assert_eq!(beside("siblings = { overlap = 0.7 }"), of(3, 0.7));
+        for (keys, refused) in [
+            (
+                "siblings = { each_side = 0 }",
+                "dynamics.siblings.each_side = 0: not at least 1",
+            ),
+            (
+                "siblings = { overlap = 1.0 }",
+                "dynamics.siblings.overlap = 1: not between 0 and 1",
+            ),
+            (
+                "siblings = { overlap = nan }",
+                "dynamics.siblings.overlap = NaN: not between 0 and 1",
+            ),
+            ("siblings = { apart = 0.7 }", "unknown field `apart`"),
+        ] {
+            let m = refusal(&lit(keys));
+            assert!(m.contains(refused), "{keys}: {m}");
+        }
+    }
+
+    /// `[output] wall` and `stop_file` (#7077): none in the example, the file's
+    /// path from the configuration's directory, and what is neither refused.
+    #[test]
+    fn a_wall_limit_and_a_stop_file_are_read_and_checked_by_name() {
+        let with = |keys: &str| example().replace("every = 5 ", &format!("{keys}\nevery = 5 "));
+        let output = |keys: &str| Config::parse(&with(keys), &examples()).unwrap().output;
+        assert_eq!((output("").wall, output("").stop_file), (None, None));
+        let o = output("wall = 1500\nstop_file = \"stop\"");
+        assert_eq!(o.wall, Some(1500.0));
+        assert_eq!(o.stop_file, Some(examples().join("stop")));
+        for (keys, refused) in [
+            ("wall = 0.0", "output.wall = 0: not a number of seconds"),
+            ("wall = -1.0", "output.wall = -1: not a number of seconds"),
+            ("wall = nan", "output.wall = NaN: not a number of seconds"),
+            ("wall = inf", "output.wall = inf: not a number of seconds"),
+            ("wall = 1e30", "output.wall = 1000000000000000000"),
+            ("wall = \"25 min\"", "wall"),
+            ("stop_file = \"\"", "output.stop_file = \"\": not a file"),
+            ("limit = 1.0", "unknown field `limit`"),
+        ] {
+            let m = refusal(&with(keys));
+            assert!(m.contains(refused), "{keys}: {m}");
+        }
     }
 
     /// An unknown name or a value out of range, refused naming its key, by
@@ -3282,6 +3410,26 @@ mod where_a_child_is_tested_flips_and_pruning {
             ),
             ("prune = { span = 1.0 }", "unknown field `span`"),
             ("parent_floors = 0.4", "unknown field `parent_floors`"),
+            (
+                "norm_step = 0.0",
+                "dynamics.norm_step = 0: not a positive number",
+            ),
+            (
+                "norm_step = inf",
+                "dynamics.norm_step = inf: not a positive",
+            ),
+            (
+                "norm_run = -1.0",
+                "dynamics.norm_run = -1: not a positive number",
+            ),
+            (
+                "norm_run = nan",
+                "dynamics.norm_run = NaN: not a positive number",
+            ),
+            (
+                "siblings = {}",
+                "dynamics.siblings: refused without [field]",
+            ),
         ] {
             let m = refusal(&with(keys));
             assert!(m.contains(refused), "{keys}: {m}");
