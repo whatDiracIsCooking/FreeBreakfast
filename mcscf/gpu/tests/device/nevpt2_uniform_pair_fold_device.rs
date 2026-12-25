@@ -39,7 +39,7 @@
 
 use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
+use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut, split_at_mut};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::hessian_product::uniform_pair_fold_tangent;
@@ -68,8 +68,7 @@ const TANGENT: f64 = 1e-10;
 
 /// A finished ledger on GPU 0 whose one step holds `device`'s bytes.
 fn tables(device: &Layout) -> Ledger {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let tables = Ledger::new(caps, Backing::Real, vec![0], false);
+    let tables = fb_core_gpu::testing::ledger(&[0]).unwrap();
     tables
         .budget("tables")
         .scratch(0, Kind::Device, device.bytes());

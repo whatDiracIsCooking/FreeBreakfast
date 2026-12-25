@@ -53,6 +53,7 @@ use std::collections::BTreeMap;
 use common::fd;
 use common::qd_point::{OnCard, Point, RDMS, ledger, load};
 use fb_core::error_handling::{ErrorKind, Result};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, PartMut, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
@@ -215,10 +216,6 @@ fn terms(w: &[Vec<f64>], bars: &[Vec<f64>]) -> Vec<f64> {
         .collect()
 }
 
-fn largest(terms: &[f64]) -> f64 {
-    terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
 /// What one ket's call reads: the case, W̄ and the card's scratch.
 struct Setup<'b> {
     budget: Budget<'b>,
@@ -370,7 +367,7 @@ fn a_kets_product_with_its_bra_matches_the_difference_of_its_bars() {
                 let got = terms(&w, &s.product((class, j), d, Rotation::In).unwrap());
                 let sum: f64 = got.iter().sum();
                 let diff = reference.difference[u][0];
-                let (off, big) = ((sum - diff).abs(), largest(&got));
+                let (off, big) = ((sum - diff).abs(), max_abs(&got));
                 worst = worst.max(off / big);
                 eprintln!(
                     "{what} direction {u}: ⟨w, HVP d⟩ {sum:.12e}, difference {diff:.12e}, off \

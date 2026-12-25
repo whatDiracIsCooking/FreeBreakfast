@@ -75,6 +75,7 @@ use crate::common::fd;
 use crate::common::qd_point::{
     Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, ledger, load, must, terms,
 };
+use fb_core::primitives::max_abs;
 use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
@@ -378,11 +379,6 @@ fn paired(got: &(Bars, Vec<f64>), (a, ah): (&Point, &[f64])) -> Vec<f64> {
     t
 }
 
-/// The largest `|x|` of `terms`.
-fn largest(terms: &[f64]) -> f64 {
-    terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
 /// Slow (`docs/testing.md`, "Slow cases"): every class's second difference;
 /// `at_one_root_the_uniform_walk_is_the_class_energy` is its family's
 /// representative.
@@ -510,7 +506,7 @@ fn symmetric_and_the_second_difference(
             ba.iter().sum::<f64>(),
             aa.iter().sum::<f64>(),
         );
-        let scale = largest(&ab).max(largest(&ba));
+        let scale = max_abs(&ab).max(max_abs(&ba));
         let skew = (ab_sum - ba_sum).abs();
         let (off, off_wide) = ((aa_sum - diff).abs(), (aa_sum - diff_wide).abs());
         let margins = if drops {
@@ -529,9 +525,9 @@ fn symmetric_and_the_second_difference(
              {aa_sum:.12e}, second difference {diff:.12e}, off {:.1e} (at 2h {:.1e}) of the \
              largest term {:.1e} at the step {step:e}; {} of {big} kept{margins}",
             skew / scale,
-            off / largest(&aa),
-            off_wide / largest(&aa),
-            largest(&aa),
+            off / max_abs(&aa),
+            off_wide / max_abs(&aa),
+            max_abs(&aa),
             held.lambda.len(),
         );
         assert!(
@@ -540,10 +536,10 @@ fn symmetric_and_the_second_difference(
              {scale:e}"
         );
         assert!(
-            off <= DIFFERENCE * largest(&aa),
+            off <= DIFFERENCE * max_abs(&aa),
             "{class:?}: ⟨a, H a⟩ {aa_sum:e} against the second difference {diff:e}, over \
              {DIFFERENCE:e} of {:e}",
-            largest(&aa)
+            max_abs(&aa)
         );
     }
 }
@@ -574,7 +570,7 @@ fn at_floor_0_in_is_out(classes: &[Class]) {
             status.unwrap();
             paired(&(bars, h_bar), (&d, &dh))
         });
-        let scale = largest(&outside);
+        let scale = max_abs(&outside);
         let off = inside
             .iter()
             .zip(&outside)
@@ -739,7 +735,7 @@ fn at_one_root_the_uniform_walk_is_the_class_energy() {
             eprintln!(
                 "{class:?} at the floor {floor:e}, {rotation:?}: ⟨d, H d⟩ uniform {o:.12e}, \
                  conventional {t:.12e}, {:.1e} relative (not gated, #5128); {} of {} kept",
-                (o - t).abs() / largest(&theirs),
+                (o - t).abs() / max_abs(&theirs),
                 held.lambda.len(),
                 held.sigma.len().max(held.lambda.len())
             );

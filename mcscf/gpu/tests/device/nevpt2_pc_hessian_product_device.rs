@@ -61,9 +61,12 @@ use std::collections::BTreeMap;
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::adjoint::sc_adjoint;
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
@@ -164,23 +167,11 @@ struct ProbeOutput {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// splitmix64's stream from `seed`.
-fn stream(seed: u64) -> impl FnMut() -> u64 {
-    let mut state = seed;
-    move || {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-}
-
 /// Λ's sampled elements, seeded on the host.
 fn samples(len: usize) -> Vec<usize> {
-    let mut next = stream(TAKEN.seed);
+    let mut next = Seeded::splitmix64(TAKEN.seed);
     (0..SAMPLES)
-        .map(|_| (next() % len as u64) as usize)
+        .map(|_| (next.next_u64() % len as u64) as usize)
         .collect()
 }
 
@@ -270,16 +261,6 @@ fn ci_direction(s: &Shared<Write>, c: &[f64], seed: u64) -> Vec<f64> {
     u.iter().zip(c).map(|(u, c)| u / norm + 0.3 * c).collect()
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
-fn worst(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-}
-
 fn download(
     held: &mut Held<'_>,
     device: &impl DeviceSlice<f64>,
@@ -288,12 +269,7 @@ fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = held
-        .gpu(0)
-        .stream()
-        .download(e, &part(device, at, len))?
-        .sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(held.gpu(0).stream(), device, (at, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -304,14 +280,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..host.len()].copy_from_slice(host);
-    let e = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(held.gpu(0).stream(), host, device, 0, e)?);
     Ok(())
 }
 
@@ -668,24 +638,24 @@ fn pcs_product_is_the_difference_of_its_adjoint_and_symmetric() {
         let x0 = m2 + dim + SAMPLES + 1;
         // Line 1: each field against the difference.
         let parts = [
-            ("h̄", of(h).to_vec(), &d[..m2], largest(of(h))),
-            ("y", of(y).to_vec(), &d[m2..m2 + dim], largest(of(y))),
+            ("h̄", of(h).to_vec(), &d[..m2], max_abs(of(h))),
+            ("y", of(y).to_vec(), &d[m2..m2 + dim], max_abs(of(y))),
             (
                 "Λ",
                 samples,
                 &d[m2 + dim..m2 + dim + SAMPLES],
-                largest(of(l)),
+                max_abs(of(l)),
             ),
-            ("X", of(x).to_vec(), &d[x0..x0 + m2], largest(of(x))),
+            ("X", of(x).to_vec(), &d[x0..x0 + m2], max_abs(of(x))),
             (
                 "A",
                 of(a).to_vec(),
                 &d[x0 + m2..x0 + 2 * m2],
-                largest(of(a)),
+                max_abs(of(a)),
             ),
         ];
         for (what, analytic, difference, largest) in parts {
-            let off = worst(&analytic, difference);
+            let off = max_abs_diff(&analytic, difference);
             println!(
                 "direction {k}: {what}'s tangent off the difference by {off:.2e} of its largest \
                  {largest:.3e} ({:.1e})",
@@ -763,7 +733,7 @@ fn pcs_product_is_the_difference_of_its_adjoint_and_symmetric() {
     assert_eq!(kept, kept_zero, "the floor 0 drops what the default does");
     for (what, at, n) in fields(m2, qm2, dim) {
         let (d, z) = (&default[at..at + K * n], &zero[at..at + K * n]);
-        let (off, scale) = (worst(d, z), largest(d));
+        let (off, scale) = (max_abs_diff(d, z), max_abs(d));
         println!("{what}: at the floor 0 off the default's by {off:.1e} of {scale:.3e}");
         assert!(
             off <= SAME_CUT * scale,
@@ -794,15 +764,15 @@ fn writes_the_difference_references() {
         let of = |at: usize, n: usize| &got.product[at + k * n..at + (k + 1) * n];
         let [h, _, y, x, a] = fields(m2, qm2, dim);
         for (what, range, scale) in [
-            ("h̄", 0..m2, largest(of(h.1, h.2))),
-            ("y", m2..m2 + dim, largest(of(y.1, y.2))),
-            ("Λ", m2 + dim..x0, largest(&d[m2 + dim..x0])),
-            ("X", x0..x0 + m2, largest(of(x.1, x.2))),
-            ("A", x0 + m2..x0 + 2 * m2, largest(of(a.1, a.2))),
+            ("h̄", 0..m2, max_abs(of(h.1, h.2))),
+            ("y", m2..m2 + dim, max_abs(of(y.1, y.2))),
+            ("Λ", m2 + dim..x0, max_abs(&d[m2 + dim..x0])),
+            ("X", x0..x0 + m2, max_abs(of(x.1, x.2))),
+            ("A", x0 + m2..x0 + 2 * m2, max_abs(of(a.1, a.2))),
         ] {
             println!(
                 "direction {k}: {what}'s ladder moves by {:.2e} of {scale:.3e} from h to h / 2",
-                worst(&d[range.clone()], &half[range])
+                max_abs_diff(&d[range.clone()], &half[range])
             );
         }
         let n = d.len() - 1;

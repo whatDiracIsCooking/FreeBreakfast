@@ -49,6 +49,7 @@ use common::fd;
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::{self, Contraction};
+use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "point";
@@ -112,6 +113,7 @@ fn stacked(h: &[f64], b: &[f64], c: &[f64]) -> Vec<f64> {
 }
 
 /// The five-point central difference of the inputs along (d, x^d).
+// Stays: each term is divided by 12 H before the sum, not `FIRST_5`'s one division.
 fn difference(p: &Point, d: &[f64]) -> Vec<f64> {
     let x = p.along(d);
     let mut out: Vec<f64> = Vec::new();
@@ -126,10 +128,6 @@ fn difference(p: &Point, d: &[f64]) -> Vec<f64> {
         }
     }
     out
-}
-
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 /// The two points, timed.
@@ -155,10 +153,10 @@ fn blocks(t: &[f64], want: &[f64], lens: [usize; 3]) -> [f64; 3] {
             .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
         println!(
             "  a block of {len}: max |t| {:.3e}, max |difference| {:.3e}",
-            largest(t),
-            largest(w)
+            max_abs(t),
+            max_abs(w)
         );
-        off / largest(w)
+        off / max_abs(w)
     })
 }
 

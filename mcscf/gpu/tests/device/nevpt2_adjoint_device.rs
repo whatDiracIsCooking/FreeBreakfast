@@ -90,15 +90,16 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::unpack_lower;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-    Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 use std::collections::BTreeMap;
 
@@ -669,12 +670,7 @@ fn download(
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = held
-        .gpu(0)
-        .stream()
-        .download(end, &part(device, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(held.gpu(0).stream(), device, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }
@@ -686,14 +682,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut end = staging.take().expect("the staging is home");
-    end[..host.len()].copy_from_slice(host);
-    let end = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), end)?
-        .sync()?;
-    *staging = Some(end);
+    let end = staging.take().expect("the staging is home");
+    *staging = Some(upload_at(held.gpu(0).stream(), host, device, 0, end)?);
     Ok(())
 }
 
@@ -1427,15 +1417,9 @@ fn run(step: Option<f64>) -> Plan<Run> {
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let alpha = StringSet::new(reference.n_act, ELECTRONS.0).unwrap();
     let beta = StringSet::new(reference.n_act, ELECTRONS.1).unwrap();
     let lwork = {
@@ -1445,9 +1429,8 @@ fn run(step: Option<f64>) -> Plan<Run> {
         fb_core_gpu::device::syevd_lwork(std::iter::once(dim), |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: fb_core_gpu::testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,

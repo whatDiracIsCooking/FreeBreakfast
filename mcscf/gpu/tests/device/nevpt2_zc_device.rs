@@ -72,15 +72,17 @@ use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 use fb_mcscf::canonical;
@@ -525,20 +527,9 @@ fn depth(k: usize) -> f64 {
     ku / (1.0 - ku)
 }
 
-/// `a b`, row-major `m × m`.
+/// `a b`, row-major `m × m`: column-major `bᵀ aᵀ`.
 fn product(a: &[f64], b: &[f64], m: usize) -> Vec<f64> {
-    let mut out = vec![0.0; m * m];
-    for x in 0..m {
-        for k in 0..m {
-            let v = a[x * m + k];
-            if v != 0.0 {
-                for y in 0..m {
-                    out[x * m + y] += v * b[k * m + y];
-                }
-            }
-        }
-    }
-    out
+    matmul(b, a, m, m, m)
 }
 
 /// The bars of `zc::adjoint_batched` against `zc::adjoint` at z, the roots
@@ -693,12 +684,7 @@ fn download(
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = held
-        .gpu(0)
-        .stream()
-        .download(end, &part(device, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(held.gpu(0).stream(), device, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }
@@ -710,14 +696,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut end = staging.take().expect("the staging is home");
-    end[..host.len()].copy_from_slice(host);
-    let end = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), end)?
-        .sync()?;
-    *staging = Some(end);
+    let end = staging.take().expect("the staging is home");
+    *staging = Some(upload_at(held.gpu(0).stream(), host, device, 0, end)?);
     Ok(())
 }
 
@@ -1436,9 +1416,8 @@ fn run(step: Option<f64>) -> Plan<Run> {
         syevd_lwork(1..=dim, |k| gpu.syevd_lwork(k)).unwrap()
     };
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: fb_core_gpu::testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,

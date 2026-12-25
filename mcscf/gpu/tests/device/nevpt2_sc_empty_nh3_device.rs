@@ -66,6 +66,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::adjoint::sc_energy;
 use fb_mcscf::nevpt2::hessian::{breaking_pairs, sc_product_terms, sc_product_terms_scratch};
 use fb_mcscf::nevpt2::hessian_product::{
@@ -172,12 +173,7 @@ fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = held
-        .gpu(0)
-        .stream()
-        .download(e, &part(from, at, len))?
-        .sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(held.gpu(0).stream(), from, (at, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -188,14 +184,8 @@ fn upload(
     to: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..from.len()].copy_from_slice(from);
-    let e = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(to, 0, from.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(held.gpu(0).stream(), from, to, 0, e)?);
     Ok(())
 }
 

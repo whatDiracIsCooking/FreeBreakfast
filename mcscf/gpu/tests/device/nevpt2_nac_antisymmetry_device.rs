@@ -70,10 +70,12 @@ use std::time::Instant;
 
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::download_at;
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::nac::Combination;
 use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
@@ -168,12 +170,7 @@ fn download(
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = held
-        .gpu(0)
-        .stream()
-        .download(end, &part(device, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(held.gpu(0).stream(), device, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }
@@ -734,11 +731,6 @@ fn antisymmetric(contraction: Contraction) {
     );
 }
 
-/// The largest |x|.
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// d^CAS's and d^PT2's solves at each pair P < Q (the module's doc,
 /// "The solves"), `nevpt2_nac_device.rs`'s cases.
 pub(crate) fn solves(contraction: Contraction) {
@@ -777,11 +769,11 @@ pub(crate) fn solves(contraction: Contraction) {
             .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()));
         println!(
             "{label}: d^PT2's right-hand side off D^PT2's antisymmetric part {off:.2e} (max {:.2e})",
-            largest(want)
+            max_abs(want)
         );
-        assert!(largest(want) > 0.0, "{label}: D^PT2 is not zero");
+        assert!(max_abs(want) > 0.0, "{label}: D^PT2 is not zero");
         assert!(
-            off <= RHS * largest(want),
+            off <= RHS * max_abs(want),
             "{label}: d^PT2's right-hand side"
         );
         let (at_unit, one_pair) = &g.identity;

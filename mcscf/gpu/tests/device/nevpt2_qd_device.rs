@@ -184,9 +184,11 @@ use std::path::{Path, PathBuf};
 
 use crate::common::water::TOLERANCE;
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::permuted;
 use fb_core::testing::fast_tests;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{GpuResources, Part, Stream, part, syevd_lwork};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
+use fb_core_gpu::device::{GpuResources, Part, part, syevd_lwork};
+use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
@@ -232,31 +234,6 @@ pub(crate) fn case(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// `data`, row-major of extents `dims`, with out axis `k` its axis
-/// `axes[k]`, row-major.
-fn permuted(data: &[f64], dims: &[usize], axes: &[usize]) -> Vec<f64> {
-    let rank = dims.len();
-    let mut strides = vec![1; rank];
-    for k in (0..rank.saturating_sub(1)).rev() {
-        strides[k] = strides[k + 1] * dims[k + 1];
-    }
-    let out_dims: Vec<usize> = axes.iter().map(|&a| dims[a]).collect();
-    let mut out = Vec::with_capacity(data.len());
-    let mut index = vec![0; rank];
-    for _ in 0..data.len() {
-        let at: usize = (0..rank).map(|k| index[k] * strides[axes[k]]).sum();
-        out.push(data[at]);
-        for k in (0..rank).rev() {
-            index[k] += 1;
-            if index[k] < out_dims[k] {
-                break;
-            }
-            index[k] = 0;
-        }
-    }
-    out
-}
-
 /// The golden array `name` under `dir`, its shape and its elements
 /// row-major.
 pub(crate) fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
@@ -274,22 +251,12 @@ fn block(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     (shape.clone(), permuted(&data, &shape, &[1, 2, 0]))
 }
 
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
 /// The ledger on GPU 0, the libraries checked.
 pub(crate) fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     (
-        Ledger::new(caps, Backing::Real, vec![0], false),
+        fb_core_gpu::testing::ledger(&[0]).unwrap(),
         GpuResources::new(0, 0),
     )
 }
@@ -324,13 +291,14 @@ impl Case {
         let a = counts.act;
         let vc = permuted(&cv, &[counts.core, counts.virt, counts.aux], &[1, 0, 2]);
         let blocks = MoBlocks {
-            aa: upload(budget, stream, &aa),
-            ca: upload(budget, stream, &ca),
-            va: upload(budget, stream, &va),
-            cv: upload(budget, stream, &cv),
-            vc: upload(budget, stream, &vc),
+            aa: upload(budget, 0, stream, &aa).unwrap(),
+            ca: upload(budget, 0, stream, &ca).unwrap(),
+            va: upload(budget, 0, stream, &va).unwrap(),
+            cv: upload(budget, 0, stream, &cv).unwrap(),
+            vc: upload(budget, 0, stream, &vc).unwrap(),
         };
-        let device = |dir: &Path, name: &str| upload(budget, stream, &must(dir, name).1);
+        let device =
+            |dir: &Path, name: &str| upload(budget, 0, stream, &must(dir, name).1).unwrap();
         let identity: Vec<f64> = (0..a * a)
             .map(|k| if k / a == k % a { 1.0 } else { 0.0 })
             .collect();
@@ -340,7 +308,7 @@ impl Case {
             device(dir, "h1e_v_Sr"),
             device(dir, "h1e_v_Si"),
             device(dir, "h1e_v_Sir"),
-            upload(budget, stream, &identity),
+            upload(budget, 0, stream, &identity).unwrap(),
         ];
         let n = must(dir, "casci_energies").0[0];
         let rdms = (0..n * n)
@@ -953,7 +921,7 @@ fn a_pc_state_with_zeroed_rdms_is_refused_naming_sr_and_the_state() {
     let gpu = gpu.lock().unwrap();
     let case = Case::load(&budget, &gpu, &case("h2co_skew_ccpvdz_sa3"));
     let a = case.counts.act;
-    let zeros = upload(&budget, gpu.stream(), &vec![0.0; a.pow(6)]);
+    let zeros = upload(&budget, 0, gpu.stream(), &vec![0.0; a.pow(6)]).unwrap();
     let zeroed = EnergyInputs {
         dm1: whole(&zeros, a * a),
         dm2: whole(&zeros, a.pow(4)),
@@ -1179,7 +1147,7 @@ fn the_uniform_eigenvalues_hold_under_a_rotation_of_two_roots() {
                             *s += scale * x;
                         }
                     }
-                    upload(&budget, gpu.stream(), &sum)
+                    upload(&budget, 0, gpu.stream(), &sum).unwrap()
                 })
             })
             .collect();

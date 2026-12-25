@@ -55,6 +55,7 @@ use std::time::Instant;
 use common::fd;
 use common::qd_point::{OnCard, Point, RDMS, direction, ledger, load};
 use fb_core::error_handling::{ErrorKind, Result};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, PartMut, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
@@ -249,10 +250,6 @@ fn terms(w: &[Vec<f64>], bars: &[Vec<f64>]) -> Vec<f64> {
         .zip(bars)
         .map(|(a, b)| a.iter().zip(b).map(|(x, y)| x * y).sum())
         .collect()
-}
-
-fn largest(terms: &[f64]) -> f64 {
-    terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
 /// What one ket's call reads: the case, W̄ and the card.
@@ -493,7 +490,7 @@ fn a_kets_second_tangent_with_its_bras_matches_the_difference_of_its_first() {
             );
             let sum: f64 = got.iter().sum();
             let diff = reference.difference[0][0];
-            let (off, big) = ((sum - diff).abs(), largest(&got));
+            let (off, big) = ((sum - diff).abs(), max_abs(&got));
             let bar = (BAR + f64::EPSILON / b.energy.kept) * big;
             worst = worst.max(off / bar);
             eprintln!(

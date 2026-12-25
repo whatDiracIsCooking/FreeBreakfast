@@ -40,9 +40,7 @@
 )]
 
 use crate::common;
-use crate::nevpt2_pc_hvp_device::{
-    OnCard, Point, VARIANT, largest, ledger, lwork, weight, with_bars,
-};
+use crate::nevpt2_pc_hvp_device::{OnCard, Point, VARIANT, ledger, lwork, weight, with_bars};
 use crate::nevpt2_pc_hvp_walk_device::{
     FLOOR, RAISED, REAL, SOLVED, Setup, adjoint, hvp, moving, setup,
 };
@@ -51,6 +49,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use common::fd;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -203,7 +202,7 @@ fn the_kept_spans_rotation_at_second_order_matches_the_difference() {
             );
             let diff = reference.difference[0][0];
             let terms = w.terms(&inside);
-            let (sum, big) = (terms.iter().sum::<f64>(), largest(&terms));
+            let (sum, big) = (terms.iter().sum::<f64>(), max_abs(&terms));
             let bar = (BAR + f64::EPSILON / e.kept) * big;
             let off = (sum - diff).abs();
             let missed = (w.terms(&outside).iter().sum::<f64>() - diff).abs();

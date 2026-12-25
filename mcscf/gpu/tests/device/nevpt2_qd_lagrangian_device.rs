@@ -87,10 +87,12 @@ use std::sync::OnceLock;
 
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{ErrorKind, Result, Status};
-use fb_core::testing::fast_tests;
+use fb_core::primitives::max_abs;
+use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::download_at;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::lagrangian::{Spans, Tenants, state};
@@ -260,12 +262,7 @@ fn download(
     staging: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = held
-        .gpu(0)
-        .stream()
-        .download(end, &part(device, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(held.gpu(0).stream(), device, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }
@@ -964,19 +961,10 @@ fn plan(contraction: Contraction) -> &'static Plan<Run<ProbeOutput, Pass>> {
     })
 }
 
-/// The largest absolute element.
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// The largest |a − b| and the scale, the larger of the two's largest.
 fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
     assert_eq!(a.len(), b.len(), "the lengths");
-    let w = a
-        .iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    (w, largest(a).max(largest(b)))
+    (max_abs_diff(a, b), max_abs(a).max(max_abs(b)))
 }
 
 /// The Z-vector's residual (the module's doc) over `plan`'s weight sets.

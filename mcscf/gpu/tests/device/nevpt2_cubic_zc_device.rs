@@ -55,6 +55,7 @@ use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::zc::{self, At, Ladder, STEPS};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
+use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the water's set is `zc`, its point's `point`.
 const PREFIX: &str = "";
@@ -82,10 +83,6 @@ pub(crate) fn guarded(at: &At) -> Vec<f64> {
         .collect();
     v.push(at.report.max_z);
     v
-}
-
-pub(crate) fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 /// The committed `file` of `set`, its shape and its values in C order.
@@ -252,12 +249,12 @@ pub(crate) fn the_closed_form_is_the_lagrangians_at(
         println!(
             "{tag}: the closed form against the Lagrangian's z^c: {:.2e} of max |z^c| {:.3e}; the \
              smallest inactive gap {:.3e}",
-            off / largest(want),
-            largest(want),
+            off / max_abs(want),
+            max_abs(want),
             at.report.min_gap
         );
         assert!(
-            off <= SAME * largest(want),
+            off <= SAME * max_abs(want),
             "{tag}: the closed form misses the Lagrangian's z^c by {off:e}"
         );
         guard.insert(format!("zc_{tag}"), guarded(&at));
@@ -293,7 +290,7 @@ fn writes_the_difference_references() {
 pub(crate) mod generator {
     use super::{
         At, BTreeMap, Contraction, Ladder, Manifest, Point, STEPS, WEIGHTS, at_the_point, guarded,
-        json, largest, nevpt2_cubic, point, premise, zc,
+        json, max_abs, nevpt2_cubic, point, premise, zc,
     };
 
     /// The generator over the set `<prefix>zc` at `points`, under `tags`, each
@@ -355,8 +352,8 @@ pub(crate) mod generator {
                     zcx.extend_from_slice(&of[x * len..x * len + m2]);
                 }
             }
-            let max_response = largest(&zcx[..n3 * m2]);
-            let max_bar = largest(&zcx[n3 * m2..]);
+            let max_response = max_abs(&zcx[..n3 * m2]);
+            let max_bar = max_abs(&zcx[n3 * m2..]);
             println!(
                 "{tag}: max |z^c,A| {max_response:.3e}, its largest bar {max_bar:.2e}; {} components \
                  resolved, the ratio farthest from 4 {:.3}, visibility {:.1e}; f's pairs at most \

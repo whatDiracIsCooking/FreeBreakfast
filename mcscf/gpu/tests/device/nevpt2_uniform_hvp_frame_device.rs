@@ -49,6 +49,7 @@ use crate::common::fd;
 use crate::common::qd_point::{
     Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, ledger, load, must, terms,
 };
+use fb_core::primitives::max_abs;
 use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
@@ -351,11 +352,6 @@ fn paired(got: &(Bars, Vec<f64>), (a, ah): (&Point, &[f64])) -> Vec<f64> {
     t
 }
 
-/// The largest `|x|` of `terms`.
-fn largest(terms: &[f64]) -> f64 {
-    terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
 /// Slow: `at_one_root_the_uniform_walk_is_the_class_energy` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -423,7 +419,7 @@ fn at_a_turning_frame_every_classs_uniform_product_is_symmetric_and_the_second_d
             ba.iter().sum::<f64>(),
             aa.iter().sum::<f64>(),
         );
-        let scale = largest(&ab).max(largest(&ba));
+        let scale = max_abs(&ab).max(max_abs(&ba));
         let skew = (ab_sum - ba_sum).abs();
         let (off, off_wide) = ((aa_sum - diff).abs(), (aa_sum - diff_wide).abs());
         eprintln!(
@@ -432,9 +428,9 @@ fn at_a_turning_frame_every_classs_uniform_product_is_symmetric_and_the_second_d
              {scale:.1e}; ⟨a, H a⟩ {aa_sum:.12e}, second difference {diff:.12e}, off {:.1e} (at \
              2h {:.1e}) of the largest term {:.1e} at the step {STEP:e}; {} of {big} kept",
             skew / scale,
-            off / largest(&aa),
-            off_wide / largest(&aa),
-            largest(&aa),
+            off / max_abs(&aa),
+            off_wide / max_abs(&aa),
+            max_abs(&aa),
             held.lambda.len(),
         );
         assert!(
@@ -443,10 +439,10 @@ fn at_a_turning_frame_every_classs_uniform_product_is_symmetric_and_the_second_d
              {scale:e}"
         );
         assert!(
-            off <= DIFFERENCE * largest(&aa),
+            off <= DIFFERENCE * max_abs(&aa),
             "{class:?}: ⟨a, H a⟩ {aa_sum:e} against the second difference {diff:e}, over \
              {DIFFERENCE:e} of {:e}",
-            largest(&aa)
+            max_abs(&aa)
         );
     }
 }

@@ -44,9 +44,11 @@
 
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::relative_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_product::{
     adjoint_tangent, qd_adjoint_tangent, qd_adjoint_tangent_scratch,
@@ -220,16 +222,6 @@ fn unit(v: Vec<f64>) -> Vec<f64> {
     v.into_iter().map(|x| x / n).collect()
 }
 
-/// The largest |a − b| over the largest |b|.
-fn relative(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len(), "the same stack");
-    let scale = b.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-        / scale
-}
-
 fn download(
     gpu: &GpuResources,
     device: &impl DeviceSlice<f64>,
@@ -237,8 +229,7 @@ fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = gpu.stream().download(e, &part(device, 0, len))?.sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(gpu.stream(), device, (0, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -249,13 +240,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..host.len()].copy_from_slice(host);
-    let e = gpu
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(gpu.stream(), host, device, 0, e)?);
     Ok(())
 }
 
@@ -621,7 +607,7 @@ fn the_qd_adjoint_tangent_is_linear_in_w_and_one_root_is_the_single_states() {
         ("ẏ", &a.y, &b.y, &sum.y),
     ] {
         let added: Vec<f64> = x.iter().zip(y).map(|(x, y)| AB.0 * x + AB.1 * y).collect();
-        let off = relative(&added, s);
+        let off = relative_diff(&added, s);
         println!(
             "linear in W: {name} at a W₁ + b W₂ off a and b of theirs by {off:.1e} of its largest"
         );
@@ -634,7 +620,7 @@ fn the_qd_adjoint_tangent_is_linear_in_w_and_one_root_is_the_single_states() {
         ("Λ̇", &qd.lambda, &one.lambda),
         ("ẏ", &qd.y, &one.y),
     ] {
-        let off = relative(x, y);
+        let off = relative_diff(x, y);
         println!("one root: {name} off adjoint_tangent's by {off:.1e} of its largest");
         assert!(off <= SAME, "{name} is {off:.1e} off the single state's");
     }

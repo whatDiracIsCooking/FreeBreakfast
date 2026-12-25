@@ -110,6 +110,7 @@ use fb_core_gpu::device::{
     DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriManager, GradientInto};
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
@@ -1755,10 +1756,7 @@ fn download(
     len: usize,
 ) -> Result<Vec<f64>> {
     let end = staging.take().expect("the staging is home");
-    let end = (held.gpu(0).stream())
-        .download(end, &part(from, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
+    let (got, end) = download_at(held.gpu(0).stream(), from, (0, len), end)?;
     *staging = Some(end);
     Ok(got)
 }
@@ -1770,12 +1768,8 @@ fn upload(
     host: &[f64],
     device: &mut DeviceBuf<f64>,
 ) -> Status {
-    let mut end = staging.take().expect("the staging is home");
-    end[..host.len()].copy_from_slice(host);
-    let end = (held.gpu(0).stream())
-        .upload(&mut part_mut(device, 0, host.len()), end)?
-        .sync()?;
-    *staging = Some(end);
+    let end = staging.take().expect("the staging is home");
+    *staging = Some(upload_at(held.gpu(0).stream(), host, device, 0, end)?);
     Ok(())
 }
 

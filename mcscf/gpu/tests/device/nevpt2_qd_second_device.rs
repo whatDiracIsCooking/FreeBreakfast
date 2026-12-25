@@ -51,6 +51,7 @@ use common::fd;
 use common::qd_point::{
     Bars, OnCard, Point, RDMS, bar_buffers, direction, forward, functional, ledger, load, terms,
 };
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
@@ -280,11 +281,6 @@ fn bars(
     (elements, bars, report)
 }
 
-/// The largest |x| of `xs`.
-fn largest(xs: &[f64]) -> f64 {
-    xs.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
 /// Slow: the line is twenty walks of every class a ket and an ordered pair;
 /// `nevpt2_qd_hvp_device`'s cases are its neighbours in the nightly.
 #[test]
@@ -336,7 +332,7 @@ fn the_second_tangent_matches_the_differences() {
     );
     let t = terms(&line, &contraction);
     let (sum, diff) = (t.iter().sum::<f64>(), tangent.difference[0][0]);
-    let (off, big) = ((sum - diff).abs(), largest(&t));
+    let (off, big) = ((sum - diff).abs(), max_abs(&t));
     eprintln!(
         "(a): ⟨w, Ë⟩ {sum:.12e}, difference {diff:.12e}, off {off:.1e} of the largest term \
          {big:.1e}"

@@ -58,9 +58,12 @@ use fb_mcscf::nevpt2::zc;
 use crate::common;
 use crate::common::fd;
 use crate::nevpt2_sc_cubic_product_device::{
-    BAR, BATCH, GUARD, H3, NAMES, Point, ROUNDING, ULPS, dot, download, functional, largest,
-    ledger, multipliers, point as one_root, set, upload, worst,
+    BAR, BATCH, GUARD, H3, NAMES, Point, ROUNDING, ULPS, dot, functional, ledger, multipliers,
+    point as one_root, set,
 };
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
+use fb_core_gpu::testing::{download, upload};
 
 const TEST: &str = "nevpt2_qd_sc_cubic_product_device";
 /// Check (a)'s step, the seed of W and the lines' seeds.
@@ -178,7 +181,7 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
 
     let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
     let (m2, bq, ny) = (m * m, m * m * q, at.c.len());
-    let up = |x: &[f64]| upload(&budget, stream, x);
+    let up = |x: &[f64]| upload(&budget, 0, stream, x).unwrap();
     let (h, b, c, z) = (up(&at.h), up(&at.b), up(&at.c), up(&multipliers()));
     let (hd, bd, cd) = (up(&d.h), up(&d.b), up(&d.c));
     let w = w();
@@ -213,7 +216,7 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
             let empty = (got.report.kets.iter()).any(|r| r.populated.iter().any(|p| !p.is_empty()))
                 || got.empty.kets.iter().any(|k| !k.is_empty())
                 || !got.empty.couplings.is_empty();
-            let all = download(&budget, stream, &part(&product, 0, len));
+            let all = download(&budget, 0, stream, &part(&product, 0, len)).unwrap();
             (all, energy, got.phi, empty)
         }
         Ask::Tangent => {
@@ -335,7 +338,7 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
                 (&mut xt, &mut at_),
             )
             .unwrap();
-            let all = download(&budget, stream, &part(&product, 0, len));
+            let all = download(&budget, 0, stream, &part(&product, 0, len)).unwrap();
             (all, energy, phi, false)
         }
     };
@@ -373,7 +376,7 @@ fn check(k: usize) {
     for (name, output) in NAMES.iter().zip(&got.outputs) {
         let diff = &reference.difference[0][from..from + output.len()];
         from += output.len();
-        let (off, big) = (worst(output, diff), largest(diff));
+        let (off, big) = (max_abs_diff(output, diff), max_abs(diff));
         eprintln!("line {k} (a) {name}: off {off:.1e} of its largest element {big:.1e}");
         assert!(
             off <= BAR * big,
@@ -450,9 +453,9 @@ fn writes_the_difference_references() {
         eprintln!(
             "line {k} (a): the difference's largest {:.3e}, moved at h / 2 by {:.1e}, at 2h by \
              {:.1e}",
-            largest(&one),
-            worst(&one, &half),
-            worst(&one, &twice)
+            max_abs(&one),
+            max_abs_diff(&one, &half),
+            max_abs_diff(&one, &twice)
         );
         let energy = |s: f64| {
             let got = tangent(s);

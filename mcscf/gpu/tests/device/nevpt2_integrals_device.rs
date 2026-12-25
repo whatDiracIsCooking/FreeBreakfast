@@ -25,8 +25,10 @@
 
 use std::path::{Path, PathBuf};
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{GpuResources, Stream, part};
+use fb_core::primitives::permuted;
+use fb_core_gpu::budget::Ledger;
+use fb_core_gpu::device::{GpuResources, part};
+use fb_core_gpu::testing::{download, upload};
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, ExtBlock, MoBlocks, h2e, h2e_scratch, slab};
 
@@ -50,31 +52,6 @@ fn case(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// `data`, row-major of extents `dims`, with out axis `k` its axis
-/// `axes[k]`, row-major.
-fn permuted(data: &[f64], dims: &[usize], axes: &[usize]) -> Vec<f64> {
-    let rank = dims.len();
-    let mut strides = vec![1; rank];
-    for k in (0..rank.saturating_sub(1)).rev() {
-        strides[k] = strides[k + 1] * dims[k + 1];
-    }
-    let out_dims: Vec<usize> = axes.iter().map(|&a| dims[a]).collect();
-    let mut out = Vec::with_capacity(data.len());
-    let mut index = vec![0; rank];
-    for _ in 0..data.len() {
-        let at: usize = (0..rank).map(|k| index[k] * strides[axes[k]]).sum();
-        out.push(data[at]);
-        for k in (0..rank).rev() {
-            index[k] += 1;
-            if index[k] < out_dims[k] {
-                break;
-            }
-            index[k] = 0;
-        }
-    }
-    out
-}
-
 /// The golden array `name` of the case at `dir`, its shape and its
 /// elements row-major.
 fn golden(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
@@ -89,21 +66,6 @@ fn golden(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
 fn block(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     let (shape, data) = golden(dir, name);
     (shape.clone(), permuted(&data, &shape, &[1, 2, 0]))
-}
-
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-fn download(budget: &Budget<'_>, stream: &Stream, buf: &DeviceBuf<f64>, len: usize) -> Vec<f64> {
-    let out = budget.pinned::<f64>(0, len.max(1));
-    let out = stream.download(out, &part(buf, 0, len.max(1))).unwrap();
-    out.sync().unwrap()[..len].to_vec()
 }
 
 /// The largest absolute difference.
@@ -133,8 +95,7 @@ fn golden_name(block: ExtBlock) -> &'static str {
 fn card() -> (Ledger, std::sync::Mutex<GpuResources>) {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
     (ledger, GpuResources::new(0, 0))
 }
 
@@ -159,11 +120,11 @@ fn h2e_and_every_slab_are_the_goldens_whole_and_in_batches() {
         };
         let vc = permuted(&cv, &[counts.core, counts.virt, counts.aux], &[1, 0, 2]);
         let blocks = MoBlocks {
-            aa: upload(&budget, stream, &aa),
-            ca: upload(&budget, stream, &ca),
-            va: upload(&budget, stream, &va),
-            cv: upload(&budget, stream, &cv),
-            vc: upload(&budget, stream, &vc),
+            aa: upload(&budget, 0, stream, &aa).unwrap(),
+            ca: upload(&budget, 0, stream, &ca).unwrap(),
+            va: upload(&budget, 0, stream, &va).unwrap(),
+            cv: upload(&budget, 0, stream, &cv).unwrap(),
+            vc: upload(&budget, 0, stream, &vc).unwrap(),
         };
 
         // h2e.
@@ -172,7 +133,10 @@ fn h2e_and_every_slab_are_the_goldens_whole_and_in_batches() {
         let mut scratch = budget.device::<f64>(0, h2e_scratch(counts.act));
         h2e(&gpu, &counts, &blocks, &mut out, &mut scratch).unwrap();
         let (_, want) = golden(&dir, "h2e");
-        let e = off(&download(&budget, stream, &out, len), &want);
+        let e = off(
+            &download(&budget, 0, stream, &part(&out, 0, len)).unwrap(),
+            &want,
+        );
         eprintln!("{name} h2e: {e:.1e}");
         assert!(e < GOLDEN, "{name} h2e is {e:e} off the golden");
 
@@ -193,7 +157,7 @@ fn h2e_and_every_slab_are_the_goldens_whole_and_in_batches() {
                 &mut scratch,
             )
             .unwrap();
-            let whole = download(&budget, stream, &out, len);
+            let whole = download(&budget, 0, stream, &part(&out, 0, len)).unwrap();
             let (golden_shape, want) = golden(&dir, golden_name(ext));
             assert_eq!(golden_shape, shape, "{name} {ext:?}'s shape");
             let e = off(&whole, &want);
@@ -213,7 +177,7 @@ fn h2e_and_every_slab_are_the_goldens_whole_and_in_batches() {
                     let mut out = budget.device::<f64>(0, part_len.max(1));
                     let mut scratch = budget.device::<f64>(0, ext.scratch(&counts, nb).max(1));
                     slab(&gpu, &counts, &blocks, ext, b0..b1, &mut out, &mut scratch).unwrap();
-                    let got = download(&budget, stream, &out, part_len);
+                    let got = download(&budget, 0, stream, &part(&out, 0, part_len)).unwrap();
                     for o in 0..outer {
                         for b in 0..nb {
                             let from = (o * nb + b) * inner;

@@ -53,6 +53,8 @@ use std::collections::BTreeMap;
 
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -74,7 +76,7 @@ use common::water::{self, BATCH, Cas, EriS, Run, Sa, Shared};
 
 use super::nevpt2_qd_hessian_product_device::{
     Bufs, Fields, GAUGE, Held3, SA2, SEED, W, adjoint, direction, dot, download, fields, held3,
-    largest, multipliers, projected, samples, upload, weight_direction, worst,
+    multipliers, projected, samples, upload, weight_direction,
 };
 
 const TEST: &str = "nevpt2_qd_partner_weight_device";
@@ -448,14 +450,14 @@ fn at_the_symmetric_point_the_weight_slot_is_the_difference_with_partners_in_pla
         );
         let p_dot = column(&with.p_dot, n, k);
         for (what, analytic, difference, scale) in [
-            ("ḣ̄", &h[..], &d.h[..], largest(&h)),
-            ("ẏ", &y[..], &y_d[..], largest(&y)),
-            ("Λ̇", &lambda[..], &d.lambda[..], largest(&lambda_k)),
-            ("Ẋ", &x[..], &d.x[..], largest(&x)),
-            ("Ȧ", &a[..], &d.a[..], largest(&a)),
-            ("ṗ", &p_dot[..], &d.n[..], largest(&d.n)),
+            ("ḣ̄", &h[..], &d.h[..], max_abs(&h)),
+            ("ẏ", &y[..], &y_d[..], max_abs(&y)),
+            ("Λ̇", &lambda[..], &d.lambda[..], max_abs(&lambda_k)),
+            ("Ẋ", &x[..], &d.x[..], max_abs(&x)),
+            ("Ȧ", &a[..], &d.a[..], max_abs(&a)),
+            ("ṗ", &p_dot[..], &d.n[..], max_abs(&d.n)),
         ] {
-            let off = worst(analytic, difference);
+            let off = max_abs_diff(analytic, difference);
             println!(
                 "{how}: {what} off the difference by {off:.2e} of its largest {scale:.3e} \
                  ({:.1e})",
@@ -503,7 +505,7 @@ fn writes_the_difference_references() {
         ("A", &d.a, &half.a),
         ("N", &d.n, &half.n),
     ] {
-        let (moved, scale) = (worst(at, h), largest(at));
+        let (moved, scale) = (max_abs_diff(at, h), max_abs(at));
         println!(
             "along ẇ: {what}'s ladder moves by {moved:.2e} of {scale:.3e} ({:.1e}) from h to h / 2",
             moved / scale

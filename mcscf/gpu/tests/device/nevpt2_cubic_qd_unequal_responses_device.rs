@@ -47,7 +47,7 @@ use serde_json::{Value, json};
 use crate::common;
 use crate::nevpt2_cubic_responses_device::{
     BAR, Committed, DIRECTIONS, SCHEMES, T, WEIGHTS, committed, directions, first_line, guarded,
-    largest, numbers, quadratic, residuals, symmetry,
+    numbers, quadratic, residuals, symmetry,
     the_committed_responses_hold_and_the_guard_fails_on_a_changed_input_of, visibility,
 };
 
@@ -57,6 +57,7 @@ use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::responses;
 use common::nevpt2_cubic::responses::{Dense, Solved};
 use common::nevpt2_cubic::{self, Manifest};
+use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the set is `qd_unequal_responses`, its
 /// point's `qd_unequal_point`.
@@ -240,8 +241,8 @@ fn writes_the_difference_references() {
         println!(
             "{tag}: max |(Z, {{z_r}}, Θ)^A| {:.3e}, largest bar {:.2e}, visible at {seen:.1e} \
              bars; the first line at most {worst:.1e} of twice the bars",
-            largest(&s.value),
-            largest(&s.bar)
+            max_abs(&s.value),
+            max_abs(&s.bar)
         );
         assert!(
             seen > 10.0,
@@ -272,11 +273,11 @@ fn writes_the_difference_references() {
         record.insert(
             tag.to_owned(),
             json!({
-                "max_response": largest(&s.value),
-                "max_bar": largest(&s.bar),
+                "max_response": max_abs(&s.value),
+                "max_bar": max_abs(&s.bar),
                 "visibility": seen,
-                "residual": largest(&s.residual),
-                "outside": largest(&s.outside),
+                "residual": max_abs(&s.residual),
+                "outside": max_abs(&s.outside),
                 "max_phi": s.phi_largest,
                 "first_line": worst,
             }),

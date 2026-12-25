@@ -56,6 +56,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use common::fd;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -66,7 +67,7 @@ use fb_mcscf::nevpt2::pc_second::class_energy_second;
 use fb_mcscf::nevpt2::sc::{Batch, Class};
 
 use super::nevpt2_pc_hvp_device::{
-    OnCard, Point, VARIANT, direction, largest, ledger, load, lwork, with_bars,
+    OnCard, Point, VARIANT, direction, ledger, load, lwork, with_bars,
 };
 
 const TEST: &str = "nevpt2_pc_second_device";
@@ -328,7 +329,7 @@ fn each_classs_second_tangent_matches_the_differences() {
         );
         let terms = w.terms(&bars);
         let (sum, diff) = (terms.iter().sum::<f64>(), tangent.difference[0][0]);
-        let (off, big) = ((sum - diff).abs(), largest(&terms));
+        let (off, big) = ((sum - diff).abs(), max_abs(&terms));
         eprintln!(
             "{class:?} (a): ⟨w, Ë⟩ {sum:.12e}, difference {diff:.12e}, off {off:.1e} of the \
              largest term {big:.1e}"
@@ -373,7 +374,7 @@ fn each_classs_second_tangent_matches_the_differences() {
         );
         let terms = w.terms(&bars);
         let (sum, diff) = (terms.iter().sum::<f64>(), tangent.difference[0][0]);
-        let (off, big) = ((sum - diff).abs(), largest(&terms));
+        let (off, big) = ((sum - diff).abs(), max_abs(&terms));
         eprintln!(
             "{class:?} (a), the RDMs held: ⟨w, Ë⟩ {sum:.12e}, difference {diff:.12e}, off \
              {off:.1e} of the largest term {big:.1e}"

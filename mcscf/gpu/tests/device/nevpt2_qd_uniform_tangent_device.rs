@@ -52,7 +52,7 @@ use std::cell::RefCell;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
+use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::hessian_product::{
@@ -75,6 +75,8 @@ use fb_mcscf::nevpt2::tangent::qd_uniform_outputs_len;
 
 use crate::common::qd_point::{case_dir, ledger, must};
 use crate::common::{fd, spin_square};
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::testing::{download, upload};
 
 /// The open-shell cation SA-3.
@@ -296,8 +298,7 @@ fn strings<'a>(
 
 /// A finished ledger on GPU 0 whose one step holds `device`'s bytes.
 fn tables(device: &Layout) -> Ledger {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let tables = Ledger::new(caps, Backing::Real, vec![0], false);
+    let tables = fb_core_gpu::testing::ledger(&[0]).unwrap();
     tables
         .budget("tables")
         .scratch(0, Kind::Device, device.bytes());
@@ -309,18 +310,6 @@ fn tables(device: &Layout) -> Ledger {
 fn lwork(gpu: &GpuResources, c: &Counts, roots: usize) -> usize {
     let top = roots * c.act.pow(3).max(2 * c.act.pow(2));
     syevd_lwork(1..=top, |k| gpu.syevd_lwork(k)).unwrap()
-}
-
-/// The largest `|x|`.
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
-}
-
-/// The largest `|x − y|`.
-fn worst(x: &[f64], y: &[f64]) -> f64 {
-    x.iter()
-        .zip(y)
-        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()))
 }
 
 /// Zeroed bar sets over `pairs`, a set a pair at its inputs' lengths,
@@ -483,7 +472,7 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
     println!(
         "h at the turned roots: diagonal {:?}, off it at most {:.3e}",
         (0..n).map(|r| at_h[r * (n + 1)]).collect::<Vec<_>>(),
-        largest(&off(&at_h))
+        max_abs(&off(&at_h))
     );
 
     // Seeded directions, and two combinations whose ḣ_rs, r < s, cancel.
@@ -558,10 +547,10 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
         let rate: Vec<f64> = (0..e0.len())
             .map(|i| (e0[i] - 8.0 * e1[i] + 8.0 * e2[i] - e3[i]) / (12.0 * STEP))
             .collect();
-        let scale = h_dots.iter().fold(0.0_f64, |s, x| s.max(largest(x)));
+        let scale = h_dots.iter().fold(0.0_f64, |s, x| s.max(max_abs(x)));
         println!(
             "direction {k}: ḣ off the diagonal {:.3e}, of the seeded ones' {scale:.3e}",
-            largest(&rate)
+            max_abs(&rate)
         );
     }
 
@@ -779,13 +768,13 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
     let names = ["h̄", "Λ", "ȳ"];
     let theirs = [&at_point.0, &at_point.1, &at_point.2];
     for (k, name) in names.iter().enumerate() {
-        let miss = worst(&got[k], theirs[k]);
+        let miss = max_abs_diff(&got[k], theirs[k]);
         println!("the base {name}: off the streamed one's by {miss:.3e}");
         assert!(
-            miss <= SAME * largest(theirs[k]),
+            miss <= SAME * max_abs(theirs[k]),
             "the base {name} misses the streamed adjoint's by {miss:.3e}, over {SAME:e} of its \
              largest {:.3e}",
-            largest(theirs[k])
+            max_abs(theirs[k])
         );
     }
     for (mine, theirs) in base.walked.iter().zip(&elements) {
@@ -828,12 +817,12 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
             let (diff, coarse) = (five(0, STEP), five(4, 2.0 * STEP));
             let l = [m2, bq, ny][k];
             let mine = &tangent[k][d * l..(d + 1) * l];
-            let (miss, scale) = (worst(mine, &diff), largest(&diff));
+            let (miss, scale) = (max_abs_diff(mine, &diff), max_abs(&diff));
             println!(
                 "direction {d}: {name}'s tangent, largest {scale:.3e}, misses the difference by \
                  {miss:.3e} ({:.3e} of it), at 2h by {:.3e}",
                 miss / scale,
-                worst(mine, &coarse)
+                max_abs_diff(mine, &coarse)
             );
             assert!(
                 miss <= DIFFERENCE * scale,

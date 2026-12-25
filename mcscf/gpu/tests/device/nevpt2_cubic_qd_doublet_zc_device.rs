@@ -39,7 +39,7 @@ use serde_json::json;
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{DELTA, unit};
-use crate::nevpt2_cubic_zc_device::{WEIGHTS, guarded, ladder_of, largest, premise, read};
+use crate::nevpt2_cubic_zc_device::{WEIGHTS, guarded, ladder_of, premise, read};
 
 use common::fd;
 use common::nevpt2_cubic::qd::b::{self as qd_b, in_plane};
@@ -48,6 +48,7 @@ use common::nevpt2_cubic::qd::zc as qd_zc;
 use common::nevpt2_cubic::zc::{At, Ladder, STEPS};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
+use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the set is `qd_doublet_zc`, its point's
 /// `qd_doublet_point`.
@@ -180,16 +181,16 @@ fn the_qd_doublet_closed_form_at_the_point_is_the_lagrangians() {
     let at = at_the_point(&p);
     let want = &sc(&p).zc;
     let off = (at.zc.iter().zip(want)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
-    let f_off = largest(&at.f_off);
+    let f_off = max_abs(&at.f_off);
     println!(
         "sc: the closed form against the Lagrangian's z^c: {:.2e} of max |z^c| {:.3e}; the \
          smallest inactive gap {:.3e}; f^SA's off-diagonal inactive pairs at most {f_off:.2e}",
-        off / largest(want),
-        largest(want),
+        off / max_abs(want),
+        max_abs(want),
         at.report.min_gap
     );
     assert!(
-        off <= SAME * largest(want),
+        off <= SAME * max_abs(want),
         "sc: the closed form misses the Lagrangian's z^c by {off:e}"
     );
     assert!(
@@ -277,8 +278,8 @@ fn writes_the_difference_references() {
             zcx.extend_from_slice(&of[x * len..x * len + m2]);
         }
     }
-    let max_response = largest(&zcx[..n3 * m2]);
-    let max_bar = largest(&zcx[n3 * m2..]);
+    let max_response = max_abs(&zcx[..n3 * m2]);
+    let max_bar = max_abs(&zcx[n3 * m2..]);
     println!(
         "sc: max |z^c,A| {max_response:.3e}, its largest bar {max_bar:.2e}; {} components \
          resolved, the ratio farthest from 4 {:.3}, visibility {:.1e}; f's pairs at most \

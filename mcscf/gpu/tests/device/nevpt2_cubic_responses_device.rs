@@ -51,6 +51,7 @@ use common::nevpt2_cubic::point::{self, Case, Point, WATER};
 use common::nevpt2_cubic::responses::{self, Dense, Solved};
 use common::nevpt2_cubic::{self, Manifest, b};
 use common::water::Contraction;
+use fb_core::primitives::max_abs;
 
 /// The set, its files' prefix: the water's set is `responses`, its point's
 /// `point`.
@@ -76,10 +77,6 @@ pub(crate) const SCHEMES: [(Contraction, &str); 2] =
 
 pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
-}
-
-pub(crate) fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 /// The committed `<prefix><file>`, its shape and its values in C order.
@@ -161,7 +158,7 @@ pub(crate) fn directions(dense: &Dense) -> Vec<Vec<f64>> {
 pub(crate) fn quadratic(dense: &Dense, a: &[f64]) -> (f64, f64) {
     let aa = dense.apply(a);
     let terms: Vec<f64> = a.iter().zip(&aa).map(|(x, y)| x * y).collect();
-    (terms.iter().sum(), largest(&terms))
+    (terms.iter().sum(), max_abs(&terms))
 }
 
 /// Check (c)'s symmetry: the worst |⟨a, A b⟩ − ⟨b, A a⟩| over its bar.
@@ -169,7 +166,7 @@ pub(crate) fn symmetry(tag: &str, dense: &Dense, vs: &[Vec<f64>]) -> f64 {
     let (a, b) = (&vs[0], &vs[1]);
     let (ab, ba) = (dense.apply(b), dense.apply(a));
     let scale =
-        |u: &[f64], w: &[f64]| largest(&u.iter().zip(w).map(|(x, y)| x * y).collect::<Vec<_>>());
+        |u: &[f64], w: &[f64]| max_abs(&u.iter().zip(w).map(|(x, y)| x * y).collect::<Vec<_>>());
     let bar = SYMMETRY * scale(a, &ab).max(scale(b, &ba));
     let off = (dot(a, &ab) - dot(b, &ba)).abs();
     println!(
@@ -186,11 +183,11 @@ pub(crate) fn symmetry(tag: &str, dense: &Dense, vs: &[Vec<f64>]) -> f64 {
 
 /// The residuals under [`RESIDUAL`].
 pub(crate) fn residuals(tag: &str, s: &Solved) {
-    let worst = largest(&s.residual);
+    let worst = max_abs(&s.residual);
     println!(
         "{tag}: the solve's residual at most {worst:.2e} of the right-hand side, its part off the \
          basis at most {:.2e}, max |f_xᵀ z^c,A| {:.3e}",
-        largest(&s.outside),
+        max_abs(&s.outside),
         s.phi_largest
     );
     assert!(
@@ -364,7 +361,7 @@ fn writes_the_difference_references() {
 pub(crate) mod generator {
     use super::{
         BAR, BTreeMap, Case, DIRECTIONS, Manifest, SCHEMES, SET, T, Value, WEIGHTS, b, committed,
-        directions, first_line, guarded, json, largest, nevpt2_cubic, operator, point, quadratic,
+        directions, first_line, guarded, json, max_abs, nevpt2_cubic, operator, point, quadratic,
         residuals, responses, solved, symmetry, visibility,
     };
 
@@ -446,8 +443,8 @@ pub(crate) mod generator {
                 dense.asymmetry,
                 dense.basis.len(),
                 dense.basis[0].len(),
-                largest(&s.value),
-                largest(&s.bar)
+                max_abs(&s.value),
+                max_abs(&s.bar)
             );
             assert!(
                 seen > 10.0,
@@ -483,11 +480,11 @@ pub(crate) mod generator {
                     "asymmetry": dense.asymmetry,
                     "symmetry_over_bar": skew,
                     "basis": dense.basis.len(),
-                    "max_response": largest(&s.value),
-                    "max_bar": largest(&s.bar),
+                    "max_response": max_abs(&s.value),
+                    "max_bar": max_abs(&s.bar),
                     "visibility": seen,
-                    "residual": largest(&s.residual),
-                    "outside": largest(&s.outside),
+                    "residual": max_abs(&s.residual),
+                    "outside": max_abs(&s.outside),
                     "max_phi": s.phi_largest,
                     "first_line": worst,
                 }),

@@ -42,9 +42,10 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::unpack_lower;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
@@ -989,14 +990,9 @@ fn planned<S: Step<Run> + Copy>(
     let (n, q) = (dims.n_ao, dims.n_aux);
     assert_eq!(n * n, y.c.len(), "C is n_ao × n_ao");
     let full = |m: usize, packed: &[f64]| {
-        let mut out = vec![0.0; m * m];
-        for p in 0..m {
-            for r in 0..=p {
-                let v = packed[p * (p + 1) / 2 + r];
-                out[p + m * r] = v;
-                out[r + m * p] = v;
-            }
-        }
+        let mut out = packed.to_vec();
+        out.resize(m * m, 0.0);
+        unpack_lower(m, &mut out);
         out
     };
     let metric = full(q, &fb_integrals_host::df_metric::metric(&aux));
@@ -1021,9 +1017,8 @@ fn planned<S: Step<Run> + Copy>(
     };
     let roots = ask.roots();
     let devices = [0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: fb_core_gpu::testing::ledger(&devices).unwrap(),
         locks: Locks::new(&devices),
         shared: Shared {
             basis,

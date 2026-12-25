@@ -69,15 +69,16 @@
 
 use crate::common;
 use crate::nevpt2_pc_hvp_device::{
-    OnCard, Point, VARIANT, case_dir, direction, download, largest, ledger, load, lwork, must,
-    upload, weight, with_bars,
+    OnCard, Point, VARIANT, case_dir, direction, ledger, load, lwork, must, weight, with_bars,
 };
+use fb_core_gpu::testing::{download, upload};
 
 use std::collections::BTreeMap;
 
 use common::fd;
 use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::DeviceBuf;
 use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut};
@@ -214,12 +215,18 @@ fn rdms(
     let mut work = budget.device::<f64>(0, rdm3_scratch_len(n, dim, dim, Parity::None));
     let mut sums = lens.map(|len| vec![0.0; len]);
     let add = |sum: &mut Vec<f64>, buf: &DeviceBuf<f64>, w: f64| {
-        for (s, x) in sum.iter_mut().zip(download(budget, stream, buf, buf.len())) {
+        for (s, x) in sum
+            .iter_mut()
+            .zip(download(budget, 0, stream, &part(buf, 0, buf.len())).unwrap())
+        {
             *s += w * x;
         }
     };
     for (bra, ket) in pairs {
-        let (b, k) = (upload(budget, stream, bra), upload(budget, stream, ket));
+        let (b, k) = (
+            upload(budget, 0, stream, bra).unwrap(),
+            upload(budget, 0, stream, ket).unwrap(),
+        );
         let [dm1, dm2, dm3, _, _] = &mut out;
         trans_rdm3(
             gpu,
@@ -235,7 +242,10 @@ fn rdms(
         }
     }
     for (vector, eri, w) in f3s {
-        let (v, e) = (upload(budget, stream, vector), upload(budget, stream, eri));
+        let (v, e) = (
+            upload(budget, 0, stream, vector).unwrap(),
+            upload(budget, 0, stream, eri).unwrap(),
+        );
         let [_, _, dm3, f3ca, f3ac] = &mut out;
         rdm3(
             gpu,
@@ -578,7 +588,7 @@ fn sir_sr_and_si_match_the_difference_of_their_bars() {
             let sum: f64 = terms.iter().sum();
             let diff = reference.difference[u][0];
             let off = (sum - diff).abs();
-            let big = largest(&terms);
+            let big = max_abs(&terms);
             eprintln!(
                 "{what} direction {u}: ⟨w, HVP d⟩ {sum:.12e}, difference {diff:.12e}, off \
                  {off:.1e} of the largest term {big:.1e}"
@@ -632,7 +642,7 @@ fn the_whole_walk_is_symmetric() {
     let a = whole_terms(&budget, &gpu, &c, (&at, &u), &[&w]).remove(0);
     let b = whole_terms(&budget, &gpu, &c, (&at, &w), &[&u]).remove(0);
     let (sa, sb): (f64, f64) = (a.iter().sum(), b.iter().sum());
-    let big = largest(&a).max(largest(&b));
+    let big = max_abs(&a).max(max_abs(&b));
     eprintln!("⟨w, HVP u⟩ {sa:.15e}, ⟨u, HVP w⟩ {sb:.15e}, of the largest term {big:.1e}");
     assert!(
         (sa - sb).abs() <= SYMMETRY * big,
@@ -666,7 +676,7 @@ fn the_whole_walks_curvature_matches_the_second_difference() {
         let sum: f64 = terms.iter().sum();
         let diff = reference.difference[k][0];
         let off = (sum - diff).abs();
-        let big = largest(&terms);
+        let big = max_abs(&terms);
         eprintln!(
             "direction {k}: ⟨u, HVP u⟩ {sum:.12e}, the energy's second difference {diff:.12e}, \
              off {off:.1e} of the largest term {big:.1e}"
@@ -729,7 +739,7 @@ fn the_kept_spans_rotation_matches_the_difference_at_a_raised_floor() {
                     (RAISED, r),
                 );
                 let terms = w.terms(&product);
-                (terms.iter().sum::<f64>(), largest(&terms))
+                (terms.iter().sum::<f64>(), max_abs(&terms))
             });
             let (off, big) = ((inside.0 - diff).abs(), inside.1);
             let missed = (outside.0 - diff).abs();

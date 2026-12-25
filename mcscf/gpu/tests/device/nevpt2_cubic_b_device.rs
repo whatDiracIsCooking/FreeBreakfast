@@ -54,6 +54,7 @@ use common::nevpt2_cubic::b::{self, Evaluated};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::{self, Contraction};
+use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the water's set is `b`, its point's `point`.
 const PREFIX: &str = "";
@@ -172,10 +173,6 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
 /// L_x·v along each scheme's directions, as the guard holds it.
 fn guard(at: &[Evaluated], vs: &[Vec<Vec<f64>>]) -> BTreeMap<String, Vec<f64>> {
     SCHEMES
@@ -264,8 +261,8 @@ pub(crate) fn the_gradient_is_the_difference_and_zero_at(
              run's {:.2e}; κ_nr's {orbital:.2e}, the root's {root:.2e}, across the irreps \
              {across:.2e}), max |κ_oo rows| {:.2e}, max |L_x| {:.2e}",
             p.multipliers.report.residual,
-            largest(rest),
-            largest(&e.gradient)
+            max_abs(rest),
+            max_abs(&e.gradient)
         );
         // The root's rows are twice the solve's (E_cas's Hessian's units,
         // `responses`' A_cas), so the residual bounds them doubled; this
@@ -276,9 +273,9 @@ pub(crate) fn the_gradient_is_the_difference_and_zero_at(
             "{key}: L_x over (κ_nr, c) is {norm:e} at the point"
         );
         assert!(
-            largest(rest) <= EPSILON,
+            max_abs(rest) <= EPSILON,
             "{key}: L_x's κ_oo rows reach {:e} at the point",
-            largest(rest)
+            max_abs(rest)
         );
     }
 
@@ -289,7 +286,7 @@ pub(crate) fn the_gradient_is_the_difference_and_zero_at(
     for ((_, key), (e, vs)) in SCHEMES.iter().zip(at.iter().zip(&vs)) {
         for (k, v) in vs.iter().enumerate() {
             let want = numbers(&check[key][k]);
-            let bar = BAR * largest(&want[1..]);
+            let bar = BAR * max_abs(&want[1..]);
             let got = dot(&e.gradient, v);
             println!(
                 "{key}: direction {}: L_x·v {got:.10e}, the difference {:.10e}, off {:.2e} (bar \
@@ -389,7 +386,7 @@ fn writes_the_difference_references() {
 pub(crate) mod generator {
     use super::{
         BAR, COORDINATE, DIRECTIONS, EPSILON, Evaluated, Ladder, Manifest, Point, RATIO_WINDOW,
-        SCHEMES, STEPS, Stencil, b, directions, each, fd, guard, json, largest, moves,
+        SCHEMES, STEPS, Stencil, b, directions, each, fd, guard, json, max_abs, moves,
         nevpt2_cubic, point, water,
     };
 
@@ -528,7 +525,7 @@ pub(crate) mod generator {
         for ((_, key), e) in SCHEMES.iter().zip(&at) {
             let got = differences(e, stencil);
             if let Stencil::Seven(t) = stencil {
-                let rounding = f64::EPSILON * largest(&e.terms) / t;
+                let rounding = f64::EPSILON * max_abs(&e.terms) / t;
                 let truncation: Vec<f64> = got
                     .iter()
                     .map(|(d, at_2t)| (d[0] - at_2t).abs() / 63.0)
@@ -536,7 +533,7 @@ pub(crate) mod generator {
                 for ((d, _), (truncation, seed)) in
                     got.iter().zip(truncation.iter().zip(DIRECTIONS))
                 {
-                    let bar = BAR * largest(&d[1..]);
+                    let bar = BAR * max_abs(&d[1..]);
                     println!(
                         "{key}: direction {seed}: truncation {truncation:.2e} and rounding \
                          {rounding:.2e} against the bar {bar:.2e}"
@@ -572,8 +569,8 @@ pub(crate) mod generator {
             }
             println!(
                 "{key}: max |b| {:.3e}, max bar {:.3e}, {} components ten bars clear, ratios {:?}",
-                largest(&ladder.value),
-                largest(&ladder.bar),
+                max_abs(&ladder.value),
+                max_abs(&ladder.bar),
                 ladder.visible,
                 ladder.ratios
             );

@@ -44,8 +44,9 @@
 use std::collections::BTreeMap;
 
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout, Ledger};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part};
+use fb_core_gpu::budget::{Budget, Kind, Layout, Ledger};
+use fb_core_gpu::device::{GpuResources, Stream, part};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::tangent::{
@@ -273,25 +274,7 @@ fn ledger() -> Ledger {
     fb_ci::check_library().unwrap();
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
-
-/// `values` on GPU 0, synced; one element at least.
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-fn download(budget: &Budget<'_>, stream: &Stream, buf: &Part<'_, f64>) -> Vec<f64> {
-    let len = buf.len();
-    let host = budget.pinned::<f64>(0, len.max(1));
-    let host = stream.download(host, buf).unwrap().sync().unwrap();
-    host[..len].to_vec()
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 /// Every output of `o` by [`NAMES`], down.
@@ -317,13 +300,13 @@ fn outputs(budget: &Budget<'_>, stream: &Stream, o: &Outputs<'_>) -> Vec<Vec<f64
         o.built.b_vv_diagonal(),
     ]
     .iter()
-    .map(|p| download(budget, stream, p))
+    .map(|p| download(budget, 0, stream, p).unwrap())
     .collect();
     out.push(o.built.epsilon().to_vec());
     out.extend(
         [o.f_core, o.f_virt]
             .iter()
-            .map(|p| download(budget, stream, p)),
+            .map(|p| download(budget, 0, stream, p).unwrap()),
     );
     out
 }
@@ -348,20 +331,20 @@ fn qd_outputs(budget: &Budget<'_>, stream: &Stream, o: &QdOutputs<'_>) -> Vec<Ve
         built.b_vv_diagonal(),
     ]
     .iter()
-    .map(|p| download(budget, stream, p))
+    .map(|p| download(budget, 0, stream, p).unwrap())
     .collect();
     out.push(built.epsilon().to_vec());
     out.extend(
         [o.shared.f_core, o.shared.f_virt]
             .iter()
-            .map(|p| download(budget, stream, p)),
+            .map(|p| download(budget, 0, stream, p).unwrap()),
     );
     for (k, e) in o.qd.pairs().iter().enumerate() {
         let mut rdms = vec![e.dm1, e.dm2, e.dm3];
         if k / ROOTS == k % ROOTS {
             rdms.extend([e.f3ca, e.f3ac]);
         }
-        out.extend(rdms.iter().map(|p| download(budget, stream, p)));
+        out.extend(rdms.iter().map(|p| download(budget, 0, stream, p).unwrap()));
     }
     out
 }
@@ -410,7 +393,7 @@ fn evaluate(at: &Line, along: &[Line], average: bool) -> (Vec<Vec<f64>>, Vec<Vec
     };
     let (hd, bd) = (stack(|d| &d.h, m * m), stack(|d| &d.b, m * m * q));
     let (cd, wd) = (stack(|d| &d.c, roots * n_det), stack(|d| &d.w, roots));
-    let up = |x: &[f64]| upload(&budget, stream, x);
+    let up = |x: &[f64]| upload(&budget, 0, stream, x).unwrap();
     let (h, b, c) = (up(&at.h), up(&at.b), up(&at.c[..roots * n_det]));
     let (hd_d, bd_d, cd_d) = (up(&hd), up(&bd), up(&cd));
     let (h, b, c) = (

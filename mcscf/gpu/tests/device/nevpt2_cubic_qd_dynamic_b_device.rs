@@ -56,7 +56,7 @@ use serde_json::{Value, json};
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{
     BAR, CHECK, DELTA, KS, Ladder, RATIO_WINDOW, STENCIL, bars, check_coordinates,
-    coordinate_widths, direction_widths, dot, epsilon, largest, named, numbers, sc_step, unit,
+    coordinate_widths, direction_widths, dot, epsilon, named, numbers, sc_step, unit,
 };
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, key};
 
@@ -66,6 +66,7 @@ use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::{self, Contraction};
+use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "qd_dynamic_b";
@@ -187,7 +188,7 @@ fn check_a(
         "lhs_bar": lhs_bar,
         "rhs": rhs,
         "terms": r1,
-        "bar": lhs_bar + BAR * largest(&r1),
+        "bar": lhs_bar + BAR * max_abs(&r1),
         "rhs_spread": spread,
         "e_cas_ladder": e_cas_ladder,
     })
@@ -253,7 +254,7 @@ fn the_qd_dynamic_lagrangian_gradient_is_the_difference_at_the_check_geometries(
                     }
                     let terms = numbers(&record["check_a"][at][c]["at_h"][side][j]);
                     let want: f64 = terms.iter().sum();
-                    let limit = BAR * largest(&terms);
+                    let limit = BAR * max_abs(&terms);
                     println!(
                         "{at}: coordinate {x} at {:+.3e}, direction {}: L_x·v {got:.10e}, the \
                          difference {want:.10e}, off {:.2e} (bar {limit:.2e})",
@@ -536,8 +537,8 @@ fn writes_the_difference_references() {
         }
         let of_omega = omega.start * n3..omega.end * n3;
         let (b_omega, bar_omega) = (
-            largest(&ladder.value[of_omega.clone()]),
-            largest(&ladder.bar[of_omega.clone()]),
+            max_abs(&ladder.value[of_omega.clone()]),
+            max_abs(&ladder.bar[of_omega.clone()]),
         );
         let omega_visible = (of_omega)
             .filter(|&i| ladder.value[i].abs() > 10.0 * ladder.bar[i])
@@ -546,8 +547,8 @@ fn writes_the_difference_references() {
             "{at}: max |b| {:.3e}, max bar {:.3e}, {} components ten bars clear, ratios {:?}; \
              the ω rows: max |b_ω| {b_omega:.3e}, max bar {bar_omega:.3e}, {omega_visible} ten \
              bars clear",
-            largest(&ladder.value),
-            largest(&ladder.bar),
+            max_abs(&ladder.value),
+            max_abs(&ladder.bar),
             ladder.visible,
             ladder.ratios
         );

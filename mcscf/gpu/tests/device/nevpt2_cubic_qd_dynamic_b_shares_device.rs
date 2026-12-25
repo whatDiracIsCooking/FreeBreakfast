@@ -40,7 +40,7 @@ use crate::nevpt2_cubic_qd_dynamic_b_device::{
     TERMS as TERM_NAMES, check_moves, directions, steps_v,
 };
 use crate::nevpt2_cubic_qd_unequal_b_device::{
-    BAR, KS, RATIO_WINDOW, STENCIL, check_coordinates, dot, epsilon, largest, numbers, unit,
+    BAR, KS, RATIO_WINDOW, STENCIL, check_coordinates, dot, epsilon, numbers, unit,
 };
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::committed_b;
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, key};
@@ -51,6 +51,7 @@ use common::nevpt2_cubic::qd::b_shares::{self, PARTS_DYNAMIC as PARTS, TERMS_DYN
 use common::nevpt2_cubic::qd::lx::{self, EvaluatedDynamic};
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
+use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "qd_dynamic_b_shares";
@@ -117,9 +118,9 @@ fn check_a(
             sum / (12.0 * all[of[j][t]])
         });
         let shares: [f64; 7] = std::array::from_fn(|t| dot(&got.evaluated.shares[t], v));
-        let limit = BAR * largest(&differences);
+        let limit = BAR * max_abs(&differences);
         let off: [f64; 7] = std::array::from_fn(|t| (shares[t] - differences[t]).abs());
-        worst = worst.max(largest(&off) / limit);
+        worst = worst.max(max_abs(&off) / limit);
         rows.push(json!({
             "direction": DIRECTIONS[j],
             "shares": shares,
@@ -377,8 +378,8 @@ fn writes_the_difference_references() {
             .map(|q| {
                 json!({
                     "part": PARTS[q],
-                    "max": largest(&value[q][of_omega.clone()]),
-                    "max_bar": largest(&bar[q][of_omega.clone()]),
+                    "max": max_abs(&value[q][of_omega.clone()]),
+                    "max_bar": max_abs(&bar[q][of_omega.clone()]),
                 })
             })
             .collect();

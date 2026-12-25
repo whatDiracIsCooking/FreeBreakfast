@@ -47,6 +47,7 @@ use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
+use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "qd_unequal_lx";
@@ -122,10 +123,6 @@ fn displaced(p: &Point) -> (Vec<f64>, (Vec<f64>, Vec<f64>)) {
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
-}
-
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 /// L's terms at R, a contraction's, under its prefix.
@@ -212,7 +209,7 @@ fn the_qd_lagrangian_gradient_is_the_difference_term_by_term() {
             .map(|i| e.shares.iter().map(|s| s[i]).sum::<f64>())
             .collect();
         let off = (sum.iter().zip(&e.gradient)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
-        let scale = e.shares.iter().fold(0.0_f64, |l, s| l.max(largest(s)));
+        let scale = e.shares.iter().fold(0.0_f64, |l, s| l.max(max_abs(s)));
         println!(
             "{at}: the shares' sum off L_x by {:.2e} of their largest",
             off / scale

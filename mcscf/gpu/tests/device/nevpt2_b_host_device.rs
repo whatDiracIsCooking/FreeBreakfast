@@ -33,6 +33,7 @@ use fb_mcscf::nevpt2::qd_adjoint;
 
 use crate::common::fd;
 use crate::common::qd_point::ledger;
+use fb_core::testing::bits;
 use fb_core_gpu::testing::{download, upload};
 
 /// The aux functions, the core (the frozen among it), active and virtual
@@ -54,11 +55,6 @@ fn symmetric(seed: u64, m: usize, x: usize) -> Vec<f64> {
             0.5 * (v[k] + v[(q * m + p) * x + l])
         })
         .collect()
-}
-
-/// The bits of `x`, to compare two runs exactly.
-fn bits(x: &[f64]) -> Vec<u64> {
-    x.iter().map(|v| v.to_bits()).collect()
 }
 
 #[test]

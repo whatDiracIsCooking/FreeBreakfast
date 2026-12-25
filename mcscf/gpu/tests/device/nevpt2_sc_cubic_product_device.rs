@@ -47,8 +47,11 @@ use std::time::Instant;
 
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout, Ledger};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part};
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
+use fb_core_gpu::budget::{Kind, Layout, Ledger};
+use fb_core_gpu::device::{GpuResources, part};
+use fb_core_gpu::testing::{download, upload};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::cubic_product::{sc_cubic_product, sc_cubic_product_scratch};
 use fb_mcscf::nevpt2::hessian_product::{
@@ -226,25 +229,7 @@ pub(crate) fn ledger() -> Ledger {
     fb_ci::check_library().unwrap();
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
-
-/// `values` on GPU 0, synced; one element at least.
-pub(crate) fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-pub(crate) fn download(budget: &Budget<'_>, stream: &Stream, buf: &Part<'_, f64>) -> Vec<f64> {
-    let len = buf.len();
-    let host = budget.pinned::<f64>(0, len.max(1));
-    let host = stream.download(host, buf).unwrap().sync().unwrap();
-    host[..len].to_vec()
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 /// One evaluation: the product's five outputs, E_corr and Φ, and whether
@@ -292,7 +277,7 @@ fn evaluate(at: &Point, d: &Point, hessian: bool) -> Eval {
 
     let (m, q) = (f.n_mo(), COUNTS.aux);
     let (m2, bq, n_det) = (m * m, m * m * q, at.c.len());
-    let up = |x: &[f64]| upload(&budget, stream, x);
+    let up = |x: &[f64]| upload(&budget, 0, stream, x).unwrap();
     let (h, b, c, z) = (up(&at.h), up(&at.b), up(&at.c), up(&multipliers()));
     let (hd, bd, cd) = (up(&d.h), up(&d.b), up(&d.c));
     let len = product_len(&f, n_det);
@@ -346,7 +331,7 @@ fn evaluate(at: &Point, d: &Point, hessian: bool) -> Eval {
             (got.energies.total, got.phi, empty)
         }
     };
-    let all = download(&budget, stream, &part(&product, 0, len));
+    let all = download(&budget, 0, stream, &part(&product, 0, len)).unwrap();
     let mut at = 0;
     let outputs = [m2, bq, n_det, m2, m2].map(|l| {
         at += l;
@@ -358,16 +343,6 @@ fn evaluate(at: &Point, d: &Point, hessian: bool) -> Eval {
         phi,
         empty,
     }
-}
-
-pub(crate) fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
-pub(crate) fn worst(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
 }
 
 pub(crate) fn key(k: usize) -> String {
@@ -391,7 +366,7 @@ fn check(k: usize) {
     for (name, output) in NAMES.iter().zip(&got.outputs) {
         let diff = &reference.difference[0][from..from + output.len()];
         from += output.len();
-        let (off, big) = (worst(output, diff), largest(diff));
+        let (off, big) = (max_abs_diff(output, diff), max_abs(diff));
         eprintln!("line {k} (a) {name}: off {off:.1e} of its largest element {big:.1e}");
         assert!(
             off <= BAR * big,
@@ -484,9 +459,9 @@ fn writes_the_difference_references() {
         eprintln!(
             "line {k} (a): the difference's largest {:.3e}, moved at h / 2 by {:.1e}, at 2h by \
              {:.1e}",
-            largest(&one),
-            worst(&one, &half),
-            worst(&one, &twice)
+            max_abs(&one),
+            max_abs_diff(&one, &half),
+            max_abs_diff(&one, &twice)
         );
         let nine = |h: f64| -> f64 {
             let f: Vec<f64> = [4.0, 3.0, 2.0, 1.0, -1.0, -2.0, -3.0, -4.0]

@@ -72,6 +72,7 @@ use common::fd;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, UNEQUAL, turned};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::{self, Contraction};
+use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "qd_unequal_point";
@@ -257,10 +258,6 @@ pub(crate) fn difference(p: &Point, d: &[f64]) -> Vec<f64> {
     out
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
 /// The point, timed.
 fn point() -> Point {
     let start = std::time::Instant::now();
@@ -281,10 +278,10 @@ pub(crate) fn blocks(t: &[f64], want: &[f64], lens: [usize; 3]) -> [f64; 3] {
             .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
         println!(
             "  a block of {len}: max |t| {:.3e}, max |difference| {:.3e}",
-            largest(t),
-            largest(w)
+            max_abs(t),
+            max_abs(w)
         );
-        off / largest(w)
+        off / max_abs(w)
     })
 }
 
@@ -311,7 +308,7 @@ fn the_qd_unequal_point_is_stationary_and_its_tangents_are_the_difference() {
         p.gradient_norm,
         p.responses.products,
         p.tangents.max_kappa_oo,
-        largest(&p.responses.theta)
+        max_abs(&p.responses.theta)
     );
     assert!(
         p.gradient_norm <= water::SA_POINT_TOL_GRAD,
@@ -562,7 +559,7 @@ fn writes_the_difference_references() {
         "projections": {"seed": WEIGHTS, "of": ["h_dot", "b_dot", "kappa", "c_dot"]},
         "products": p.responses.products,
         "max_kappa_oo": p.tangents.max_kappa_oo,
-        "max_theta": largest(&p.responses.theta),
+        "max_theta": max_abs(&p.responses.theta),
         "stationarity": {"step": STEP, "parameters": PARAMETERS, "of": "L's terms, QdTerms::all's order", "sc": stationarity["sc"], "pc": stationarity["pc"]},
         "states": p.qd.iter().map(|qd| json!({
             "contraction": key(qd.contraction),

@@ -43,8 +43,9 @@
 
 use std::collections::BTreeMap;
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{GpuResources, Stream, part};
+use fb_core_gpu::budget::{DeviceBuf, Ledger};
+use fb_core_gpu::device::{GpuResources, part};
+use fb_core_gpu::testing::upload;
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::cubic::rotation::{rotation_scratch, rotation_terms};
 use fb_mcscf::nevpt2::integrals::Counts;
@@ -294,18 +295,7 @@ impl Model {
 fn ledger() -> Ledger {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
-
-/// `values` on GPU 0, synced; one element at least.
-fn upload(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let len = values.len().max(1);
-    let mut buf = budget.device::<f64>(0, len);
-    let mut staged = budget.pinned::<f64>(0, len);
-    staged[..values.len()].copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 /// `rotation_terms` over the model on GPU 0.
@@ -332,7 +322,10 @@ fn device(model: &Model) -> Vec<f64> {
         &model.c_dot,
         &model.kappa,
     ];
-    let bufs: Vec<DeviceBuf<f64>> = fields.iter().map(|x| upload(&budget, stream, x)).collect();
+    let bufs: Vec<DeviceBuf<f64>> = fields
+        .iter()
+        .map(|x| upload(&budget, 0, stream, x).unwrap())
+        .collect();
     let p = |i: usize| part(&bufs[i], 0, fields[i].len());
     let (need, pinned) = rotation_scratch(&f, K, model.roots);
     let mut scratch = budget.device::<f64>(0, need);

@@ -30,14 +30,11 @@ use crate::common;
 
 use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::share::{Evaluation, columns, share_at};
+use fb_core::primitives::max_abs;
 use fb_mcscf::nevpt2::hessian_share::coupling;
 
 /// The bar, of the combined shares' largest element.
 const BAR: f64 = 1e-10;
-
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
 
 /// Every pair's coupling share at the unequal point against the
 /// polarization identity over its mixtures.
@@ -93,16 +90,16 @@ fn a_couplings_share_is_the_polarization_of_its_states_mixtures() {
         .expect("a coupling's ρ has trace 0");
         let (v, sp, sq) = (share(2 * r + at), share(r + a), share(r + b));
         let identity: Vec<f64> = (0..n3 * n3).map(|i| v[i] - 0.5 * (sp[i] + sq[i])).collect();
-        let scale = [v, sp, sq].iter().map(|s| largest(s)).fold(0.0, f64::max);
+        let scale = [v, sp, sq].iter().map(|s| max_abs(s)).fold(0.0, f64::max);
         let off = (pieces.iter().zip(&identity)).fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
         println!(
             "pair ({a}, {b}): ρ = {rho:?}, share(W^PQ) largest {:.3e}, off the identity {:.1e} \
              of the shares' largest {scale:.3e}",
-            largest(&pieces),
+            max_abs(&pieces),
             off / scale
         );
         assert!(
-            largest(&pieces) > BAR * scale,
+            max_abs(&pieces) > BAR * scale,
             "pair ({a}, {b}): the share is not zero"
         );
         assert!(

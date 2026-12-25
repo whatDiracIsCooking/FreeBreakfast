@@ -22,7 +22,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use fb_core_gpu::budget::{Backing, Caps, Ledger};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::cubic_response::n_share::n_share;
@@ -45,8 +44,7 @@ use common::water::Contraction;
 #[ignore = "tier 4: needs a GPU"]
 fn n_share_packs_the_products_rows() {
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();

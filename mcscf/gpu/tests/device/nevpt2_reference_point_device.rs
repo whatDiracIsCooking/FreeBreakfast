@@ -38,6 +38,7 @@
 use std::collections::BTreeMap;
 
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease};
 use fb_core_gpu::device::{part, part_mut, split_at_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -340,10 +341,6 @@ fn guard_value(got: &Got, rows: usize) -> Vec<f64> {
     v
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
 /// Every check, over one run (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -372,7 +369,7 @@ fn the_reference_points_tangents_hold() {
         off <= golden.bar,
         "the CASSCF energy is {off:e} off the golden's"
     );
-    let worst = largest(&got.inputs.residuals);
+    let worst = max_abs(&got.inputs.residuals);
     println!(
         "the CP columns: residuals at most {worst:.1e}, products {:?}",
         got.inputs.products
@@ -409,7 +406,7 @@ fn the_reference_points_tangents_hold() {
             .iter()
             .zip(adapted)
             .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-            / largest(&want);
+            / max_abs(&want);
         println!("{name}: the rows' t {off:.1e} off the Cartesian columns' combination");
         assert!(off <= LINEAR, "{name}: {off:e} past {LINEAR:e}");
     }
@@ -436,7 +433,7 @@ fn the_reference_points_tangents_hold() {
             }
         }
         let f_x = f_x.sqrt();
-        let worst = largest(difference);
+        let worst = max_abs(difference);
         println!(
             "{} ({}): f's off-diagonal pairs move by {worst:.2e} along t, ‖f^(x)‖ {f_x:.3e} (bar \
              {:.2e})",

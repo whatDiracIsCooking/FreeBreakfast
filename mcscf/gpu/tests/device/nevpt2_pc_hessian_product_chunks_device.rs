@@ -33,9 +33,11 @@
 
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
     qd_pc_hessian_product, qd_pc_hessian_product_scratch,
@@ -142,10 +144,6 @@ fn ci_direction(s: &Shared<()>, c: &[f64], seed: u64) -> Vec<f64> {
     u.iter().map(|u| u / norm).collect()
 }
 
-fn largest(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
-}
-
 fn download(
     held: &mut Held<'_>,
     device: &impl DeviceSlice<f64>,
@@ -153,12 +151,7 @@ fn download(
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Result<Vec<f64>> {
     let e = end.take().expect("the host end is home");
-    let e = held
-        .gpu(0)
-        .stream()
-        .download(e, &part(device, 0, len))?
-        .sync()?;
-    let got = e[..len].to_vec();
+    let (got, e) = download_at(held.gpu(0).stream(), device, (0, len), e)?;
     *end = Some(e);
     Ok(got)
 }
@@ -169,14 +162,8 @@ fn upload(
     device: &mut DeviceBuf<f64>,
     end: &mut Option<PinnedBuf<f64>>,
 ) -> Status {
-    let mut e = end.take().expect("the host end is home");
-    e[..host.len()].copy_from_slice(host);
-    let e = held
-        .gpu(0)
-        .stream()
-        .upload(&mut part_mut(device, 0, host.len()), e)?
-        .sync()?;
-    *end = Some(e);
+    let e = end.take().expect("the host end is home");
+    *end = Some(upload_at(held.gpu(0).stream(), host, device, 0, e)?);
     Ok(())
 }
 
@@ -375,7 +362,7 @@ fn checks(got: &Got, (m2, qm2, dim): (usize, usize, usize), what: &str) {
     let pairings: Vec<f64> = (0..K * K)
         .map(|e| pairing(got, chunked, (e / K, e % K), (m2, qm2, dim)))
         .collect();
-    let scale = largest(&pairings);
+    let scale = max_abs(&pairings);
     let off = (0..K)
         .flat_map(|a| (0..a).map(move |b| (a, b)))
         .fold(0.0_f64, |l, (a, b)| {
@@ -391,7 +378,7 @@ fn checks(got: &Got, (m2, qm2, dim): (usize, usize, usize), what: &str) {
         "{what}: the chunked product is asymmetric by {off:e}, past {:e}",
         SYMMETRIC * scale
     );
-    let scale = largest(whole);
+    let scale = max_abs(whole);
     let off = chunked
         .iter()
         .zip(whole)
@@ -410,7 +397,7 @@ fn checks(got: &Got, (m2, qm2, dim): (usize, usize, usize), what: &str) {
             .iter()
             .zip(at_whole)
             .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs())),
-        largest(at_whole),
+        max_abs(at_whole),
     );
     println!("{what}: the scalars off one chunk's by {off:.1e} of {scale:.3e}");
     assert!(
