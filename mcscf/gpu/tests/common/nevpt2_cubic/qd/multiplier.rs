@@ -24,6 +24,12 @@
 //!   are L's Z·g_SA + CI + pairs terms and its ⟨z^c, f^SA⟩ (`QdTerms`).
 //! - **The differences** ([`second`], [`first`]): the one-root's, the
 //!   corners R₀ + r with the inputs moved along x^r (`qd::b::displaced`).
+//! - **At the dynamic weights** (`docs/nevpt2_cubic.md`, "Dynamic
+//!   weights"): every row reads its weights at the corner's ω = w + ẇ^r
+//!   (`qd::b::displaced_dynamic`), and the weights' constraint ω − w(E),
+//!   E the roots' energies at the corner (`Constraint::energy`), follows
+//!   the pairs' rows in `ci`, its multiplier μ after the pairs' in [`own`],
+//!   so ⟨λ, g⟩'s first share takes L's weights' term too.
 
 #![allow(
     clippy::disallowed_macros,
@@ -36,7 +42,7 @@ use std::collections::HashMap;
 use super::super::super::water::{self, Multipliers};
 use super::super::multiplier::{Constraint, Probe, RUNGS, Second};
 use super::b as qd_b;
-use super::point::{Point, Qd};
+use super::point::{CONTRACTIONS, Point, Qd};
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
@@ -49,11 +55,17 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 /// If a plan fails.
 pub fn constraints_at(p: &Point, corners: &[Vec<f64>]) -> Vec<Constraint> {
     let n = p.weights.len();
-    let w = &p.weights;
-    let rotating: Vec<bool> = fb_mcscf::zvector::rotating_pairs(w).collect();
+    let rotating: Vec<bool> = fb_mcscf::zvector::rotating_pairs(&p.weights).collect();
     (corners.iter())
         .map(|r| {
-            let (r, (c, roots)) = qd_b::displaced(p, (1.0, r));
+            let (r, (c, roots, omega)) = match p.dynamic {
+                Some(_) => qd_b::displaced_dynamic(p, (1.0, r)),
+                None => {
+                    let (r, (c, roots)) = qd_b::displaced(p, (1.0, r));
+                    (r, (c, roots, p.weights.clone()))
+                }
+            };
+            let w = &omega;
             let dim = roots.len() / n;
             let root = |k: usize| &roots[k * dim..(k + 1) * dim];
             let each: Vec<Constraint> = (0..n)
@@ -86,18 +98,25 @@ pub fn constraints_at(p: &Point, corners: &[Vec<f64>]) -> Vec<Constraint> {
                     ci.push(scale * dot(root(s), &each[r_].ci));
                 }
             }
+            if let Some(function) = p.dynamic {
+                let e: Vec<f64> = each.iter().map(|g| g.energy).collect();
+                let target = function.weights(&e);
+                ci.extend(w.iter().zip(&target).map(|(o, t)| o - t));
+            }
             Constraint {
                 orbital: weighted(|g| &g.orbital),
                 ci,
                 f: weighted(|g| &g.f),
                 rounding: each.iter().fold(0.0, |l, g| l.max(g.rounding)),
+                energy: dot(w, &each.iter().map(|g| g.energy).collect::<Vec<f64>>()),
             }
         })
         .collect()
 }
 
 /// `qd`'s multipliers over [`constraints_at`]'s rows at `p`'s weights,
-/// owned: Z, then {z_r} and each pair's Θ or ζ, then z^c.
+/// owned: Z, then {z_r}, each pair's Θ or ζ and at dynamic weights μ
+/// (`Point::mu`), then z^c.
 pub fn own(p: &Point, qd: &Qd) -> [Vec<f64>; 3] {
     let mut z_c = qd.z_c.clone();
     let mut theta = qd.theta.iter();
@@ -107,6 +126,13 @@ pub fn own(p: &Point, qd: &Qd) -> [Vec<f64>; 3] {
         } else {
             *zeta
         });
+    }
+    if p.dynamic.is_some() {
+        let at = CONTRACTIONS
+            .iter()
+            .position(|&k| k == qd.contraction)
+            .expect("one of the point's contractions");
+        z_c.extend_from_slice(&p.mu[at]);
     }
     [qd.z_o.clone(), z_c, qd.zc.clone()]
 }

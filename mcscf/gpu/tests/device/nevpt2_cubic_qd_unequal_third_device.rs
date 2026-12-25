@@ -65,26 +65,26 @@ use common::water::Contraction;
 /// The set.
 const SET: &str = "qd_unequal_third";
 /// PC's step on L and E^corr, bohr: 2⁻¹¹.
-const H_PC: f64 = 1.0 / 2048.0;
+pub(crate) const H_PC: f64 = 1.0 / 2048.0;
 /// The step of the terms no perturber's norm enters (E_ρ, Z·g_SA, the
 /// roots' and the pairs' terms, ⟨z^c, f^SA⟩), bohr: 2⁻⁹, the one-root
 /// set's, PC's dropped counts the point's at 4h along a + b + c.
-const H_CAS: f64 = 1.0 / 512.0;
+pub(crate) const H_CAS: f64 = 1.0 / 512.0;
 /// The ladder's ratio, 4 within a fifth.
 const RATIO: (f64, f64) = (4.0, 0.8);
 /// The gradient's own error beside the difference's, hartree/bohr: the
 /// Lagrangian's solves.
-const SOLVES: f64 = 1e-8;
+pub(crate) const SOLVES: f64 = 1e-8;
 /// L's terms at the point against the point's own, hartree: the same
 /// evaluation by another plan.
-const SAME: f64 = 1e-9;
+pub(crate) const SAME: f64 = 1e-9;
 /// The guard's bar on each term at the point, hartree: the point's
 /// Lagrangian re-solved moves its multipliers by about 1e-10.
-const GUARD: f64 = 1e-8;
+pub(crate) const GUARD: f64 = 1e-8;
 /// A row's columns.
-const COLUMNS: [&str; 6] = ["value", "error", "ratio", "d_h", "d_2h", "d_4h"];
+pub(crate) const COLUMNS: [&str; 6] = ["value", "error", "ratio", "d_h", "d_2h", "d_4h"];
 /// The terms SC's near-null perturbers enter: L and E^corr.
-const PERTURBED: [usize; 2] = [0, 2];
+pub(crate) const PERTURBED: [usize; 2] = [0, 2];
 
 /// The point, timed.
 fn point() -> Point {
@@ -96,7 +96,7 @@ fn point() -> Point {
 
 /// The lines a triple's corners lie on, u = a ± b ± c (the corners being
 /// ±s u), the coincident ones once.
-fn corner_lines(dirs: [&[f64]; 3]) -> Vec<Vec<f64>> {
+pub(crate) fn corner_lines(dirs: [&[f64]; 3]) -> Vec<Vec<f64>> {
     let mut out: Vec<Vec<f64>> = Vec::new();
     for (sb, sc) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
         let u: Vec<f64> = (0..dirs[0].len())
@@ -112,7 +112,7 @@ fn corner_lines(dirs: [&[f64]; 3]) -> Vec<Vec<f64>> {
 
 /// The least SC width over `lines`, in each line's own parameter s (R₀ +
 /// s u).
-fn least_width(p: &Point, lines: &[Vec<f64>]) -> f64 {
+pub(crate) fn least_width(p: &Point, lines: &[Vec<f64>]) -> f64 {
     let norms_at = |s: f64, u: &[f64]| {
         let (r, at) = qd_b::displaced(p, (s, u));
         qd_b::own_norms(p, &r, &[at])
@@ -142,7 +142,7 @@ fn steps(c: Contraction, w: f64) -> [f64; 7] {
 }
 
 /// A row: R(h), its error bar, the ratio and the ladder.
-fn row(ladder: &Ladder) -> [f64; 6] {
+pub(crate) fn row(ladder: &Ladder) -> [f64; 6] {
     let (value, error) = ladder.richardson();
     let [d1, d2, d4] = ladder.d.clone().map(|d| d[0]);
     [value[0], error[0], (d2 - d4) / (d1 - d2), d1, d2, d4]
@@ -150,7 +150,7 @@ fn row(ladder: &Ladder) -> [f64; 6] {
 
 /// Whether a row's ratio holds where its spread resolves (the module's
 /// "The ladder"), its rounding `sigma` at the step `h`.
-fn settled(row: &[f64], sigma: f64, h: f64) -> bool {
+pub(crate) fn settled(row: &[f64], sigma: f64, h: f64) -> bool {
     let resolved = (row[3] - row[4]).abs() > skeleton::RESOLVED * 1.125 * sigma / h.powi(3);
     !resolved || (row[2] - RATIO.0).abs() <= RATIO.1
 }
@@ -198,7 +198,7 @@ fn at_point(p: &Point) -> [[f64; 7]; 2] {
 /// Check (a): the first difference of L along each of the first two of
 /// `dirs` at the step `h` against state P's gradient (the module's doc);
 /// the worst over its bar.
-fn the_first_difference_is_the_gradient(
+pub(crate) fn the_first_difference_is_the_gradient(
     p: &Point,
     qd: &Qd,
     dirs: &[Vec<f64>; 3],
@@ -259,7 +259,7 @@ fn rows(c: Contraction) -> Vec<f64> {
 }
 
 /// The guard's committed values.
-fn recorded(manifest: &Manifest) -> BTreeMap<String, Vec<f64>> {
+pub(crate) fn recorded(manifest: &Manifest) -> BTreeMap<String, Vec<f64>> {
     (manifest.doc["guard"].as_object().unwrap().iter())
         .map(|(k, v)| (k.clone(), numbers(v)))
         .collect()

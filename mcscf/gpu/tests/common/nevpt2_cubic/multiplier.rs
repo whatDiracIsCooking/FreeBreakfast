@@ -64,6 +64,9 @@ pub struct Constraint {
     /// of the largest of |f| and |E_cas| (the Fock's fitted sums and H₀'s
     /// rows, each a sum of at most n_aux products of that scale).
     pub rounding: f64,
+    /// The root's energy ⟨c|H|c⟩, the core and V_nn in it; a combination's
+    /// the weighted sum.
+    pub energy: f64,
 }
 
 impl Constraint {
@@ -75,6 +78,7 @@ impl Constraint {
             ci: vec![0.0; first.ci.len()],
             f: vec![0.0; first.f.len()],
             rounding: 0.0,
+            energy: 0.0,
         };
         for (w, g) in terms {
             for (o, x) in [
@@ -85,6 +89,7 @@ impl Constraint {
                 o.iter_mut().zip(x.iter()).for_each(|(o, x)| *o += w * x);
             }
             out.rounding = out.rounding.max(g.rounding);
+            out.energy += w * g.energy;
         }
         out
     }
@@ -424,6 +429,7 @@ impl Bufs {
             ci,
             f,
             rounding: s.dims.n_aux as f64 * (f64::EPSILON / 2.0) * scale,
+            energy,
         })
     }
 }

@@ -24,6 +24,11 @@
 //!   H's) times the multiplier's 1-norm for the contractions, a pair's
 //!   |p_sr| = |2 (w_r − w_s) Θ_sr + ζ_sr| and a root's 2 w_r ‖z_r‖₁; L's
 //!   the sum.
+//! - **At the dynamic weights** ([`terms_at_dynamic`], [`TERMS_DYNAMIC`]):
+//!   the terms of `qd::b::evaluate_dynamic` with ω riding the path (ω =
+//!   w + ẇ^r), μ held, and the weights' term μ·(ω − w(E)) eighth, L
+//!   with it; [`third_dynamic`] and [`rounding_dynamic`] over them, the
+//!   weights' term's rounding 64 ε Σ_r |μ_r| (1 + Σ_s |W′_rs| |E_s|).
 
 #![allow(
     clippy::disallowed_macros,
@@ -36,10 +41,14 @@ use std::collections::HashMap;
 use super::super::skeleton::{Ladder, RUNGS};
 use super::b as qd_b;
 use super::lx;
-use super::point::{Point, Qd};
+use super::point::{CONTRACTIONS, Point, Qd};
 
 /// The terms' names, in `QdTerms::all`'s order.
 pub const TERMS: [&str; 7] = ["l", "e_rho", "e_corr", "orbital", "ci", "pairs", "phi"];
+/// At the dynamic weights, [`TERMS`] and the weights' term.
+pub const TERMS_DYNAMIC: [&str; 8] = [
+    "l", "e_rho", "e_corr", "orbital", "ci", "pairs", "phi", "weights",
+];
 
 /// L's terms at R₀ + `r` and the parameters x^r under `qd`'s contraction
 /// and multipliers (the module's "L's terms at a moved point"): one plan
@@ -53,18 +62,37 @@ pub fn terms_at(p: &Point, qd: &Qd, r: &[f64]) -> [f64; 7] {
     got.pop().expect("one move")
 }
 
-/// The terms at every corner evaluated so far, by the corner's bits.
-#[derive(Default)]
-pub struct Corners(HashMap<Vec<u64>, [f64; 7]>);
+/// [`terms_at`] at the dynamic weights (the module's "At the dynamic
+/// weights"): L with the weights' term, then the six, then the weights'
+/// term.
+///
+/// # Panics
+/// `qd::b::evaluate_dynamic`'s.
+pub fn terms_at_dynamic(p: &Point, qd: &Qd, r: &[f64]) -> [f64; 8] {
+    let stay = (vec![0.0; lx::n_param_dynamic(p)], 0.0);
+    let got = qd_b::evaluate_dynamic(p, qd, (1.0, r), &[stay]);
+    let (terms, weights) = (got.evaluated.values[0], got.weights_term[0]);
+    let mut out = [0.0; 8];
+    out[..7].copy_from_slice(&terms);
+    out[0] += weights;
+    out[7] = weights;
+    out
+}
 
-impl Corners {
-    /// The terms at R₀ + `r`, evaluated once.
-    ///
-    /// # Panics
-    /// [`terms_at`]'s.
-    pub fn at(&mut self, p: &Point, qd: &Qd, r: &[f64]) -> [f64; 7] {
+/// The terms at every corner evaluated so far, by the corner's bits.
+pub struct Corners<const N: usize = 7>(HashMap<Vec<u64>, [f64; N]>);
+
+impl<const N: usize> Default for Corners<N> {
+    fn default() -> Self {
+        Corners(HashMap::new())
+    }
+}
+
+impl<const N: usize> Corners<N> {
+    /// `eval` at R₀ + `r`, evaluated once.
+    fn of(&mut self, r: &[f64], eval: impl FnOnce() -> [f64; N]) -> [f64; N] {
         let key: Vec<u64> = r.iter().map(|x| (x + 0.0).to_bits()).collect();
-        *self.0.entry(key).or_insert_with(|| terms_at(p, qd, r))
+        *self.0.entry(key).or_insert_with(eval)
     }
 
     /// How many corners were evaluated.
@@ -78,16 +106,36 @@ impl Corners {
     }
 }
 
+impl Corners<8> {
+    /// The terms at R₀ + `r` at the dynamic weights, evaluated once.
+    ///
+    /// # Panics
+    /// [`terms_at_dynamic`]'s.
+    pub fn at_dynamic(&mut self, p: &Point, qd: &Qd, r: &[f64]) -> [f64; 8] {
+        self.of(r, || terms_at_dynamic(p, qd, r))
+    }
+}
+
+impl Corners {
+    /// The terms at R₀ + `r`, evaluated once.
+    ///
+    /// # Panics
+    /// [`terms_at`]'s.
+    pub fn at(&mut self, p: &Point, qd: &Qd, r: &[f64]) -> [f64; 7] {
+        self.of(r, || terms_at(p, qd, r))
+    }
+}
+
 /// Each term's ladder D(k h), k in `skeleton::RUNGS`, along a triple (the
 /// module's "The third").
 #[derive(Clone, Copy, Debug)]
-pub struct Third {
+pub struct Third<const N: usize = 7> {
     pub h: f64,
     /// `[rung][term]`.
-    pub d: [[f64; 7]; 3],
+    pub d: [[f64; N]; 3],
 }
 
-impl Third {
+impl<const N: usize> Third<N> {
     /// `term`'s ladder at the rounding `sigma`.
     pub fn ladder(&self, term: usize, sigma: f64) -> Ladder {
         Ladder {
@@ -111,16 +159,39 @@ pub fn third(
     h: f64,
     corners: &mut Corners,
 ) -> Third {
-    let dirs = [a, b, c];
+    third_of([a, b, c], h, |r| corners.at(p, qd, r))
+}
+
+/// [`third`] at the dynamic weights, over [`terms_at_dynamic`].
+///
+/// # Panics
+/// [`terms_at_dynamic`]'s.
+pub fn third_dynamic(
+    p: &Point,
+    qd: &Qd,
+    (a, b, c): (&[f64], &[f64], &[f64]),
+    h: f64,
+    corners: &mut Corners<8>,
+) -> Third<8> {
+    third_of([a, b, c], h, |r| corners.at_dynamic(p, qd, r))
+}
+
+/// The third's rungs over the corners' terms `at`.
+fn third_of<const N: usize>(
+    dirs: [&[f64]; 3],
+    h: f64,
+    mut at: impl FnMut(&[f64]) -> [f64; N],
+) -> Third<N> {
+    let a = dirs[0];
     let d = RUNGS.map(|k| {
         let s = k * h;
-        let mut sum = [0.0; 7];
+        let mut sum = [0.0; N];
         for corner in 0..8_u32 {
             let signs = [0, 1, 2].map(|bit| if corner >> bit & 1 == 0 { 1.0 } else { -1.0 });
             let r: Vec<f64> = (0..a.len())
                 .map(|i| s * (0..3).map(|k| signs[k] * dirs[k][i]).sum::<f64>())
                 .collect();
-            let terms = corners.at(p, qd, &r);
+            let terms = at(&r);
             let weight = signs.iter().product::<f64>() / (8.0 * s * s * s);
             sum.iter_mut()
                 .zip(terms)
@@ -132,14 +203,21 @@ pub fn third(
 }
 
 /// The central difference of L along the unit Cartesian direction `d` and
-/// x^d at `p`, at h, 2h and 4h (the module's "The first").
+/// x^d at `p`, at h, 2h and 4h (the module's "The first"), at dynamic
+/// weights L with the weights' term ([`terms_at_dynamic`]).
 ///
 /// # Panics
 /// [`terms_at`]'s.
 pub fn first(p: &Point, qd: &Qd, d: &[f64], h: f64) -> [f64; 3] {
     RUNGS.map(|k| {
         let s = k * h;
-        let l = |s: f64| terms_at(p, qd, &d.iter().map(|x| s * x).collect::<Vec<f64>>())[0];
+        let l = |s: f64| {
+            let r: Vec<f64> = d.iter().map(|x| s * x).collect();
+            match p.dynamic {
+                Some(_) => terms_at_dynamic(p, qd, &r)[0],
+                None => terms_at(p, qd, &r)[0],
+            }
+        };
         0.5 / s * (l(s) - l(-s))
     })
 }
@@ -179,5 +257,39 @@ pub fn rounding(p: &Point, qd: &Qd, at: &[f64; 7]) -> [f64; 7] {
     .map(|x| unit * x);
     let mut out = [parts.iter().sum(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     out[1..].copy_from_slice(&parts);
+    out
+}
+
+/// [`rounding`] at the dynamic weights, its terms `at` ([`terms_at_dynamic`]),
+/// the weights' term's eighth and in L's (the module's "At the dynamic
+/// weights").
+///
+/// # Panics
+/// At a point that is not dynamic.
+pub fn rounding_dynamic(p: &Point, qd: &Qd, at: &[f64; 8]) -> [f64; 8] {
+    let function = p.dynamic.expect("a point at dynamic weights");
+    let mut seven = [0.0; 7];
+    seven.copy_from_slice(&at[..7]);
+    let fixed = rounding(p, qd, &seven);
+    let at_ = CONTRACTIONS
+        .iter()
+        .position(|&k| k == qd.contraction)
+        .expect("one of the point's contractions");
+    let n = p.weights.len();
+    let jacobian = function.jacobian(&p.energies);
+    let weights = 64.0
+        * f64::EPSILON
+        * (0..n)
+            .map(|r| {
+                let spread: f64 = (0..n)
+                    .map(|s| jacobian[r + n * s].abs() * p.energies[s].abs())
+                    .sum();
+                p.mu[at_][r].abs() * (1.0 + spread)
+            })
+            .sum::<f64>();
+    let mut out = [0.0; 8];
+    out[..7].copy_from_slice(&fixed);
+    out[0] += weights;
+    out[7] = weights;
     out
 }
