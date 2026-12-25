@@ -178,6 +178,49 @@ an IPEA-0 case, invariant to a rotation within a subspace, through the
 step (`fb-steps`' `tests/device/caspt2_outside_ras_device.rs`), the XMS
 case among them.
 
+### The HEXS rows
+
+OpenMolcas's core-excited references at the same build, made by #5774 in
+`experimental/ras/hexs/outside/` and copied here by #6029, the inputs'
+header paths alone rewritten: `hexs_energies.json` (that directory's
+`energies.json`, its `energies.py` the reader and rerun check) and the
+eleven inputs below. Its `README.md` is the provenance, the keys and the
+reading of OpenMolcas's source. In 6-31G inline from
+`data/basis/6-31g.json`, C1, `examples/water.xyz` and
+`examples/ammonia_stretched.xyz`; two inactive orbitals, RAS1 the heavy
+atom's 1s, four in RAS2, none in RAS3, six electrons, singlets.
+`HEXS = 1; 1` asks at least one hole of RAS1 and `DEXS = 1; 1` two, and
+`SUPSym` holds the 1s at the SCF's:
+
+| Reference | What | Cases |
+|---|---|---|
+| `h2o_ground`, `nh3_str2_ground` | The ground partner, the 1s held | none |
+| `h2o_hexs_ci`, `nh3_str2_hexs_ci` | Four HEXS roots at its orbitals (`CIOnly`) | `ipea0`, `ipea0_imag`, `xms_ipea0` |
+| `h2o_hexs_sa4`, `nh3_str2_hexs_sa4` | The HEXS RASSCF over the four at equal weights, the 1s held | the same, and `rassi`: the ground state's dipoles to the four at these orbitals |
+| `h2o_dexs_ci` | One DEXS root at the ground partner's orbitals | none |
+| `*_ground_free`, `*_hexs_sa4_free` | The same RASSCFs with nothing held | none: the 1s leaves RAS1 in each, and only ammonia's HEXS one converges, to valence-hole states |
+
+Read them with four things in mind:
+
+- **The refilling functions are in its first-order space**: its CASPT2
+  does not know of HEXS. They are compared with the functions kept
+  ([`docs/caspt2.md`](../../docs/caspt2.md), "The classes").
+- **The √2 of its VJTU–VJAI element.** OpenMolcas's H0 between VJTU and
+  VJAI (Si and Sijr, coupled by f_ia) is √2 times the operators'
+  (`caspt2/sgm.F90`: 1 and √2 where the mirror pair, ATVX and BJAT's, has
+  √½ and 1). It is zero where f_ia is; over one root's Fock at the
+  averages' orbitals it moves E2 by up to 7.2e-5 hartree, inside the
+  comparison's 2e-4.
+- **`h2o_hexs_sa4` is a symmetric saddle**, not the minimum: the
+  average's CI-relaxed Hessian has the eigenvalue −0.058 there, over a
+  mode the C2v start has no gradient along. The minimum
+  (`h2o_631g_hexs114_sa4` of `mcscf/gpu/tests/data/caspt2/hexs/`) is
+  32 millihartree lower, average −55.95699872 against −55.92470342 over
+  the fit, so water's average is not compared. Ammonia's is the minimum.
+- **Over the `_ci` references its RASPT2 energies are solutions of the
+  equations, not energies to compare states by**: the orbitals are not
+  relaxed for the hole, and water's reference weights fall to 0.0097.
+
 ### Rerunning
 
 ```bash

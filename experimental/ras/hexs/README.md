@@ -30,7 +30,7 @@ One row per module of the milestone.
 | Module | Issue | What |
 |--------|-------|------|
 | [`note/hexs.md`](note/hexs.md) | #5775 | The working spec: the definition, the cases, and the questions with their answers. |
-| [`space.py`](space.py) | #5775 | The space and its CI. `HexsSpace(norb, nelec, ras, max_holes, max_electrons, min_holes=0)` is `rasci_reference.RasSpace` with the blocks under the lower limit taken out, the same string sets and block order, `RasSpace` exactly at 0; it raises on each spec the note refuses. `HexsFCI` is `rasci_reference.RasFCI` over it. `dense(h1, eri, norb, nelec, spec)` is the oracle: H over the whole CAS sector element by element, the kept rows and columns diagonalized. `test_space.py`, 16 checks with no molecule: the four lowest singlets against the oracle's at seeded random integrals over four specs (largest miss 1.8e-14), the dimensions against a determinant count, the refusals. |
+| [`space.py`](space.py) | #5775 | The space and its CI. `HexsSpace(norb, nelec, ras, max_holes, max_electrons, min_holes=0)` is `rasci_reference.RasSpace` with the blocks under the lower limit taken out, the same string sets and block order, `RasSpace` exactly at 0; it raises on each spec the note refuses. `HexsFCI` is `rasci_reference.RasFCI` over it. The oracle is `rasci_reference.dense`: H over the whole CAS sector element by element, the kept rows and columns diagonalized within the sector's spin. `test_space.py`, 16 checks with no molecule: the four lowest singlets against the oracle's at seeded random integrals over four specs (largest miss 1.8e-14), the dimensions against a determinant count, the refusals. |
 | [`states.py`](states.py) | #5776 | The seven references every later module reads, over one set of orbitals a molecule: the ground partner's minimum with the 1s held, and at its orbitals the HEXS roots, water's DEXS root and the CAS control. See "`states.py`" below. `test_states.py` checks the embedding, the energies, the minimum, the core holes, the 1s and the control. |
 | [`rdm.py`](rdm.py) | #5777 | The RDMs RASPT2 and the dipoles read, and how far the extended space must reach under a lower limit. `rdm.Space` is `raspt2.rdm.Space` over a `HexsSpace` with a reach `(up, down)`: every intermediate is projected onto `min_holes − down ≤ h ≤ max_holes + up`, `e ≤ max_electrons + up`. `space.rdms(c, f, reach)` and `space.trans_rdms(b, c, reach, f=None, bra=None)` give dm1, dm2, dm3, dm2f, dm3f and dm4f in `docs/caspt2.md`'s layouts; `bra` is b's `Space` where it is not c's, and the reach is counted from c's limits. **The rule**, for a product of k generators, a whole f counted as one and the block-diagonal f′ as none: the upward reach is ⌊k/2⌋. The downward reach is ⌊k/2⌋ too when bra and ket are in one space, and **k − 1 when the bra is in the ground space**, whose missing lower limit bounds nothing from the left. A reach stops at `min_holes` downward and at the most holes and electrons the orbitals take upward. `rdm.least(name, space, ground_bra, block)` returns it. (up, down) before those stops: dm1 (0, 0) both ways; dm2 and dm2f (1, 1) both ways; dm3 and dm3f (1, 1), from a ground bra (1, 2); dm4f (2, 2), from a ground bra (2, 3); with f′, dm2f (0, 0), dm3f (1, 1), dm4f (1, 1), from a ground bra (1, 2). **So at `min_holes = 1` the downward reach is 1 for everything but dm1 (and dm2f with f′), and the two kinds of density do not differ; from `min_holes = 2` they do.** The transition dm1 of a dipole needs (0, 0): it has no intermediate. Its bra is no intermediate either and need not lie in the ket's extended space; code that holds both vectors in one space must hold the ground space for the bra's sake. **Measured** at seeded random vectors and a seeded f, six electrons (`results/rdm/reach.json`: every density at every reach, largest absolute miss): `[1, 4, 0]` at `min_holes, max_holes` (1, 1) and (2, 2), `[2, 3, 1]` at (1, 2) and `max_electrons = 1`, and `[2, 3, 1]` at (3, 3), added because only there does no downward reach stop at 0 holes. At its least reach every density is within 2.7e-15 of the whole-sector product; at every reach not at or above it, in either direction, the miss is at least 5.2e-2, so each pair is the one least, not one of several. At (2, 2) the upward least is 0, one orbital holding no third hole, and no step is below it. **The dimensions** (`results/rdm/dimensions.json`, each spin filling RAS1 and half of RAS2): the extended space at down = `min_holes` *is* the unprojected RAS space at the same upward reach, so HEXS saves the CI vector and nothing in the intermediates: `[2, 4, 8]` at 1 hole and 1 electron, 1760 against 2180 determinants, and 31800 at (1, 1) both ways. DEXS at (1, 1) saves little: `[2, 4, 8]` at 2 and 2, 171508 against 175080. `test_rdm.py`: 49 checks, the counts against a filter of every determinant and `min_holes = 0` against `raspt2.rdm` bit for bit among them. |
 | [`rasscf.py`](rasscf.py) | #5778 | The HEXS RASSCF, state-specific (`ss`) and over the four roots (`sa4`), with the 1s held or relaxed, by `rasscf_reference`'s gradient, relaxed Hessian, route and guard. **The 1s is held.** None of its pairs is redundant under exactly one hole; relaxed, the energy's minimum has the 1s doubly occupied in the core and the hole in an orbital of 2s and 3s functions, 14.6 to 19.5 hartree lower, and the point that keeps the hole is a saddle of index 4. Held, all four are minima with the 1s intact; water's `sa4` needed `descend`, the trust-region Newton, to leave a symmetric saddle. The argument and the numbers are in the note, "The RASSCF: the 1s is held". `results/rasscf/<molecule>_<route>_<weighting>.json` has each route's row, a relaxed one with its `descent` and its `stationary_point`; `<molecule>_pairs.json` the gradient's check and each block of pairs. `test_rasscf.py`: 13 checks, the gradient within 6.6e-7 of the CI-relaxed energy's central difference at seeded orbitals (bar 1e-6) among them. |
@@ -40,7 +40,7 @@ One row per module of the milestone.
 | [`multistate.py`](multistate.py) | #5782 | XMS over the four core-excited roots, each variant, by `raspt2.multistate` inside `pt2.projected`; XDW and RMS as numbers. XMS core excitations, eV above the ground partner's RASPT2, `"keep"` / `"project"`: water 538.07 / 538.04, 540.31 / 540.27, 551.20 / 551.19, 552.34 / 552.30; stretched ammonia 400.60 / 400.58, 402.71 / 402.68, 405.62 / 405.59, 405.92 / 405.88. **That is 0.13 to 0.24 eV below `pt2.py`'s single-state ones for water and 0.07 to 0.14 for ammonia**, the same in both variants to 0.006 eV. **`"keep"` is OpenMolcas's XMS within 1.0e-8 hartree**, both molecules, no factor needed; `"project"` is 0.6 to 1.3 millihartree below it. See "`multistate.py`" below. `test_multistate.py`: 23 checks, with U the identity or one root `pt2.pt2` exactly among them. |
 | [`outside/`](outside/README.md), [`outside.py`](outside.py) | #5774, #5783 | OpenMolcas's numbers (#5774) and the comparison (#5783), over an exact factor of the conventional integrals and at OpenMolcas's own orbitals. **OpenMolcas computes `"keep"`**, with one coupling of its own: its VJTU-VJAI element of H0 (f_ia's) is √2 times the operators'. With that factor put in, `"keep"` is its E2 at all 16 roots and both shifts, within 1.8e-10 hartree at the roots' own orbitals and 1.2e-7 at the ground's, valence intruders included; `"project"` is 6.2e-4 to 1.4e-3 off at the former. As `pt2.py` stands, without the factor, `"keep"` is 9.3e-7 to 7.2e-5 off there and misses the 1e-6 bar at 13 of those 16 root-and-shift pairs. The CI roots agree within 4.7e-9 hartree, the held RASSCFs within 8.3e-9 a root (**water's average is a saddle in both programs**, 32 millihartree above our minimum), RASSI's dipoles and oscillator strengths within 3.9e-10. See the note, "What OpenMolcas computes". `test_outside.py`: 23 checks. |
 | [`verdict.py`](verdict.py) | #5784 | The table of "The verdict" below, each row a `results/` file and key. |
-| [`goldens.py`](goldens.py) | #5784 | The goldens at the verdict's choices, `results/goldens/`: the references, RASPT2, XMS and the dipoles; see "The goldens" below. |
+| `goldens.py` | #5784 | The goldens at the verdict's choices: the references, RASPT2, XMS and the dipoles. Moved into the tree, `tools/emit/hexs_reference.py`; see "The goldens" below. |
 | [`note/design.md`](note/design.md) | #5784 | The text proposed for `docs/rasscf.md`, `docs/caspt2.md` and their rules rows. |
 
 ## `states.py`
@@ -348,9 +348,10 @@ the origin. The oscillator strengths agree with OpenMolcas's RASSI within
 3.9e-10.
 
 **What was not asked.** Whether another start reaches a lower held minimum
-(the port's goldens issue runs the tree's check), a basis with functions in
-the Auger continuum, an atom whose 1s is not alone in RAS1, and spin-orbit
-coupling.
+(the uniqueness check of `tools/emit/hexs_reference.py`, #6029, turns the
+start: every minimum but `h2o_631g_hexs114_sa4` passes it), a basis with
+functions in the Auger continuum, an atom whose 1s is not alone in RAS1,
+and spin-orbit coupling.
 
 | Q | What | Value | Read from |
 |---|---|---:|---|
@@ -564,12 +565,18 @@ coupling.
 
 ### The goldens
 
-`goldens.py` writes `results/goldens/` at the choices above, in
-`mcscf/gpu/tests/data/caspt2/`'s layout: a directory of `.npy` arrays per
-case and one manifest, `goldens.json`, with each case's spec, energies,
-gates and struck labels. Every number with a source in `results/` is
-compared with it and has to be equal, not close. `--out <dir> --compare
-<dir>` writes a second set and reports the largest difference.
+**They moved into the tree** (#6029): the arrays are
+`mcscf/gpu/tests/data/caspt2/hexs/` and their generator, this directory's
+`goldens.py` before, `tools/emit/hexs_reference.py`, which adds each
+minimum's uniqueness verdict; the data README's "`caspt2/`", "The
+core-excited cases", is their record. OpenMolcas's numbers are copied to
+`tests/data/caspt2_outside/` (`hexs_energies.json`). `results/goldens/`
+keeps `goldens.json`, the manifest the rows above read: each case's spec,
+energies, gates and struck labels at the choices above, every number with
+a source in `results/` equal to it, not close. Its IPEA 0.25 numbers are at
+the metric cut before #6637, which made the oracle's OpenMolcas's: the
+tree's `hexs.json` has them at the new cut, an energy up to 5.9e-4 hartree
+away, and every other number within 1e-8.
 
 | Case | What |
 |---|---|

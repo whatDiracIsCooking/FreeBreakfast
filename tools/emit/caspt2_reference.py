@@ -584,6 +584,7 @@ def oracle(
     fock_density: numpy.ndarray | None = None,
     others: tuple = (),
     active_fock=None,
+    kept=None,
 ) -> dict:
     """The determinant-space CASPT2 of one canonical reference: its Fock,
     E0, each class's functions, metric, H0 and right-hand side, and the
@@ -594,7 +595,11 @@ def oracle(
     <J|H|0> and Phi^T H|J>, the raw right-hand side of the coupling
     <J|H|Psi1> (the multistate forms). `active_fock`, when given, maps that
     Fock to the one H0 and E0 are over (RASPT2's F', f_tu zeroed between
-    RAS subspaces: `raspt2_reference.py`)."""
+    RAS subspaces: `raspt2_reference.py`). `kept`, when given, maps the
+    `Space` to the (alpha, beta) mask of the determinants a class function
+    keeps, the rest cut before its metric is made; H|0> is never cut (the
+    core-refilling functions of a core-excited reference:
+    `hexs_reference.py`)."""
     h, b, ci = ref["h"], ref["b"], ref["ci"]
     nc_all, na, nf = ref["ncore"], ref["nact"], ref["nfrozen"]
     nmo = h.shape[0]
@@ -622,6 +627,7 @@ def oracle(
     assert ref["nelectron"] == 2 * nc_all + sum(nelec), "the electron count"
     space = Space(nc, na, nv, nelec)
     n, shape = space.n, space.shape
+    side = None if kept is None else kept(space)
     c0 = embed(space, ci, nc, na, nelec)
     f_a, f_b = space.one_body(fc)
     fc0 = f_a @ c0 + c0 @ f_b.T
@@ -651,10 +657,13 @@ def oracle(
             # function carries an external index).
             on_cas = numpy.isin(phi.row, cas_a) & numpy.isin(phi.col, cas_b)
             removed = max(removed, float(numpy.abs(phi.data[on_cas]).max(initial=0)))
+            on = ~on_cas
+            if side is not None:
+                on &= side[phi.row, phi.col]
             phis.append(
                 flat(
                     sparse.csr_matrix(
-                        (phi.data[~on_cas], (phi.row[~on_cas], phi.col[~on_cas])),
+                        (phi.data[on], (phi.row[on], phi.col[on])),
                         shape=shape,
                     ),
                     n,

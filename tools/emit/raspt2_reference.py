@@ -127,8 +127,11 @@ DETERMINISM = 1e-12
 
 def subspaces(state: dict) -> list[int]:
     """The RAS subspaces' sizes the space's restriction makes: `ras`, or
-    the whole active space as one subspace when no limit binds."""
+    the whole active space as one subspace when no limit binds. A lower
+    limit on RAS1's holes (`hexs_reference.py`'s `min_holes`) binds."""
     n1, _, n3 = state["ras"]
+    if state.get("min_holes", 0) > 0:
+        return list(state["ras"])
     if state["max_holes"] < 2 * n1 or state["max_electrons"] < 2 * n3:
         return list(state["ras"])
     return [state["nact"]]
@@ -400,11 +403,11 @@ def single(name: str, state: dict) -> tuple[dict, dict]:
     return arrays, record
 
 
-def multistate(state: dict, forms: dict) -> dict:
+def multistate(state: dict, forms: dict, kept=None) -> dict:
     """`caspt2_reference.multistate` over the state's roots, F_IJ (and so
     U) over the average's Fock with f_tu whole and every rotated state's
     H0 and E0 over its own Fock's F' (docs/caspt2.md, "The multistate
-    forms"); `fock` per form each rotated state's F'."""
+    forms"); `fock` per form each rotated state's F'; `kept` the oracle's."""
     cis, n = state["cis"], len(state["cis"])
     nc, na, nmo = state["ncore"], state["nact"], state["h"].shape[0]
     d = average_density(state)
@@ -442,7 +445,11 @@ def multistate(state: dict, forms: dict) -> dict:
                 ref_i = caspt2.canonical(base | {"ci": rotated[i]}, d_i)
             focks.append(hook(caspt2.fock(base["h"], base["b"], d_i)))
             result = caspt2.oracle(
-                ref_i, fock_density=d_i, others=tuple(rotated), active_fock=hook
+                ref_i,
+                fock_density=d_i,
+                others=tuple(rotated),
+                active_fock=hook,
+                kept=kept,
             )
             states.append(result)
             out["passes"].append((ref_i, result))

@@ -554,7 +554,9 @@ alone, the others untouched (the open-shell ones were written so, #4704);
 `tests/pytest/test_caspt2_reference.py` holds the files to this section and
 reruns `h2o_631g_cas22_casscf`, `h2o_skew_631g_cas44_sa2` and
 `nh2_631g_cas33_casscf` against them. `raspt2/`, the RAS references, is
-`tools/emit/raspt2_reference.py`'s ("The RAS cases" below).
+`tools/emit/raspt2_reference.py`'s ("The RAS cases" below), and `hexs/`,
+the core-excited ones, `tools/emit/hexs_reference.py`'s ("The core-excited
+cases").
 This section is that directory's README.
 
 ### The oracle
@@ -902,6 +904,78 @@ between two machines), so `--compare`'s 1e-12 is a bar on one machine.
 `--only <case> --out <dir>` writes one case elsewhere (never here), at
 any thread count; `tests/pytest/test_raspt2_reference.py` holds the files
 to this section and reruns `nh3_cation_631g_ras112` from a fresh build.
+
+### The core-excited cases
+
+`hexs/` and its manifest `hexs.json`, written by
+`tools/emit/hexs_reference.py` and never hand-edited: water and the
+stretched ammonia in 6-31G over cc-pVDZ-JKFIT, `ras = [1, 4, 0]` over the
+SCF's orbitals 0, 3, 4, 5 and 6 with the heavy atom's 1s in RAS1, six
+electrons, singlets, `min_holes` the lower limit on RAS1's holes
+([`docs/rasscf.md`](../../../../docs/rasscf.md), "The space", "The
+references"). ncore is 2, naux 116 and 139, nvirt 6 and 8.
+`<m>` is `h2o_631g_hexs114` or `nh3_str2_631g_hexs114`:
+
+| case | What | holes | roots | Arrays |
+|---|---|---|---:|---|
+| `<m>_ground` | the ground partner: the DF-RASSCF minimum, the 1s held at the SCF's | 0 to 1 | 1 | `h1`, `b`, `mo`, `ci` (n_roots × n_α × n_β), `ci_ras` (n_roots × the space, block order) |
+| `<m>` | the four HEXS roots at its orbitals | 1 | 4 | the same |
+| `h2o_631g_hexs114_dexs` | the DEXS root there | 2 | 1 | the same |
+| `<m>_ss`, `<m>_sa4` | the HEXS RASSCF's minima, the 1s held: the lowest root's, and the four's at equal weights | 1 | 1, 4 | the same |
+| `<m>_ss_pt2`, `<m>_sa4_pt2` | RASPT2 of each root alone over its own Fock | 1 | 1, 4 | `raspt2/`'s single-state ones, of root 0 and of root 1 (`arrays_root`: not at its own minimum, so f_ia is not zero) |
+| `<m>_ground_pt2` | the ground partner's RASPT2 | 0 to 1 | 1 | none, its energies in the manifest: `raspt2/` is that check |
+| `<m>_sa4_xms` | XMS over the four roots | 1 | 4 | `h1`, `b`, `ci`, `ci_ras`, `fock_xms` |
+| `<m>_dipoles` | from `<m>_ground`'s root to `<m>`'s four | | 4 | `trans_dm1` (4 × n_act × n_act, ⟨0\|E_pq\|J⟩), `overlap` (4), `dipole` (4 × 3, a.u., the core and nuclear part in it at the overlap's weight, about the manifest's `origin`) |
+
+`mo` is over PySCF's AOs. RASPT2 is over F̂′ with the internal space
+omitted and the **core-refilling functions projected out**
+([`docs/caspt2.md`](../../../../docs/caspt2.md), "The classes"; the
+manifest's `variant`): each class function is cut to its determinants of
+at least `min_holes` holes in RAS1 (the oracle's `kept`), so a struck
+label's row is zero in every `rhs_`, `metric_`, `h0_` and `sigma_`;
+`struck` counts them. Every root's energies are in the manifest.
+
+**`fock_xms` is not in the signs of its case's `h1` and `b`.** It is each
+rotated state's F̂′ in the frame made canonical again over the average's
+Fock, where some core and virtual orbitals changed sign, and `h1` and `b`
+are `<m>_sa4`'s: rebuilt from them, F̂′ agrees with it in magnitude at
+4e-15 and misses by up to 0.27 with its signs. Compare |F̂′|.
+
+**The verdict** (`uniqueness`), beside each minimum's guard: the
+uniqueness check of `rasscf_reference.py` over the held pairs, from the
+minimum's own start, the SCF's orbitals or the ground partner's, turned
+four times. `passes` also asks that the route from that start itself end
+there (`own_route`). A minimum that does not pass is kept for the checks
+at fixed orbitals and is no reference for a loop: `h2o_631g_hexs114_sa4`
+alone, which all four turned starts reach and its own route, stopping at
+the symmetric saddle at −55.92470342, does not
+([`docs/rasscf.md`](../../../../docs/rasscf.md), "The pairs").
+
+**The gates** (`tolerances`): every oracle pass's own, as the RAS cases';
+and each minimum's guard over the held pairs, ‖g‖ under 1e-8 and the
+least eigenvalue of the CI-relaxed Hessian above 1e-3 hartree.
+
+**Regenerating.** One serial run of 15 minutes:
+
+```bash
+OMP_NUM_THREADS=1 uv run --frozen --group tools python tools/emit/hexs_reference.py
+```
+
+The arrays are `experimental/ras/hexs`' (#5784), moved unchanged (#6029).
+The manifest was written again, with `--inputs
+mcscf/gpu/tests/data/caspt2/hexs`, each reference read from its `h1`, `b`,
+`mo`, `ci` and `ci_ras`: the prototype's IPEA energies were at the metric
+cut before #6637, up to 5.9e-4 hartree away, and every other number of its
+manifest is the same within 1e-8. That run reproduced every array to
+1.4e-13. A fresh serial build with `--compare` is within 1.1e-9 of every
+array and 3.9e-9 of every number, in the written files' gauge: the rotation
+within RAS2, which a RASSCF state does not fix and the route leaves 1e-3
+from another machine's, and the orbitals' and roots' signs are turned to
+theirs first, and `fock_xms` is compared in magnitude. `--only <case> --out
+<dir>` writes one case elsewhere (never here), and `--check-guard` runs the
+guard on every committed minimum again;
+`tests/pytest/test_hexs_reference.py` holds the files to this section, runs
+that guard and reruns ammonia's `_ss_pt2` from its written reference.
 
 ## `nevpt2/`
 

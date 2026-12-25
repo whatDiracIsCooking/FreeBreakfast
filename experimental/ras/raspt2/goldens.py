@@ -4,8 +4,8 @@
 
 Moved into the tree (#5698): the arrays are
 `mcscf/gpu/tests/data/caspt2/raspt2/`, their generator
-`tools/emit/raspt2_reference.py`. This module stays for
-`experimental/ras/hexs/goldens.py`, which imports its helpers.
+`tools/emit/raspt2_reference.py`. This module stays as what wrote
+`results/goldens/goldens.json`.
 
 The chosen H0 is the verdict's (`README.md`, "The verdict"): OpenMolcas's,
 f_tu zeroed between RAS subspaces (`oracle.py`'s `"block"`), the internal

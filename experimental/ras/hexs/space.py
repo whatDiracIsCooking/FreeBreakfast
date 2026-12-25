@@ -15,9 +15,11 @@ HEXS is `min_holes = 1`, DEXS `min_holes = 2`.
   exactly.
 - `HexsFCI` is `rasci_reference.RasFCI` over that space: the roots of
   P H~ P at the sector's spin, the sigma masked to the space.
-- `dense(h1, eri, norb, nelec, spec)` is the oracle: H over the whole CAS
-  sector element by element (`direct_spin1.pspace`), the rows and columns
-  of the determinants the definition keeps, diagonalized.
+
+The oracle is `rasci_reference.dense`: H over the whole CAS sector element
+by element, the rows and columns of the determinants the definition keeps,
+diagonalized between S^2's eigenvectors of the sector's spin, so a root
+degenerate with one of another spin is kept.
 
 A lower limit takes blocks away and changes no string set. A string of
 fewer holes than `min_holes` still pairs with one of more, and the
@@ -30,7 +32,7 @@ neighbours in both directions.
 from __future__ import annotations
 
 import numpy
-from pyscf.fci import cistring, direct_spin1, spin_op
+from pyscf.fci import cistring, direct_spin1
 from raspt2 import states as _raspt2_states
 
 rasci = _raspt2_states.rasci  # tools/emit, on the path raspt2.states sets
@@ -111,24 +113,3 @@ def members(norb: int, nelec: tuple[int, int], spec: dict) -> numpy.ndarray:
             ):
                 out.append(ia * len(sb) + ib)
     return numpy.array(out, dtype=int)
-
-
-def dense(h1, eri, norb, nelec, spec) -> tuple[numpy.ndarray, numpy.ndarray]:
-    """Every root of P H P at the sector's spin, ascending, and their
-    vectors in the full layout (one a row)."""
-    shape = tuple(int(cistring.num_strings(norb, n)) for n in nelec)
-    size = shape[0] * shape[1]
-    address, h = direct_spin1.pspace(h1, eri, norb, nelec, np=size)
-    order = numpy.argsort(address)
-    keep = members(norb, nelec, spec)
-    h = h[numpy.ix_(order, order)][numpy.ix_(keep, keep)]
-    e, v = numpy.linalg.eigh(h)
-    full = numpy.zeros((len(e), size))
-    full[:, keep] = v.T
-    target = rasci.target_s2(nelec)
-    spins = [
-        float(numpy.vdot(c, spin_op.contract_ss(c.reshape(shape), norb, nelec)))
-        for c in full
-    ]
-    same = numpy.abs(numpy.array(spins) - target) < rasci.SPIN
-    return e[same], full[same].reshape(-1, *shape)
