@@ -218,7 +218,7 @@ and fields.
 | `casscf_cubic_response` | `casscf_cubic_response_e2.npy`, `casscf_cubic_response_e1.npy`, `casscf_cubic_response_e0.npy` | no | C | `casscf/cubic/response.rs` |
 | `cubic` under `[casscf]` | as `cubic`'s, `cubic.json` with `root`, `response_residual`, `residual_estimate`, `weights`, `response_products`, `phi` and `chi` | under `[casscf]` with `[cubic]` | as `cubic`'s | `casscf/cubic/sum.rs`, `cubic.rs` |
 | `hessian` under `[casscf]` | `hessian.json`, `hessian.npy` | under `[casscf]` with `[hessian]` | Fortran (symmetric, so its rows' order too) | `casscf/hessian/sum.rs` |
-| `nevpt2_hessian_response` | `nevpt2_hessian_response.json`, `nevpt2_hessian_parts.npy` | no | C | `nevpt2/hessian/mod.rs`, `nevpt2/hessian/files.rs` |
+| `nevpt2_hessian_response` | `nevpt2_hessian_response.json`, `nevpt2_hessian_parts.npy`; under `CouplingPairs` also `nevpt2_hessian_pair_z_terms.npy`, a pair a row, its `z_lx` then `z_third` | no | C | `nevpt2/hessian/mod.rs`, `nevpt2/hessian/files.rs`, `z_terms.rs` beside them |
 | `nevpt2_hessian_skeleton` | `nevpt2_hessian_skeleton.npy`; under `CouplingPairs` also `nevpt2_hessian_skeleton_pairs.npy`, a pair a row | no | C | `nevpt2/hessian/skeleton.rs` |
 | `nevpt2_cubic_skeleton` | `nevpt2_cubic_skeleton.npy` | no | C | `nevpt2/cubic/skeleton.rs` |
 | `nevpt2_cubic_response` | `nevpt2_cubic_response.json`, `nevpt2_cubic_response_b.npy`, `nevpt2_cubic_response_zc.npy`, `nevpt2_cubic_response_z.npy`, `nevpt2_cubic_response_<part>.npy` for each of `cas`, `z_terms`, `skeleton_second`, `rotation`, `product`, `koo_rows`, `multiplier_z`, `multiplier_zc` | no | C | `nevpt2/cubic/response.rs`, its `Report` |

@@ -9,20 +9,18 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::{self, Point};
 use fb_mcscf::fock::Matrices;
 use fb_mcscf::gradient::MoAdjoint;
-use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian::{RotationTerms, mixing_step, rotation_terms};
-use fb_mcscf::third_derivative::ThirdDerivative;
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
-use super::tenants::{WEIGHTS, copy_up, down, up};
+use super::tenants::{WEIGHTS, copy_up};
 use crate::bus::Shared;
 use crate::steps::GPU0;
 
@@ -71,33 +69,6 @@ pub(super) fn rotation<'h, D: DeviceSliceMut<f64>>(
         end,
         work,
     )
-}
-
-/// Y = T(·, Λ, Z) of the operator `op` over the `k` CP `columns`, each
-/// `size` doubles packed through the host end `packed` up into `v` and
-/// applied into `y`, then read back through it, Y's column j at `j size`.
-///
-/// # Errors
-/// An upload's, the action's or a read's failure.
-pub(super) fn third<'h>(
-    held: &mut Held<'_>,
-    op: &mut ThirdDerivative<'_, '_>,
-    columns: &Columns<'_>,
-    (v, y): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
-    mut packed: PinnedScratch<'h, f64>,
-    (k, size): (usize, usize),
-) -> Result<PinnedScratch<'h, f64>> {
-    for i in 0..k {
-        columns.pack(i, &mut packed[i * size..(i + 1) * size]);
-    }
-    let packed = up(held, packed, k * size, v)?;
-    op.apply(
-        held,
-        k,
-        &part(&*v, 0, k * size),
-        &mut part_mut(y, 0, k * size),
-    )?;
-    down(held, packed, &*y, k * size)
 }
 
 /// SC's mixing step ([`mixing_step`]) over the stacks' total κ and κ_nr
@@ -188,10 +159,8 @@ pub(super) fn l_ab(
 }
 
 /// The parts into `parts`, `x × x` blocks in [`PARTS`](super::files::PARTS)' order, `x 3
-/// n_atom + y` each, but L_AB's, whose block it hands back: I^x Z against
-/// λ^y in both orders and λ^xᵀ Y_y over the `x` Cartesians, from the CP
-/// columns `lambda`, I^x Z `lxl` and Y = T(·, Λ, Z) `y`, a column of the
-/// operator's layout a Cartesian each; then the product's, the three
+/// n_atom + y` each, but L_AB's, whose block it hands back, and the two
+/// Z terms' past it, [`ZTerms::run`](super::z_terms::ZTerms::run)'s: the product's, the three
 /// rotation terms' and PC's degenerate pairs' (0 where it is empty, as
 /// under SC), each `k × k` column-major over the k coordinates, row-major
 /// in its block's first `k²` for `to_cartesian` to bring back; a QD
@@ -199,24 +168,15 @@ pub(super) fn l_ab(
 ///
 pub(super) fn pair<'p>(
     parts: &'p mut [f64],
-    (lambda, lxl, y): (&Columns<'_>, &[f64], &[f64]),
     (hvp, rotation): (&[f64], [&[f64]; 4]),
     x: usize,
 ) -> &'p mut [f64] {
     let k = hvp.len().isqrt();
-    let size = lxl.len() / x.max(1);
     // A QD state's own, zero until it writes them.
     parts[8 * x * x..].fill(0.0);
     let mut blocks = parts.chunks_exact_mut(x * x);
-    let [z_lxy, z_lx, z_third, product, tau, kappa, koo, degenerate] =
+    let [z_lxy, _, _, product, tau, kappa, koo, degenerate] =
         std::array::from_fn(|_| blocks.next().unwrap_or_default());
-    for i in 0..x {
-        for j in 0..x {
-            let (lxl_i, lxl_j) = (&lxl[i * size..][..size], &lxl[j * size..][..size]);
-            z_lx[i * x + j] = lambda.dot(j, lxl_i) + lambda.dot(i, lxl_j);
-            z_third[i * x + j] = lambda.dot(i, &y[j * size..][..size]);
-        }
-    }
     for i in 0..k {
         for j in 0..k {
             product[i * k + j] = hvp[i + k * j];

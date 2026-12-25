@@ -121,14 +121,28 @@ pub struct Nevpt2HessianResponseOutput {
     /// (`qd_sc_hessian_product_pool`'s at its roots); none under
     /// one-state SC.
     pub(super) pool: HeldPool,
-    /// Under [`KeptTangents`], the coordinates' tangent stacks and Q's
+    /// Under [`Nevpt2HessianRequest::kept_tangents`](super::request::Nevpt2HessianRequest::kept_tangents), the coordinates' tangent stacks and Q's
     /// rows ([`Nevpt2HessianResponseOutput::kept`]); none otherwise.
     pub(super) kept: Option<([HeapBuf<f64>; 5], HeapBuf<f64>)>,
     /// [`Nevpt2HessianResponseOutput::degenerate`].
     pub(super) degenerate: Vec<Degenerate>,
+    /// [`Nevpt2HessianResponseOutput::z_pairs`].
+    pub(super) z_pairs: Option<HeapBuf<f64>>,
 }
 
 impl Nevpt2HessianResponseOutput {
+    /// Under [`Nevpt2HessianRequest::kept_tangents`](super::request::Nevpt2HessianRequest::kept_tangents) and PC, the inactive pairs the tangents left
+    /// unrotated, each along its Cartesian `3 A + k`; empty otherwise.
+    #[must_use]
+    pub fn degenerate(&self) -> &[Degenerate] {
+        &self.degenerate
+    }
+
+    /// `records` kept under [`Nevpt2HessianRequest::kept_tangents`](super::request::Nevpt2HessianRequest::kept_tangents), dropped otherwise.
+    pub(super) fn keep_records(&mut self, records: Vec<Degenerate>) {
+        self.degenerate = self.kept.as_ref().map_or_else(Vec::new, |_| records);
+    }
+
     /// Each part by its name, the struct doc's order.
     pub fn parts(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
         let len = (self.parts.len() / PARTS.len()).max(1);
@@ -152,7 +166,7 @@ impl Nevpt2HessianResponseOutput {
         self.directions
     }
 
-    /// Under [`KeptTangents`], the k coordinates' tangent stacks t_A and
+    /// Under [`Nevpt2HessianRequest::kept_tangents`](super::request::Nevpt2HessianRequest::kept_tangents), the k coordinates' tangent stacks t_A and
     /// x^A as the tangents' stage builds them, a coordinate's column after
     /// another: ḣ (`n_mo²`), Ḃ (`n_aux n_mo²`), ċ off the roots (the
     /// roots' CI space), κ the total and κ_nr (`n_mo²` each); and Q's
@@ -162,30 +176,6 @@ impl Nevpt2HessianResponseOutput {
     pub fn kept(&self) -> Option<([&[f64]; 5], &[f64])> {
         let (stacks, q) = self.kept.as_ref()?;
         Some((stacks.each_ref().map(|s| &s[..]), &q[..]))
-    }
-}
-
-/// What a reader asks of `nevpt2_hessian_response` (`docs/nevpt2_cubic.md`,
-/// "Steps"): with `true` the coordinates' tangent stacks
-/// and Q kept on the host heap ([`Nevpt2HessianResponseOutput::kept`]),
-/// which the NEVPT2 cubic's response reads. Folded by union; absent, the
-/// step keeps nothing.
-///
-/// ```
-/// use fb_core_gpu::flow::Request;
-/// use fb_steps::KeptTangents;
-///
-/// let mut folded = KeptTangents::default();
-/// folded.fold(KeptTangents(true));
-/// folded.fold(KeptTangents(false));
-/// assert_eq!(folded, KeptTangents(true));
-/// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KeptTangents(pub bool);
-
-impl fb_core_gpu::flow::Request for KeptTangents {
-    fn fold(&mut self, other: Self) {
-        self.0 |= other.0;
     }
 }
 

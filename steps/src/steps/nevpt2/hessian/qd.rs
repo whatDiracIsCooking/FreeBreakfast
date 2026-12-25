@@ -11,10 +11,8 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::sigma::{Layout as CiLayout, Sigma};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
-use fb_core::error_handling::Status;
 use fb_core_gpu::budget::Lease;
-use fb_core_gpu::budget::{DeviceScratch, Layout, PinnedScratch, Span};
-use fb_core_gpu::device::part_mut;
+use fb_core_gpu::budget::{Layout, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_core_gpu::flow::{Held, View};
 use fb_core_gpu::scope;
@@ -35,7 +33,6 @@ use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::densities::Casscf;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::df::DfHessian;
-use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::nevpt2::tenants::space;
 
@@ -130,35 +127,6 @@ pub(super) fn roots(
             (one, None, None, 1, Rotations::Unequal)
         }
     }
-}
-
-/// The Lagrangian's (Z, {z_r}, Θ) into `z` in the operator's layout,
-/// `count` packed pairs, `rd` CI rows and `theta` Θ slots: Z and z by two
-/// copies on gpu0, Θ (every pair r < s, 0 at an equal pair, the slots at
-/// `Every`) up through the host end `io`.
-///
-/// # Errors
-/// A copy's or an upload's failure.
-///
-/// # Panics
-/// If the host end is not home: an earlier copy failed and took it.
-pub(super) fn multipliers(
-    held: &mut Held<'_>,
-    io: &mut Option<PinnedScratch<'_, f64>>,
-    lagrangian: &Nevpt2ResponseOutput,
-    z: &mut DeviceScratch<'_, f64>,
-    (count, rd, theta): (usize, usize, usize),
-) -> Status {
-    let (z_o, z_c) = lagrangian.multipliers();
-    let stream = held.gpu(GPU0).stream();
-    stream.copy_device(&mut part_mut(z, 0, count), &part(z_o, 0, count))?;
-    stream.copy_device(&mut part_mut(z, count, rd), &part(z_c, 0, rd))?;
-    if theta > 0 {
-        let end = io.take().expect("the copies' host end is home");
-        let mut at = part_mut(z, count + rd, theta);
-        *io = Some(copy_up(held, end, lagrangian.theta(0), &mut at)?);
-    }
-    Ok(())
 }
 
 /// ζ's xx share over the `k` Cartesians' `columns` (the operator's layout

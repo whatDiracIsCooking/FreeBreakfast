@@ -46,7 +46,7 @@ pub(in crate::steps::nevpt2::hessian) fn copy_up<'l>(
     up(held, end, host.len(), dst)
 }
 
-/// The cubic's kept tangents ([`KeptTangents`](crate::KeptTangents)), where `out` keeps them:
+/// The cubic's kept tangents ([`Nevpt2HessianRequest::kept_tangents`](crate::Nevpt2HessianRequest::kept_tangents)), where `out` keeps them:
 /// each of gpu0's `stacks` down into its heap buffer, as wide a run as
 /// the pinned end `io` holds at a time, and Q's `rows` beside them; the
 /// end put back once the copies are done.

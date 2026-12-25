@@ -578,15 +578,16 @@ dynamic weights:                                                        casscf_c
 
 **The requests.** `nevpt2_hessian_response` keeps its coordinates'
 tangent stacks t_A and x^A, Q's rows and PC's degenerate-pair records
-whole on the host heap under the cubic's request (`KeptTangents`), never
+whole on the host heap under the cubic's request (`Nevpt2HessianRequest::kept_tangents`), never
 𝔞^C ("What it holds"); a `load`
 under it is refused, the stacks in no file. Under
 `coupling_pairs` it builds each Q ≠ P's h^AB_PQ after the state's own, one
 pair at a time, from `nevpt2_eigenvector_response`'s multipliers, adjoint
 and densities kept under `coupling_pairs`; under `every_pair` that
 step adds each state's gradient.
-`df_hessian` and `nevpt2_hessian_skeleton` take `CouplingPairs` for
-each pair's term (i) parts, at its kept multipliers and adjoint.
+`df_hessian`, `nevpt2_hessian_skeleton` and `nevpt2_hessian_response`
+take `CouplingPairs` for each pair's term (i) parts, at its kept
+multipliers and adjoint.
 Without them both run as today. A QD state's refusals come before the
 plan's other steps past the CASSCF, as the Hessian's. Each body is
 `fb_mcscf::nevpt2::cubic`'s, the step its wrapper

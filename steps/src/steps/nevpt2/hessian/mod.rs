@@ -41,7 +41,9 @@
 //! `rounding`, under PC `kept`, `lift_step`, a PC-QD state's `ket_kept`
 //! and `ket_lift_step`, `degenerate_pairs`, `degenerate_clusters` and
 //! `rotation_shift`, and of a QD state `max_theta` and `zeta_shares`), and `nevpt2_hessian_parts.npy`, the parts in
-//! [`files::PARTS`]' order, `13 × 3 n_atom × 3 n_atom` in C order; `nevpt2_hessian_skeleton.npy`,
+//! [`files::PARTS`]' order, `13 × 3 n_atom × 3 n_atom` in C order, and
+//! under [`Nevpt2HessianRequest::coupling_pairs`](crate::Nevpt2HessianRequest::coupling_pairs) each pair's Z terms,
+//! `nevpt2_hessian_pair_z_terms.npy`; `nevpt2_hessian_skeleton.npy`,
 //! `3 n_atom × 3 n_atom` in C order; and the sum's `hessian.json` and
 //! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
 //! with `contraction`, `e_casscf`, `e_corr`, `max_zc`, `max_lambda`,
@@ -75,8 +77,10 @@ mod product;
 mod qd;
 mod qd_product;
 mod refusals;
+mod request;
 mod tenants;
 mod terms;
+mod z_terms;
 
 use fb_basis::BasisSet;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
