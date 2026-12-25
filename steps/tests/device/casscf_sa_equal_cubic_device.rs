@@ -1,6 +1,6 @@
 //! `Cubic<Casscf>` at a state average's root in an equal-weight block
 //! (tier 4, `docs/casscf_cubic.md`, "Root rotations", "The pair bound",
-//! "Config"), planned by the registry, at the gate: LiH at 3.2 bohr in
+//! "Config"), planned by the registry, slow: LiH at 3.2 bohr in
 //! STO-3G / def2-universal-JKFIT, SA-2 CAS(2,2) over a core of one at the
 //! default equal weights, root 1, the pair eliminated. The solve's ℍ^x and
 //! φ^x reach `casscf_cubic_response`'s eq. elim, every z^x column's
@@ -10,8 +10,11 @@
 //!
 //! The harness's arrays at the block are `casscf_sa_cubic_device.rs`'
 //! nightly check, the directional reference's `sa_equal`
-//! `casscf_sa_cubic_directional_device.rs`', both slow; this is their
-//! fast representative.
+//! `casscf_sa_cubic_directional_device.rs`', and this case too is the
+//! nightly's (`docs/testing.md`, "Slow cases"): its chain is about 6 s on
+//! the GH200 against the bar's 1.5 s. The state-specific
+//! `casscf_cubic_device.rs`' case is the cubic chain's fast
+//! representative.
 
 #![allow(
     clippy::disallowed_macros,
@@ -64,6 +67,9 @@ fn config(output: &Path) -> Config {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_equal_weight_blocks_cubic_records_its_phi_and_products() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let output = common::fresh_output("casscf_sa_equal_cubic_ran");
     let started = std::time::Instant::now();

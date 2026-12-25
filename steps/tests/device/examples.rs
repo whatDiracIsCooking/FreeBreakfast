@@ -3643,8 +3643,7 @@ fn nevpt2_cubic_examples(name: &str, contraction: &str) {
 /// its asymmetry and sum rule under `residual_estimate`.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `casscf_sa_cubic_device.rs`'
-/// `the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_trips`
+/// `casscf_cubic_device.rs`' `the_planned_cubic_is_the_harnesss_and_round_trips`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -3762,9 +3761,8 @@ fn casscf_dw_cubic_example() {
 /// within the cubic's 1 per bohr and its `chi`.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `casscf_sa_equal_cubic_device.rs`'
-/// `the_equal_weight_blocks_cubic_records_its_phi_and_products` is its
-/// fast representative.
+/// `casscf_cubic_device.rs`' `the_planned_cubic_is_the_harnesss_and_round_trips`
+/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_sa_equal_cubic_example() {
