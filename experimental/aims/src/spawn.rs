@@ -133,6 +133,12 @@ pub struct Spawning {
     /// where one is too few; none by default. A field's child, a repeated one and
     /// one by a `d_IJ` have none.
     pub beside: Option<Beside>,
+    /// What a child is held to in place of [`OVERLAP_CAP`], up to 1; `None`,
+    /// the default, that (#7072).
+    pub overlap_cap: Option<f64>,
+    /// The most children [`Spawning::repeated`] makes in one coupling region,
+    /// beside its first; `None`, the default, as many as the overlap allows.
+    pub repeats: Option<usize>,
 }
 
 /// [`Spawning::new`]'s cap on the number of TBFs (#5190).
@@ -154,7 +160,14 @@ impl Spawning {
             parent_floor: None,
             potential_threshold: None,
             beside: None,
+            overlap_cap: None,
+            repeats: None,
         }
+    }
+
+    /// The overlap a child is refused above.
+    pub(crate) fn most_overlap(&self) -> f64 {
+        self.overlap_cap.unwrap_or(OVERLAP_CAP)
     }
 
     /// What a coupling must pass towards a state that has a `d_IJ` with the

@@ -579,7 +579,9 @@ fields!(Spawning {
     tested,
     parent_floor;
     potential_threshold,
-    beside
+    beside,
+    overlap_cap,
+    repeats
 });
 fields!(Beside { each_side, overlap });
 fields!(Back {
@@ -950,6 +952,8 @@ mod tests {
                 each_side: 3,
                 overlap: 0.85,
             }),
+            overlap_cap: Some(0.9),
+            repeats: Some(1),
             ..Spawning::new(Direction::Momentum)
         });
         for envelope in [Envelope::Constant, Envelope::SinSquared { duration: 50.0 }] {
