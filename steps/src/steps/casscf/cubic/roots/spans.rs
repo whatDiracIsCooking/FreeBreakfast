@@ -47,10 +47,6 @@ pub(super) struct RootSpans {
     pub(super) path: (BodySpans, CpTenants),
 }
 
-/// The roots the step takes: `df_hessian`'s path terms at a root's
-/// one-hot weights, which eq. dw's scalars read, refuse more.
-pub(super) const MOST_ROOTS: usize = 2;
-
 /// The step's layouts on gpu0 at `average`, laid a root at a time: [`Carry`]
 /// first, which every root reuses, then each root's [`RootSpans`] past the
 /// root before, since a lease carves a byte once; the `(body, response)`

@@ -16,7 +16,6 @@ use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
 use fb_mcscf::df_hessian::{
     BodyInputs, BodyOut, BodyTenants, FirstDerivatives, HessianStacks, ResponseZ, ZetaOut,
 };
-use fb_mcscf::zvector::rotating_pairs;
 
 use super::beside_qd;
 use super::dynamic;
@@ -194,7 +193,6 @@ pub(super) fn pass(
         &input,
         (into, zeta.zip(zeta_out)),
     )?;
-    out.spread_theta();
     Ok(())
 }
 
@@ -203,21 +201,12 @@ impl DfHessianOutput {
     /// the state's ρ) the body reads, and where it writes ([`BodyOut`]):
     /// the stacks the derivative's runs write and the fold reads, the
     /// pieces, W_PQ, D and W, and the store; beside a QD `[nevpt2]` ζ's
-    /// shares ([`ZetaOut`]). At fixed weights the root's Θ stack is cut to
-    /// the pairs that rotate at those weights, `nroots − 1` at a one-hot
-    /// set (its whole length), and at ρ those of the every pair
-    /// `mem_budget` sized, which [`Self::spread_theta`] lays out again
-    /// over every pair after the body.
+    /// shares ([`ZetaOut`]). The root's Θ stack is whole: `nroots − 1`
+    /// at a one-hot set, and at ρ every pair `mem_budget` sized, which
+    /// the body cuts to the pairs that rotate at ρ and lays out again.
     pub(super) fn body_parts(&mut self) -> (&[f64], BodyOut<'_>, Option<ZetaOut<'_>>) {
         let r = self.one_hot.len();
         let [orbital, ci, theta] = &mut self.root_rhs;
-        let theta = if r > 1 && self.z_g_x.is_empty() {
-            let nx = self.hamiltonian.len() / (r * r);
-            let rows = rotating_pairs(&self.one_hot).filter(|&p| p).count();
-            &mut theta[..nx * rows]
-        } else {
-            &mut theta[..]
-        };
         let [f, o, c, t] = &mut self.roots;
         let stacks = HessianStacks {
             fock: &mut self.fock,
@@ -243,42 +232,6 @@ impl DfHessianOutput {
         let [skeleton, mixed] = &mut self.zeta;
         let zeta = (!skeleton.is_empty()).then(|| ZetaOut { skeleton, mixed });
         (&self.one_hot, out, zeta)
-    }
-
-    /// The root's Θ stack, which [`Self::body_parts`] cut to the pairs
-    /// that rotate at ρ, laid out again over every pair r < s a column,
-    /// zero where a pair does not rotate: what `mem_budget` sized and the
-    /// files hold beside a QD `[nevpt2]`. Nothing where the stack is not
-    /// sized for every pair (a one-hot set's `nroots − 1`, dynamic
-    /// weights') or every pair rotates.
-    pub(super) fn spread_theta(&mut self) {
-        let r = self.one_hot.len();
-        let (every, nx) = (
-            r * r.saturating_sub(1) / 2,
-            self.hamiltonian.len() / (r * r),
-        );
-        let theta = &mut self.root_rhs[2];
-        if every == 0 || theta.len() != nx * every || !self.z_g_x.is_empty() {
-            return;
-        }
-        let rotates: Vec<bool> = rotating_pairs(&self.one_hot).collect();
-        let rows = rotates.iter().filter(|&&p| p).count();
-        if rows == every {
-            return;
-        }
-        // Back to front: a column's rows move to a place at or past their
-        // own, so none is overwritten before it is read.
-        for x in (0..nx).rev() {
-            let mut k = rows;
-            for p in (0..every).rev() {
-                theta[x * every + p] = if rotates[p] {
-                    k -= 1;
-                    theta[x * rows + k]
-                } else {
-                    0.0
-                };
-            }
-        }
     }
 }
 

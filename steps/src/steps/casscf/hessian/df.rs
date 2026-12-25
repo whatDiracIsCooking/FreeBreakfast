@@ -155,7 +155,7 @@ impl Step<MainBus> for DfHessian<Casscf> {
         // One-hot, root I's pair with each other root rotates (1 against
         // 0) and no other pair does; at the mix v, with dynamic weights,
         // every pair; at a QD state's ρ, known at run time alone, every
-        // pair, which `body_parts` cuts to those that rotate at ρ.
+        // pair, which the body cuts to those that rotate at ρ.
         let (qd, every) = (beside_qd(&shared.config), r * (r - 1) / 2);
         let root_rhs = match (r > 1, dynamic) {
             (false, _) => [0; 3],

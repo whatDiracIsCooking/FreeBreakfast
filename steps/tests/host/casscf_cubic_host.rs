@@ -13,11 +13,11 @@
 //!   them, no refusal of their own; and `casscf_cubic_roots`, after
 //!   `casscf_hessian_response` and so after `df_hessian`, which `cubic`
 //!   reads, its heap each root's `(3 n_atom)³` and its scratch on gpu0's
-//!   rows. At fixed weights it is not planned.
+//!   rows, at two roots and at three. At fixed weights it is not planned.
 //! - Refused, each by its message: a `root` past the last, other than a
 //!   `[hessian]` or `[gradient] root` beside it, or beside `[scf]`,
-//!   `InvalidConfig` at `[cubic]`'s line; dynamic weights over more than
-//!   two roots and a multiplicity above 1, `Unsupported`; `[rasscf]`, which
+//!   `InvalidConfig` at `[cubic]`'s line; a multiplicity above 1,
+//!   `Unsupported`; `[rasscf]`, which
 //!   implements no cubic, `InvalidConfig` in the one shape (`[nevpt2]`'s
 //!   are `nevpt2_cubic_host`'s); an aux shell
 //!   past the cubic kernels' l = 8, `Unsupported` naming the momentum.
@@ -149,7 +149,7 @@ fn at_dynamic_weights_the_two_part_steps_budget_root_is_term() {
 /// At dynamic weights `cubic` reads `casscf_cubic_roots`, planned past
 /// `casscf_hessian_response` (and so `df_hessian`), its heap
 /// `nroots (3 n_atom)³` doubles and the scalars, and its scratch on gpu0's
-/// rows; at fixed
+/// rows, at two roots and at three; at fixed
 /// weights, of two roots or one, it is not planned.
 #[test]
 fn at_dynamic_weights_alone_cubic_reads_each_roots_third() {
@@ -172,6 +172,13 @@ fn at_dynamic_weights_alone_cubic_reads_each_roots_third() {
         rows.iter().any(|l| l.contains("at offset")),
         "its scratch on gpu0: {rows:?}"
     );
+    // Three roots: 3 (729 + 9 + 81 + 1 + 9 + 81) doubles, 21.33 KiB.
+    let tables = format!("{CASSCF}nroots = 3\ndynamic_weights_beta = 3.0\n[cubic]\n");
+    let run = dry("", &tables).unwrap();
+    let three = (run.table.lines())
+        .find(|l| l.trim_start().starts_with("casscf_cubic_roots"))
+        .expect("casscf_cubic_roots at three roots");
+    assert!(three.ends_with("21.33 KiB"), "{three}");
     for fixed in ["nroots = 2\n", ""] {
         let run = dry("", &format!("{CASSCF}{fixed}[cubic]\n")).unwrap();
         let edges = run.plan.edges();
@@ -214,24 +221,11 @@ fn a_root_past_the_last_or_another_than_the_hessians_is_refused() {
     }
 }
 
-/// Dynamic weights over three roots, `Unsupported` naming the step, and
-/// an open shell, `Unsupported` in the one shape (`docs/derivatives.md`,
+/// An open shell, `Unsupported` in the one shape (`docs/derivatives.md`,
 /// "The refusal"); a method with no cubic,
 /// `InvalidConfig` in the one shape.
 #[test]
 fn what_the_casscf_cubic_does_not_take_is_refused_in_the_one_shape() {
-    let error = refused(
-        "",
-        &format!("{CASSCF}nroots = 3\ndynamic_weights_beta = 3.0\n[cubic]\n"),
-    );
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert!(
-        error.message.contains(
-            "the casscf_cubic_roots step at [casscf] nroots = 3: a root's path terms at its \
-             one-hot weights take at most 2 roots"
-        ),
-        "{error}"
-    );
     let error = refused("multiplicity = 3\n", &format!("{CASSCF}[cubic]\n"));
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     assert!(

@@ -1,0 +1,47 @@
+{
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_dynamic_point.json": "14c449d4934c8c50be030098ded7132bae211fc1422104f6a95d462629986b84"
+  },
+  "pairs": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      0,
+      2
+    ],
+    [
+      1,
+      2
+    ]
+  ],
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mcscf --test device -- --include-ignored --exact root_path_three_roots_device::writes_the_difference_references --test-threads=1",
+    "revision": "ca0dacdde848-dirty"
+  },
+  "seeds": [
+    52270,
+    52271,
+    52272
+  ],
+  "terms": [
+    0.00187515068295097,
+    0.011760406155497389,
+    -0.003481513358173669,
+    -0.0437913475672426,
+    0.02310956166704013,
+    0.04282719981160658,
+    -0.05655643415883021,
+    -0.04468584736257758,
+    -0.09712710138995295,
+    -0.21821589242996128,
+    0.23259195904699984,
+    0.3730804657981126
+  ]
+}

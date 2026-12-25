@@ -8,7 +8,8 @@
 //!   `root` past the QD states or other than a `[hessian] root` or
 //!   `[gradient] root` beside it; the uniform perturbers.
 //! - Past every refusal, a QD state's table is `Unsupported` at
-//!   `[cubic]`'s line, not built.
+//!   `[cubic]`'s line, not built, at dynamic weights naming eq. dw3's
+//!   per-root products.
 //! - One root's SC and PC tables, a doublet's among them
 //!   (`docs/nevpt2_cubic.md`, "Open shells"), plan the Hessian's steps, `df_cubic`,
 //!   `nevpt2_cubic_skeleton`, `nevpt2_cubic_response` and the sum
@@ -105,11 +106,18 @@ fn each_refusal_names_its_keys_at_the_cubics_line() {
 }
 
 /// Past every refusal a table not built reaches its `Unsupported` line:
-/// a QD state's beside its Hessian's root.
+/// a QD state's beside its Hessian's root, and at dynamic weights one
+/// naming eq. dw3's per-root products.
 #[test]
 fn a_valid_table_is_unsupported_until_its_steps_are_built() {
     let tables = format!("{SA2}{QD}[hessian]\nroot = 1\n[cubic]\nroot = 1\n");
     let names = ["quasi_degenerate = true", "a QD state's cubic"];
+    refused("", &tables, ErrorKind::Unsupported, "[cubic]", &names);
+    let tables = format!("{SA2}dynamic_weights_beta = 3.0\n{QD}[cubic]\n");
+    let names = [
+        "dynamic_weights_beta = 3",
+        "a dynamically weighted QD state's cubic, eq. dw3's per-root products",
+    ];
     refused("", &tables, ErrorKind::Unsupported, "[cubic]", &names);
 }
 

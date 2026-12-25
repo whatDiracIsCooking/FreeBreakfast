@@ -15,8 +15,9 @@
 //! on the host. Each root's passes have their own scratch on gpu0, root
 //! 1's past root 0's, since a lease carves a byte once; the host ends a
 //! body leaves for its k = 3 and its path are one root's, reused by the
-//! next. At most two roots, as `df_hessian`'s path terms at a root's
-//! one-hot weights take.
+//! next. Beside a QD `[nevpt2]` the path is at its Lagrangian's z, z^x = 0
+//! (`docs/nevpt2_cubic.md`, "Dynamic weights"): Y = [Λ, 0], a_{s,x}
+//! `casscf_hessian_response`'s z·D_x g_s and a_s `nevpt2_response`'s.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
@@ -40,12 +41,13 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod body;
 mod path;
 mod spans;
-use spans::{Laying, MOST_ROOTS};
+use spans::Laying;
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -86,7 +88,8 @@ impl CasscfCubicRootsOutput {
         &self.de_xy
     }
 
-    /// Every root's a_s = z·g_s, z the mix's.
+    /// Every root's a_s = z·g_s, z the mix's, beside a QD `[nevpt2]` the
+    /// Lagrangian's.
     #[must_use]
     pub fn a(&self) -> &[f64] {
         &self.a
@@ -119,14 +122,6 @@ impl CasscfCubicRootsOutput {
 /// which eq. dw has no per-root sum.
 fn dynamic(shared: &Shared, converged: Option<&[f64]>) -> Result<Average> {
     match average(shared, converged)? {
-        Some(s) if s.dynamic.is_some() && s.weights.len() > MOST_ROOTS => {
-            Err(Error::unsupported(format!(
-                "the {} step at [casscf] nroots = {}: a root's path terms at its one-hot \
-                 weights take at most {MOST_ROOTS} roots",
-                <CasscfCubicRootsStep as Step<MainBus>>::NAME,
-                s.weights.len()
-            )))
-        }
         Some(s) if s.dynamic.is_some() => Ok(s),
         _ => Err(Error::unsupported(format!(
             "the {} step is eq. dw's per-root sum, of a state average at [casscf] \
@@ -147,8 +142,9 @@ impl Step<MainBus> for CasscfCubicRootsStep {
         HessianShellStep,
         CasscfHessianResponseStep,
         DfHessian<Casscf>,
-        CasscfResponseStep,
-        CasscfCubicResponseStep,
+        Option<CasscfResponseStep>,
+        Option<CasscfCubicResponseStep>,
+        Option<Nevpt2ResponseStep>,
     );
     type Request = ();
 
@@ -190,7 +186,7 @@ impl Step<MainBus> for CasscfCubicRootsStep {
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, first; for one
-    /// root, fixed weights or more than two roots; beside every method but
+    /// root or fixed weights; beside every method but
     /// `[nevpt2]` for a multiplicity above 1 (`docs/casscf_cubic.md`,
     /// "Closed and open shells"); for a basis past the cubic or the
     /// derivative kernels, and the passes' refusals of a set
@@ -259,14 +255,17 @@ impl Step<MainBus> for CasscfCubicRootsStep {
     /// 1 and 0 at root s's one-hot weights beside the average over λ^x
     /// at z = z^x = 0 (`response`), their sum root s's D_xyz E_s; then
     /// the body at e_s with the mix's z (`path body`) and root s's terms
-    /// over [Λ, Z^x] (`path`), summed with E_xy on the host. The scopes
-    /// are each root's.
+    /// over [Λ, Z^x] (`path`), summed with E_xy on the host; beside a QD
+    /// `[nevpt2]` at its Lagrangian's z over [Λ, 0]. The scopes are each
+    /// root's.
     ///
     /// # Errors
     /// An enqueue's, a launch's, a copy's or a read's failure, and the
     /// three bodies'; before any device work `average`'s refusals of the
     /// converged weights (`Numerical` for one under the floor, naming the
-    /// root and β; `Unsupported` for two alike, naming the pair).
+    /// root and β; `Unsupported` for two alike, naming the pair);
+    /// `InvalidConfig` with a plan holding neither the CASSCF's z and z^x
+    /// nor a QD `nevpt2_response`.
     fn compute(
         out: &mut CasscfCubicRootsOutput,
         view: &View<'_, MainBus, Self>,
