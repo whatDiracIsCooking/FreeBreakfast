@@ -158,7 +158,7 @@ fn writes_the_difference_references() {
         }
     }
     let start = std::time::Instant::now();
-    let e = responses::e_sa(&p, &moves);
+    let e = responses::e_rho(&p, &p.weights, &moves);
     println!(
         "E_SA at {} moves: {:.1} s",
         moves.len(),

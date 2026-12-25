@@ -9,7 +9,7 @@
 //!   both contractions, symmetric, ⟨a, A b⟩ against ⟨b, A a⟩ at two seeded
 //!   unit vectors of the solve's space within 1e-10 of the larger of the
 //!   two sums' largest term; ⟨a, A a⟩ against the committed five-point
-//!   second central difference of E_SA along a (`qd::responses::e_sa`, at
+//!   second central difference of E_SA along a (`qd::responses::e_rho` at w, at
 //!   t = 1/128; `record.check_c`) within 1e-7 of the largest term.
 //! - **The solve** (the generator, and the slow case again from the
 //!   committed b^A and z^c,A): every coordinate's residual under 1e-12 of
@@ -190,7 +190,7 @@ fn writes_the_difference_references() {
         }
     }
     let start = std::time::Instant::now();
-    let e = responses::e_sa(&p, &moves);
+    let e = responses::e_rho(&p, &p.weights, &moves);
     println!(
         "E_SA at {} moves: {:.1} s",
         moves.len(),

@@ -1,0 +1,122 @@
+{
+  "guard": {
+    "pc": [
+      46.432698953608124,
+      18.959881157686,
+      19.809364707715066,
+      0.02924167961843036,
+      -0.012541889744676326,
+      -0.08349031119764787,
+      46.54207364765653,
+      0.045980875259110675,
+      -0.026465416347960537,
+      0.05923276761929791
+    ],
+    "sc": [
+      46.432698953608124,
+      18.959881157686,
+      19.809364707715066,
+      0.018835428529953208,
+      0.019411600479432384,
+      -0.044990461384273504,
+      46.54207364765653,
+      0.05435042045748604,
+      -0.021778288488037985,
+      -0.06747411222037278
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_dynamic_b.json": "a8a176b7a8067280864ad1d163a497c17e34aa3633b6479a8f33021cf417e9cf",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_b_pc.npy": "c8c6e4c36af17f85156cb5ca1642a868d644c051bb99f680a6979e8f97e4ca64",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_b_pc_error_bar.npy": "26d40e3a0a9eab2ff377b9b8e19cbcb245c2d0dd8bf62630ac06a1614c371539",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_b_sc.npy": "fb7a855e80d9d15324e38fd5ad1439ebbc35a6c896256351d0f37485a9fe5076",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_b_sc_error_bar.npy": "08f51694697d51597beadfc3e7a6137b15a7c42bcee452671e9a7e0154528e8e",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_point.json": "14c449d4934c8c50be030098ded7132bae211fc1422104f6a95d462629986b84",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_responses_mu_pc.npy": "c99557ea3e4ba3baa49df50476e8255b181246a6f714e32340904799e3486fda",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_responses_mu_sc.npy": "68d2d0c33059f9e29825927289705c80ecba1f544db643a9cb006ee0d0bcda37",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_responses_zcx_from_b_pc.npy": "7bebf0a57f045e4b0cd743274c7f8d2680944abd2fb78e3c561747dce200a127",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_responses_zcx_from_b_sc.npy": "2258ddae89c6b3ca1db9b8135d98d40813a98b18714c6995a3e908a195b73c28",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_responses_zx_pc.npy": "002fb4ea9e9cadd198afa26091d7e2a2eb0ef35883fab092971f05efbddab76a",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_responses_zx_sc.npy": "764003400449132efebfef8e9006087ae557bc05589a01802ff079178e19e190",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_zc.json": "5201c4e1fc5cfdecb265747b64e8cf512edd252cb3d15e630a7ef6fbcb529aca",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_zcx_pc.npy": "7b2c373c5eb99167a5e9fbd2dd82def44ef6f9efa62d3ddcbf6a9dc00e4a0b57",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_zcx_sc.npy": "93e1cfe3be380b99a39ddd07d3566ec348e7481982c94a9d208e53c6eb126533"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_dynamic_responses_device::writes_the_difference_references --test-threads=1",
+    "revision": "00a764355e9e-dirty"
+  },
+  "record": {
+    "check_c": {
+      "at_2t": [
+        18.95988115606694,
+        19.80936470767968
+      ],
+      "difference": [
+        18.959881157342654,
+        19.809364707830053
+      ],
+      "directions": [
+        52730,
+        52731
+      ],
+      "t": 0.0078125
+    },
+    "check_g": {
+      "difference": [
+        0.005636509894732929,
+        -0.012869381691113327,
+        0.023272492158412206,
+        0.0044533363787498574,
+        -0.03800011482462651,
+        0.12494600917383043
+      ],
+      "directions": [
+        52730,
+        52731
+      ],
+      "t": 0.0078125
+    },
+    "layout": {
+      "check_g": "[direction][root]",
+      "guard": "inverse_norm, <a, A a> per direction, zx on three seeded weights, J's inverse_norm, mu on three seeded weights",
+      "mu": "[3][3 n_atom][roots]: value, bar, value with z^A·g_r dropped",
+      "zcx_from_b": "[2][3 n_atom][n_mo²] as qd_dynamic_zcx",
+      "zx": "[2][3 n_atom][n_cas]: value, then bar; kappa_nr in Pairs' order, each root's full layout, each rotating pair"
+    },
+    "operator": {
+      "asymmetry": 1.607270595858889e-14,
+      "basis": 291,
+      "inverse_norm": 46.432698953608124,
+      "j_inverse_norm": 46.54207364765653,
+      "rows": 309,
+      "symmetry_over_bar": 0.00037573275181828155
+    },
+    "pc": {
+      "first_line": 0.00450596880850037,
+      "max_bar": 0.008740094367019035,
+      "max_mu": 0.22456320459596096,
+      "max_mu_bar": 0.05138115927987629,
+      "max_phi": 0.06128270764626103,
+      "max_response": 3.4702084712699244,
+      "mu_term_visibility": 38.33960384623022,
+      "outside": 4.0439615815453785e-10,
+      "residual": 1.2705519003679825e-15,
+      "visibility": 10793.178172125678
+    },
+    "sc": {
+      "first_line": 0.017014220750402407,
+      "max_bar": 0.00017663951904802857,
+      "max_mu": 0.30625042633679245,
+      "max_mu_bar": 0.0010392327554349398,
+      "max_phi": 0.05047398124811374,
+      "max_response": 3.869441120028938,
+      "mu_term_visibility": 73.37885803414653,
+      "outside": 1.7019765095459335e-10,
+      "residual": 1.1143532453285468e-15,
+      "visibility": 22686.904975367073
+    },
+    "weights": 52732
+  }
+}

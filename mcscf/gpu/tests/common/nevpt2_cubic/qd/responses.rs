@@ -43,9 +43,10 @@
 //!   right-hand side's bar and the solve's residual, the one-root's.
 //! - **Eq. zcx's first line** ([`zcx_from_b`]): z^c,A_pq = −b^A_pq / (2
 //!   (ε_p − ε_q)) over b^A's κ_oo rows, ε f^SA's diagonal.
-//! - **E_SA along a direction** ([`e_sa`]): `qd::b::evaluate` at the point
-//!   with W = diag(w) and every multiplier zero, whose E_ρ = Σ_r W_rr E_r
-//!   is E_SA at each move, for check (c)'s second difference.
+//! - **E_ρ along a direction** ([`e_rho`]): `qd::b::evaluate` at the point
+//!   with W = diag(ρ) and every multiplier zero, whose E_ρ = Σ_r W_rr E_r
+//!   is E_SA at each move at ρ = w, for check (c)'s second difference, and
+//!   E_r at ρ one-hot, for G's first.
 
 #![allow(
     clippy::disallowed_macros,
@@ -55,7 +56,8 @@
 
 use std::sync::Mutex;
 
-use fb_ci::sigma::SigmaSpans;
+use fb_ci::rdm::{self, trans_rdm1};
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::dense::jacobi;
 use fb_core::error_handling::{Result, Status};
@@ -73,8 +75,9 @@ use fb_mcscf::zvector::rotating_pairs;
 use super::super::super::qd_point::ledger;
 use super::super::super::reference_point::GAUGE;
 use super::super::super::singlet;
-use super::super::super::water::{self, Cas, Contraction, EriS, Run, Sa, Shared};
+use super::super::super::water::{self, Cas, Contraction, EriS, QdMoved, Run, Sa, Shared};
 use super::super::b::inactive_pairs;
+use super::super::point::PC_FLOOR;
 use super::super::responses::{Dense, Solved};
 use super::b as qd_b;
 use super::lx;
@@ -82,6 +85,29 @@ use super::point::{Point, Qd};
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+/// The operator at the dynamic weights ([`dynamic_operator`]).
+pub struct Dynamic {
+    /// A_SA, as [`dense_operator`]'s.
+    pub dense: Dense,
+    /// Each root's g_r = ∂E_r/∂x over the CAS rows: its G over κ_nr's,
+    /// zero on the CI and pair rows, where the roots are H's.
+    pub gradients: Vec<Vec<f64>>,
+    /// W′ at the point's energies (`DynamicWeights::jacobian`).
+    pub jacobian: Vec<f64>,
+    /// Jᵀ = A_SAᵀ + G W′ᵀ Gᵀ over the basis, column-major, and ‖J⁻ᵀ‖.
+    pub transposed: Vec<f64>,
+    pub inverse_norm: f64,
+}
+
+/// μ^A by eq. muA, `[3 n_atom][roots]` each: the value, its bar (b^A's
+/// and z^c,A's, and (Z, {z_r}, Θ)^A's column bar over ‖g_r‖₁), and the
+/// value with its z^A·g_r term dropped.
+pub struct Mu {
+    pub value: Vec<f64>,
+    pub bar: Vec<f64>,
+    pub dropped: Vec<f64>,
 }
 
 /// The CAS rows: κ_nr's packed pairs, the roots' full layouts side by
@@ -203,6 +229,50 @@ fn lu_solve(a: &[f64], n: usize, rhs: &[f64]) -> Vec<f64> {
 /// # Panics
 /// If the plan fails, or its solve's roots are not the point's.
 pub fn dense_operator(p: &Point) -> Dense {
+    operator(p, false).0
+}
+
+/// [`dense_operator`] at the dynamic weights, and Jᵀ (the module's "The
+/// solve at dynamic weights").
+///
+/// # Panics
+/// [`dense_operator`]'s, and at a point that is not dynamic.
+pub fn dynamic_operator(p: &Point) -> Dynamic {
+    let function = p.dynamic.expect("a point at dynamic weights");
+    let (dense, orbital) = operator(p, true);
+    let n = dense.basis[0].len();
+    let nr = p.weights.len();
+    let gradients: Vec<Vec<f64>> = (orbital.into_iter())
+        .map(|mut g| {
+            g.resize(n, 0.0);
+            g
+        })
+        .collect();
+    let jacobian = function.jacobian(&p.energies);
+    let r = dense.basis.len();
+    let reduced: Vec<Vec<f64>> = gradients.iter().map(|g| dense.reduce(g)).collect();
+    let mut transposed = reduced_transpose(&dense);
+    for j in 0..r {
+        for i in 0..r {
+            transposed[i + r * j] += (0..nr)
+                .flat_map(|t| (0..nr).map(move |u| (t, u)))
+                .map(|(t, u)| reduced[u][i] * jacobian[t + nr * u] * reduced[t][j])
+                .sum::<f64>();
+        }
+    }
+    let inverse_norm = least_singular(&transposed, r).recip();
+    Dynamic {
+        dense,
+        gradients,
+        jacobian,
+        transposed,
+        inverse_norm,
+    }
+}
+
+/// The point's A_SA (the module's doc) and, with `gradients`, each root's
+/// G over the packed pairs: one plan.
+fn operator(p: &Point, gradients: bool) -> (Dense, Vec<Vec<f64>>) {
     let [count, len, pairs] = cas_rows(p);
     let n = count + len + pairs;
     let nr = p.weights.len();
@@ -210,10 +280,11 @@ pub fn dense_operator(p: &Point) -> Dense {
     let job = Job {
         weights: p.weights.clone(),
         shape: [count, len, pairs],
+        gradients,
     };
     let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
     let plan = water::run_on(water, p.case.bases, Probe, job);
-    let (roots, products) =
+    let (roots, products, orbital) =
         (plan.output(Probe).got.lock().expect("unpoisoned").take()).expect("the probe ran");
     let off = (roots.iter().zip(&p.roots)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
     assert!(
@@ -250,7 +321,13 @@ pub fn dense_operator(p: &Point) -> Dense {
     let a = &dense.reduced;
     let skew = (0..r * r).fold(0.0_f64, |l, k| l.max((a[k] - a[k / r + r * (k % r)]).abs()));
     dense.asymmetry = skew / max_abs(a);
-    // σ_min² = λ_min(AᵀA).
+    dense.inverse_norm = least_singular(a, r).recip();
+    (dense, orbital)
+}
+
+/// The least singular value of `a`, `r × r` column-major: σ_min² =
+/// λ_min(AᵀA).
+fn least_singular(a: &[f64], r: usize) -> f64 {
     let mut gram = vec![0.0; r * r];
     for i in 0..r {
         for j in 0..r {
@@ -259,13 +336,22 @@ pub fn dense_operator(p: &Point) -> Dense {
     }
     let mut vectors = vec![0.0; r * r];
     jacobi(&mut gram, &mut vectors, r);
-    let least = (0..r).fold(f64::INFINITY, |l, i| l.min(gram[i + r * i]));
-    dense.inverse_norm = least.sqrt().recip();
-    dense
+    (0..r)
+        .fold(f64::INFINITY, |l, i| l.min(gram[i + r * i]))
+        .sqrt()
+}
+
+/// The reduced operator's transpose, column-major.
+fn reduced_transpose(dense: &Dense) -> Vec<f64> {
+    let r = dense.basis.len();
+    (0..r * r)
+        .map(|k| dense.reduced[k / r + r * (k % r)])
+        .collect()
 }
 
 /// f_xᵀ z at each of `zs` (`n_mo²` symmetric, column-major) over the CAS
-/// rows (the module's "f_xᵀ z").
+/// rows (the module's "f_xᵀ z"), at dynamic weights each root's p^Φ_r[z]
+/// last.
 ///
 /// # Panics
 /// If a library call fails.
@@ -305,6 +391,7 @@ pub fn phi_gradient(p: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
     );
     let sizing = SigmaSpans::new(&mut layout, &alpha, &beta).unwrap();
     let (need, pinned, work_len) = zc::adjoint_scratch(&f, nr, &sizing);
+    let need = need.max(rdm::scratch_len(a, dim));
     tables
         .budget("tables")
         .scratch(0, Kind::Device, layout.bytes());
@@ -331,7 +418,8 @@ pub fn phi_gradient(p: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
         mut lambda,
         mut y,
         mut w_act,
-    ] = [m2, q * m2, len, m2, m2, q * m2, len, a * a].map(|n| budget.device::<f64>(0, n));
+        mut gamma,
+    ] = [m2, q * m2, len, m2, m2, q * m2, len, a * a, a * a].map(|n| budget.device::<f64>(0, n));
 
     let put = |host: &mut Option<PinnedBuf<f64>>, from: &[f64], to: &mut DeviceBuf<f64>| {
         let mut end = host.take().expect("the host end is home");
@@ -351,6 +439,25 @@ pub fn phi_gradient(p: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
             Ok(v)
         };
     let root = |r: usize| &p.roots[r * dim..(r + 1) * dim];
+    // At dynamic weights each root's γ_r, for p^Φ_r = ⟨𝒲, γ_r⟩.
+    let mut gammas = Vec::new();
+    if p.dynamic.is_some() {
+        put(&mut host, &p.roots, &mut roots).unwrap();
+        for r in 0..nr {
+            let c_r = part(&roots, r * dim, dim);
+            trans_rdm1(
+                &gpu,
+                (&sets.0, &sets.1),
+                CiLayout::Full,
+                &c_r,
+                &c_r,
+                &mut part_mut(&mut gamma, 0, a * a),
+                &mut part_mut(&mut scratch, 0, rdm::scratch_len(a, dim)),
+            )
+            .unwrap();
+            gammas.push(get(&mut host, &gamma, a * a).unwrap());
+        }
+    }
     let mut one = |zv: &[f64]| -> Result<Vec<f64>> {
         put(&mut host, &p.h_mo, &mut h_mo)?;
         put(&mut host, &p.b_mo, &mut b_mo)?;
@@ -419,6 +526,10 @@ pub fn phi_gradient(p: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
                 }
             }
         }
+        if !gammas.is_empty() {
+            let w_act = get(&mut host, &w_act, a * a)?;
+            out.extend(gammas.iter().map(|gamma| dot(&w_act, gamma)));
+        }
         Ok(out)
     };
     (zs.iter())
@@ -447,18 +558,112 @@ pub fn pair_units(p: &Point) -> Vec<Vec<f64>> {
 pub fn responses(
     p: &Point,
     dense: &Dense,
+    b: (&[f64], &[f64]),
+    zcx: (&[f64], &[f64]),
+    phi: &[Vec<f64>],
+) -> Solved {
+    let transposed = reduced_transpose(dense);
+    solve(
+        p,
+        dense,
+        (&transposed, dense.inverse_norm),
+        b,
+        zcx,
+        phi,
+        |_, _, _| {},
+    )
+}
+
+/// [`responses`] at the dynamic weights on `dynamic`'s Jᵀ, `b` over
+/// `lx::n_param_dynamic`'s rows and `phi` each row's p^Φ last, a root
+/// each ([`phi_gradient`]), and μ^A by eq. muA (the module's "The solve at
+/// dynamic weights").
+pub fn responses_dynamic(
+    p: &Point,
+    dynamic: &Dynamic,
     (b, b_bar): (&[f64], &[f64]),
     (zcx, zcx_bar): (&[f64], &[f64]),
     phi: &[Vec<f64>],
+) -> (Solved, Mu) {
+    let w = &p.water;
+    let (m, n3, nr) = (w.n_mo, p.coordinates(), p.weights.len());
+    let n = cas_rows(p).iter().sum::<usize>();
+    let at = lx::blocks_dynamic(p)[..4].iter().sum::<usize>();
+    let pairs = inactive_pairs(m, (w.n_core, w.n_act));
+    let (g, jacobian) = (&dynamic.gradients, &dynamic.jacobian);
+    // v = ṗ^A + z·D_A g + p^Φ[z^c,A] at x, and its bar.
+    let weight_row = |x: usize| -> (Vec<f64>, Vec<f64>) {
+        let (mut v, mut bar) = (vec![0.0; nr], vec![0.0; nr]);
+        for r in 0..nr {
+            v[r] = b[(at + r) * n3 + x];
+            bar[r] = b_bar[(at + r) * n3 + x];
+            for (k, &(pp, qq)) in pairs.iter().enumerate() {
+                let o = x * m * m + pp + m * qq;
+                v[r] += phi[k][n + r] * zcx[o];
+                bar[r] += phi[k][n + r].abs() * zcx_bar[o];
+            }
+        }
+        (v, bar)
+    };
+    let solved = solve(
+        p,
+        &dynamic.dense,
+        (&dynamic.transposed, dynamic.inverse_norm),
+        (b, b_bar),
+        (zcx, zcx_bar),
+        phi,
+        |x, rhs, rhs_bar| {
+            let (v, v_bar) = weight_row(x);
+            for s_ in 0..nr {
+                let along: f64 = (0..nr).map(|r| jacobian[r + nr * s_] * v[r]).sum();
+                let along_bar: f64 = (0..nr)
+                    .map(|r| jacobian[r + nr * s_].abs() * v_bar[r])
+                    .sum();
+                for i in 0..n {
+                    rhs[i] -= g[s_][i] * along;
+                    rhs_bar[i] += g[s_][i].abs() * along_bar;
+                }
+            }
+        },
+    );
+    let mut mu = Mu {
+        value: Vec::with_capacity(n3 * nr),
+        bar: Vec::with_capacity(n3 * nr),
+        dropped: Vec::with_capacity(n3 * nr),
+    };
+    for x in 0..n3 {
+        let (v, v_bar) = weight_row(x);
+        let z = &solved.value[x * n..(x + 1) * n];
+        let z_bar = solved.bar[x * n];
+        for r in 0..nr {
+            let term = dot(&g[r], z);
+            let term_bar = z_bar * g[r].iter().map(|x| x.abs()).sum::<f64>();
+            mu.value.push(-(v[r] + term));
+            mu.bar.push(v_bar[r] + term_bar);
+            mu.dropped.push(-v[r]);
+        }
+    }
+    (solved, mu)
+}
+
+/// The solve over every coordinate (the module's "The right-hand side and
+/// the solve") on `transposed`, the reduced operator's transpose and
+/// `inverse_norm` its inverse's norm, `extra` adding onto each
+/// coordinate's right-hand side and its bar.
+fn solve(
+    p: &Point,
+    dense: &Dense,
+    (transposed, inverse_norm): (&[f64], f64),
+    (b, b_bar): (&[f64], &[f64]),
+    (zcx, zcx_bar): (&[f64], &[f64]),
+    phi: &[Vec<f64>],
+    extra: impl Fn(usize, &mut [f64], &mut [f64]),
 ) -> Solved {
     let w = &p.water;
     let (m, n3) = (w.n_mo, p.coordinates());
     let n = cas_rows(p).iter().sum::<usize>();
     let pairs = inactive_pairs(m, (w.n_core, w.n_act));
     let r = dense.basis.len();
-    let transposed: Vec<f64> = (0..r * r)
-        .map(|k| dense.reduced[k / r + r * (k % r)])
-        .collect();
     let kept: Vec<bool> = (0..n)
         .map(|i| dense.basis.iter().any(|u| u[i] != 0.0))
         .collect();
@@ -499,11 +704,12 @@ pub fn responses(
         }
         out.phi_largest = out.phi_largest.max(max_abs(&f_z));
         rhs.iter_mut().zip(&f_z).for_each(|(r, f)| *r -= f);
+        extra(x, &mut rhs, &mut bar);
         let reduced = dense.reduce(&rhs);
         let back = dense.expand(&reduced);
         let norm = dot(&rhs, &rhs).sqrt();
         let off: f64 = (rhs.iter().zip(&back)).map(|(a, b)| (a - b).powi(2)).sum();
-        let y = lu_solve(&transposed, r, &reduced);
+        let y = lu_solve(transposed, r, &reduced);
         let mut residual = 0.0;
         for i in 0..r {
             let ay: f64 = (0..r).map(|j| transposed[i + r * j] * y[j]).sum();
@@ -515,7 +721,7 @@ pub fn responses(
             .map(|(b, _)| b * b)
             .sum::<f64>()
             .sqrt();
-        let column_bar = dense.inverse_norm * (bar_norm + residual);
+        let column_bar = inverse_norm * (bar_norm + residual);
         out.value.extend(dense.expand(&y));
         out.bar.extend(std::iter::repeat_n(column_bar, n));
         out.residual.push(residual / norm.max(f64::MIN_POSITIVE));
@@ -548,13 +754,13 @@ pub fn zcx_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64
     (value, bar)
 }
 
-/// E_SA at each of `moves` (`(v, t)` over `lx::n_param`'s rows, from the
-/// point; the module's "E_SA along a direction").
-pub fn e_sa(p: &Point, moves: &[(Vec<f64>, f64)]) -> Vec<f64> {
+/// E_ρ = Σ_r mix_r E_r at each of `moves` (`(v, t)` over `lx::n_param`'s
+/// rows, from the point; the module's "E_ρ along a direction").
+pub fn e_rho(p: &Point, mix: &[f64], moves: &[(Vec<f64>, f64)]) -> Vec<f64> {
     let zeros = vec![0.0; p.coordinates()];
     let at = qd_b::evaluate(
         p,
-        &averaged(p, &vec![0.0; p.qd[0].zeta.len()]),
+        &averaged(p, mix, &vec![0.0; p.qd[0].zeta.len()]),
         (0.0, &zeros),
         moves,
     );
@@ -573,7 +779,7 @@ pub fn pair_gradients(p: &Point) -> Vec<Vec<f64>> {
         .map(|(pair, _)| {
             let mut zeta = vec![0.0; all];
             zeta[index(pair)] = 1.0;
-            let got = qd_b::evaluate(p, &averaged(p, &zeta), (0.0, &zeros), &[]);
+            let got = qd_b::evaluate(p, &averaged(p, &p.weights, &zeta), (0.0, &zeros), &[]);
             got.shares[4].clone()
         })
         .collect()
@@ -595,13 +801,13 @@ pub fn zeta_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f6
     (value, bar)
 }
 
-/// The SC QD state's multipliers zeroed but `zeta`, at W = diag(w): its
-/// L[W] is E_SA plus Σ ζ_sr ⟨c_s|H|c_r⟩.
-fn averaged(p: &Point, zeta: &[f64]) -> Qd {
+/// The SC QD state's multipliers zeroed but `zeta`, at W = diag(`mix`):
+/// its L[W] is Σ_r mix_r E_r plus Σ ζ_sr ⟨c_s|H|c_r⟩.
+fn averaged(p: &Point, mix: &[f64], zeta: &[f64]) -> Qd {
     let qd = &p.qd[0];
     let nr = p.weights.len();
     let mut w = vec![0.0; nr * nr];
-    for (r, x) in p.weights.iter().enumerate() {
+    for (r, x) in mix.iter().enumerate() {
         w[r + nr * r] = *x;
     }
     let zero = |v: &[f64]| vec![0.0; v.len()];
@@ -633,21 +839,25 @@ fn averaged(p: &Point, zeta: &[f64]) -> Qd {
     }
 }
 
-/// The operator probe's extra: the weights and the CAS rows' blocks.
+/// The operator probe's extra: the weights, the CAS rows' blocks and
+/// whether each root's G is wanted.
 struct Job {
     weights: Vec<f64>,
     shape: [usize; 3],
+    gradients: bool,
 }
 
 struct ProbeOutput {
     sa: Sa,
     /// x_o, x_c, y_o and y_c on gpu0.
     columns: [DeviceBuf<f64>; 4],
+    moved: Option<QdMoved>,
     got: Mutex<Option<Products>>,
 }
 
-/// The solve's roots and each unit vector's product.
-type Products = (Vec<f64>, Vec<Vec<f64>>);
+/// The solve's roots, each unit vector's product and, where asked, each
+/// root's G over the packed pairs.
+type Products = (Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>);
 
 #[derive(Clone, Copy)]
 struct Probe;
@@ -681,9 +891,13 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         water::lock_eri_and_every_gpu(budget);
         let [count, len, _] = s.extra.shape;
+        let moved = (s.extra.gradients)
+            .then(|| QdMoved::new(s, budget, s.extra.weights.len(), PC_FLOOR))
+            .transpose()?;
         Ok(ProbeOutput {
             sa,
             columns: [count, len, count, len].map(|n| budget.device(0, n.max(1))),
+            moved,
             got: Mutex::new(None),
         })
     }
@@ -699,12 +913,36 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
         let manager = &view.read(EriS).manager;
         let [count, len, pairs] = s.extra.shape;
         let n = count + len + pairs;
-        let ProbeOutput { sa, columns, got } = out;
+        let nr = s.extra.weights.len();
+        let ProbeOutput {
+            sa,
+            columns,
+            moved,
+            got,
+        } = out;
         let got = got.get_mut().expect("unpoisoned");
-        sa.run(s, manager, held, lease, |held, p| {
+        sa.run(s, manager, held, lease, |held, mut p| {
             let end = p.staging.take().expect("the staging is home");
             let (roots, end) = download_at(held.gpu(0).stream(), &p.roots, (0, len), end)?;
             *p.staging = Some(end);
+            let mut gradients = Vec::new();
+            if let Some(moved) = moved.as_mut() {
+                let (b_rows, _) = manager.b_whole()?;
+                let c0 = p.host_c.to_vec();
+                for r in 0..nr {
+                    let mut e_r = vec![0.0; nr];
+                    e_r[r] = 1.0;
+                    gradients.push(moved.cas_gradient(
+                        s,
+                        manager,
+                        held,
+                        &mut p,
+                        &b_rows,
+                        (&c0, &roots),
+                        (&e_r, &[]),
+                    )?);
+                }
+            }
             let [x_o, x_c, y_o, y_c] = columns;
             let mut products = Vec::with_capacity(n);
             for j in 0..n {
@@ -739,7 +977,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                 product.extend(y_theta);
                 products.push(product);
             }
-            *got = Some((roots, products));
+            *got = Some((roots, products, gradients));
             Ok(())
         })
     }
