@@ -6,11 +6,12 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Lease, PinnedScratch};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::turn_read;
+use fb_recipes::congruence;
 use fb_recipes::diis::DiisRing;
-use wwr_sys::wwr_blas_operation;
 
 use super::GPU0;
 use super::cut::{Cut, Phases, Tenants, scalars_len};
@@ -301,15 +302,15 @@ pub(crate) fn h_mo<S: HostSliceMut<f64> + std::ops::Deref<Target = [f64]>>(
     staging: S,
     (n, h): (usize, &mut [f64]),
 ) -> Result<S> {
-    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-    // In range: the cut holds n_mo² to i32.
-    let ni = n as i32;
-    gpu.gemm(
-        OP_N, OP_N, ni, ni, ni, 1.0, core_h, ni, c_mo, ni, 0.0, hc, ni,
-    )?;
-    gpu.gemm(
-        OP_T, OP_N, ni, ni, ni, 1.0, c_mo, ni, &*hc, ni, 0.0, h_dev, ni,
+    congruence(
+        gpu,
+        (n, n, n, n),
+        (OP_T, c_mo),
+        core_h,
+        (OP_N, c_mo),
+        (1.0, 0.0),
+        hc,
+        h_dev,
     )?;
     let down = gpu.stream().download(staging, &*h_dev)?;
     let back = turn_read!(down)?;

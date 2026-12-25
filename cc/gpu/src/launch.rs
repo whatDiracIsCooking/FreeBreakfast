@@ -5,6 +5,7 @@
 
 use contracts::requires;
 use fb_core::error_handling::Status;
+use fb_core::primitives::checked_triangle_len;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
@@ -38,7 +39,7 @@ use crate::{fb_cc_dress, fb_cc_unpack};
 )]
 #[requires(fits_i32!(out.1.dims()[2]), "d fits the kernel's 32-bit one")]
 #[requires(
-    eq!(Some(packed.len()), triangles(out.1.dims()[0], out.1.dims()[2])),
+    eq!(Some(packed.len()), checked_triangle_len(out.1.dims()[2]).and_then(|t| t.checked_mul(out.1.dims()[0]))),
     "packed holds m triangles of d (d + 1) / 2"
 )]
 #[requires(le!(out.1.reach(), out.0.len()), "the block lies inside its slice")]
@@ -166,11 +167,4 @@ fn t_reach((_, o, v): (usize, usize, usize), ld_t: usize) -> usize {
         .checked_mul(ld_t)
         .and_then(|r| r.checked_add(o))
         .unwrap_or(usize::MAX)
-}
-
-/// `m d (d + 1) / 2`, `None` past a `usize`.
-fn triangles(m: usize, d: usize) -> Option<usize> {
-    d.checked_add(1)
-        .and_then(|e| e.checked_mul(d))
-        .and_then(|t| (t / 2).checked_mul(m))
 }

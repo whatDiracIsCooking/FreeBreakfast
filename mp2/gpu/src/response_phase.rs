@@ -12,14 +12,11 @@ use contracts::debug_requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Part, Ring, part,
-    part_mut, split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, OP_N, OP_T, Part, Ring,
+    part, part_mut, split_at_mut,
 };
 
 use crate::{PairPhase, combine_tiles, density_factors};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The response phase of a closed-shell DF-MP2 Hessian on one GPU, cut
 /// from the device bytes its caller grants: for each of `n_pert`
@@ -531,7 +528,21 @@ impl ResponsePhase {
         let (mut t_row, mut rest) = split_at_mut(&mut rest, row_len);
         let other_len = if blocks > 1 { row_len } else { 0 };
         let (mut other, mut n_rows) = split_at_mut(&mut rest, other_len);
-        let mut staging = Ring::Home(staging);
+        // Resident, B_ia whole ahead of the first task, the first copy
+        // forked behind what the caller enqueued on the scratch.
+        let mut staging = if self.resident {
+            let len = run * o;
+            Ring::upload_chunked(
+                gpu.stream(),
+                ring,
+                staging,
+                &b_ia[..len],
+                &mut part_mut(&mut b, 0, len),
+                true,
+            )?
+        } else {
+            Ring::Home(staging)
+        };
         let mut landing = Ring::<H, false>::Home(landing);
         // Where blocks I and J of B_ia, or of a B̃^x, lie in their part:
         // slices of it, or the two streamed blocks, the diagonal's both I's.
@@ -540,19 +551,6 @@ impl ResponsePhase {
             (false, true) => (0, 0),
             (false, false) => (0, run * w),
         };
-        // Resident, B_ia whole ahead of the first task, the first copy
-        // forked behind what the caller enqueued on the scratch.
-        for up in (0..if self.resident { o } else { 0 }).step_by(w) {
-            let len = run * w.min(o - up);
-            let dst = &mut part_mut(&mut b, run * up, len);
-            staging = Ring::upload(
-                gpu.stream(),
-                ring,
-                staging.fill(&b_ia[run * up..][..len])?,
-                dst,
-                up == 0,
-            )?;
-        }
         let mut loaded = None;
         for at_task in 0..tasks.len() {
             let p = k + n_gpus * at_task;
@@ -563,13 +561,16 @@ impl ResponsePhase {
             // behind the tasks before, which read the last pass's.
             if self.resident && loaded != Some(pass) {
                 for xl in 0..kx {
-                    for up in (0..o).step_by(w) {
-                        let len = run * w.min(o - up);
-                        let dst = &mut part_mut(&mut bx, b_len * xl + run * up, len);
-                        let src = &b_x[whole * (x0 + xl) + run * up..][..len];
-                        let fork = xl == 0 && up == 0;
-                        staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, fork)?;
-                    }
+                    let dst = &mut part_mut(&mut bx, b_len * xl, run * o);
+                    let src = &b_x[whole * (x0 + xl)..][..run * o];
+                    staging = Ring::upload_chunked(
+                        gpu.stream(),
+                        ring,
+                        staging.home()?,
+                        src,
+                        dst,
+                        xl == 0,
+                    )?;
                 }
                 loaded = Some(pass);
             }

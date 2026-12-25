@@ -9,17 +9,16 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core::le;
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::{DeviceSlice, OP_N, OP_T, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
+use fb_recipes::congruence;
 
 const GPU0: usize = 0;
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The Lagrangian's tenants of the caller's scratch on gpu0 at `n` AOs and
 /// `o` occupied orbitals, frozen and active: the one layout `mem_budget`
@@ -49,15 +48,6 @@ fn project(n: usize, c: &[f64], lambda: &[f64], out: &mut [f64]) {
             *y = orbital.iter().zip(column).map(|(c, x)| c * x).sum();
         }
     }
-}
-
-/// A gemm's dimension in step `step`.
-///
-/// # Errors
-/// `Unsupported` past an `i32`, naming the step.
-pub(crate) fn dim(step: &str, n: usize) -> Result<i32> {
-    i32::try_from(n)
-        .map_err(|_| Error::unsupported(format!("{step}: {n} is past a gemm's dimension")))
 }
 
 impl Lagrangian {
@@ -198,7 +188,8 @@ impl Lagrangian {
         for b in 0..v {
             staged[n * (o + b) + o..n * (o + b + 1)].copy_from_slice(&p_ab[v * b..v * (b + 1)]);
         }
-        let (dn, d_occ, d_vir) = (dim(step, n)?, dim(step, o)?, dim(step, v)?);
+        // In range for the congruence too: o and v are at most n.
+        let dn = blas_extent(step, n)?;
         let mut p_mo = scratch.device(GPU0, self.p_mo);
         let mut half = scratch.device(GPU0, self.half);
         let mut p_ao = scratch.device(GPU0, self.p_ao);
@@ -207,7 +198,7 @@ impl Lagrangian {
         {
             let gpu = held.gpu(GPU0);
             drop(gpu.stream().upload(&mut p_mo, staged)?);
-            // P⁰_AO = (C P⁰) Cᵀ.
+            // P⁰_AO = (C P⁰) Cᵀ, C P⁰ first, where congruence takes P⁰ Cᵀ first.
             gpu.gemm(
                 OP_N, OP_N, dn, dn, dn, 1.0, c_device, dn, &p_mo, dn, 0.0, &mut half, dn,
             )?;
@@ -229,35 +220,15 @@ impl Lagrangian {
         )?;
         let gpu = held.gpu(GPU0);
         // C_virᵀ (G C_occ), `n_vir × n_occ`.
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            dn,
-            d_occ,
-            dn,
-            1.0,
+        congruence(
+            gpu,
+            (v, n, n, o),
+            (OP_T, &part(c_device, n * o, n * v)),
             &g_ao,
-            dn,
-            &part(c_device, 0, n * o),
-            dn,
-            0.0,
+            (OP_N, &part(c_device, 0, n * o)),
+            (1.0, 0.0),
             &mut part_mut(&mut half, 0, n * o),
-            dn,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            d_vir,
-            d_occ,
-            dn,
-            1.0,
-            &part(c_device, n * o, n * v),
-            dn,
-            &part(&half, 0, n * o),
-            dn,
-            0.0,
             &mut g_vo,
-            d_vir,
         )?;
         let stream = gpu.stream();
         let read = stream

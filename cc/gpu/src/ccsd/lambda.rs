@@ -33,6 +33,7 @@ use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Part, Ring, part, part_mut,
@@ -332,6 +333,7 @@ impl LambdaPhase {
         let resident = LambdaPhase::resident_len(n_act, n_vir).saturating_mul(size_of::<f64>());
         let fits =
             |w, nv| resident.saturating_add(Self::sized(dims, w, nv, tangent)) <= device_bytes;
+        // Top down, not budget::widest_in: it rests on no monotone fit.
         let widest = |top: usize, fits: &dyn Fn(usize) -> bool| (1..=top).rev().find(|&w| fits(w));
         let phase = |width, vir_width| LambdaPhase {
             n_aux,
@@ -492,10 +494,8 @@ impl LambdaPhase {
     /// for [`run_share`](LambdaPhase::run_share) and
     /// [`gather`](LambdaPhase::gather).
     fn tasks(&self) -> impl Iterator<Item = (usize, (usize, usize))> {
-        let (o, w) = (self.n_act, self.width);
-        (0..o)
-            .step_by(w)
-            .map(move |k0| (k0, w.min(o - k0)))
+        chunk_ranges(0..self.n_act, self.width)
+            .map(|block| (block.start, block.len()))
             .enumerate()
     }
 

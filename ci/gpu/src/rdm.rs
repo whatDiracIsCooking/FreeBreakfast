@@ -112,9 +112,9 @@ pub use rdm4_f::{rdm4_f, rdm4_f_scratch_len};
 use contracts::debug_requires;
 use fb_core::error_handling::Status;
 use fb_core::{eq, le};
+use fb_core_gpu::budget::rows_under;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, split_at_mut, wwr_blas_fill_mode,
-    wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, GpuResources, LOWER, OP_T, part, part_mut, split_at_mut,
 };
 
 use crate::launch::rdm as launch;
@@ -125,7 +125,7 @@ use crate::strings::DeviceStringSet;
 /// The rows of D one chunk holds over n orbitals and vectors of `rows`,
 /// when `vectors` chunks, one a vector, share the 64 MiB.
 fn chunk(n: usize, rows: usize, vectors: usize) -> usize {
-    (CHUNK_BYTES / (vectors * size_of::<f64>() * n * n)).clamp(1, rows.max(1))
+    rows_under(CHUNK_BYTES, vectors * size_of::<f64>() * n * n, rows)
 }
 
 /// `[rows, d_rows]`: a vector's rows over `alpha` and `beta` in the
@@ -162,7 +162,6 @@ fn add_gamma(
     d: &mut impl DeviceSliceMut<f64>,
     gamma: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     let n = alpha.n_orbitals();
     let nn = n * n;
     for begin in (0..rows).step_by(chunk) {
@@ -269,8 +268,6 @@ pub fn rdm12(
     gamma2: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     let symmetric = layout == Layout::Symmetric;
     let n = alpha.n_orbitals();
     let nn = n * n;
@@ -452,8 +449,6 @@ pub fn trans_rdm12(
     gamma2: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     let symmetric = layout == Layout::Symmetric;
     let n = alpha.n_orbitals();
     let nn = n * n;

@@ -26,11 +26,7 @@
 use contracts::debug_requires;
 use fb_core::error_handling::Status;
 use fb_core::{eq, le};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
-use wwr_sys::wwr_blas_operation;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, part, part_mut};
 
 /// W's part that holds no z and the relaxed density's that the solve does
 /// not move, both `n × n` column-major and symmetric:

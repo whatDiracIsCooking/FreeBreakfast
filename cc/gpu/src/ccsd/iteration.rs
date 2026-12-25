@@ -27,11 +27,10 @@
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::device::{ForkStream, GpuResources, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{ForkStream, GpuResources, OP_N, OP_T, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Scope, fan_out};
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::diis::{Diis, Spins};
-use wwr_sys::wwr_blas_operation;
 
 mod buffers;
 mod cut;
@@ -44,8 +43,6 @@ pub use cut::{Cut, DENSITY_BATCH, Phases, RESIDUAL_BLOCK, Tenants, tenants};
 
 /// gpu0, where the update runs.
 const GPU0: usize = 0;
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The iteration's stopping rule and its DIIS ring (`[ccsd]`'s keys of
 /// those names).

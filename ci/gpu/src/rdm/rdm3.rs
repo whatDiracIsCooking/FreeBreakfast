@@ -140,9 +140,10 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::binomial;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
-    wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
+use fb_recipes::transpose;
 
 use crate::launch::rdm as launch;
 use crate::launch::rdm::{ONE_HOP_MAX_ORBITALS, wedge_rows};
@@ -260,8 +261,6 @@ fn folded_dm1(
     ket: &impl DeviceSlice<f64>,
     dm1: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     let nn = n * n;
     // n² is at most 2⁸ and m within the gathers' i32.
     let (nn32, m32) = (nn as i32, m as i32);
@@ -531,8 +530,6 @@ fn build(
     ),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<usize> {
-    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     let what = if pair.is_some() {
         "trans_rdm3_f3"
     } else {
@@ -837,8 +834,6 @@ pub fn trans_rdm3(
     ),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<usize> {
-    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     let n = alpha.n_orbitals();
     let (nn, rows) = (n * n, wedge_rows(n));
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
@@ -1357,8 +1352,6 @@ fn one_hop_adjoint<'y>(
     eri_bar: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<usize> {
-    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     let n = alpha.n_orbitals();
     let (nn, n4, n6, rows) = (n * n, n.pow(4), n.pow(6), wedge_rows(n));
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
@@ -1423,20 +1416,7 @@ fn one_hop_adjoint<'y>(
             dm3_bar,
             &mut dm3_whole_bar,
         )?;
-        gpu.geam(
-            OP_T,
-            OP_N,
-            nn32,
-            nn32,
-            1.0,
-            eri,
-            nn32,
-            0.0,
-            eri,
-            nn32,
-            &mut consume,
-            nn32,
-        )?;
+        transpose(gpu, (nn, nn, 1), eri, &mut consume)?;
         gpu.gemm(
             OP_N,
             OP_N,
@@ -1938,8 +1918,6 @@ fn digest_adjoint(
     l2_bar: &mut impl DeviceSliceMut<f64>,
     b_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-    const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
     // count is at most i32::MAX / n²: n² · count and every dimension fit
     // the BLAS's i32, P at most 32 896.
     let (nn32, rows32, c32) = ((n * n) as i32, wedge_rows(n) as i32, count as i32);
@@ -2201,7 +2179,6 @@ mod tests {
     #[test]
     #[ignore = "tier 4: needs a GPU"]
     fn each_wedge_transpose_is_its_forwards() {
-        const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
         let ledger = ledger();
         let budget = ledger.budget("test");
         let gpu = GpuResources::new(0, 0);

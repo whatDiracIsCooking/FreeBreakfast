@@ -79,7 +79,7 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout as Scratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -100,9 +100,6 @@ const FLOOR: f64 = 1e-3;
 
 /// How far a root's ⟨S²⟩ may be from S(S+1).
 pub const SPIN_SLACK: f64 = 1e-6;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The roots a solve converged, ascending in energy; their vectors are the
 /// caller's buffer.

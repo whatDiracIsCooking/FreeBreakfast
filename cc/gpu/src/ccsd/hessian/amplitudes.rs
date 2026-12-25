@@ -26,6 +26,7 @@
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{DeviceScratch, Layout as Spans, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{ForkStream, part, split_at_mut};
 use fb_core_gpu::flow::Held;
@@ -325,7 +326,7 @@ pub fn solve(
             let singular = gpu.stream().download(home(flag)?, &ring.singular)?;
             let (h_step, h_flag) = turn_read!(down.join(singular)?)?;
             // The update's largest element's magnitude and its 2-norm.
-            let largest = h_step.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+            let largest = max_abs(&h_step);
             let norm = h_step.iter().map(|x| x * x).sum::<f64>().sqrt();
             if h_flag[0] != 0 && norm > 0.0 {
                 // The solve's pivot test is absolute and the Gram is

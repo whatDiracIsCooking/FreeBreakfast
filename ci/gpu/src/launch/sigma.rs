@@ -16,6 +16,7 @@
 
 use contracts::requires;
 use fb_core::error_handling::Status;
+use fb_core::primitives::triangle_len;
 use fb_core::{fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
@@ -29,11 +30,6 @@ use crate::{
 
 /// The most orbitals a string's `u64` spans, and so a sigma.
 pub(crate) const MAX_ORBITALS: usize = 64;
-
-/// `n (n + 1) / 2`, the packed orbital pairs of n orbitals.
-pub(crate) fn pairs(n: usize) -> usize {
-    n * (n + 1) / 2
-}
 
 /// The rows of a vector over `alpha` and `beta`: every determinant, or with
 /// `symmetric` the triangle's `m (m + 1) / 2` of `alpha`'s `m` strings.
@@ -82,7 +78,7 @@ pub(crate) fn per(set: &DeviceStringSet) -> i32 {
 /// `D` of rows `[row_begin, row_begin + rows)` of the rows' space, from
 /// `c` over the read space (`space`, the module's; `None` both the plain
 /// layout), packed over the orbital pairs and added into `d`,
-/// `rows × pairs(n)` at leading dimension `rows` (`fb_ci_gather_d`).
+/// `rows × triangle_len(n)` at leading dimension `rows` (`fb_ci_gather_d`).
 /// Enqueue-only.
 ///
 /// # Errors
@@ -98,7 +94,7 @@ pub(crate) fn per(set: &DeviceStringSet) -> i32 {
     le!(rows_over(symmetric, alpha, beta, space.map(|s| s.1)), c.len()),
     "c holds the vector"
 )]
-#[requires(le!(row_count * pairs(n), d.len()), "d holds the rows' D")]
+#[requires(le!(row_count * triangle_len(n), d.len()), "d holds the rows' D")]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_d(
@@ -148,7 +144,7 @@ pub(crate) fn gather_d(
     launch_status("fb_ci_gather_d", launch)
 }
 
-/// σ of every row of `c` from `g`, `rows × (pairs(n) + 1)` at leading
+/// σ of every row of `c` from `g`, `rows × (triangle_len(n) + 1)` at leading
 /// dimension `rows`, into `sigma` (`fb_ci_sigma_from_g`); over a space
 /// (`space`, the module's) σ's rows are the rows' space's and `g`'s the
 /// read space's. Enqueue-only.
@@ -168,7 +164,7 @@ pub(crate) fn gather_d(
     "c and sigma hold the vector"
 )]
 #[requires(
-    le!(rows_over(symmetric, alpha, beta, space.map(|s| s.1)) * (pairs(n) + 1), g.len()),
+    le!(rows_over(symmetric, alpha, beta, space.map(|s| s.1)) * (triangle_len(n) + 1), g.len()),
     "g holds every row's G"
 )]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
@@ -229,7 +225,7 @@ pub(crate) fn block_rows(
 
 /// `D` of rows `[row_begin, row_begin + rows)` of the string block
 /// `(first, count)` (the module's), from `c` over the plain layout, packed
-/// over the orbital pairs and added into `d`, `rows × pairs(n)` at leading
+/// over the orbital pairs and added into `d`, `rows × triangle_len(n)` at leading
 /// dimension `rows` (`fb_ci_gather_d_strings`). In the symmetric layout a
 /// block row is a determinant of the unpacked vector and D is unscaled.
 /// Enqueue-only.
@@ -245,7 +241,7 @@ pub(crate) fn block_rows(
     "the block's and the rows' ends fit a 32-bit index"
 )]
 #[requires(le!(rows(symmetric, alpha, beta), c.len()), "c holds the vector")]
-#[requires(le!(row_count * pairs(n), d.len()), "d holds the rows' D")]
+#[requires(le!(row_count * triangle_len(n), d.len()), "d holds the rows' D")]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_d_strings(
@@ -291,7 +287,7 @@ pub(crate) fn gather_d_strings(
 }
 
 /// Add to `sigma` what the G of the string block `(first, count)` (the
-/// module's) serves, `g` its rows `× (pairs(n) + 1)` at leading dimension
+/// module's) serves, `g` its rows `× (triangle_len(n) + 1)` at leading dimension
 /// its rows (`fb_ci_sigma_from_g_strings`): `sigma` zero before the first
 /// block, σ of `c` once every block of the layout's passes has added.
 /// Enqueue-only.
@@ -309,7 +305,7 @@ pub(crate) fn gather_d_strings(
     "c and sigma hold the vector"
 )]
 #[requires(
-    le!(block_rows(alpha, beta, beta_major, count) * (pairs(n) + 1), g.len()),
+    le!(block_rows(alpha, beta, beta_major, count) * (triangle_len(n) + 1), g.len()),
     "g holds the block's G"
 )]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
@@ -416,7 +412,7 @@ pub(crate) fn diagonal(
 /// sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    le!(pairs(n), packed.len()) && le!(n * n, gamma.len()),
+    le!(triangle_len(n), packed.len()) && le!(n * n, gamma.len()),
     "packed holds the pairs and gamma n²"
 )]
 #[track_caller]

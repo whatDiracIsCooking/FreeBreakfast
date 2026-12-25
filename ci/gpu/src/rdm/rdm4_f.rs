@@ -29,15 +29,13 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_T, part, part_mut, split_at_mut,
 };
 
 use super::rdm3::{Parity, folds, sigma, trans_fixed, trans_rdm3, walked};
 use crate::launch::rdm as launch;
 use crate::launch::rdm::{ONE_HOP_MAX_ORBITALS, wedge_rows};
 use crate::strings::DeviceStringSet;
-
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The doubles of scratch [`rdm4_f`] takes over `n` orbitals and `n_det`
 /// determinants of a vector declared `parity`, at a tile of `width`: F|c⟩,
