@@ -115,3 +115,44 @@ the chain.
   equal-weight H₂CO point exceeds. The harness's narrowest near-null width
   w along its triples is 1.1e-2 bohr here and 2.7e-3 there.
 - max |ζ^A| is 0.253, and the CP residual 5.6e-11.
+
+## The PC-QD cubic, by step
+
+`examples/qd_nevpt2_pc_cubic.toml` and `examples/qd_nevpt2_pc_equal_cubic.toml`,
+the SC examples' twins at `pc_floor` 1e-10, the debug binary on an RTX 3080,
+2026-12-26 (#5253), one run each on a box three other builds shared. The
+steps not named take under 0.5 s each.
+
+| Step | Unequal, s | Equal, s |
+|---|---|---|
+| `nevpt2_cubic_response` | 1731.4 | 1779.2 |
+| `nevpt2_hessian_response` | 138.4 | 138.4 |
+| `df_hessian` | 16.2 | 16.2 |
+| `df_cubic` | 7.7 | 8.0 |
+| `nevpt2_eigenvector_response` | 1.6 | 1.7 |
+| `nevpt2_cubic_skeleton` | 1.4 | 1.4 |
+| `nevpt2_hessian_skeleton` | 1.2 | 1.3 |
+| The execute | 1898.8 | 1947.3 |
+
+- At the unequal weights the total misses the directional reference by
+  1.8e-10 and 1.0e-8 on its two rows, bars 4.6e-4 and 4.4e-4, the
+  reference's own error nearly all of them. `term_eigen` is 4.2e-5 and
+  8.9e-4 there, 0.09 and 2.0 of those bars, so the total cannot show its
+  absence; its own check, bar 1.1e-6, misses by 834 bars without it.
+- At the equal ones it misses by 7.7e-10 and 1.8e-10, bars 5.6e-5 and
+  5.4e-5. Without ζ's third share it misses by 380 and 303 bars, without
+  ζ^A's term by 126 and 30, without `term_eigen` by 74 and 98. max |ζ^A| is
+  0.615, the harness's.
+- PC's allowance at the unequal weights, over the largest element 2.54:
+  ε / kept 3.0e-8 at the least kept 7.5e-9 (ket 1's Srs), the η term
+  1.3e-10; at the equal ones, over 3.36, 3.5e-9 at 6.4e-8 and 5.4e-11.
+- The refusals' margins: kept 7.5e-9 and 6.4e-8 over 1e-10, t* 198 and
+  209 bohr over 1e-3.
+- **The sum over the atoms is 1.8e-7 hartree/bohr³ at the unequal
+  weights**, over the 1e-7 the SC twin meets there, and 8.2e-9 at the equal
+  ones, where SC's is 2.4e-6. Why PC's is the larger at the unequal ones is
+  not shown (#7181). No total is committed at either: ε / kept is past the
+  1e-9 it would be held to.
+- At C2v formaldehyde (STO-3G / cc-pVDZ-JKFIT, CAS(4,3), two roots at
+  (0.6, 0.4), state 0) the cubic runs in 292 s, no product line's own lift
+  refusing it, its sum over the atoms 1.9e-9.
