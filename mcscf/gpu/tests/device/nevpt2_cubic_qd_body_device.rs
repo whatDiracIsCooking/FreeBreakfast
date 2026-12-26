@@ -764,10 +764,12 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let clock = Instant::now();
             let mut kept = lines.iter();
             let line_end = &mut bufs.line_end;
+            #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
             let again = |gpu: &GpuResources,
                          _: (&mut Sigma<'_>, &mut [f64]),
-                         _: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-                         g: &mut PartMut<'_, f64>|
+                         _: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+                         g: &mut PartMut<'_, f64>,
+                         _: &mut [f64]|
              -> Status {
                 let mut end = line_end.take().expect("the line's end is home");
                 end[..plen].copy_from_slice(kept.next().expect("the body's lines"));
@@ -798,7 +800,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 (point, (&e.weights, (&mut *p.spare, sets))),
                 adjoint,
                 first,
-                stacks,
+                (stacks.0, stacks.1, stacks.2, stacks.3, stacks.4, None),
                 zcs,
                 (&[], again),
                 (&mut bufs.host, &mut bufs.chunk_host, &mut bufs.work),

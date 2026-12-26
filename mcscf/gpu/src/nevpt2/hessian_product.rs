@@ -3189,7 +3189,7 @@ pub fn phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    phi_tangent_at(
+    qd_phi_tangent(
         gpu,
         f,
         (h_mo, b_mo),
@@ -3234,15 +3234,19 @@ pub fn qd_phi_tangent_scratch(
     (phi_held(f, roots * n_det) + device, host, work)
 }
 
-/// Φ^SA's share of the QD product at fixed weights (the module's "The QD
-/// product"): [`phi_tangent`] at `weights` over the roots `vectors`, each
-/// root's `n_det` side by side, each direction's u every root's (`k n
-/// n_det`, raw), added onto direction k's Λ̇ and ẏ in `product`; returns
-/// each direction's 𝒲̇ (`k n_act²`, [`zc::adjoint`]'s layout). `scratch`,
-/// the host end and `work` hold [`qd_phi_tangent_scratch`]'s.
+/// Φ^SA's share of the QD product (the module's "The QD product"):
+/// [`phi_tangent`] at `weights` over the roots `vector`, each root's
+/// `n_det` side by side, each direction's u every root's (`k n n_det`,
+/// raw) and its third entry the weights' tangent ẇ (`k n`), the line's
+/// weights w + t ẇ, or `None` at fixed weights, added onto direction k's Λ̇
+/// and ẏ in `product`; returns each direction's 𝒲̇ (`k n_act²`,
+/// [`zc::adjoint`]'s layout), the stencil over 𝒲, quadratic in B and so
+/// exact. `scratch`, the host end and `work` hold
+/// [`qd_phi_tangent_scratch`]'s.
 ///
 /// # Errors
-/// [`phi_tangent`]'s.
+/// [`phi_tangent`]'s; `InvalidConfig` for a weight slot moving a weight of
+/// 0.
 ///
 /// # Panics
 /// [`phi_tangent`]'s.
@@ -3256,17 +3260,24 @@ pub fn qd_phi_tangent_scratch(
     "B is n_aux n_mo²"
 )]
 #[debug_requires(
-    le!(1, weights.len()) && eq!(vectors.len() % weights.len(), 0),
+    le!(1, weights.len()) && eq!(vector.len() % weights.len(), 0),
     "every root is one length"
 )]
 #[debug_requires(
     eq!(directions.0.len() % b_mo.len(), 0)
-        && eq!(directions.1.len() * b_mo.len(), directions.0.len() * vectors.len()),
+        && eq!(directions.1.len() * b_mo.len(), directions.0.len() * vector.len()),
     "Ḃ and u are whole directions"
 )]
 #[debug_requires(
     eq!(product.0.len(), directions.0.len()) && eq!(product.1.len(), directions.1.len()),
     "Λ̇ and ẏ are a direction's each"
+)]
+#[debug_requires(
+    eq!(
+        directions.2.map_or(directions.0.len() * weights.len(), |w| w.len() * b_mo.len()),
+        directions.0.len() * weights.len()
+    ),
+    "ẇ is one number a root and direction"
 )]
 #[allow(
     clippy::too_many_arguments,
@@ -3274,45 +3285,6 @@ pub fn qd_phi_tangent_scratch(
 )]
 #[track_caller]
 pub fn qd_phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    f: &Functional,
-    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (weights, vectors): (&[f64], Part<'_, f64>),
-    z: Part<'_, f64>,
-    directions: (Part<'_, f64>, Part<'_, f64>),
-    product: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    (host, work): (&mut Option<H>, &mut [f64]),
-    scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<Vec<f64>> {
-    phi_tangent_at(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        (sigma, strings),
-        (weights, vectors),
-        z,
-        (directions.0, directions.1, None),
-        product,
-        (host, work),
-        scratch,
-    )
-}
-
-/// [`phi_tangent`] over a state average (the module's "The QD product"):
-/// Φ^SA's share at `weights` over the roots `vectors`, stacked root r at
-/// `r n_det`, each direction's u every root's (`k n n_det`) and, with a
-/// weight slot, its ẇ (`k n`), the line's weights w + t ẇ; one root of
-/// weight 1 and no slot is [`phi_tangent`]'s. It returns each direction's
-/// 𝒲̇ (`k n_act²`, [`zc::adjoint`]'s layout), the stencil over 𝒲,
-/// quadratic in B and so exact. The held head is [`phi_held`]'s at
-/// `n n_det`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "zc::adjoint's, the directions and the product"
-)]
-#[track_caller]
-fn phi_tangent_at<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
@@ -4887,7 +4859,7 @@ fn qd_tail<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (&mut *host, &mut *work),
         &mut *work_d,
     )?;
-    let w_act_dot = phi_tangent_at(
+    let w_act_dot = qd_phi_tangent(
         gpu,
         f,
         (h_mo, b_mo),

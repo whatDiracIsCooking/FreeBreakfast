@@ -135,9 +135,9 @@ where
         product_terms(
             gpu,
             f,
-            (stacks.0, stacks.1, stacks.2),
+            (stacks.0, stacks.1, stacks.2, None),
             empty,
-            |line, out| product(gpu, line, out),
+            |(h, b, c, _), out, _| product(gpu, (h, b, c), out),
             (chunk, chunk_host),
             (raw, products),
         )?

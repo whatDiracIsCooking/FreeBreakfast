@@ -2,7 +2,7 @@
 //! `docs/nevpt2_cubic.md`, "A QD state", "One root, assembled", "The
 //! bars"): the QD body's E^corr\[W^P\] + Φ^SA side at the harness's QD
 //! points, unequal and equal weights, SC and PC (PC's walk at
-//! `point::PC_FLOOR`), in one plan a point and a contraction: the
+//! `point::PC_FLOOR`), and at dynamic weights SC with the weight slot, in one plan a point and a contraction: the
 //! skeleton's tenants at the region's start, the CASCI's, then
 //! `functional::Spans`.
 //!
@@ -42,6 +42,21 @@
 //!     `phi` rows both, the multiplier's `f` share), and each group needs
 //!     one counted row at each point and contraction.
 //!
+//! - **At dynamic weights** (`docs/nevpt2_cubic.md`, "Dynamic weights"):
+//!   ẇ^C = W′ D_C E beside every tangent, in the Hessian product along t_C,
+//!   the lines and Φ^SA's parts, against the fixtures, which move ω along
+//!   the path. k = 3 is the library's (`adjoint_xyz`, `k3_at`), the row's
+//!   own error half of the other terms', so (i)'s bar is twice `e_corr`'s
+//!   and `phi`'s alone.
+//! - **The slot's control**, in the same plan: everything again with ẇ
+//!   dropped, the first-order adjoints and `functional` with no slot, but
+//!   N‴ over the straight set's directions alone, its nine lines for the
+//!   coordinates' n². `multiplier_zc`'s rows then each miss by more than
+//!   ten bars. (i)'s do not and are printed: the slot's shares of N‴ and of
+//!   the adjoints' terms cancel to 0.8 to 2.7 of its bars. So N‴ is held
+//!   apart, to `qd_dynamic_straight`'s rows within twice their error bars,
+//!   where at least one row must miss by more than ten without the slot.
+//!
 //! Slow (`docs/testing.md`, "Slow cases"): the harness's fixtures' fast
 //! cases are this set's.
 
@@ -66,6 +81,7 @@ use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::adjoint_xy::{self, Skeleton};
 use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::cubic::product::{line_len, product_terms};
 use fb_mcscf::nevpt2::cubic::qd_body::functional::{Spans, functional};
 use fb_mcscf::nevpt2::cubic_product::{
     qd_pc_cubic_product, qd_pc_cubic_product_pool, qd_pc_cubic_product_scratch,
@@ -83,6 +99,7 @@ use serde_json::Value;
 
 use crate::common;
 
+use crate::nevpt2_cubic_qd_body_device::k3_at;
 use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 
 use common::nevpt2_cubic::point::PC_FLOOR;
@@ -127,15 +144,26 @@ struct Raw {
     samples: Vec<Fields>,
 }
 
-/// What the plan returns, by its [`Task`].
+/// The weight slot's control (the module's "The slot's control"): with no
+/// slot, N‴ along the straight set's
+/// directions, 27 at `9 x + 3 y + z`, and `skeleton_second`, `rotation` and
+/// `multiplier_zc`.
+struct Control {
+    product: Vec<f64>,
+    others: [Vec<f64>; 3],
+}
+
+/// What the plan returns, by its [`Task`]: the parts, and with a weight
+/// slot its control.
 enum Got {
-    Parts([Vec<f64>; 4]),
+    Parts([Vec<f64>; 4], Option<Control>),
     Raw(Raw),
 }
 
 /// The plan's extra: the task, the contraction, the state average and W^P, the
 /// point's inputs and z^c, the stacks (ḣ, Ḃ, raw ċ, κ, κ_nr) and z^c,C a
-/// coordinate each.
+/// coordinate each; and with a weight slot its ẇ, a number a root and
+/// coordinate, and the straight set's directions.
 struct Extra {
     task: Task,
     contraction: Contraction,
@@ -147,6 +175,7 @@ struct Extra {
     zc: Vec<f64>,
     stacks: [Vec<f64>; 5],
     zcs: Vec<f64>,
+    slot: Option<(Vec<f64>, [Vec<f64>; 3])>,
 }
 
 /// gpu0's buffers: C and h_AO, the point's h, B, roots and z^c, the
@@ -164,6 +193,9 @@ struct Bufs {
     first: DeviceBuf<f64>,
     fd_in: [DeviceBuf<f64>; 3],
     fd_out: [DeviceBuf<f64>; 3],
+    /// The slot's control: (ḣ, Ḃ, ċ) along the three directions, the
+    /// lines' chunk.
+    slot: [DeviceBuf<f64>; 4],
     adjoint: [DeviceBuf<f64>; 3],
     w_act: DeviceBuf<f64>,
     arrays: [DeviceBuf<f64>; 2],
@@ -251,6 +283,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             (sc_walk.0.max(pc_walk.0), sc_walk.1.max(pc_walk.1)),
         )?;
         let phi = zc::adjoint_scratch(&f, nr, &sizing);
+        let along = 3 * usize::from(e.slot.is_some());
         // Every line in one chunk.
         let spans = Spans::new(&mut device, (&s.dims, n_atom), (&f, &sizing, nr), k, k * k);
         let own = [
@@ -308,6 +341,13 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 first: dev(k * (product_len(&f, ny) + ny)),
                 fd_in: [m2, qm2, ny].map(dev),
                 fd_out: [m2, qm2, ny].map(dev),
+                slot: [
+                    along * m2,
+                    along * qm2,
+                    along * ny,
+                    along * line_len(&f, ny, 3),
+                ]
+                .map(dev),
                 adjoint: [m2, qm2, ny].map(dev),
                 w_act: dev(f.counts.act.pow(2)),
                 arrays: [arrays_len, bars_len].map(dev),
@@ -385,6 +425,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 part(c_dot, 0, k * ny),
                 part(kappa, 0, k * m2),
                 part(kappa_nr, 0, k * m2),
+                e.slot.as_ref().map(|(w_dot, _)| &w_dot[..]),
             );
 
             let clock = std::time::Instant::now();
@@ -407,48 +448,57 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let clock = std::time::Instant::now();
             // 𝔞^C, the QD Hessian product along every t_C at W^P and z^c.
             let (raw_at, len) = (k * product_len(&f, ny), k * (product_len(&f, ny) + ny));
-            let directions = (stacks.0, stacks.1, stacks.2, None);
             let none = (
                 part(&bufs.h_mo, 0, 0),
                 part(&bufs.h_mo, 0, 0),
                 part(&bufs.h_mo, 0, 0),
             );
             let [hessian_pool, cubic_pool] = &bufs.pools;
-            match e.contraction {
-                Contraction::Sc => {
-                    qd_sc_hessian_product(
-                        gpu,
-                        &f,
-                        integrals,
-                        (&mut *p.spare, p.sets),
-                        (&e.weights, roots),
-                        (&e.w, z),
-                        BATCH,
-                        directions,
-                        none,
-                        &mut part_mut(&mut bufs.first, 0, len),
-                        (&mut *host, &mut bufs.work, hessian_pool),
-                        &mut own,
-                    )?;
-                }
-                Contraction::Pc => {
-                    qd_pc_hessian_product(
-                        gpu,
-                        &f,
-                        integrals,
-                        (&mut *p.spare, p.sets),
-                        (&e.weights, roots),
-                        (&e.w, z),
-                        (BATCH, PC_FLOOR, s.lwork),
-                        directions,
-                        none,
-                        &mut part_mut(&mut bufs.first, 0, len),
-                        (&mut *host, &mut *host_info, &mut bufs.work, hessian_pool),
-                        &mut own,
-                        &mut *info,
-                    )?;
-                }
+            macro_rules! first_order {
+                ($slot:expr) => {
+                    match e.contraction {
+                        Contraction::Sc => {
+                            qd_sc_hessian_product(
+                                held.gpu(0),
+                                &f,
+                                integrals,
+                                (&mut *p.spare, p.sets),
+                                (&e.weights, roots),
+                                (&e.w, z),
+                                BATCH,
+                                (stacks.0, stacks.1, stacks.2, $slot),
+                                none,
+                                &mut part_mut(&mut bufs.first, 0, len),
+                                (&mut bufs.host, &mut bufs.work, hessian_pool),
+                                &mut own,
+                            )?;
+                        }
+                        Contraction::Pc => {
+                            qd_pc_hessian_product(
+                                held.gpu(0),
+                                &f,
+                                integrals,
+                                (&mut *p.spare, p.sets),
+                                (&e.weights, roots),
+                                (&e.w, z),
+                                (BATCH, PC_FLOOR, s.lwork),
+                                (stacks.0, stacks.1, stacks.2, $slot),
+                                none,
+                                &mut part_mut(&mut bufs.first, 0, len),
+                                (
+                                    &mut bufs.host,
+                                    &mut *host_info,
+                                    &mut bufs.work,
+                                    hessian_pool,
+                                ),
+                                &mut own,
+                                &mut *info,
+                            )?;
+                        }
+                    }
+                };
             }
+            first_order!(stacks.5);
             if let Task::Raw(d, step) = &e.task {
                 let fields = download(held, &mut bufs.host, &bufs.first, len)?;
                 let along = |at: usize, l: usize| -> Vec<f64> {
@@ -511,11 +561,6 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     samples,
                 }));
             }
-            let first = (
-                part(&bufs.first, 0, k * m2),
-                part(&bufs.first, k * m2, k * qm2),
-                part(&bufs.first, raw_at, k * ny),
-            );
             let adjoint = (part(h_bar, 0, m2), part(lambda, 0, qm2), part(y, 0, ny));
 
             let (mut phi, mut density, mut weight, mut w_pq) = (
@@ -529,43 +574,52 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let [skeleton, rotation, product, zc_part] = &mut parts;
             let sets = p.sets;
             let line_host = &mut bufs.line_host;
-            let cubic = |gpu: &GpuResources,
-                         (spare, work): (&mut Sigma<'_>, &mut [f64]),
-                         l: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-                         g: &mut PartMut<'_, f64>|
+            #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
+            let mut cubic = |gpu: &GpuResources,
+                             (spare, work): (&mut Sigma<'_>, &mut [f64]),
+                             l: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+                             g: &mut PartMut<'_, f64>,
+                             p_ddot: &mut [f64]|
              -> Status {
-                let l = (l.0, l.1, l.2, None);
-                match e.contraction {
-                    Contraction::Sc => qd_sc_cubic_product(
-                        gpu,
-                        &f,
-                        integrals,
-                        (spare, sets),
-                        (&e.weights, roots),
-                        (&e.w, z),
-                        BATCH,
-                        l,
-                        g,
-                        (&mut *line_host, work),
-                        &mut line,
-                    )
-                    .map(|_| ()),
-                    Contraction::Pc => qd_pc_cubic_product(
-                        gpu,
-                        &f,
-                        integrals,
-                        (spare, sets),
-                        (&e.weights, roots),
-                        (&e.w, z),
-                        (BATCH, PC_FLOOR),
-                        l,
-                        g,
-                        (&mut *line_host, &mut *host_info, work, cubic_pool),
-                        &mut line,
-                        &mut *info,
-                    )
-                    .map(|_| ()),
-                }
+                let got = match e.contraction {
+                    Contraction::Sc => {
+                        qd_sc_cubic_product(
+                            gpu,
+                            &f,
+                            integrals,
+                            (spare, sets),
+                            (&e.weights, roots),
+                            (&e.w, z),
+                            BATCH,
+                            l,
+                            g,
+                            (&mut *line_host, work),
+                            &mut line,
+                        )?
+                        .p_ddot
+                    }
+                    Contraction::Pc => {
+                        qd_pc_cubic_product(
+                            gpu,
+                            &f,
+                            integrals,
+                            (spare, sets),
+                            (&e.weights, roots),
+                            (&e.w, z),
+                            (BATCH, PC_FLOOR),
+                            l,
+                            g,
+                            (&mut *line_host, &mut *host_info, work, cubic_pool),
+                            &mut line,
+                            &mut *info,
+                        )?
+                        .p_ddot
+                    }
+                };
+                // None is asked for with no slot.
+                let asked = p_ddot.len();
+                p_ddot.copy_from_slice(&got[..asked]);
+                Ok(())
             };
             println!(
                 "the first-order adjoints: {:.1} s",
@@ -573,41 +627,105 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             );
             let clock = std::time::Instant::now();
             let zcs = part(&bufs.zcs, 0, k * m2);
-            functional(
-                &mut tenants,
-                &f,
-                manager,
-                bases,
-                held,
-                (
-                    (
-                        part(&bufs.c, 0, s.water.c.len()),
-                        part(&bufs.h_ao, 0, s.water.h.len()),
-                    ),
-                    (part(&bufs.metric, 0, q * q), part(&bufs.m1, 0, 3 * q * q)),
-                    ((&s_x, &h_x), &charges),
-                ),
-                (
-                    (integrals.0, integrals.1, roots),
-                    (&e.weights, (&mut *p.spare, sets)),
-                ),
-                adjoint,
-                first,
-                stacks,
-                zcs,
-                (&[], cubic),
-                (&mut bufs.host, &mut bufs.chunk_host, &mut bufs.work),
-                Skeleton {
-                    phi: &mut phi,
-                    density: &mut density,
-                    weight: &mut weight,
-                    w: &mut w_pq,
-                },
-                &mut raw,
-                (skeleton, rotation, product, zc_part),
-            )?;
+            macro_rules! body {
+                ($slot:expr, $product:expr, $into:expr) => {
+                    functional(
+                        &mut tenants,
+                        &f,
+                        manager,
+                        bases,
+                        held,
+                        (
+                            (
+                                part(&bufs.c, 0, s.water.c.len()),
+                                part(&bufs.h_ao, 0, s.water.h.len()),
+                            ),
+                            (part(&bufs.metric, 0, q * q), part(&bufs.m1, 0, 3 * q * q)),
+                            ((&s_x, &h_x), &charges),
+                        ),
+                        (
+                            (integrals.0, integrals.1, roots),
+                            (&e.weights, (&mut *p.spare, sets)),
+                        ),
+                        adjoint,
+                        (
+                            part(&bufs.first, 0, k * m2),
+                            part(&bufs.first, k * m2, k * qm2),
+                            part(&bufs.first, raw_at, k * ny),
+                        ),
+                        (stacks.0, stacks.1, stacks.2, stacks.3, stacks.4, $slot),
+                        zcs,
+                        (&[], $product),
+                        (&mut bufs.host, &mut bufs.chunk_host, &mut bufs.work),
+                        Skeleton {
+                            phi: &mut phi,
+                            density: &mut density,
+                            weight: &mut weight,
+                            w: &mut w_pq,
+                        },
+                        &mut raw,
+                        $into,
+                    )?;
+                };
+            }
+            body!(stacks.5, &mut cubic, (skeleton, rotation, product, zc_part));
             println!("the functional: {:.1} s", clock.elapsed().as_secs_f64());
-            Ok(Got::Parts(parts))
+            let Some((_, dirs)) = &e.slot else {
+                return Ok(Got::Parts(parts, None));
+            };
+
+            // The slot's control, along the straight set's directions.
+            let clock = std::time::Instant::now();
+            let combine = |from: &[f64]| -> Vec<f64> {
+                let l = from.len() / k;
+                let mut out = vec![0.0; 3 * l];
+                for (i, d) in dirs.iter().enumerate() {
+                    for (x, w) in d.iter().enumerate() {
+                        (out[i * l..(i + 1) * l].iter_mut())
+                            .zip(&from[x * l..(x + 1) * l])
+                            .for_each(|(o, v)| *o += w * v);
+                    }
+                }
+                out
+            };
+            let [h3, b3, c3, chunk] = &mut bufs.slot;
+            let lines = [0, 1, 2].map(|field| combine(&e.stacks[field]));
+            for (from, to) in lines.iter().zip([&mut *h3, &mut *b3, &mut *c3]) {
+                upload(held, &mut bufs.host, from, to)?;
+            }
+            let mut slot = Control {
+                product: vec![0.0; 27],
+                others: std::array::from_fn(|_| vec![0.0; k * k * k]),
+            };
+            let mut raw_3 = vec![0.0; 27];
+            let gpu = held.gpu(0);
+            product_terms(
+                gpu,
+                &f,
+                (
+                    part(h3, 0, 3 * m2),
+                    part(b3, 0, 3 * qm2),
+                    part(c3, 0, 3 * ny),
+                    None,
+                ),
+                &[],
+                |l, g, p_ddot| cubic(gpu, (&mut *p.spare, &mut bufs.work), l, g, p_ddot),
+                (chunk, &mut bufs.chunk_host),
+                (&mut raw_3, &mut slot.product),
+            )?;
+            first_order!(None);
+            #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
+            let no_lines = |gpu: &GpuResources,
+                            _: (&mut Sigma<'_>, &mut [f64]),
+                            _: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+                            g: &mut PartMut<'_, f64>,
+                            _: &mut [f64]|
+             -> Status { gpu.stream().zero(g) };
+            let mut zero = vec![0.0; k * k * k];
+            let [skeleton, rotation, zc_part] = &mut slot.others;
+            body!(None, no_lines, (skeleton, rotation, &mut zero, zc_part));
+            println!("the slot's control: {:.1} s", clock.elapsed().as_secs_f64());
+            Ok(Got::Parts(parts, Some(slot)))
         })?;
         *got.get_mut().expect("unpoisoned") = Some(seen);
         Ok(())
@@ -839,8 +957,18 @@ impl Group {
 /// # Panics
 /// If the plan fails.
 pub(crate) fn probe(p: &Point, qd: &Qd, prefix: &str, stacks: &[Vec<f64>; 5]) -> [Vec<f64>; 4] {
+    parts(p, qd, prefix, stacks).0
+}
+
+/// [`probe`]'s parts, and the weight slot's control at dynamic weights.
+fn parts(
+    p: &Point,
+    qd: &Qd,
+    prefix: &str,
+    stacks: &[Vec<f64>; 5],
+) -> ([Vec<f64>; 4], Option<Control>) {
     match run(p, qd, prefix, stacks, Task::Parts) {
-        Got::Parts(parts) => parts,
+        Got::Parts(parts, slot) => (parts, slot),
         Got::Raw(_) => unreachable!("the task is the parts"),
     }
 }
@@ -864,6 +992,14 @@ fn run(p: &Point, qd: &Qd, prefix: &str, stacks: &[Vec<f64>; 5], task: Task) -> 
         zc: qd.zc.clone(),
         stacks: stacks.clone(),
         zcs: zcx[..zcx.len() / 2].to_vec(),
+        slot: p.dynamic.map(|_| {
+            let w_dot = (0..n).flat_map(|x| {
+                let mut d = vec![0.0; n];
+                d[x] = 1.0;
+                p.along(&d).w_dot
+            });
+            (w_dot.collect(), directions(p))
+        }),
     };
     let water = p.water_at(&vec![0.0; n], p.water.c.clone());
     let plan = water::run_on(water, p.case.bases, Probe, extra);
@@ -894,16 +1030,20 @@ fn check(p: &Point, prefix: &str, contraction: Contraction) {
     for (qd, tag) in (p.qd.iter().zip(["sc", "pc"])).filter(|(qd, _)| qd.contraction == contraction)
     {
         let start = std::time::Instant::now();
-        let [skeleton, rotation, product, multiplier_zc] = probe(p, qd, prefix, &stacks);
+        let ([skeleton, rotation, product, multiplier_zc], slot) = parts(p, qd, prefix, &stacks);
         let at = format!("{prefix}{tag}");
         println!("{at}: the plan in {:.1} s", start.elapsed().as_secs_f64());
 
         let kept = kept(prefix, qd.contraction);
         let largest = |t: &[f64]| t.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         let third = array(&format!("{prefix}third_{tag}.npy"));
-        let k3 = array(&format!("{prefix}skeleton_adjoint_{tag}.npy"));
+        // The set's row and its bar, and k = 3 itself: the library's at
+        // dynamic weights, whose own error is under the others'.
+        let k3_row = array(&format!("{prefix}skeleton_adjoint_{tag}.npy"));
+        let library = slot.is_some().then(|| k3_at(p, qd));
+        let terms = 7 + usize::from(slot.is_some());
         let multiplier = array(&format!("{prefix}multiplier_{tag}.npy"));
-        let k3_rows = k3.len() / 5;
+        let k3_rows = k3_row.len() / 5;
         let json = |set: &str| -> Value {
             let at = nevpt2_cubic::path(&format!("{prefix}{set}.json"));
             serde_json::from_str(&std::fs::read_to_string(&at).expect("the set's json")).unwrap()
@@ -915,7 +1055,7 @@ fn check(p: &Point, prefix: &str, contraction: Contraction) {
         .iter()
         .map(|pair| [0, 1].map(|i| pair[i].as_f64().expect("a visibility")))
         .collect();
-        let (mut n_side, mut zc_side) = (
+        let (mut n_side, mut zc_side, mut third_side) = (
             Group {
                 name: "N's side",
                 rows: Vec::new(),
@@ -924,36 +1064,65 @@ fn check(p: &Point, prefix: &str, contraction: Contraction) {
                 name: "multiplier_zc",
                 rows: Vec::new(),
             },
+            Group {
+                name: "N‴",
+                rows: Vec::new(),
+            },
         );
+        let mut dropped = Vec::new();
         for (t, triple) in TRIPLES.iter().enumerate() {
             let d = triple.map(|i| dirs[i].as_slice());
             let through = one(d[0]) * one(d[1]) * one(d[2]);
-            let row = |term: usize, col: usize| third[(t * 7 + term) * 6 + col];
+            let row = |term: usize, col: usize| third[(t * terms + term) * 6 + col];
             // e_corr (2) and phi (6), each value then error.
             let want = row(2, 0) + row(6, 0);
-            let mine =
-                contract(&skeleton, d) + contract(&rotation, d) + contract(&product, d) + k3[t];
+            let (k3, k3_bar) = match &library {
+                Some(phi) => (contract(phi, d), 0.0),
+                None => (k3_row[t], k3_row[k3_rows + t]),
+            };
+            let mine = contract(&skeleton, d) + contract(&rotation, d) + contract(&product, d) + k3;
             let kept_n = kept * (largest(&skeleton) + largest(&rotation) + largest(&product));
-            let bar = 2.0 * (row(2, 1) + row(6, 1) + k3[k3_rows + t]) + kept_n * through;
+            let bar = 2.0 * (row(2, 1) + row(6, 1) + k3_bar) + kept_n * through;
             let straight = array(&format!("{prefix}straight_{tag}.npy"));
             println!(
                 "{at} triple {t}: skeleton_second {:.6e}, rotation {:.6e}, product {:.6e} (the \
-                 straight third {:.6e} ± {:.1e}), k3 {:.6e}; e_corr {:.6e}, phi {:.6e}",
+                 straight third {:.6e} ± {:.1e}), k3 {k3:.6e} (the row's {:.6e} ± {:.1e}); e_corr {:.6e}, phi {:.6e}",
                 contract(&skeleton, d),
                 contract(&rotation, d),
                 contract(&product, d),
                 straight[t * 6],
                 straight[t * 6 + 1],
-                k3[t],
+                k3_row[t],
+                k3_row[k3_rows + t],
                 row(2, 0),
                 row(6, 0)
             );
             let seen = |term: &str| over_error(&third_record, term, t) >= VISIBLE;
+            if let Some(slot) = &slot {
+                let [x, y, z] = *triple;
+                let [skeleton, rotation, _] = &slot.others;
+                let without =
+                    contract(skeleton, d) + contract(rotation, d) + slot.product[9 * x + 3 * y + z];
+                dropped.push(("N's side", t, without + k3 - want, bar));
+                // N‴ alone against the straight set's row.
+                let (value, error) = (straight[t * 6], straight[t * 6 + 1]);
+                let bar = 2.0 * error;
+                let without = slot.product[9 * x + 3 * y + z];
+                dropped.push(("N‴", t, without - value, bar));
+                let visible = value.abs() >= VISIBLE * error;
+                third_side
+                    .rows
+                    .push((contract(&product, d), value, bar, visible));
+            }
             n_side
                 .rows
                 .push((mine, want, bar, seen("e_corr") && seen("phi")));
             let (f_value, f_error) = (multiplier[t * 11 + 5], multiplier[t * 11 + 6]);
             let bar = 2.0 * f_error + kept * largest(&multiplier_zc) * through;
+            if let Some(slot) = &slot {
+                let without = contract(&slot.others[2], d);
+                dropped.push(("multiplier_zc", t, without - f_value, bar));
+            }
             zc_side.rows.push((
                 contract(&multiplier_zc, d),
                 f_value,
@@ -963,6 +1132,23 @@ fn check(p: &Point, prefix: &str, contraction: Contraction) {
         }
         n_side.hold(&at);
         zc_side.hold(&at);
+        if slot.is_some() {
+            third_side.hold(&at);
+        }
+        let mut third_seen = 0;
+        for (name, t, miss, bar) in dropped {
+            let over = miss.abs() / bar;
+            println!("{at} {name} triple {t} without the slot: off {miss:.3e}, {over:.2} bars");
+            assert!(
+                name != "multiplier_zc" || over > VISIBLE,
+                "{at} {name} triple {t}: without the weight slot it is off by {over:.2} bars alone"
+            );
+            third_seen += usize::from(name == "N‴" && over > VISIBLE);
+        }
+        assert!(
+            slot.is_none() || third_seen > 0,
+            "{at} N‴: no row tells the weight slot's absence"
+        );
     }
 }
 
@@ -1156,4 +1342,16 @@ fn the_qd_functional_side_at_equal_weights_is_the_harnesss_pc() {
         return;
     }
     check(&Point::equal(), "qd_equal_", Contraction::Pc);
+}
+
+/// Check (a) and the slot's control at the dynamic-weight point (the
+/// module's doc), SC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_functional_side_at_dynamic_weights_is_the_harnesss_sc() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&Point::dynamic(), "qd_dynamic_", Contraction::Sc);
 }

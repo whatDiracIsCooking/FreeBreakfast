@@ -202,6 +202,7 @@ impl Step<Run<Got, Job>> for Probe {
                 part(&bufs.stacks[0], 0, n * m2),
                 part(&bufs.stacks[1], 0, n * qm2),
                 part(&bufs.stacks[2], 0, n * dim),
+                None,
             );
             let integrals = (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2));
             let (vector, z) = (part(&bufs.vector, 0, dim), part(&bufs.z, 0, m2));
@@ -221,7 +222,8 @@ impl Step<Run<Got, Job>> for Probe {
                 &f,
                 stacks,
                 &[],
-                |line, product| {
+                |(h, b, c, _), product, _| {
+                    let line = (h, b, c);
                     match job.contraction {
                         Contraction::Sc => {
                             sc_cubic_product(
