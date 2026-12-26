@@ -1,0 +1,19 @@
+[package]
+name = "fb-step-overlap"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The class walks' fetch of B's rows and drain of the bars, serial as fb-mcscf has them against the bus and the host's add run beside the kernels, at the L-RSB step's tiles, in one process"
+
+[dependencies]
+# The error value.
+fb-core = { path = "../../core/host" }
+# The ledger, the budget's buffers, the streams and the gemms.
+fb-core-gpu = { path = "../../core/gpu" }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
