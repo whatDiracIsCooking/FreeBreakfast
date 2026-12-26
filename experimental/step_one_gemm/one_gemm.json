@@ -1,0 +1,310 @@
+{
+ "decapentaene": {
+  "cuda": {
+   "runs": {
+    "old": {
+     "execute": 27.8395,
+     "calls": 68478,
+     "syncs": 9483,
+     "peak": "4.90 GiB",
+     "sampled_mib": 6424,
+     "load": [
+      4.1118,
+      3.4849
+     ],
+     "counts": "Counts: 3 CASSCF macro iterations, 9 orbital Hessian products, 150 J/K passes, 544 sigmas in the CASSCF's CI-response solves and 1498 in the Z-vectors', 6, 7, 7 Z-vector products (state 0, state 1, h_PQ), 68478 calls, 9483 syncs. Load average at the start 4.1."
+    },
+    "new": {
+     "execute": 26.5171,
+     "calls": 68495,
+     "syncs": 9485,
+     "peak": "4.90 GiB",
+     "sampled_mib": 6424,
+     "load": [
+      4.1392,
+      3.8301
+     ],
+     "counts": "Counts: 3 CASSCF macro iterations, 9 orbital Hessian products, 150 J/K passes, 544 sigmas in the CASSCF's CI-response solves and 1499 in the Z-vectors', 6, 7, 7 Z-vector products (state 0, state 1, h_PQ), 68495 calls, 9485 syncs. Load average at the start 4.1."
+    }
+   },
+   "walks": {
+    "sr backwards": [
+     {
+      "s": 1.035,
+      "syncs": 58.0,
+      "calls": 1192.0,
+      "gemm_batched": 12.0,
+      "computed": 0.0197
+     },
+     {
+      "s": 1.0484,
+      "syncs": 58.0,
+      "calls": 1192.0,
+      "gemm": 12.0
+     }
+    ],
+    "si backwards": [
+     {
+      "s": 1.0552,
+      "syncs": 58.0,
+      "calls": 1824.0,
+      "gemm_batched": 12.0,
+      "computed": 0.0038
+     },
+     {
+      "s": 1.0621,
+      "syncs": 58.0,
+      "calls": 1824.0,
+      "gemm": 12.0
+     }
+    ],
+    "sij backwards": [
+     {
+      "s": 0.4274,
+      "syncs": 42.0,
+      "calls": 1560.0,
+      "gemm_batched": 12.0,
+      "computed": 0.0119
+     },
+     {
+      "s": 0.2169,
+      "syncs": 42.0,
+      "calls": 1560.0,
+      "gemm": 12.0
+     }
+    ],
+    "sir backwards": [
+     {
+      "s": 0.4343,
+      "syncs": 58.0,
+      "calls": 2080.0,
+      "gemm_batched": 40.0,
+      "computed": 0.0926
+     },
+     {
+      "s": 0.3308,
+      "syncs": 58.0,
+      "calls": 2080.0,
+      "gemm": 40.0
+     }
+    ],
+    "srs backwards": [
+     {
+      "s": 0.3854,
+      "syncs": 42.0,
+      "calls": 648.0,
+      "gemm_batched": 12.0,
+      "computed": 0.3139
+     },
+     {
+      "s": 0.2895,
+      "syncs": 42.0,
+      "calls": 648.0,
+      "gemm": 12.0
+     }
+    ],
+    "srsi backwards": [
+     {
+      "s": 2.6116,
+      "syncs": 48.0,
+      "calls": 772.0,
+      "gemm_batched": 88.0,
+      "computed": 0.9863
+     },
+     {
+      "s": 1.6057,
+      "syncs": 48.0,
+      "calls": 772.0,
+      "gemm": 88.0
+     }
+    ],
+    "sijr backwards": [
+     {
+      "s": 0.3457,
+      "syncs": 42.0,
+      "calls": 514.0,
+      "gemm_batched": 28.0,
+      "computed": 0.0973
+     },
+     {
+      "s": 0.32,
+      "syncs": 42.0,
+      "calls": 514.0,
+      "gemm": 28.0
+     }
+    ],
+    "sijrs backwards": [
+     {
+      "s": 0.7812,
+      "syncs": 10.0,
+      "calls": 72.0,
+      "gemm_batched": 20.0,
+      "computed": 0.0097
+     },
+     {
+      "s": 0.8173,
+      "syncs": 10.0,
+      "calls": 72.0,
+      "gemm": 20.0
+     }
+    ]
+   },
+   "gradient": 0.0,
+   "coupling": 0.0
+  }
+ },
+ "lrsb-cas10": {
+  "cuda": {
+   "runs": {
+    "old": {
+     "execute": 735.7529,
+     "calls": 311224,
+     "syncs": 118367,
+     "peak": "7.81 GiB",
+     "sampled_mib": 9427,
+     "load": [
+      2.2241,
+      1.8486
+     ],
+     "counts": "Counts: 4 CASSCF macro iterations, 20 orbital Hessian products, 295 J/K passes, 1186 sigmas in the CASSCF's CI-response solves and 2192 in the Z-vectors', 10, 10, 13 Z-vector products (state 0, state 1, h_PQ), 311224 calls, 118367 syncs. Load average at the start 2.2."
+    },
+    "new": {
+     "execute": 669.787,
+     "calls": 311224,
+     "syncs": 118367,
+     "peak": "7.81 GiB",
+     "sampled_mib": 9428,
+     "load": [
+      4.189,
+      2.1113
+     ],
+     "counts": "Counts: 4 CASSCF macro iterations, 20 orbital Hessian products, 295 J/K passes, 1186 sigmas in the CASSCF's CI-response solves and 2192 in the Z-vectors', 10, 10, 13 Z-vector products (state 0, state 1, h_PQ), 311224 calls, 118367 syncs. Load average at the start 4.2."
+    }
+   },
+   "walks": {
+    "sr backwards": [
+     {
+      "s": 1.3064,
+      "syncs": 58.0,
+      "calls": 1192.0,
+      "gemm_batched": 12.0,
+      "computed": 0.1341
+     },
+     {
+      "s": 1.2882,
+      "syncs": 58.0,
+      "calls": 1192.0,
+      "gemm": 12.0
+     }
+    ],
+    "si backwards": [
+     {
+      "s": 1.1171,
+      "syncs": 58.0,
+      "calls": 1824.0,
+      "gemm_batched": 12.0,
+      "computed": 0.0269
+     },
+     {
+      "s": 1.1234,
+      "syncs": 58.0,
+      "calls": 1824.0,
+      "gemm": 12.0
+     }
+    ],
+    "sij backwards": [
+     {
+      "s": 1.8528,
+      "syncs": 42.0,
+      "calls": 1560.0,
+      "gemm_batched": 12.0,
+      "computed": 0.2368
+     },
+     {
+      "s": 0.7849,
+      "syncs": 42.0,
+      "calls": 1560.0,
+      "gemm": 12.0
+     }
+    ],
+    "sir backwards": [
+     {
+      "s": 6.4447,
+      "syncs": 214.0,
+      "calls": 2248.0,
+      "gemm_batched": 132.0,
+      "computed": 1.7977
+     },
+     {
+      "s": 4.2784,
+      "syncs": 214.0,
+      "calls": 2248.0,
+      "gemm": 132.0
+     }
+    ],
+    "srs backwards": [
+     {
+      "s": 9.6785,
+      "syncs": 88.0,
+      "calls": 894.0,
+      "gemm_batched": 32.0,
+      "computed": 5.7813
+     },
+     {
+      "s": 4.8967,
+      "syncs": 88.0,
+      "calls": 894.0,
+      "gemm": 32.0
+     }
+    ],
+    "srsi backwards": [
+     {
+      "s": 157.406,
+      "syncs": 4261.0,
+      "calls": 9248.0,
+      "gemm_batched": 3360.0,
+      "computed": 51.328
+     },
+     {
+      "s": 110.0429,
+      "syncs": 4261.0,
+      "calls": 9248.0,
+      "gemm": 3360.0
+     }
+    ],
+    "sijr backwards": [
+     {
+      "s": 17.8887,
+      "syncs": 327.0,
+      "calls": 1177.0,
+      "gemm_batched": 152.0,
+      "computed": 5.4254
+     },
+     {
+      "s": 12.495,
+      "syncs": 327.0,
+      "calls": 1177.0,
+      "gemm": 152.0
+     }
+    ],
+    "sijrs backwards": [
+     {
+      "s": 144.3786,
+      "syncs": 3249.0,
+      "calls": 4061.0,
+      "gemm_batched": 1672.0,
+      "computed": 4.3223
+     },
+     {
+      "s": 144.1064,
+      "syncs": 3249.0,
+      "calls": 4061.0,
+      "gemm": 1672.0
+     }
+    ]
+   },
+   "gradient": 0.0,
+   "coupling": 0.0
+  }
+ }
+}
