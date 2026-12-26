@@ -32,6 +32,8 @@
 //! - **The residuals' share** ([`residual_estimate`]): S = 3 τ ‖A⁻¹‖ (2 +
 //!   ‖(Z, z)‖) max|H|, τ the CP columns' tolerance plus the point's ‖g‖,
 //!   ‖(Z, z)‖ the state's multipliers.
+//! - **The W‴ term** ([`weight_third`]): eq. dw3's Σ_r b_r Σ_stu W‴_rstu
+//!   D_A E_s D_B E_t D_C E_u, b = −μ, from the point's scalars alone.
 
 #![allow(
     clippy::disallowed_macros,
@@ -41,6 +43,7 @@
 
 use std::collections::HashMap;
 
+use fb_mcscf::dynamic_weights::{DynamicWeights, Jet};
 use fb_mcscf::nevpt2::cubic::eigenvalue::{EigenvalueThird, eigenvalue_third};
 
 use super::super::super::water::{self, Multipliers};
@@ -247,6 +250,36 @@ pub fn pair_bound(m: usize, (phi, chi): (f64, f64), (dh, dh_ab, de): (f64, f64, 
     let m = m as f64;
     6.0 * m * (m - 1.0) * (3.0 * phi * phi * dh + 2.0 * phi.powi(3) * de)
         + 6.0 * (m - 1.0) * (phi * dh_ab + chi * (dh + phi * de))
+}
+
+/// Eq. dw3's W‴ term along `dirs` (the module's "The W‴ term") at the
+/// roots' `energies`, the weights' multiplier `mu` and each root's
+/// dE_s/dR_A `total` (`A R + s`, R roots).
+pub fn weight_third(
+    weights: DynamicWeights,
+    (energies, mu, total): (&[f64], &[f64], &[f64]),
+    dirs: [&[f64]; 3],
+) -> f64 {
+    let n = energies.len();
+    let along = |d: &[f64]| -> Vec<f64> {
+        (0..n)
+            .map(|s| d.iter().zip(total.chunks(n)).map(|(x, e)| x * e[s]).sum())
+            .collect()
+    };
+    let [x, y, z] = dirs.map(along);
+    let zero = vec![0.0; n];
+    let zero = zero.as_slice();
+    let jet = Jet {
+        x: x.as_slice(),
+        y: &y,
+        z: &z,
+        xy: zero,
+        xz: zero,
+        yz: zero,
+        xyz: zero,
+    };
+    let w = weights.jet(energies, &jet).xyz;
+    -mu.iter().zip(&w).map(|(m, w)| m * w).sum::<f64>()
 }
 
 /// S at `p` under `qd` (the module's "The residuals' share"), ‖A⁻¹‖

@@ -866,7 +866,7 @@ const QD_DYNAMIC_ARRAYS: [(&str, &str, Layout); 16] = [
 
 /// The QD point at dynamic weights' arrays with no bar of their own or no
 /// contraction's tag, as [`WITHOUT_BARS`].
-const QD_DYNAMIC_WITHOUT_BARS: [(&str, &str); 6] = [
+const QD_DYNAMIC_WITHOUT_BARS: [(&str, &str); 7] = [
     (
         "qd_dynamic_point_fd.npy",
         "a five-point difference of the inputs, t_A's check, no bar",
@@ -889,6 +889,11 @@ const QD_DYNAMIC_WITHOUT_BARS: [(&str, &str); 6] = [
         "qd_dynamic_couplings_control_",
         "h^AB_PQ's ladders at the weights held, the second's layout; its separation from \
          h^AB_PQ is its own set's check",
+    ),
+    (
+        "qd_dynamic_couplings_row_",
+        "the row (e, e, v)'s first and second ladders, each rung's; their bars the record's σ \
+         through the Richardson step, which the total's row carries",
     ),
     (
         "qd_dynamic_scalars_",
@@ -1052,14 +1057,14 @@ const QD_DYNAMIC_INVISIBLE: [Invisible; 4] = [
     Invisible {
         name: "qd_dynamic_total_sc[0]",
         set: "qd_dynamic_total",
-        at: "/sc/rows/0/visibility",
+        at: "/sc/rows/2/visibility",
         why: "E_P^abv's bar is the multiplier term's, the committed λ^d's bars through \
               |R_ab g|; the record's rows name the term and eq. qd3's invisible",
     },
     Invisible {
         name: "qd_dynamic_total_pc[0]",
         set: "qd_dynamic_total",
-        at: "/pc/rows/0/visibility",
+        at: "/pc/rows/2/visibility",
         why: "E_P^abv's bar is the multiplier term's, the committed λ^d's bars through \
               |R_ab g|; the record's rows name the term and eq. qd3's invisible",
     },

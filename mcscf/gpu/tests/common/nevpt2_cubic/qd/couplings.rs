@@ -288,7 +288,16 @@ pub fn held(p: &Point, r: &[f64]) -> Geometry {
 /// # Panics
 /// [`at`]'s, or if a Lagrangian or a pass fails.
 pub fn numerators(p: &Point) -> (Geometry, Vec<Numerator>) {
-    run(p, &vec![0.0; p.coordinates()], (true, p.dynamic))
+    numerators_at(p, &vec![0.0; p.coordinates()])
+}
+
+/// [`numerators`] at R₀ + `r`, each pair's W^QQ′ held at R₀'s: the
+/// gradient of 𝓔[W^QQ′] there, whose first difference is h^AB_QQ′.
+///
+/// # Panics
+/// [`numerators`]'.
+pub fn numerators_at(p: &Point, r: &[f64]) -> (Geometry, Vec<Numerator>) {
+    run(p, r, (true, p.dynamic))
 }
 
 fn run(
