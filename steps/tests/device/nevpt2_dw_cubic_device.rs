@@ -6,9 +6,8 @@
 //! `examples/qd_nevpt2_dw_cubic.toml`.
 //!
 //! - **`qd_nevpt2_cubic_device`'s checks** at that point but its two of
-//!   `df_cubic`'s: the total along
-//!   `qd_dynamic_total`'s three rows, without eq. qd3's terms, and without
-//!   the W‴ term, which the third row sees.
+//!   `df_cubic`'s: the total along `qd_dynamic_total`'s three rows, without
+//!   eq. qd3's terms, and without the W‴ term, which the third row sees.
 //! - **`cubic.json`** with β, the converged weights, the mix and max |μ^A|.
 //! - **At W′ = W″ = W‴ = 0** (`fb_steps::DYNAMIC_CORRECTIONS_OFF`): the
 //!   total is the fixed-weight cubic's at the control's converged weights,
@@ -68,7 +67,7 @@ fn the_dynamic_qd_cubic_example_is_its_directional_total() {
         at: "qd_dynamic",
         controls: &["term_eigen"],
         response: ["max_theta_response", "max_zeta_response"],
-        translates: false,
+        translates: true,
         names: &TERMS,
         dynamic: true,
     });

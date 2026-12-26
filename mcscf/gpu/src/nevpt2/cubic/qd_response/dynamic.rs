@@ -144,7 +144,7 @@ impl Dynamic<'_> {
             &moving,
             (z_o, z_c, theta),
             (sigma, sets),
-            (scratch, &mut host.b_line),
+            (scratch, &mut host.b_line, &mut host.b_turned),
             end,
         )
     }
