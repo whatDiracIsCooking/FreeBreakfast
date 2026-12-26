@@ -23,6 +23,7 @@ use serde_json::{Map, json};
 
 use super::response::Nevpt2CubicResponseStep;
 use super::skeleton::Nevpt2CubicSkeletonStep;
+use super::terms::{QD_DYNAMIC_TERMS, QD_TERMS, TERMS};
 use crate::bus::{MainBus, Shared};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::cubic::roots::CasscfCubicRootsStep;
@@ -42,84 +43,18 @@ use crate::steps::nevpt2::response::derivative_state;
 /// The view `Cubic<Casscf>`'s body reads through.
 type CubicView<'v, 'a> = &'v View<'a, MainBus, Cubic<Casscf>>;
 
-/// The terms of "One root, assembled", in the order the `Output` holds
-/// them under `[cubic] terms`: `cubic.json`'s `terms` keys.
-pub(crate) const TERMS: [&str; 10] = [
-    "e3",
-    "skeleton",
-    "cas",
-    "z_terms",
-    "skeleton_second",
-    "rotation",
-    "product",
-    "koo_rows",
-    "multiplier_z",
-    "multiplier_zc",
-];
-
-/// [`TERMS`]' files, `cubic_<term>.npy`.
-pub(crate) const FILES: [&str; 10] = [
-    "cubic_e3.npy",
-    "cubic_skeleton.npy",
-    "cubic_cas.npy",
-    "cubic_z_terms.npy",
-    "cubic_skeleton_second.npy",
-    "cubic_rotation.npy",
-    "cubic_product.npy",
-    "cubic_koo_rows.npy",
-    "cubic_multiplier_z.npy",
-    "cubic_multiplier_zc.npy",
-];
-
-/// A QD state's terms ("A QD state"), in the same order: `term_eigen` eq.
-/// qd3's terms past term (i).
-pub(crate) const QD_TERMS: [&str; 15] = [
-    "e3",
-    "skeleton",
-    "e_rho_2",
-    "e_rho_1",
-    "e_rho_0",
-    "z_terms",
-    "koo_rows",
-    "multiplier_z",
-    "zeta_hessian",
-    "zeta_third",
-    "skeleton_second",
-    "rotation",
-    "product",
-    "multiplier_zc",
-    "term_eigen",
-];
-
-/// [`QD_TERMS`]' files.
-pub(crate) const QD_FILES: [&str; 15] = [
-    "cubic_e3.npy",
-    "cubic_skeleton.npy",
-    "cubic_e_rho_2.npy",
-    "cubic_e_rho_1.npy",
-    "cubic_e_rho_0.npy",
-    "cubic_z_terms.npy",
-    "cubic_koo_rows.npy",
-    "cubic_multiplier_z.npy",
-    "cubic_zeta_hessian.npy",
-    "cubic_zeta_third.npy",
-    "cubic_skeleton_second.npy",
-    "cubic_rotation.npy",
-    "cubic_product.npy",
-    "cubic_multiplier_zc.npy",
-    "cubic_term_eigen.npy",
-];
-
 /// `Cubic<Casscf>`'s budget beside `[nevpt2]`: `Cubic<Scf>`'s at root 0
-/// or the QD state, under `[cubic] terms` [`TERMS`]' or [`QD_TERMS`]'
-/// arrays.
+/// or the QD state, under `[cubic] terms` [`TERMS`]', [`QD_TERMS`]' or
+/// [`QD_DYNAMIC_TERMS`]' arrays.
 ///
 /// # Errors
 /// `Cubic<Scf>`'s.
 pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOutput> {
-    let names: &[_] = match shared.options::<CasscfStep>().nroots {
-        1 => &TERMS,
-        _ => &QD_TERMS,
+    let casscf = shared.options::<CasscfStep>();
+    let names: &[_] = match (casscf.nroots, casscf.dynamic_weights_beta) {
+        (1, _) => &TERMS,
+        (_, None) => &QD_TERMS,
+        (_, Some(_)) => &QD_DYNAMIC_TERMS,
     };
     let root = derivative_state(&shared.config);
     budgeted(shared, budget, (None, Some(root)), names)
@@ -133,9 +68,10 @@ pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOu
 ///       + koo_rows + multiplier_z + multiplier_zc
 /// ```
 ///
-/// and of QD state P of a state average, SC's or PC's, [`QD_TERMS`]' sum: term
-/// (i) at W^P, `e3` at ρ's relaxed density and the response's twelve
-/// parts, and `term_eigen` ([`eigen`]).
+/// and of QD state P of a state average, SC's or PC's, [`QD_TERMS`]' sum, at
+/// dynamic weights [`QD_DYNAMIC_TERMS`]': term (i) at W^P, `e3` at ρ's, or
+/// the mix v's, relaxed density and the response's twelve parts, and
+/// `term_eigen` ([`eigen`]).
 ///
 /// `e3` `DfCubic<Casscf>`'s, `skeleton` `nevpt2_cubic_skeleton`'s, each
 /// taken into the coordinates' span on every index where `[hessian]
@@ -309,11 +245,17 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
         for (key, value) in [
             ("max_theta_response", response.max_theta()),
             ("max_zeta_response", response.max_zeta()),
+            ("max_mu_response", response.max_mu()),
         ] {
             if let Some(value) = value {
                 keys.insert(key.to_owned(), json!(value));
             }
         }
+    }
+    if let Some((beta, weights, mix)) = n.qd.as_ref().and_then(|qd| qd.dynamic.as_ref()) {
+        keys.insert("dynamic_weights_beta".to_owned(), json!(beta));
+        keys.insert("weights".to_owned(), json!(weights));
+        keys.insert("mix".to_owned(), json!(mix));
     }
     let own = match n.contraction {
         Contraction::Sc => [
@@ -375,7 +317,8 @@ pub(crate) fn cubic_steps(shared: &Shared) -> Vec<&'static str> {
     }
     let casscf = shared.options::<CasscfStep>();
     let dynamic = casscf.nroots > 1 && casscf.dynamic_weights_beta.is_some();
-    let mut steps = Vec::from([Nevpt2CubicSkeletonStep::NAME, Nevpt2CubicResponseStep::NAME]);
+    let mut steps = Vec::new();
     steps.extend(dynamic.then_some(<CasscfCubicRootsStep as Step<MainBus>>::NAME));
+    steps.extend([Nevpt2CubicSkeletonStep::NAME, Nevpt2CubicResponseStep::NAME]);
     steps
 }

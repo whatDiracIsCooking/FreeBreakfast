@@ -490,6 +490,15 @@ Its caller takes ẇ from `qd_dynamic::Rates::slot` for the Hessian product
 of the first-order adjoints too. Two converged weights that agree are
 refused before either side runs.
 
+**The pieces in one plan** are `qd_response`'s, as at fixed weights, with
+`qd_response::Dynamic`'s scalars beside: μ^A and the Woodbury step in the
+transposed solve, `qd_dynamic::body` in `qd_body`'s place, and in b^A's
+x rows the weights' share (`qd_weight_share`)
+Σ_s (ρ_s + q_s) D_A g_s + Σ_s q̇^A_s g_s + Σ_r ẇ^A_r ∂_x(z·g_r),
+q = W′ᵀ b, its CI rows off every root, ½ [K(Z), G_r] on its orbital rows and none
+on κ_oo's: Z's share takes D_A g_SA = 0, at fixed ω −Σ_r ẇ^A_r g_r. The parts keep the ẇ products with D g_r apart
+(`dynamic_cross`) from eq. dw3's rank-`nroots` ones (`dynamic_third`).
+
 **The body's CASSCF side** (`qd_dynamic::casscf`) takes every scalar
 along κ_nr in the global frame, as `casscf_cubic_roots` gives them beside
 a QD `[nevpt2]`, unconverted: D_AB E_s, and D_AB a_r over Y = [Λ, 0] at
@@ -674,7 +683,7 @@ plan's other steps past the CASSCF, as the Hessian's. Each body is
 |---|---|---|
 | `[cubic]` beside `[nevpt2]` | | The SC- or PC-NEVPT2 cubic (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[cubic] root`, at fixed or dynamic weights: `load` and `write` its files, `cubic.npy` and `cubic.json`, written by default ([`step_files.md`](step_files.md), "Files") |
 | `[cubic] root` | 0 | Without `quasi_degenerate`, 0 alone; with it the QD state, H_eff's eigenvalues ascending; past the last, or other than a `[hessian] root` or `[gradient] root` beside it, `InvalidConfig` at its line |
-| `[cubic] terms` | `false` | Write each part of "One root, assembled" beside the sum, `cubic_<term>.npy`, and their norms in `cubic.json`'s `terms`: `e3`, `skeleton`, `cas`, `z_terms`, `skeleton_second`, `rotation`, `product`, `koo_rows`, `multiplier_z`, `multiplier_zc`; at a QD state `e_rho_2`, `e_rho_1` and `e_rho_0` in `cas`' place, `zeta_hessian`, `zeta_third` and `term_eigen` too, and `dynamic_third` at dynamic weights |
+| `[cubic] terms` | `false` | Write each part of "One root, assembled" beside the sum, `cubic_<term>.npy`, and their norms in `cubic.json`'s `terms`: `e3`, `skeleton`, `cas`, `z_terms`, `skeleton_second`, `rotation`, `product`, `koo_rows`, `multiplier_z`, `multiplier_zc`; at a QD state `e_rho_2`, `e_rho_1` and `e_rho_0` in `cas`' place, `zeta_hessian`, `zeta_third` and `term_eigen` too, and at dynamic weights `dynamic_cross` and `dynamic_third` in the ζ parts' places |
 | `[nevpt2_cubic_skeleton]`, `[nevpt2_cubic_response]` | | Each step's table, `load` and `write` alone, its files off by default |
 | `[hessian] pc_floor` | 1e-10 | PC's floor for every part of the cubic too, one floor a run; `[cubic]` has no floor of its own |
 | `[casscf] response_tolerance` | 1e-10 | Every CP column's and multiplier response's; the cubic's steps request it at 1e-10 or under ("The residuals") |
@@ -694,9 +703,10 @@ PC-QD state's `ket_kept` and `ket_lift_step` among them), with
 `max_zc_response` (max \|z^c,A\|), and at a QD state `state`, `w`, `rho`,
 `eigenvalues`, the Hessian's own `gaps` and the divisions' rates (`phi`,
 `chi`, `max_theta` over every pair, `max_theta_response`, at an equal pair
-`max_zeta_response`).
-**Not built**, `Unsupported` at the same line: a QD state's at dynamic
-weights.
+`max_zeta_response`), at dynamic weights `dynamic_weights_beta`, the
+converged `weights`, the `mix` v and `max_mu_response` (max \|μ^A\|).
+**Not built**, `Unsupported` at the same line: a PC-QD state's at
+dynamic weights.
 
 ## What it holds
 
@@ -745,6 +755,7 @@ record.
 | Its CASSCF side at dynamic weights (`qd_dynamic::casscf`) and the library's k = 3 against `third`'s rows but `e_corr` and `phi`, and `multiplier`'s `cas` share; without the cross terms or `dynamic_third` past the bar, both too small at this point for ten times it | the CASSCF side's less the k = 3 row's, S at ‖J⁻ᵀ‖ | the same | #7172 |
 | The QD body's total (`qd_body`) and k = 3 along the directional reference's rows, against aᵀ R(v) b less eq. qd3's terms | the total's row: twice R(v)'s bar and the pair bound, plus S and the k = 3 rows' bars; under PC plus ε / kept of the largest element | the energies' own error; the fixtures' | #5246 |
 | The QD pieces in one plan (`qd_response`) at its own responses: b^A, z^c,A and (Z, {z_r}, Θ)^A against the committed sets; the total as the row above, N's k = 3 `adjoint_xyz`'s | each set's own case's; the row above's less N's k = 3 row's bar | the fixtures' and the energies' own errors | #7168 |
+| The same at dynamic weights, μ^A too, against `qd_dynamic`'s sets; the total and the W‴ control as the row below | each set's own case's; the row below's | the same | #5254 |
 | The QD body's total at dynamic weights (`qd_dynamic::body`) and the library's k = 3 along `qd_dynamic_total`'s three rows, against aᵀ R(v) b less eq. qd3's terms; without the W‴ term at the third, more than ten times the bar off | twice R(v)'s bar and the pair bound, plus S | the energies' own error | #5249 |
 | k = 3 at a QD state's N adjoint, `adjoint_xyz`, along the QD points' five k = 3 rows | the rows' ladders' bars | the rows' rounding, 1.375 σ / h³ | #5246 |
 | The QD body's total against its sides' own calls summed, in one plan | as one root's, the parts' bars added; under PC without `z_terms`' summation bound, under its ε / kept | round-off, the same terms in another order | #5246 |

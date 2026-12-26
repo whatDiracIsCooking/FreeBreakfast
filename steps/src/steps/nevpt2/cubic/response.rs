@@ -22,6 +22,7 @@ use super::tenants::{Bodies, layout};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::cubic::roots::CasscfCubicRootsStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::cubes::cube_files;
@@ -37,11 +38,12 @@ use crate::steps::nevpt2::tenants::space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod body;
+mod dynamic;
 mod output;
 mod refusal;
 
 pub use output::Nevpt2CubicResponseOutput;
-use output::{Host, PARTS, QD_PARTS, Report, part_files};
+use output::{Host, PARTS, QD_DYNAMIC_PARTS, QD_PARTS, Report, part_files};
 
 /// The step's record.
 const RECORD: &str = "nevpt2_cubic_response.json";
@@ -72,6 +74,14 @@ const RECORD: &str = "nevpt2_cubic_response.json";
 ///    past [`POPULATED`](fb_mcscf::nevpt2::sc_hvp::POPULATED) of the
 ///    coordinates' largest population scale, every such coordinate named
 ///    by its Cartesian or its index in `[hessian] coordinates`.
+///
+/// At a QD state the body is
+/// [`qd_response`](fb_mcscf::nevpt2::cubic::qd_response::qd_response()), and
+/// with `[casscf] dynamic_weights_beta` it takes `casscf_cubic_roots`'
+/// D_x E_s, D_xy E_s and D_xy a_r and `nevpt2_response`'s a_r, p_r and g_r
+/// too (the `dynamic` module; `docs/nevpt2_cubic.md`, "Dynamic weights"),
+/// refusing two converged weights that agree and one under the floor
+/// before its own device work.
 ///
 /// The Hessian's refusals stand before it: its product walks the same
 /// tangents, and under PC its kept floor and Schur lift are read in its
@@ -106,6 +116,7 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
         Nevpt2ResponseStep,
         Nevpt2HessianResponseStep,
         Option<Nevpt2EigenvectorResponseStep>,
+        Option<CasscfCubicRootsStep>,
     );
     type Request = ();
 
@@ -207,8 +218,12 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
                     (k, x),
                     (d.n_ao, &f),
                     (count, r, dim),
+                    dynamic(&shared.config),
                 )),
-                &QD_PARTS,
+                match dynamic(&shared.config) {
+                    true => &QD_DYNAMIC_PARTS,
+                    false => &QD_PARTS,
+                },
                 match pc {
                     None => qd_sc_hessian_product_pool(&f.counts, r).collect(),
                     Some(_) => qd_pc_cubic_product_pool(&f.counts, r).collect(),
@@ -269,6 +284,12 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
     }
 }
 
+/// Whether the run's is a state average at dynamic weights.
+fn dynamic(config: &Config) -> bool {
+    let casscf = config.options::<CasscfStep>();
+    casscf.nroots > 1 && casscf.dynamic_weights_beta.is_some()
+}
+
 /// The k coordinates, the pairs' count and the (Z, z) rows, the count,
 /// every root's determinants and the pairs of roots, of the run's
 /// `[casscf]`, for the files' shapes before setup's space.
@@ -289,7 +310,7 @@ fn shape(config: &Config, dims: &Dims) -> (usize, usize, usize) {
 
 /// `nevpt2_cubic_response.json`, the three arrays, each `k × rows` in C
 /// order as held, and the parts, a cube's file each
-/// ([`cube_files`]) by its name in `PARTS` or `QD_PARTS` (the parent module's "Its
+/// ([`cube_files`]) by its name in `PARTS`, `QD_PARTS` or `QD_DYNAMIC_PARTS` (the parent module's "Its
 /// files").
 impl Entry for Nevpt2CubicResponseStep {
     type Options = crate::StepTable;
@@ -319,7 +340,7 @@ impl Entry for Nevpt2CubicResponseStep {
             File::host("nevpt2_cubic_response_z.npy", Vec::from([k, rows]), true, z),
         ]);
         let quasi = config.options::<CasscfStep>().nroots > 1;
-        files.extend(cube_files(dims, part_files(quasi)));
+        files.extend(cube_files(dims, part_files((quasi, dynamic(config)))));
         files
     }
 

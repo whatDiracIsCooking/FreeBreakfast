@@ -26,8 +26,11 @@
 //!   Along each row the eigenvalue terms are the harness's within its pair
 //!   bound and the allowance past the reference's bar, and one row or more
 //!   without them misses that by over ten times.
+//! - **Without W‴** at `nevpt2_dw_cubic_device`'s dynamic point, whose case
+//!   runs these checks: the total less the harness's W‴ term along the row
+//!   that sees it misses by over ten times that bar.
 //! - **`df_cubic`'s k = 3 at the QD Lagrangian's relaxed density**
-//!   (`cubic_e3.npy`) along the same rows against
+//!   (`cubic_e3.npy`), at fixed weights, along the same rows against
 //!   `<point>_skeleton_relaxed_sc` within twice its ladder's bar.
 //! - `cubic.npy` symmetric bitwise. Under SC at the unequal weights and
 //!   under PC at the equal ones its sum over the atoms is under 1e-7
@@ -72,7 +75,7 @@ const REFERENCE: (usize, usize) = (8, 9);
 /// their five bars.
 const SKELETON: (usize, usize) = (3, 5);
 /// The run's terms, `cubic.json`'s keys.
-const TERMS: [&str; 15] = [
+pub(crate) const TERMS: [&str; 15] = [
     "e3",
     "skeleton",
     "e_rho_2",
@@ -91,26 +94,28 @@ const TERMS: [&str; 15] = [
 ];
 
 /// The JSON file `file`.
-fn json(file: &Path) -> serde_json::Value {
+pub(crate) fn json(file: &Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
 /// `v`'s numbers.
-fn vector(v: &serde_json::Value) -> Vec<f64> {
+pub(crate) fn vector(v: &serde_json::Value) -> Vec<f64> {
     serde_json::from_value(v.clone()).expect("numbers")
 }
 
 /// A point: its example, its fixtures' prefix, the terms whose absence
 /// is a control, the multiplier responses' key `cubic.json` holds and the
-/// one it does not, and whether round-off lets its sum over the atoms be
-/// held to 1e-7.
-struct Case {
-    example: &'static str,
-    contraction: &'static str,
-    at: &'static str,
-    controls: &'static [&'static str],
-    response: [&'static str; 2],
-    translates: bool,
+/// one it does not, whether round-off lets its sum over the atoms be held
+/// to 1e-7, its terms, and whether its weights are dynamic.
+pub(crate) struct Case {
+    pub(crate) example: &'static str,
+    pub(crate) contraction: &'static str,
+    pub(crate) at: &'static str,
+    pub(crate) controls: &'static [&'static str],
+    pub(crate) response: [&'static str; 2],
+    pub(crate) translates: bool,
+    pub(crate) names: &'static [&'static str; 15],
+    pub(crate) dynamic: bool,
 }
 
 /// Slow (`docs/testing.md`, "Slow cases").
@@ -121,13 +126,15 @@ fn the_qd_cubic_example_is_its_directional_total() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    check(&Case {
+    let _ = check(&Case {
         example: "qd_nevpt2_cubic",
         contraction: "sc",
         at: "qd_unequal",
         controls: &["term_eigen"],
         response: ["max_theta_response", "max_zeta_response"],
         translates: true,
+        names: &TERMS,
+        dynamic: false,
     });
 }
 
@@ -139,7 +146,7 @@ fn the_equal_weight_qd_cubic_example_is_its_directional_total() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    check(&Case {
+    let _ = check(&Case {
         example: "qd_nevpt2_equal_cubic",
         contraction: "sc",
         at: "qd_equal",
@@ -150,6 +157,8 @@ fn the_equal_weight_qd_cubic_example_is_its_directional_total() {
         // stencil in the state's own diagonal block, W(2, 2), at the step
         // that leaves the least of it.
         translates: false,
+        names: &TERMS,
+        dynamic: false,
     });
 }
 
@@ -161,7 +170,7 @@ fn the_pc_qd_cubic_example_is_its_directional_total() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    check(&Case {
+    let _ = check(&Case {
         example: "qd_nevpt2_pc_cubic",
         contraction: "pc",
         at: "qd_unequal",
@@ -171,6 +180,8 @@ fn the_pc_qd_cubic_example_is_its_directional_total() {
         // the ratio (`docs/measured/nevpt2_cubic.md`, "The PC-QD cubic, by
         // step"), over the 1e-7 the SC twin is held to.
         translates: false,
+        names: &TERMS,
+        dynamic: false,
     });
 }
 
@@ -182,13 +193,15 @@ fn the_equal_weight_pc_qd_cubic_example_is_its_directional_total() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    check(&Case {
+    let _ = check(&Case {
         example: "qd_nevpt2_pc_equal_cubic",
         contraction: "pc",
         at: "qd_equal",
         controls: &["term_eigen", "zeta_third", "zeta_hessian"],
         response: ["max_zeta_response", "max_theta_response"],
         translates: true,
+        names: &TERMS,
+        dynamic: false,
     });
 }
 
@@ -222,8 +235,8 @@ fn kept_span(record: &serde_json::Value, largest: f64) -> f64 {
     (f64::EPSILON / least + turned) * largest
 }
 
-/// The module's checks at `case`.
-fn check(case: &Case) {
+/// The module's checks at `case`; its record.
+pub(crate) fn check(case: &Case) -> serde_json::Value {
     let dir = ran(
         &format!("example_{}", case.example),
         &format!("{}.toml", case.example),
@@ -234,12 +247,13 @@ fn check(case: &Case) {
         a.data
     };
     let total = cube("cubic");
-    let terms = TERMS.map(|name| cube(&format!("cubic_{name}")));
+    let terms = case.names.map(|name| cube(&format!("cubic_{name}")));
     let record = json(&dir.join("cubic.json"));
     println!("cubic.json: {record}");
     let mut past = directions(case, &record, &total, &terms);
     past.extend(the_record(case, &record, &total, &terms));
     assert!(past.is_empty(), "{past:#?}");
+    record
 }
 
 /// The checks along the harness's rows (the module's first three), each
@@ -251,7 +265,7 @@ fn directions(
     terms: &[Vec<f64>],
 ) -> Vec<String> {
     let of = |name: &str| {
-        let at = TERMS.iter().position(|t| *t == name).expect("a term");
+        let at = case.names.iter().position(|t| *t == name).expect("a term");
         &terms[at][..]
     };
     let (e3, eigen) = (of("e3"), of("term_eigen"));
@@ -268,7 +282,9 @@ fn directions(
         .collect();
     let v = vector(&own["v"]);
     let (shape, rows) = array(&format!("{at}_total_{tag}.npy"));
-    let (_, relaxed) = array(&format!("{at}_skeleton_relaxed_{tag}.npy"));
+    // At dynamic weights the harness's relaxed row holds W″ and W‴ too and is
+    // no k = 3 for `df_cubic`'s ("Dynamic weights").
+    let relaxed = (!case.dynamic).then(|| array(&format!("{at}_skeleton_relaxed_{tag}.npy")).1);
     let mut past = Vec::new();
     let mut check = |what: &str, value: f64, want: f64, bar: f64| {
         let miss = (value - want).abs();
@@ -284,6 +300,7 @@ fn directions(
     };
     let mut without = vec![0.0_f64; case.controls.len()];
     let mut blind = 0.0_f64;
+    let mut without_third = 0.0_f64;
     let pairs = set["record"]["layout"]["pairs"].as_array().unwrap();
     for (row, (pair, line)) in pairs.iter().zip(rows.chunks(shape[1])).enumerate() {
         let dir = |i: usize| &dirs[pair[i].as_u64().unwrap() as usize][..];
@@ -297,21 +314,28 @@ fn directions(
             println!("row {row}: {name} {term:+.6e}, without it off {bars:.1} bars");
             *worst = worst.max(bars);
         }
-        let own = along_cube(eigen, d);
+        let eigen = along_cube(eigen, d);
         let (term, bound) = (line[EIGENVALUE.0], line[EIGENVALUE.1]);
-        check(&format!("row {row}: term_eigen"), own, term, bound + s);
+        check(&format!("row {row}: term_eigen"), eigen, term, bound + s);
         let bars = 2.0 * line[REFERENCE.1] + s;
         println!(
             "row {row}: term_eigen is {:.2} of the total's bar",
-            own.abs() / bars
+            eigen.abs() / bars
         );
         blind = blind.max(term.abs() / (bound + s));
-        let (k3, k3_bar) = (
-            relaxed[SKELETON.0 + row],
-            relaxed[SKELETON.0 + SKELETON.1 + row],
-        );
-        let bar = 2.0 * k3_bar;
-        check(&format!("row {row}: e3"), along_cube(e3, d), k3, bar);
+        if let Some(relaxed) = &relaxed {
+            let (k3, k3_bar) = (
+                relaxed[SKELETON.0 + row],
+                relaxed[SKELETON.0 + SKELETON.1 + row],
+            );
+            let bar = 2.0 * k3_bar;
+            check(&format!("row {row}: e3"), along_cube(e3, d), k3, bar);
+        }
+        if let Some(third) = own["rows"][row]["weight_third"].as_f64() {
+            let bars = (value - third - want).abs() / bar;
+            println!("row {row}: W‴'s term {third:+.6e}, without it off {bars:.1} bars");
+            without_third = without_third.max(bars);
+        }
     }
     println!("without term_eigen its own check misses by {blind:.1} bars");
     if blind <= 10.0 {
@@ -322,6 +346,9 @@ fn directions(
         if bars <= 10.0 {
             past.push(format!("without {name}: {bars} bars"));
         }
+    }
+    if case.dynamic && without_third <= 10.0 {
+        past.push(format!("without W‴: {without_third} bars"));
     }
     past
 }
@@ -388,7 +415,10 @@ fn the_record(
     let rates = [number("phi"), number("chi"), number(held)];
     holds("the rates", rates.iter().all(|r| *r > 0.0));
     holds("the other pairs' response", record.get(absent).is_none());
-    let norms = TERMS.iter().all(|t| record["terms"][t]["norm"].is_number());
+    let norms = case
+        .names
+        .iter()
+        .all(|t| record["terms"][t]["norm"].is_number());
     holds("the terms' norms", norms);
     let summed: Vec<f64> = (0..1728)
         .map(|i| terms.iter().map(|t| t[i]).sum())
