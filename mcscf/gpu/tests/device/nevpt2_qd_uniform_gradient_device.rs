@@ -159,7 +159,7 @@ fn every_state_is_the_reference(file: &str, variant: &str, row: &str) {
 /// representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn h2co_at_equal_weights_is_the_reference() {
+fn h2co_at_equal_weights_has_the_references_gradient() {
     if fb_core::testing::fast_tests() {
         return;
     }
