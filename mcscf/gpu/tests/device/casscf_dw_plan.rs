@@ -168,6 +168,10 @@ pub(crate) struct Shared {
     /// The file's weights, which lay out the body's spans (every pair
     /// rotates at them, as at the converged ones).
     weights: Vec<f64>,
+    /// [`At`]'s z, planted phase and mix.
+    z: Option<[Vec<f64>; 3]>,
+    flipped: Option<usize>,
+    mix: Option<Vec<f64>>,
     /// syevd's work at n_mo, the CI's subspace's.
     lwork: usize,
     pool: HostPool,
@@ -229,6 +233,8 @@ pub(crate) struct Run {
     /// [`ZCubicS`]' and [`ZThirdS`]' runs, root I's with z.
     z_cubic: Slot<RootCubic>,
     z_third: Slot<ZThird>,
+    /// [`MixThirdS`]' run.
+    mix_third: Slot<ZThird>,
     /// [`ERhoS`]' run.
     e_rho: Slot<ERho>,
 }
@@ -664,6 +670,15 @@ impl Step<Run> for ZS {
         )?;
         got.energies = solved.energies;
         got.weights = dw.weights(&got.energies);
+        if let Some(root) = s.flipped {
+            let at = root * s.dim();
+            let on_gpu = part(&out.roots, at, s.dim());
+            let (mut c, back) = download_at(held.gpu(0).stream(), &on_gpu, (0, s.dim()), staging)?;
+            if c.iter().zip(&s.ci[at..]).map(|(u, v)| u * v).sum::<f64>() > 0.0 {
+                c.iter_mut().for_each(|x| *x = -*x);
+            }
+            staging = upload_at(held.gpu(0).stream(), &c, &mut out.roots, at, back)?;
+        }
 
         // Each root's g_r at its own RDMs.
         for root in 0..nroots {
@@ -767,6 +782,34 @@ impl Step<Run> for ZS {
             (mix_o, staging) = download_at(held.gpu(0).stream(), &out.mix_o, (0, count), staging)?;
             (mix_c, staging) = download_at(held.gpu(0).stream(), &out.mix_c, (0, block), staging)?;
             got.mixes[root] = (v, [mix_o, mix_c, mix_theta]);
+        }
+        if let Some(z) = &s.z {
+            // z_r and Θ_sr are the caller's roots', each odd in its phase,
+            // and this solve's c_r may be −1 times it.
+            let (roots, end) = download_at(held.gpu(0).stream(), &out.roots, (0, block), staging)?;
+            staging = end;
+            let phases: Vec<f64> = (roots.chunks(block / nroots))
+                .zip(s.ci.chunks(block / nroots))
+                .map(|(mine, theirs)| {
+                    let overlap: f64 = mine.iter().zip(theirs).map(|(u, v)| u * v).sum();
+                    assert!(
+                        (overlap.abs() - 1.0).abs() < 1e-8,
+                        "the caller's root is not the plan's: overlap {overlap}"
+                    );
+                    overlap.signum()
+                })
+                .collect();
+            let mut z = z.clone();
+            for (rows, phase) in z[1].chunks_mut(block / nroots).zip(&phases) {
+                rows.iter_mut().for_each(|x| *x *= phase);
+            }
+            let ordered = (0..nroots).flat_map(|r| (r + 1..nroots).map(move |s| (r, s)));
+            for (x, (r, s)) in z[2].iter_mut().zip(ordered) {
+                *x *= phases[r] * phases[s];
+            }
+            staging = upload_at(held.gpu(0).stream(), &z[0], &mut out.mix_o, 0, staging)?;
+            staging = upload_at(held.gpu(0).stream(), &z[1], &mut out.mix_c, 0, staging)?;
+            got.mixes[BODY_ROOT].1 = z.clone();
         }
         out.got = got;
         out.staging = Some(staging);
@@ -2617,6 +2660,8 @@ pub(crate) struct ZThird {
     /// The strings' copies, past both.
     sets: Option<(Span<u64>, Span<u64>)>,
     strings: Option<PinnedBuf<u64>>,
+    /// The mix's γ and Γ, `rdm12`'s work and their host end.
+    mixed: Option<Mixed>,
 }
 
 /// The `df_cubic` step's group k = 3 at [`BODY_ROOT`] with z: z's share
@@ -2646,40 +2691,7 @@ impl Step<Run> for ZThirdS {
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ZThird> {
-        let (n_atom, m) = (s.n_atom(), s.orbitals.0);
-        let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let former = K3AverageSpans::new(
-            (&mut device, &mut pinned),
-            (&s.dims, n_atom),
-            s.orbitals,
-            &s.sets,
-            &s.weights,
-            n_atom,
-        )?;
-        let spans = K3Spans::averaged(
-            (&mut device, &mut pinned),
-            (&s.dims, n_atom),
-            s.orbitals,
-            &s.sets,
-            n_atom,
-        )?;
-        let (alpha, beta) = &s.sets;
-        let sets = (
-            device.span(DeviceStringSet::staging_len(alpha)),
-            device.span(DeviceStringSet::staging_len(beta)),
-        );
-        budget.scratch(0, Kind::Device, device.bytes());
-        budget.scratch(0, Kind::Pinned, pinned.bytes());
-        lock_eri_and_every_gpu(budget);
-        let strings = DeviceStringSet::staging_len(alpha).max(DeviceStringSet::staging_len(beta));
-        Ok(ZThird {
-            e3: vec![f64::NAN; (3 * n_atom).pow(3)],
-            seconds: [0.0; 2],
-            kappa: budget.device(0, m * m),
-            spans: Some((former, spans)),
-            sets: Some(sets),
-            strings: Some(budget.pinned(0, strings)),
-        })
+        third_budget(s, budget)
     }
 
     fn compute(
@@ -2690,94 +2702,235 @@ impl Step<Run> for ZThirdS {
         lease: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
-        let (eri, z, products) = (
-            view.read(EriS),
-            view.read(ZS),
-            view.read(RootStoreS::<BODY_ROOT>),
-        );
-        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
-        let (m, _, a) = s.orbitals;
-        let (former, spans) = out.spans.take().expect("laid out once");
-        let sets = out.sets.take().expect("laid out once");
-        let (alpha, beta) = &s.sets;
-        let mut device_sets = (
-            DeviceStringSet::new(lease.device(0, sets.0), alpha),
-            DeviceStringSet::new(lease.device(0, sets.1), beta),
-        );
-        let mut strings = out.strings.take().expect("the staging is home");
-        for (device, set) in [(&mut device_sets.0, alpha), (&mut device_sets.1, beta)] {
-            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        let products = view.read(RootStoreS::<BODY_ROOT>);
+        let fock_x = &products.stacks[0][..3 * s.n_atom() * s.orbitals.0.pow(2)];
+        z_third(
+            out,
+            (s, &view.read(EriS), &view.read(ZS)),
+            held,
+            lease,
+            (None, fock_x),
+        )
+    }
+
+    no_files!();
+}
+
+/// γ and Γ at a mix and `rdm12`'s work, then their host end.
+type Mixed = ([DeviceBuf<f64>; 3], Option<PinnedBuf<f64>>);
+
+/// [`ZThirdS`]' and [`MixThirdS`]' layouts.
+fn third_budget(s: &Shared, budget: &Budget<'_>) -> Result<ZThird> {
+    let (n_atom, m) = (s.n_atom(), s.orbitals.0);
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let former = K3AverageSpans::new(
+        (&mut device, &mut pinned),
+        (&s.dims, n_atom),
+        s.orbitals,
+        &s.sets,
+        &s.weights,
+        n_atom,
+    )?;
+    let spans = K3Spans::averaged(
+        (&mut device, &mut pinned),
+        (&s.dims, n_atom),
+        s.orbitals,
+        &s.sets,
+        n_atom,
+    )?;
+    let (alpha, beta) = &s.sets;
+    let sets = (
+        device.span(DeviceStringSet::staging_len(alpha)),
+        device.span(DeviceStringSet::staging_len(beta)),
+    );
+    budget.scratch(0, Kind::Device, device.bytes());
+    budget.scratch(0, Kind::Pinned, pinned.bytes());
+    lock_eri_and_every_gpu(budget);
+    let strings = DeviceStringSet::staging_len(alpha).max(DeviceStringSet::staging_len(beta));
+    Ok(ZThird {
+        e3: vec![f64::NAN; (3 * n_atom).pow(3)],
+        seconds: [0.0; 2],
+        kappa: budget.device(0, m * m),
+        spans: Some((former, spans)),
+        sets: Some(sets),
+        strings: Some(budget.pinned(0, strings)),
+        mixed: s.mix.as_ref().map(|_| {
+            let a = s.orbitals.2;
+            let device = [a * a, a.pow(4), rdm::scratch_len(a, s.dim())];
+            (
+                device.map(|len| budget.device(0, len)),
+                Some(budget.pinned(0, a.pow(4))),
+            )
+        }),
+    })
+}
+
+/// Group k = 3 with [`ZS`]'s z of [`BODY_ROOT`]'s mix at the converged
+/// weights: at root I's density or, given `rho`, at the roots' at those
+/// weights, F\[I^(x)\] of it `moved`.
+fn z_third(
+    out: &mut ZThird,
+    (s, eri, z): (&Shared, &Eri, &Roots),
+    held: &mut Held<'_>,
+    lease: &Lease<'_>,
+    (rho, moved): (Option<&[f64]>, &[f64]),
+) -> Status {
+    let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+    let (m, _, a) = s.orbitals;
+    let (former, spans) = out.spans.take().expect("laid out once");
+    let sets = out.sets.take().expect("laid out once");
+    let (alpha, beta) = &s.sets;
+    let mut device_sets = (
+        DeviceStringSet::new(lease.device(0, sets.0), alpha),
+        DeviceStringSet::new(lease.device(0, sets.1), beta),
+    );
+    let mut strings = out.strings.take().expect("the staging is home");
+    for (device, set) in [(&mut device_sets.0, alpha), (&mut device_sets.1, beta)] {
+        strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+    }
+    out.strings = Some(strings);
+    let (_, [z_o, z_c, theta]) = &z.got.mixes[BODY_ROOT];
+    let column: Vec<f64> = z_o.iter().chain(z_c).chain(theta).copied().collect();
+    let h_c = (part(&z.h, 0, n * n), part(&z.c, 0, n * m));
+    let input = K3AverageInputs {
+        basis: (&s.basis, &s.aux),
+        h_c,
+        e_nuc: nuclear_repulsion_energy(&s.molecule),
+        sets: (&device_sets.0, &device_sets.1),
+        roots: part(&z.roots, 0, s.dim() * s.roots()),
+        weights: &z.got.weights,
+        root: BODY_ROOT,
+        z: &column,
+    };
+    let stack = 3 * s.n_atom() * m * m;
+    let pair = || (vec![f64::NAN; a * a], vec![f64::NAN; a.pow(4)]);
+    let (mut root, mut transition, mut average) = (pair(), pair(), pair());
+    let mut fock_x_transition = vec![f64::NAN; stack];
+    let mut fock_x = (vec![f64::NAN; stack], vec![f64::NAN; stack]);
+    let first = (&s.pool, &Built(s) as &dyn FirstDerivatives);
+    let start = Instant::now();
+    k3_average(
+        &eri.manager,
+        &s.dims,
+        held,
+        (former, lease),
+        first,
+        &input,
+        K3AverageInto {
+            root: (&mut root.0, &mut root.1),
+            transition: (&mut transition.0, &mut transition.1),
+            fock_x_transition: &mut fock_x_transition,
+            average: (&mut average.0, &mut average.1),
+            fock_x: (&mut fock_x.0, &mut fock_x.1),
+            kappa: part_mut(&mut out.kappa, 0, m * m),
+        },
+    )?;
+    out.seconds[0] = start.elapsed().as_secs_f64();
+    // The mix's density in root I's place.
+    if let Some(rho) = rho {
+        let ([gamma, gamma2, work], end) = out.mixed.as_mut().expect("laid out for a mix");
+        rdm::rdm12(
+            held.gpu(0),
+            (&device_sets.0, &device_sets.1),
+            CiLayout::Full,
+            rho,
+            &part(&z.roots, 0, s.dim() * s.roots()),
+            &mut part_mut(gamma, 0, a * a),
+            &mut part_mut(gamma2, 0, a.pow(4)),
+            work,
+        )?;
+        for (from, to) in [(&*gamma, &mut root.0), (&*gamma2, &mut root.1)] {
+            let staging = end.take().expect("the staging is home");
+            let (got, back) = download_at(held.gpu(0).stream(), from, (0, to.len()), staging)?;
+            (*to, *end) = (got, Some(back));
         }
-        out.strings = Some(strings);
-        let (_, [z_o, z_c, theta]) = &z.got.mixes[BODY_ROOT];
-        let column: Vec<f64> = z_o.iter().chain(z_c).chain(theta).copied().collect();
-        let h_c = (part(&z.h, 0, n * n), part(&z.c, 0, n * m));
-        let input = K3AverageInputs {
-            basis: (&s.basis, &s.aux),
-            h_c,
-            e_nuc: nuclear_repulsion_energy(&s.molecule),
-            sets: (&device_sets.0, &device_sets.1),
-            roots: part(&z.roots, 0, s.dim() * s.roots()),
-            weights: &z.got.weights,
-            root: BODY_ROOT,
-            z: &column,
-        };
-        let stack = 3 * s.n_atom() * m * m;
-        let pair = || (vec![f64::NAN; a * a], vec![f64::NAN; a.pow(4)]);
-        let (mut root, mut transition, mut average) = (pair(), pair(), pair());
-        let mut fock_x_transition = vec![f64::NAN; stack];
-        let mut fock_x = (vec![f64::NAN; stack], vec![f64::NAN; stack]);
-        let first = (&s.pool, &Built(s) as &dyn FirstDerivatives);
-        let start = Instant::now();
-        k3_average(
-            &eri.manager,
-            &s.dims,
+    }
+    let input = K3Inputs {
+        basis: (&s.basis, &s.aux),
+        molecule: &s.molecule,
+        h_c,
+        metric: part(&eri.metric, 0, q * q),
+        rdms: (&root.0, &root.1, 1.0),
+        store: (&[], &[]),
+        w_pq: &[],
+        densities: &[],
+        fock_x: moved,
+    };
+    let average = K3Average {
+        transition: (&transition.0, &transition.1),
+        fock_x_transition: &fock_x_transition,
+        rdms: (&average.0, &average.1),
+        kappa: part(&out.kappa, 0, m * m),
+        fock_x: (&fock_x.0, &fock_x.1),
+    };
+    let start = Instant::now();
+    k3_averaged(
+        &eri.manager,
+        &s.dims,
+        held,
+        (spans, lease),
+        first,
+        &input,
+        &average,
+        s.coordinates.iter().copied(),
+        &mut out.e3,
+    )?;
+    out.seconds[1] = start.elapsed().as_secs_f64();
+    Ok(())
+}
+
+/// [`ZThirdS`] at [`At`]'s mix in root I's place: the k = 3 of the
+/// Lagrangian's relaxed density that a QD state's `df_cubic` takes, linear
+/// in the mix and z, F\[I^(x)\] the mix of [`BodyS`]'s roots' own.
+#[derive(Clone, Copy)]
+pub(crate) struct MixThirdS;
+
+impl Step<Run> for MixThirdS {
+    const NAME: &'static str = "mix_third";
+    type Output = ZThird;
+    type Reads = (EriS, ZS, BodyS);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<ZThird> {
+        &bus.mix_third
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = third_least(s, gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ZThird> {
+        third_budget(s, budget)
+    }
+
+    fn compute(
+        out: &mut ZThird,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let rho = s.mix.as_deref().expect("a plan with a mix");
+        let body = view.read(BodyS);
+        let stack = 3 * s.n_atom() * s.orbitals.0.pow(2);
+        let per_root = body.roots[0].len() / s.roots();
+        let mut fock_x = vec![0.0; stack];
+        for (v, of) in rho.iter().zip(body.roots[0].chunks(per_root)) {
+            fock_x.iter_mut().zip(of).for_each(|(o, x)| *o += v * x);
+        }
+        z_third(
+            out,
+            (s, &view.read(EriS), &view.read(ZS)),
             held,
-            (former, lease),
-            first,
-            &input,
-            K3AverageInto {
-                root: (&mut root.0, &mut root.1),
-                transition: (&mut transition.0, &mut transition.1),
-                fock_x_transition: &mut fock_x_transition,
-                average: (&mut average.0, &mut average.1),
-                fock_x: (&mut fock_x.0, &mut fock_x.1),
-                kappa: part_mut(&mut out.kappa, 0, m * m),
-            },
-        )?;
-        out.seconds[0] = start.elapsed().as_secs_f64();
-        let input = K3Inputs {
-            basis: (&s.basis, &s.aux),
-            molecule: &s.molecule,
-            h_c,
-            metric: part(&eri.metric, 0, q * q),
-            rdms: (&root.0, &root.1, 1.0),
-            store: (&[], &[]),
-            w_pq: &[],
-            densities: &[],
-            fock_x: &products.stacks[0][..stack],
-        };
-        let average = K3Average {
-            transition: (&transition.0, &transition.1),
-            fock_x_transition: &fock_x_transition,
-            rdms: (&average.0, &average.1),
-            kappa: part(&out.kappa, 0, m * m),
-            fock_x: (&fock_x.0, &fock_x.1),
-        };
-        let start = Instant::now();
-        k3_averaged(
-            &eri.manager,
-            &s.dims,
-            held,
-            (spans, lease),
-            first,
-            &input,
-            &average,
-            s.coordinates.iter().copied(),
-            &mut out.e3,
-        )?;
-        out.seconds[1] = start.elapsed().as_secs_f64();
-        Ok(())
+            lease,
+            (Some(rho), &fock_x),
+        )
     }
 
     no_files!();
@@ -2944,6 +3097,9 @@ fn plan(
         c,
         ci,
         weights: floats(&case["weights"]),
+        z: None,
+        flipped: None,
+        mix: None,
     };
     let cubic = harness.map(|(_, weighting)| weighting);
     run(at, beta, (cubic, harness.is_some()), past)
@@ -2952,8 +3108,9 @@ fn plan(
 /// A plan's point: the molecule, the orbital set's name (cc-pVDZ-JKFIT
 /// fits it), `(n_mo, n_core, n_act)`, the active electrons of each spin
 /// of a singlet, C (`n_ao × n_mo` in the tree's AO order, column-major),
-/// the roots (full layout, one root's after another) and the weights,
-/// which lay out the spans.
+/// the roots (full layout, one root's after another), the weights, which
+/// lay out the spans, and with `z` another Lagrangian's (z_o, z_c, Θ) in
+/// the mix's place for every step past [`ZS`].
 pub(crate) struct At<'a> {
     pub(crate) molecule: Molecule,
     pub(crate) basis: &'a str,
@@ -2962,6 +3119,11 @@ pub(crate) struct At<'a> {
     pub(crate) c: Vec<f64>,
     pub(crate) ci: Vec<f64>,
     pub(crate) weights: Vec<f64>,
+    pub(crate) z: Option<[Vec<f64>; 3]>,
+    /// A root [`ZS`] leaves at −1 times `ci`'s, as its solve may.
+    pub(crate) flipped: Option<usize>,
+    /// With z, the weights of the roots at which [`MixThirdS`] runs.
+    pub(crate) mix: Option<Vec<f64>>,
 }
 
 /// [`paths_at`] at the point `at` and the dynamic weights at `beta`, with
@@ -2991,7 +3153,11 @@ fn run(
         c,
         ci,
         weights,
+        z,
+        flipped,
+        mix,
     } = at;
+    let (mixed, every) = (mix.is_some(), 3 * molecule.natoms() as usize);
     let roots = weights.len();
     let place =
         |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&molecule).unwrap();
@@ -3039,12 +3205,16 @@ fn run(
             c,
             ci,
             weights,
+            z,
+            flipped,
+            mix,
             lwork,
             pool: HostPool::new(2).unwrap(),
             columns_only: harness && !paths,
             cubic,
             coordinates: match &past {
                 Past::Thirds(coordinates, _) => coordinates.clone(),
+                _ if mixed => (0..every).collect(),
                 _ => Vec::new(),
             },
         },
@@ -3060,6 +3230,7 @@ fn run(
         root_thirds: std::array::from_fn(|_| Slot::new()),
         z_cubic: Slot::new(),
         z_third: Slot::new(),
+        mix_third: Slot::new(),
         e_rho: Slot::new(),
     });
     let mut dag = Dag::new();
@@ -3101,6 +3272,9 @@ fn run(
             dag.add(RootThirdS::<AVERAGED_ROOT, true>);
         }
         _ => {}
+    }
+    if mixed {
+        dag.add(MixThirdS);
     }
     if paths {
         dag.add(RootBodyS::<0>).add(RootBodyS::<1>);
