@@ -254,7 +254,7 @@ fn pairs(
         return Ok(());
     };
     out.one_hot.copy_from_slice(w);
-    let zeta = zeta_of(l.pairs(0).unwrap_or_default(), r);
+    let zeta = l.zeta(0);
     let z = ResponseZ {
         device: l.multipliers(),
         theta: l.theta(0),

@@ -21,6 +21,7 @@ use super::qd::Qd;
 use super::tenants::functional;
 use crate::bus::Shared;
 use crate::steps::GPU0;
+use crate::steps::casscf::hessian::zeta_of;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::options::{Contraction, Perturbers};
 use crate::steps::selection::Space;
@@ -226,6 +227,13 @@ impl Nevpt2ResponseOutput {
     #[debug_requires(lt!(k, self.report.len()), "k is a state")]
     pub(crate) fn pairs(&self, k: usize) -> Option<&[f64]> {
         self.qd.as_ref().map(|q| &q.pairs[self.at(&q.pairs, k)])
+    }
+
+    /// ζ_sr a pair r < s in row order ([`fb_mcscf::zeta_terms`]' layout),
+    /// zero where the pair rotates; empty at one root.
+    pub(crate) fn zeta(&self, k: usize) -> Vec<f64> {
+        let pairs = self.pairs(k).unwrap_or_default();
+        zeta_of(pairs, self.mix(k).len())
     }
 
     /// Of a QD coupling, its part, h_PQ's, d^CAS's and d^PT2's; none

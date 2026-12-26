@@ -10,10 +10,9 @@
 //! [`fb_mcscf::df_cubic::k3_average`]; at dynamic weights z is the mix's
 //! and the weights the converged ones, root I's share of T_I. Beside
 //! `[nevpt2]` (`docs/nevpt2_cubic.md`, "Steps") it is the same path at the
-//! Lagrangian's relaxed density, `nevpt2_response`'s (Z, {z_r}, Θ) in
-//! `casscf_response`'s place: `𝔡_I + 𝔡_Z` at one root of weight 1, at a
-//! QD state `Σ_r ρ_r 𝔡_r + 𝔡_Z`, ρ the state's mix, at which
-//! `df_hessian`'s F^\[x\] stands already.
+//! Lagrangian's relaxed density, `nevpt2_response`'s (Z, {z_r}, Θ; ζ) in
+//! `casscf_response`'s place: `𝔡_I + 𝔡_Z` at one root of weight 1, at a QD
+//! state `Σ_r ρ_r 𝔡_r + 𝔡_Z + 𝔡_ζ`, ρ the mix `df_hessian`'s F^\[x\] is at.
 //!
 //! **Its file**, off by default under `[df_cubic]`:
 //! `casscf_df_cubic_e3.npy`, the group, `(3 n_atom)³` in C order as held
@@ -229,10 +228,10 @@ impl Step<MainBus> for DfCubic<Casscf> {
             let (ci, theta) = rest.split_at_mut(dim * r);
             orbital.copy_from_slice(&h_o);
             ci.copy_from_slice(&h_ci);
-            theta
-                .iter_mut()
-                .zip(s.rotating(z_theta))
-                .for_each(|(to, t)| *to = t);
+            for (to, t) in theta.iter_mut().zip(s.rotating(z_theta)) {
+                *to = t;
+            }
+            let zeta = lagrangian.as_deref().map(|l| l.zeta(0)).unwrap_or_default();
             let [mut gamma, mut gamma2] =
                 [t.h_gamma, t.h_gamma2].map(|sp| scratch.pinned(GPU0, sp));
             let [
@@ -254,6 +253,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
                 weights: &s.weights,
                 root: s.root,
                 z: &column,
+                zeta: &zeta,
             };
             let into = K3AverageInto {
                 root: (&mut gamma, &mut gamma2),

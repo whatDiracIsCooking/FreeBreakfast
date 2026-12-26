@@ -56,7 +56,7 @@ impl FirstDerivatives for FromStore<'_> {
 
 /// ζ a pair r < s in row order, from `nevpt2_response`'s pair matrix,
 /// ζ_sr at `r + n s` ([`fb_mcscf::zeta_terms`]' layout).
-pub(super) fn zeta_of(pairs: &[f64], n: usize) -> Vec<f64> {
+pub(crate) fn zeta_of(pairs: &[f64], n: usize) -> Vec<f64> {
     (0..n)
         .flat_map(|r| (r + 1..n).map(move |s| r + n * s))
         .map(|at| pairs[at])
@@ -84,7 +84,6 @@ pub(super) fn compute(
     // Beside a QD [nevpt2] the Lagrangian's (Z, z, Θ) and ζ, at ρ.
     let lagrangian = view.read_optional(Nevpt2ResponseStep).filter(|_| qd);
     let response = view.read_optional(CasscfResponseStep);
-    let r = out.one_hot.len();
     let z = match (&lagrangian, &response) {
         (Some(l), _) => Some(ResponseZ {
             device: l.multipliers(),
@@ -96,7 +95,7 @@ pub(super) fn compute(
         }),
         (None, None) => None,
     };
-    let zeta = (lagrangian.as_ref()).map(|l| zeta_of(l.pairs(0).unwrap_or_default(), r));
+    let zeta = (lagrangian.as_ref()).map(|l| l.zeta(0));
     let mix = match (&lagrangian, &response) {
         (Some(l), _) => Some(l.mix(0)),
         (None, Some(r)) => Some(r.mix()),

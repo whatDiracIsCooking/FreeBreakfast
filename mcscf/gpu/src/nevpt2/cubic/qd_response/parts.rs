@@ -25,6 +25,7 @@ use crate::nevpt2::cubic::qd_body::{self, qd_body};
 use crate::nevpt2::cubic_product::qd_sc_cubic_product;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
+use crate::zvector::rotating_pairs;
 
 /// What [`parts`] reads beside the caller's inputs.
 pub(super) struct Inputs<'a> {
@@ -40,10 +41,12 @@ pub(super) struct Inputs<'a> {
     pub(super) active: (f64, &'a ActiveSpaceInto<'a>),
     pub(super) fock: &'a Matrices<'a>,
     pub(super) rdms: (Part<'a, f64>, Part<'a, f64>),
-    /// The kept κ and κ_nr, and z^c,A and (Z, {z_r}, Θ)^A, a coordinate's
-    /// column after another.
+    /// The kept κ and κ_nr, and z^c,A and (Z, {z_r}, Θ)^A with ζ^A at the
+    /// equal pairs, a coordinate's column after another.
     pub(super) kappa: (&'a [f64], &'a [f64]),
     pub(super) solved: (&'a [f64], &'a [f64]),
+    /// θ^A, an equal pair a coordinate.
+    pub(super) turned: &'a [f64],
 }
 
 /// The tenants [`parts`] takes, ḣ, Ḃ and ċ, 𝔞^C and N's adjoint already in
@@ -61,7 +64,8 @@ pub(super) struct Tenants<'l> {
 
 /// The twelve parts onto zeros in `out`, over the projected Cartesians
 /// and not yet projected themselves; returns the product's raw asymmetry.
-/// `h` holds the Lagrangian's packed (Z, {z_r}, Θ) and the shares.
+/// `h` holds the Lagrangian's packed (Z, {z_r}, Θ), Θ the rotating pairs'
+/// then zeros, and the shares.
 ///
 /// # Errors
 /// An upload's, a download's or a read's failure, the RDMs',
@@ -95,7 +99,17 @@ pub(super) fn parts<'l>(
     let (weights, _, vectors) = run.average;
     let (r, ny, count) = (weights.len(), vectors.len(), pairs.count());
     let n_pairs = r * (r - 1) / 2;
-    let per = count + ny + n_pairs;
+    let (cas, per) = (count + ny, count + ny + n_pairs);
+    // Where the pairs of each kind are among every pair, the multipliers'
+    // and the CP columns' Θ the rotating ones' alone.
+    let of = |kind: bool| {
+        let every = rotating_pairs(weights).enumerate();
+        #[allow(clippy::disallowed_methods, reason = "a place a pair")]
+        let places: Vec<usize> = (every.filter(|(_, r)| *r == kind).map(|(at, _)| at)).collect();
+        places
+    };
+    let (turning, equal) = (of(true), of(false));
+    let size = cas + turning.len();
     let Tenants {
         mut stacks,
         first,
@@ -126,15 +140,34 @@ pub(super) fn parts<'l>(
     expand(rows, x, (m2, nr), &mut h.kappa_nr);
     expand(rows, x, (m2, oo), &mut h.kappa_oo);
     expand(rows, x, (m2, |c, l| zc[c * m2 + l]), &mut h.zc);
-    expand(rows, x, (per, |c, l| z[c * per + l]), &mut h.z);
+    let solved = |c: usize, l: usize| z[c * per + if l < cas { l } else { cas + turning[l - cas] }];
+    expand(rows, x, (size, solved), &mut h.z);
+    let rotates = |p: usize| turning.binary_search(&p).is_ok();
+    let zeta = |c: usize, p: usize| {
+        if rotates(p) {
+            0.0
+        } else {
+            z[c * per + cas + p]
+        }
+    };
+    expand(rows, x, (n_pairs, zeta), &mut h.zeta);
     let from = [run.cp.0, run.cp.1, run.cp.2];
-    for ((column, l), into) in from.into_iter().zip([count, ny, n_pairs]).zip(&mut h.cp) {
+    for ((column, l), into) in (from.into_iter().zip([count, ny, turning.len()])).zip(&mut h.cp) {
         expand(&h.p, x, (l, |c, e| column[c * l + e]), into);
     }
     let [orbital, ci, theta] = &h.cp;
-    let columns = Columns::new((orbital, ci, theta), (count, ny), x);
+    let columns = Columns::new((orbital, ci, &theta[..x * turning.len()]), (count, ny), x);
+    // Every pair's θ^x past the packed columns' orbital and CI parts.
+    let own = |c: usize, e: usize| i.turned[c * equal.len() + e];
+    expand(rows, x, (equal.len(), own), &mut h.turned);
     for (c, column) in h.packed.chunks_mut(per).enumerate() {
-        columns.pack(c, column);
+        column[..count].copy_from_slice(&orbital[c * count..][..count]);
+        column[count..cas].copy_from_slice(&ci[c * ny..][..ny]);
+        for (places, theta) in [(&turning, &theta[..]), (&equal, &h.turned[..])] {
+            for (e, at) in places.iter().enumerate() {
+                column[cas + at] = theta[c * places.len() + e];
+            }
+        }
     }
     let [_, _, _, kappa_dev, nr_dev, zcs] = &mut stacks;
     for (stack, into) in [(kappa, kappa_dev), (kept_nr, nr_dev)] {
@@ -272,9 +305,8 @@ pub(super) fn parts<'l>(
         )
         .map(|_| ())
     };
-    // The body adds onto the parts; at unequal weights no pair has a ζ.
+    // The body adds onto the parts.
     out.iter_mut().for_each(|p| p.fill(0.0));
-    h.zeta.fill(0.0);
     let mut tenants = body.carve(scratch);
     let (asymmetry, _, _) = qd_body(
         &mut tenants,
@@ -298,9 +330,9 @@ pub(super) fn parts<'l>(
         ),
         relaxed,
         (&average, &each, &columns),
-        (run.w, &h.lagrangian, &h.zeta[..n_pairs]),
+        (run.w, &h.lagrangian[..size], run.lagrangian.zeta),
         (
-            &h.z,
+            &h.z[..x * size],
             &h.zeta,
             (&h.kappa_nr, &h.kappa_oo),
             &h.shares,

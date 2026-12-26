@@ -14,6 +14,7 @@ use fb_mcscf::nevpt2::cubic::response::{Inputs, response};
 use fb_mcscf::nevpt2::hessian::mixing_step;
 use fb_mcscf::nevpt2::qd_hvp::QdEmptyReport;
 use fb_mcscf::nevpt2::sc_hvp::EmptyReport;
+use fb_mcscf::zvector::rotating_pairs;
 
 use super::super::tenants::{Bodies, Tenants, layout};
 use super::output::{Host, Report};
@@ -173,6 +174,7 @@ pub(super) fn compute(
                         asymmetry: got.asymmetry,
                         z_norm: got.z_norm,
                         max_theta: None,
+                        max_zeta: None,
                     }
                 }
                 (Bodies::Qd(spans, body), Host::Qd(host)) => {
@@ -181,6 +183,7 @@ pub(super) fn compute(
                             "{name}: a QD state's plan without nevpt2_eigenvector_response"
                         ))
                     })?;
+                    let zeta = lagrangian.zeta(0);
                     let inputs = qd_response::Inputs {
                         name,
                         f: &f,
@@ -198,6 +201,7 @@ pub(super) fn compute(
                             zc,
                             z,
                             theta: lagrangian.theta(0),
+                            zeta: &zeta,
                             x: lagrangian.adjoint(0).x,
                         },
                         cp: (cp_o, cp_c, cp_theta),
@@ -216,13 +220,16 @@ pub(super) fn compute(
                         (into, out.parts.each_mut().map(|p| &mut p[..])),
                         ((&mut out.work[..], host), &pool, (first, refuse)),
                     )?;
+                    // Whether a pair of either kind is among the weights'.
+                    let of = |kind| rotating_pairs(casscf.weights()).any(|r| r == kind);
                     Report {
                         max_zc: got.max_zc,
                         residuals: got.residuals,
                         products: got.products,
                         asymmetry: got.asymmetry,
                         z_norm: got.z_norm,
-                        max_theta: Some(got.max_theta),
+                        max_theta: of(true).then_some(got.max_theta),
+                        max_zeta: of(false).then_some(got.max_zeta),
                     }
                 }
                 _ => unreachable!("the Output's host arrays are the layout's body's"),

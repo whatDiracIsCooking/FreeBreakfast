@@ -140,9 +140,12 @@ pub(super) struct Report {
     /// ‖(Z, z)‖, `nevpt2_response`'s multipliers' norm.
     #[serde(default)]
     pub(super) z_norm: f64,
-    /// The largest |Θ^A| at a QD state, none at one root.
+    /// The largest |Θ^A| at a QD state with a rotating pair of roots, and
+    /// the largest |ζ^A| at one with an equal pair; none otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) max_theta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) max_zeta: Option<f64>,
 }
 
 impl Nevpt2CubicResponseOutput {
@@ -163,7 +166,8 @@ impl Nevpt2CubicResponseOutput {
 
     /// (Z, z)^A, `count + n_det` a coordinate: Z over `Pairs`' packed
     /// order, then z over the root's full layout; at a QD state every
-    /// root's, then Θ^A at the pairs r < s, s inner.
+    /// root's, then the pairs r < s, s inner: Θ^A at one of unequal
+    /// weights, ζ^A at one of equal.
     #[must_use]
     pub fn z(&self) -> &[f64] {
         &self.z
@@ -189,10 +193,18 @@ impl Nevpt2CubicResponseOutput {
         (self.names.iter().copied()).zip(self.parts.iter().map(|part| &part[..]))
     }
 
-    /// The largest |Θ^A| at a QD state, none at one root.
+    /// The largest |Θ^A| at a QD state with a pair of roots of unequal
+    /// weights, none otherwise.
     #[must_use]
     pub fn max_theta(&self) -> Option<f64> {
         self.report.max_theta
+    }
+
+    /// The largest |ζ^A| at a QD state with a pair of roots of equal
+    /// weights, none otherwise.
+    #[must_use]
+    pub fn max_zeta(&self) -> Option<f64> {
+        self.report.max_zeta
     }
 
     /// The cubic product's raw asymmetry.

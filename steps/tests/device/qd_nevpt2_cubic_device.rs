@@ -1,27 +1,35 @@
 //! `cubic` beside `[nevpt2] quasi_degenerate` on a card (tier 4,
 //! `docs/nevpt2_cubic.md`, "A QD state", "The bars"): the SC-QD-NEVPT2
-//! cubic of one state at unequal weights, `examples/qd_nevpt2_cubic.toml`
-//! through the binary, at `fb-mcscf`'s QD harness point
-//! (`tests/data/nevpt2_cubic_point/`'s `qd_unequal_*`), the skew H₂CO in
-//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,3) at (0.5, 0.3, 0.2), QD state 2. One
-//! chain serves every check, each read from its files:
+//! cubic of one state through the binary, at `fb-mcscf`'s QD harness
+//! points (`tests/data/nevpt2_cubic_point/`'s `qd_unequal_*` and
+//! `qd_equal_*`), the skew H₂CO in cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,3), QD
+//! state 2: `examples/qd_nevpt2_cubic.toml` at (0.5, 0.3, 0.2), every pair
+//! of roots rotating, and `examples/qd_nevpt2_equal_cubic.toml` at equal
+//! weights, every pair with a ζ. One chain a point serves every check,
+//! each read from its files:
 //!
 //! - **Check (a)**: `cubic.npy` against aᵀ R(v) b, the directional
-//!   difference of the analytic QD Hessian, along `qd_unequal_total`'s two
-//!   rows, within twice the reference's bar plus S.
-//! - **Without eq. qd3's eigenvalue terms** (`cubic_term_eigen.npy`) one
-//!   row or more misses by over ten times that bar, and along each row the
-//!   terms are the harness's within its pair bound and S.
+//!   difference of the analytic QD Hessian, along the point's two rows
+//!   (`<point>_total`), within twice the reference's bar plus S.
+//! - **The controls**, each a term left out, one row or more missing by
+//!   over ten times that bar: eq. qd3's eigenvalue terms
+//!   (`cubic_term_eigen.npy`), and at equal weights ζ's third share
+//!   (`cubic_zeta_third.npy`) and ζ^A's term (`cubic_zeta_hessian.npy`).
+//!   Along each row the eigenvalue terms are the harness's within its pair
+//!   bound and S.
 //! - **`df_cubic`'s k = 3 at the QD Lagrangian's relaxed density**
 //!   (`cubic_e3.npy`) along the same rows against
-//!   `qd_unequal_skeleton_relaxed_sc` within twice its ladder's bar.
-//! - `cubic.npy` against the total the chain committed
-//!   (`tests/data/qd_nevpt2_cubic_example.npy`) within 1e-9 of its largest
-//!   element, two independently converged solves; symmetric bitwise; its
-//!   sum over the atoms under 1e-7 hartree/bohr³.
+//!   `<point>_skeleton_relaxed_sc` within twice its ladder's bar.
+//! - `cubic.npy` symmetric bitwise. At the unequal weights, against the
+//!   total the chain committed (`tests/data/<example>_example.npy`) within
+//!   1e-9 of its largest element, two independently converged solves, and
+//!   its sum over the atoms under 1e-7 hartree/bohr³. At the equal ones
+//!   neither is held: the sum is printed, 2e-6 to 4e-6, round-off of the SC
+//!   product's stencil (`docs/measured/nevpt2_cubic.md`, "The SC-QD cubic
+//!   at equal weights, by step"), which moves the total by as much.
 //! - `cubic.json`: the state, ρ = diag W, the fifteen terms, the response
-//!   residual under `[casscf] response_tolerance` and the asymmetry under
-//!   `residual_estimate`.
+//!   residual under `[casscf] response_tolerance`, the asymmetry under
+//!   `residual_estimate`, and max |Θ^A| or max |ζ^A| by the pairs' kind.
 
 #![allow(
     clippy::disallowed_macros,
@@ -38,11 +46,11 @@ use crate::common;
 use crate::examples::ran;
 use crate::nevpt2_cubic_device::{along_cube, array, point};
 
-/// `qd_unequal_total`'s columns: eq. qd3's terms and their pair bound,
+/// `<point>_total`'s columns: eq. qd3's terms and their pair bound,
 /// aᵀ R(v) b and its bar.
 const EIGENVALUE: (usize, usize) = (6, 7);
 const REFERENCE: (usize, usize) = (8, 9);
-/// `qd_unequal_skeleton`'s first row with v, of its five values, then
+/// `<point>_skeleton`'s first row with v, of its five values, then
 /// their five bars.
 const SKELETON: (usize, usize) = (3, 5);
 /// The run's terms, `cubic.json`'s keys.
@@ -74,7 +82,19 @@ fn vector(v: &serde_json::Value) -> Vec<f64> {
     serde_json::from_value(v.clone()).expect("numbers")
 }
 
-/// The module's checks. Slow (`docs/testing.md`, "Slow cases").
+/// A point: its example, its fixtures' prefix, the terms whose absence
+/// is a control, the multiplier responses' key `cubic.json` holds and the
+/// one it does not, and whether round-off lets its total and its sum over
+/// the atoms be held (the module's last check but one).
+struct Case {
+    example: &'static str,
+    at: &'static str,
+    controls: &'static [&'static str],
+    response: [&'static str; 2],
+    held: bool,
+}
+
+/// Slow (`docs/testing.md`, "Slow cases").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_cubic_example_is_its_directional_total_and_its_committed_one() {
@@ -82,7 +102,42 @@ fn the_qd_cubic_example_is_its_directional_total_and_its_committed_one() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let dir = ran("example_qd_nevpt2_cubic", "qd_nevpt2_cubic.toml");
+    check(&Case {
+        example: "qd_nevpt2_cubic",
+        at: "qd_unequal",
+        controls: &["term_eigen"],
+        response: ["max_theta_response", "max_zeta_response"],
+        held: true,
+    });
+}
+
+/// Slow (`docs/testing.md`, "Slow cases").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_equal_weight_qd_cubic_example_is_its_directional_total() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&Case {
+        example: "qd_nevpt2_equal_cubic",
+        at: "qd_equal",
+        controls: &["term_eigen", "zeta_third", "zeta_hessian"],
+        response: ["max_zeta_response", "max_theta_response"],
+        // #7181: the sum over the atoms measures 2e-6 to 4e-6 here, over the 1e-7
+        // it is held to at the unequal weights. It is round-off of the
+        // seven-point stencil in the state's own diagonal block, W(2, 2),
+        // by how it falls as the step grows.
+        held: false,
+    });
+}
+
+/// The module's checks at `case`.
+fn check(case: &Case) {
+    let dir = ran(
+        &format!("example_{}", case.example),
+        &format!("{}.toml", case.example),
+    );
     let cube = |name: &str| {
         let a = fb_io::npy::read_npy(&dir.join(format!("{name}.npy"))).unwrap();
         assert_eq!(a.shape, [12, 12, 12], "{name}");
@@ -92,33 +147,42 @@ fn the_qd_cubic_example_is_its_directional_total_and_its_committed_one() {
     let terms = TERMS.map(|name| cube(&format!("cubic_{name}")));
     let record = json(&dir.join("cubic.json"));
     println!("cubic.json: {record}");
-    let mut past = directions(&total, &terms[0], &terms[14]);
-    past.extend(the_record(&record, &total, &terms));
+    let mut past = directions(case, &total, &terms);
+    past.extend(the_record(case, &record, &total, &terms));
 
-    // The committed total last: the run that commits it reports the rest.
-    let want = fb_io::npy::read_npy(&common::data("qd_nevpt2_cubic_example.npy")).unwrap();
-    let largest = max_abs(&want.data);
-    let worst = max_abs_diff(&total, &want.data);
-    println!("cubic.npy against the committed total: {worst:e} of {largest:e}");
-    if !(largest > 0.0 && worst <= 1e-9 * largest) {
-        past.push(format!("the committed total: {worst:e} of {largest:e}"));
+    if case.held {
+        // The committed total last: the run that commits it reports the rest.
+        let want =
+            fb_io::npy::read_npy(&common::data(&format!("{}_example.npy", case.example))).unwrap();
+        let largest = max_abs(&want.data);
+        let worst = max_abs_diff(&total, &want.data);
+        println!("cubic.npy against the committed total: {worst:e} of {largest:e}");
+        if !(largest > 0.0 && worst <= 1e-9 * largest) {
+            past.push(format!("the committed total: {worst:e} of {largest:e}"));
+        }
     }
     assert!(past.is_empty(), "{past:#?}");
 }
 
 /// The checks along the harness's rows (the module's first three), each
 /// past its bar named.
-fn directions(total: &[f64], e3: &[f64], eigen: &[f64]) -> Vec<String> {
-    let set = json(&point("qd_unequal_total.json"));
-    let case = &set["record"]["sc"];
-    assert_eq!(case["state"], 2, "the harness's state");
-    let s = case["extra"].as_f64().unwrap();
-    let dirs: Vec<Vec<f64>> = (case["directions"].as_array().unwrap().iter())
+fn directions(case: &Case, total: &[f64], terms: &[Vec<f64>]) -> Vec<String> {
+    let of = |name: &str| {
+        let at = TERMS.iter().position(|t| *t == name).expect("a term");
+        &terms[at][..]
+    };
+    let (e3, eigen) = (of("e3"), of("term_eigen"));
+    let at = case.at;
+    let set = json(&point(&format!("{at}_total.json")));
+    let own = &set["record"]["sc"];
+    assert_eq!(own["state"], 2, "the harness's state");
+    let s = own["extra"].as_f64().unwrap();
+    let dirs: Vec<Vec<f64>> = (own["directions"].as_array().unwrap().iter())
         .map(vector)
         .collect();
-    let v = vector(&case["v"]);
-    let (shape, rows) = array("qd_unequal_total_sc.npy");
-    let (_, relaxed) = array("qd_unequal_skeleton_relaxed_sc.npy");
+    let v = vector(&own["v"]);
+    let (shape, rows) = array(&format!("{at}_total_sc.npy"));
+    let (_, relaxed) = array(&format!("{at}_skeleton_relaxed_sc.npy"));
     let mut past = Vec::new();
     let mut check = |what: &str, value: f64, want: f64, bar: f64| {
         let miss = (value - want).abs();
@@ -132,16 +196,21 @@ fn directions(total: &[f64], e3: &[f64], eigen: &[f64]) -> Vec<String> {
         }
         miss / bar
     };
-    let mut without = 0.0_f64;
+    let mut without = vec![0.0_f64; case.controls.len()];
     let pairs = set["record"]["layout"]["pairs"].as_array().unwrap();
     for (row, (pair, line)) in pairs.iter().zip(rows.chunks(shape[1])).enumerate() {
-        let of = |i: usize| &dirs[pair[i].as_u64().unwrap() as usize][..];
-        let d = (of(0), of(1), &v[..]);
+        let dir = |i: usize| &dirs[pair[i].as_u64().unwrap() as usize][..];
+        let d = (dir(0), dir(1), &v[..]);
         let (want, bar) = (line[REFERENCE.0], 2.0 * line[REFERENCE.1] + s);
         let value = along_cube(total, d);
         check(&format!("row {row}: the total"), value, want, bar);
+        for (worst, name) in without.iter_mut().zip(case.controls) {
+            let term = along_cube(of(name), d);
+            let bars = (value - term - want).abs() / bar;
+            println!("row {row}: {name} {term:+.6e}, without it off {bars:.1} bars");
+            *worst = worst.max(bars);
+        }
         let own = along_cube(eigen, d);
-        without = without.max((value - own - want).abs() / bar);
         let (term, bound) = (line[EIGENVALUE.0], line[EIGENVALUE.1]);
         check(&format!("row {row}: term_eigen"), own, term, bound + s);
         let (k3, k3_bar) = (
@@ -151,16 +220,23 @@ fn directions(total: &[f64], e3: &[f64], eigen: &[f64]) -> Vec<String> {
         let bar = 2.0 * k3_bar;
         check(&format!("row {row}: e3"), along_cube(e3, d), k3, bar);
     }
-    println!("without eq. qd3's eigenvalue terms the total misses by {without:.1} bars");
-    if without <= 10.0 {
-        past.push(format!("without term_eigen: {without} bars"));
+    for (name, bars) in case.controls.iter().zip(without) {
+        println!("without {name} the total misses by {bars:.1} bars");
+        if bars <= 10.0 {
+            past.push(format!("without {name}: {bars} bars"));
+        }
     }
     past
 }
 
 /// `cubic.json`'s checks and the total's own (the module's last two), each
 /// that fails named.
-fn the_record(record: &serde_json::Value, total: &[f64], terms: &[Vec<f64>]) -> Vec<String> {
+fn the_record(
+    case: &Case,
+    record: &serde_json::Value,
+    total: &[f64],
+    terms: &[Vec<f64>],
+) -> Vec<String> {
     let mut past = Vec::new();
     let mut holds = |what: &str, held: bool| {
         if !held {
@@ -181,7 +257,7 @@ fn the_record(record: &serde_json::Value, total: &[f64], terms: &[Vec<f64>]) -> 
         .map(|(k, b, c)| (0..4).map(|atom| at(3 * atom + k, b, c)).sum::<f64>().abs())
         .fold(0.0_f64, f64::max);
     println!("the sum over the atoms {sum_rule:e}");
-    holds("the sum over the atoms", sum_rule <= 1e-7);
+    holds("the sum over the atoms", !case.held || sum_rule <= 1e-7);
     let number = |key: &str| record[key].as_f64().unwrap_or(f64::NAN);
     holds("state", record["state"] == 2 && record["root"] == 2);
     holds("contraction", record["contraction"] == "sc");
@@ -192,8 +268,10 @@ fn the_record(record: &serde_json::Value, total: &[f64], terms: &[Vec<f64>]) -> 
     holds("the residual", residual > 0.0 && residual <= 1e-10);
     let asymmetry = number("asymmetry");
     holds("the asymmetry", asymmetry <= number("residual_estimate"));
-    let rates = [number("phi"), number("chi"), number("max_theta_response")];
+    let [held, absent] = case.response;
+    let rates = [number("phi"), number("chi"), number(held)];
     holds("the rates", rates.iter().all(|r| *r > 0.0));
+    holds("the other pairs' response", record.get(absent).is_none());
     let norms = TERMS.iter().all(|t| record["terms"][t]["norm"].is_number());
     holds("the terms' norms", norms);
     let summed: Vec<f64> = (0..1728)

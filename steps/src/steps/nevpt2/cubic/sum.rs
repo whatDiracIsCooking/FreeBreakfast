@@ -301,9 +301,16 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
             ("eigenvalues", json!(qd.eigenvalues)),
             ("phi", json!(e.phi)),
             ("chi", json!(e.chi)),
-            ("max_theta_response", json!(response.max_theta())),
         ] {
             keys.insert(key.to_owned(), value);
+        }
+        for (key, value) in [
+            ("max_theta_response", response.max_theta()),
+            ("max_zeta_response", response.max_zeta()),
+        ] {
+            if let Some(value) = value {
+                keys.insert(key.to_owned(), json!(value));
+            }
         }
     }
     let own = match n.contraction {

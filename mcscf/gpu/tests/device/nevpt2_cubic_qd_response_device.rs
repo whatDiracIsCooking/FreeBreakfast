@@ -269,6 +269,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                         zc: &e.qd.zc,
                         z: (part(z_o, 0, count), part(z_r, 0, ny)),
                         theta: &e.qd.theta,
+                        zeta: &e.qd.zeta,
                         x: &e.qd.x,
                     },
                     cp: (&e.cp[0], &e.cp[1], &e.cp[2]),
