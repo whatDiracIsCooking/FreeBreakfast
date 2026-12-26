@@ -338,15 +338,28 @@ z_r·(H − E_r) c_r + Σ_{r<s} 2 (w_r − w_s) Θ_sr ⟨c_s|H|c_r⟩. The two a
 at the point, and to first order along x^C the second is the first at
 λ + M^C λ, M^C λ half the commutator of x^C and λ plus the held z_r's part
 along the moved roots. Its orbital commutator is λ_M^C, X̂ c_r's part
-along c_s on the pair's row. Its CI half, at unequal weights, is added to
-λ̃^C whole:
+along c_s on the pair's row. Its CI half is added to λ̃^C whole:
 
 ```text
 root r's CI rows:  −½ Σ_s Θ^C_sr z_s + ½ Σ_s ξ^C_s Θ_sr
 pair r < s:        ½ (w_r + w_s)/(w_r − w_s) (ξ^C_s·z_r + ξ^C_r·z_s) + ½ [Θ^C, Θ]_sr
 ```
 
-Each is zero at one root (`cas_parts::chart_multipliers`).
+Each is zero at one root (`cas_parts::chart_multipliers`). **An equal
+pair** has no row and no Θ, but the CP columns turn it, so Θ^C is every
+pair's. The held z_r's part along its moved roots is a ζ constraint, and
+the multiplier term takes ζ^C shifted by (`cas_parts::zeta_shifts`)
+
+```text
+2 (w_r ξ^C_s·z_r + w_s ξ^C_r·z_s)
+```
+
+the limit of 2 (w_r − w_s) times the pair's row; W^A takes ζ^C alone. The
+Z terms take the equal pairs' θ^x too, at k = 2, 1 and 0: E_SA is
+invariant under θ, but in the global chart θ^x and z_r do not commute, and
+½ [θ^x, z] is a CI generator past the roots. Where some pairs are equal
+and some rotate, both hold, each at its own pairs; a dense model checks
+that case, no device test.
 
 ### One root, assembled
 

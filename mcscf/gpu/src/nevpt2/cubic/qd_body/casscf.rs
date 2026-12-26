@@ -9,13 +9,14 @@
 //! by [`fock::build`] and [`nac::transition_gradient`] at its folded
 //! RDMs); `multiplier_z` by [`multiplier_z`] over
 //! [`sa_terms::Tenants::z_terms`] at λ̃^C = λ^C +
-//! [`cas_parts::frame_multipliers`] at κ_oo^C + ½ κ_nr^C, with
-//! [`cas_parts::chart_multipliers`] too where every pair rotates, every
+//! [`cas_parts::frame_multipliers`] at κ_oo^C + ½ κ_nr^C +
+//! [`cas_parts::chart_multipliers`], every
 //! root's CI rows and Θ at the rotating pairs, along the CP columns with every
 //! pair's θ^A where a pair is equal ([`Rotations::Every`], Θ zero there);
 //! and `zeta_hessian`, ζ's Hessian
-//! shares at ζ^C in the multiplier term, D_AB (ζ^C·T) by [`multiplier_z`]
-//! over [`zeta_terms`]' three shares, ζ unturned. Each `(3 n_atom)³` over
+//! shares in the multiplier term, D_AB (ζ^C·T) by [`multiplier_z`]
+//! over [`zeta_terms`]' three shares, at ζ^C + [`cas_parts::zeta_shifts`]
+//! at the Lagrangian's (Z, {z_r}), ζ itself unturned. Each `(3 n_atom)³` over
 //! the caller's coordinates, unsummed; and [`zeta_third`], ζ's third
 //! share, T's k = 2, 1 and 0 at the Lagrangian's ζ. E_ρ's k = 3 and T's
 //! are the skeleton step's, at the Lagrangian's relaxed density.
@@ -414,10 +415,10 @@ pub struct Tenants<'a> {
 /// Lagrangian's (Z, {z_r}, Θ), packed; and a column a coordinate,
 /// `lambdas` the first-order multipliers (Z, {z_r}, Θ)^C, packed;
 /// `zetas` ζ^C, a value a pair r < s in ζ's layout
-/// ([`zeta_terms`]'), zero at a rotating pair; `kappa` (κ_nr, κ_oo),
+/// ([`zeta_terms`]'), zero at a rotating pair, without the chart's shift; `kappa` (κ_nr, κ_oo),
 /// `n_mo²` column-major; `shares` b^A's E_ρ, Z and pairs shares summed,
 /// the packed pairs; and `x_n` the source term X_N, `n_mo²`. A pair whose
-/// ζ^C is zero at every C runs nothing, so where every pair rotates
+/// ζ^C and shift are zero at every C runs nothing, so where every pair rotates
 /// `zeta_hessian` takes no work. ζ's shares run last, and leave the
 /// sigma's integrals at C without the core energy
 /// ([`xx::Tenants::blocks`]').
@@ -547,15 +548,7 @@ pub fn casscf(
     )]
     let zero = vec![0.0; average.lambda.len()];
     // z at every pair's rotation, Θ zero at an equal pair.
-    #[allow(clippy::disallowed_macros, reason = "z padded, one column")]
-    let mut padded = vec![0.0; shape.every];
-    padded[..count + lr].copy_from_slice(&z[..count + lr]);
-    let mut slots = z[count + lr..].iter();
-    for (to, rotates) in padded[count + lr..].iter_mut().zip(rotating_pairs(weights)) {
-        if rotates {
-            *to = *slots.next().unwrap_or(&0.0);
-        }
-    }
+    let padded = at_every(z, count + lr, weights);
     cas_parts::groups(
         manager,
         dims,
@@ -650,24 +643,15 @@ pub fn casscf(
                 .iter_mut()
                 .zip(&lambdas[c * size..][..size])
                 .for_each(|(t, l)| *t += l);
-            if rotating_pairs(weights).all(|rotates| rotates) {
-                let column = &average.lambda[c * wide..][..wide];
-                let chart = cas_parts::chart_multipliers((count, lr), column, z, weights);
-                tilde.iter_mut().zip(&chart).for_each(|(t, m)| *t += m);
-            }
+            // Every pair's rotation a parameter, Θ zero at an equal pair,
+            // and the CI chart's share; `wide` is `size` with no equal pair.
+            let mut tilde = at_every(&tilde, count + lr, weights);
+            let column = &average.lambda[c * wide..][..wide];
+            let chart = cas_parts::chart_multipliers((count, lr), column, &padded, weights);
+            tilde.iter_mut().zip(&chart).for_each(|(t, m)| *t += m);
             if let Some(every_terms) = terms_every.as_mut() {
-                // Every pair's rotation a parameter, Θ zero at an equal pair.
-                #[allow(clippy::disallowed_macros, reason = "λ̃^C at every pair")]
-                let mut padded = vec![0.0; wide];
-                padded[..count + lr].copy_from_slice(&tilde[..count + lr]);
-                let mut slots = tilde[count + lr..].iter();
-                for (to, rotates) in padded[count + lr..].iter_mut().zip(rotating_pairs(weights)) {
-                    if rotates {
-                        *to = *slots.next().unwrap_or(&0.0);
-                    }
-                }
                 let mut end = home(host, "the multiplier's");
-                end[..wide].copy_from_slice(&padded);
+                end[..wide].copy_from_slice(&tilde);
                 let end = turn_read!(
                     held.gpu(GPU0)
                         .stream()
@@ -696,7 +680,7 @@ pub fn casscf(
                     average.fit,
                     point,
                     average.active,
-                    (&wide_columns, &padded),
+                    (&wide_columns, &tilde),
                     block,
                 );
             }
@@ -736,10 +720,14 @@ pub fn casscf(
         mz,
     )?;
 
-    // ζ's Hessian shares, a pair with a ζ^C at a time (the module's).
+    // ζ's Hessian shares at ζ^C and the CI chart's shift, a pair with
+    // either at a time (the module's). The shift is the constraint's chart
+    // and no response: W^A takes ζ^C alone.
+    let mut turned = cas_parts::zeta_shifts((count, lr), average.lambda, &padded, weights);
+    turned.iter_mut().zip(zetas).for_each(|(t, z)| *t += z);
     let n_pairs = r * (r - 1) / 2;
     let live: Vec<usize> = (0..n_pairs)
-        .filter(|&p| (0..n).any(|c| zetas[c * n_pairs + p] != 0.0))
+        .filter(|&p| (0..n).any(|c| turned[c * n_pairs + p] != 0.0))
         .collect();
     if live.is_empty() {
         let rows = cas_parts::rows(&pairs, m, x_n, kappa, (shares, &gamma));
@@ -957,7 +945,7 @@ pub fn casscf(
         |c, block| {
             block.fill(0.0);
             for (&p, pair) in live.iter().zip(&folded_blocks) {
-                let z = zetas[c * n_pairs + p];
+                let z = turned[c * n_pairs + p];
                 block.iter_mut().zip(pair).for_each(|(b, v)| *b += z * v);
             }
             Ok(())
@@ -1099,4 +1087,14 @@ pub fn zeta_third(
         &average.lambda[..n * shape.every],
         into,
     )
+}
+
+/// `column` at every pair's rotation, from Θ at the rotating pairs alone
+/// past `head`: Θ zero at an equal pair.
+fn at_every(column: &[f64], head: usize, weights: &[f64]) -> Vec<f64> {
+    let mut theta = column[head..].iter();
+    let every = rotating_pairs(weights).map(|rotates| if rotates { theta.next() } else { None });
+    (column[..head].iter().copied())
+        .chain(every.map(|theta| theta.copied().unwrap_or(0.0)))
+        .collect()
 }

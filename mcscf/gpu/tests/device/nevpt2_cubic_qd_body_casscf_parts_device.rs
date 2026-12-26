@@ -539,7 +539,7 @@ fn along(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
 }
 
 /// X_ρ = 2 Σ_s ρ_s F_s, ρ = diag W (the module's "G_ρ's sign").
-fn x_rho(focks: &[Vec<f64>], w: &[f64]) -> Vec<f64> {
+pub(crate) fn x_rho(focks: &[Vec<f64>], w: &[f64]) -> Vec<f64> {
     let r = focks.len();
     let mut x = vec![0.0; focks[0].len()];
     for (s, f) in focks.iter().enumerate() {
@@ -554,7 +554,12 @@ fn x_rho(focks: &[Vec<f64>], w: &[f64]) -> Vec<f64> {
 /// The third's recorded |value| over its error of `term` along `triple`
 /// under `t`, `qd_unequal_third.json`'s.
 pub(crate) fn third_seen(t: &str, term: &str, triple: [usize; 3]) -> f64 {
-    let doc = Manifest::read("qd_unequal_third").doc;
+    seen_in("qd_unequal_third", t, term, triple)
+}
+
+/// [`third_seen`] of the third's set `set`.
+pub(crate) fn seen_in(set: &str, t: &str, term: &str, triple: [usize; 3]) -> f64 {
+    let doc = Manifest::read(set).doc;
     (doc["record"]["visibility"][t].as_array())
         .expect("the third's visibility")
         .iter()

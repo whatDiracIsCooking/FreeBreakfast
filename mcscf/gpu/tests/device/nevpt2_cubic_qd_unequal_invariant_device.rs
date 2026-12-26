@@ -137,7 +137,7 @@ fn the_qd_body_meets_the_energies_at_unequal_weights_sc_and_pc() {
         .map(|&(i, j)| [&dirs[i][..], &dirs[j][..], &v[..]])
         .collect();
 
-    let casscf = probe_at(&p, "qd_unequal", false);
+    let casscf = probe_at(&p, "qd_unequal", &[]);
     println!("the CASSCF side: {:.1} s", start.elapsed().as_secs_f64());
     let tangents = stacks(&p);
     let functional: Vec<([Vec<f64>; 4], f64)> = (p.qd.iter())

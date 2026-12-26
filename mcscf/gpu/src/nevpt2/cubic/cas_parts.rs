@@ -10,25 +10,23 @@
 //! Both run over one layout ([`spans`]): the averaged one at the point's
 //! weights, which `df_cubic`'s z entries take, `cas` at z = z^x = 0.
 //!
-//! **An equal pair's θ is no parameter of these parts.** [`groups`] takes
-//! λ^x and z at every pair's rotation, as k = 1 and 0 lay them out, and
-//! hands k = 2 its own layout at the weights, Θ at the rotating pairs
-//! alone. k = 2 has no slot for an equal pair's θ, and
-//! k = 1 and 0 are given it zero, so the three agree. At an equal-weight
-//! state average the energy E_SA, and with it g_SA, is invariant under a
-//! rotation among the equal-weight roots: the rotation is no CASSCF
-//! parameter, g_SA has no row for it, and Z's terms along it vanish. The
-//! QD coupling across such a pair is ζ's, the multiplier of its
-//! ⟨c_s|H|c_r⟩, whose shares are `qd_body::casscf`'s
-//! (`docs/nevpt2_cubic.md`, "A QD state", "The κ_oo rows at third order":
-//! the equal pairs' multiplier ζ unturned).
+//! **An equal pair's θ is a column's and no multiplier's.** E_SA is
+//! invariant under a rotation among equal-weight roots, so g_SA has no row
+//! for it and Z's Θ is zero there ([`groups`]' contract): the pair's
+//! multiplier is ζ, of ⟨c_s|H|c_r⟩, whose shares are `qd_body::casscf`'s.
+//! But the CP columns turn those roots, θ^x keeping ⟨c_s|H|c_r⟩ zero along
+//! the path, and in the global chart d/dε E_SA(e^{x + ελ}) θ^x and z_r do
+//! not commute: ½ [θ^x, z] is a CI generator past the roots. So all of
+//! k = 2, 1 and 0 take λ^x with every pair's θ
+//! (`df_cubic::K2Spans::with_every_rotation`), as E_ρ's and T's parts do.
 //!
 //! Eq. koo3's Ψ^nr is in the own frame; its difference from the two is
 //! the multiplier term at ½ λ_M^C ([`frame_multipliers`]). The rest of
 //! eq. koo3 is the multiplier term at λ̃^C = λ^C + ([κ_oo^C, Z], 0) +
 //! ½ λ_M^C, which [`frame_multipliers`] at κ_oo^C + ½ κ_nr^C forms, and
-//! the κ_oo rows ([`rows`]). At a state average of unequal weights λ̃^C
-//! has the CI chart's share too ([`chart_multipliers`]).
+//! the κ_oo rows ([`rows`]). At a state average λ̃^C has the CI chart's
+//! share too ([`chart_multipliers`]), and ζ^C its equal pairs'
+//! ([`zeta_shifts`]).
 
 use contracts::debug_requires;
 use fb_ci::sigma::Sigma;
@@ -72,7 +70,8 @@ pub fn spans(
         (&sets.0, &sets.1),
         (weights, 0),
         most,
-    )?;
+    )?
+    .with_every_rotation();
     let k10 = K10Spans::new(
         (device, pinned),
         (dims, n_atom),
@@ -87,8 +86,8 @@ pub fn spans(
 /// `cas` and `z_terms` (the module's) added into `into`, at `input`'s
 /// point and CP columns and the Lagrangian's multiplier `z` in the
 /// operator's layout at every pair's rotation (the packed pairs, every
-/// root's CI rows, then Θ at every pair r < s; an equal pair's taken as
-/// zero, the module's), `zero` the null z^x: on
+/// root's CI rows, then Θ at every pair r < s; an equal pair's zero, the
+/// module's), `zero` the null z^x: on
 /// gpu0 under the manager's lock and every GPU's, `sigma` and `sets` the
 /// roots' CI tables, the tenants [`spans`]' carved. At a state average
 /// the point is the average's and `cas`, root I's own terms at I's
@@ -105,6 +104,12 @@ pub fn spans(
         && eq!(input.lambda.len() % z.len(), 0)
         && zero.iter().all(|&v| v == 0.0),
     "zero is λ^x's shape, all zero, and z one of its columns"
+)]
+#[debug_requires(
+    rotating_pairs(input.point.weights)
+        .zip(&z[z.len() - input.point.weights.len() * (input.point.weights.len() - 1) / 2..])
+        .all(|(rotates, &theta)| rotates || theta == 0.0),
+    "z has no Θ at an equal pair"
 )]
 #[debug_requires(
     eq!(into[0].len(), into[1].len())
@@ -130,30 +135,15 @@ pub fn groups(
     let [cas, z_terms] = into;
     let weights = input.point.weights;
     let one_root = weights.len() == 1;
-    let size = z.len();
-    // k = 1 and 0 at every pair, an equal pair's Θ zero; k = 2 at the
-    // weights' rotating pairs.
-    let ((lambda_every, lambda_weights), (z_every, z_weights)) = (
-        at_weights(input.lambda, size, weights),
-        at_weights(z, size, weights),
-    );
-    let (zero_every, zero_weights) = (&zero[..lambda_every.len()], &zero[..lambda_weights.len()]);
-    let narrowed = K2Inputs {
-        lambda: &lambda_weights,
-        ..*input
-    };
-    let null = (&zero_every[..size], &zero_weights[..z_weights.len()]);
-    for ((multiplier_every, multiplier_weights), own) in
-        [(null, true), ((&z_every[..], &z_weights[..]), false)]
-    {
+    for (multiplier, own) in [(&zero[..z.len()], true), (z, false)] {
         if own && !one_root {
             continue;
         }
         let average = K2Average {
             point: input.point,
             rdms: input.rdms,
-            z: multiplier_weights,
-            zx: zero_weights,
+            z: multiplier,
+            zx: zero,
         };
         let operators = K10Inputs {
             basis: input.basis,
@@ -161,10 +151,9 @@ pub fn groups(
             roots: input.point.roots,
             first: input.first,
             m1: input.fit.1,
-            lambda: &lambda_every,
-            z: Some((multiplier_every, zero_every)),
+            lambda: input.lambda,
+            z: Some((multiplier, zero)),
         };
-        let input = &narrowed;
         let k2_tenants = (&mut *k2, &mut *sigma, sets);
         match own {
             true => {
@@ -205,40 +194,6 @@ pub fn groups(
         }
     }
     Ok(())
-}
-
-/// `columns`, each `size` long at every pair's rotation of `weights`, as
-/// [`groups`]' consumers take them (the module's): at every pair with an
-/// equal pair's Θ zero, and at the weights' rotating pairs alone.
-fn at_weights(columns: &[f64], size: usize, weights: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let r = weights.len();
-    let head = size - r * (r - 1) / 2;
-    let kept = head + rotating_pairs(weights).filter(|&p| p).count();
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "a column a coordinate in each layout, small host stacks"
-    )]
-    let (mut every, mut narrow) = (
-        vec![0.0; columns.len()],
-        vec![0.0; columns.len() / size * kept],
-    );
-    for ((from, to), short) in columns
-        .chunks_exact(size)
-        .zip(every.chunks_exact_mut(size))
-        .zip(narrow.chunks_exact_mut(kept))
-    {
-        to[..head].copy_from_slice(&from[..head]);
-        short[..head].copy_from_slice(&from[..head]);
-        let mut slot = head;
-        for (at, rotates) in rotating_pairs(weights).enumerate() {
-            if rotates {
-                to[head + at] = from[head + at];
-                short[slot] = from[head + at];
-                slot += 1;
-            }
-        }
-    }
-    (every, narrow)
 }
 
 /// Each coordinate's frame multiplier λ_M^C (`docs/nevpt2_cubic.md`, "The
@@ -359,8 +314,8 @@ pub fn frame_multipliers(
     out
 }
 
-/// Each coordinate's CI-chart multiplier at a state average whose every
-/// pair rotates, in [`frame_multipliers`]' layout, its orbital rows zero:
+/// Each coordinate's CI-chart multiplier at a state average, in the
+/// operator's layout at every pair's rotation, its orbital rows zero:
 /// the CI half of what the multiplier term's λ̃^C adds to λ^C when λ^C is
 /// solved over the Rayleigh rows
 /// `Σ_r 2 w_r z_r·(H − E_r) c_r + Σ_{r<s} 2 (w_r − w_s) Θ_sr ⟨c_s|H|c_r⟩`
@@ -373,6 +328,10 @@ pub fn frame_multipliers(
 /// root r's CI rows:  ½ Σ_s (ξ^C_s Θ_sr − Θ^C_sr z_s)
 /// pair r < s:        ½ (w_r + w_s)/(w_r − w_s) (ξ^C_s·z_r + ξ^C_r·z_s) + ½ [Θ^C, Θ]_sr
 /// ```
+///
+/// Θ is a multiplier at the rotating pairs alone (`zvector::rotating_pairs`),
+/// so an equal pair's of `z` is taken as zero and its row is zero, the
+/// pair's part being ζ's ([`zeta_shifts`]); Θ^C is every pair's.
 ///
 /// Zero at one root. `columns` and `z` are in the operator's layout: the
 /// `count` packed pairs, which are not read, every root's CI rows side by
@@ -394,7 +353,6 @@ pub fn frame_multipliers(
     le!(1, weights.len()) && eq!(lr % weights.len(), 0),
     "the CI rows are whole roots"
 )]
-#[debug_requires(rotating_pairs(weights).all(|p| p), "every pair of roots rotates")]
 #[debug_requires(
     eq!(z.len(), count + lr + weights.len() * (weights.len() - 1) / 2)
         && eq!(columns.len() % z.len(), 0),
@@ -420,7 +378,12 @@ pub fn chart_multipliers(
         }
         theta
     };
-    let theta = whole(z);
+    let mut theta = whole(z);
+    for ((r, s), rotates) in ordered().zip(rotating_pairs(weights)) {
+        if !rotates {
+            (theta[s + nr * r], theta[r + nr * s]) = (0.0, 0.0);
+        }
+    }
     #[allow(clippy::disallowed_macros, reason = "the k columns on the host")]
     let mut out = vec![0.0; columns.len()];
     for (column, into) in columns.chunks(size).zip(out.chunks_mut(size)) {
@@ -437,7 +400,8 @@ pub fn chart_multipliers(
                 }
             }
         }
-        for (o, (r, s)) in pairs.iter_mut().zip(ordered()) {
+        let kept = ordered().zip(rotating_pairs(weights));
+        for (o, ((r, s), _)) in (pairs.iter_mut().zip(kept)).filter(|(_, (_, rotates))| *rotates) {
             let (wr, ws) = (weights[r], weights[s]);
             let (a_sr, b_rs) = (dot(xi(s), z(r)), dot(xi(r), z(s)));
             let bracket: f64 = (0..nr)
@@ -448,6 +412,67 @@ pub fn chart_multipliers(
                 .sum();
             *o = 0.5 * (a_sr - b_rs) + (wr * b_rs + ws * a_sr) / (wr - ws) + 0.5 * bracket;
         }
+    }
+    out
+}
+
+/// Each coordinate's shift of ζ^C at the equal pairs, a value a pair r < s
+/// in ζ's layout and zero at a rotating pair: [`chart_multipliers`]' pair
+/// row where 2 (w_r − w_s) ⟨c_s|H|c_r⟩ is no row of g_SA. The Rayleigh rows
+/// at z_r held have z_r's part along the moved c_s, which leaves
+/// 2 (w_r ξ_s·z_r + w_s ξ_r·z_s) ⟨c_s|H|c_r⟩ to first order, so the
+/// multiplier term takes ζ's constraint at ζ^C plus
+///
+/// ```text
+/// 2 (w_r ξ^C_s·z_r + w_s ξ^C_r·z_s)
+/// ```
+///
+/// the limit of 2 (w_r − w_s) times the rotating pair's row. `columns` and
+/// `z` are [`chart_multipliers`]'.
+///
+/// ```
+/// use fb_mcscf::nevpt2::cubic::cas_parts::zeta_shifts;
+///
+/// // Two roots e₀ and e₁ of three determinants at equal weights, one
+/// // packed pair: ξ^C_1 = z_0 = e₂, so the shift is 2 · ½.
+/// let z = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+/// let column = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+/// assert_eq!(zeta_shifts((1, 6), &column, &z, &[0.5, 0.5]), [1.0]);
+/// assert_eq!(zeta_shifts((1, 6), &column, &z, &[0.75, 0.25]), [0.0]);
+/// ```
+#[debug_requires(
+    le!(1, weights.len()) && eq!(lr % weights.len(), 0),
+    "the CI rows are whole roots"
+)]
+#[debug_requires(
+    eq!(z.len(), count + lr + weights.len() * (weights.len() - 1) / 2)
+        && eq!(columns.len() % z.len(), 0),
+    "z is one column of the operator's layout and the stack whole ones"
+)]
+#[must_use]
+pub fn zeta_shifts(
+    (count, lr): (usize, usize),
+    columns: &[f64],
+    z: &[f64],
+    weights: &[f64],
+) -> Vec<f64> {
+    let nr = weights.len();
+    let dim = lr / nr;
+    let along = |column: &[f64], s: usize, r: usize| -> f64 {
+        let (xi, z) = (&column[count + s * dim..], &z[count + r * dim..]);
+        xi[..dim].iter().zip(&z[..dim]).map(|(x, z)| x * z).sum()
+    };
+    let mut out = Vec::new();
+    for column in columns.chunks(z.len()) {
+        let ordered = (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));
+        out.extend(
+            ordered
+                .zip(rotating_pairs(weights))
+                .map(|((r, s), rotates)| {
+                    let held = weights[r] * along(column, s, r) + weights[s] * along(column, r, s);
+                    if rotates { 0.0 } else { 2.0 * held }
+                }),
+        );
     }
     out
 }
@@ -566,24 +591,9 @@ mod tests {
     use fb_core::stencil::SECOND_7;
     use fb_core::testing::Seeded;
 
-    use super::{at_weights, chart_multipliers, excite, frame_multipliers};
+    use super::{chart_multipliers, excite, frame_multipliers, zeta_shifts};
     use crate::orbital_pairs::Pairs;
-
-    /// At an equal pair the column's Θ is zero at every pair and gone at
-    /// the weights'; the rotating pairs' and the head pass through, and one
-    /// root's columns are left as they are.
-    #[test]
-    fn an_equal_pairs_theta_is_zero_at_every_pair_and_gone_at_the_weights() {
-        // Two columns: a head of two, then Θ at (0, 1), (0, 2), (1, 2).
-        let columns = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
-        let (every, narrow) = at_weights(&columns, 5, &[0.4, 0.4, 0.2]);
-        assert_eq!(every, [1.0, 2.0, 0.0, 4.0, 5.0, 6.0, 7.0, 0.0, 9.0, 10.0]);
-        assert_eq!(narrow, [1.0, 2.0, 4.0, 5.0, 6.0, 7.0, 9.0, 10.0]);
-        let (every, narrow) = at_weights(&columns, 5, &[0.5, 0.3, 0.2]);
-        assert_eq!((&every[..], &narrow[..]), (&columns[..], &columns[..]));
-        let (every, narrow) = at_weights(&columns[..4], 2, &[1.0]);
-        assert_eq!((&every[..], &narrow[..]), (&columns[..4], &columns[..4]));
-    }
+    use crate::zvector::rotating_pairs;
 
     /// At one root the frame's CI rows are X̂ c₀ itself, ⟨c₀|X̂|c₀⟩ = 0 (X
     /// antisymmetric), within 1e-14 of the largest: the one-root output.
@@ -771,11 +781,28 @@ mod tests {
         }
     }
 
-    /// The identity [`chart_multipliers`] is defined by, at two seeded
-    /// directions 𝒦 of one stack, with `z`'s CI rows and Θ each kept or
+    impl Model {
+        /// D_𝒦 ⟨c_s|H|c_r⟩ at the generator `a` = 𝒦, a value a pair r < s.
+        fn couplings_slope(&self, a: &[f64]) -> Vec<f64> {
+            let nr = self.weights.len();
+            let (hc, ac) = (
+                matmul(&self.h, &self.roots, N, N, nr),
+                matmul(a, &self.roots, N, N, nr),
+            );
+            let at = |v: &[f64], r: usize| v[N * r..][..N].to_vec();
+            (self.ordered().into_iter())
+                .map(|(r, s)| dot(&at(&ac, s), &at(&hc, r)) + dot(&at(&hc, s), &at(&ac, r)))
+                .collect()
+        }
+    }
+
+    /// The identity [`chart_multipliers`] and [`zeta_shifts`] are defined
+    /// by, at two seeded directions 𝒦 of one stack, with `z`'s CI rows and Θ each kept or
     /// zeroed: ½ d²/dt² of the Rayleigh rows less the global chart's along
-    /// t𝒦 is ∇²E_SA(𝒦, M^𝒦 λ), M^𝒦 λ the function's (the first derivative
-    /// is zero whatever M is, the point being stationary).
+    /// t𝒦 is ∇²E_SA(𝒦, M^𝒦 λ), M^𝒦 λ the first function's, plus the
+    /// second's ζ shifts on D_𝒦 ⟨c_s|H|c_r⟩ (the first derivative is zero
+    /// whatever M is, the point being stationary). λ has no Θ at an equal
+    /// pair; 𝒦 has.
     ///
     /// **The bar.** With κ = ‖𝒦‖_F/√2 ≥ ‖𝒦‖₂, the difference f(t) is a
     /// sum of exponentials of frequency at most 3κ (E_r c_r's three e^{t𝒦}),
@@ -798,13 +825,22 @@ mod tests {
         if !keep_theta {
             lambda[theta..].fill(0.0);
         }
+        for (t, rotates) in lambda[theta..].iter_mut().zip(rotating_pairs(weights)) {
+            *t *= f64::from(u8::from(rotates));
+        }
         let columns = [model.column(&mut seed), model.column(&mut seed)].concat();
+        let shifts = zeta_shifts((COUNT, N * nr), &columns, &lambda, weights);
+        let n_pairs = model.ordered().len();
         let got = chart_multipliers((COUNT, N * nr), &columns, &lambda, weights);
         assert_eq!(got.len(), columns.len());
-        for (column, got) in columns.chunks(lambda.len()).zip(got.chunks(lambda.len())) {
+        for ((column, got), shift) in (columns.chunks(lambda.len()))
+            .zip(got.chunks(lambda.len()))
+            .zip(shifts.chunks(n_pairs))
+        {
             assert_eq!(got[..COUNT], [0.0; COUNT], "the orbital rows are zero");
             let along = model.generator(column);
-            let want = model.hessian(&along, &model.generator(got));
+            let want = model.hessian(&along, &model.generator(got))
+                + dot(shift, &model.couplings_slope(&along));
 
             let mut size = 0.0;
             for (w, z) in weights.iter().zip(lambda[COUNT..].chunks(N)) {
@@ -854,6 +890,47 @@ mod tests {
     #[test]
     fn at_two_roots_the_chart_is_the_two_forms_second_difference() {
         the_forms_differ_by_the_output(&[0.6, 0.4], (true, true));
+    }
+
+    /// Three equal weights: every pair's part is ζ's.
+    #[test]
+    fn at_equal_weights_the_pairs_part_is_a_shift_of_zeta() {
+        the_forms_differ_by_the_output(&[1.0 / 3.0; 3], (true, true));
+    }
+
+    /// One equal pair of three: both functions at once, [Θ^C, Θ] and Θ^C z
+    /// taking the equal pair's Θ^C.
+    #[test]
+    fn at_mixed_weights_the_two_functions_share_the_pairs() {
+        the_forms_differ_by_the_output(&[0.4, 0.4, 0.2], (true, true));
+    }
+
+    /// The equal pairs' shift is the rotating pairs' limit: at weights
+    /// (⅓ + δ, ⅓, ⅓ − δ), 2 (w_r − w_s) times a pair's row is off the shift
+    /// at ⅓ each by a term linear in δ, [Θ^C, Θ]'s and the weights' own, so
+    /// halving δ halves it, within 1e-12: the rounding of values of order
+    /// one over the division by w_r − w_s ≥ 1/128.
+    #[test]
+    fn the_rotating_pairs_rows_tend_to_the_shift() {
+        let mut seed = Seeded::splitmix64(20_261_226);
+        let third = 1.0 / 3.0;
+        let model = Model::new(&mut seed, &[0, 3, 6], &[third; 3]);
+        let (lambda, column) = (model.column(&mut seed), model.column(&mut seed));
+        let limit = zeta_shifts((COUNT, 3 * N), &column, &lambda, &[third; 3]);
+        let off = |delta: f64| -> Vec<f64> {
+            let w = [third + delta, third, third - delta];
+            let rows = chart_multipliers((COUNT, 3 * N), &column, &lambda, &w);
+            (model.ordered().into_iter().zip(&rows[COUNT + 3 * N..]))
+                .zip(&limit)
+                .map(|(((r, s), row), limit)| 2.0 * (w[r] - w[s]) * row - limit)
+                .collect()
+        };
+        let (coarse, fine) = (off(1.0 / 64.0), off(1.0 / 128.0));
+        for ((coarse, fine), limit) in coarse.iter().zip(&fine).zip(&limit) {
+            println!("limit {limit:e}: off {coarse:e}, {fine:e}");
+            assert!(limit.abs() > 1e-3 && fine.abs() > 1e-6, "neither is zero");
+            assert!((coarse - 2.0 * fine).abs() <= 1e-12, "linear in δ");
+        }
     }
 
     /// The z rows' terms gone: ½ Σ_s ξ^C_s Θ_sr and ½ [Θ^C, Θ] alone.
