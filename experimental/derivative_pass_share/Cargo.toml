@@ -18,8 +18,8 @@ path = "src/bin/fit.rs"
 fb-basis = { path = "../../basis" }
 # The error value.
 fb-core = { path = "../../core/host" }
-# The ledger, the budget's buffers and the stream.
-fb-core-gpu = { path = "../../core/gpu" }
+# The ledger, the budget's buffers and the stream; its `testing`, for `product`.
+fb-core-gpu = { path = "../../core/gpu", features = ["test-support"] }
 # EriDims and the pair walk, the pass's own.
 fb-integrals = { path = "../../integrals/gpu" }
 # The records, their bounds and today's launcher, for the sweep.

@@ -304,7 +304,9 @@ binary. Seconds:
 - The trsm is faster whole (0.84 against 1.32 s). The product is not: one
   gemm with k = 280 900 runs at about 15 TFLOP/s, against 31 in
   production's chunks of about 4131 columns, and cuts of 16384 land
-  between (0.455 s). A port cuts the product along k.
+  between (0.455 s). A port cuts the product along k. `product_cut.md`
+  (#7112) measures the cut at ten widths and six aux counts on the
+  workstation's two cards.
 
 **The check.** κ₂(L) = 1.2073e4, from the eigenvalues of L Lᵀ (8.9655e-6
 to 1.3067e3). The bar is ‖Δ‖_F ≤ 10 · n_aux · u · κ₂(L) · ‖·‖_F =
