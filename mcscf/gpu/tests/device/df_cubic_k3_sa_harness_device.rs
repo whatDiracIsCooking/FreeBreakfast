@@ -479,6 +479,7 @@ impl Step<Run> for FormS {
             weights: &s.weights,
             root: s.root,
             z: &s.z,
+            zeta: &[],
         };
         let Form {
             root,
