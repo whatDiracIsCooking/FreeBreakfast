@@ -18,8 +18,8 @@
 //! over [`zeta_terms`]' three shares, at ζ^C + [`cas_parts::zeta_shifts`]
 //! at the Lagrangian's (Z, {z_r}), ζ itself unturned. Each `(3 n_atom)³` over
 //! the caller's coordinates, unsummed; and [`zeta_third`], ζ's third
-//! share, T's k = 2, 1 and 0 at the Lagrangian's ζ. E_ρ's k = 3 and T's
-//! are the skeleton step's, at the Lagrangian's relaxed density.
+//! share, T's moved term and k = 2, 1 and 0 at the Lagrangian's ζ. E_ρ's
+//! k = 3 and T's, less their moved terms, are the skeleton step's, at the Lagrangian's relaxed density.
 //!
 //! **ζ's shares a pair at a time.** T is linear in ζ, so D_AB (ζ^C·T) =
 //! Σ_p ζ^C_p D_AB T_p, T_p the pair p's ⟨c_s|H|c_r⟩: [`zeta_terms`]' runs
@@ -58,7 +58,7 @@ use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::third_derivative::{self, Rotations, ThirdDerivative};
 use crate::zeta_terms::xx::{self, Blocks};
-use crate::zeta_terms::{self, Polarized, k0, third, xx_r, xxl};
+use crate::zeta_terms::{self, Polarized, k0, third, xx_r, xxl, xyz};
 use crate::zvector::rotating_pairs;
 use crate::{derivative, exy, fock, hessian_explicit, nac, sa_terms};
 
@@ -77,8 +77,8 @@ const GPU0: usize = 0;
 /// on gpu0, and pinned the polarized halves and the pieces; then on gpu0 a
 /// pair's transition Fock matrices, [`fock::build`]'s scratch and its
 /// transition gradient; then [`zeta_third`]'s, [`third::Spans`]',
-/// [`xxl::Spans`]', [`xx_r::Spans`]' and [`k0::Spans`]' over the
-/// coordinates' columns.
+/// [`xyz::Spans`]', [`xxl::Spans`]', [`xx_r::Spans`]' and [`k0::Spans`]'
+/// over the coordinates' columns.
 pub struct Spans {
     mix: ResponseSpans,
     k2: K2Spans,
@@ -103,6 +103,7 @@ pub struct Spans {
     pair_scratch: Span<f64>,
     pair_rows: Span<f64>,
     third: third::Spans,
+    moved: xyz::Spans,
     along: xxl::Spans,
     turned: xx_r::Spans,
     triple: k0::Spans,
@@ -250,6 +251,7 @@ impl Spans {
             n3,
             n_atom,
         )?;
+        let moved = xyz::Spans::new((&mut *device, &mut *pinned), dims, n_atom, orbitals);
         let along = xxl::Spans::new(
             (&mut *device, &mut *pinned),
             dims,
@@ -300,6 +302,7 @@ impl Spans {
             pair_scratch,
             pair_rows,
             third,
+            moved,
             along,
             turned,
             triple,
@@ -361,6 +364,7 @@ impl Spans {
             pair_scratch: dev(self.pair_scratch),
             pair_rows: dev(self.pair_rows),
             third: self.third.carve(lease),
+            moved: self.moved.carve(lease),
             along: self.along.carve(lease),
             turned: self.turned.carve(lease),
             triple: self.triple.carve(lease),
@@ -394,6 +398,7 @@ pub struct Tenants<'a> {
     pair_scratch: DeviceScratch<'a, f64>,
     pair_rows: DeviceScratch<'a, f64>,
     third: third::Tenants<'a>,
+    moved: xyz::Tenants<'a>,
     along: xxl::Tenants<'a>,
     turned: xx_r::Tenants<'a>,
     triple: k0::Tenants<'a>,
@@ -955,8 +960,8 @@ pub fn casscf(
 }
 
 /// ζ's third share, T = Σ ζ_sr ⟨c_s|H|c_r⟩'s third path derivative less
-/// its k = 3 (the skeleton step's, at the Lagrangian's relaxed density,
-/// as E_ρ's is), added onto `into`, `(3 n_atom)³` at `(A n + B) n + C`:
+/// what `df_cubic`'s k = 3 at the Lagrangian's relaxed density takes of it
+/// (the skeleton step's, as E_ρ's), its moved term here, added onto `into`, `(3 n_atom)³` at `(A n + B) n + C`:
 /// [`third::Tenants::lower`] after [`zeta_terms::Tenants::lxy`] at `zeta`,
 /// the Lagrangian's, a value a pair r < s in ζ's layout and zero at a
 /// rotating pair, along the CP columns at every pair's rotation,
@@ -1008,6 +1013,7 @@ pub fn zeta_third(
         polarized,
         pieces,
         third,
+        moved,
         along,
         turned,
         triple,
@@ -1079,7 +1085,7 @@ pub fn zeta_third(
         held,
         (walk, sigma, sets, op),
         (explicit, connection),
-        (along, turned, triple),
+        (moved, along, turned, triple),
         (s_x, h_x, average.charges),
         average.fit,
         (average.point, average.active),
