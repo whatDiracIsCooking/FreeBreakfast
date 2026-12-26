@@ -1,0 +1,31 @@
+[package]
+name = "fb-derivative-screen"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The DF derivative pass screened on its adjoint: each pair-and-aux-shell cell's largest adjoint element times a Schwarz bound on its derivative integrals, the cells below a threshold dropped, against today's pass"
+
+[dependencies]
+# Shells, atoms and spherical harmonics.
+fb-basis = { path = "../../basis" }
+# The error value.
+fb-core = { path = "../../core/host" }
+# The ledger, the budget's buffers and the stream.
+fb-core-gpu = { path = "../../core/gpu" }
+# The pass's records and kept pairs, as `pass_two` forms them.
+fb-derivative-pass-share = { path = "../derivative_pass_share" }
+# Today's pass.
+fb-integrals = { path = "../../integrals/gpu" }
+# The metric on the host.
+fb-integrals-host = { path = "../../integrals/host" }
+# Today's kernels.
+fb-integrals-sys = { path = "../../integrals/sys" }
+# The molecule and the baked basis sets.
+fb-io = { path = "../../io" }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
