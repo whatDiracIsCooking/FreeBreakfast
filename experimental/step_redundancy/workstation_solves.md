@@ -38,6 +38,22 @@ GH200 and the x86 H100.
 
 <!-- end: decapentaene -->
 
+<!-- ledger.py: lrsb-cas10 -->
+
+### The L-RSB geometry at SA2-CAS(10,10)
+
+| Row | RTX 3080 `cold` calls | s | blocked s | RTX 3080 `step` calls | s | blocked s |
+|---|---:|---:|---:|---:|---:|---:|
+| The Lagrangian's Z-vector › the J/K pass | 156 | 105.368 | 105.068 | 48 | 32.313 | 32.206 |
+| The Lagrangian's Z-vector › no scope | 1 | 9.252 | 7.774 | 1 | 2.675 | 2.202 |
+| h_PQ's Z-vector › the J/K pass | 70 | 47.232 | 47.095 | 30 | 20.173 | 20.111 |
+| h_PQ's Z-vector › no scope | 1 | 4.094 | 3.434 | 1 | 1.647 | 1.371 |
+| The CASSCF's `step` › the J/K pass | 170 | 44.501 | 44.062 | 130 | 34.893 | 34.527 |
+| The CASSCF's `step` › no scope | 1 | 2.705 | 2.270 | 1 | 2.183 | 1.819 |
+| **Sum** | | **213.152** | **209.703** | | **93.884** | **92.236** |
+
+<!-- end: lrsb-cas10 -->
+
 <!-- ledger.py: lrsb-cas8 -->
 
 ### The L-RSB geometry at SA2-CAS(8,8)

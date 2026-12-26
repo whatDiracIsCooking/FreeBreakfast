@@ -26,8 +26,8 @@ L-RSB's plan on both of this box's cards (#7110). The blocks between the
 - The cap is the 3080's. The gfx1200's runs all take its default, 11.65 GiB.
 - Every basis is cc-pVDZ with cc-pVDZ-JKFIT. The L-RSB geometry has 530 AOs
   and 2578 aux functions at every active space.
-- **`lrsb-cas10` has not run yet:** the harness takes it, and its runs and
-  its rows here are #7131's.
+- **`lrsb-cas10` ran on the 3080 alone** (#7131), at f1f255547 with
+  `scopes_5410.patch`, which only adds trace scopes.
 - **PSB3's step is a long one:** its largest atomic move is 4.7 times
   L-RSB's MD step's, so its iteration counts are not an MD step's. The two
   points are the pair of `psb3_meci/geoms/` farthest from the intersection.
@@ -46,24 +46,24 @@ the process's context, modules and kernel stacks, which no plan counts.
 
 <!-- ledger.py: summary -->
 
-| `step` | Decapentaene SA2-CAS(10,10), RTX 3080 | Decapentaene SA2-CAS(10,10), gfx1200 | The L-RSB geometry at SA2-CAS(8,8), RTX 3080 | The L-RSB geometry at SA2-CAS(8,8), gfx1200 | PSB3 SA3-CAS(6,6), QD states 0 and 1, RTX 3080 | PSB3 SA3-CAS(6,6), QD states 0 and 1, gfx1200 |
-|---|---:|---:|---:|---:|---:|---:|
-| The steps' runs, s | 27.23 | 37.74 | 692.44 | 827.58 | 6.06 | 9.55 |
-| `execute`, s | 27.21 | 37.69 | 692.27 | 827.37 | 6.70 | 9.52 |
-| Blocked in a sync, s | 22.27 | 35.01 | 646.75 | 666.02 | 4.38 | 7.76 |
-| Device peak, planned (the plan's total) of the cap | 4.76 GiB of 4.77 GiB | 5.63 GiB of 11.65 GiB | 7.79 GiB of 7.81 GiB | 10.74 GiB of 11.65 GiB | 1.30 GiB of 4.76 GiB | 1.30 GiB of 11.65 GiB |
-| Device peak, sampled, MiB (in use before the run) | 6415 (630) | 6630 (57) | 9452 (524) | 12302 (57) | 2883 (635) | 2146 (57) |
-| CASSCF macro iterations | 3 | 3 | 4 | 4 | 6 | 6 |
-| CASSCF orbital Hessian products | 9 | 9 | 23 | 23 | 48 | 48 |
-| CASSCF J/K calls | 49 | 49 | 127 | 127 | 149 | 149 |
-| CASSCF sigmas in its CI-response solves | 544 | 544 | 1244 | 1244 | 2809 | 2809 |
-| Z-vector products, state 0, state 1, h_PQ (probe) | 6, 7, 7 (0) | 6, 7, 7 (0) | 13, 13, 16 (0) | 13, 13, 16 (0) | 25, 25, 31 (0) | 25, 25, 31 (0) |
-| Z-vector sigmas in its CI-response solves | 1499 | 1500 | 2485 | 2486 | 4625 | 4625 |
-| J/K passes, the whole run | 150 | 150 | 291 | 291 | 371 | 371 |
-| Syncs, the whole run | 9494 | 9421 | 98697 | 91987 | 13187 | 13185 |
-| Load average at the start | 7.4 | 2.4 | 2.6 | 6.3 | 7.1 | 4.0 |
-| Claims granted, of the units asked | `EriRows` 976 of 976, 151.13 MiB<br>`LambdaCore` 31 of 31, 138.50 MiB<br>`BMoCorners` 190 of 190, 73.41 MiB<br>`BMoWhole` 1 of 1, 297.85 MiB<br>`GammaStores` 178 of 200, 1.04 GiB<br>`LambdaRest` 0 of 169, 0 B | `EriRows` 976 of 976, 151.13 MiB<br>`LambdaCore` 31 of 31, 138.50 MiB<br>`BMoCorners` 190 of 190, 73.41 MiB<br>`BMoWhole` 1 of 1, 297.85 MiB<br>`GammaStores` 200 of 200, 1.16 GiB<br>`LambdaRest` 169 of 169, 755.05 MiB | `EriRows` 2578 of 2578, 2.71 GiB<br>`LambdaCore` 41 of 89, 1.25 GiB<br>`BMoCorners` 0 of 522, 0 B<br>`BMoWhole` 0 of 1, 0 B<br>`GammaStores` 0 of 530, 0 B<br>`LambdaRest` 0 of 441, 0 B | `EriRows` 2578 of 2578, 2.71 GiB<br>`LambdaCore` 89 of 89, 2.72 GiB<br>`BMoCorners` 522 of 522, 1.48 GiB<br>`BMoWhole` 0 of 1, 0 B<br>`GammaStores` 0 of 530, 0 B<br>`LambdaRest` 0 of 441, 0 B | `EriRows` 604 of 604, 36.27 MiB<br>`LambdaCore` 19 of 19, 32.57 MiB<br>`BMoCorners` 118 of 118, 17.34 MiB<br>`BMoWhole` 1 of 1, 70.85 MiB<br>`GammaStores` 124 of 124, 283.42 MiB<br>`LambdaRest` 105 of 105, 179.99 MiB | `EriRows` 604 of 604, 36.27 MiB<br>`LambdaCore` 19 of 19, 32.57 MiB<br>`BMoCorners` 118 of 118, 17.34 MiB<br>`BMoWhole` 1 of 1, 70.85 MiB<br>`GammaStores` 124 of 124, 283.42 MiB<br>`LambdaRest` 105 of 105, 179.99 MiB |
-| Commit | `f1f255547` | `f1f255547` | `f1f255547` | `f1f255547 + scopes_5410.patch` | `f1f255547` | `f1f255547` |
+| `step` | Decapentaene SA2-CAS(10,10), RTX 3080 | Decapentaene SA2-CAS(10,10), gfx1200 | The L-RSB geometry at SA2-CAS(10,10), RTX 3080 | The L-RSB geometry at SA2-CAS(8,8), RTX 3080 | The L-RSB geometry at SA2-CAS(8,8), gfx1200 | PSB3 SA3-CAS(6,6), QD states 0 and 1, RTX 3080 | PSB3 SA3-CAS(6,6), QD states 0 and 1, gfx1200 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| The steps' runs, s | 27.23 | 37.74 | 733.95 | 692.44 | 827.58 | 6.06 | 9.55 |
+| `execute`, s | 27.21 | 37.69 | 733.76 | 692.27 | 827.37 | 6.70 | 9.52 |
+| Blocked in a sync, s | 22.27 | 35.01 | 672.32 | 646.75 | 666.02 | 4.38 | 7.76 |
+| Device peak, planned (the plan's total) of the cap | 4.76 GiB of 4.77 GiB | 5.63 GiB of 11.65 GiB | 7.81 GiB of 7.81 GiB | 7.79 GiB of 7.81 GiB | 10.74 GiB of 11.65 GiB | 1.30 GiB of 4.76 GiB | 1.30 GiB of 11.65 GiB |
+| Device peak, sampled, MiB (in use before the run) | 6415 (630) | 6630 (57) | 9442 (480) | 9452 (524) | 12302 (57) | 2883 (635) | 2146 (57) |
+| CASSCF macro iterations | 3 | 3 | 4 | 4 | 4 | 6 | 6 |
+| CASSCF orbital Hessian products | 9 | 9 | 20 | 23 | 23 | 48 | 48 |
+| CASSCF J/K calls | 49 | 49 | 142 | 127 | 127 | 149 | 149 |
+| CASSCF sigmas in its CI-response solves | 544 | 544 | 1186 | 1244 | 1244 | 2809 | 2809 |
+| Z-vector products, state 0, state 1, h_PQ (probe) | 6, 7, 7 (0) | 6, 7, 7 (0) | 10, 10, 13 (0) | 13, 13, 16 (0) | 13, 13, 16 (0) | 25, 25, 31 (0) | 25, 25, 31 (0) |
+| Z-vector sigmas in its CI-response solves | 1499 | 1500 | 2192 | 2485 | 2486 | 4625 | 4625 |
+| J/K passes, the whole run | 150 | 150 | 295 | 291 | 291 | 371 | 371 |
+| Syncs, the whole run | 9494 | 9421 | 118367 | 98697 | 91987 | 13187 | 13185 |
+| Load average at the start | 7.4 | 2.4 | 2.8 | 2.6 | 6.3 | 7.1 | 4.0 |
+| Claims granted, of the units asked | `EriRows` 976 of 976, 151.13 MiB<br>`LambdaCore` 31 of 31, 138.50 MiB<br>`BMoCorners` 190 of 190, 73.41 MiB<br>`BMoWhole` 1 of 1, 297.85 MiB<br>`GammaStores` 178 of 200, 1.04 GiB<br>`LambdaRest` 0 of 169, 0 B | `EriRows` 976 of 976, 151.13 MiB<br>`LambdaCore` 31 of 31, 138.50 MiB<br>`BMoCorners` 190 of 190, 73.41 MiB<br>`BMoWhole` 1 of 1, 297.85 MiB<br>`GammaStores` 200 of 200, 1.16 GiB<br>`LambdaRest` 169 of 169, 755.05 MiB | `EriRows` 2578 of 2578, 2.71 GiB<br>`LambdaCore` 12 of 88, 375.28 MiB<br>`BMoCorners` 0 of 520, 0 B<br>`BMoWhole` 0 of 1, 0 B<br>`GammaStores` 0 of 530, 0 B<br>`LambdaRest` 0 of 442, 0 B | `EriRows` 2578 of 2578, 2.71 GiB<br>`LambdaCore` 41 of 89, 1.25 GiB<br>`BMoCorners` 0 of 522, 0 B<br>`BMoWhole` 0 of 1, 0 B<br>`GammaStores` 0 of 530, 0 B<br>`LambdaRest` 0 of 441, 0 B | `EriRows` 2578 of 2578, 2.71 GiB<br>`LambdaCore` 89 of 89, 2.72 GiB<br>`BMoCorners` 522 of 522, 1.48 GiB<br>`BMoWhole` 0 of 1, 0 B<br>`GammaStores` 0 of 530, 0 B<br>`LambdaRest` 0 of 441, 0 B | `EriRows` 604 of 604, 36.27 MiB<br>`LambdaCore` 19 of 19, 32.57 MiB<br>`BMoCorners` 118 of 118, 17.34 MiB<br>`BMoWhole` 1 of 1, 70.85 MiB<br>`GammaStores` 124 of 124, 283.42 MiB<br>`LambdaRest` 105 of 105, 179.99 MiB | `EriRows` 604 of 604, 36.27 MiB<br>`LambdaCore` 19 of 19, 32.57 MiB<br>`BMoCorners` 118 of 118, 17.34 MiB<br>`BMoWhole` 1 of 1, 70.85 MiB<br>`GammaStores` 124 of 124, 283.42 MiB<br>`LambdaRest` 105 of 105, 179.99 MiB |
+| Commit | `f1f255547` | `f1f255547` | `f1f255547 + scopes_5410.patch` | `f1f255547` | `f1f255547 + scopes_5410.patch` | `f1f255547` | `f1f255547` |
 
 <!-- end: summary -->
 
@@ -72,26 +72,34 @@ the process's context, modules and kernel stacks, which no plan counts.
 - **Size a run from its geometry, not its active space.** The L-RSB geometry
   at CAS(8,8) is 25 times decapentaene's CAS(10,10): 692 s against 27 s. Its
   `earlier`, `previous`, `step` and `cold` held the card for 796, 730, 701 and
-  852 s, so a four-run path is about 51 minutes of the card.
-- **The step is card-bound on every stand-in on the 3080:** 93 % of the L-RSB runs'
-  seconds are blocked in a sync, 82 % of decapentaene's and 72 % of PSB3's.
+  852 s, so a four-run path is about 51 minutes of the card. At CAS(10,10) the
+  step is 734 s, 1.06 times as long, and the four runs held the card for
+  1059, 879, 748 and 898 s, 60 minutes.
+- **The step is card-bound on every stand-in on the 3080:** 93 % of the CAS(8,8)
+  L-RSB run's seconds, 92 % of the CAS(10,10) one's are blocked in a
+  sync, 82 % of decapentaene's and 72 % of PSB3's.
 - **At L-RSB's size the class walks backwards lead:** 306 s, 44 % of the
-  step. Of it 217 s is waits inside 4090 fetches of B's rows and 70 s is the
+  step at CAS(8,8). Of it 217 s is waits inside 4090 fetches of B's rows and 70 s is the
   drains of Λ's, since this card's plan keeps no row of B in the MO basis
   (`BMoCorners` 0 units) and 41 of Λ's 89 core rows. A wait holds the kernels
   queued before the copy too, so these seconds do not say how much is the
   bus. The gfx1200 holds those rows, waits in no fetch, and still takes
   354 s over the same walks ([`hip.md`](hip.md)). #7114's utilisation
-  samples can split it. Decapentaene's walks are 26 % and PSB3's 25 %, most of them the
+  samples can split it. At CAS(10,10) the walks are 340 s, 46 %: 208 s in
+  4450 fetches and 107 s in Λ's drains, with 12 of its 88 core rows held.
+  Decapentaene's walks are 26 % and PSB3's 25 %, most of them the
   classes' own reverse.
 - **The carried start holds.** The Z-vectors take 13, 13 and 16 products
   against `cold`'s 33, 33 and 35 and a 16-product probe at the L-RSB
-  geometry.
-- **The rest row is close to its bar at the L-RSB geometry:** 0.98 s of the
+  geometry's CAS(8,8), and 10, 10 and 13 against 31, 31 and 34 and a
+  14-product probe at its CAS(10,10).
+- **The rest row is close to its bar at the L-RSB geometry's CAS(8,8):** 0.98 s of the
   1 s. It is 0.57 s of host work before E[W] backwards' walk, in `cold` too,
   which `scopes_5410.patch` names, and 0.41 s in the Lagrangian before its
   first scope, in `step` alone. The gfx1200's `step` ran with that patch: it
-  is the zero of the outputs, 0.50 s.
+  is the zero of the outputs, 0.50 s. So did the CAS(10,10) runs, where that
+  row is 0.59 s and the rest 0.39 s: without the patch they would sum to
+  0.99 s, under the bar too.
 
 ## Full L-RSB's plan
 
@@ -272,6 +280,62 @@ Acceptance, gfx1200:
 
 <!-- end: psb3 -->
 
+<!-- ledger.py: lrsb-cas10 -->
+
+### The L-RSB geometry at SA2-CAS(10,10)
+
+| Row | RTX 3080 `cold` calls | s | blocked s | RTX 3080 `step` calls | s | blocked s | share |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| The SCF and B's build (overlap to scf, seven steps) | 1 | 19.971 | 16.089 | 1 | 19.843 | 15.988 | 2.7 % |
+| The CASSCF | 1 | 62.999 | 61.726 | 1 | 49.945 | 48.756 | 6.8 % |
+| H̃'s point: h, B over every pair, F, the Hessian | 1 | 12.373 | 11.547 | 1 | 12.327 | 11.515 | 1.7 % |
+| rest: QD forward, H_eff | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 | 0.0 % |
+| The forward builders: the shared arrays, the rest | 1 | 1.322 | 0.592 | 1 | 1.242 | 0.612 | 0.2 % |
+| Each root's `rdm3` | 1 | 0.574 | 0.279 | 1 | 0.577 | 0.281 | 0.1 % |
+| The pair's `trans_rdm3` | 1 | 0.123 | 0.121 | 1 | 0.122 | 0.120 | 0.0 % |
+| E[W]'s walk forward | 1 | 54.005 | 50.732 | 1 | 53.984 | 50.586 | 7.4 % |
+| The class walks backwards | 2 | 339.207 | 314.716 | 2 | 340.112 | 314.260 | 46.3 % |
+| The RDM adjoints: `trans_rdm3_adjoint`'s hand-off | 2 | 0.596 | 0.594 | 2 | 0.600 | 0.598 | 0.1 % |
+| The builders backwards | 3 | 4.781 | 2.413 | 3 | 6.590 | 2.413 | 0.9 % |
+| The RDM adjoints: `rdm3_adjoint` | 3 | 3.289 | 3.287 | 3 | 3.286 | 3.283 | 0.4 % |
+| E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows | 2 | 0.594 | 0.000 | 2 | 0.592 | 0.000 | 0.1 % |
+| E[W] backwards' held forward arrays | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 | 0.0 % |
+| E[W] backwards' walk targets | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 | 0.0 % |
+| rest: E[W] backwards | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 | 0.0 % |
+| The state's orbital source, z^c and Φ, right-hand side | 10 | 54.862 | 51.392 | 10 | 56.283 | 51.298 | 7.7 % |
+| The Lagrangian's Z-vector | 2 | 114.620 | 112.842 | 2 | 34.989 | 34.408 | 4.8 % |
+| The Lagrangian's symmetry gate | 2 | 37.421 | 36.083 | 2 | 0.000 | 0.000 | 0.0 % |
+| h_PQ's orbital source, z^c and Φ, right-hand side | 5 | 30.316 | 28.510 | 5 | 30.299 | 28.502 | 4.1 % |
+| h_PQ's Z-vector | 1 | 51.326 | 50.529 | 1 | 21.820 | 21.482 | 3.0 % |
+| h_PQ's symmetry gate | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 | 0.0 % |
+| rest: h_PQ lagrangian | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 | 0.0 % |
+| D^PT2's second forward walk of the diagonal pairs' kets | 1 | 1.073 | 0.563 | 1 | 1.038 | 0.547 | 0.1 % |
+| The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843) | 2 | 0.848 | 0.845 | 2 | 0.852 | 0.849 | 0.1 % |
+| rest: lagrangian | 1 | 0.004 | 0.002 | 1 | 0.390 | 0.002 | 0.1 % |
+| rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ) | 1 | 0.003 | 0.000 | 1 | 0.004 | 0.000 | 0.0 % |
+| The derivative passes' prelude: J/K at the point | 1 | 3.006 | 2.959 | 1 | 3.048 | 2.998 | 0.4 % |
+| The derivative pass, an adjoint each | 1 | 93.495 | 83.877 | 1 | 93.700 | 83.820 | 12.8 % |
+| rest: df_gradient | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 | 0.0 % |
+| densities | 1 | 0.001 | 0.000 | 1 | 0.001 | 0.000 | 0.0 % |
+| The one-electron gradient, host | 1 | 2.076 | 0.000 | 1 | 1.956 | 0.000 | 0.3 % |
+| The host sum: `gradient`'s metric terms | 2 | 0.141 | 0.000 | 2 | 0.134 | 0.000 | 0.0 % |
+| rest: gradient | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 | 0.0 % |
+| The host sum: `nac`'s one-electron terms | 1 | 0.229 | 0.000 | 1 | 0.221 | 0.000 | 0.0 % |
+| rest: nac | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 | 0.0 % |
+| **Sum** | | **889.256** | **829.698** | | **733.952** | **672.320** | |
+
+Acceptance, RTX 3080:
+
+- `cold`: the named rows sum to the steps' runs within 0.008 s (the rest rows), against 1.0 s: pass
+- `step`: the named rows sum to the steps' runs within 0.394 s (the rest rows), against 1.0 s: pass
+- `cold`: the derivative pass's three rows sum to its 93.495 s within 0.149 s (its rest row), against 1.0 s: pass
+- `step`: the derivative pass's three rows sum to its 93.700 s within 0.155 s (its rest row), against 1.0 s: pass
+- `step`'s QD energies [-987.5962795411783, -987.5259108959273] against `cold`'s [-987.5962795410038, -987.5259108957304]: max |ΔE| 1.97e-10 hartree, not gated (the CASSCFs stop at two points within conv_tol_grad)
+- `step`'s gradients, both states, against `cold`'s: max |Δg| 1.25e-07 hartree/bohr against 1e-06: pass
+- `step`'s coupling against `cold`'s, its sign aligned (flipped): largest |Δ| 4.81e-08 of `cold`'s largest component, 3.9340e-01, against 1e-06: pass
+
+<!-- end: lrsb-cas10 -->
+
 <!-- ledger.py: lrsb-cas8 -->
 
 ### The L-RSB geometry at SA2-CAS(8,8)
@@ -347,7 +411,7 @@ This page measures the base and tries no lever, so no row is ported.
 | Row | Verdict |
 |---|---|
 | Decapentaene, PSB3 and the L-RSB geometry at CAS(8,8) on the 3080 | usable: every acceptance line passes, at 29, 7 and 701 s of the card a step |
-| The L-RSB geometry at CAS(10,10) | not settled here: #7131 runs it |
+| The L-RSB geometry at CAS(10,10) on the 3080 | usable: every acceptance line passes, at 748 s of the card a step |
 | Full L-RSB on the 3080 | plans only with a written cap: 7.46 GiB is its least, over the default cap's 4.87 GiB |
 | Full L-RSB on the gfx1200 | plans at the default cap |
 

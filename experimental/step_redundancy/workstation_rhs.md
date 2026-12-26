@@ -110,6 +110,63 @@ GH200 and the x86 H100.
 
 <!-- end: decapentaene -->
 
+<!-- ledger.py: lrsb-cas10 -->
+
+### The L-RSB geometry at SA2-CAS(10,10)
+
+| Row | RTX 3080 `cold` calls | s | blocked s | RTX 3080 `step` calls | s | blocked s |
+|---|---:|---:|---:|---:|---:|---:|
+| the state's orbital source › D, Λ's device rows back-transformed against B | 4 | 0.005 | 0.000 | 4 | 0.007 | 0.000 |
+| the state's orbital source › D, Λ's device rows back-transformed against B › waits | 96 | 0.827 | 0.827 | 96 | 0.859 | 0.859 |
+| the state's orbital source › D, Λ back-transformed against B | 88 | 0.167 | 0.000 | 88 | 0.232 | 0.000 |
+| the state's orbital source › D, Λ back-transformed against B › waits | 2112 | 23.646 | 23.646 | 2112 | 23.538 | 23.537 |
+| the state's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop | 88 | 3.205 | 1.444 | 88 | 3.702 | 1.400 |
+| the state's orbital source › D up, X and A | 4 | 0.001 | 0.001 | 4 | 0.001 | 0.001 |
+| the state's z^c | 2 | 0.006 | 0.005 | 2 | 0.007 | 0.005 |
+| the state's z^c adjoint › γ and D | 2 | 0.002 | 0.001 | 2 | 0.002 | 0.001 |
+| the state's z^c adjoint › B's rows up | 88 | 1.038 | 1.037 | 88 | 1.062 | 1.059 |
+| the state's z^c adjoint › the batch's contractions | 88 | 0.011 | 0.000 | 88 | 0.016 | 0.000 |
+| the state's z^c adjoint › Λ^Φ onto Λ's device rows | 88 | 0.000 | 0.000 | 88 | 0.000 | 0.000 |
+| the state's z^c adjoint › Λ^Φ down | 88 | 18.307 | 18.306 | 88 | 18.336 | 18.334 |
+| the state's z^c adjoint › Λ^Φ scattered onto Λ's host rows, a host loop | 88 | 1.386 | 0.000 | 88 | 2.270 | 0.000 |
+| the state's z^c adjoint › 𝒲 and Φ down, the sigma's operator | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
+| the state's z^c adjoint › y^c | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
+| the state's right-hand side › broadcast | 6 | 0.172 | 0.172 | 6 | 0.170 | 0.170 |
+| the state's right-hand side › contract | 6 | 0.003 | 0.000 | 6 | 0.003 | 0.000 |
+| the state's right-hand side › contract › rows of B | 166 | 0.137 | 0.130 | 166 | 0.137 | 0.130 |
+| the state's right-hand side › contract › half-transform | 88 | 1.394 | 1.393 | 88 | 1.387 | 1.387 |
+| the state's right-hand side › contract › J | 8756 | 1.968 | 1.921 | 8756 | 1.969 | 1.920 |
+| the state's right-hand side › contract › K | 88 | 1.130 | 1.130 | 88 | 1.124 | 1.123 |
+| the state's right-hand side › reduce | 6 | 0.001 | 0.001 | 6 | 0.001 | 0.001 |
+| the state's right-hand side › transform | 2 | 0.602 | 0.580 | 2 | 0.602 | 0.577 |
+| h_PQ's orbital source › D, Λ's device rows back-transformed against B | 2 | 0.003 | 0.000 | 2 | 0.003 | 0.000 |
+| h_PQ's orbital source › D, Λ's device rows back-transformed against B › waits | 48 | 0.391 | 0.391 | 48 | 0.407 | 0.407 |
+| h_PQ's orbital source › D, Λ back-transformed against B | 44 | 0.084 | 0.000 | 44 | 0.084 | 0.000 |
+| h_PQ's orbital source › D, Λ back-transformed against B › waits | 1056 | 11.699 | 11.699 | 1056 | 11.692 | 11.692 |
+| h_PQ's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop | 44 | 1.602 | 0.722 | 44 | 1.583 | 0.719 |
+| h_PQ's orbital source › D up, X and A | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
+| h_PQ's z^c | 1 | 0.003 | 0.002 | 1 | 0.003 | 0.003 |
+| h_PQ's z^c adjoint › γ and D | 1 | 0.001 | 0.001 | 1 | 0.001 | 0.001 |
+| h_PQ's z^c adjoint › B's rows up | 44 | 0.519 | 0.519 | 44 | 0.519 | 0.519 |
+| h_PQ's z^c adjoint › the batch's contractions | 44 | 0.005 | 0.000 | 44 | 0.006 | 0.000 |
+| h_PQ's z^c adjoint › Λ^Φ onto Λ's device rows | 44 | 0.000 | 0.000 | 44 | 0.000 | 0.000 |
+| h_PQ's z^c adjoint › Λ^Φ down | 44 | 9.154 | 9.154 | 44 | 9.141 | 9.141 |
+| h_PQ's z^c adjoint › Λ^Φ scattered onto Λ's host rows, a host loop | 44 | 0.699 | 0.000 | 44 | 0.701 | 0.000 |
+| h_PQ's z^c adjoint › 𝒲 and Φ down, the sigma's operator | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 |
+| h_PQ's z^c adjoint › y^c | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 |
+| h_PQ's right-hand side › broadcast | 6 | 0.087 | 0.087 | 6 | 0.086 | 0.086 |
+| h_PQ's right-hand side › contract | 6 | 0.003 | 0.000 | 6 | 0.003 | 0.000 |
+| h_PQ's right-hand side › contract › rows of B | 166 | 0.137 | 0.130 | 166 | 0.137 | 0.130 |
+| h_PQ's right-hand side › contract › half-transform | 88 | 1.389 | 1.388 | 88 | 1.378 | 1.377 |
+| h_PQ's right-hand side › contract › J | 8756 | 1.968 | 1.919 | 8756 | 1.968 | 1.919 |
+| h_PQ's right-hand side › contract › K | 88 | 1.126 | 1.125 | 88 | 1.117 | 1.116 |
+| h_PQ's right-hand side › reduce | 6 | 0.001 | 0.001 | 6 | 0.001 | 0.001 |
+| h_PQ's right-hand side › transform | 2 | 0.601 | 0.579 | 2 | 0.604 | 0.581 |
+| rest: no scope | 1 | 1.698 | 0.000 | 1 | 1.720 | 0.000 |
+| **Sum** | | **85.178** | **78.310** | | **86.582** | **78.195** |
+
+<!-- end: lrsb-cas10 -->
+
 <!-- ledger.py: lrsb-cas8 -->
 
 ### The L-RSB geometry at SA2-CAS(8,8)
