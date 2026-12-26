@@ -9,9 +9,11 @@
 //! `𝔡_I + 𝔡_z`, z's share formed from `casscf_response`'s z by
 //! [`fb_mcscf::df_cubic::k3_average`]; at dynamic weights z is the mix's
 //! and the weights the converged ones, root I's share of T_I. Beside
-//! `[nevpt2]` (`docs/nevpt2_cubic.md`, "Steps") it is the same path at one
-//! root of weight 1, the Lagrangian's relaxed density `𝔡_I + 𝔡_Z`,
-//! `nevpt2_response`'s (Z, z) in `casscf_response`'s place.
+//! `[nevpt2]` (`docs/nevpt2_cubic.md`, "Steps") it is the same path at the
+//! Lagrangian's relaxed density, `nevpt2_response`'s (Z, {z_r}, Θ) in
+//! `casscf_response`'s place: `𝔡_I + 𝔡_Z` at one root of weight 1, at a
+//! QD state `Σ_r ρ_r 𝔡_r + 𝔡_Z`, ρ the state's mix, at which
+//! `df_hessian`'s F^\[x\] stands already.
 //!
 //! **Its file**, off by default under `[df_cubic]`:
 //! `casscf_df_cubic_e3.npy`, the group, `(3 n_atom)³` in C order as held
@@ -52,8 +54,8 @@ use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod tenants;
-use tenants::relaxed;
 pub(super) use tenants::{FromStore, Tenants, tenants};
+use tenants::{mixed, relaxed};
 
 /// The step's file (the module doc's "Its file").
 const FILE: &str = "casscf_df_cubic_e3.npy";
@@ -102,9 +104,8 @@ impl Step<MainBus> for DfCubic<Casscf> {
     /// every method but `[nevpt2]` for a multiplicity above 1
     /// (`docs/casscf_cubic.md`, "Closed and open shells"); for a basis past
     /// the cubic or the derivative kernels
-    /// ([`EriManager::cubic_reach`], [`EriManager::derivatives_reach`]);
-    /// beside `[nevpt2]` over two or more roots, a QD state's k = 3 not
-    /// built. `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
+    /// ([`EriManager::cubic_reach`], [`EriManager::derivatives_reach`]).
+    /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfCubicOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         aux_basis::<Self>(shared)?;
@@ -153,7 +154,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
     /// `rdms` and `k3`. At a state average's root, z's share by
     /// [`k3_average`] from `casscf_response`'s z (its scope `z's share`),
     /// then [`k3_averaged`] at root I's γ and Γ, the Hessian's F\[I^(x)\]
-    /// root I's.
+    /// root I's; at a QD state at ρ's γ and Γ, the Hessian's F\[I^(x)\] ρ's.
     ///
     /// # Errors
     /// An enqueue's, a launch's or a read's failure, and [`k3`]'s; at
@@ -200,16 +201,20 @@ impl Step<MainBus> for DfCubic<Casscf> {
         };
         let (h_c, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
         if let (Some(s), Some(former)) = (&average, t.former) {
-            let fock_x = root_fock(&hessian, s, n3 * m * m, Self::NAME)?;
             drop(rdms);
             let share = scope!(info, "z's share");
             let (lagrangian, response) = (
                 view.read_optional(Nevpt2ResponseStep),
                 view.read_optional(CasscfResponseStep),
             );
+            // The Lagrangian's F^[x] is its mix's, the Hessian's own.
+            let fock_x = match &lagrangian {
+                Some(_) => &hessian.fock()[..n3 * m * m],
+                None => root_fock(&hessian, s, n3 * m * m, Self::NAME)?,
+            };
             let (z_o, z_c, z_theta): (&DeviceBuf<f64>, &DeviceBuf<f64>, &[f64]) =
                 match (lagrangian.as_deref(), response.as_deref()) {
-                    (Some(l), _) => (l.multipliers().0, l.multipliers().1, &[]),
+                    (Some(l), _) => (l.multipliers().0, l.multipliers().1, l.theta(0)),
                     (None, Some(z)) => (z.z().0, z.z().1, z.theta()),
                     (None, None) => return Err(no_z(Self::NAME)),
                 };
@@ -269,6 +274,15 @@ impl Step<MainBus> for DfCubic<Casscf> {
                 into,
             )?;
             drop(share);
+            // A QD state's density is its mix's, in root I's place.
+            if let Some(l) = lagrangian.as_deref().filter(|_| r > 1) {
+                (gamma, gamma2) = mixed(
+                    held.gpu(GPU0),
+                    (on, l.mix(0), part(casscf.vectors(), 0, dim * r)),
+                    [t.gamma, t.gamma2, t.rdm].map(|span| scratch.device(GPU0, span)),
+                    (gamma, gamma2),
+                )?;
+            }
             let _k3 = scope!(info, "k3");
             let input = K3Inputs {
                 basis: (&shared.basis, aux),
