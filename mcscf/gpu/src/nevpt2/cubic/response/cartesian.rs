@@ -16,7 +16,7 @@ use crate::nevpt2::hessian::accumulate;
 /// `into`, `n_x` columns of `len`, column x the sum over `w`'s rows i of
 /// `w[i n_x + x]` times column i of `column`: a coordinates' stack taken
 /// onto the projected Cartesians at `w` = Q, a Cartesians' at `w` = P.
-pub(super) fn expand(
+pub(in crate::nevpt2::cubic) fn expand(
     w: &[f64],
     n_x: usize,
     (len, column): (usize, impl Fn(usize, usize) -> f64),

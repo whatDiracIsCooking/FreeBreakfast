@@ -95,7 +95,7 @@ use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::point::PC_FLOOR;
 use common::nevpt2_cubic::qd::body_probe::{self, Side};
-use common::nevpt2_cubic::qd::point::Point;
+use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::qd::share;
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
@@ -105,7 +105,7 @@ use common::reference_point::{self, GAUGE};
 use common::water::{self, BATCH, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The parts, in `qd_body`'s order.
-const NAMES: [&str; 12] = [
+pub(crate) const NAMES: [&str; 12] = [
     "e_rho_2",
     "e_rho_1",
     "e_rho_0",
@@ -128,14 +128,14 @@ const SAME: f64 = 1e-10;
 const K: usize = 4;
 /// `qd_<point>_total`'s row: the harness's L part and multiplier part, the
 /// latter's bar, eq. qd3's terms and the pair bound, aᵀ R(v) b and its bar.
-const COLUMNS: usize = 10;
+pub(crate) const COLUMNS: usize = 10;
 const HARNESS: (usize, usize) = (2, 4);
 const MULTIPLIER_ERROR: usize = 5;
-const EIGENVALUE: (usize, usize) = (6, 7);
-const REFERENCE: (usize, usize) = (8, 9);
+pub(crate) const EIGENVALUE: (usize, usize) = (6, 7);
+pub(crate) const REFERENCE: (usize, usize) = (8, 9);
 /// `qd_<point>_skeleton`'s rows with v, `PAIRS`' (`TRIPLES` of
 /// `nevpt2_cubic_qd_unequal_skeleton_device`), of its five.
-const SKELETON: (usize, usize) = (3, 5);
+pub(crate) const SKELETON: (usize, usize) = (3, 5);
 
 /// The plan's extra. The functional side's: the point's h, B, roots and
 /// z^c, the stacks (ḣ, Ḃ, raw ċ, κ, κ_nr) and z^c,C. The CASSCF side's:
@@ -1097,6 +1097,23 @@ impl Step<Run<SkeletonOutput, Adjoint>> for Skeleton3 {
     }
 }
 
+/// `adjoint_xyz` at `p` and the state `qd`'s N adjoint, `(3 n_atom)³`, a
+/// plan of its own.
+///
+/// # Panics
+/// If the plan fails.
+pub(crate) fn k3_at(p: &Point, qd: &Qd) -> Vec<f64> {
+    let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
+    let adjoint = Adjoint {
+        c: p.water.c.clone(),
+        h_bar: qd.h_bar.clone(),
+        lambda: qd.lambda.clone(),
+        x: qd.x.clone(),
+    };
+    let plan = water::run_on(water, p.case.bases, Skeleton3, adjoint);
+    plan.output(Skeleton3).phi.clone()
+}
+
 /// k = 3 at N's adjoint (the module's doc), both points, SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1113,15 +1130,7 @@ fn the_librarys_k3_at_ns_adjoint_is_the_committed_rows_at_both_qd_points() {
         for qd in &p.qd {
             let start = Instant::now();
             let t = tag(qd.contraction);
-            let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
-            let adjoint = Adjoint {
-                c: p.water.c.clone(),
-                h_bar: qd.h_bar.clone(),
-                lambda: qd.lambda.clone(),
-                x: qd.x.clone(),
-            };
-            let plan = water::run_on(water, p.case.bases, Skeleton3, adjoint);
-            let phi = &plan.output(Skeleton3).phi;
+            let phi = &k3_at(&p, qd);
             println!("{at} {t}: the plan, {:.1} s", start.elapsed().as_secs_f64());
             let [a, b, c] = directions(&p);
             let v = Reference::read_case(&format!("{at}_"), qd.contraction).direction;
