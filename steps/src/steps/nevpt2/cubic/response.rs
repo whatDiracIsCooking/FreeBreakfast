@@ -184,7 +184,7 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
         sa_terms::fits(d, aux, m, limit)?;
         let f = functional(shared, &space);
         let (k, count, rows) = shape(&shared.config, &shared.dims);
-        let t = layout(shared, (&space, &sets), (&f, k), |w| {
+        let t = layout(shared, (&space, &sets), (&f, k), None, |w| {
             shared.syevd_lwork(budget, w)
         })?;
         budget.scratch(GPU0, Kind::Device, t.point.device.bytes());

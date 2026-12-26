@@ -515,6 +515,10 @@ pub fn casscf(
 /// [`casscf`], λ̃^C left in `turned`, a column a coordinate in the
 /// operator's layout at every pair's rotation, for the cross terms dynamic
 /// weights add (`docs/nevpt2_cubic.md`, "Dynamic weights").
+#[debug_requires(
+    eq!(average.point.weights, &tenants.shape.weights[..]),
+    "the average is the layout's, whose tenants keep its weights"
+)]
 #[allow(clippy::too_many_arguments, reason = "casscf's, and λ̃^C")]
 #[allow(clippy::type_complexity, reason = "casscf's")]
 #[allow(

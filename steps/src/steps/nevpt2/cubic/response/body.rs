@@ -65,18 +65,19 @@ pub(super) fn compute(
     let (n, q, m) = (dims.n_ao, dims.eri.n_aux, dims.n_ao);
     let (x, dim) = (3 * dims.n_atom, sets.0.count() * sets.1.count());
     let k = rows.len() / x;
+    let casscf = view.read(CasscfStep);
     let Tenants {
         spans,
         point: point_spans,
         pc,
-    } = layout(shared, (&space, &sets), (&f, k), |w| {
-        held.gpu(GPU0).syevd_lwork(w)
-    })?;
-    let (casscf, h, eri) = (
-        view.read(CasscfStep),
-        view.read(CoreHamiltonianStep),
-        view.read(EriStep),
-    );
+    } = layout(
+        shared,
+        (&space, &sets),
+        (&f, k),
+        Some(casscf.weights()),
+        |w| held.gpu(GPU0).syevd_lwork(w),
+    )?;
+    let (h, eri) = (view.read(CoreHamiltonianStep), view.read(EriStep));
     let (store, lagrangian) = (view.read(HessianShellStep), view.read(Nevpt2ResponseStep));
     let (metric, cp) = (view.read(MetricStep), view.read(CasscfHessianResponseStep));
     let manager = eri.fitted()?;
