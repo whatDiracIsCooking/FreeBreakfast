@@ -29,6 +29,13 @@
 //!   (`df_cubic::k2_z_magnitude`); each other part's 1e-10 of its largest
 //!   element; under PC each part adds ε / kept of it, far over the
 //!   summation bound, which the PC cases leave out.
+//! - **k = 3 at N's adjoint** ([`Skeleton3`], a case of its own):
+//!   `adjoint_xyz` at the state's extra MO adjoint, the skeleton step's
+//!   analytic term, along `qd_<point>_skeleton`'s five rows against its
+//!   `adjoint` column, the same functional ⟨h̄, h_MO⟩ + ⟨Λ, B_MO⟩ on the
+//!   one parametrization with no V_nn, within the rows' bars. Those bars
+//!   are most of check (a)'s; the case prints the difference of each row
+//!   with v, by which check (a)'s miss moves at the analytic term.
 //! - **Printed, not gated**: every part along the rows, the sum's
 //!   asymmetry, and its sum over the atoms on each index, k = 3's absent.
 //!
@@ -56,11 +63,13 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::adjoint_xy::{self, Skeleton};
+use fb_mcscf::adjoint_xyz;
 use fb_mcscf::derivative::Point as DerivativePoint;
 use fb_mcscf::df_cubic::{
     self, K2Average, K2Inputs, K2Spans, K10Inputs, K10Spans, k0_z, k1_z, k2_z, k2_z_magnitude,
 };
 use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::nevpt2::cubic::qd_body::{Spans, casscf, functional, qd_body};
 use fb_mcscf::nevpt2::cubic::{accumulate, cas_parts};
@@ -80,6 +89,7 @@ use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_body_functional_device::{contract, n_adjoint, stacks};
+use crate::nevpt2_cubic_qd_unequal_skeleton_device::TRIPLES;
 use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 
 use common::nevpt2_cubic::assembly::split;
@@ -958,6 +968,183 @@ fn tag(c: Contraction) -> &'static str {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
     }
+}
+
+/// The k = 3 plan's extra: C, and the state's (h̄, Λ, X).
+struct Adjoint {
+    c: Vec<f64>,
+    h_bar: Vec<f64>,
+    lambda: Vec<f64>,
+    x: Vec<f64>,
+}
+
+/// gpu0's C, h_AO, metric and M¹, the pinned staging, the layout, and Φ.
+struct SkeletonOutput {
+    inputs: [DeviceBuf<f64>; 4],
+    host: Option<PinnedBuf<f64>>,
+    spans: Option<adjoint_xyz::Spans>,
+    phi: Vec<f64>,
+}
+
+/// `adjoint_xyz` at the state's extra MO adjoint.
+#[derive(Clone, Copy)]
+struct Skeleton3;
+
+impl Step<Run<SkeletonOutput, Adjoint>> for Skeleton3 {
+    const NAME: &'static str = "qd_skeleton";
+    type Output = SkeletonOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run<SkeletonOutput, Adjoint>) -> &Slot<SkeletonOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared<Adjoint>) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(
+        s: &Shared<Adjoint>,
+        gpus: usize,
+        on: &mut Demands<'_, Run<SkeletonOutput, Adjoint>, Self>,
+    ) {
+        let (device, pinned) =
+            adjoint_xyz::Spans::least(&s.dims, &s.aux, s.water.n_mo, gpus.max(1));
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared<Adjoint>, budget: &Budget<'_>) -> Result<SkeletonOutput> {
+        let w = &s.water;
+        let q = s.dims.n_aux;
+        let n_atom = w.molecule.natoms() as usize;
+        let spans = adjoint_xyz::Spans::new(&s.dims, n_atom, w.n_mo);
+        let (device, pinned) = spans.gpu0();
+        budget.scratch(0, Kind::Device, device);
+        budget.scratch(0, Kind::Pinned, pinned);
+        for gpu in 1..budget.gpus() {
+            let (device, pinned) = spans.others();
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
+        water::lock_eri_and_every_gpu(budget);
+        let sizes = [w.c.len(), w.h.len(), q * q, 3 * q * q];
+        Ok(SkeletonOutput {
+            inputs: sizes.map(|len| budget.device(0, len)),
+            host: Some(budget.pinned(0, sizes.into_iter().fold(0, usize::max))),
+            spans: Some(spans),
+            phi: Vec::new(),
+        })
+    }
+
+    fn compute(
+        out: &mut SkeletonOutput,
+        view: &View<'_, Run<SkeletonOutput, Adjoint>, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (e, w, q) = (&s.extra, &s.water, s.dims.n_aux);
+        let mut m1 = vec![0.0; 3 * q * q];
+        metric_derivative_into(&s.aux, &mut m1);
+        for (from, to) in [&e.c, &w.h, &s.metric, &m1]
+            .into_iter()
+            .zip(&mut out.inputs)
+        {
+            upload(held, &mut out.host, from, to)?;
+        }
+        let [c, h, metric, m1] = &out.inputs;
+        let (s_x, h_x) = reference_point::one_electron(s);
+        let spans = out.spans.take().expect("laid out once");
+        let mut work = vec![0.0; spans.host()];
+        out.phi = vec![0.0; (3 * w.molecule.natoms() as usize).pow(3)];
+        spans.carve(lease).build(
+            &view.read(EriS).manager,
+            (&s.dims, (&s.basis, &s.aux), &w.molecule),
+            held,
+            part(c, 0, e.c.len()),
+            part(h, 0, w.h.len()),
+            (part(metric, 0, q * q), part(m1, 0, 3 * q * q)),
+            (&s_x, &h_x),
+            &MoAdjoint {
+                h_bar: &e.h_bar,
+                lambda: ([None, None], &e.lambda),
+                x: &e.x,
+            },
+            (&mut out.phi, &mut work),
+        )
+    }
+
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run<SkeletonOutput, Adjoint>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run<SkeletonOutput, Adjoint>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// k = 3 at N's adjoint (the module's doc), both points, SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_librarys_k3_at_ns_adjoint_is_the_committed_rows_at_both_qd_points() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let mut past = Vec::new();
+    for (at, p) in [
+        ("qd_unequal", Point::unequal()),
+        ("qd_equal", Point::equal()),
+    ] {
+        for qd in &p.qd {
+            let start = Instant::now();
+            let t = tag(qd.contraction);
+            let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
+            let adjoint = Adjoint {
+                c: p.water.c.clone(),
+                h_bar: qd.h_bar.clone(),
+                lambda: qd.lambda.clone(),
+                x: qd.x.clone(),
+            };
+            let plan = water::run_on(water, p.case.bases, Skeleton3, adjoint);
+            let phi = &plan.output(Skeleton3).phi;
+            println!("{at} {t}: the plan, {:.1} s", start.elapsed().as_secs_f64());
+            let [a, b, c] = directions(&p);
+            let v = Reference::read_case(&format!("{at}_"), qd.contraction).direction;
+            let dirs = [a, b, c, v];
+            let set = format!("{at}_skeleton");
+            let (shape, rows) = read_in(&set, &format!("{set}_adjoint_{t}.npy"));
+            assert_eq!(shape, [5, TRIPLES.len()], "{set}_adjoint_{t}'s rows");
+            for (row, triple) in TRIPLES.iter().enumerate() {
+                let mine = contract(phi, triple.map(|i| &dirs[i][..]));
+                let (want, bar) = (rows[row], rows[TRIPLES.len() + row]);
+                let off = mine - want;
+                println!(
+                    "{at} {t} {triple:?}: the library's k = 3 {mine:+.10e} against the row's \
+                     {want:+.10e}, off {off:+.6e}, {:.3} of its bar {bar:.3e}",
+                    off.abs() / bar
+                );
+                if off.abs() > bar {
+                    past.push(format!("{at} {t} {triple:?}: off {off:e}, past {bar:e}"));
+                }
+            }
+        }
+    }
+    assert!(past.is_empty(), "past their bars: {past:#?}");
 }
 
 /// Check (a) and the identity (the module's doc) at `p` under the
