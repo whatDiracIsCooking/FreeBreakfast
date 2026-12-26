@@ -83,16 +83,22 @@ impl<'a> Multipliers<'a> {
     }
 
     /// `nevpt2_response`'s QD state's and `casscf_hessian_response`'s
-    /// beside it.
-    pub(super) fn nevpt2(l: &'a Nevpt2ResponseOutput, cp: &'a CasscfHessianResponseOutput) -> Self {
+    /// beside it, whose stacks hold the field's columns past the
+    /// Cartesians' `n3`.
+    pub(super) fn nevpt2(
+        l: &'a Nevpt2ResponseOutput,
+        cp: &'a CasscfHessianResponseOutput,
+        n3: usize,
+    ) -> Self {
+        let first = l.weight_terms()[1].len() * n3;
         Multipliers {
             z: l.multipliers(),
             theta: l.theta(0),
             mix: l.mix(0),
             roots: l.roots(),
             zx: None,
-            moved: cp.d_a(),
-            g_lambda: cp.g_lambda(),
+            moved: &cp.d_a()[..first],
+            g_lambda: &cp.g_lambda()[..first],
             a: Some(l.weight_terms()[1]),
         }
     }

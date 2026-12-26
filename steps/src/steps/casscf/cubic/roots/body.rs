@@ -92,7 +92,7 @@ pub(super) fn compute(
         view.read_optional(CasscfCubicResponseStep),
     );
     let multipliers = match (&qd, &z, &cubic) {
-        (Some(l), _, _) => path::Multipliers::nevpt2(l, &response),
+        (Some(l), _, _) => path::Multipliers::nevpt2(l, &response, n3),
         (None, Some(z), Some(cubic)) => path::Multipliers::casscf(z, cubic),
         _ => {
             return Err(Error::config(format!(
