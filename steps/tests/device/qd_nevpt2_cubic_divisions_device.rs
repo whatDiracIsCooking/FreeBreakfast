@@ -7,9 +7,8 @@
 //! The gaps are planted in `h2co_c2v_sto3g`'s CASSCF energies, SC-QD over
 //! two roots at weights (0.6, 0.4), one written `casscf.json` edited and
 //! loaded by each run. The rates are formed past the Lagrangian's symmetry
-//! gate, which refuses edited energies, so each is at a stationary point:
-//! φ over a written `nevpt2_response.json` whose H_eff eigenvalues are
-//! brought together, θ beside an equilateral H₃⁺'s degenerate roots.
+//! gate, which refuses edited energies, so each is at a converged point:
+//! H₃⁺ beside its equilateral triangle, where roots 1 and 2 meet.
 
 #![allow(
     clippy::disallowed_macros,
@@ -42,8 +41,12 @@ const BEFORE: [&str; 10] = [
     "casscf",
     "hessian_shell",
 ];
-/// The apex's displacement from the equilateral H₃⁺, Å.
-const OFF: f64 = 0.1;
+/// H₃⁺'s apices over a base from (0, 0) to (0.9, 0), Å. The first is on
+/// the base's bisector: QD states 1 and 2 are 9e-4 Eh apart there, their
+/// roots 4e-3, and φ is 1.5 per bohr. The second is 0.1 off the equilateral
+/// triangle's: θ of roots 1 and 2, its degenerate pair, is 2.5 per bohr.
+const MIXING: [f64; 2] = [0.45, 0.78];
+const TURNING: [f64; 2] = [0.51, 0.8594];
 /// The later steps that write files, each its table's `write`.
 const WRITERS: [&str; 5] = [
     "nevpt2_eigenvector_response",
@@ -72,19 +75,15 @@ fn h3_text() -> String {
         )
 }
 
-/// H₃⁺ over CAS(2,3) and three roots at (0.5, 0.3, 0.2), its apex
-/// [`OFF`] from the equilateral triangle's, where roots 1 and 2 are the
-/// degenerate E′ pair: they turn into each other at about a quarter over
-/// that displacement per Å, 2.5 per bohr here.
-fn near_equilateral_text(dir: &Path) -> String {
-    let xyz = dir.join("h3p_near_equilateral.xyz");
-    let (x, y) = (0.45 + 0.6 * OFF, 0.45 * 3.0_f64.sqrt() + 0.8 * OFF);
+/// H₃⁺ of `apex` in 6-31G as SC-QD over CAS(2,3) and three roots at
+/// (0.5, 0.3, 0.2), its geometry written into `dir`.
+// FULL CHAIN: a geometry no run directory holds, seconds a run.
+fn near_equilateral_text(dir: &Path, apex: [f64; 2]) -> String {
+    let xyz = dir.join("h3p.xyz");
+    let [x, y] = apex;
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(
-        &xyz,
-        format!("3\nH3+\nH 0.0 0.0 0.0\nH 0.9 0.0 0.0\nH {x} {y} 0.0\n"),
-    )
-    .unwrap();
+    let atoms = format!("3\nH3+\nH 0.0 0.0 0.0\nH 0.9 0.0 0.0\nH {x} {y} 0.0\n");
+    std::fs::write(&xyz, atoms).unwrap();
     format!(
         "[molecule]\nxyz = \"{}\"\ncharge = 1\nmultiplicity = 1\n[basis]\n\
          name = \"6-31g\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[scf]\n\
@@ -95,12 +94,14 @@ fn near_equilateral_text(dir: &Path) -> String {
     )
 }
 
-/// The cubic of state 0 of `case`, every later writer's files asked for.
-fn cubic_text(case: &str) -> String {
+/// The cubic of state `root` of `case`, every later writer's files asked for.
+// FULL CHAIN: the CASSCF is loaded from the case's own first run, or its
+// geometry is one no run directory holds.
+fn cubic_text(case: &str, root: usize) -> String {
     let writes: String = (WRITERS.iter())
         .map(|s| format!("[{s}]\nwrite = true\n"))
         .collect();
-    format!("{case}[cubic]\nroot = 0\n{writes}")
+    format!("{case}[cubic]\nroot = {root}\n{writes}")
 }
 
 /// The JSON file `at`.
@@ -119,9 +120,8 @@ fn ran(text: &str, name: &str, input: Option<&Path>) -> PathBuf {
 }
 
 /// The refusal of the cubic `text` run into `name`, printed.
-fn refused_cubic(text: &str, name: &str, input: Option<&Path>) -> Error {
+fn refused_cubic(text: &str, name: &str) -> Error {
     let mut config = Config::parse(text, &common::data("nevpt2_hessian")).unwrap();
-    config.input = input.map(Path::to_path_buf);
     config.output = Some(common::fresh_output(name));
     let Err(error) = run(config, Backing::Real) else {
         panic!("{name}: the cubic is refused");
@@ -133,7 +133,8 @@ fn refused_cubic(text: &str, name: &str, input: Option<&Path>) -> Error {
 
 /// The cubic's plan: its steps and what each reads.
 fn edges() -> Vec<(&'static str, Vec<&'static str>)> {
-    let mut config = Config::parse(&cubic_text(&text()), &common::data("nevpt2_hessian")).unwrap();
+    let mut config =
+        Config::parse(&cubic_text(&text(), 0), &common::data("nevpt2_hessian")).unwrap();
     config.output = None;
     run(config, Backing::Dry).expect("the plan").plan.edges()
 }
@@ -180,9 +181,9 @@ fn is_the_steps(e: &Error, step: &str, names: &[&str], run: &str) {
 /// past it (the module's doc). `nevpt2_response` refuses two roots 5e-9 Eh
 /// apart, root 1 at 5e-9 under the ensemble's edge E_2 (a three-root
 /// CASCI's), and two QD states meeting, the roots' coupling zero by
-/// symmetry; `nevpt2_eigenvector_response` φ past 0.5 per bohr at two
-/// states 1e-3 Eh apart; and `nevpt2_hessian_response` θ past the cubic's
-/// 1 per bohr, under the Hessian's 10. The first four run no CP solve:
+/// symmetry; `nevpt2_eigenvector_response` φ past 0.5 per bohr
+/// ([`MIXING`]); and `nevpt2_hessian_response` θ past the cubic's
+/// 1 per bohr, under the Hessian's 10 ([`TURNING`]). The first four run no CP solve:
 /// every step of the plan past [`BEFORE`] is after `nevpt2_response`, and
 /// the CP columns' after `nevpt2_eigenvector_response`. θ is itself the CP
 /// columns', and its refusal runs no product and none of the cubic's steps.
@@ -230,7 +231,7 @@ fn each_division_past_the_cubics_bound_is_refused_and_no_later_step_runs() {
 
     let meet = h(0, 0) - h(1, 1);
     let refused = |run: &str, step: &str, names: &[&str], edit: &dyn Fn(&mut [f64])| {
-        let e = refused_with(&cubic_text(&text), &written, run, edit);
+        let e = refused_with(&cubic_text(&text, 0), &written, run, edit);
         is_the_steps(&e, step, names, run);
     };
     let roots = ["QD cubic", "CASSCF roots 0 and 1", "three times"];
@@ -244,35 +245,19 @@ fn each_division_past_the_cubics_bound_is_refused_and_no_later_step_runs() {
     let names = ["states 0 and 1 of H_eff"];
     refused("qd_cubic_divisions_qd", first, &names, &|e| e[1] += meet);
 
-    // φ over the stationary point's own couplings: `nevpt2_response`
-    // loaded, H_eff's eigenvalues in its record 1e-3 Eh apart.
-    let response = "[nevpt2_response]\nwrite = true\n";
-    let written = ran(
-        &format!("{}[hessian]\nroot = 0\n{response}", h3_text()),
-        "qd_cubic_divisions_response",
-        None,
-    );
-    let at = written.join("nevpt2_response.json");
-    let mut record = json(&at);
-    let eigenvalues = &mut record["quasi_degenerate"]["eigenvalues"];
-    eigenvalues[1] = serde_json::json!(eigenvalues[0].as_f64().unwrap() + 1e-3);
-    std::fs::write(&at, record.to_string()).unwrap();
-    let run = "qd_cubic_divisions_phi";
-    let text = h3_text().replace("[casscf]\n", "[casscf]\nload = true\n");
-    let text = format!("{}[nevpt2_response]\nload = true\n", cubic_text(&text));
-    let e = refused_cubic(&text, run, Some(&written));
-    let names = ["QD state 0 mixes into state 1", "coordinate", "past 0.5"];
-    is_the_steps(&e, pairs, &names, run);
-
-    let run = "qd_cubic_divisions_theta";
-    let dir = common::fresh_output("qd_cubic_divisions_geometry");
-    let e = refused_cubic(&cubic_text(&near_equilateral_text(&dir)), run, None);
+    let near = |run: &str, apex: [f64; 2], step: &str, names: &[&str]| {
+        let dir = common::fresh_output(&format!("{run}_geometry"));
+        let e = refused_cubic(&cubic_text(&near_equilateral_text(&dir, apex), 1), run);
+        is_the_steps(&e, step, names, run);
+    };
+    let names = ["QD state 1 mixes into state 2", "coordinate", "past 0.5"];
+    near("qd_cubic_divisions_phi", MIXING, pairs, &names);
     let names = [
         "CASSCF roots 1 and 2 rotate into each other",
         "coordinate",
         "past 1:",
     ];
-    is_the_steps(&e, columns, &names, run);
+    near("qd_cubic_divisions_theta", TURNING, columns, &names);
 }
 
 /// An accepted point's `gaps`, `h3p_skew_631g_sa2` as SC-QD over two roots
