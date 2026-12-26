@@ -132,6 +132,9 @@ fn paths() -> Paths {
         c: w.c.clone(),
         ci: p.roots.clone(),
         weights: p.weights.clone(),
+        z: None,
+        flipped: None,
+        mix: None,
     };
     let start = Instant::now();
     let plan = paths_on(at, DYNAMIC);
