@@ -12,11 +12,16 @@
 //! k = 3 of the relaxed functional (`qd_unequal_skeleton_relaxed_<sc|pc>`,
 //! its moved term taken out as `df_cubic`'s k = 3 leaves it), against
 //! `qd_unequal_third_<sc|pc>`'s e_rho, orbital, ci and pairs rows plus
-//! `qd_unequal_multiplier_<sc|pc>`'s g_cas share (`cas`). The bar: twice
-//! the rows' recorded bars and `cas_error` summed, plus the k = 3 row's
-//! bar, plus S = ‖A⁻¹‖ τ of the larger of the multiplier term's two sides
+//! `qd_unequal_multiplier_<sc|pc>`'s g_cas share (`cas`). The bar, the
+//! differences' own: twice the rows' recorded bars and the multiplier
+//! row's `difference_error` summed (the parts take the same committed
+//! multipliers, so their bars are no part of it), plus the k = 3 row's
+//! bar, plus b^A's shares' bars through the κ_oo rows (`qd::rows_bar`),
+//! plus S = ‖A⁻¹‖ τ of the larger of the multiplier term's two sides
 //! (‖A⁻¹‖ `qd_unequal_responses.json`'s), under PC plus ε / kept of the
-//! largest summand (`directional.json`'s `qd_unequal_pc` kept span).
+//! largest summand (`directional.json`'s `qd_unequal_pc` kept span). A
+//! triple with a compared term the fixtures record within its own error
+//! (visibility at most 1) is reported and not counted.
 //! Each part's share is printed, not held: the κ_oo rows span the third
 //! terms and the multiplier term, so the side is checked as a sum.
 //! `zeta_hessian` is zero there, every ζ^C zero.
@@ -80,6 +85,7 @@ use common::nevpt2_cubic::Manifest;
 use common::nevpt2_cubic::multiplier::{Second, Term};
 use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
+use common::nevpt2_cubic::qd::rows_bar::rows_bar;
 use common::nevpt2_cubic::qd::share;
 use common::nevpt2_cubic::total::Reference;
 use common::pass::{download, upload};
@@ -87,6 +93,7 @@ use common::reference_point::{self, GAUGE};
 use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 use super::nevpt2_cubic_multiplier_device::{Along, pairs};
+use super::nevpt2_cubic_qd_body_casscf_parts_device::third_seen;
 use super::nevpt2_cubic_qd_unequal_straight_device::directions;
 use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::read_in;
@@ -107,9 +114,9 @@ const NAMES: [&str; 7] = [
 const ROWS: [usize; 4] = [1, 3, 4, 5];
 const TERMS: usize = 7;
 const COLUMNS: usize = 6;
-/// `qd_unequal_multiplier`'s row: its g_cas share, that share's bar, and
-/// the row's length.
-const CAS: (usize, usize, usize) = (3, 4, 11);
+/// `qd_unequal_multiplier`'s row: its g_cas share, the difference's own
+/// error, and the row's length.
+const CAS: (usize, usize, usize) = (3, 2, 11);
 /// The response's residual τ, every column's (the one-root
 /// `nevpt2_cubic_multiplier_z_device`'s).
 const TAU: f64 = 1e-10;
@@ -601,7 +608,9 @@ fn the_qd_casscf_side_is_the_whole_paths_at_unequal_weights_sc_and_pc() {
         Manifest::read("qd_unequal_responses").doc["record"]["operator"]["inverse_norm"]
             .as_f64()
             .expect("‖A⁻¹‖");
+    let multiplier_doc = Manifest::read("qd_unequal_multiplier").doc["record"].clone();
     let dirs = directions(&p);
+    let mut past = Vec::new();
     for (k, contraction) in CONTRACTIONS.into_iter().enumerate() {
         let t = tag(contraction);
         let (_, third) = read_in("qd_unequal_third", &format!("qd_unequal_third_{t}.npy"));
@@ -619,6 +628,9 @@ fn the_qd_casscf_side_is_the_whole_paths_at_unequal_weights_sc_and_pc() {
         };
         let (rows, relaxed) = skeleton("relaxed");
         let (_, moved) = skeleton("relaxed_moved");
+        // b^A's E_ρ, Z and pairs shares (`b_shares::PARTS`).
+        let shares_bar = rows_bar("qd_unequal_b_shares", &p, k, 1..4);
+        let mut counted = 0;
         let least_kept = match contraction {
             Contraction::Sc => None,
             Contraction::Pc => Reference::read_case("qd_unequal_", contraction).least_kept,
@@ -628,7 +640,7 @@ fn the_qd_casscf_side_is_the_whole_paths_at_unequal_weights_sc_and_pc() {
             let parts: Vec<f64> = got.parts[k].iter().map(|part| along(part, d)).collect();
             let (k3, k3_bar) = (relaxed[row], relaxed[rows + row]);
             let at = |term: usize, column: usize| third[(row * TERMS + term) * COLUMNS + column];
-            let (cas, cas_error) = (
+            let (cas, difference_error) = (
                 multiplier[row * CAS.2 + CAS.0],
                 multiplier[row * CAS.2 + CAS.1],
             );
@@ -639,14 +651,17 @@ fn the_qd_casscf_side_is_the_whole_paths_at_unequal_weights_sc_and_pc() {
                 .fold(cas.abs(), |l, v| l.max(v.abs()));
             let s = inverse_norm * TAU * parts[5].abs().max(cas.abs());
             let kept = least_kept.map_or(0.0, |kept| f64::EPSILON / kept * summands);
-            let bar =
-                2.0 * (ROWS.iter().map(|&t| at(t, 1)).sum::<f64>() + cas_error) + k3_bar + s + kept;
+            let rows_error = ROWS.iter().map(|&t| at(t, 1)).sum::<f64>();
+            let abs_d = d.map(|v| v.iter().map(|x| x.abs()).collect::<Vec<f64>>());
+            let koo_bar = along(&shares_bar, [&abs_d[0][..], &abs_d[1][..], &abs_d[2][..]]);
+            let bar = 2.0 * (rows_error + difference_error) + k3_bar + koo_bar + s + kept;
             let miss = (analytic - want).abs();
             println!(
                 "{contraction:?} {triple:?}: k3 {k3:+.8e} (its moved term {:+.3e}), {}; sum \
                  {analytic:+.10e} against {want:+.10e} (e_rho {:+.6e}, orbital {:+.6e}, ci \
                  {:+.6e}, pairs {:+.6e}, cas {cas:+.6e}); miss {miss:.3e}, {:.3} of the bar \
-                 {bar:.3e} (S {s:.1e}, kept {kept:.1e})",
+                 {bar:.3e} (rows {rows_error:.1e}, difference_error {difference_error:.1e}, k3 \
+                 {k3_bar:.1e}, S {s:.1e}, kept {kept:.1e})",
                 moved[row],
                 (NAMES.iter().zip(&parts))
                     .map(|(name, v)| format!("{name} {v:+.6e}"))
@@ -658,14 +673,27 @@ fn the_qd_casscf_side_is_the_whole_paths_at_unequal_weights_sc_and_pc() {
                 at(5, 0),
                 miss / bar
             );
-            assert!(
-                miss <= bar,
-                "{contraction:?} {triple:?}: the CASSCF side {analytic:e} against {want:e}, off \
-                 {miss:e}, past {bar:e}"
-            );
+            println!("{contraction:?} {triple:?}: the κ_oo rows' bar {koo_bar:.3e}");
+            let seen = (["e_rho", "orbital", "ci", "pairs"].iter())
+                .map(|term| third_seen(t, term, *triple))
+                .chain(multiplier_doc[t]["visibility"][row][0].as_f64())
+                .fold(f64::INFINITY, f64::min);
+            if seen <= 1.0 {
+                println!("{contraction:?} {triple:?}: visibility {seen:.1}, not counted");
+                continue;
+            }
+            counted += 1;
+            if miss > bar {
+                past.push(format!(
+                    "{contraction:?} {triple:?}: the CASSCF side {analytic:e} against {want:e}, \
+                     off {miss:e}, past {bar:e}"
+                ));
+            }
         }
+        assert!(counted > 0, "{contraction:?}: no triple is visible");
     }
     println!("done in {:.1} s", start.elapsed().as_secs_f64());
+    assert!(past.is_empty(), "past their bars: {past:#?}");
 }
 
 /// λ^d's pairs' rows alone along `d`: ζ^d = Σ_C d_C ζ^C and its bar Σ_C
