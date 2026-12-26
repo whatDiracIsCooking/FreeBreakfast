@@ -1,6 +1,9 @@
-//! A QD state's CASSCF side at dynamic weights (`docs/nevpt2_cubic.md`,
-//! "Dynamic weights", eq. dw3): [`casscf`], every term of the
-//! cubic past k = 3 that is not E^corr's or Φ^SA's, over
+//! A QD state's body at dynamic weights (`docs/nevpt2_cubic.md`,
+//! "Dynamic weights", eq. dw3): [`body`], term (i)'s parts past k = 3, its
+//! two sides in [`qd_body`](super::qd_body)'s one layout, the functional
+//! one ([`qd_body::functional`](super::qd_body::functional)) along the
+//! weight slot; and the other side, [`casscf`], every term that is not
+//! E^corr's or Φ^SA's, over
 //! [`qd_body::casscf`](super::qd_body::casscf) at the mix v = ρ + W′ᵀ b in
 //! ρ's place, with
 //!
@@ -14,20 +17,31 @@
 //! W″ and W‴ are [`dynamic_third`]'s alone, so the k = 3 this side goes with
 //! is `df_cubic::k3_averaged`'s at the mix, linear in W′.
 
+use std::ops::DerefMut;
+
 use contracts::debug_requires;
+use fb_basis::BasisSet;
+use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, PartMut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals_host::v_potential_en::PointCharge;
 
+use super::accumulate;
 use super::dynamic::{Roots, dynamic_third};
 use super::koo::commutator;
 use super::qd_body::casscf::{Tenants, casscf_turned};
+use super::qd_body::{self, functional};
+use crate::adjoint_xy::Skeleton;
 use crate::df_cubic::K2Inputs;
 use crate::dynamic_weights::DynamicWeights;
 use crate::hessian_response::Columns;
+use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::hessian_tangents::weight_floor;
+use crate::nevpt2::sc_hvp::EmptyReport;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::zvector::rotating_pairs;
@@ -49,15 +63,36 @@ pub struct Rates<'a> {
     pub moved: &'a [f64],
 }
 
-/// ẇ^A = W′ D_A E at `r + R A`.
-fn rates(w1: &[f64], total: &[f64], r: usize) -> Vec<f64> {
-    (0..total.len())
-        .map(|i| {
-            (0..r)
-                .map(|s| w1[i % r + r * s] * total[s + r * (i / r)])
-                .sum()
-        })
-        .collect()
+impl Rates<'_> {
+    /// The weight slot ẇ^A = W′ D_A E of every coordinate, at `r + R A`:
+    /// what [`body`] hands its functional side and its caller the Hessian
+    /// product of the first-order adjoints.
+    #[must_use]
+    pub fn slot(&self) -> Vec<f64> {
+        let (r, total) = (self.roots.energies.len(), self.roots.total);
+        let w1 = self.weights.jacobian(self.roots.energies);
+        (0..total.len())
+            .map(|i| {
+                (0..r)
+                    .map(|s| w1[i % r + r * s] * total[s + r * (i / r)])
+                    .sum()
+            })
+            .collect()
+    }
+
+    /// Whether the state average at `weights` has a cubic at these.
+    ///
+    /// # Errors
+    /// `Unsupported` where two weights agree; [`dynamic_third`]'s.
+    fn hold(&self, weights: &[f64]) -> Status {
+        if !rotating_pairs(weights).all(|rotates| rotates) {
+            return Err(Error::unsupported(
+                "the NEVPT2 cubic at dynamic weights: two converged weights agree, a \
+                 degenerate pair of CASSCF roots",
+            ));
+        }
+        weight_floor(self.weights, self.roots.energies)
+    }
 }
 
 /// The CASSCF side at dynamic weights (the module's) added onto `into`'s
@@ -119,20 +154,14 @@ pub fn casscf(
     into: [&mut [f64]; 8],
 ) -> Status {
     let weights = average.point.weights;
-    if !rotating_pairs(weights).all(|rotates| rotates) {
-        return Err(Error::unsupported(
-            "the NEVPT2 cubic at dynamic weights: two converged weights agree, a degenerate \
-             pair of CASSCF roots",
-        ));
-    }
+    rates.hold(weights)?;
     let scalars = &rates.roots;
-    weight_floor(rates.weights, scalars.energies)?;
     let r = weights.len();
     let (count, lr, size) = (columns.count, columns.rows, z.len());
     let n = lambdas.len() / size;
     let n_pairs = size - count - lr;
     let w1 = rates.weights.jacobian(scalars.energies);
-    let w_dot = self::rates(&w1, scalars.total, r);
+    let w_dot = rates.slot();
 
     // diag v, v = ρ + W′ᵀ b.
     #[allow(clippy::disallowed_macros, reason = "n_roots² on the host")]
@@ -186,6 +215,163 @@ pub fn casscf(
         cross,
     );
     dynamic_third(Some(rates.weights), scalars, third)
+}
+
+/// Term (i)'s cubic past k = 3 at dynamic weights into `total`, eq. dw3
+/// symmetrized: the twelve parts the sides compute added onto `parts`,
+/// [`casscf`]'s eight in its order and then the functional side's
+/// `skeleton_second`, `rotation`, `product` and `multiplier_zc`, and the
+/// sum by [`accumulate`] of `k3`, the caller's k = 3 arrays (none where it
+/// adds them itself), and those. Returns the product's raw asymmetry, the
+/// sum's asymmetry and its sum rule, as [`qd_body::qd_body`] does.
+///
+/// The arguments are [`qd_body::qd_body`]'s less ζ's, W, the Lagrangian's
+/// (Z, {z_r}, Θ) and the host stacks as [`casscf`] takes them, and `rates`.
+/// `first_order` is taken along [`Rates::slot`] too, which this does not
+/// add to it, and `product` is [`functional::functional`]'s closure, a
+/// line's slot and its p̈ in it.
+///
+/// # Errors
+/// [`casscf`]'s refusals, before any device work;
+/// [`functional::functional`]'s and [`casscf`]'s, each part holding what
+/// came before.
+///
+/// # Panics
+/// [`functional::functional`]'s and [`casscf`]'s.
+#[debug_requires(
+    k3.iter().all(|p| p.len() == total.len())
+        && parts.iter().all(|p| p.len() == total.len()),
+    "k = 3 and every part are total's size"
+)]
+#[debug_requires(
+    eq!(average.0.point.weights, point.1.0),
+    "the two sides are at one state average"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the two sides' arguments, each once, then k = 3 and the sums"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the sides' stacks, spelled out as they take them"
+)]
+#[track_caller]
+pub fn body<P, H, G>(
+    tenants: &mut qd_body::Tenants<'_>,
+    f: &Functional,
+    manager: &EriManager,
+    eri: (&EriDims, (&BasisSet, &BasisSet)),
+    held: &mut Held<'_>,
+    build: (
+        (Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, Part<'_, f64>),
+        ((&[f64], &[f64]), &[PointCharge]),
+    ),
+    point: (
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (
+            &[f64],
+            (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+        ),
+    ),
+    (adjoint, first_order, stacks, zc): (
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+        ),
+        Part<'_, f64>,
+    ),
+    (empty, product): (&[EmptyReport], P),
+    ends: (&mut Option<H>, &mut Option<G>, &mut [f64]),
+    (pieces, raw): (Skeleton<'_>, &mut [f64]),
+    relaxed: &mut RelaxedHessian<'_, '_>,
+    average: (&K2Inputs<'_>, &[K2Inputs<'_>], &Columns<'_>),
+    (w, z): (&[f64], &[f64]),
+    host: (&[f64], (&[f64], &[f64]), &[f64], &[f64]),
+    rates: &Rates<'_>,
+    k3: &[&[f64]],
+    mut parts: [&mut [f64]; 12],
+    total: &mut [f64],
+) -> Result<(f64, f64, f64)>
+where
+    P: FnMut(
+        &GpuResources,
+        (&mut Sigma<'_>, &mut [f64]),
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+        &mut PartMut<'_, f64>,
+        &mut [f64],
+    ) -> Status,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    G: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    rates.hold(point.1.0)?;
+    let strings = point.1.1.1;
+    let slot = rates.slot();
+    let [
+        e2,
+        e1,
+        e0,
+        z_terms,
+        koo,
+        mz,
+        cross,
+        third,
+        second,
+        rotation,
+        products,
+        mzc,
+    ] = parts.each_mut().map(|part| &mut **part);
+    let asymmetry = functional::functional(
+        &mut tenants.functional,
+        f,
+        manager,
+        eri,
+        held,
+        build,
+        point,
+        adjoint,
+        first_order,
+        (
+            stacks.0,
+            stacks.1,
+            stacks.2,
+            stacks.3,
+            stacks.4,
+            Some(&slot),
+        ),
+        zc,
+        (empty, product),
+        ends,
+        pieces,
+        raw,
+        (second, rotation, products, mzc),
+    )?;
+    casscf(
+        manager,
+        eri.0,
+        held,
+        (&mut tenants.casscf, relaxed, strings),
+        average,
+        (w, z),
+        host,
+        rates,
+        [e2, e1, e0, z_terms, koo, mz, cross, third],
+    )?;
+    let n = stacks.0.len() / (f.n_mo() * f.n_mo());
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the parts' slices, a handful of pointers"
+    )]
+    let all: Vec<&[f64]> = (k3.iter().copied())
+        .chain(parts.iter().map(|part| &**part))
+        .collect();
+    let (sum_asymmetry, sum_rule) = accumulate(&all, total, n);
+    Ok((asymmetry, sum_asymmetry, sum_rule))
 }
 
 /// The cross terms (the module's) added onto `into`: at root r, D_B g_r

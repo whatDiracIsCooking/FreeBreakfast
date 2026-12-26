@@ -82,7 +82,7 @@ const H_CAS: f64 = 1.0 / 512.0;
 const H_MULTIPLIER: f64 = 1.0 / 512.0;
 /// The rows' pairs over the record's directions a, b, c and e: [`PAIRS`],
 /// then (e, e).
-const ROWS: [(usize, usize); 3] = [PAIRS[0], PAIRS[1], (3, 3)];
+pub(crate) const ROWS: [(usize, usize); 3] = [PAIRS[0], PAIRS[1], (3, 3)];
 /// μ against the point's mix, −W′ᵀμ = v − ρ on each root: both of the
 /// Lagrangian's solve, whose multipliers move about 1e-10.
 const MIX: f64 = 1e-8;
@@ -268,7 +268,7 @@ fn check_a(row: &[f64], extra: f64) -> (f64, f64, f64, f64) {
 
 /// The bar of a cubic along a committed row whose own error is none:
 /// twice R(v)'s error and the pair bound, plus `extra`.
-fn energies_bar(row: &[f64], extra: f64) -> f64 {
+pub(crate) fn energies_bar(row: &[f64], extra: f64) -> f64 {
     2.0 * (row[9] + row[7]) + extra
 }
 

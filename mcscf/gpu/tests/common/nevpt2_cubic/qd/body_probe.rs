@@ -67,8 +67,8 @@ pub struct Side {
     pub rates: Option<Rates>,
 }
 
-/// `fb_mcscf::nevpt2::cubic::qd_dynamic::Rates`' stacks, in its layouts,
-/// ṗ^A and D_A a_r as one, −μ^A.
+/// `fb_mcscf::nevpt2::cubic::qd_dynamic::Rates`' stacks, in its layouts:
+/// ṗ^A and D_A a_r as one, `p_dot` −μ^A and `a_dot` zero.
 #[derive(Clone)]
 pub struct Rates {
     pub weights: DynamicWeights,
@@ -77,9 +77,30 @@ pub struct Rates {
     pub second: Vec<f64>,
     pub b: Vec<f64>,
     pub a_second: Vec<f64>,
-    pub mu: Vec<f64>,
+    pub p_dot: Vec<f64>,
+    pub a_dot: Vec<f64>,
     pub gradients: Vec<f64>,
     pub moved: Vec<f64>,
+}
+
+impl Rates {
+    /// The library's, over these.
+    pub fn library(&self) -> qd_dynamic::Rates<'_> {
+        qd_dynamic::Rates {
+            weights: self.weights,
+            roots: Roots {
+                energies: &self.energies,
+                total: &self.total,
+                second: &self.second,
+                b: &self.b,
+                a_second: &self.a_second,
+                p_dot: &self.p_dot,
+                a_dot: &self.a_dot,
+            },
+            gradients: &self.gradients,
+            moved: &self.moved,
+        }
+    }
 }
 
 /// What the probe takes, every stack a column a coordinate: C₀, the
@@ -400,7 +421,6 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 let start = Instant::now();
                 let [e2, e1, e0, z_terms, koo, mz, zeta] = parts;
                 if let Some(rates) = &side.rates {
-                    let p_dot: Vec<f64> = rates.mu.iter().map(|m| -m).collect();
                     let [cross, third] = dynamic;
                     qd_dynamic::casscf(
                         manager,
@@ -415,20 +435,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                             &side.shares,
                             &side.x_n,
                         ),
-                        &qd_dynamic::Rates {
-                            weights: rates.weights,
-                            roots: Roots {
-                                energies: &rates.energies,
-                                total: &rates.total,
-                                second: &rates.second,
-                                b: &rates.b,
-                                a_second: &rates.a_second,
-                                p_dot: &p_dot,
-                                a_dot: &vec![0.0; p_dot.len()],
-                            },
-                            gradients: &rates.gradients,
-                            moved: &rates.moved,
-                        },
+                        &rates.library(),
                         [e2, e1, e0, z_terms, koo, mz, cross, third],
                     )?;
                     println!("one dynamic call: {:.1} s", start.elapsed().as_secs_f64());
