@@ -34,8 +34,9 @@
 //! Lagrangian's multipliers' group: `z_terms`, `koo_rows` at no λ^C less
 //! E_ρ's (`rows` is linear in (x, shares, gamma) together, so that is
 //! x = X_N + X_ρ over b^A's Z and pairs shares), `multiplier_z` at the
-//! frame's multipliers alone, and the relaxed functional's k = 3 less the
-//! root's, against the orbital, ci and pairs rows.
+//! frame's and the CI chart's multipliers alone (eq. frame), and the
+//! relaxed functional's k = 3 less the root's, against the orbital, ci
+//! and pairs rows.
 //!
 //! **The bars**, each group's from its differences: twice its rows'
 //! recorded bars, plus its k = 3 rows' bars, plus its b^A shares' bars
@@ -43,9 +44,6 @@
 //! share's bar plus S = ‖A⁻¹‖ τ of its larger side; under PC ε / kept of
 //! the largest summand. A group whose compared row the fixtures record
 //! within its own error (visibility at most 1) is reported and not held.
-//! E_ρ's group and the multiplier term are held; the Lagrangian's
-//! multipliers' group is printed with its bar and not held, since it
-//! misses under SC until it is split by multiplier.
 //!
 //! Slow: the point's plan and this one.
 
@@ -137,7 +135,7 @@ struct Extra {
 
 /// What the probe saw: the roots, each root's generalized Fock F_s at its
 /// one-hot weights (`n_mo²`, column q for orbital q), and each
-/// contraction's six parts ([`CALLS`] a contraction).
+/// contraction's seven parts ([`CALLS`] a contraction).
 #[derive(Default)]
 struct Got {
     roots: Vec<f64>,
@@ -719,14 +717,7 @@ fn each_group_of_the_casscf_side_closes_at_unequal_weights_sc_and_pc() {
                 .map(|term| third_seen(t, term, *triple))
                 .into_iter()
                 .fold(f64::INFINITY, f64::min);
-            // Printed, not held, until the group splits by multiplier (#6992).
-            println!(
-                "{contraction:?} {triple:?}: the Lagrangian's multipliers: {analytic:+.10e} \
-                 against {want:+.10e}, off {:+.3e}, {:.3} of the bar {bar:.3e}; visibility \
-                 {seen:.1}; not held",
-                analytic - want,
-                (analytic - want).abs() / bar
-            );
+            hold("the Lagrangian's multipliers", (analytic, want, bar), seen);
         }
     }
     println!("done in {:.1} s", start.elapsed().as_secs_f64());
