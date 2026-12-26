@@ -15,10 +15,10 @@ use fb_core_gpu::device::syevd_lwork;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::cubic::response::{Pc, Spans};
 use fb_mcscf::nevpt2::cubic::{one_root, qd_body, qd_response};
-use fb_mcscf::solve::resolved;
 
 use crate::bus::Shared;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::hessian::layout_weights;
 use crate::steps::eri::EriStep;
 use crate::steps::nevpt2::response::tenants::{self as point, layout_past};
 use crate::steps::selection::Space;
@@ -103,7 +103,9 @@ pub(super) fn layout(
         let spans = Bodies::One(spans, body);
         return Ok(Tenants { spans, point, pc });
     }
-    let weights = resolved(&casscf.weights, casscf.nroots, None)?;
+    // At dynamic weights distinct ones, every pair rotating as at the
+    // converged.
+    let (weights, _) = layout_weights(shared)?;
     let start = (&mut device, &mut pinned);
     let spans = qd_response::Spans::new(start, at, (f, sets), (&weights, k), room)?;
     let mut point = layout_past(shared, space, sets, pc.is_some(), lwork, (device, pinned))?;

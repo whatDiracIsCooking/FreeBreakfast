@@ -20,3 +20,4 @@ pub mod response;
 pub mod skeleton;
 pub(crate) mod sum;
 mod tenants;
+pub(crate) mod terms;

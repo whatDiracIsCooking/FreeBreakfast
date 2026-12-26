@@ -17,11 +17,13 @@ use fb_mcscf::nevpt2::sc_hvp::EmptyReport;
 use fb_mcscf::zvector::rotating_pairs;
 
 use super::super::tenants::{Bodies, Tenants, layout};
+use super::dynamic::Scalars;
 use super::output::{Host, Report};
 use super::refusal::refusal;
 use super::{Nevpt2CubicResponseOutput, Nevpt2CubicResponseStep};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::cubic::roots::CasscfCubicRootsStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
@@ -94,6 +96,8 @@ pub(super) fn compute(
     let charges = point_charges(&shared.molecule);
     let (z_o, z_c) = lagrangian.multipliers();
     let (cp_o, cp_c, cp_theta) = cp.lambda();
+    let cubic_roots = view.read_optional(CasscfCubicRootsStep);
+    let dynamic = Scalars::of(shared, &lagrangian, cubic_roots.as_deref())?;
     let eigenvector = view.read_optional(Nevpt2EigenvectorResponseStep);
     // W^P = R_P R_Pᵀ, blind to R_P's sign.
     let w = eigenvector.as_deref().map(|e| {
@@ -175,6 +179,7 @@ pub(super) fn compute(
                         z_norm: got.z_norm,
                         max_theta: None,
                         max_zeta: None,
+                        mu: None,
                     }
                 }
                 (Bodies::Qd(spans, body), Host::Qd(host)) => {
@@ -184,6 +189,7 @@ pub(super) fn compute(
                         ))
                     })?;
                     let zeta = lagrangian.zeta(0);
+                    let dynamic = dynamic.as_ref().map(Scalars::library);
                     let inputs = qd_response::Inputs {
                         name,
                         f: &f,
@@ -197,6 +203,7 @@ pub(super) fn compute(
                         solve: (eps, tolerance),
                         kept: (stacks, rows, kept.degenerate()),
                         w,
+                        dynamic,
                         lagrangian: Lagrangian {
                             zc,
                             z,
@@ -230,6 +237,7 @@ pub(super) fn compute(
                         z_norm: got.z_norm,
                         max_theta: of(true).then_some(got.max_theta),
                         max_zeta: of(false).then_some(got.max_zeta),
+                        mu: dynamic.is_some().then_some(got.mu),
                     }
                 }
                 _ => unreachable!("the Output's host arrays are the layout's body's"),

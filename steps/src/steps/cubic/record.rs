@@ -12,7 +12,7 @@ use crate::bus::{Config, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
-use crate::steps::nevpt2::cubic::sum as nevpt2_sum;
+use crate::steps::nevpt2::cubic::terms;
 
 /// `a`, `rows × cols` row by row, as nested rows.
 fn rows(a: &[f64], cols: usize) -> Value {
@@ -58,9 +58,12 @@ pub(super) fn group_files(config: &Config, x: usize) -> Vec<File<CubicOutput>> {
         (group::<13>, group_mut::<13>),
         (group::<14>, group_mut::<14>),
     ];
+    let casscf = config.options::<CasscfStep>();
+    let dynamic = casscf.dynamic_weights_beta.is_some();
     let names: &[&'static str] = match config.written::<crate::steps::nevpt2::Nevpt2Step>() {
-        true if config.options::<CasscfStep>().nroots > 1 => &nevpt2_sum::QD_FILES,
-        true => &nevpt2_sum::FILES,
+        true if casscf.nroots > 1 && dynamic => &terms::QD_DYNAMIC_FILES,
+        true if casscf.nroots > 1 => &terms::QD_FILES,
+        true => &terms::FILES,
         false => &[
             "cubic_e3.npy",
             "cubic_e2.npy",

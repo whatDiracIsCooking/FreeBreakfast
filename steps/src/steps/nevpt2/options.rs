@@ -267,12 +267,11 @@ impl Nevpt2Table {
     /// reference; `frozen_core` other than `false` or 0; a state average
     /// without `quasi_degenerate`; a `root` other than 0 without it; the
     /// uniform perturbers; then the CASSCF cubic's refusals of `root`
-    /// (`casscf::cubic::sum`'s `refused`). Past them a QD state's cubic at
-    /// dynamic weights is `Unsupported` at `[cubic]`'s line, naming eq.
-    /// dw3's products, not built; at fixed ones, equal or not, it passes,
-    /// and so does one root's, an open shell's too
-    /// (`docs/casscf_cubic.md`, "Closed and open shells"), each SC's or
-    /// PC's.
+    /// (`casscf::cubic::sum`'s `refused`). Past them a PC-QD state's cubic
+    /// at dynamic weights is `Unsupported` at `[cubic]`'s line, not built;
+    /// at fixed ones, equal or not, it passes, and so do an SC-QD state's
+    /// at any weights and one root's SC or PC cubic, an open shell's too
+    /// (`docs/casscf_cubic.md`, "Closed and open shells").
     /// Without `[cubic]`, nothing.
     fn cubic(&self, config: &Config) -> Result<()> {
         if !config.written::<Cubic<Scf>>() {
@@ -322,13 +321,14 @@ impl Nevpt2Table {
         if !self.quasi_degenerate {
             return Ok(());
         }
-        match config.options::<CasscfStep>().dynamic_weights_beta {
-            None => Ok(()),
-            Some(beta) => Err(Error::unsupported(format!(
-                "{at}: [cubic] beside [nevpt2] quasi_degenerate = true at [casscf] \
-                 dynamic_weights_beta = {beta}: a dynamically weighted QD state's cubic, eq. \
-                 dw3's per-root products (implemented by: fixed [casscf] weights)"
+        let casscf = config.options::<CasscfStep>();
+        match (self.contraction, casscf.dynamic_weights_beta) {
+            (Contraction::Pc, Some(beta)) => Err(Error::unsupported(format!(
+                "{at}: [cubic] beside [nevpt2] quasi_degenerate = true under contraction = \
+                 \"pc\" at [casscf] dynamic_weights_beta = {beta}: a dynamically weighted PC-QD \
+                 state's cubic (implemented by: contraction = \"sc\", or fixed [casscf] weights)"
             ))),
+            _ => Ok(()),
         }
     }
 }

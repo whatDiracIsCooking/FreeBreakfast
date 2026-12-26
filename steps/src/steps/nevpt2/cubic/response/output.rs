@@ -1,6 +1,7 @@
 //! `nevpt2_cubic_response`'s `Output` and its accessors, in a module of
 //! its own beside the step, which would pass its length's cap with them.
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::HeapBuf;
 use fb_mcscf::nevpt2::cubic::{qd_response, response};
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
@@ -16,7 +17,7 @@ pub struct Nevpt2CubicResponseOutput {
     pub(super) zc: HeapBuf<f64>,
     pub(super) z: HeapBuf<f64>,
     /// The parts past k = 3, `(3 n_atom)³` each, in `names`' order,
-    /// [`PARTS`] or [`QD_PARTS`]; those past them empty.
+    /// [`PARTS`], [`QD_PARTS`] or [`QD_DYNAMIC_PARTS`]; those past them empty.
     pub(super) parts: [HeapBuf<f64>; 12],
     pub(super) names: &'static [&'static str],
     pub(super) report: Report,
@@ -77,6 +78,25 @@ const FILES: [&str; 8] = [
     "nevpt2_cubic_response_multiplier_zc.npy",
 ];
 
+/// A QD state's at dynamic weights, in
+/// [`qd_dynamic::body`](fb_mcscf::nevpt2::cubic::qd_dynamic::body())'s
+/// order: E_ρ's at the mix, and in ζ's two places the products of ẇ with
+/// D g_r and eq. dw3's rank-`nroots` ones.
+pub(super) const QD_DYNAMIC_PARTS: [&str; 12] = [
+    "e_rho_2",
+    "e_rho_1",
+    "e_rho_0",
+    "z_terms",
+    "koo_rows",
+    "multiplier_z",
+    "dynamic_cross",
+    "dynamic_third",
+    "skeleton_second",
+    "rotation",
+    "product",
+    "multiplier_zc",
+];
+
 /// [`QD_PARTS`]' files.
 const QD_FILES: [&str; 12] = [
     "nevpt2_cubic_response_e_rho_2.npy",
@@ -87,6 +107,22 @@ const QD_FILES: [&str; 12] = [
     "nevpt2_cubic_response_multiplier_z.npy",
     "nevpt2_cubic_response_zeta_hessian.npy",
     "nevpt2_cubic_response_zeta_third.npy",
+    "nevpt2_cubic_response_skeleton_second.npy",
+    "nevpt2_cubic_response_rotation.npy",
+    "nevpt2_cubic_response_product.npy",
+    "nevpt2_cubic_response_multiplier_zc.npy",
+];
+
+/// [`QD_DYNAMIC_PARTS`]' files.
+const QD_DYNAMIC_FILES: [&str; 12] = [
+    "nevpt2_cubic_response_e_rho_2.npy",
+    "nevpt2_cubic_response_e_rho_1.npy",
+    "nevpt2_cubic_response_e_rho_0.npy",
+    "nevpt2_cubic_response_z_terms.npy",
+    "nevpt2_cubic_response_koo_rows.npy",
+    "nevpt2_cubic_response_multiplier_z.npy",
+    "nevpt2_cubic_response_dynamic_cross.npy",
+    "nevpt2_cubic_response_dynamic_third.npy",
     "nevpt2_cubic_response_skeleton_second.npy",
     "nevpt2_cubic_response_rotation.npy",
     "nevpt2_cubic_response_product.npy",
@@ -104,9 +140,9 @@ fn part_mut<const I: usize>(out: &mut Nevpt2CubicResponseOutput) -> &mut [f64] {
 }
 
 /// The parts' files by name and place, one root's or a QD state's
-/// (`quasi`).
+/// (`quasi`) at fixed weights or `dynamic` ones.
 pub(super) fn part_files(
-    quasi: bool,
+    (quasi, dynamic): (bool, bool),
 ) -> impl Iterator<Item = (&'static str, HostArray<Nevpt2CubicResponseOutput>)> {
     let arrays: [HostArray<Nevpt2CubicResponseOutput>; 12] = [
         (part::<0>, part_mut::<0>),
@@ -122,7 +158,11 @@ pub(super) fn part_files(
         (part::<10>, part_mut::<10>),
         (part::<11>, part_mut::<11>),
     ];
-    let names: &[_] = if quasi { &QD_FILES } else { &FILES };
+    let names: &[_] = match (quasi, dynamic) {
+        (false, _) => &FILES,
+        (true, false) => &QD_FILES,
+        (true, true) => &QD_DYNAMIC_FILES,
+    };
     names.iter().copied().zip(arrays)
 }
 
@@ -146,6 +186,10 @@ pub(super) struct Report {
     pub(super) max_theta: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) max_zeta: Option<f64>,
+    /// μ^A, a root a coordinate, at a QD state at dynamic weights; none
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mu: Option<Vec<f64>>,
 }
 
 impl Nevpt2CubicResponseOutput {
@@ -205,6 +249,12 @@ impl Nevpt2CubicResponseOutput {
     #[must_use]
     pub fn max_zeta(&self) -> Option<f64> {
         self.report.max_zeta
+    }
+
+    /// The largest |μ^A| at a QD state at dynamic weights, none otherwise.
+    #[must_use]
+    pub fn max_mu(&self) -> Option<f64> {
+        self.report.mu.as_deref().map(max_abs)
     }
 
     /// The cubic product's raw asymmetry.
