@@ -530,8 +530,10 @@ more power:
 
 Each is checked after H_eff and before the Lagrangian, any CP solve and
 any other step past the CASSCF where it is known there (the gaps), and
-where it is first formed otherwise (the rates); every bound and the
-largest rates φ, χ = max \|h^AB_PQ\| / \|E_P − E_Q\|, θ^A, ζ^A and z^c,A
+where it is first formed otherwise (the rates): φ by
+`nevpt2_eigenvector_response` over its couplings, before any CP column, and
+every pair's θ^A by `nevpt2_hessian_response` once its columns are solved,
+before any product. Every bound and the largest rates φ, χ = max \|h^AB_PQ\| / \|E_P − E_Q\|, θ^A, ζ^A and z^c,A
 are reported. **The pair bound** is the CASSCF cubic's
 ([`casscf_cubic.md`](casscf_cubic.md), "The pair bound") over the QD
 states: with m states, an error δh in a coupling and δE in a gap,
@@ -688,8 +690,9 @@ CASSCF cubic's keys (`asymmetry`, `sum_rule`, `max_abs`, `normal_modes`,
 `hessian.json`'s NEVPT2 keys for the same run (`contraction`,
 `pc_floor`, `e_casscf`, `e_corr`, `max_zc`, the gaps, SC's or PC's), with
 `max_zc_response` (max \|z^c,A\|), and at a QD state `state`, `w`, `rho`,
-`eigenvalues` and the divisions' rates (`phi`, `chi`,
-`max_theta_response`, at an equal pair `max_zeta_response`).
+`eigenvalues`, the Hessian's own `gaps` and the divisions' rates (`phi`,
+`chi`, `max_theta` over every pair, `max_theta_response`, at an equal pair
+`max_zeta_response`).
 **Not built**, `Unsupported` at the same line: a QD state's under PC and
 at dynamic weights.
 

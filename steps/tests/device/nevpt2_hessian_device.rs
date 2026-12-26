@@ -970,7 +970,7 @@ fn a_class_kept_under_1e_10_is_refused_before_the_lagrangian() {
 
 /// `h2co_c2v_sto3g` as an SC-QD state average over two roots: the
 /// refusals' case of [`the_qd_divisions_are_refused_before_the_lagrangian_and_any_cp_solve`].
-fn qd_c2v_text() -> String {
+pub(crate) fn qd_c2v_text() -> String {
     let dir = common::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
     (text.replace(
@@ -984,12 +984,13 @@ fn qd_c2v_text() -> String {
 }
 
 /// The CASSCF's run `from`'s files into a fresh `name`, its `casscf.json`'s
-/// `energies` replaced by `edit`'s of them; the QD Hessian of state 0 over
-/// it with `[casscf] load`: its error, `Numerical`, its message and
+/// `energies` replaced by `edit`'s of them; `text`, a derivative of the
+/// case, over it with `[casscf] load`: its error, `Numerical`, its message and
 /// seconds printed.
 // FULL CHAIN: the CASSCF is loaded from the case's own first run, its
 // energies edited.
-fn refused_with(
+pub(crate) fn refused_with(
+    text: &str,
     from: &Path,
     name: &str,
     edit: impl FnOnce(&mut [f64]),
@@ -1009,14 +1010,13 @@ fn refused_with(
     edit(&mut energies);
     record["energies"] = serde_json::json!(energies);
     std::fs::write(&at, record.to_string()).unwrap();
-    let text = qd_c2v_text().replace("[casscf]\n", "[casscf]\nload = true\n");
-    let text = format!("{text}[hessian]\nroot = 0\n");
+    let text = text.replace("[casscf]\n", "[casscf]\nload = true\n");
     let mut config = Config::parse(&text, &common::data("nevpt2_hessian")).unwrap();
     config.input = Some(input);
     config.output = Some(common::fresh_output(name));
     let started = std::time::Instant::now();
     let Err(error) = run(config, Backing::Real) else {
-        panic!("{name}: the QD Hessian is refused");
+        panic!("{name}: the derivative is refused");
     };
     println!(
         "{name}: refused in {:.2} s at {}: {error}",
@@ -1088,6 +1088,7 @@ fn the_qd_divisions_are_refused_before_the_lagrangian_and_any_cp_solve() {
         .unwrap();
     println!("the edge E_2 {edge:.12}");
 
+    let text = format!("{}[hessian]\nroot = 0\n", qd_c2v_text());
     let at = |e: &fb_core::error_handling::Error, file: &str, names: &str| {
         let text = e.to_string();
         assert!(e.origin.file().ends_with(file), "{file}'s: {text}");
@@ -1102,13 +1103,15 @@ fn the_qd_divisions_are_refused_before_the_lagrangian_and_any_cp_solve() {
             "{text}"
         );
     };
-    let e = refused_with(&written, "nevpt2_qd_divisions_roots", |e| {
+    let e = refused_with(&text, &written, "nevpt2_qd_divisions_roots", |e| {
         e[1] = e[0] + 5e-9
     });
     at(&e, "divisions.rs", "CASSCF roots 0 and 1");
-    let e = refused_with(&written, "nevpt2_qd_divisions_edge", |e| e[1] = edge - 5e-9);
+    let e = refused_with(&text, &written, "nevpt2_qd_divisions_edge", |e| {
+        e[1] = edge - 5e-9
+    });
     at(&e, "divisions.rs", "the ensemble's edge, roots 1 and 2");
-    let e = refused_with(&written, "nevpt2_qd_divisions_qd", |e| {
+    let e = refused_with(&text, &written, "nevpt2_qd_divisions_qd", |e| {
         e[1] += h(0, 0) - h(1, 1)
     });
     at(&e, "lagrangian.rs", "states 0 and 1 of H_eff");
