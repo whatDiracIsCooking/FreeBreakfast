@@ -48,6 +48,7 @@ use fb_mcscf::nevpt2::cubic::response::Pc;
 use fb_mcscf::nevpt2::cubic_product::qd_pc_cubic_product_pool;
 use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
+use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{adjoint_xy, df_cubic, exy, hessian_explicit, sa_terms};
 
 use crate::common;
@@ -261,6 +262,14 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 &mut into,
             )?;
             let eps: Vec<f64> = (0..m).map(|k| p.f_sa[k + m * k]).collect();
+            // Θ over every pair, the harness's a rotating pair's alone.
+            let mut turning = e.qd.theta.iter();
+            let theta: Vec<f64> = rotating_pairs(&e.weights)
+                .map(|rotates| match rotates {
+                    true => *turning.next().expect("a Θ a rotating pair"),
+                    false => 0.0,
+                })
+                .collect();
             let mut seen = Got {
                 b: vec![0.0; k * (per + m * m)],
                 zc: vec![0.0; k * m * m],
@@ -287,7 +296,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     lagrangian: Lagrangian {
                         zc: &e.qd.zc,
                         z: (part(z_o, 0, count), part(z_r, 0, ny)),
-                        theta: &e.qd.theta,
+                        theta: &theta,
                         zeta: &e.qd.zeta,
                         x: &e.qd.x,
                     },
