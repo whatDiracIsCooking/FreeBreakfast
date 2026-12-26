@@ -104,7 +104,7 @@ use fb_recipes::{LinearOperator, Parity};
 use std::ops::DerefMut;
 use std::slice;
 
-use crate::fock::{Matrices, width};
+use crate::fock::Matrices;
 use crate::orbital_pairs::Pairs;
 use crate::{OP_N, OP_T};
 
@@ -192,23 +192,20 @@ impl Block {
 /// down, then the diagonal over the pairs.
 #[must_use]
 pub fn host_len(n_mo: usize, n_core: usize, n_act: usize) -> usize {
-    host_len_with_subspaces(n_mo, n_core, &[n_act])
+    let count = n_core * (n_mo - n_core) + n_act * (n_mo - n_core - n_act);
+    pieces_len(n_mo, n_core, n_act) + count
 }
 
-/// The host [`Hessian::with_subspaces`] takes, in doubles, the active
-/// orbitals split into the subspaces of `active`'s sizes: what its one read
-/// brings down, with the active–active pieces when two subspaces have a
-/// pair, then the diagonal over the pairs. `&[n_act]` is [`host_len`].
+/// The host [`Hessian::with_subspaces`] takes over `pairs`, in doubles:
+/// what its one read brings down, with the active–active pieces when two
+/// subspaces have a pair, then the diagonal over the pairs.
+/// [`Pairs::new`]'s is [`host_len`].
 #[must_use]
-pub fn host_len_with_subspaces(n_mo: usize, n_core: usize, active: &[usize]) -> usize {
-    let n_act = width(active);
-    let (mut start, mut count) = (0, 0);
-    for size in std::iter::once(&n_core).chain(active) {
-        start += size;
-        count += size * n_mo.saturating_sub(start);
-    }
-    let one = n_core * (n_mo - n_core) + n_act * (n_mo - n_core - n_act);
-    pieces_len(n_mo, n_core, n_act) + crossing_len(n_act, count > one) + count
+pub fn host_len_with_subspaces(pairs: &Pairs) -> usize {
+    let (n_core, n_act) = (pairs.ncore(), pairs.nact());
+    pieces_len(pairs.nmo(), n_core, n_act)
+        + crossing_len(n_act, pairs.crosses_subspaces())
+        + pairs.count()
 }
 
 /// What the diagonal's read brings down: four diagonals of `n_mo`, γ, Γ,
@@ -336,7 +333,7 @@ impl<'a> Hessian<'a> {
             (dims, basis),
             held,
             (h, c, n_mo),
-            (n_core, &[n_act]),
+            &Pairs::new(n_mo, n_core, n_act)?,
             integrals,
             (gamma, gamma2),
             fock,
@@ -344,32 +341,28 @@ impl<'a> Hessian<'a> {
         )
     }
 
-    /// [`Hessian::new`] over a RASSCF's pairs: the active orbitals split
-    /// in order into the subspaces of `active`'s sizes, as
-    /// [`Pairs::with_subspaces`] takes them, its order the count of those
-    /// pairs, the active–active ones across two subspaces among them
-    /// (`docs/rasscf.md`, "The pairs"). `fock` is
+    /// [`Hessian::new`] over a RASSCF's `pairs`, its order their count,
+    /// the active–active ones across two subspaces among them and a held
+    /// RAS1's left out (`docs/rasscf.md`, "The pairs"). `fock` is
     /// [`fock::build_with_subspaces`](crate::fock::build_with_subspaces)'s
-    /// over the same subspaces, `store` is [`store_len`] at `n_act = Σ
-    /// active`, and `host` is [`host_len_with_subspaces`] long. The product
-    /// is the same terms over the larger κ; the diagonal gains the
-    /// active–active pairs' terms (the module's doc). `&[n_act]` is
+    /// over the same pairs, and `host` is [`host_len_with_subspaces`] long.
+    /// The product is the same terms over their κ; the diagonal gains the
+    /// active–active pairs' terms (the module's doc). [`Pairs::new`]'s are
     /// [`Hessian::new`]. Everything else is as for [`Hessian::new`].
     ///
     /// # Errors
-    /// A pass's, an enqueue's or the read's failure; `InvalidConfig` or
-    /// `Unsupported` from [`Pairs::with_subspaces`].
+    /// A pass's, an enqueue's or the read's failure.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere, as for
     /// [`EriManager::build_jk`].
     #[debug_requires(
-        le!(1, width(active)) && le!(n_core + width(active), n_mo) && le!(n_mo, dims.n_ao),
-        "an active orbital, the core and the active space within C's n_mo columns, at most n_ao"
+        le!(1, pairs.nact()) && eq!(pairs.nmo(), n_mo) && le!(n_mo, dims.n_ao),
+        "an active orbital, and the pairs' orbitals C's n_mo columns, at most n_ao"
     )]
     #[debug_requires(
         fits_i32!(dims.n_ao.checked_mul(dims.n_ao))
-            && fits_i32!(n_mo.checked_mul(n_mo).and_then(|x| x.checked_mul(width(active).pow(2)))),
+            && fits_i32!(n_mo.checked_mul(n_mo).and_then(|x| x.checked_mul(pairs.nact().pow(2)))),
         "n_ao² and n_mo² n_act² are 32-bit extents"
     )]
     #[debug_requires(
@@ -377,12 +370,12 @@ impl<'a> Hessian<'a> {
         "h is n_ao × n_ao and C n_ao × n_mo"
     )]
     #[debug_requires(
-        eq!(integrals.ppaa.len(), n_mo * n_mo * width(active).pow(2))
-            && eq!(integrals.papa.len(), n_mo * n_mo * width(active).pow(2)),
+        eq!(integrals.ppaa.len(), n_mo * n_mo * pairs.nact().pow(2))
+            && eq!(integrals.papa.len(), n_mo * n_mo * pairs.nact().pow(2)),
         "ppaa and papa are n_mo² n_act²"
     )]
     #[debug_requires(
-        eq!(gamma.len(), width(active).pow(2)) && eq!(gamma2.len(), width(active).pow(4)),
+        eq!(gamma.len(), pairs.nact().pow(2)) && eq!(gamma2.len(), pairs.nact().pow(4)),
         "γ is n_act² and Γ n_act⁴"
     )]
     #[debug_requires(
@@ -392,8 +385,8 @@ impl<'a> Hessian<'a> {
         "F^I, F^A and F are n_mo × n_mo"
     )]
     #[debug_requires(
-        le!(store_len(dims.n_ao, n_mo, n_core, width(active)), store.len())
-            && le!(host_len_with_subspaces(n_mo, n_core, active), host.len()),
+        le!(store_len(dims.n_ao, n_mo, pairs.ncore(), pairs.nact()), store.len())
+            && le!(host_len_with_subspaces(pairs), host.len()),
         "the store holds store_len and host host_len_with_subspaces"
     )]
     #[allow(
@@ -408,7 +401,7 @@ impl<'a> Hessian<'a> {
         (dims, basis): (&'a EriDims, &'a BasisSet),
         held: &mut Held<'_>,
         (h, c, n_mo): (Part<'_, f64>, Part<'a, f64>, usize),
-        (n_core, active): (usize, &[usize]),
+        pairs: &Pairs,
         integrals: &ActiveSpaceInto<'_>,
         (gamma, gamma2): (Part<'a, f64>, Part<'_, f64>),
         fock: &'a Matrices<'a>,
@@ -417,9 +410,8 @@ impl<'a> Hessian<'a> {
     where
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     {
-        let pairs = Pairs::with_subspaces(n_mo, n_core, active)?;
-        let n_act = width(active);
-        let crossing = pairs.count() > Pairs::new(n_mo, n_core, n_act)?.count();
+        let (n_core, n_act) = (pairs.ncore(), pairs.nact());
+        let crossing = pairs.crosses_subspaces();
         let (n, m, a, nc) = (dims.n_ao, n_mo, n_act, n_core);
         let (m2, a2) = (m * m, a * a);
         let (mut own, mut scratch) = split_at_mut(store, m2 * (1 + a2));
@@ -636,14 +628,14 @@ impl<'a> Hessian<'a> {
         let mut host = turn_read!(held.gpu(0).stream().download(host, &part(&rest, 0, len))?)?;
         let (got, rest) = host.split_at_mut(len);
         let count = pairs.count();
-        diagonal_of(&pairs, (m, nc, a), got, &mut rest[..count]);
+        diagonal_of(pairs, (m, nc, a), got, &mut rest[..count]);
         host.copy_within(len..len + count, 0);
         Ok((
             Hessian {
                 manager,
                 dims,
                 basis,
-                pairs,
+                pairs: *pairs,
                 n_mo,
                 n_core,
                 n_act,

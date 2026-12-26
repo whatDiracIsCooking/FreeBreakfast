@@ -146,8 +146,11 @@ pub(crate) struct Reference {
     pub(crate) n_act: usize,
     /// The active subspaces' sizes in order: `[n_act]` for a CAS.
     pub(crate) active: Vec<usize>,
-    /// A RAS's `max_holes` and `max_electrons`; `None` for a CAS.
-    pub(crate) limits: Option<(usize, usize)>,
+    /// A RAS's `min_holes`, `max_holes` and `max_electrons`; `None` for a
+    /// CAS.
+    pub(crate) limits: Option<(usize, usize, usize)>,
+    /// Whether RAS1's pairs are left out.
+    pub(crate) hold_ras1: bool,
     pub(crate) n_alpha: usize,
     pub(crate) n_beta: usize,
     pub(crate) cases: Vec<Case>,
@@ -156,7 +159,11 @@ pub(crate) struct Reference {
 impl Reference {
     /// The pairs over the core and the active subspaces.
     pub(crate) fn pairs(&self) -> Pairs {
-        Pairs::with_subspaces(self.n_mo, self.n_core, &self.active).expect("the pairs")
+        let pairs = Pairs::with_subspaces(self.n_mo, self.n_core, &self.active).expect("the pairs");
+        match self.hold_ras1 {
+            true => pairs.holding_ras1(),
+            false => pairs,
+        }
     }
 
     /// The α and β sets, at one more hole and electron than the limits
@@ -174,13 +181,14 @@ impl Reference {
                 let spaces = (one(), one());
                 (alpha, beta, spaces)
             }
-            Some((holes, electrons)) => {
+            Some((least, holes, electrons)) => {
                 let (n1, n3) = (self.active[0], self.active[2]);
                 let set =
                     |e| StringSet::restricted(a, e, n1, n3, holes + 1, electrons + 1).unwrap();
                 let (alpha, beta) = (set(self.n_alpha), set(self.n_beta));
-                let space = Space::new(&alpha, &beta, 0, holes, electrons).unwrap();
-                let extended = Space::new(&alpha, &beta, 0, holes + 1, electrons + 1).unwrap();
+                let space = Space::new(&alpha, &beta, least, holes, electrons).unwrap();
+                let below = least.saturating_sub(1);
+                let extended = Space::new(&alpha, &beta, below, holes + 1, electrons + 1).unwrap();
                 (alpha, beta, (space, extended))
             }
         }
@@ -268,6 +276,7 @@ fn reference() -> Reference {
         n_act,
         active: vec![n_act],
         limits: None,
+        hold_ras1: false,
         n_alpha: electrons[0] as usize,
         n_beta: electrons[1] as usize,
         cases,
@@ -289,8 +298,19 @@ pub(crate) struct Shared {
     beta: StringSet,
     /// The space and its extended space.
     spaces: (Space, Space),
-    /// Whether the probe takes the displaced points, the generator's run.
-    displace: bool,
+    /// The displaced points the probe takes.
+    displace: Displace,
+}
+
+/// The displaced points of a generator's run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Displace {
+    /// None: a check's run.
+    No,
+    /// The corrected gradient at `±STEP` along each direction.
+    Directions,
+    /// The weighted energy at `±h` along every pair, h in thousandths.
+    Pairs(u32),
 }
 
 pub(crate) struct Run {
@@ -417,9 +437,9 @@ pub(crate) struct Got {
     /// The roots' energies at the minimum.
     pub(crate) energies: Vec<f64>,
     /// g at the minimum, packed.
-    gradient: Vec<f64>,
+    pub(crate) gradient: Vec<f64>,
     /// H's diagonal, packed.
-    diagonal: Vec<f64>,
+    pub(crate) diagonal: Vec<f64>,
     /// The directions x, unit, each packed.
     directions: Vec<Vec<f64>>,
     /// H̃ x for each direction.
@@ -429,6 +449,9 @@ pub(crate) struct Got {
     /// Along each direction, the corrected gradient at `+h` and at `−h`,
     /// in the generator's run alone.
     displaced: Vec<[Vec<f64>; 2]>,
+    /// The weighted energy's central difference along every pair, under
+    /// [`Displace::Pairs`] alone.
+    pub(crate) slopes: Vec<f64>,
     /// max |F| and max |H₀_ii| at the minimum.
     f_scale: f64,
     ci_scale: f64,
@@ -557,7 +580,7 @@ impl ProbeOutput {
             (&s.dims, &s.basis),
             held,
             (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
-            (r.n_core, &r.active),
+            &r.pairs(),
             (e_core, &into),
             (part(&self.gamma, 0, a * a), part(&self.gamma2, 0, a.pow(4))),
             (&mut self.fock_scratch, staging),
@@ -629,7 +652,7 @@ impl Step<Run> for Probe {
                     sigma,
                     (&s.alpha, &s.beta),
                     spaces,
-                    (m, r.n_core, &r.active),
+                    &r.pairs(),
                     (roots, columns),
                 ),
             };
@@ -676,7 +699,7 @@ impl Step<Run> for Probe {
                         n * m,
                         n * n,
                         block,
-                        host_len_with_subspaces(m, r.n_core, &r.active),
+                        host_len_with_subspaces(&r.pairs()),
                         sigma.staging_len(),
                         dim * most,
                     ]
@@ -805,7 +828,7 @@ impl Step<Run> for Probe {
                     (&s.dims, &s.basis),
                     held,
                     (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
-                    (r.n_core, &r.active),
+                    &r.pairs(),
                     &integrals,
                     (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
                     &matrices,
@@ -853,7 +876,7 @@ impl Step<Run> for Probe {
 
             // The corrected gradient at C exp(±h κ), the CI re-solved from
             // the minimum's roots.
-            if s.displace {
+            if s.displace == Displace::Directions {
                 let (roots, held_staging) =
                     download_at(held.gpu(0).stream(), &out.roots, (0, dim * nroots), staging)?;
                 staging = held_staging;
@@ -890,6 +913,39 @@ impl Step<Run> for Probe {
                     got.displaced.push(pair);
                 }
             }
+            // The weighted energy at C exp(±h κ) along every pair.
+            if let Displace::Pairs(thousandths) = s.displace {
+                let h = f64::from(thousandths) * 1e-3;
+                let (roots, held_staging) =
+                    download_at(held.gpu(0).stream(), &out.roots, (0, dim * nroots), staging)?;
+                staging = held_staging;
+                for pair in 0..count {
+                    let mut x = vec![0.0; count];
+                    x[pair] = 1.0;
+                    let kappa = kappa_of(&pairs, m, &x);
+                    let mut slope = 0.0;
+                    for t in [h, -h] {
+                        let c = rotated(&case.c, n, m, &kappa, t);
+                        let at = held.gpu(0).stream();
+                        staging = upload_at(at, &c, &mut out.c, 0, staging)?;
+                        staging = upload_at(at, &roots, &mut out.start, 0, staging)?;
+                        let energies;
+                        (energies, staging) = out.point(
+                            s,
+                            manager,
+                            held,
+                            &mut tables,
+                            (&mut solving, &case.weights),
+                            staging,
+                        )?;
+                        let e: f64 = (energies.iter().zip(&case.weights))
+                            .map(|(e, w)| e * w)
+                            .sum();
+                        slope += e / (2.0 * t);
+                    }
+                    got.slopes.push(slope);
+                }
+            }
             out.got.push(got);
         }
         out.staging = Some(staging);
@@ -916,7 +972,7 @@ impl Step<Run> for Probe {
 }
 
 /// The plan on gpu0 at `reference`, budgeted and run.
-pub(crate) fn run(reference: Reference, displace: bool) -> Plan<Run> {
+pub(crate) fn run(reference: Reference, displace: Displace) -> Plan<Run> {
     let place = |stamp: fb_basis::BasisStamp| {
         stamp
             .primitive_normalized()
@@ -1099,7 +1155,7 @@ pub(crate) fn references(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_relaxed_hessian_is_positive_and_the_relaxed_gradients_derivative() {
-    check(&run(reference(), false), TEST, |name| {
+    check(&run(reference(), Displace::No), TEST, |name| {
         fd::read(TEST, &TAKEN, name)
     });
 }
@@ -1115,7 +1171,7 @@ fn writes_the_difference_references() {
         return;
     }
     let started = std::time::Instant::now();
-    let plan = run(reference(), true);
+    let plan = run(reference(), Displace::Directions);
     println!("the run took {:.1} s", started.elapsed().as_secs_f64());
     fd::write(
         TEST,

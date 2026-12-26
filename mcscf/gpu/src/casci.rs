@@ -67,7 +67,7 @@ const CI_ITERATIONS: usize = 100;
 /// assert_eq!((alpha.count(), space.is_none()), (20, true));
 ///
 /// // ras = [2, 2, 2] at two holes and two electrons.
-/// let spec = Spec::new([2, 2, 2], (3, 3), Some(2), Some(2)).unwrap();
+/// let spec = Spec::new([2, 2, 2], (3, 3), (0, Some(2)), Some(2)).unwrap();
 /// let (_, space) = determinants(6, (3, 3), Some(&spec)).unwrap();
 /// let (space, extended) = space.unwrap();
 /// assert!(space.dimension() < extended.dimension() && extended.dimension() <= 400);
@@ -100,9 +100,23 @@ pub fn determinants(
     let ([n1, _, n3], h, e) = (spec.ras(), spec.max_holes(), spec.max_electrons());
     let set = |n_e| StringSet::restricted(n_act, n_e, n1, n3, h + 1, e + 1);
     let (alpha, beta) = (set(nelec.0)?, set(nelec.1)?);
-    let space = Space::new(&alpha, &beta, 0, h, e)?;
-    let extended = Space::new(&alpha, &beta, 0, h + 1, e + 1)?;
-    Ok(((alpha, beta), Some((space, extended))))
+    let both = spaces(&alpha, &beta, spec)?;
+    Ok(((alpha, beta), Some(both)))
+}
+
+/// `spec`'s space over [`determinants`]' sets and its extended space: one
+/// hole fewer than the fewest, one more hole and one more electron than
+/// the most (`docs/rasscf.md`, "The space").
+pub(crate) fn spaces(
+    alpha: &StringSet,
+    beta: &StringSet,
+    spec: &ras::Spec,
+) -> Result<(Space, Space)> {
+    let (least, h, e) = (spec.min_holes(), spec.max_holes(), spec.max_electrons());
+    Ok((
+        Space::new(alpha, beta, least, h, e)?,
+        Space::new(alpha, beta, least.saturating_sub(1), h + 1, e + 1)?,
+    ))
 }
 
 /// What a CASCI is over.

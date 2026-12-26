@@ -410,7 +410,7 @@ impl ProbeOutput {
             (&s.dims, &s.basis),
             held,
             (part(&self.h, 0, n * n), part(&self.c, 0, n * m), m),
-            (r.n_core, &r.active),
+            &r.pairs(),
             (e_core, &into),
             (
                 part(&self.gamma, 0, a * a),
@@ -471,15 +471,10 @@ impl Step<Run> for Probe {
             staging: Some(
                 budget.pinned(
                     0,
-                    [
-                        n * m,
-                        n * n,
-                        block,
-                        host_len_with_subspaces(m, r.n_core, &r.active),
-                    ]
-                    .into_iter()
-                    .max()
-                    .unwrap_or(0),
+                    [n * m, n * n, block, host_len_with_subspaces(&r.pairs())]
+                        .into_iter()
+                        .max()
+                        .unwrap_or(0),
                 ),
             ),
             slab: vec![f64::NAN; q * a * m],
@@ -551,7 +546,7 @@ impl Step<Run> for Probe {
                 (&s.dims, &s.basis),
                 held,
                 (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
-                (r.n_core, &r.active),
+                &r.pairs(),
                 &integrals,
                 (
                     part(&out.gamma, 0, a * a),

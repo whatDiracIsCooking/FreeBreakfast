@@ -192,6 +192,8 @@ struct Shape {
     /// The active subspaces' sizes in order, trailing ones 0: a CAS's
     /// `[n_act, 0, 0]`, a RAS's `[n1, n2, n3]` ([`Pairs::with_subspaces`]).
     active: [usize; 3],
+    /// Whether the pairs leave RAS1's out ([`Pairs::holding_ras1`]).
+    holds_ras1: bool,
     layout: CiLayout,
     /// Whether the CI's operator carries the solver's spin penalty: over a
     /// restricted space of more than one block, whose full layout does not
@@ -216,10 +218,16 @@ impl Shape {
     }
 
     /// The pairs over the core and the active subspaces, [`Pairs::count`]'s
-    /// sum over the spaces `[s, t)` of `(t − s)(n_mo − t)`.
+    /// sum over the spaces `[s, t)` of `(t − s)(n_mo − t)`, less a held
+    /// RAS1's: its own term and its rows of the core's.
     fn count(&self) -> usize {
-        let (mut start, mut count) = (0, 0);
-        for size in std::iter::once(&self.n_core).chain(&self.active) {
+        let held = if self.holds_ras1 { self.active[0] } else { 0 };
+        let (mut start, mut count) = (self.n_core + held, 0);
+        count += self.n_core * self.n_mo.saturating_sub(start);
+        for (k, size) in self.active.iter().enumerate() {
+            if k == 0 && self.holds_ras1 {
+                continue;
+            }
             start += size;
             count += size * self.n_mo.saturating_sub(start);
         }
@@ -349,7 +357,7 @@ impl Response {
             sigma,
             (alpha, beta),
             None,
-            (n_mo, n_core, [n_act, 0, 0]),
+            (n_mo, n_core, [n_act, 0, 0], false),
             (n_roots, k),
         )
     }
@@ -357,28 +365,18 @@ impl Response {
     /// [`Response::new`]'s tenants over a restricted space
     /// (`docs/rasscf.md`, "The space"): the roots of `sigma`, a
     /// [`SigmaSpans::restricted`] over `alpha` and `beta` at `space` and
-    /// its `extended` space, and the products over the pairs of the active
-    /// orbitals split in order into the subspaces of `active`'s sizes,
-    /// RAS1, RAS2 and RAS3 ([`Pairs::with_subspaces`]), the active–active
-    /// pairs across two of them among them. The CI runs in the full layout
-    /// whenever the space is more than one block, and `rdm12`'s scratch
-    /// takes D over the extended space's rows. A space of one block over
-    /// two one-class sets and `active` of one subspace is `new`'s, its
-    /// layout and its sizes.
+    /// its `extended` space, and the products over `pairs`, the
+    /// active–active ones across two subspaces among them and a held
+    /// RAS1's left out. The CI runs in the full layout whenever the space
+    /// is more than one block, and `rdm12`'s scratch takes D over the
+    /// extended space's rows. A space of one block over two one-class sets
+    /// and [`Pairs::new`]'s pairs are `new`'s, its layout and its sizes.
     #[debug_requires(
-        le!(1, active.len()) && le!(active.len(), 3),
-        "one to three active subspaces"
+        le!(1, pairs.nact()) && le!(1, n_roots) && le!(1, k),
+        "an active orbital, a root and a column"
     )]
     #[debug_requires(
-        le!(1, active.iter().sum::<usize>())
-            && le!(n_core + active.iter().sum::<usize>(), n_mo)
-            && le!(1, n_roots)
-            && le!(1, k),
-        "an active orbital, the spaces within n_mo, a root and a column"
-    )]
-    #[debug_requires(
-        eq!(alpha.n_orbitals(), active.iter().sum::<usize>())
-            && eq!(beta.n_orbitals(), active.iter().sum::<usize>()),
+        eq!(alpha.n_orbitals(), pairs.nact()) && eq!(beta.n_orbitals(), pairs.nact()),
         "the strings span the active orbitals"
     )]
     #[debug_requires(
@@ -391,11 +389,9 @@ impl Response {
         sigma: &SigmaSpans,
         (alpha, beta): (&StringSet, &StringSet),
         (space, extended): (&Space, &Space),
-        (n_mo, n_core, active): (usize, usize, &[usize]),
+        pairs: &Pairs,
         (n_roots, k): (usize, usize),
     ) -> Response {
-        let mut sizes = [0; 3];
-        sizes[..active.len()].copy_from_slice(active);
         // SigmaSpans::restricted's test: a sigma over a space unless the
         // space is a CAS's one block.
         let cas = alpha.classes().len() == 1 && beta.classes().len() == 1;
@@ -405,7 +401,12 @@ impl Response {
             sigma,
             (alpha, beta),
             rows,
-            (n_mo, n_core, sizes),
+            (
+                pairs.nmo(),
+                pairs.ncore(),
+                pairs.active(),
+                pairs.holds_ras1(),
+            ),
             (n_roots, k),
         )
     }
@@ -418,7 +419,7 @@ impl Response {
         sigma: &SigmaSpans,
         (alpha, beta): (&StringSet, &StringSet),
         extended: Option<usize>,
-        (n_mo, n_core, active): (usize, usize, [usize; 3]),
+        (n_mo, n_core, active, holds_ras1): (usize, usize, [usize; 3], bool),
         (n_roots, k): (usize, usize),
     ) -> Response {
         let n_act = active.iter().sum();
@@ -432,6 +433,7 @@ impl Response {
             n_core,
             n_act,
             active,
+            holds_ras1,
             layout,
             penalized: extended.is_some(),
             length,
@@ -666,7 +668,10 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         t: &'a mut Responding<'t>,
     ) -> Result<Self> {
         let s = t.shape;
-        let pairs = Pairs::with_subspaces(s.n_mo, s.n_core, &s.active)?;
+        let mut pairs = Pairs::with_subspaces(s.n_mo, s.n_core, &s.active)?;
+        if s.holds_ras1 {
+            pairs = pairs.holding_ras1();
+        }
         let gpu = held.gpu(GPU0);
         match s.layout {
             CiLayout::Symmetric => pack(gpu, s.strings, s.roots, &roots, &mut t.c)?,

@@ -258,7 +258,7 @@ pub(crate) fn over<S: Entry>(
                     .replace(&format!("[{table}] ncas"), "ras, whose sum is ncas,"),
             )
         })?;
-    let spec = ras::Spec::new(ras, space.electrons, max_holes, max_electrons)
+    let spec = ras::Spec::new(ras, space.electrons, (0, max_holes), max_electrons)
         .map_err(|e| refused(&e.message))?;
     Ok((space, spec))
 }

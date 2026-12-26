@@ -63,6 +63,39 @@ fn entry(name: &str) -> serde_json::Value {
         .clone()
 }
 
+/// The atoms of the entry `entry`: its own rows, or its geometry's file.
+fn molecule(entry: &serde_json::Value) -> Molecule {
+    let charge = entry["charge"].as_i64().expect("a charge") as i32;
+    let multiplicity = entry["multiplicity"].as_i64().expect("a multiplicity") as i32;
+    let xyz = match entry["xyz"].as_str() {
+        Some(file) => std::fs::read_to_string(data().join(file)).expect("the geometry"),
+        None => {
+            let rows: Vec<String> = (entry["atoms"].as_array().expect("atoms").iter())
+                .map(|a| {
+                    let a = a.as_array().expect("an atom");
+                    let at = |k: usize| a[k].as_f64().expect("a coordinate");
+                    format!(
+                        "{} {} {} {}",
+                        a[0].as_str().expect("a symbol"),
+                        at(1),
+                        at(2),
+                        at(3)
+                    )
+                })
+                .collect();
+            format!("{}\n\n{}\n", rows.len(), rows.join("\n"))
+        }
+    };
+    fb_io::xyz::parse_xyz(&xyz, charge, multiplicity).expect("the atoms")
+}
+
+/// The molecule of the case `name` of `rasscf_df.json` and its SCF's
+/// orbitals, in the SCF's order.
+pub(crate) fn start(name: &str) -> (Molecule, Vec<f64>) {
+    let entry = &entry(name);
+    (molecule(entry), column_major(&entry["c"]))
+}
+
 /// The case `name` of `rasscf_df.json`: its spec, the SCF's orbitals it
 /// starts from, and the minimum's energies.
 pub(crate) fn case(name: &str) -> Case {
@@ -74,30 +107,14 @@ pub(crate) fn case(name: &str) -> Case {
             .map(|s| s.as_u64().expect("a size") as usize)
             .collect()
     };
-    let rows: Vec<String> = (entry["atoms"].as_array().expect("atoms").iter())
-        .map(|a| {
-            let a = a.as_array().expect("an atom");
-            let at = |k: usize| a[k].as_f64().expect("a coordinate");
-            format!(
-                "{} {} {} {}",
-                a[0].as_str().expect("a symbol"),
-                at(1),
-                at(2),
-                at(3)
-            )
-        })
-        .collect();
-    let xyz = format!("{}\n{name}\n{}\n", rows.len(), rows.join("\n"));
-    let charge = entry["charge"].as_i64().expect("a charge") as i32;
-    let multiplicity = entry["multiplicity"].as_i64().expect("a multiplicity") as i32;
-    let molecule: Molecule = fb_io::xyz::parse_xyz(&xyz, charge, multiplicity).expect("the atoms");
+    let molecule = molecule(entry);
     let nelec = sizes("nelec");
     let ras = sizes("ras");
     let electrons = (nelec[0], nelec[1]);
     let spec = Spec::new(
         [ras[0], ras[1], ras[2]],
         electrons,
-        Some(size("max_holes")),
+        (0, Some(size("max_holes"))),
         Some(size("max_electrons")),
     )
     .expect("the spec");
@@ -119,6 +136,7 @@ pub(crate) fn case(name: &str) -> Case {
         n_act: size("ncas"),
         electrons,
         ras: Some(spec),
+        hold_ras1: false,
     }
 }
 
