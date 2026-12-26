@@ -115,6 +115,10 @@ const STAYS: &[(&str, &str)] = &[
         "its number is a doublet's NEVPT2 Hessian chain's sum, from the config (#3372)",
     ),
     (
+        "nevpt2_open_shell_cubic_device",
+        "its number is a doublet's NEVPT2 cubic chain's sum, from the config (#5256)",
+    ),
+    (
         "nevpt2_empty_core_gradient_device",
         "its subject is the NEVPT2 gradient chain from the config on a space with no core, \
          whose stage the chain lays (#6068), against a committed difference of the chain's \
