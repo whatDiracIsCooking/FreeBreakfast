@@ -38,7 +38,7 @@ aligned.
 `ledger.py table` exits 0 for each system with the gfx1200 column in. The
 solvers walk the same way on both cards: every `step` has the same macro
 iterations, Hessian products, J/K passes and Z-vector products, and the
-sigmas differ by one, on decapentaene.
+Z-vector sigmas differ by one, on decapentaene and the L-RSB geometry.
 
 ## The claims
 

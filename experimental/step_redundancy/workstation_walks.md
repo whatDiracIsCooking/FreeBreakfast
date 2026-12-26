@@ -84,6 +84,53 @@ GH200 and the x86 H100.
 
 <!-- end: decapentaene -->
 
+<!-- ledger.py: lrsb-cas10 -->
+
+### The L-RSB geometry at SA2-CAS(10,10)
+
+| Row | RTX 3080 `cold` calls | s | blocked s | RTX 3080 `step` calls | s | blocked s |
+|---|---:|---:|---:|---:|---:|---:|
+| ket backwards' own: the framing beside its classes | 4 | 0.000 | 0.000 | 4 | 0.000 | 0.000 |
+| ket backwards › sr backwards' own: its reverse | 4 | 1.309 | 0.695 | 4 | 1.303 | 0.691 |
+| ket backwards › sr backwards › the slab's own | 4 | 0.000 | 0.000 | 4 | 0.000 | 0.000 |
+| ket backwards › si backwards' own: its reverse | 4 | 1.111 | 0.565 | 4 | 1.112 | 0.564 |
+| ket backwards › si backwards › the slab's own | 4 | 0.000 | 0.000 | 4 | 0.000 | 0.000 |
+| ket backwards › sijr backwards' own: its reverse | 4 | 4.091 | 1.296 | 4 | 4.019 | 1.297 |
+| ket backwards › sijr backwards › the slab's own | 16 | 0.001 | 0.000 | 16 | 0.001 | 0.000 |
+| ket backwards › sijr backwards › slab › the fetch less its gather: upload and waits | 46 | 2.725 | 2.725 | 46 | 2.723 | 2.722 |
+| ket backwards › sijr backwards › the fetch less its gather: upload and waits | 76 | 10.335 | 10.334 | 76 | 10.326 | 10.325 |
+| ket backwards › sijr backwards › the drain less its scatter: download and waits | 73 | 0.441 | 0.440 | 73 | 0.443 | 0.441 |
+| ket backwards › sijr backwards › bars drain › the scatter onto Λ's host rows, a host loop | 73 | 0.374 | 0.000 | 73 | 0.358 | 0.000 |
+| ket backwards › srsi backwards' own: its reverse | 4 | 2.650 | 2.230 | 4 | 2.600 | 2.200 |
+| ket backwards › srsi backwards › the slab's own | 192 | 0.014 | 0.000 | 192 | 0.012 | 0.000 |
+| ket backwards › srsi backwards › slab › the fetch less its gather: upload and waits | 960 | 23.984 | 23.977 | 960 | 23.707 | 23.700 |
+| ket backwards › srsi backwards › the drain less its scatter: download and waits | 1593 | 52.282 | 45.187 | 1593 | 51.530 | 44.724 |
+| ket backwards › srsi backwards › bars drain › the scatter onto Λ's host rows, a host loop | 60 | 0.286 | 0.000 | 60 | 0.278 | 0.000 |
+| ket backwards › srsi backwards › the fetch less its gather: upload and waits | 1536 | 77.705 | 77.687 | 1536 | 76.933 | 76.919 |
+| ket backwards › srs backwards' own: its reverse | 4 | 9.612 | 9.081 | 4 | 9.617 | 9.070 |
+| ket backwards › srs backwards › the slab's own | 10 | 0.000 | 0.000 | 10 | 0.000 | 0.000 |
+| ket backwards › sij backwards' own: its reverse | 4 | 1.849 | 0.210 | 4 | 1.847 | 0.209 |
+| ket backwards › sij backwards › the slab's own | 4 | 0.000 | 0.000 | 4 | 0.000 | 0.000 |
+| ket backwards › sir backwards' own: its reverse | 4 | 3.224 | 1.234 | 4 | 3.226 | 1.231 |
+| ket backwards › sir backwards › the slab's own | 8 | 0.000 | 0.000 | 8 | 0.001 | 0.000 |
+| ket backwards › sir backwards › slab › the fetch less its gather: upload and waits | 36 | 0.436 | 0.436 | 36 | 0.435 | 0.435 |
+| ket backwards › sir backwards › the fetch less its gather: upload and waits | 60 | 1.977 | 1.977 | 60 | 1.984 | 1.984 |
+| ket backwards › sir backwards › the drain less its scatter: download and waits | 60 | 0.361 | 0.360 | 60 | 0.362 | 0.361 |
+| ket backwards › sir backwards › bars drain › the scatter onto Λ's host rows, a host loop | 60 | 0.298 | 0.000 | 60 | 0.303 | 0.000 |
+| ket backwards › the pairs' bars copied aside | 6 | 0.014 | 0.014 | 6 | 0.014 | 0.014 |
+| sijrs backwards' own: Sijrs' reverse | 2 | 0.437 | 0.233 | 2 | 0.506 | 0.230 |
+| sijrs backwards › the slab's own | 88 | 0.010 | 0.000 | 88 | 0.026 | 0.000 |
+| sijrs backwards › slab › the fetch less its gather: upload and waits | 908 | 47.568 | 47.562 | 908 | 47.730 | 47.718 |
+| sijrs backwards › the fetch less its gather: upload and waits | 828 | 43.937 | 43.930 | 828 | 44.442 | 44.428 |
+| sijrs backwards › the drain less its scatter: download and waits | 1582 | 52.113 | 44.510 | 1582 | 54.209 | 44.964 |
+| the flush's own | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
+| bars flush › the drain less its scatter: download and waits | 6 | 0.046 | 0.033 | 6 | 0.047 | 0.034 |
+| bars flush › bars drain › the scatter onto Λ's host rows, a host loop | 3 | 0.015 | 0.000 | 3 | 0.018 | 0.000 |
+| rest: no scope | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 |
+| **Sum** | | **339.207** | **314.716** | | **340.112** | **314.260** |
+
+<!-- end: lrsb-cas10 -->
+
 <!-- ledger.py: lrsb-cas8 -->
 
 ### The L-RSB geometry at SA2-CAS(8,8)
