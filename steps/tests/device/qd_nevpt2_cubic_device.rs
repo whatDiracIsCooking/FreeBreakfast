@@ -432,8 +432,9 @@ fn refused(mut config: Config, output: &str) -> String {
 /// The kept refusal at a QD state: `h2co_c2v_sto3g` over two roots, whose
 /// ket's Sr keeps under 1e-10 at `pc_floor = 0`, refused by the Hessian's
 /// product before its walk and every cubic step, naming the state.
-/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is
-/// its fast representative, the product whose walks refuse it.
+/// Slow:
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
+/// is its fast representative, the product whose walks refuse it.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: the Hessian's refusal fixture at two roots, a CASSCF no run
