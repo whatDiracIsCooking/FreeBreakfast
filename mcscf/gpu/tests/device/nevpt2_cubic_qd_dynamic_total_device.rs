@@ -24,6 +24,19 @@
 //!   (`qd::total::settled`), the record's `first_v` and `second_v`, as
 //!   `qd_equal_total` takes them.
 //!
+//! - **The row (e, e, v)** ([`append_row`], the generator's last part;
+//!   [`appends_the_row`] alone), the array's third: e the unit Cartesian
+//!   of coordinate 2, where eq. dw3's W‴ term (`qd::total::weight_third`)
+//!   is past ten times the bar of a cubic whose own error is none, twice
+//!   R(v)'s error and the row's pair bound, plus the record's `extra`
+//!   ([`energies_bar`]); on the first two rows it is within one. Its
+//!   couplings are `qd_dynamic_couplings`' row, its pair bound theirs over
+//!   (e, v), its steps the other rows' rules, and h^v there and in
+//!   `qd_dynamic_total_couplings_<sc|pc>.npy` agree within both bars. The
+//!   generator refuses it with the term within ten bars; the fast case
+//!   takes the term and the bar again from the committed row, the record's
+//!   μ held to the point's mix.
+//!
 //! Slow: `the_committed_qd_dynamic_total_meets_the_reference_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
 
@@ -39,6 +52,7 @@ use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_multiplier_device::{Along, SCHEMES};
+use crate::nevpt2_cubic_qd_dynamic_couplings_device::{committed_row, unit};
 use crate::nevpt2_cubic_qd_unequal_b_device::{DELTA, sc_step};
 use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 use common::fd;
@@ -53,6 +67,7 @@ use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::{Reference, reference_path};
 use common::nevpt2_cubic::{self, Manifest, read_in};
 use common::water::Contraction;
+use fb_mcscf::dynamic_weights::DynamicWeights;
 
 /// The set.
 const SET: &str = "qd_dynamic_total";
@@ -65,6 +80,12 @@ const H_PC: f64 = 1.0 / 2048.0;
 const H_CAS: f64 = 1.0 / 512.0;
 /// The multiplier term's step, bohr: 2⁻⁹, `qd_dynamic_multiplier`'s.
 const H_MULTIPLIER: f64 = 1.0 / 512.0;
+/// The rows' pairs over the record's directions a, b, c and e: [`PAIRS`],
+/// then (e, e).
+const ROWS: [(usize, usize); 3] = [PAIRS[0], PAIRS[1], (3, 3)];
+/// μ against the point's mix, −W′ᵀμ = v − ρ on each root: both of the
+/// Lagrangian's solve, whose multipliers move about 1e-10.
+const MIX: f64 = 1e-8;
 /// The ladder's ratio, 4 within a fifth.
 const RATIO: (f64, f64) = (4.0, 0.8);
 /// The guard's bar on L at the point, hartree: two Lagrangian solves'
@@ -245,6 +266,43 @@ fn check_a(row: &[f64], extra: f64) -> (f64, f64, f64, f64) {
     (off(row[0]), bar, off(row[0] - row[4]), off(row[0] - row[6]))
 }
 
+/// The bar of a cubic along a committed row whose own error is none:
+/// twice R(v)'s error and the pair bound, plus `extra`.
+fn energies_bar(row: &[f64], extra: f64) -> f64 {
+    2.0 * (row[9] + row[7]) + extra
+}
+
+/// The point's committed scalars: the weights' function, the roots'
+/// energies, each root's dE_s/dR_A (`A R + s`), and each of [`SCHEMES`]'
+/// q + u, the mix less ρ.
+struct Scalars {
+    weights: DynamicWeights,
+    energies: Vec<f64>,
+    total: Vec<f64>,
+    moved: [Vec<f64>; 2],
+}
+
+fn scalars() -> Scalars {
+    let doc = Manifest::read(&format!("{PREFIX}point")).doc;
+    let record = &doc["record"];
+    let moved = [0, 1].map(|k| {
+        let one = &record["states"][k];
+        assert_eq!(one["contraction"], SCHEMES[k].1, "the states in order");
+        let mix = floats(&one["mix"]);
+        let (n, state) = (mix.len(), one["state"].as_u64().unwrap() as usize);
+        let r = floats(&one["eigenvectors"]);
+        (mix.iter().zip(&r[state * n..]))
+            .map(|(v, r)| v - r * r)
+            .collect()
+    });
+    Scalars {
+        weights: DynamicWeights::new(record["beta"].as_f64().unwrap()).unwrap(),
+        energies: floats(&doc["guard"]["energies"]),
+        total: floats(&record["total"]),
+        moved,
+    }
+}
+
 /// The committed row meets the reference, each term is visible or named,
 /// and the guard fails on a changed input.
 #[test]
@@ -252,9 +310,10 @@ fn the_committed_qd_dynamic_total_meets_the_reference_and_the_guard_fails_on_a_c
     let manifest = Manifest::read(SET);
     manifest.stale().unwrap();
     let record = &manifest.doc["record"];
-    for (c, tag) in SCHEMES {
-        let (shape, v) = read_in(SET, &format!("{SET}_{tag}.npy"));
-        assert_eq!(shape, [PAIRS.len(), COLUMNS.len()], "{tag}'s shape");
+    let point = scalars();
+    for (scheme, (c, tag)) in SCHEMES.into_iter().enumerate() {
+        let (shape, rows) = read_in(SET, &format!("{SET}_{tag}.npy"));
+        assert_eq!(shape, [ROWS.len(), COLUMNS.len()], "{tag}'s shape");
         let reference = Reference::read_case(PREFIX, c);
         let at = &record[tag];
         let dirs: Vec<Vec<f64>> = (at["directions"].as_array().unwrap().iter())
@@ -268,7 +327,7 @@ fn the_committed_qd_dynamic_total_meets_the_reference_and_the_guard_fails_on_a_c
             "{tag}: the record's v is off the reference's by {off:e}"
         );
         let extra = at["extra"].as_f64().unwrap();
-        for (k, ((i, j), row)) in PAIRS.iter().zip(v.chunks(COLUMNS.len())).enumerate() {
+        for (k, ((i, j), row)) in ROWS.iter().zip(rows.chunks(COLUMNS.len())).enumerate() {
             let (want, bar) = reference.contract(&dirs[*i], &dirs[*j]);
             assert!(
                 (want - row[8]).abs() <= 1e-12 * want.abs().max(1.0)
@@ -295,6 +354,34 @@ fn the_committed_qd_dynamic_total_meets_the_reference_and_the_guard_fails_on_a_c
                      within ten bars of {allowed:e}, and the record does not name it"
                 );
             }
+        }
+        // The W‴ term, visible on the row (e, e, v).
+        let mu = floats(&at["mu"]);
+        let jacobian = point.weights.jacobian(&point.energies);
+        for (s, moved) in point.moved[scheme].iter().enumerate() {
+            let n = mu.len();
+            let got = -(0..n).map(|r| jacobian[r + n * s] * mu[r]).sum::<f64>();
+            assert!(
+                (got - moved).abs() <= MIX,
+                "{tag}: −W′ᵀμ on root {s} is {got}, the point's q + u {moved}"
+            );
+        }
+        let v = floats(&at["v"]);
+        for ((i, j), row) in ROWS.iter().zip(rows.chunks(COLUMNS.len())) {
+            let term = total::weight_third(
+                point.weights,
+                (&point.energies, &mu, &point.total),
+                [&dirs[*i], &dirs[*j], &v],
+            );
+            let bar = energies_bar(row, extra);
+            println!(
+                "{tag} ({i}, {j}): the W‴ term {term:+.3e}, {:.2} times the bar {bar:.2e}",
+                term.abs() / bar
+            );
+            assert!(
+                (*i, *j) != ROWS[2] || term.abs() > VISIBLE * bar,
+                "{tag} ({i}, {j}): the W‴ term {term:e} is within ten times the bar {bar:e}"
+            );
         }
     }
     let command = nevpt2_cubic::command(SET);
@@ -518,8 +605,150 @@ fn agreement((x, xb): &(Vec<f64>, Vec<f64>), (y, yb): &(Vec<f64>, Vec<f64>)) -> 
     (0..x.len()).fold(0.0_f64, |l, e| l.max((x[e] - y[e]).abs() / (xb[e] + yb[e])))
 }
 
+/// The row (e, e, v) (the module's doc) after the committed two under each
+/// contraction, refused off a ratio, off check (a) or with the W‴ term
+/// within ten bars, and the manifest again with it.
+fn append_row(p: &Point) {
+    let manifest = Manifest::read(SET);
+    // Every input but the couplings' manifest, whose own row is newer than
+    // the committed two rows; its arrays they were taken from are inputs.
+    let mut before = manifest.doc.clone();
+    (before["inputs"].as_object_mut().expect("inputs"))
+        .retain(|k, _| !k.ends_with("/qd_dynamic_couplings.json"));
+    let before = Manifest {
+        set: SET.to_owned(),
+        doc: before,
+    };
+    before.hold(&guarded(p), &[("sc", GUARD), ("pc", GUARD)]);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = (manifest.doc["inputs"].as_object().expect("inputs").keys())
+        .map(|k| root.join(k))
+        .collect();
+    let mut record = manifest.doc["record"].clone();
+    let couplings = Manifest::read(&format!("{PREFIX}couplings"));
+    let e = unit(p.coordinates());
+    let start = std::time::Instant::now();
+    let v = floats(&record["sc"]["v"]);
+    let [ee, ev] = [&e, &v].map(|y| qd_multiplier::second(p, (&e, y), H_MULTIPLIER));
+    println!("the seconds of g: {:.1} s", start.elapsed().as_secs_f64());
+    for (k, (c, tag)) in SCHEMES.into_iter().enumerate() {
+        let qd = &p.qd[k];
+        assert_eq!(qd.contraction, c, "the point's contractions in order");
+        let reference = Reference::read_case(PREFIX, c);
+        for order in ["first", "second"] {
+            files.push(nevpt2_cubic::path(&format!(
+                "{PREFIX}couplings_row_{order}_{tag}.npy"
+            )));
+        }
+        let m = qd.eigenvalues.len();
+        let (first, second) = committed_row(&couplings, c);
+        let cut = |r: &couplings::Richardson, k: usize, len: usize| {
+            (
+                r.value[k * len..(k + 1) * len].to_vec(),
+                r.bar[k * len..(k + 1) * len].to_vec(),
+            )
+        };
+        let first = [0, 1].map(|k| cut(&first, k, m * m));
+        let second = [0, 1].map(|k| cut(&second, k, m));
+        let own = read_in(SET, &format!("{SET}_couplings_{tag}.npy")).1;
+        let (values, bars) = own.split_at(own.len() / 2);
+        let agree = agreement(
+            &first[1],
+            &(values[..m * m].to_vec(), bars[..m * m].to_vec()),
+        );
+        println!("{tag}: h^v computed twice agrees within {agree:.2} of both bars");
+        assert!(
+            agree <= 1.0,
+            "{tag}: h^v computed twice disagrees by {agree} bars"
+        );
+        // Eq. qd3 over (e, v): (x, y, z) at (x 2 + y) 2 + z.
+        let eig = total::eigenvalue(
+            qd,
+            &first.each_ref().map(|f| f.0.as_slice()),
+            &[((0, 0), &second[0].0[..]), ((0, 1), &second[1].0[..])],
+        )
+        .expect("eq. qd3");
+        let dh = largest(&first.each_ref().map(|f| &f.1), None);
+        let dh_ab = largest(&second.each_ref().map(|s| &s.1), Some(qd.state));
+        let bound = total::pair_bound(m, (eig.phi, eig.chi), (dh, dh_ab, GAP_ERROR));
+        println!(
+            "{tag}: eq. qd3 at φ {:.2e}, χ {:.2e}, δh {dh:.1e}, δh^AB {dh_ab:.1e}: the pair \
+             bound {bound:.1e}",
+            eig.phi, eig.chi
+        );
+        let extra = record[tag]["extra"].as_f64().expect("S and the kept span");
+        let Row {
+            row,
+            record: mut entry,
+        } = row(
+            p,
+            (qd, tag),
+            (&e, &e, &v),
+            [&ee, &ev, &ev],
+            (eig.terms[1], bound),
+            &reference,
+            extra,
+        );
+        let term = total::weight_third(
+            p.dynamic.expect("dynamic weights"),
+            (&p.energies, &p.mu[k], &p.responses.total),
+            [&e, &e, &v],
+        );
+        let bar = energies_bar(&row, extra);
+        println!(
+            "{tag}: the W‴ term {term:+.3e}, {:.1} times the bar {bar:.2e}; {:.1} s",
+            term.abs() / bar,
+            start.elapsed().as_secs_f64()
+        );
+        assert!(
+            term.abs() > VISIBLE * bar,
+            "{tag}: the W‴ term {term:e} is within ten times the bar {bar:e}"
+        );
+        for (key, value) in [
+            ("phi", eig.phi),
+            ("chi", eig.chi),
+            ("dh", dh),
+            ("dh_ab", dh_ab),
+            ("couplings_agree", agree),
+            ("weight_third", term),
+            ("weight_third_bar", bar),
+        ] {
+            entry[key] = json!(value);
+        }
+        let file = format!("{SET}_{tag}.npy");
+        let mut rows = read_in(SET, &file).1;
+        rows.truncate(PAIRS.len() * COLUMNS.len());
+        rows.extend(row);
+        let at = nevpt2_cubic::path(&file);
+        fb_io::npy::write_npy_c(&at, &[ROWS.len(), COLUMNS.len()], &rows).unwrap();
+        println!("wrote {}", at.display());
+        let of = &mut record[tag];
+        of["mu"] = json!(p.mu[k]);
+        for (list, from, value) in [("directions", 3, json!(e)), ("rows", PAIRS.len(), entry)] {
+            let list = of[list].as_array_mut().expect("a list");
+            list.truncate(from);
+            list.push(value);
+        }
+    }
+    record["layout"]["rows"] =
+        json!("pairs over the straight set's directions a, b and c and e, then v");
+    record["layout"]["pairs"] = json!(ROWS);
+    Manifest::write(SET, &files, &guarded(p), record);
+}
+
+/// The row (e, e, v) alone, after the committed two, which stay.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn appends_the_row() {
+    if !fd::writing() {
+        return;
+    }
+    append_row(&point());
+}
+
 /// The generator: the rows and the couplings along v under each
-/// contraction, refused off a ratio or off check (a), and the manifest.
+/// contraction, refused off a ratio or off check (a), and the manifest,
+/// then [`append_row`].
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 #[allow(clippy::too_many_lines, reason = "the set's parts, then its record")]
@@ -700,5 +929,6 @@ fn writes_the_difference_references() {
         }),
     );
     Manifest::write(SET, &files, &guarded(&p), Value::Object(record));
+    append_row(&p);
     println!("the generator: {:.1} s", begun.elapsed().as_secs_f64());
 }

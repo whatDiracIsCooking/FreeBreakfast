@@ -29,18 +29,24 @@
     ]
   },
   "inputs": {
+    "tests/data/nevpt2_cubic/directional.json": "22b98ee3f633ac8c5000643b4f6f7167bedf1c0b41bd603a89bb9ebb7600dfad",
     "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_control_pc.npy": "1e8048d7fd9b5b3008cd2924aac1fa0ce88df29c6280736821e752bc4eebc7f1",
     "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_control_sc.npy": "3f22fb54239dca3f58ea40f2abe2b301a8fe681e63799acd7e9e706247e0a2c6",
     "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_first_pc.npy": "feb0f4819e5613d28f5d056248da40f720938ed472cf4757abce3e07a336ce6e",
     "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_first_sc.npy": "c4b619c83e82ab31055c4b4a7fff2de861f5da5725f13e5a904ee3d4d354b2a9",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_row_first_pc.npy": "123ff90793a673bc86e029f68273c47b5f9d2e91c9d79ead39dedf60bc79b413",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_row_first_sc.npy": "f55e79db9012f5fbdc8e81ce49f67ad32643b7fbb0ebb9e5de3388fe06a59938",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_row_second_pc.npy": "77545b25a5f7bf4bf6841f8073827b24eccc9fb6aa5bed3a73a9b35c0e90069a",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_row_second_sc.npy": "63839579c5fd0ea8a70f83af4dfa64dd188cc68f48eb143e33f7fbe21db320aa",
     "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_second_pc.npy": "2bd1df33db557f2d25d3fcea0405dc2953f1938156ccece91a6e39eabf60b7f7",
     "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_second_sc.npy": "956dd78e016fd56191c27d2ae86a62bc400a3de89281f7ac6ebc33cc9f3680b3",
-    "tests/data/nevpt2_cubic_point/qd_dynamic_point.json": "14c449d4934c8c50be030098ded7132bae211fc1422104f6a95d462629986b84"
+    "tests/data/nevpt2_cubic_point/qd_dynamic_point.json": "14c449d4934c8c50be030098ded7132bae211fc1422104f6a95d462629986b84",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_responses.json": "040ea22c07827f7da83646c6dcdf2efbcc10b226ac7713c7be8997232d198433"
   },
   "provenance": {
-    "card": "NVIDIA GH200 480GB",
-    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_dynamic_couplings_device::writes_the_difference_references --test-threads=1",
-    "revision": "5d38917d60f2-dirty"
+    "card": "NVIDIA GeForce RTX 3080",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_dynamic_couplings_device::writes_the_difference_references --test-threads=1",
+    "revision": "2df5996429d8-dirty"
   },
   "record": {
     "check_a": [
@@ -155,10 +161,10 @@
         ]
       },
       {
-        "bar": 2.5162903095702422e-8,
+        "bar": 2.5162903095702425e-8,
         "contraction": "sc",
         "direction": 1,
-        "miss": 8.95141040284375e-11,
+        "miss": 8.951410402843749e-11,
         "states": [
           1,
           2
@@ -218,7 +224,7 @@
         "bar": 1.9221622548927252e-8,
         "contraction": "sc",
         "direction": 2,
-        "miss": 6.604277610899877e-10,
+        "miss": 6.604277610899876e-10,
         "states": [
           1,
           1
@@ -278,7 +284,7 @@
         "bar": 1.2008897883627352e-8,
         "contraction": "pc",
         "direction": 0,
-        "miss": 1.0339257228153541e-10,
+        "miss": 1.033925722815354e-10,
         "states": [
           0,
           2
@@ -458,7 +464,7 @@
         "bar": 1.133444920547258e-8,
         "contraction": "pc",
         "direction": 2,
-        "miss": 2.109935143268515e-11,
+        "miss": 2.1099351432685147e-11,
         "states": [
           2,
           2
@@ -481,7 +487,7 @@
         "h": 0.00048828125,
         "largest_gradient_norm": 6.682497861913253e-13,
         "separated": true,
-        "separation": 119.32829954767719,
+        "separation": 119.3282995476772,
         "sigma": [
           2.093613693012432e-12,
           3.4149734854382514e-12,
@@ -581,6 +587,380 @@
         2.9343261801919004e-12
       ],
       "state": 2
+    },
+    "row": {
+      "coordinate": 2,
+      "inverse_norm": 46.54207364765653,
+      "layout": {
+        "first": "[rung][e, v][Q′][Q]: the first difference of M along e, then v",
+        "second": "[rung][pair (u, w) over (e, v)][Q]: the first difference along w of u·h_PQ"
+      },
+      "pairs": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "pc": {
+        "check_a": [
+          {
+            "bar": 1.5502376173242407e-8,
+            "direction": 0,
+            "miss": 3.291692843862895e-10,
+            "states": [
+              0,
+              0
+            ]
+          },
+          {
+            "bar": 1.3023524441207579e-8,
+            "direction": 0,
+            "miss": 7.163778502697338e-10,
+            "states": [
+              0,
+              1
+            ]
+          },
+          {
+            "bar": 1.576539521904385e-8,
+            "direction": 0,
+            "miss": 3.6021049337753297e-10,
+            "states": [
+              0,
+              2
+            ]
+          },
+          {
+            "bar": 1.1512415429093594e-8,
+            "direction": 0,
+            "miss": 1.6417059378603938e-10,
+            "states": [
+              1,
+              1
+            ]
+          },
+          {
+            "bar": 1.903158509203254e-8,
+            "direction": 0,
+            "miss": 2.4733748744138747e-9,
+            "states": [
+              1,
+              2
+            ]
+          },
+          {
+            "bar": 1.9279794906283092e-8,
+            "direction": 0,
+            "miss": 5.172973160938454e-10,
+            "states": [
+              2,
+              2
+            ]
+          },
+          {
+            "bar": 1.0541688904294023e-8,
+            "direction": 1,
+            "miss": 9.993001218178144e-12,
+            "states": [
+              0,
+              0
+            ]
+          },
+          {
+            "bar": 1.3216389091388339e-8,
+            "direction": 1,
+            "miss": 8.282788363056341e-10,
+            "states": [
+              0,
+              1
+            ]
+          },
+          {
+            "bar": 1.0658885635802415e-8,
+            "direction": 1,
+            "miss": 2.7354458975725748e-11,
+            "states": [
+              0,
+              2
+            ]
+          },
+          {
+            "bar": 1.0663856858461664e-8,
+            "direction": 1,
+            "miss": 4.098783118466898e-11,
+            "states": [
+              1,
+              1
+            ]
+          },
+          {
+            "bar": 2.0092702656255757e-8,
+            "direction": 1,
+            "miss": 2.8878481213344756e-9,
+            "states": [
+              1,
+              2
+            ]
+          },
+          {
+            "bar": 1.1143303744901827e-8,
+            "direction": 1,
+            "miss": 6.283445985744152e-13,
+            "states": [
+              2,
+              2
+            ]
+          }
+        ],
+        "energies": 0.008304482494023411,
+        "h_first": 0.00390625,
+        "h_second": 0.00390625,
+        "largest_gradient_norm": [
+          8.278362579216825e-13,
+          8.278362579216825e-13
+        ],
+        "over": [
+          {
+            "bar": 6.970090313264269e-7,
+            "pair": [
+              0,
+              0
+            ],
+            "q": 0
+          },
+          {
+            "bar": 3.2303609275364504e-6,
+            "pair": [
+              0,
+              0
+            ],
+            "q": 1
+          },
+          {
+            "bar": 6.013903673883362e-7,
+            "pair": [
+              0,
+              1
+            ],
+            "q": 0
+          },
+          {
+            "bar": 3.22543161224023e-6,
+            "pair": [
+              0,
+              1
+            ],
+            "q": 1
+          }
+        ],
+        "sigma_first": [
+          1.3652524038757368e-12,
+          7.118447592638729e-12,
+          1.6958639954588688e-12,
+          7.118447592638729e-12,
+          1.5823431615311658e-12,
+          2.1929023752176864e-11,
+          1.6958639954588688e-12,
+          2.1929023752176864e-11,
+          2.9343261801919004e-12
+        ],
+        "sigma_second": [
+          1.5652909738804032e-9,
+          8.393654944502838e-9,
+          7.534522965368685e-9
+        ],
+        "state": 2,
+        "swapped": 0.0028866715941710287
+      },
+      "sc": {
+        "check_a": [
+          {
+            "bar": 1.9275492739166336e-8,
+            "direction": 0,
+            "miss": 1.1993857760260462e-9,
+            "states": [
+              0,
+              0
+            ]
+          },
+          {
+            "bar": 1.86204182236842e-8,
+            "direction": 0,
+            "miss": 3.4082628935269536e-11,
+            "states": [
+              0,
+              1
+            ]
+          },
+          {
+            "bar": 2.1097179518578466e-8,
+            "direction": 0,
+            "miss": 5.6962157213291675e-11,
+            "states": [
+              0,
+              2
+            ]
+          },
+          {
+            "bar": 2.036879853160702e-8,
+            "direction": 0,
+            "miss": 9.817891777341714e-10,
+            "states": [
+              1,
+              1
+            ]
+          },
+          {
+            "bar": 2.6949289245817923e-8,
+            "direction": 0,
+            "miss": 8.561261415236925e-11,
+            "states": [
+              1,
+              2
+            ]
+          },
+          {
+            "bar": 2.6352159299788218e-8,
+            "direction": 0,
+            "miss": 8.922705352354399e-10,
+            "states": [
+              2,
+              2
+            ]
+          },
+          {
+            "bar": 1.909359379881175e-8,
+            "direction": 1,
+            "miss": 4.6363989730791033e-10,
+            "states": [
+              0,
+              0
+            ]
+          },
+          {
+            "bar": 1.8102238798387033e-8,
+            "direction": 1,
+            "miss": 1.075672303373033e-12,
+            "states": [
+              0,
+              1
+            ]
+          },
+          {
+            "bar": 2.072216453770391e-8,
+            "direction": 1,
+            "miss": 5.2046817550222e-10,
+            "states": [
+              0,
+              2
+            ]
+          },
+          {
+            "bar": 2.0014701925403795e-8,
+            "direction": 1,
+            "miss": 5.941697828193426e-11,
+            "states": [
+              1,
+              1
+            ]
+          },
+          {
+            "bar": 2.442409023292607e-8,
+            "direction": 1,
+            "miss": 8.490613398991209e-11,
+            "states": [
+              1,
+              2
+            ]
+          },
+          {
+            "bar": 2.528501885433391e-8,
+            "direction": 1,
+            "miss": 1.3892478278876297e-9,
+            "states": [
+              2,
+              2
+            ]
+          }
+        ],
+        "energies": 0.0377669834506304,
+        "h_first": 0.000244140625,
+        "h_second": 0.000244140625,
+        "largest_gradient_norm": [
+          5.402911895223211e-13,
+          5.402911895223211e-13
+        ],
+        "over": [
+          {
+            "bar": 7.971252965770312e-6,
+            "pair": [
+              0,
+              0
+            ],
+            "q": 0
+          },
+          {
+            "bar": 9.6388866500606e-6,
+            "pair": [
+              0,
+              0
+            ],
+            "q": 1
+          },
+          {
+            "bar": 6.3587598152101985e-6,
+            "pair": [
+              0,
+              1
+            ],
+            "q": 0
+          },
+          {
+            "bar": 5.39743997653226e-6,
+            "pair": [
+              0,
+              1
+            ],
+            "q": 1
+          }
+        ],
+        "sigma_first": [
+          1.3130995727883934e-12,
+          1.317227250546683e-12,
+          1.6445330898832077e-12,
+          1.317227250546683e-12,
+          1.4709144349302497e-12,
+          2.3423675011943596e-12,
+          1.6445330898832077e-12,
+          2.3423675011943596e-12,
+          2.3867410698726666e-12
+        ],
+        "sigma_second": [
+          1.0348353949764162e-9,
+          8.78245890619419e-10,
+          4.675150602256168e-9
+        ],
+        "state": 2,
+        "swapped": 0.004841920099362301
+      },
+      "v": [
+        0.22951894066664488,
+        -0.019518220686454466,
+        0.1948476049202836,
+        0.31333355267050167,
+        0.055389139007542255,
+        -0.09229071207723216,
+        -0.5926794491368647,
+        -0.10745399557363358,
+        0.02707571929299162,
+        0.3814355324337768,
+        0.445840381951085,
+        -0.30231765009342526
+      ]
     },
     "rungs": [
       1.0,
