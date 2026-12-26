@@ -3,7 +3,7 @@
 //! multiplier responses z^c,A, ζ^A and (Z, {z_r}, Θ)^A and the body's
 //! twelve parts at one symmetric W, by [`qd_response()`] over [`Spans`]'
 //! tenants, the QD sibling of [`response`](super::response::response()).
-//! It takes SC; [`Spans::new`] refuses PC.
+//! SC's or PC's, by [`Spans`]' `pc`.
 //!
 //! **A pair of roots** r < s, s inner, is either of two kinds by
 //! [`rotating_pairs`]. A rotating one has a multiplier Θ_sr and a CP
@@ -12,10 +12,12 @@
 //! tangents, ⟨c_s|ċ^A_r⟩ ([`equal_rotations`]). Weights with pairs of both
 //! kinds take each at its own.
 //!
+//! - `calls`: the calls SC and PC answer each by their own.
 //! - `parts`: [`qd_body`](super::qd_body::qd_body()) over the projected
 //!   Cartesians.
 //! - `spans`: the tenants and the [`Host`] arrays.
 
+mod calls;
 mod parts;
 mod spans;
 
@@ -35,6 +37,7 @@ use fb_integrals_host::v_potential_en::PointCharge;
 pub use spans::{Host, Spans};
 
 use super::qd_body;
+use super::response::calls::{PcEnds, coordinate_records};
 use super::response::cartesian::expand;
 use super::response::{project, up};
 use crate::fock::Matrices;
@@ -46,18 +49,18 @@ use crate::nevpt2::cubic_response::qd_source::qd_source;
 use crate::nevpt2::cubic_response::qd_z_share::qd_z_share;
 use crate::nevpt2::cubic_response::rho_share::rho_share;
 use crate::nevpt2::hessian::accumulate;
-use crate::nevpt2::hessian_product::{product_len, qd_sc_hessian_product};
+use crate::nevpt2::hessian_product::product_len;
+use crate::nevpt2::hessian_tangents::Degenerate;
 use crate::nevpt2::pc_adjoint::HeldPool;
 use crate::nevpt2::qd_adjoint::qd_adjoint;
 use crate::nevpt2::qd_hvp::QdEmptyReport;
-use crate::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint;
 use crate::nevpt2::zc;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::third_derivative::{Rotations, ThirdDerivative};
 use crate::zvector::rotating_pairs;
+use calls::{At, hessian_product, walk as walk_back};
 use parts::{Inputs as PartInputs, Tenants as PartTenants, parts};
-use spans::BATCH;
 
 /// The GPU the body runs on.
 const GPU0: usize = 0;
@@ -87,8 +90,9 @@ pub struct Inputs<'a> {
     /// The orbital energies and the solves' tolerance.
     pub solve: (&'a [f64], f64),
     /// The Hessian's kept ḣ, Ḃ, every root's raw ċ, κ and κ_nr, every
-    /// coordinate's; and Q's orthonormal rows, `k × 3 n_atom`.
-    pub kept: ([&'a [f64]; 5], &'a [f64]),
+    /// coordinate's; Q's orthonormal rows, `k × 3 n_atom`; and its
+    /// degenerate-pair records, the Cartesians'. SC reads none.
+    pub kept: ([&'a [f64]; 5], &'a [f64], &'a [Degenerate]),
     /// The symmetric W, `n_roots²`: W^P = R_P R_Pᵀ of the state P.
     pub w: &'a [f64],
     /// The state's Lagrangian.
@@ -189,12 +193,13 @@ pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[
 ///    Φ^SA's at z^c onto it ([`zc::adjoint`]);
 /// 3. the QD product along the kept t_A at W and z^c, partner-free, a run
 ///    of coordinates at a time, each run's N share ([`qd_n_share`]) and
-///    𝔞^C, then its empty-perturber reports handed to `refuse`, one a
-///    coordinate;
+///    𝔞^C, then SC's empty-perturber reports handed to `refuse`, one a
+///    coordinate, under PC none;
 /// 4. E_ρ's share at ρ = diag W ([`rho_share`]), Z's ([`qd_z_share`]) and
 ///    the pairs' at p_sr = 2 (w_r − w_s) Θ_sr + ζ_sr ([`qd_pairs_share`]), and
 ///    b^A ([`qd_source`]);
-/// 5. z^c,A, ζ^A and (Z, {z_r}, Θ)^A ([`qd_solve`]);
+/// 5. z^c,A, ζ^A and (Z, {z_r}, Θ)^A ([`qd_solve`]), under PC past the
+///    degenerate-pair records, taken into the coordinates;
 /// 6. every first-order stack taken onto the Cartesians projected onto the
 ///    coordinates' span, P e_x with P = QᵀQ, each root's RDMs and Fock
 ///    matrices, and the twelve parts
@@ -209,7 +214,14 @@ pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[
 /// [`qd_body`](super::qd_body::qd_body())'s order; `host` is
 /// [`Spans::host_work`] doubles and the [`Host`] arrays, and `pool` holds
 /// [`qd_sc_hessian_product_pool`](crate::nevpt2::hessian_product::qd_sc_hessian_product_pool)'s
-/// slabs.
+/// slabs, under PC
+/// [`qd_pc_cubic_product_pool`](crate::nevpt2::cubic_product::qd_pc_cubic_product_pool)'s,
+/// the product's of stage 3 among them.
+///
+/// Under PC a product's lifts refuse a block where a ket's null modes lift
+/// onto another state: stage 3's along the generator u, as the Hessian's
+/// step has already refused them, and stage 6's along each raw line, a
+/// guard of that line's stencil.
 ///
 /// # Errors
 /// An enqueue's, a copy's or a read's failure, the manager calls', N's
@@ -255,7 +267,7 @@ pub fn qd_response(
     let (n, q, a, nc) = (dims.n_ao, dims.n_aux, f.counts.act, f.counts.core);
     let m = f.n_mo();
     let (m2, qm2, x) = (m * m, q * m * m, 3 * n_atom);
-    let ([h_dot, b_dot, c_dot, kappa, kappa_nr], rows) = i.kept;
+    let ([h_dot, b_dot, c_dot, kappa, kappa_nr], rows, degenerate) = i.kept;
     let k = rows.len() / x;
     let (weights, energies, vectors) = i.average;
     let (eps, tolerance) = i.solve;
@@ -294,6 +306,9 @@ pub fn qd_response(
         h_first,
         h_end,
         h_io,
+        pc,
+        info,
+        h_info,
         ..
     } = spans;
     let dev = |span| scratch.device(GPU0, span);
@@ -301,6 +316,17 @@ pub fn qd_response(
     let mut end = Some(scratch.pinned(GPU0, h_end));
     let mut work = dev(work);
     let work_len = work.len();
+    let records = pc.map(|_| coordinate_records(degenerate, rows, x));
+    let (mut pc_info, mut h_info) = (
+        scratch.device(GPU0, info),
+        Some(scratch.pinned(GPU0, h_info)),
+    );
+    let mut ends = pc.map(|pc| PcEnds {
+        pc,
+        pool,
+        info: &mut pc_info,
+        h_info: &mut h_info,
+    });
 
     let stage = scope!(info, "integrals");
     let [mut h_m1, mut s_x, mut h_x, mut v_x] = h_first.map(|s| scratch.pinned(GPU0, s));
@@ -377,19 +403,8 @@ pub fn qd_response(
             strings,
             (&vectors, Parity::None),
             |built, energy_bars, onto, handoff, host, scratch| {
-                sc_effective_hamiltonian_adjoint(
-                    gpu,
-                    &f.counts,
-                    &built.blocks(),
-                    &built.pairs(),
-                    i.w,
-                    BATCH,
-                    energy_bars,
-                    onto,
-                    handoff,
-                    host,
-                    scratch,
-                )
+                let bars = (energy_bars, onto, handoff);
+                walk_back(gpu, f, (built, i.w), bars, (host, scratch), ends.as_mut())
             },
             (builders, bars),
             (
@@ -461,6 +476,13 @@ pub fn qd_response(
     }
 
     let stage = scope!(info, "product");
+    let at = At {
+        f,
+        integrals: (h_mo, b_mo),
+        average: (weights, vectors),
+        wz: (i.w, z_c),
+        strings,
+    };
     let mut products = dev(products);
     #[allow(
         clippy::disallowed_methods,
@@ -471,28 +493,21 @@ pub fn qd_response(
     for start in (0..k).step_by(width) {
         let w = width.min(k - start);
         let gpu = held.gpu(GPU0);
-        let none = part(&h_mo, 0, 0);
-        let got = qd_sc_hessian_product(
+        let got = hessian_product(
             gpu,
-            f,
-            (h_mo, b_mo),
-            (&mut sigma, strings),
-            (weights, vectors),
-            (i.w, z_c),
-            BATCH,
+            at,
+            &mut sigma,
             (
                 part(&h_dev, start * m2, w * m2),
                 part(&b_dev, start * qm2, w * qm2),
                 part(&c_dev, start * ny, w * ny),
-                None,
             ),
-            (none, none, none),
             &mut part_mut(&mut products, 0, w * (len + ny)),
             (&mut end, &mut *host_work, pool),
-            &mut part_mut(&mut work, 0, work_len),
+            (&mut part_mut(&mut work, 0, work_len), ends.as_mut()),
         )?;
         #[allow(clippy::disallowed_methods, reason = "a run's reports")]
-        reports.extend(got.reports);
+        reports.extend(got);
         // 𝔞^C's ẏ is the raw one, past the products.
         let fields = [(0, m2), (w * m2, qm2), (w * len, ny)];
         for (stack, (at, l)) in first_order.iter_mut().zip(fields) {
@@ -633,7 +648,7 @@ pub fn qd_response(
         (&mut block, &mut *relaxed),
         (diagonal, tolerance),
         f,
-        ((&b.rows, &b.koo), eps, None),
+        ((&b.rows, &b.koo), eps, records.as_deref()),
         (energies, &turned),
         ((h_mo, b_mo), at_point, vectors),
         (&mut sigma, strings),
@@ -689,6 +704,7 @@ pub fn qd_response(
         ),
         (relaxed, &mut sigma),
         (io, &mut end, host_work),
+        ends.as_mut(),
         parts_into.each_mut().map(|p| &mut **p),
         host,
     )?;
