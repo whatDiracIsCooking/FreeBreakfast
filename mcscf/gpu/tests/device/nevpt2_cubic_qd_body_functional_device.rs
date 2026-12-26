@@ -394,7 +394,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let (host_info, info) = (&mut bufs.host_info, &mut bufs.info);
             n_adjoint(
                 gpu,
-                (&f, e),
+                (&f, (e.contraction, &e.weights, &e.w)),
                 (&mut *p.spare, p.sets),
                 ((integrals.0, integrals.1, roots), z),
                 &mut bufs.adjoint,
@@ -483,7 +483,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     let [h_s, b_s, c_s] = &bufs.fd_in;
                     n_adjoint(
                         held.gpu(0),
-                        (&f, e),
+                        (&f, (e.contraction, &e.weights, &e.w)),
                         (&mut *p.spare, p.sets),
                         ((part(h_s, 0, m2), part(b_s, 0, qm2), part(c_s, 0, ny)), z),
                         &mut bufs.fd_out,
@@ -642,9 +642,9 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     clippy::too_many_arguments,
     reason = "the point, the ends and the scratch, spelled out once"
 )]
-fn n_adjoint(
+pub(crate) fn n_adjoint(
     gpu: &GpuResources,
-    (f, e): (&Functional, &Extra),
+    (f, (contraction, weights, w)): (&Functional, (Contraction, &[f64], &[f64])),
     (spare, sets): (&mut Sigma<'_>, (&DeviceStringSet<'_>, &DeviceStringSet<'_>)),
     (inputs, z): ((Part<'_, f64>, Part<'_, f64>, Part<'_, f64>), Part<'_, f64>),
     out: &mut [DeviceBuf<f64>; 3],
@@ -665,19 +665,19 @@ fn n_adjoint(
     qd_adjoint::qd_adjoint(
         gpu,
         f,
-        &e.weights,
+        weights,
         (inputs.0, inputs.1),
         sets,
         (&inputs.2, Parity::None),
         |built, energy_bars, onto, handoff, host, scratch| {
             let (blocks, pairs) = (built.blocks(), built.pairs());
-            match e.contraction {
+            match contraction {
                 Contraction::Sc => sc_adjoint::sc_effective_hamiltonian_adjoint(
                     gpu,
                     &counts,
                     &blocks,
                     &pairs,
-                    &e.w,
+                    w,
                     BATCH,
                     energy_bars,
                     onto,
@@ -691,7 +691,7 @@ fn n_adjoint(
                     &counts,
                     &blocks,
                     &pairs,
-                    &e.w,
+                    w,
                     BATCH,
                     PC_FLOOR,
                     energy_bars,
@@ -718,7 +718,7 @@ fn n_adjoint(
         f,
         (inputs.0, inputs.1),
         (spare, sets),
-        (&e.weights, inputs.2),
+        (weights, inputs.2),
         z,
         (
             &mut part_mut(h_bar, 0, m2),

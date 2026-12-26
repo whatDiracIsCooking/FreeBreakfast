@@ -437,7 +437,8 @@ term Σ_(xy|z) 2⟨F[I^(xy)], τ^z⟩ of each: E_ρ's counts with its k = 2, and
 T's with `zeta_third`.
 The product is the QD product at W^P along each t, the root set's
 exponential to third order (eq. ci3) on the host. One state's cubic is one
-call at W^P: x^A does not depend on W, so one CP solve serves every W.
+call of the body, `qd_body`, at W^P, its two sides in one layout as
+`one_root`'s: x^A does not depend on W, so one CP solve serves every W.
 
 ### Dynamic weights
 
@@ -675,6 +676,7 @@ holds"), from `fb_mcscf::nevpt2::cubic`'s layouts, beside the Hessian's
 | A product line's second tangents (ḧ̄, Λ̈, ÿ) | B's size and the CI space's | One line at a time on gpu0, paired with every t_C by three gemms at once and dropped; the PC rows on the host as `pc_hessian_product_pool` declares them |
 | The parts' accumulators | `(3 n_atom)³` each | Host heap; k = 3's kernel accumulators on every GPU in the step's scratch (`EriManager::cubic_scratch`) |
 | The one-root body's tenants (`one_root::Spans`) | the product's chunk, Φ's adjoint and the CASSCF side's K2, K10, sigma, walk and operator spans | The step's scratch on gpu0: the skeleton's at the region's start, then past the step's own layouts N's and Φ's side, then past those the CASSCF side's, a lease carving each byte once |
+| The QD body's tenants (`qd_body::Spans`) | the one-root body's over the roots, with E_ρ's mixture, ζ's Hessian shares and its third share, and where a pair is equal the Z terms' twin at every pair's rotation | As the one-root body's; one carve serves a call at every W |
 
 **The same departure as the energy's from [`memory.md`](memory.md),
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
@@ -695,13 +697,17 @@ record.
 | Each second tangent (the builders', the bars', the products', the rotation terms, a share at a caller's multipliers) against the five-point central difference of the Hessian's first tangent along the same line | 1e-7 relative to the largest term; under PC plus ε / kept of it | the difference's truncation and rounding; the kept span's repeatability ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The bars") | #5203, #5206, #5210, #5211, #5212, #5213, #5215, #5219, #5380, #5381, #5382, #5222, #5223, #5227, #5358, #5229, #5232, #5493, #5494, #5233, #5238, #5239, #5243 |
 | ⟨d, g″(d)⟩ and each class energy | the third central difference D of E_corr + Φ (or E[W] + Φ^SA) along d, within 2 \|D(h) − D(2h)\| + 7.5 σ_E / h³ | likewise, σ_E E's rounding | #5203, #5211, #5212, #5223, #5227, #5229, #5233, #5383 |
 | The host closed forms (eqs. koo3, qd3, dw3) on seeded models in Rust | as the pytest's; without the gap-squared sums a thousand bars off, with W‴ = 0 ten | the same | #5214, #5216, #5217 |
-| Each piece against the harness's arrays at its physical point | twice the array's recorded error bar, a Richardson estimate from at least three steps with the ratio check | the fixture's own error | #5204, #5205, #5225, #5226, #5228, #5231, #5235, #5236, #5237, #5242, #5245, #5246, #5247, #5249, #6425 |
+| Each piece against the harness's arrays at its physical point | twice the array's recorded error bar, a Richardson estimate from at least three steps with the ratio check | the fixture's own error | #5204, #5205, #5225, #5226, #5228, #5231, #5235, #5236, #5237, #5242, #5245, #5247, #5249, #6425 |
 | ζ's third share against its four groups' sum, and against `Share::k3` plus the share past it; ⟨(∂²T/∂λ∂λ)·x^A, x^B⟩ against `xx`'s blocks | 1e-12 relative | round-off: each is the same terms added or contracted otherwise | #5384 |
 | (Z, z)^A, (Z, {z_r}, Θ)^A, ζ^A against the harness's dense solve | twice its error bar plus `‖A⁻¹‖ τ` | the solve's residual | #5230, #5240, #5244 |
 | h^AB_PQ along the harness's directions | the committed second difference of E[W^PQ], twice its error bar plus 1e-7 hartree/bohr² | the difference's error and the solves | #5234, #5241 |
 | The total, each case, against the directional references | twice the reference's error bar plus S; under PC plus ε / kept of the largest element; at a PC-QD state plus the Hessian's η max_N \|R_NP\| Σ_M \|R_MP\| / kept_N | the reference's own error; the solves at first order; the kept span's repeatability | #5248, #6500, #5250, #5251, #5252, #5253, #5254, #5255, #5256, #5258 |
 | One root's CASSCF parts in one plan (`one_root::casscf`) against the assembly's probed `cas`, `koo_rows` and `multiplier_z`; its `z_terms` | 1e-10 of each part's largest element, under PC plus ε / kept of it; `z_terms` 2 N u Σ\|summands\| at the largest, N = n_ao² n_aux, the summands its k = 2, 1 and 0 groups' magnitudes and `k2_z`'s stencil's (`df_cubic::k2_z_magnitude`), under PC plus ε / kept of its largest | round-off, the same terms in another order; `z_terms`' k = 2 group is a central difference at step h whose w_k / h points cancel at about h⁻¹ times the share, reordered by the device from plan to plan (k = 1 and 0 repeat to 1e-13) | #6611, #6679 |
 | One root's total by the body in one plan (`one_root`) against the assembly's probed parts summed | the parts' bars added: 1e-10 of each part's largest element, `z_terms`' 2 N u Σ\|summands\| as in the row above, k = 3's zero (the same arrays); under PC each plus ε / kept of its largest; under SC both totals projected on every index and the bars through \|P\| | round-off, the same terms in another order, the bound of each part's own row | #6610, #6611, #6192 |
+| The QD body's functional side (`qd_body::functional`) along the harness's seeded triples: N's parts and k = 3 against `third`'s `e_corr` + `phi`; `multiplier_zc` against `multiplier`'s `f` share | twice their error bars and the k = 3 row's; under PC plus ε / kept of the parts' largest | the fixtures' own errors | #6897, #7160 |
+| Its CASSCF side (`qd_body::casscf` with `zeta_third`) and k = 3 against `third`'s other rows and `multiplier`'s `cas` share | twice their error bars plus the k = 3 row's, b^A's shares' carried through the κ_oo rows, and S of the multiplier parts; under PC plus ε / kept of the largest | the fixtures' own errors, the solve's residual | #6898, #7106 |
+| The QD body's total (`qd_body`) and k = 3 along the directional reference's rows, against aᵀ R(v) b less eq. qd3's terms | the total's row: twice R(v)'s bar and the pair bound, plus S and the k = 3 rows' bars; under PC plus ε / kept of the largest element | the energies' own error; the fixtures' | #5246 |
+| The QD body's total against its sides' own calls summed, in one plan | as one root's, the parts' bars added; under PC without `z_terms`' summation bound, under its ε / kept | round-off, the same terms in another order | #5246 |
 | Without eq. qd3's eigenvalue terms; at equal weights without ζ's third share or ζ^A's term; at dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #5251, #5252, #5254 |
 | At W′ = W″ = W‴ = 0 | the fixed-weight cubic at the converged weights | 1e-10 (layer), 1e-8 (step) | #5249, #5254 |
 | A chain run of each example against the body's committed total | 1e-9 of the largest element | two independently converged solves | #5248, #5250, #5251 |
