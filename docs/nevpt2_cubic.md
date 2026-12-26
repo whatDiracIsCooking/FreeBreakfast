@@ -460,9 +460,14 @@ E_ABC = D_ABC Ẽ + Σ_r [ w_r D_ABC a_r + Σ_(AB|C) ẇ^C_r D_AB a_r ]
 ```
 
 D_ABC Ẽ with the weight slot ẇ in every direction (the product's p̈, the
-second line tangent of p_r = ⟨γ̄_SA + 𝒲, γ_r⟩, answers it), and the W′ term
-of the second line, `Σ_s (q_s + u_s) D_ABC E_s`, joining E_ρ's places at
-the mix v = ρ + q + u. Every pair rotates and ζ is zero. The ω rows of
+second line tangent of p_r = ⟨γ̄_SA + 𝒲, γ_r⟩, answers it):
+`qd_body::functional` takes ẇ beside its tangents, the first-order
+adjoints taken along it, so its parts are D_ABC Ẽ past k = 3 and the last
+line's Σ_(AB|C) ⟨z^c,C, D_AB f^SA⟩, whose slot terms are
+ẇ^A·ṗ^Φ,B + ẇ^B·ṗ^Φ,A at z^c,C, ṗ^Φ at fixed weights. With no slot it is
+the fixed-weight side. The W′ term of the second line,
+`Σ_s (q_s + u_s) D_ABC E_s`, joins E_ρ's places at the mix
+v = ρ + q + u. Every pair rotates and ζ is zero. The ω rows of
 the transposed solve give μ^A in closed form (**eq. muA**, checked):
 
 ```text
@@ -707,6 +712,7 @@ record.
 | One root's CASSCF parts in one plan (`one_root::casscf`) against the assembly's probed `cas`, `koo_rows` and `multiplier_z`; its `z_terms` | 1e-10 of each part's largest element, under PC plus ε / kept of it; `z_terms` 2 N u Σ\|summands\| at the largest, N = n_ao² n_aux, the summands its k = 2, 1 and 0 groups' magnitudes and `k2_z`'s stencil's (`df_cubic::k2_z_magnitude`), under PC plus ε / kept of its largest | round-off, the same terms in another order; `z_terms`' k = 2 group is a central difference at step h whose w_k / h points cancel at about h⁻¹ times the share, reordered by the device from plan to plan (k = 1 and 0 repeat to 1e-13) | #6611, #6679 |
 | One root's total by the body in one plan (`one_root`) against the assembly's probed parts summed | the parts' bars added: 1e-10 of each part's largest element, `z_terms`' 2 N u Σ\|summands\| as in the row above, k = 3's zero (the same arrays); under PC each plus ε / kept of its largest; under SC both totals projected on every index and the bars through \|P\| | round-off, the same terms in another order, the bound of each part's own row | #6610, #6611, #6192 |
 | The QD body's functional side (`qd_body::functional`) along the harness's seeded triples: N's parts and k = 3 against `third`'s `e_corr` + `phi`; `multiplier_zc` against `multiplier`'s `f` share | twice their error bars and the k = 3 row's; under PC plus ε / kept of the parts' largest | the fixtures' own errors | #6897, #7160 |
+| The same with the weight slot at the dynamic point, the library's k = 3 | twice `e_corr`'s, `phi`'s and `f`'s error bars, N‴ alone twice `straight`'s; without the slot `multiplier_zc` on every row and N‴ on one more than ten times the bar off, N's side, whose slot shares cancel, 0.8 to 2.7 | the fixtures' own errors | #7171 |
 | Its CASSCF side (`qd_body::casscf` with `zeta_third`) and k = 3 against `third`'s other rows and `multiplier`'s `cas` share | twice their error bars plus the k = 3 row's, b^A's shares' carried through the κ_oo rows, and S of the multiplier parts; under PC plus ε / kept of the largest | the fixtures' own errors, the solve's residual | #6898, #7106 |
 | The QD body's total (`qd_body`) and k = 3 along the directional reference's rows, against aᵀ R(v) b less eq. qd3's terms | the total's row: twice R(v)'s bar and the pair bound, plus S and the k = 3 rows' bars; under PC plus ε / kept of the largest element | the energies' own error; the fixtures' | #5246 |
 | The QD pieces in one plan (`qd_response`) at its own responses: b^A, z^c,A and (Z, {z_r}, Θ)^A against the committed sets; the total as the row above, N's k = 3 `adjoint_xyz`'s | each set's own case's; the row above's less N's k = 3 row's bar | the fixtures' and the energies' own errors | #7168 |

@@ -1,4 +1,5 @@
-//! The QD body's E^corr\[W\] + Φ^SA side at a fixed symmetric W
+//! The QD body's E^corr\[W\] + Φ^SA side at a fixed symmetric W, at fixed
+//! weights or along a weight slot
 //! (`docs/nevpt2_cubic.md`, "A QD state", "One root, assembled"), the QD
 //! sibling of [`one_root::functional`](super::super::one_root::functional):
 //! N's parts, `skeleton_second` at the QD first-order adjoints 𝔞^C,
@@ -27,6 +28,20 @@
 //!
 //! from the Grams CᵀY, ċᵀY, Cᵀċ and ċᵀċ; at one root it is the
 //! sphere's −(c·y) (u_A·u_B).
+//!
+//! **The weight slot** (`docs/nevpt2_cubic.md`, "Dynamic weights", eq.
+//! dw3): with ẇ^A = W′ D_A E beside the tangents the weights are inputs
+//! linear along the path, so the parts are D_ABC (E^corr\[W\] + Φ^SA) and
+//! Σ_(AB|C) ⟨z^c,C, D_AB f^SA⟩ with it in every direction. N‴'s lines carry
+//! it and pair its row p̈ ([`product_terms`]); the first-order adjoints are
+//! the caller's, taken along it; and Φ^SA, linear in the weights at p^Φ_r =
+//! ⟨𝒲, γ_r⟩, gains ẇ_B·ṗ^Φ_A through ẇ_B's Λ̇ and ẏ and ẇ_A·ṗ^Φ_B, ṗ^Φ the
+//! tangent at fixed weights. No RDM is formed for it: y_r is 2 w_r times a
+//! one-body operator on c_r, so c_r·y_r = 2 w_r p^Φ_r and
+//!
+//! ```text
+//! ṗ^Φ_B,r = (u^B_r·y_r + c_r·ẏ_B,r − ẇ^B_r (c_r·y_r) / w_r) / (2 w_r)
+//! ```
 //!
 //! **One coordinate set**, as the one-root side's: the skeletons' first
 //! two indices are the integrals' own, the nuclear Cartesians, the rest
@@ -234,6 +249,33 @@ impl Generator {
     }
 }
 
+impl Generator {
+    /// ṗ^Φ_b, a number a root (the module's "The weight slot"), from E =
+    /// CᵀY (`e`), V = ċᵀY (`v`) and Cᵀẏ (`c_y_dot`, R × nR), ẏ along `b`'s
+    /// slot `w_dot` too; zero at a weight of 0, which no slot moves.
+    fn weight_tangent(
+        &self,
+        b: usize,
+        (weights, w_dot): (&[f64], &[f64]),
+        (e, v, c_y_dot): (&[f64], &[f64], &[f64]),
+    ) -> Vec<f64> {
+        let (r, nr) = (self.r, self.n * self.r);
+        (0..r)
+            .map(|t| {
+                if weights[t] == 0.0 {
+                    return 0.0;
+                }
+                let sym: f64 = (0..r)
+                    .map(|s| 0.5 * (self.d(b, s, t) + self.d(b, t, s)) * e[s + r * t])
+                    .sum();
+                let u_y = v[(b * r + t) + nr * t] - sym;
+                let slot = w_dot[t] * e[t + r * t] / weights[t];
+                (u_y + c_y_dot[t + r * (b * r + t)] - slot) / (2.0 * weights[t])
+            })
+            .collect()
+    }
+}
+
 /// `C = alpha Aᵀ B` on gpu0, A `k × m` and B `k × n` column-major, C `m ×
 /// n`, each extent checked against the BLAS's 32-bit dispatch.
 ///
@@ -269,15 +311,17 @@ fn gram(
 /// y every root's; every coordinate's first-order adjoint 𝔞^C `(h̄^C,
 /// Λ^C, ẏ^C)`, N″ t_C over the raw inputs at W, ẏ^C the raw y's tangent
 /// (not the QD Hessian product's, the generators' image); the tangents
-/// `(ḣ, Ḃ, ċ, κ, κ_nr)`, ċ raw (the module's "The CI lines"), κ the total; and
-/// z^c,C, `n_mo²` a coordinate. `product` writes one line's g″ of
-/// E^corr\[W\] + Φ^SA (the QD product's) as [`product_terms`]' closure
-/// does, handed the sigma and the heap work, and `empty` is its reports
+/// `(ḣ, Ḃ, ċ, κ, κ_nr, ẇ)`, ċ raw (the module's "The CI lines"), κ the
+/// total and ẇ the weight slot, a number a root and coordinate summing to 0
+/// over the roots, or `None` at fixed weights, the first-order adjoints
+/// taken along it too; and z^c,C, `n_mo²` a coordinate. `product` writes one
+/// line's g″ of E^corr\[W\] + Φ^SA (the QD product's) and its p̈ as
+/// [`product_terms`]' closure does, handed the sigma and the heap work, and `empty` is its reports
 /// under SC. The host ends hold [`Spans::host`]'s.
 ///
 /// # Errors
-/// `InvalidConfig` for an extent past the BLAS's 32-bit dispatch;
-/// [`product_terms`]', [`skeleton_second`]'s, [`rotation_terms`]',
+/// `InvalidConfig` for an extent past the BLAS's 32-bit dispatch or a slot
+/// moving a weight of 0; [`product_terms`]', [`skeleton_second`]'s, [`rotation_terms`]',
 /// [`zc::adjoint`]'s, [`hessian::rotation_terms`]', [`qd_phi_tangent`]'s,
 /// a gemm's, a copy's, a zero's or a read's, each part's accumulator
 /// holding what came before.
@@ -305,6 +349,13 @@ fn gram(
         && eq!(stacks.4.len(), stacks.0.len())
         && eq!(zc.len(), stacks.0.len()),
     "the stacks and z^c are whole coordinates"
+)]
+#[debug_requires(
+    eq!(
+        stacks.5.map_or(stacks.0.len() * weights.len(), |w| w.len() * point.0.len()),
+        stacks.0.len() * weights.len()
+    ),
+    "ẇ is a number a root and coordinate"
 )]
 #[debug_requires(
     eq!(first_order.0.len(), stacks.0.len())
@@ -362,6 +413,7 @@ pub fn functional<P, H, G>(
         Part<'_, f64>,
         Part<'_, f64>,
         Part<'_, f64>,
+        Option<&[f64]>,
     ),
     zc: Part<'_, f64>,
     (empty, mut product): (&[EmptyReport], P),
@@ -374,8 +426,9 @@ where
     P: FnMut(
         &GpuResources,
         (&mut Sigma<'_>, &mut [f64]),
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
         &mut PartMut<'_, f64>,
+        &mut [f64],
     ) -> Status,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     G: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -396,7 +449,7 @@ where
         u,
         grams,
     } = tenants;
-    let (h_dot, b_dot, c_dot, kappa_total, _) = stacks;
+    let (h_dot, b_dot, c_dot, kappa_total, kappa_nr, w_dot) = stacks;
 
     // N's parts: N‴ along the raw lines, k = 2 at 𝔞^C, eq. rot3 over the
     // roots.
@@ -405,9 +458,9 @@ where
         product_terms(
             gpu,
             f,
-            (h_dot, b_dot, c_dot),
+            (h_dot, b_dot, c_dot, w_dot),
             empty,
-            |line, out| product(gpu, (&mut *sigma, &mut *work), line, out),
+            |line, out, p_ddot| product(gpu, (&mut *sigma, &mut *work), line, out, p_ddot),
             (&mut *chunk, chunk_host),
             (raw, products),
         )?
@@ -537,7 +590,7 @@ where
                     f,
                     (point.0, point.1),
                     (part(&*h_bar, 0, ml), part(&*lambda, 0, mb)),
-                    (h_dot, b_dot, kappa_total, stacks.4),
+                    (h_dot, b_dot, kappa_total, kappa_nr),
                     &mut *host,
                     &mut *scratch,
                 )?;
@@ -551,7 +604,7 @@ where
                     (&mut *sigma, strings),
                     (weights, point.2),
                     z,
-                    (b_dot, u_stack),
+                    (b_dot, u_stack, w_dot),
                     (&mut *lambda_dot, &mut *y_dot),
                     (&mut *host, &mut *work),
                     &mut *scratch,
@@ -587,6 +640,26 @@ where
                                 + generator.second((bb, a), &e, &v));
                         b[a * n + bb] =
                             paired[at] + paired_c[at] + second + cross.tau[at] + cross.kappa[at];
+                    }
+                }
+                // ẇ_A·ṗ^Φ_B, the weight slot's row.
+                if let Some(slot) = w_dot {
+                    gram(
+                        gpu,
+                        (r, nr, l),
+                        (&point.2, &part(&*y_dot, 0, n * ny)),
+                        1.0,
+                        &mut d_dev,
+                    )?;
+                    let c_y_dot = read(gpu, host, &d_dev)?;
+                    let of = |x: usize| &slot[x * r..(x + 1) * r];
+                    for bb in 0..n {
+                        let p_dot =
+                            generator.weight_tangent(bb, (weights, of(bb)), (&e, &v, &c_y_dot));
+                        for a in 0..n {
+                            b[a * n + bb] +=
+                                of(a).iter().zip(&p_dot).map(|(w, p)| w * p).sum::<f64>();
+                        }
                     }
                 }
                 Ok(())
@@ -636,6 +709,44 @@ mod tests {
         let (cy, v) = (0.7, [0.5, -0.1]);
         let uu = 0.4 - 0.3 * -0.2;
         assert!((g.second((0, 1), &[cy], &v) + cy * uu).abs() < 1e-15);
+    }
+
+    /// ṗ^Φ of a one-body form: y_r = 2 w_r M c_r along (M + t N, c_r + t
+    /// ċ_r, w + t ẇ) gives ṗ_r = c_r·N c_r + 2 ċ_r·M c_r, whatever ẇ is.
+    #[test]
+    fn the_weight_tangent_is_the_forms_at_fixed_weights() {
+        let (m, k) = ([[0.7, 0.2], [0.2, -0.4]], [[0.1, -0.3], [-0.3, 0.5]]);
+        let (weights, w_dot) = ([0.7, 0.3], [0.05, -0.05]);
+        // The roots the unit vectors, ċ a rotation by θ: u = ċ.
+        let theta = 0.3;
+        let (c, c_dot) = ([[1.0, 0.0], [0.0, 1.0]], [[0.0, theta], [-theta, 0.0]]);
+        let of = |m: [[f64; 2]; 2], x: [f64; 2]| -> [f64; 2] {
+            [0, 1].map(|i| m[i][0] * x[0] + m[i][1] * x[1])
+        };
+        let dot = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
+        let y = [0, 1].map(|r| of(m, c[r]).map(|x| 2.0 * weights[r] * x));
+        let y_dot = [0, 1].map(|r| {
+            let (mc, nc, md) = (of(m, c[r]), of(k, c[r]), of(m, c_dot[r]));
+            [0, 1].map(|i| 2.0 * (w_dot[r] * mc[i] + weights[r] * (nc[i] + md[i])))
+        });
+        let gram = |a: [[f64; 2]; 2], b: [[f64; 2]; 2]| -> Vec<f64> {
+            (0..4).map(|i| dot(a[i % 2], b[i / 2])).collect()
+        };
+        let g = Generator {
+            n: 1,
+            r: 2,
+            d: gram(c, c_dot),
+            q: gram(c_dot, c_dot),
+        };
+        let got = g.weight_tangent(
+            0,
+            (&weights, &w_dot),
+            (&gram(c, y), &gram(c_dot, y), &gram(c, y_dot)),
+        );
+        for r in 0..2 {
+            let want = dot(c[r], of(k, c[r])) + 2.0 * dot(c_dot[r], of(m, c[r]));
+            assert!((got[r] - want).abs() < 1e-15, "{r}: {} {want}", got[r]);
+        }
     }
 
     /// Two roots rotated into each other along A alone: 𝒦^A 𝒦^A C = −C

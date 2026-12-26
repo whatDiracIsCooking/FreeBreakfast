@@ -141,7 +141,8 @@ pub struct Tenants<'a> {
 /// sum's asymmetry and its sum rule, a sum over the atoms that vanishes
 /// only with k = 3 in it.
 ///
-/// The arguments are [`functional::functional`]'s, its strings the CASSCF
+/// The weights are fixed. The arguments are [`functional::functional`]'s
+/// with no weight slot, its strings the CASSCF
 /// side's too, then [`casscf::casscf`]'s past its tenants and strings: the
 /// operator, `(average, roots, columns)`, `(w, z, zeta)`, W, the
 /// Lagrangian's (Z, {z_r}, Θ) and its ζ as [`casscf::zeta_third`] takes
@@ -203,7 +204,7 @@ pub fn qd_body<P, H, G>(
         ),
         Part<'_, f64>,
     ),
-    product: (&[EmptyReport], P),
+    (empty, mut product): (&[EmptyReport], P),
     ends: (&mut Option<H>, &mut Option<G>, &mut [f64]),
     (pieces, raw): (Skeleton<'_>, &mut [f64]),
     relaxed: &mut RelaxedHessian<'_, '_>,
@@ -249,9 +250,16 @@ where
         point,
         adjoint,
         first_order,
-        stacks,
+        (stacks.0, stacks.1, stacks.2, stacks.3, stacks.4, None),
         zc,
-        product,
+        (
+            empty,
+            |gpu: &GpuResources,
+             ends: (&mut Sigma<'_>, &mut [f64]),
+             (h, b, c, _): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+             out: &mut PartMut<'_, f64>,
+             _: &mut [f64]| product(gpu, ends, (h, b, c), out),
+        ),
         ends,
         pieces,
         raw,

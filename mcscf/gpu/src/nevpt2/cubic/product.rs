@@ -19,6 +19,10 @@
 //! line sets meet there) and added onto the caller's accumulator
 //! symmetrized over the six orders.
 //!
+//! **The weight slot** (eq. dw3's D_ABC Ẽ): where the inputs' weights move,
+//! each line carries its ẇ beside (ḣ, Ḃ, ċ), the caller's product answers
+//! with p̈ on the host, and the pairing gains p̈·ẇ_C.
+//!
 //! **Under SC, before any line**, a coordinate whose population of an
 //! empty perturber exceeds [`POPULATED`] of the coordinates' largest
 //! population scale is refused (`docs/nevpt2_cubic.md`, "Where there is no
@@ -66,6 +70,26 @@ pub fn line_len(f: &Functional, n_det: usize, n: usize) -> usize {
     m2 + f.counts.aux * m2 + n_det + product_len(f, n_det) + 2 * n
 }
 
+/// The line t_a + `sign` t_b's weight tangent (t_a alone where a = b) from
+/// `w_dot`, `roots` a coordinate. A line's Σ_r ẇ_r is 0 as each
+/// coordinate's is; where t_a and t_b nearly cancel, the sum's round-off is
+/// no longer small beside the line's ẇ, and the largest entry takes it.
+fn weight_line(w_dot: &[f64], roots: usize, (a, b, sign): (usize, usize, f64)) -> Vec<f64> {
+    let of = |x: usize| &w_dot[x * roots..(x + 1) * roots];
+    if a == b {
+        #[allow(clippy::disallowed_methods, reason = "a line's ẇ, a number a root")]
+        return of(a).to_vec();
+    }
+    let mut line: Vec<f64> = (of(a).iter().zip(of(b)))
+        .map(|(u, v)| u + sign * v)
+        .collect();
+    let sum: f64 = line.iter().sum();
+    if let Some(most) = line.iter_mut().max_by(|u, v| u.abs().total_cmp(&v.abs())) {
+        *most -= sum;
+    }
+    line
+}
+
 /// The lines, in order: each t_A, then each pair's t_A + t_B and t_A − t_B.
 fn lines(n: usize) -> Vec<(usize, usize, f64)> {
     #[allow(clippy::disallowed_methods, reason = "n² line labels on the host")]
@@ -96,16 +120,19 @@ fn refusal(empty: &[EmptyReport]) -> Status {
 }
 
 /// N‴ over every triple of the `n` coordinates whose tangents are `stacks`
-/// (ḣ, Ḃ and ċ, `n_mo²`, `n_aux n_mo²` and `n_det` a coordinate, on gpu0)
-/// added onto `into`, `n³` at `(A n + B) n + C`, symmetrized (the
-/// module's); it returns the raw tensor's largest |T_ABC − T_ACB|, which
-/// `raw`, `n³` on the host, holds after the call.
+/// (ḣ, Ḃ and ċ, `n_mo²`, `n_aux n_mo²` and `n_det` a coordinate, on gpu0,
+/// and the weight slot's ẇ, a number a root and coordinate on the host, or
+/// `None` at fixed weights) added onto `into`, `n³` at `(A n + B) n + C`,
+/// symmetrized (the module's); it returns the raw tensor's largest
+/// |T_ABC − T_ACB|, which `raw`, `n³` on the host, holds after the call.
 ///
 /// `product` writes one line's g″ into its second argument,
 /// [`product_len`] doubles laid out as
 /// [`sc_cubic_product`](crate::nevpt2::cubic_product::sc_cubic_product)'s,
-/// along the line (ḣ, Ḃ, ċ) on gpu0. `empty` is the coordinates' reports
-/// of the Hessian's product under SC, one a coordinate, and empty under PC.
+/// along the line (ḣ, Ḃ, ċ, ẇ), ẇ `None` with no slot, and the line's p̈
+/// into its third, a number a root, empty with no slot. `empty` is the
+/// coordinates' reports of the Hessian's product under SC, one a
+/// coordinate, and empty under PC.
 /// `scratch` holds at least one [`line_len`] and the host end `n` doubles
 /// a line of the chunk.
 ///
@@ -126,12 +153,22 @@ fn refusal(empty: &[EmptyReport]) -> Status {
     "the stacks are whole coordinates"
 )]
 #[debug_requires(
+    stacks.3.is_none_or(|w| {
+        !w.is_empty() && w.len() % (stacks.0.len() / (f.n_mo() * f.n_mo())) == 0
+    }),
+    "ẇ is a number a root and coordinate"
+)]
+#[debug_requires(
     empty.is_empty() || empty.len() == stacks.0.len() / (f.n_mo() * f.n_mo()),
     "a report a coordinate, or none"
 )]
 #[debug_requires(
     eq!(raw.len(), (stacks.0.len() / (f.n_mo() * f.n_mo())).pow(3)) && eq!(into.len(), raw.len()),
     "raw and into are n³"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the stacks with their weight slot, as qd_sc_cubic_product's line"
 )]
 #[allow(
     clippy::too_many_lines,
@@ -141,14 +178,18 @@ fn refusal(empty: &[EmptyReport]) -> Status {
 pub fn product_terms<P, H>(
     gpu: &GpuResources,
     f: &Functional,
-    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     empty: &[EmptyReport],
     mut product: P,
     (scratch, host): (&mut impl DeviceSliceMut<f64>, &mut Option<H>),
     (raw, into): (&mut [f64], &mut [f64]),
 ) -> Result<f64>
 where
-    P: FnMut((Part<'_, f64>, Part<'_, f64>, Part<'_, f64>), &mut PartMut<'_, f64>) -> Status,
+    P: FnMut(
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+        &mut PartMut<'_, f64>,
+        &mut [f64],
+    ) -> Status,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
     refusal(empty)?;
@@ -180,6 +221,10 @@ where
     // pairing and the coefficients.
     let (at_products, at_paired, at_coefficients) =
         (width * row, width * (row + plen), width * (row + plen + n));
+    let w_dot = stacks.3;
+    let roots = w_dot.map_or(0, |d| d.len() / n);
+    #[allow(clippy::disallowed_macros, reason = "p̈, a number a root and line")]
+    let mut p_ddot = vec![0.0; width * roots];
     raw.fill(0.0);
     for chunk in all.chunks(width) {
         let w = chunk.len();
@@ -225,13 +270,19 @@ where
         {
             // The lines and the products, disjoint runs of the scratch.
             let (lines, mut products) = split_at_mut(scratch, at_products);
-            for j in 0..w {
+            for (j, &label) in chunk.iter().enumerate() {
+                let slot = w_dot.map(|d| weight_line(d, roots, label));
                 let line = (
                     part(&lines, j * m2, m2),
                     part(&lines, w * m2 + j * bq, bq),
                     part(&lines, w * (m2 + bq) + j * n_det, n_det),
+                    slot.as_deref(),
                 );
-                product(line, &mut part_mut(&mut products, j * plen, plen))?;
+                product(
+                    line,
+                    &mut part_mut(&mut products, j * plen, plen),
+                    &mut p_ddot[j * roots..(j + 1) * roots],
+                )?;
             }
         }
         // The pairing, w × n: each field of the products against the stacks.
@@ -265,7 +316,12 @@ where
         for (j, &(a, b, sign)) in chunk.iter().enumerate() {
             let weight = if a == b { 1.0 } else { 0.25 * sign };
             for c in 0..n {
-                let v = weight * end[j + w * c];
+                let mut v = weight * end[j + w * c];
+                if let Some(d) = w_dot {
+                    // p̈·ẇ_C, the pairing's weight row.
+                    let (p, w) = (&p_ddot[j * roots..], &d[c * roots..(c + 1) * roots]);
+                    v += weight * p.iter().zip(w).map(|(p, w)| p * w).sum::<f64>();
+                }
                 raw[(a * n + b) * n + c] += v;
                 if a != b {
                     raw[(b * n + a) * n + c] += v;
@@ -329,6 +385,19 @@ mod tests {
     fn nothing_populated_is_no_refusal() {
         assert!(refusal(&[]).is_ok());
         assert!(refusal(&[report(1e-12, 0.4), report(0.0, 0.0)]).is_ok());
+    }
+
+    /// A line's weight tangent sums to 0 far under its own size where two
+    /// coordinates' nearly cancel.
+    #[test]
+    fn a_nearly_cancelled_lines_weight_tangent_still_sums_to_zero() {
+        let w_dot = [0.3, -0.1, -0.2, 0.3 + 1e-9, -0.1 + 3e-10, -0.2 - 1.3e-9];
+        let line = weight_line(&w_dot, 3, (0, 1, -1.0));
+        assert!(line.iter().sum::<f64>().abs() <= 1e-15 * 1e-9, "{line:?}");
+        for (got, want) in line.iter().zip([-1e-9, -3e-10, 1.3e-9]) {
+            assert!((got - want).abs() < 1e-16, "{got:e}");
+        }
+        assert_eq!(weight_line(&w_dot, 3, (1, 1, 0.0)), w_dot[3..]);
     }
 
     /// The lines: each t_A, then each pair's two signs, n² in all.
