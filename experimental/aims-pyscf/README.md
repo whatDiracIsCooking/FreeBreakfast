@@ -2633,7 +2633,8 @@ they were 0.398 (0.405), 0.637, 0.681, 0.726 and 0.740, and 0.535, 0.856, 0.915,
 ## What a 100 fs sample costs (`examples/ethylene_sa3.toml`, #7075)
 
 **For the ensemble: `examples/ethylene_sa3.toml` as it stands, 8 samples to t = 2070
-(50.1 fs), one at a time, about 9.7 of 12 hours.** To 100 fs the same budget buys 3.
+(50.1 fs), one at a time, about 9.7 of 12 hours.** To 100 fs the same budget buys 3. This is
+the estimate from two samples; what the eight then did and took is "The ethylene ensemble to 50 fs".
 
 The level is SA-3-CASSCF(2,2)/6-31G*, the literature's for this molecule (Tao, Levine
 and Martinez 2009, as quoted in the round's notes; the paper was not checked). Mode
@@ -2662,7 +2663,9 @@ be before one it had reached. "S1" is at the last point final then.
 
 No run reached 100 fs: the 2.9 hours reached 1220 a.u., 29.5 fs, at the most. **No step
 was refused**: no root flip, no CASSCF that did not converge, and one warm start retried
-cold (A). So no setting had to survive one, and none is shown to, past 30 fs.
+cold (A). So no setting had to survive one, and none is shown to, past 30 fs: in the
+ensemble three samples of eight stopped on one, at 28, 38 and 42 fs, the first after a warm
+start that did not converge.
 
 **Seconds a step.** A step that joins no child evaluates each of its n TBFs once, with a
 gradient and two couplings:
@@ -2711,8 +2714,9 @@ By TBFs, the plain steps' mean and the fit, s: with one worker 5.3 and 4.9 at 1,
   Landau–Zener probability is exp(−πα/8Λ²). A passage that peaks just under 5e-3 so
   moves 3 % at α = 2.2e-4, the slope beside the seam ("Boys diabats along a passage"), and
   18 % at half of that. At 1e-2 it would be 42 %, so the threshold is not raised further.
-- **`cap`**: 20 costs 52 s a step at two workers, 10 costs 26. Every sample here
-  came to its cap or one short of it by t = 1000, so the cap is the cost. A full one also refuses what
+- **`cap`**: 20 costs 52 s a step at two workers, 10 costs 26. Both samples here
+  came to the cap or one short of it by t = 1100, so the cap is the cost. (Over the ensemble
+  it filled between t = 690 and 1750, and in one sample never.) A full one also refuses what
   comes next: sample 9 was refused 28 spawns by it by t = 960, and its transfer later may
   be cut short. That is the error the ensemble carries for its budget.
 - **`prune`** removed one TBF of sample 9, at t = 1060, of norm 3.5e-5; a child took the place at
@@ -2778,6 +2782,166 @@ timeout 420 ../target/release/aims run w.toml --index 9 --threads 2 --resume  # 
 step are the times between the checkpoint's writes (`every = 1`), its counts of TBFs and
 evaluations the checkpoint's own. The pieces were cut
 by `timeout`, which loses the step in hand; `--wall` does not.
+
+## The ethylene ensemble to 50 fs (`examples/ethylene_sa3.toml`, `examples/check_runs.py`, #7079)
+
+**No lifetime to use comes out of it.** Of eight samples five reached t = 2070 (50.1 fs) and three
+stopped, at 27.8, 38.2 and 41.8 fs, the first of them with four fifths of its population on S0. With it
+goes the average: S1's mean is 0.79 while all eight are there, to t = 1150, and jumps to 0.88 at the
+next point. `aims analyze` offers 141 ± 44 fs over that, and the same samples cut in other ways give
+80 to 155. The cap of 10 TBFs was full in all samples but one besides, so nothing here is a claim about
+ethylene.
+
+The file as it stands, seed 5191, samples 0 to 7 (2026-12-25 and 26, release, 2 PySCF threads, one
+sample at a time, two workers of one thread). A stopped sample's files end a point or two before the
+one it stood at, and the table is at that last point written.
+
+| Sample | written to t (fs) | why it ended | spawns | TBFs | full from t, points | refused by the cap | S0, S1, S2 there |
+|---|---|---|---|---|---|---|---|
+| 0 | 2070 (50.1) | the horizon | 9 | 10 | 1240, 84 | 141 | 0.0001, 0.7044, 0.2955 |
+| 1 | **1580** (38.2) | the step from 1590: TBF 9, "root flip: state 1 overlaps its carried self by 8.5e-2" | 9 | 10 | 1080, 51 | 40 | 0.1805, 0.8195, 0 |
+| 2 | 2070 (50.1) | the horizon | 10 | 10 | 690, 133 | 223 | 0.0017, 0.8037, 0.1946 |
+| 3 | 2070 (50.1) | the horizon | 9 | 10 | 1750, 33 | 55 | 0.0313, 0.9687, 0 |
+| 4 | 2070 (50.1) | the horizon | 11 | 10 | 780, 128 | 199 | 0.0000, 0.8701, 0.1299 |
+| 5 | **1730** (41.8) | the step from 1740: TBF 3, "root flip: state 1 overlaps its carried self by 6.3e-2" | 7 | 8 | never | 0 | 0.0001, 0.7140, 0.2858 |
+| 6 | 2070 (50.1) | the horizon | 9 | 10 | 1260, 82 | 79 | 0.4815, 0.5185, 0 |
+| 7 | **1150** (27.8) | the step from 1170: TBF 5, "root flip: state 2 overlaps its carried self by -5.3e-2" | 9 | 10 | 900, 26 | 19 | 0.8134, 0.1866, 0 |
+
+No sample was rerun with another `flip`.
+
+**The population, all eight samples** (`aims average`; the interval is the middle 95 % of 10000
+resamples of the samples):
+
+| t (fs) | samples | S1 | standard error | resamples' interval | least and most | S0 | S2 | pruned |
+|---|---|---|---|---|---|---|---|---|
+| 400 (9.7) | 8 | 0.916 | 0.056 | 0.804 to 1.000 | 0.623, 1.000 | 0.0002 | 0.084 | 0 |
+| 640 (15.5) | 8 | 0.796 | 0.101 | 0.589 to 0.958 | 0.164, 1.000 | 0.106 | 0.098 | 0 |
+| 800 (19.4) | 8 | 0.792 | 0.095 | 0.593 to 0.935 | 0.194, 1.000 | 0.117 | 0.091 | 1.8e-6 |
+| 1000 (24.2) | 8 | 0.795 | 0.096 | 0.599 to 0.942 | 0.187, 1.000 | 0.118 | 0.087 | 2.3e-6 |
+| **1150** (27.8) | 8 | **0.791** | 0.095 | 0.593 to 0.936 | 0.187, 1.000 | 0.126 | 0.083 | 2.3e-6 |
+
+**After it, those left:**
+
+| t (fs) | samples | S1 | standard error | resamples' interval | least and most | S0 | S2 | pruned | S1 with each stopped sample held at its last value |
+|---|---|---|---|---|---|---|---|---|---|
+| 1160 (28.1) | 7 | 0.877 | 0.046 | 0.792 to 0.953 | 0.687, 1.000 | 0.028 | 0.095 | 2.6e-6 | 0.791 |
+| 1400 (33.9) | 7 | 0.764 | 0.060 | 0.654 to 0.873 | 0.518, 0.998 | 0.095 | 0.141 | 2.2e-5 | 0.692 |
+| 1580 (38.2) | 7 | 0.767 | 0.059 | 0.658 to 0.871 | 0.519, 0.998 | 0.095 | 0.138 | 2.2e-5 | 0.695 |
+| 1590 (38.5) | 6 | 0.762 | 0.068 | 0.638 to 0.880 | 0.519, 0.998 | 0.081 | 0.157 | 2.5e-5 | |
+| 1730 (41.8) | 6 | 0.763 | 0.064 | 0.646 to 0.870 | 0.519, 0.969 | 0.086 | 0.151 | 2.5e-5 | 0.698 |
+| 1740 (42.1) | 5 | 0.773 | 0.077 | 0.630 to 0.896 | 0.519, 0.969 | 0.103 | 0.124 | 3.0e-5 | |
+| 2070 (50.1) | 5 | 0.773 | 0.077 | 0.626 to 0.896 | 0.519, 0.969 | 0.103 | 0.124 | 3.0e-5 | 0.698 |
+
+- **The samples that stop are the ones with S0 in them.** `aims average` takes at each t the samples
+  that reached it, so the curve steps where one ends for no reason of the molecule's, and by far the most
+  at t = 1160. All three stopped on a TBF on S0, so a sample that sends more there has more
+  chances to stop, and what is left is short of S0. By how much is not known: the last column
+  is no better founded, only another reading, and at t = 2070 it is 0.07 lower.
+- **Eight are few.** On all eight, S0's mean is one sample's: 0.813 of its own in sample 7 at t = 1150,
+  0.18 or less in each other. An interval from so few is itself rough, and too narrow if anything.
+- **S0 + S1 is not the whole.** S2 holds up to 0.39 in a sample (5, at t = 1270) and gives some back;
+  four samples go there and four to S0.
+- **The populations sum to the norm at every point of every sample**: the shares to 1 within
+  2.2e-16, and norm + pruned to 1 within 4.4e-13, the worst sample 6's at t = 1560. `prune`
+  took 3 TBFs, one of sample 2 and two of sample 4, 1.5e-4 of the norm at the most.
+
+**The fit.** `analyze`'s criterion is met: S1 has fallen by 22.7 % at the last point, over the five
+samples there, and on all eight it was past 20 % from t = 640. It prints
+
+    # lifetime of state 1, 1000 resamples of seed 0: quantity a.u. error fs error
+    delay 0.000 130.281 0.0000 3.1513
+    lifetime 5812.485 1830.435 140.5973 44.2761
+
+**That number is not to be used.** The fit takes the mean's jumps for the molecule's, and it moves with
+who is counted:
+
+| Fitted | delay, fs | lifetime, fs |
+|---|---|---|
+| the average as it is, 8 samples falling to 5 | 0 ± 3 | 141 ± 44 |
+| all eight, to t = 1150 | 4 ± 3 | 80 ± 77 |
+| the five that finished, to t = 2070 | 0 ± 5 | 155 ± 76 |
+| all eight, the stopped ones held at their last value (least squares by hand) | 0.5 | 108 |
+
+Nor does the curve have an exponential's shape: S1 falls in steps, one a sample's passage, and is flat for
+the 12 fs before t = 1150. No row's horizon is as long as its lifetime. The errors
+are the resamples' alone and hold neither the stops nor the cap.
+
+**What stopped the three is no crossing, but the CASSCF changing solution, #7107's fault.** Each TBF
+was on S0, at 0.060 (sample 1), 1e-4 (5) and 1e-3 (7) of the norm, with S1 and S2 5 eV or more from S0 and
+from each other. Taken again by hand from the checkpoint, the refused step has the overlaps (rows
+the point it carried, columns the new one; no binary prints them)
+
+    sample 1, t = 1590 to 1600    sample 5, t = 1740 to 1750    sample 7, t = 1170 to 1180
+    -0.970  -0.071   0.160        -0.989   0.000  -0.066        -0.982  -0.031  -0.102
+    -0.030   0.085   0.000        -0.030   0.063   0.004         0.024   0.213  -0.015
+     0.091   0.010  -0.023         0.075  -0.003   0.009        -0.075  -0.023  -0.053
+
+with singular values 0.991, 0.087 and 0.008; 0.994, 0.064 and 0.004; 0.992, 0.214 and 0.046. No row has its
+state in another column: S1 and S2 leave the space of the three. `flip = "follow"` would refuse all
+three as well, since it follows only a state that has gone whole into another. They got there in two ways:
+
+- *Samples 1 and 5: the warm call itself goes over.* In ten parts the step is smooth (every diagonal
+  over 0.995) but for one, 0.6 to 0.7 and 0.8 to 0.9 of the way, where S1 overlaps itself by 0.27 and
+  0.24 and S2 falls by 0.033 and 0.023 hartree. A cold call at the far end gives the new solution too.
+- *Sample 7: the cold retry does.* The warm call stalls at its 100 macro iterations, and the retry from the
+  RHF converges to a solution whose average is 0.022 hartree lower. The TBF's own is still there: in
+  ten parts the warm calls all converge, every diagonal over 0.999 to the end.
+
+**Such steps were also taken**, where the overlaps stayed past the 0.1 of a flip. The largest changes of
+a TBF's total energy in one step, of 8072 steps of 10 a.u.; no other is over 1e-3 hartree:
+
+| Sample, TBF, from t | change, hartree | its weight | overlaps of S0, S1, S2 with themselves | |
+|---|---|---|---|---|
+| 2, TBF 7 on S0, 880 | +9.5e-3 | 3.5e-6 | 0.981, 0.798, 0.660 | another solution |
+| 6, TBF 2 on S0, 810 | −4.5e-3 | 1.8e-3 | 0.989, 0.323, 0.109 | another solution |
+| 7, TBF 7 on S1, 1140 | +2.3e-3 | 2.5e-2 | 0.325, 0.325, 0.999 | a passage: S0 and S1 0.03 eV apart, and each 0.945 in the other |
+| 6, TBF 1 on S0, 1920 | −1.7e-3 | 3.6e-4 | 0.986, 0.502, 0.261 | another solution |
+| 6, TBF 1 on S0, 800 | +1.3e-3 | 5.9e-3 | 0.979, 0.314, 0.114 | another solution |
+| 0, TBF 7 on S0, 1080 | −1.2e-3 | 2e-5 | 0.988, 0.717, 0.519 | another solution |
+| 2, TBF 7 on S0, 940 | −1.1e-3 | 3.5e-6 | 0.997, 0.960, 0.924 | an ordinary step |
+
+The overlaps are of the stored centres solved again, their energies the stored ones. The TBFs that
+went over carried 0.8 % of a norm at the most, so the populations hardly felt it.
+
+**The cap.** Every sample but 5 filled it, from t = 690 at the earliest, and was then refused 19 to 223
+spawns. A refused child is a transfer that is not made, to S0 or to S2 or back, so the curve past
+there is the cap's as much as the couplings'. Its size is not known: no sample was run at another cap.
+
+**Beside the literature**, not gated: an S1 lifetime of 110 ± 6 fs at this level, over 13 initial
+conditions to 250 fs (Tao, Levine and Martinez 2009, as the issue quotes it; the paper was not
+checked). A decay of 110 fs from t = 0 leaves 0.78 at 27.8 fs, where all eight samples give
+0.79 with an interval of 0.59 to 0.94. That interval holds a lifetime of 53 fs and one of 420 fs as
+well, so it does not contradict the literature and does not support it.
+
+**Three builds made it**, each going on from the last one's checkpoints:
+
+| Commit | made | what changed in the runs |
+|---|---|---|
+| `2f1433561`, #7075's branch | sample 0; 1 to t = 620; 2's first 1502 s | |
+| `cb212fda8`, main | the rest of 2; 3's first 946 s and some 7 minutes of a piece cut short | #7078: the two gradients of a back-propagation's energy estimate are warm. The estimate is printed and compared with nothing, so no trajectory, spawn or population can have moved |
+| `2d92a2e65`, #7128 | 1 from t = 620; the rest of 3; 4 to 7 | a child's direction is asked again from the parent's point where the RHF fails, where the run had ended before: it let sample 1 past t = 640, and can have moved nothing that ran before |
+
+Sample 0 at t = 1090 is #7075's own run of it to the four digits printed there.
+
+**Cost.** 7.2 hours from the start to the end. The pieces the loop logged sum to 7.0, of them 0.2 on failed
+samples it resumed to the same refusal; two more, 9 minutes, were cut for a new binary and are not logged. A sample that reached the horizon took 2280 to 4840 s, 3830 in the mean,
+against the 4370 estimated: sample 3, the shortest, had three TBFs or fewer to t = 1590. The three
+that stopped took the rest of the 9.7 hours' difference.
+
+```bash
+cd examples        # the loop of "What a 100 fs sample costs", then
+aims=../target/release/aims
+$aims average ethylene-runs/sa3
+$aims analyze ethylene_sa3.toml                                     # the spawns and the fit
+$aims analyze ethylene_sa3.toml ethylene-runs/sa3/sample-{0,2,3,4,6}   # the five's
+../../../.venv/bin/python check_runs.py ethylene-runs/sa3 --every 10 --energies 7
+# to t = 1150: `analyze` on copies whose three text files are cut there, awk '/^#/ || $1 <= 1150'
+```
+
+The samples' files are not kept. The config, the seed and the loop make them again, at one PySCF
+thread a worker the same to the bit on the same machine ("Worker processes"). On another, or by
+other libraries, the last digits differ, and what hangs on them can go otherwise: a warm start's
+convergence, and with it perhaps where a sample stops.
 
 ## A second molecule (`examples/methaniminium.toml`, `--system`, #7078)
 
