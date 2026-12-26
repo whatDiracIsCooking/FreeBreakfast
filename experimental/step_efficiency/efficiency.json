@@ -1,0 +1,3094 @@
+{
+ "decapentaene": {
+  "cuda": {
+   "peak": {
+    "card": "cuda",
+    "dgemm_gflops": {
+     "NN 512": 365.835,
+     "NN 1024": 374.2796,
+     "NN 2048": 387.4574,
+     "NN 4096": 451.456,
+     "TN 512": 418.9336,
+     "TN 1024": 428.7992,
+     "TN 2048": 445.3704,
+     "TN 4096": 451.6165
+    },
+    "up_gbs": 13.4662,
+    "down_gbs": 13.2158,
+    "device_gbs": 686.4861
+   },
+   "execute": 28.03,
+   "sampler": {
+    "samples": 588,
+    "hz": 19.9776,
+    "changes_hz": 0.7814,
+    "memory_mib": 6421
+   },
+   "rows": [
+    [
+     "The class walks backwards",
+     {
+      "s": 7.1647,
+      "share": 0.2556,
+      "gauge": 0.9471,
+      "busy": 0.9506,
+      "calls": 8668,
+      "kernels": 20503,
+      "syncs": 366,
+      "gflop": 1435.8318,
+      "rate": 210.8255,
+      "of_dgemm": 0.4668,
+      "gb": 2.2164,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The derivative pass, an adjoint each",
+     {
+      "s": 3.4316,
+      "share": 0.1224,
+      "gauge": 0.9874,
+      "busy": 0.9042,
+      "calls": 1677,
+      "kernels": 1662,
+      "syncs": 727,
+      "gflop": 573.4244,
+      "rate": 184.8001,
+      "of_dgemm": 0.4092,
+      "gb": 3.8963,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The RDM adjoints: `rdm3_adjoint`",
+     {
+      "s": 3.171,
+      "share": 0.1131,
+      "gauge": 0.9965,
+      "busy": 0.9996,
+      "calls": 534,
+      "kernels": 570,
+      "syncs": 3,
+      "gflop": 1170.5723,
+      "rate": 369.2946,
+      "of_dgemm": 0.8177,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The Lagrangian's Z-vector",
+     {
+      "s": 2.5716,
+      "share": 0.0917,
+      "gauge": 0.9587,
+      "busy": 0.944,
+      "calls": 16934,
+      "kernels": 23004,
+      "syncs": 1925,
+      "gflop": 390.013,
+      "rate": 160.6482,
+      "of_dgemm": 0.3557,
+      "gb": 0.203,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The CASSCF",
+     {
+      "s": 2.5414,
+      "share": 0.0907,
+      "gauge": 0.9538,
+      "busy": 0.9252,
+      "calls": 20198,
+      "kernels": 29702,
+      "syncs": 2909,
+      "gflop": 368.0355,
+      "rate": 156.5232,
+      "of_dgemm": 0.3466,
+      "gb": 0.6913,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The state's orbital source, z^c and Φ, right-hand side",
+     {
+      "s": 1.6155,
+      "share": 0.0576,
+      "gauge": 0.9725,
+      "busy": 0.8505,
+      "calls": 2888,
+      "kernels": 3222,
+      "syncs": 586,
+      "gflop": 312.1389,
+      "rate": 227.1825,
+      "of_dgemm": 0.503,
+      "gb": 2.3598,
+      "class": "saturated"
+     }
+    ],
+    [
+     "h_PQ's Z-vector",
+     {
+      "s": 1.3491,
+      "share": 0.0481,
+      "gauge": 0.9756,
+      "busy": 0.9432,
+      "calls": 9160,
+      "kernels": 12434,
+      "syncs": 1009,
+      "gflop": 206.9048,
+      "rate": 162.5978,
+      "of_dgemm": 0.36,
+      "gb": 0.0851,
+      "class": "saturated"
+     }
+    ],
+    [
+     "E[W]'s walk forward",
+     {
+      "s": 1.1947,
+      "share": 0.0426,
+      "gauge": 0.6855,
+      "busy": 0.8222,
+      "calls": 1150,
+      "kernels": 5334,
+      "syncs": 104,
+      "gflop": 227.6233,
+      "rate": 231.7379,
+      "of_dgemm": 0.5131,
+      "gb": 0.8439,
+      "class": "saturated"
+     }
+    ],
+    [
+     "h_PQ's orbital source, z^c and Φ, right-hand side",
+     {
+      "s": 0.9719,
+      "share": 0.0347,
+      "gauge": 0.9603,
+      "busy": 0.8646,
+      "calls": 1942,
+      "kernels": 2229,
+      "syncs": 559,
+      "gflop": 183.3294,
+      "rate": 218.1689,
+      "of_dgemm": 0.4831,
+      "gb": 1.2477,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The SCF and B's build (overlap to scf, seven steps)",
+     {
+      "s": 0.8922,
+      "share": 0.0318,
+      "gauge": 0.989,
+      "busy": 0.8293,
+      "calls": 837,
+      "kernels": 2002,
+      "syncs": 321,
+      "gflop": 92.3246,
+      "rate": 124.7872,
+      "of_dgemm": 0.2763,
+      "gb": 0.0885,
+      "class": "saturated"
+     }
+    ],
+    [
+     "Each root's `rdm3`",
+     {
+      "s": 0.5907,
+      "share": 0.0211,
+      "gauge": 0.97,
+      "busy": 0.9985,
+      "calls": 1070,
+      "kernels": 1070,
+      "syncs": 1,
+      "gflop": 194.4852,
+      "rate": 329.7381,
+      "of_dgemm": 0.7301,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off",
+     {
+      "s": 0.5598,
+      "share": 0.02,
+      "gauge": 0.9734,
+      "busy": 0.9993,
+      "calls": 180,
+      "kernels": 306,
+      "syncs": 2,
+      "gflop": 193.1928,
+      "rate": 345.3792,
+      "of_dgemm": 0.7648,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "D^PT2's second forward walk of the diagonal pairs' kets",
+     {
+      "s": 0.5057,
+      "share": 0.018,
+      "gauge": 1.0,
+      "busy": 0.8746,
+      "calls": 610,
+      "kernels": 2776,
+      "syncs": 43,
+      "gflop": 42.1759,
+      "rate": 95.3588,
+      "of_dgemm": 0.2112,
+      "gb": 0.1549,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "H̃'s point: h, B over every pair, F, the Hessian",
+     {
+      "s": 0.4141,
+      "share": 0.0148,
+      "gauge": 0.9516,
+      "busy": 0.8134,
+      "calls": 1009,
+      "kernels": 1133,
+      "syncs": 603,
+      "gflop": 68.4064,
+      "rate": 203.0779,
+      "of_dgemm": 0.4497,
+      "gb": 0.4602,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The builders backwards",
+     {
+      "s": 0.2372,
+      "share": 0.0085,
+      "gauge": 0.9842,
+      "busy": 0.1365,
+      "calls": 402,
+      "kernels": 414,
+      "syncs": 30,
+      "gflop": 3.3422,
+      "rate": 103.2184,
+      "of_dgemm": 0.2286,
+      "gb": 1.1824,
+      "class": "idle"
+     }
+    ],
+    [
+     "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)",
+     {
+      "s": 0.171,
+      "share": 0.0061,
+      "gauge": 0.9857,
+      "busy": 0.9955,
+      "calls": 48,
+      "kernels": 60,
+      "syncs": 17,
+      "gflop": 5.146,
+      "rate": 30.2303,
+      "of_dgemm": 0.0669,
+      "gb": 0.0024,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "The derivative passes' prelude: J/K at the point",
+     {
+      "s": 0.1631,
+      "share": 0.0058,
+      "gauge": 0.99,
+      "busy": 0.9395,
+      "calls": 502,
+      "kernels": 623,
+      "syncs": 264,
+      "gflop": 27.9077,
+      "rate": 182.1492,
+      "of_dgemm": 0.4033,
+      "gb": 0.0676,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The one-electron gradient, host",
+     {
+      "s": 0.1484,
+      "share": 0.0053,
+      "gauge": 0.0,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "The pair's `trans_rdm3`",
+     {
+      "s": 0.125,
+      "share": 0.0045,
+      "gauge": 0.97,
+      "busy": 0.9966,
+      "calls": 534,
+      "kernels": 534,
+      "syncs": 1,
+      "gflop": 32.2135,
+      "rate": 258.6161,
+      "of_dgemm": 0.5726,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The forward builders: the shared arrays, the rest",
+     {
+      "s": 0.0699,
+      "share": 0.0025,
+      "gauge": 0.97,
+      "busy": 0.0939,
+      "calls": 210,
+      "kernels": 349,
+      "syncs": 10,
+      "gflop": 0.5919,
+      "rate": 90.2027,
+      "of_dgemm": 0.1997,
+      "gb": 0.4091,
+      "class": "idle"
+     }
+    ],
+    [
+     "rest: lagrangian",
+     {
+      "s": 0.0374,
+      "share": 0.0013,
+      "gauge": 0.9991,
+      "busy": 0.0007,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 17,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0074,
+      "class": "idle"
+     }
+    ],
+    [
+     "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)",
+     {
+      "s": 0.0332,
+      "share": 0.0012,
+      "gauge": 0.975,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.3946,
+      "class": "idle"
+     }
+    ],
+    [
+     "The host sum: `nac`'s one-electron terms",
+     {
+      "s": 0.0323,
+      "share": 0.0012,
+      "gauge": 0.0,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "The host sum: `gradient`'s metric terms",
+     {
+      "s": 0.0323,
+      "share": 0.0012,
+      "gauge": 0.0,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "rest: E[W] backwards",
+     {
+      "s": 0.0284,
+      "share": 0.001,
+      "gauge": 0.9211,
+      "busy": 0.0007,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ]
+   ],
+   "inside": [
+    [
+     "nevpt2_response › builders backwards › own rdms backwards",
+     {
+      "s": 3.171,
+      "share": 0.1131,
+      "gauge": 0.9965,
+      "busy": 0.9996,
+      "calls": 534,
+      "kernels": 570,
+      "syncs": 3,
+      "gflop": 1170.5723,
+      "rate": 369.2946,
+      "of_dgemm": 0.8177,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › srsi backwards",
+     {
+      "s": 2.6213,
+      "share": 0.0935,
+      "gauge": 0.9488,
+      "busy": 0.9971,
+      "calls": 696,
+      "kernels": 990,
+      "syncs": 48,
+      "gflop": 376.9373,
+      "rate": 144.2166,
+      "of_dgemm": 0.3193,
+      "gb": 0.3762,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › Z-vector",
+     {
+      "s": 1.7799,
+      "share": 0.0635,
+      "gauge": 0.9579,
+      "busy": 0.9272,
+      "calls": 16458,
+      "kernels": 22460,
+      "syncs": 1347,
+      "gflop": 223.8209,
+      "rate": 135.6182,
+      "of_dgemm": 0.3003,
+      "gb": 0.1702,
+      "class": "saturated"
+     }
+    ],
+    [
+     "df › rdms",
+     {
+      "s": 1.0853,
+      "share": 0.0387,
+      "gauge": 0.9972,
+      "busy": 0.9969,
+      "calls": 140,
+      "kernels": 188,
+      "syncs": 41,
+      "gflop": 20.7292,
+      "rate": 19.1582,
+      "of_dgemm": 0.0424,
+      "gb": 0.0046,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › si backwards",
+     {
+      "s": 1.0614,
+      "share": 0.0379,
+      "gauge": 0.9327,
+      "busy": 0.991,
+      "calls": 1816,
+      "kernels": 4766,
+      "syncs": 58,
+      "gflop": 216.0957,
+      "rate": 205.4294,
+      "of_dgemm": 0.4549,
+      "gb": 0.2152,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › sr backwards",
+     {
+      "s": 1.0443,
+      "share": 0.0373,
+      "gauge": 0.9322,
+      "busy": 0.9826,
+      "calls": 1184,
+      "kernels": 4140,
+      "syncs": 58,
+      "gflop": 226.6561,
+      "rate": 220.8949,
+      "of_dgemm": 0.4891,
+      "gb": 0.2435,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › h_PQ lagrangian › Z-vector",
+     {
+      "s": 0.9342,
+      "share": 0.0333,
+      "gauge": 0.9755,
+      "busy": 0.9264,
+      "calls": 8908,
+      "kernels": 12146,
+      "syncs": 703,
+      "gflop": 118.9207,
+      "rate": 137.4162,
+      "of_dgemm": 0.3043,
+      "gb": 0.0677,
+      "class": "saturated"
+     }
+    ],
+    [
+     "casscf › step",
+     {
+      "s": 0.852,
+      "share": 0.0304,
+      "gauge": 0.9537,
+      "busy": 0.8981,
+      "calls": 9263,
+      "kernels": 12462,
+      "syncs": 751,
+      "gflop": 122.7465,
+      "rate": 160.4294,
+      "of_dgemm": 0.3552,
+      "gb": 0.262,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › sijrs backwards",
+     {
+      "s": 0.8014,
+      "share": 0.0286,
+      "gauge": 0.9801,
+      "busy": 0.9966,
+      "calls": 50,
+      "kernels": 799,
+      "syncs": 10,
+      "gflop": 190.1828,
+      "rate": 238.132,
+      "of_dgemm": 0.5273,
+      "gb": 0.015,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › walk forward",
+     {
+      "s": 0.7032,
+      "share": 0.0251,
+      "gauge": 0.6453,
+      "busy": 0.7135,
+      "calls": 940,
+      "kernels": 976,
+      "syncs": 34,
+      "gflop": 19.0227,
+      "rate": 37.9124,
+      "of_dgemm": 0.0839,
+      "gb": 0.5918,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › builders forward › own rdms",
+     {
+      "s": 0.5907,
+      "share": 0.0211,
+      "gauge": 0.97,
+      "busy": 0.9985,
+      "calls": 1070,
+      "kernels": 1070,
+      "syncs": 1,
+      "gflop": 194.4852,
+      "rate": 329.7381,
+      "of_dgemm": 0.7301,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › hand-off",
+     {
+      "s": 0.5734,
+      "share": 0.0205,
+      "gauge": 0.9731,
+      "busy": 0.9981,
+      "calls": 180,
+      "kernels": 306,
+      "syncs": 8,
+      "gflop": 193.1928,
+      "rate": 337.5644,
+      "of_dgemm": 0.7475,
+      "gb": 0.0485,
+      "class": "saturated"
+     }
+    ],
+    [
+     "df › fit › product",
+     {
+      "s": 0.5669,
+      "share": 0.0202,
+      "gauge": 0.9846,
+      "busy": 0.9995,
+      "calls": 12,
+      "kernels": 12,
+      "syncs": 6,
+      "gflop": 228.6182,
+      "rate": 403.4628,
+      "of_dgemm": 0.8934,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ]
+   ],
+   "line": "The rows sum to 28.053 s of the steps' 28.053 s, `execute` 28.030 s; the rest rows, the ledger's line, are 0.099 s against 1.0 s: pass"
+  },
+  "hip": {
+   "peak": {
+    "card": "hip",
+    "dgemm_gflops": {
+     "NN 512": 213.3286,
+     "NN 1024": 235.9964,
+     "NN 2048": 316.1721,
+     "NN 4096": 399.813,
+     "TN 512": 371.8349,
+     "TN 1024": 396.5841,
+     "TN 2048": 402.2287,
+     "TN 4096": 419.0442
+    },
+    "up_gbs": 14.4734,
+    "down_gbs": 13.2692,
+    "device_gbs": 291.1104
+   },
+   "execute": 37.5503,
+   "sampler": {
+    "samples": 777,
+    "hz": 19.8246,
+    "changes_hz": 7.9604,
+    "memory_mib": 6574
+   },
+   "rows": [
+    [
+     "The class walks backwards",
+     {
+      "s": 12.0806,
+      "share": 0.3217,
+      "gauge": 0.9812,
+      "busy": 0.8938,
+      "calls": 8668,
+      "kernels": 227652,
+      "syncs": 366,
+      "gflop": 1435.8318,
+      "rate": 132.9829,
+      "of_dgemm": 0.3173,
+      "gb": 2.2164,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The derivative pass, an adjoint each",
+     {
+      "s": 4.1521,
+      "share": 0.1106,
+      "gauge": 0.9602,
+      "busy": 0.9422,
+      "calls": 1547,
+      "kernels": 3156,
+      "syncs": 682,
+      "gflop": 573.4244,
+      "rate": 146.5765,
+      "of_dgemm": 0.3498,
+      "gb": 3.1027,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The RDM adjoints: `rdm3_adjoint`",
+     {
+      "s": 3.723,
+      "share": 0.0991,
+      "gauge": 0.9989,
+      "busy": 0.9985,
+      "calls": 534,
+      "kernels": 588,
+      "syncs": 3,
+      "gflop": 1170.5723,
+      "rate": 314.8881,
+      "of_dgemm": 0.7514,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The CASSCF",
+     {
+      "s": 3.5601,
+      "share": 0.0948,
+      "gauge": 0.9764,
+      "busy": 0.8864,
+      "calls": 20198,
+      "kernels": 37089,
+      "syncs": 2909,
+      "gflop": 368.0355,
+      "rate": 116.6327,
+      "of_dgemm": 0.2783,
+      "gb": 0.6913,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The Lagrangian's Z-vector",
+     {
+      "s": 2.8054,
+      "share": 0.0747,
+      "gauge": 0.9752,
+      "busy": 0.9093,
+      "calls": 16951,
+      "kernels": 26874,
+      "syncs": 1927,
+      "gflop": 390.2108,
+      "rate": 152.9594,
+      "of_dgemm": 0.365,
+      "gb": 0.2035,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The state's orbital source, z^c and Φ, right-hand side",
+     {
+      "s": 1.702,
+      "share": 0.0453,
+      "gauge": 0.9935,
+      "busy": 0.9628,
+      "calls": 2894,
+      "kernels": 4694,
+      "syncs": 572,
+      "gflop": 312.1389,
+      "rate": 190.4707,
+      "of_dgemm": 0.4545,
+      "gb": 0.7764,
+      "class": "saturated"
+     }
+    ],
+    [
+     "E[W]'s walk forward",
+     {
+      "s": 1.5862,
+      "share": 0.0422,
+      "gauge": 0.8835,
+      "busy": 0.7273,
+      "calls": 1150,
+      "kernels": 62148,
+      "syncs": 104,
+      "gflop": 227.6233,
+      "rate": 197.315,
+      "of_dgemm": 0.4709,
+      "gb": 0.8439,
+      "class": "saturated"
+     }
+    ],
+    [
+     "h_PQ's Z-vector",
+     {
+      "s": 1.4931,
+      "share": 0.0398,
+      "gauge": 0.9691,
+      "busy": 0.9109,
+      "calls": 9160,
+      "kernels": 14468,
+      "syncs": 1009,
+      "gflop": 206.9048,
+      "rate": 152.1324,
+      "of_dgemm": 0.363,
+      "gb": 0.0851,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The SCF and B's build (overlap to scf, seven steps)",
+     {
+      "s": 1.3671,
+      "share": 0.0364,
+      "gauge": 0.7826,
+      "busy": 0.5579,
+      "calls": 837,
+      "kernels": 20833,
+      "syncs": 321,
+      "gflop": 92.3246,
+      "rate": 121.0526,
+      "of_dgemm": 0.2889,
+      "gb": 0.0885,
+      "class": "saturated"
+     }
+    ],
+    [
+     "h_PQ's orbital source, z^c and Φ, right-hand side",
+     {
+      "s": 1.0784,
+      "share": 0.0287,
+      "gauge": 0.9926,
+      "busy": 0.9543,
+      "calls": 1945,
+      "kernels": 3022,
+      "syncs": 552,
+      "gflop": 183.3294,
+      "rate": 178.1511,
+      "of_dgemm": 0.4251,
+      "gb": 0.456,
+      "class": "saturated"
+     }
+    ],
+    [
+     "D^PT2's second forward walk of the diagonal pairs' kets",
+     {
+      "s": 0.9241,
+      "share": 0.0246,
+      "gauge": 0.9425,
+      "busy": 0.7145,
+      "calls": 610,
+      "kernels": 59669,
+      "syncs": 43,
+      "gflop": 42.1759,
+      "rate": 63.8744,
+      "of_dgemm": 0.1524,
+      "gb": 0.1549,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "H̃'s point: h, B over every pair, F, the Hessian",
+     {
+      "s": 0.7724,
+      "share": 0.0206,
+      "gauge": 0.928,
+      "busy": 0.8681,
+      "calls": 1009,
+      "kernels": 1891,
+      "syncs": 603,
+      "gflop": 68.4064,
+      "rate": 102.0275,
+      "of_dgemm": 0.2435,
+      "gb": 0.4602,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "Each root's `rdm3`",
+     {
+      "s": 0.6335,
+      "share": 0.0169,
+      "gauge": 1.0,
+      "busy": 0.993,
+      "calls": 1070,
+      "kernels": 1076,
+      "syncs": 1,
+      "gflop": 194.4852,
+      "rate": 309.1423,
+      "of_dgemm": 0.7377,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off",
+     {
+      "s": 0.614,
+      "share": 0.0164,
+      "gauge": 0.9884,
+      "busy": 0.9955,
+      "calls": 180,
+      "kernels": 324,
+      "syncs": 2,
+      "gflop": 193.1928,
+      "rate": 316.0438,
+      "of_dgemm": 0.7542,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The derivative passes' prelude: J/K at the point",
+     {
+      "s": 0.2623,
+      "share": 0.007,
+      "gauge": 0.9904,
+      "busy": 0.9284,
+      "calls": 502,
+      "kernels": 751,
+      "syncs": 264,
+      "gflop": 27.9077,
+      "rate": 114.5912,
+      "of_dgemm": 0.2735,
+      "gb": 0.0676,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The one-electron gradient, host",
+     {
+      "s": 0.1694,
+      "share": 0.0045,
+      "gauge": 0.1675,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "The pair's `trans_rdm3`",
+     {
+      "s": 0.1664,
+      "share": 0.0044,
+      "gauge": 0.9788,
+      "busy": 0.9862,
+      "calls": 534,
+      "kernels": 539,
+      "syncs": 1,
+      "gflop": 32.2135,
+      "rate": 196.3126,
+      "of_dgemm": 0.4685,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The forward builders: the shared arrays, the rest",
+     {
+      "s": 0.1532,
+      "share": 0.0041,
+      "gauge": 1.0,
+      "busy": 0.5973,
+      "calls": 210,
+      "kernels": 377,
+      "syncs": 10,
+      "gflop": 0.5919,
+      "rate": 6.469,
+      "of_dgemm": 0.0154,
+      "gb": 0.4091,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "The builders backwards",
+     {
+      "s": 0.1414,
+      "share": 0.0038,
+      "gauge": 1.0,
+      "busy": 0.8135,
+      "calls": 426,
+      "kernels": 712,
+      "syncs": 18,
+      "gflop": 3.3422,
+      "rate": 29.0567,
+      "of_dgemm": 0.0693,
+      "gb": 0.1452,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)",
+     {
+      "s": 0.0984,
+      "share": 0.0026,
+      "gauge": 1.0,
+      "busy": 0.9322,
+      "calls": 48,
+      "kernels": 157,
+      "syncs": 17,
+      "gflop": 5.146,
+      "rate": 56.0804,
+      "of_dgemm": 0.1338,
+      "gb": 0.0024,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "The host sum: `nac`'s one-electron terms",
+     {
+      "s": 0.0333,
+      "share": 0.0009,
+      "gauge": 0.043,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "rest: lagrangian",
+     {
+      "s": 0.0317,
+      "share": 0.0008,
+      "gauge": 1.0,
+      "busy": 0.0001,
+      "calls": 0,
+      "kernels": 1,
+      "syncs": 17,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0074,
+      "class": "idle"
+     }
+    ],
+    [
+     "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)",
+     {
+      "s": 0.0306,
+      "share": 0.0008,
+      "gauge": 0.97,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.3946,
+      "class": "idle"
+     }
+    ],
+    [
+     "The host sum: `gradient`'s metric terms",
+     {
+      "s": 0.02,
+      "share": 0.0005,
+      "gauge": 0.0581,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ]
+   ],
+   "inside": [
+    [
+     "nevpt2_response › srsi backwards",
+     {
+      "s": 5.2168,
+      "share": 0.1389,
+      "gauge": 0.9862,
+      "busy": 0.9713,
+      "calls": 696,
+      "kernels": 35215,
+      "syncs": 48,
+      "gflop": 376.9373,
+      "rate": 74.392,
+      "of_dgemm": 0.1775,
+      "gb": 0.3762,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › builders backwards › own rdms backwards",
+     {
+      "s": 3.723,
+      "share": 0.0991,
+      "gauge": 0.9989,
+      "busy": 0.9985,
+      "calls": 534,
+      "kernels": 588,
+      "syncs": 3,
+      "gflop": 1170.5723,
+      "rate": 314.8881,
+      "of_dgemm": 0.7514,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › Z-vector",
+     {
+      "s": 1.9907,
+      "share": 0.053,
+      "gauge": 0.9724,
+      "busy": 0.89,
+      "calls": 16475,
+      "kernels": 26147,
+      "syncs": 1349,
+      "gflop": 224.0187,
+      "rate": 126.4381,
+      "of_dgemm": 0.3017,
+      "gb": 0.1707,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › si backwards",
+     {
+      "s": 1.9258,
+      "share": 0.0513,
+      "gauge": 0.9639,
+      "busy": 0.8376,
+      "calls": 1816,
+      "kernels": 85289,
+      "syncs": 58,
+      "gflop": 216.0957,
+      "rate": 133.9643,
+      "of_dgemm": 0.3197,
+      "gb": 0.2152,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › sr backwards",
+     {
+      "s": 1.7355,
+      "share": 0.0462,
+      "gauge": 0.9962,
+      "busy": 0.818,
+      "calls": 1184,
+      "kernels": 83816,
+      "syncs": 58,
+      "gflop": 226.6561,
+      "rate": 159.6627,
+      "of_dgemm": 0.381,
+      "gb": 0.2435,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › sijrs backwards",
+     {
+      "s": 1.2601,
+      "share": 0.0336,
+      "gauge": 1.0,
+      "busy": 0.9895,
+      "calls": 50,
+      "kernels": 1008,
+      "syncs": 10,
+      "gflop": 190.1828,
+      "rate": 152.5266,
+      "of_dgemm": 0.364,
+      "gb": 0.015,
+      "class": "saturated"
+     }
+    ],
+    [
+     "df › pass two › launches",
+     {
+      "s": 1.2118,
+      "share": 0.0323,
+      "gauge": 0.9251,
+      "busy": 0.9418,
+      "calls": 273,
+      "kernels": 34,
+      "syncs": 180,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.247,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › h_PQ lagrangian › Z-vector",
+     {
+      "s": 1.0608,
+      "share": 0.0282,
+      "gauge": 0.9713,
+      "busy": 0.8919,
+      "calls": 8908,
+      "kernels": 14083,
+      "syncs": 703,
+      "gflop": 118.9207,
+      "rate": 125.6972,
+      "of_dgemm": 0.3,
+      "gb": 0.0677,
+      "class": "saturated"
+     }
+    ],
+    [
+     "df › rdms",
+     {
+      "s": 1.0345,
+      "share": 0.0275,
+      "gauge": 0.9859,
+      "busy": 0.9918,
+      "calls": 140,
+      "kernels": 1723,
+      "syncs": 41,
+      "gflop": 20.7292,
+      "rate": 20.2051,
+      "of_dgemm": 0.0482,
+      "gb": 0.0046,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "casscf › step",
+     {
+      "s": 0.9394,
+      "share": 0.025,
+      "gauge": 0.9774,
+      "busy": 0.8643,
+      "calls": 9263,
+      "kernels": 14222,
+      "syncs": 751,
+      "gflop": 122.7465,
+      "rate": 151.1715,
+      "of_dgemm": 0.3608,
+      "gb": 0.262,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › walk forward › solve",
+     {
+      "s": 0.8656,
+      "share": 0.0231,
+      "gauge": 0.9825,
+      "busy": 0.7491,
+      "calls": 172,
+      "kernels": 61654,
+      "syncs": 70,
+      "gflop": 31.7601,
+      "rate": 48.9762,
+      "of_dgemm": 0.1169,
+      "gb": 0.0982,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › D^PT2 › walk forward › solve",
+     {
+      "s": 0.8487,
+      "share": 0.0226,
+      "gauge": 0.9374,
+      "busy": 0.7626,
+      "calls": 98,
+      "kernels": 59533,
+      "syncs": 30,
+      "gflop": 31.7281,
+      "rate": 49.025,
+      "of_dgemm": 0.117,
+      "gb": 0.0971,
+      "class": "memory-bound"
+     }
+    ]
+   ],
+   "line": "The rows sum to 37.600 s of the steps' 37.600 s, `execute` 37.550 s; the rest rows, the ledger's line, are 0.063 s against 1.0 s: pass"
+  }
+ },
+ "lrsb-cas10": {
+  "hip": {
+   "peak": {
+    "card": "hip",
+    "dgemm_gflops": {
+     "NN 512": 215.3028,
+     "NN 1024": 236.7421,
+     "NN 2048": 318.1749,
+     "NN 4096": 400.5793,
+     "TN 512": 373.6511,
+     "TN 1024": 397.635,
+     "TN 2048": 403.7797,
+     "TN 4096": 419.6153
+    },
+    "up_gbs": 14.4746,
+    "down_gbs": 13.2663,
+    "device_gbs": 295.3893
+   },
+   "execute": 850.3862,
+   "sampler": {
+    "samples": 17046,
+    "hz": 19.7881,
+    "changes_hz": 3.3491,
+    "memory_mib": 13179
+   },
+   "rows": [
+    [
+     "The class walks backwards",
+     {
+      "s": 364.9702,
+      "share": 0.4292,
+      "gauge": 0.9902,
+      "busy": 0.972,
+      "calls": 24852,
+      "kernels": 1144618,
+      "syncs": 722,
+      "gflop": 77881.8317,
+      "rate": 219.5461,
+      "of_dgemm": 0.5232,
+      "gb": 367.264,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The derivative pass, an adjoint each",
+     {
+      "s": 110.2657,
+      "share": 0.1297,
+      "gauge": 0.9239,
+      "busy": 0.8623,
+      "calls": 28961,
+      "kernels": 29705,
+      "syncs": 4301,
+      "gflop": 26993.1864,
+      "rate": 283.8947,
+      "of_dgemm": 0.6766,
+      "gb": 77.6167,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The CASSCF",
+     {
+      "s": 89.2903,
+      "share": 0.105,
+      "gauge": 0.993,
+      "busy": 0.9683,
+      "calls": 77508,
+      "kernels": 163088,
+      "syncs": 51303,
+      "gflop": 13020.5229,
+      "rate": 150.5889,
+      "of_dgemm": 0.3589,
+      "gb": 4.662,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The state's orbital source, z^c and Φ, right-hand side",
+     {
+      "s": 69.1246,
+      "share": 0.0813,
+      "gauge": 0.9622,
+      "busy": 0.9022,
+      "calls": 64654,
+      "kernels": 99488,
+      "syncs": 9866,
+      "gflop": 13811.5181,
+      "rate": 221.4772,
+      "of_dgemm": 0.5278,
+      "gb": 41.6632,
+      "class": "saturated"
+     }
+    ],
+    [
+     "E[W]'s walk forward",
+     {
+      "s": 51.5121,
+      "share": 0.0606,
+      "gauge": 0.9448,
+      "busy": 0.9232,
+      "calls": 2164,
+      "kernels": 63820,
+      "syncs": 118,
+      "gflop": 19029.4573,
+      "rate": 400.1685,
+      "of_dgemm": 0.9537,
+      "gb": 74.4107,
+      "class": "saturated"
+     }
+    ],
+    [
+     "h_PQ's orbital source, z^c and Φ, right-hand side",
+     {
+      "s": 39.0547,
+      "share": 0.0459,
+      "gauge": 0.963,
+      "busy": 0.9031,
+      "calls": 37192,
+      "kernels": 57198,
+      "syncs": 9526,
+      "gflop": 7658.5448,
+      "rate": 217.1366,
+      "of_dgemm": 0.5175,
+      "gb": 21.2966,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The Lagrangian's Z-vector",
+     {
+      "s": 36.9484,
+      "share": 0.0434,
+      "gauge": 0.9849,
+      "busy": 0.9719,
+      "calls": 29016,
+      "kernels": 42265,
+      "syncs": 8246,
+      "gflop": 10641.2197,
+      "rate": 296.3371,
+      "of_dgemm": 0.7062,
+      "gb": 0.4838,
+      "class": "saturated"
+     }
+    ],
+    [
+     "H̃'s point: h, B over every pair, F, the Hessian",
+     {
+      "s": 23.7337,
+      "share": 0.0279,
+      "gauge": 0.9683,
+      "busy": 0.9117,
+      "calls": 13771,
+      "kernels": 28462,
+      "syncs": 13189,
+      "gflop": 2647.2439,
+      "rate": 122.3445,
+      "of_dgemm": 0.2916,
+      "gb": 6.9781,
+      "class": "saturated"
+     }
+    ],
+    [
+     "h_PQ's Z-vector",
+     {
+      "s": 23.0796,
+      "share": 0.0271,
+      "gauge": 0.9867,
+      "busy": 0.972,
+      "calls": 18315,
+      "kernels": 26652,
+      "syncs": 5145,
+      "gflop": 6650.224,
+      "rate": 296.4519,
+      "of_dgemm": 0.7065,
+      "gb": 0.28,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The SCF and B's build (overlap to scf, seven steps)",
+     {
+      "s": 20.1123,
+      "share": 0.0237,
+      "gauge": 0.9818,
+      "busy": 0.938,
+      "calls": 7206,
+      "kernels": 101050,
+      "syncs": 2761,
+      "gflop": 5806.0532,
+      "rate": 307.7733,
+      "of_dgemm": 0.7335,
+      "gb": 0.9295,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The builders backwards",
+     {
+      "s": 5.2025,
+      "share": 0.0061,
+      "gauge": 0.6711,
+      "busy": 0.3099,
+      "calls": 1797,
+      "kernels": 16531,
+      "syncs": 114,
+      "gflop": 125.0145,
+      "rate": 77.5413,
+      "of_dgemm": 0.1848,
+      "gb": 22.193,
+      "class": "idle"
+     }
+    ],
+    [
+     "The derivative passes' prelude: J/K at the point",
+     {
+      "s": 4.305,
+      "share": 0.0051,
+      "gauge": 0.9955,
+      "busy": 0.9513,
+      "calls": 4869,
+      "kernels": 7507,
+      "syncs": 4591,
+      "gflop": 753.4335,
+      "rate": 183.975,
+      "of_dgemm": 0.4384,
+      "gb": 0.4625,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The RDM adjoints: `rdm3_adjoint`",
+     {
+      "s": 3.7895,
+      "share": 0.0045,
+      "gauge": 0.9739,
+      "busy": 0.9986,
+      "calls": 534,
+      "kernels": 588,
+      "syncs": 3,
+      "gflop": 1170.5723,
+      "rate": 309.34,
+      "of_dgemm": 0.7372,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The forward builders: the shared arrays, the rest",
+     {
+      "s": 2.3502,
+      "share": 0.0028,
+      "gauge": 0.823,
+      "busy": 0.5241,
+      "calls": 547,
+      "kernels": 1074,
+      "syncs": 51,
+      "gflop": 21.2273,
+      "rate": 17.2337,
+      "of_dgemm": 0.0411,
+      "gb": 7.7171,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "The one-electron gradient, host",
+     {
+      "s": 1.9234,
+      "share": 0.0023,
+      "gauge": 0.02,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "D^PT2's second forward walk of the diagonal pairs' kets",
+     {
+      "s": 1.3518,
+      "share": 0.0016,
+      "gauge": 0.8621,
+      "busy": 0.698,
+      "calls": 620,
+      "kernels": 59690,
+      "syncs": 43,
+      "gflop": 127.9656,
+      "rate": 135.6146,
+      "of_dgemm": 0.3232,
+      "gb": 1.797,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)",
+     {
+      "s": 0.7396,
+      "share": 0.0009,
+      "gauge": 0.999,
+      "busy": 0.9856,
+      "calls": 148,
+      "kernels": 378,
+      "syncs": 117,
+      "gflop": 196.0906,
+      "rate": 269.0273,
+      "of_dgemm": 0.6411,
+      "gb": 0.0095,
+      "class": "saturated"
+     }
+    ],
+    [
+     "Each root's `rdm3`",
+     {
+      "s": 0.6318,
+      "share": 0.0007,
+      "gauge": 1.0,
+      "busy": 0.9937,
+      "calls": 1070,
+      "kernels": 1076,
+      "syncs": 1,
+      "gflop": 194.4852,
+      "rate": 309.7937,
+      "of_dgemm": 0.7383,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off",
+     {
+      "s": 0.6127,
+      "share": 0.0007,
+      "gauge": 0.9785,
+      "busy": 0.9943,
+      "calls": 180,
+      "kernels": 324,
+      "syncs": 2,
+      "gflop": 193.1928,
+      "rate": 317.1137,
+      "of_dgemm": 0.7557,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows",
+     {
+      "s": 0.5167,
+      "share": 0.0006,
+      "gauge": 0.3966,
+      "busy": 0.0237,
+      "calls": 0,
+      "kernels": 7,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "rest: lagrangian",
+     {
+      "s": 0.4291,
+      "share": 0.0005,
+      "gauge": 0.0396,
+      "busy": 0.0034,
+      "calls": 0,
+      "kernels": 4,
+      "syncs": 17,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0276,
+      "class": "idle"
+     }
+    ],
+    [
+     "The host sum: `nac`'s one-electron terms",
+     {
+      "s": 0.2238,
+      "share": 0.0003,
+      "gauge": 0.2164,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "The pair's `trans_rdm3`",
+     {
+      "s": 0.1663,
+      "share": 0.0002,
+      "gauge": 1.0,
+      "busy": 0.9861,
+      "calls": 534,
+      "kernels": 539,
+      "syncs": 1,
+      "gflop": 32.2135,
+      "rate": 196.4228,
+      "of_dgemm": 0.4681,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The host sum: `gradient`'s metric terms",
+     {
+      "s": 0.1348,
+      "share": 0.0002,
+      "gauge": 0.1373,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)",
+     {
+      "s": 0.1126,
+      "share": 0.0001,
+      "gauge": 0.5737,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 1.5749,
+      "class": "idle"
+     }
+    ],
+    [
+     "densities",
+     {
+      "s": 0.0013,
+      "share": 0.0,
+      "gauge": 0.02,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0045,
+      "class": "idle"
+     }
+    ]
+   ],
+   "inside": [
+    [
+     "nevpt2_response › srsi backwards",
+     {
+      "s": 181.05,
+      "share": 0.2129,
+      "gauge": 1.0,
+      "busy": 0.9804,
+      "calls": 7796,
+      "kernels": 784461,
+      "syncs": 268,
+      "gflop": 20527.3299,
+      "rate": 115.6403,
+      "of_dgemm": 0.2756,
+      "gb": 7.8831,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › sijrs backwards",
+     {
+      "s": 138.0545,
+      "share": 0.1623,
+      "gauge": 1.0,
+      "busy": 0.9954,
+      "calls": 2992,
+      "kernels": 53280,
+      "syncs": 10,
+      "gflop": 29835.0712,
+      "rate": 217.116,
+      "of_dgemm": 0.5174,
+      "gb": 0.264,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › walk forward",
+     {
+      "s": 50.6114,
+      "share": 0.0595,
+      "gauge": 0.9452,
+      "busy": 0.9265,
+      "calls": 1440,
+      "kernels": 2138,
+      "syncs": 48,
+      "gflop": 78.3886,
+      "rate": 1.6718,
+      "of_dgemm": 0.004,
+      "gb": 10.1296,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "casscf › step › contract › half-transform",
+     {
+      "s": 38.8003,
+      "share": 0.0456,
+      "gauge": 0.9959,
+      "busy": 0.9915,
+      "calls": 6688,
+      "kernels": 6688,
+      "syncs": 6688,
+      "gflop": 3221.0646,
+      "rate": 83.732,
+      "of_dgemm": 0.1995,
+      "gb": 0.0,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › orbital source › D, Λ back-transformed against B › waits",
+     {
+      "s": 29.611,
+      "share": 0.0348,
+      "gauge": 0.9577,
+      "busy": 0.9906,
+      "calls": 0,
+      "kernels": 65091,
+      "syncs": 152,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "df › fit › product",
+     {
+      "s": 28.8333,
+      "share": 0.0339,
+      "gauge": 0.9137,
+      "busy": 0.9991,
+      "calls": 204,
+      "kernels": 204,
+      "syncs": 204,
+      "gflop": 11201.31,
+      "rate": 388.8472,
+      "of_dgemm": 0.9267,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "df › fit › trsm",
+     {
+      "s": 24.4632,
+      "share": 0.0288,
+      "gauge": 0.9804,
+      "busy": 0.9936,
+      "calls": 22032,
+      "kernels": 22032,
+      "syncs": 204,
+      "gflop": 7283.0853,
+      "rate": 299.6436,
+      "of_dgemm": 0.7141,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › sijr backwards",
+     {
+      "s": 22.7041,
+      "share": 0.0267,
+      "gauge": 0.8814,
+      "busy": 0.8307,
+      "calls": 1042,
+      "kernels": 114591,
+      "syncs": 132,
+      "gflop": 2100.9199,
+      "rate": 111.3895,
+      "of_dgemm": 0.2655,
+      "gb": 7.6008,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › z^c adjoint › Λ^Φ down",
+     {
+      "s": 19.3827,
+      "share": 0.0228,
+      "gauge": 0.9379,
+      "busy": 0.9618,
+      "calls": 0,
+      "kernels": 3164,
+      "syncs": 88,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 9.6628,
+      "class": "memory-bound"
+     }
+    ]
+   ],
+   "line": "The rows sum to 850.583 s of the steps' 850.583 s, `execute` 850.386 s; the rest rows, the ledger's line, are 0.542 s against 1.0 s: pass"
+  },
+  "cuda": {
+   "peak": {
+    "card": "cuda",
+    "dgemm_gflops": {
+     "NN 512": 367.9461,
+     "NN 1024": 374.6387,
+     "NN 2048": 387.8501,
+     "NN 4096": 449.5983,
+     "TN 512": 419.5681,
+     "TN 1024": 427.2336,
+     "TN 2048": 442.2646,
+     "TN 4096": 449.6023
+    },
+    "up_gbs": 13.4687,
+    "down_gbs": 13.2164,
+    "device_gbs": 687.255
+   },
+   "execute": 729.3513,
+   "sampler": {
+    "samples": 14709,
+    "hz": 19.9347,
+    "changes_hz": 0.641,
+    "memory_mib": 9425
+   },
+   "rows": [
+    [
+     "The class walks backwards",
+     {
+      "s": 336.9509,
+      "share": 0.462,
+      "gauge": 0.9491,
+      "busy": 0.8129,
+      "calls": 22207,
+      "kernels": 80303,
+      "syncs": 8311,
+      "gflop": 77881.8317,
+      "rate": 284.3502,
+      "of_dgemm": 0.6324,
+      "gb": 593.2437,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The derivative pass, an adjoint each",
+     {
+      "s": 94.1663,
+      "share": 0.1291,
+      "gauge": 0.9342,
+      "busy": 0.8521,
+      "calls": 28961,
+      "kernels": 28097,
+      "syncs": 4262,
+      "gflop": 26993.1864,
+      "rate": 336.4195,
+      "of_dgemm": 0.7483,
+      "gb": 75.1245,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The state's orbital source, z^c and Φ, right-hand side",
+     {
+      "s": 54.7244,
+      "share": 0.075,
+      "gauge": 0.939,
+      "busy": 0.8761,
+      "calls": 64654,
+      "kernels": 70278,
+      "syncs": 9922,
+      "gflop": 13811.5181,
+      "rate": 288.0819,
+      "of_dgemm": 0.6407,
+      "gb": 46.6477,
+      "class": "saturated"
+     }
+    ],
+    [
+     "E[W]'s walk forward",
+     {
+      "s": 54.0775,
+      "share": 0.0741,
+      "gauge": 0.9481,
+      "busy": 0.8449,
+      "calls": 2164,
+      "kernels": 6572,
+      "syncs": 650,
+      "gflop": 19029.4573,
+      "rate": 416.504,
+      "of_dgemm": 0.9264,
+      "gb": 74.4107,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The CASSCF",
+     {
+      "s": 50.3216,
+      "share": 0.069,
+      "gauge": 0.9813,
+      "busy": 0.9704,
+      "calls": 77508,
+      "kernels": 100516,
+      "syncs": 51303,
+      "gflop": 13020.5229,
+      "rate": 266.6346,
+      "of_dgemm": 0.593,
+      "gb": 4.662,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The Lagrangian's Z-vector",
+     {
+      "s": 35.2976,
+      "share": 0.0484,
+      "gauge": 0.9632,
+      "busy": 0.9817,
+      "calls": 29016,
+      "kernels": 38430,
+      "syncs": 8246,
+      "gflop": 10641.2197,
+      "rate": 307.1068,
+      "of_dgemm": 0.6831,
+      "gb": 0.4838,
+      "class": "saturated"
+     }
+    ],
+    [
+     "h_PQ's orbital source, z^c and Φ, right-hand side",
+     {
+      "s": 30.3688,
+      "share": 0.0416,
+      "gauge": 0.954,
+      "busy": 0.8808,
+      "calls": 37192,
+      "kernels": 42207,
+      "syncs": 9554,
+      "gflop": 7658.5448,
+      "rate": 286.3238,
+      "of_dgemm": 0.6368,
+      "gb": 23.7888,
+      "class": "saturated"
+     }
+    ],
+    [
+     "h_PQ's Z-vector",
+     {
+      "s": 22.0714,
+      "share": 0.0303,
+      "gauge": 0.986,
+      "busy": 0.9813,
+      "calls": 18315,
+      "kernels": 24297,
+      "syncs": 5145,
+      "gflop": 6650.224,
+      "rate": 307.0444,
+      "of_dgemm": 0.6829,
+      "gb": 0.28,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The SCF and B's build (overlap to scf, seven steps)",
+     {
+      "s": 19.979,
+      "share": 0.0274,
+      "gauge": 0.9971,
+      "busy": 0.9824,
+      "calls": 7206,
+      "kernels": 7736,
+      "syncs": 2761,
+      "gflop": 5806.0532,
+      "rate": 295.8136,
+      "of_dgemm": 0.6579,
+      "gb": 0.9295,
+      "class": "saturated"
+     }
+    ],
+    [
+     "H̃'s point: h, B over every pair, F, the Hessian",
+     {
+      "s": 12.3293,
+      "share": 0.0169,
+      "gauge": 0.9202,
+      "busy": 0.8895,
+      "calls": 13771,
+      "kernels": 15968,
+      "syncs": 13189,
+      "gflop": 2647.2439,
+      "rate": 241.3756,
+      "of_dgemm": 0.5369,
+      "gb": 6.9781,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The builders backwards",
+     {
+      "s": 4.761,
+      "share": 0.0065,
+      "gauge": 0.7165,
+      "busy": 0.1381,
+      "calls": 1728,
+      "kernels": 1997,
+      "syncs": 186,
+      "gflop": 125.0145,
+      "rate": 190.1703,
+      "of_dgemm": 0.423,
+      "gb": 23.0919,
+      "class": "idle"
+     }
+    ],
+    [
+     "The RDM adjoints: `rdm3_adjoint`",
+     {
+      "s": 3.3087,
+      "share": 0.0045,
+      "gauge": 0.7698,
+      "busy": 0.9995,
+      "calls": 534,
+      "kernels": 364,
+      "syncs": 3,
+      "gflop": 1170.5723,
+      "rate": 353.9501,
+      "of_dgemm": 0.7873,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The derivative passes' prelude: J/K at the point",
+     {
+      "s": 3.0739,
+      "share": 0.0042,
+      "gauge": 0.9902,
+      "busy": 0.9711,
+      "calls": 4869,
+      "kernels": 7074,
+      "syncs": 4591,
+      "gflop": 753.4335,
+      "rate": 252.3997,
+      "of_dgemm": 0.5614,
+      "gb": 0.4625,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The one-electron gradient, host",
+     {
+      "s": 2.238,
+      "share": 0.0031,
+      "gauge": 0.0,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "The forward builders: the shared arrays, the rest",
+     {
+      "s": 1.2451,
+      "share": 0.0017,
+      "gauge": 0.7229,
+      "busy": 0.1064,
+      "calls": 547,
+      "kernels": 734,
+      "syncs": 51,
+      "gflop": 21.2273,
+      "rate": 160.2488,
+      "of_dgemm": 0.3564,
+      "gb": 7.7171,
+      "class": "idle"
+     }
+    ],
+    [
+     "D^PT2's second forward walk of the diagonal pairs' kets",
+     {
+      "s": 1.0324,
+      "share": 0.0014,
+      "gauge": 0.6065,
+      "busy": 0.693,
+      "calls": 620,
+      "kernels": 2790,
+      "syncs": 55,
+      "gflop": 127.9656,
+      "rate": 178.8584,
+      "of_dgemm": 0.3978,
+      "gb": 1.797,
+      "class": "saturated"
+     }
+    ],
+    [
+     "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)",
+     {
+      "s": 0.8617,
+      "share": 0.0012,
+      "gauge": 0.9624,
+      "busy": 0.9959,
+      "calls": 148,
+      "kernels": 168,
+      "syncs": 117,
+      "gflop": 196.0906,
+      "rate": 228.4955,
+      "of_dgemm": 0.5082,
+      "gb": 0.0095,
+      "class": "saturated"
+     }
+    ],
+    [
+     "Each root's `rdm3`",
+     {
+      "s": 0.5951,
+      "share": 0.0008,
+      "gauge": 1.0,
+      "busy": 0.9984,
+      "calls": 1070,
+      "kernels": 1079,
+      "syncs": 1,
+      "gflop": 194.4852,
+      "rate": 327.3281,
+      "of_dgemm": 0.728,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows",
+     {
+      "s": 0.5918,
+      "share": 0.0008,
+      "gauge": 0.431,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off",
+     {
+      "s": 0.5901,
+      "share": 0.0008,
+      "gauge": 0.8612,
+      "busy": 0.9974,
+      "calls": 180,
+      "kernels": 164,
+      "syncs": 2,
+      "gflop": 193.1928,
+      "rate": 328.2441,
+      "of_dgemm": 0.7301,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "rest: lagrangian",
+     {
+      "s": 0.4242,
+      "share": 0.0006,
+      "gauge": 0.5991,
+      "busy": 0.0002,
+      "calls": 0,
+      "kernels": 16,
+      "syncs": 17,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0276,
+      "class": "idle"
+     }
+    ],
+    [
+     "The host sum: `nac`'s one-electron terms",
+     {
+      "s": 0.2258,
+      "share": 0.0003,
+      "gauge": 0.0,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "The host sum: `gradient`'s metric terms",
+     {
+      "s": 0.1334,
+      "share": 0.0002,
+      "gauge": 0.0,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "idle"
+     }
+    ],
+    [
+     "The pair's `trans_rdm3`",
+     {
+      "s": 0.123,
+      "share": 0.0002,
+      "gauge": 1.0,
+      "busy": 0.9954,
+      "calls": 534,
+      "kernels": 536,
+      "syncs": 1,
+      "gflop": 32.2135,
+      "rate": 263.0146,
+      "of_dgemm": 0.585,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)",
+     {
+      "s": 0.0039,
+      "share": 0.0,
+      "gauge": 0.9937,
+      "busy": 0.0493,
+      "calls": 0,
+      "kernels": 2,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0068,
+      "class": "idle"
+     }
+    ],
+    [
+     "densities",
+     {
+      "s": 0.002,
+      "share": 0.0,
+      "gauge": 0.0,
+      "busy": 0.0,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 0,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0045,
+      "class": "idle"
+     }
+    ]
+   ],
+   "inside": [
+    [
+     "nevpt2_response › srsi backwards › block fetch",
+     {
+      "s": 77.059,
+      "share": 0.1057,
+      "gauge": 0.9515,
+      "busy": 0.8907,
+      "calls": 0,
+      "kernels": 1875,
+      "syncs": 1536,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 112.902,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › sijrs backwards › bars drain",
+     {
+      "s": 51.7354,
+      "share": 0.0709,
+      "gauge": 0.9488,
+      "busy": 0.6908,
+      "calls": 233,
+      "kernels": 12834,
+      "syncs": 1503,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 113.3297,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › srsi backwards › bars drain",
+     {
+      "s": 51.4776,
+      "share": 0.0706,
+      "gauge": 0.9539,
+      "busy": 0.7177,
+      "calls": 300,
+      "kernels": 1437,
+      "syncs": 1497,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 101.7222,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › walk forward › slab › block fetch",
+     {
+      "s": 48.0695,
+      "share": 0.0659,
+      "gauge": 0.9709,
+      "busy": 0.9004,
+      "calls": 0,
+      "kernels": 1302,
+      "syncs": 532,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 64.1829,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › sijrs backwards › slab › block fetch",
+     {
+      "s": 47.5365,
+      "share": 0.0652,
+      "gauge": 0.9534,
+      "busy": 0.8909,
+      "calls": 0,
+      "kernels": 1628,
+      "syncs": 908,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 69.655,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › sijrs backwards › block fetch",
+     {
+      "s": 43.8471,
+      "share": 0.0601,
+      "gauge": 0.9476,
+      "busy": 0.8744,
+      "calls": 0,
+      "kernels": 258,
+      "syncs": 828,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 68.2295,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "df › fit › product",
+     {
+      "s": 26.3694,
+      "share": 0.0362,
+      "gauge": 0.9504,
+      "busy": 0.9991,
+      "calls": 204,
+      "kernels": 0,
+      "syncs": 204,
+      "gflop": 11201.31,
+      "rate": 425.1751,
+      "of_dgemm": 0.9457,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › srsi backwards › slab › block fetch",
+     {
+      "s": 23.7041,
+      "share": 0.0325,
+      "gauge": 0.9637,
+      "busy": 0.7533,
+      "calls": 0,
+      "kernels": 1727,
+      "syncs": 960,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 78.4042,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "nevpt2_response › orbital source › D, Λ back-transformed against B › waits",
+     {
+      "s": 23.5168,
+      "share": 0.0322,
+      "gauge": 0.952,
+      "busy": 0.9937,
+      "calls": 0,
+      "kernels": 161,
+      "syncs": 176,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 0.0,
+      "class": "memory-bound"
+     }
+    ],
+    [
+     "df › fit › trsm",
+     {
+      "s": 20.0859,
+      "share": 0.0275,
+      "gauge": 0.9517,
+      "busy": 0.9989,
+      "calls": 22032,
+      "kernels": 20467,
+      "syncs": 204,
+      "gflop": 7283.0853,
+      "rate": 363.0019,
+      "of_dgemm": 0.8074,
+      "gb": 0.0,
+      "class": "saturated"
+     }
+    ],
+    [
+     "nevpt2_response › z^c adjoint › Λ^Φ down",
+     {
+      "s": 18.3029,
+      "share": 0.0251,
+      "gauge": 0.9223,
+      "busy": 0.9498,
+      "calls": 0,
+      "kernels": 0,
+      "syncs": 88,
+      "gflop": 0.0,
+      "rate": 0.0,
+      "of_dgemm": 0.0,
+      "gb": 11.3242,
+      "class": "memory-bound"
+     }
+    ]
+   ],
+   "line": "The rows sum to 729.498 s of the steps' 729.498 s, `execute` 729.351 s; the rest rows, the ledger's line, are 0.429 s against 1.0 s: pass"
+  }
+ },
+ "shapes": {
+  "cuda": [
+   {
+    "shape": [
+     976,
+     10,
+     2385,
+     140
+    ],
+    "how": "cols",
+    "batched_gflops": 130.3882,
+    "fused_gflops": 422.1086,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     976,
+     159,
+     1400,
+     15
+    ],
+    "how": "cols",
+    "batched_gflops": 418.2494,
+    "fused_gflops": 419.2553,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     976,
+     31,
+     1590,
+     79
+    ],
+    "how": "cols",
+    "batched_gflops": 395.8626,
+    "fused_gflops": 418.8356,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     976,
+     159,
+     4929,
+     31
+    ],
+    "how": "cols",
+    "batched_gflops": 418.2002,
+    "fused_gflops": 435.7095,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     200,
+     31,
+     200,
+     826
+    ],
+    "how": "left",
+    "batched_gflops": 320.4101,
+    "fused_gflops": 420.1965,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     200,
+     10,
+     200,
+     826
+    ],
+    "how": "left",
+    "batched_gflops": 102.177,
+    "fused_gflops": 135.5764,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     100,
+     100,
+     63504,
+     1
+    ],
+    "how": "syrk",
+    "batched_gflops": 32.1933,
+    "fused_gflops": 114.0279,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     100,
+     100,
+     41943,
+     1
+    ],
+    "how": "syr2k",
+    "batched_gflops": 9.4108,
+    "fused_gflops": 113.7157,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     100,
+     100,
+     31878,
+     1
+    ],
+    "how": "syrk",
+    "batched_gflops": 32.6673,
+    "fused_gflops": 113.4988,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     10,
+     1584,
+     432
+    ],
+    "how": "cols",
+    "batched_gflops": 139.5202,
+    "fused_gflops": 449.3752,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     88,
+     4320,
+     18
+    ],
+    "how": "cols",
+    "batched_gflops": 402.9318,
+    "fused_gflops": 430.7725,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     10,
+     3024,
+     18
+    ],
+    "how": "cols",
+    "batched_gflops": 133.9919,
+    "fused_gflops": 378.7013,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     432,
+     180,
+     7
+    ],
+    "how": "cols",
+    "batched_gflops": 391.2708,
+    "fused_gflops": 404.6222,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     88,
+     4320,
+     2
+    ],
+    "how": "cols",
+    "batched_gflops": 359.1372,
+    "fused_gflops": 370.5688,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     432,
+     864,
+     7
+    ],
+    "how": "cols",
+    "batched_gflops": 411.2933,
+    "fused_gflops": 438.0863,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     432,
+     3024,
+     2
+    ],
+    "how": "cols",
+    "batched_gflops": 415.084,
+    "fused_gflops": 440.9515,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     10,
+     3168,
+     88
+    ],
+    "how": "cols",
+    "batched_gflops": 135.3911,
+    "fused_gflops": 435.8795,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     530,
+     1,
+     530,
+     118
+    ],
+    "how": "left",
+    "batched_gflops": 169.3483,
+    "fused_gflops": 147.7706,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     530,
+     66,
+     530,
+     118
+    ],
+    "how": "left",
+    "batched_gflops": 270.5917,
+    "fused_gflops": 298.1133,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     530,
+     88,
+     530,
+     118
+    ],
+    "how": "left",
+    "batched_gflops": 360.6393,
+    "fused_gflops": 397.4773,
+    "delta": 0.0
+   }
+  ],
+  "hip": [
+   {
+    "shape": [
+     976,
+     10,
+     2385,
+     140
+    ],
+    "how": "cols",
+    "batched_gflops": 125.6994,
+    "fused_gflops": 404.0546,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     976,
+     159,
+     1400,
+     15
+    ],
+    "how": "cols",
+    "batched_gflops": 406.4982,
+    "fused_gflops": 413.6686,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     976,
+     31,
+     1590,
+     79
+    ],
+    "how": "cols",
+    "batched_gflops": 401.7535,
+    "fused_gflops": 419.2695,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     976,
+     159,
+     4929,
+     31
+    ],
+    "how": "cols",
+    "batched_gflops": 419.3868,
+    "fused_gflops": 424.3169,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     200,
+     31,
+     200,
+     826
+    ],
+    "how": "left",
+    "batched_gflops": 364.1487,
+    "fused_gflops": 412.6468,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     200,
+     10,
+     200,
+     826
+    ],
+    "how": "left",
+    "batched_gflops": 118.0743,
+    "fused_gflops": 133.6496,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     100,
+     100,
+     63504,
+     1
+    ],
+    "how": "syrk",
+    "batched_gflops": 19.6523,
+    "fused_gflops": 104.6525,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     100,
+     100,
+     41943,
+     1
+    ],
+    "how": "syr2k",
+    "batched_gflops": 19.1822,
+    "fused_gflops": 100.064,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     100,
+     100,
+     31878,
+     1
+    ],
+    "how": "syrk",
+    "batched_gflops": 23.9801,
+    "fused_gflops": 110.5201,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     10,
+     1584,
+     432
+    ],
+    "how": "cols",
+    "batched_gflops": 134.0556,
+    "fused_gflops": 432.2115,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     88,
+     4320,
+     18
+    ],
+    "how": "cols",
+    "batched_gflops": 391.0518,
+    "fused_gflops": 426.9229,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     10,
+     3024,
+     18
+    ],
+    "how": "cols",
+    "batched_gflops": 131.952,
+    "fused_gflops": 392.4893,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     432,
+     180,
+     7
+    ],
+    "how": "cols",
+    "batched_gflops": 406.0876,
+    "fused_gflops": 422.9021,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     88,
+     4320,
+     2
+    ],
+    "how": "cols",
+    "batched_gflops": 375.077,
+    "fused_gflops": 381.5125,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     432,
+     864,
+     7
+    ],
+    "how": "cols",
+    "batched_gflops": 407.2958,
+    "fused_gflops": 428.2648,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     432,
+     3024,
+     2
+    ],
+    "how": "cols",
+    "batched_gflops": 404.0007,
+    "fused_gflops": 426.1386,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     2578,
+     10,
+     3168,
+     88
+    ],
+    "how": "cols",
+    "batched_gflops": 131.0788,
+    "fused_gflops": 418.2007,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     530,
+     1,
+     530,
+     118
+    ],
+    "how": "left",
+    "batched_gflops": 12.7874,
+    "fused_gflops": 13.313,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     530,
+     66,
+     530,
+     118
+    ],
+    "how": "left",
+    "batched_gflops": 285.0961,
+    "fused_gflops": 296.7426,
+    "delta": 0.0
+   },
+   {
+    "shape": [
+     530,
+     88,
+     530,
+     118
+    ],
+    "how": "left",
+    "batched_gflops": 380.1056,
+    "fused_gflops": 395.3421,
+    "delta": 0.0
+   }
+  ]
+ }
+}

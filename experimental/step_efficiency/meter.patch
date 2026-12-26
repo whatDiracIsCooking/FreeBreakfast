@@ -1,0 +1,333 @@
+diff --git a/core/gpu/src/device.rs b/core/gpu/src/device.rs
+index 6d9fd9655..ef5876c79 100644
+--- a/core/gpu/src/device.rs
++++ b/core/gpu/src/device.rs
+@@ -160,6 +160,7 @@ pub fn launch_status(what: &str, launch: impl FnOnce() -> LaunchStatus) -> Statu
+     ];
+     let out_of_memory = WWR_STATUS_MEMORY_ALLOCATION as i32;
+     let wrapper = what.split_once(" (").map_or(what, |(name, _)| name);
++    crate::meter::op(what, [0; 4], 0);
+     let status = fault::status(wrapper, launch);
+     fb_kernel_abi::launch_status(what, status, out_of_memory, |code, at| {
+         let known = ERRORS.into_iter().find(|s| *s as i32 == code)?;
+diff --git a/core/gpu/src/device/gpu.rs b/core/gpu/src/device/gpu.rs
+index ef86f5888..659360e15 100644
+--- a/core/gpu/src/device/gpu.rs
++++ b/core/gpu/src/device/gpu.rs
+@@ -68,6 +68,9 @@ pub fn blas_extent(what: &str, n: usize) -> Result<i32> {
+ /// it (`device::fault`).
+ #[track_caller]
+ fn blas_status(what: &str, make: impl FnOnce() -> wwr_blas_status) -> Status {
++    if !crate::meter::shaped(what) {
++        crate::meter::op(what, [0; 4], 0);
++    }
+     match fault::status(what, make) {
+         wwr_blas_status::WWR_BLAS_STATUS_SUCCESS => Ok(()),
+         code => Err(Error::gpu(format!("{what}: {code:?}"))),
+@@ -78,6 +81,9 @@ fn blas_status(what: &str, make: impl FnOnce() -> wwr_blas_status) -> Status {
+ /// [`Status`] naming it, through the fault seam as [`blas_status`].
+ #[track_caller]
+ fn solver_status(what: &str, make: impl FnOnce() -> wwr_solver_status) -> Status {
++    if !crate::meter::shaped(what) {
++        crate::meter::op(what, [0; 4], 0);
++    }
+     match fault::status(what, make) {
+         wwr_solver_status::WWR_SOLVER_STATUS_SUCCESS => Ok(()),
+         code => Err(Error::gpu(format!("{what}: {code:?}"))),
+diff --git a/core/gpu/src/device/gpu/blas.rs b/core/gpu/src/device/gpu/blas.rs
+index 389ee8cd1..60d5a1d73 100644
+--- a/core/gpu/src/device/gpu/blas.rs
++++ b/core/gpu/src/device/gpu/blas.rs
+@@ -418,6 +418,7 @@ impl GpuResources {
+         // is its memory's only user, so apart from A and B. The handle is
+         // live and on the stream, the scalars host values in its default
+         // pointer mode.
++        crate::meter::gemm("gemm", m, n, k, 1);
+         blas_status("gemm", || unsafe {
+             T::GEMM(
+                 self.blas,
+@@ -467,6 +468,7 @@ impl GpuResources {
+         let _current = self.current();
+         // SAFETY: the caller's; the handle is live and on the stream, the
+         // scalars host values in its default pointer mode.
++        crate::meter::gemm("gemm", m, n, k, 1);
+         blas_status("gemm", || unsafe {
+             wwr_sys::wwr_blas_dgemm(
+                 self.blas, op_a, op_b, m, n, k, &alpha, a, lda, b, ldb, &beta, c, ldc,
+@@ -574,6 +576,7 @@ impl GpuResources {
+         // SAFETY: each batch covers its extent, checked above, the C
+         // operands apart from one another by their stride, and stays so
+         // until the enqueued work finishes; C is its memory's only user.
++        crate::meter::gemm("gemm_batched", m, n, k, batch);
+         blas_status(routine, || unsafe {
+             T::GEMM_STRIDED_BATCHED(
+                 self.blas,
+@@ -628,6 +631,7 @@ impl GpuResources {
+         let _current = self.current();
+         let y = write_address(y);
+         // SAFETY: as `gemm`'s, the vectors at stride 1.
++        crate::meter::gemm("gemv", m, n, 1, 1);
+         blas_status("gemv", || unsafe {
+             T::GEMV(
+                 self.blas,
+@@ -727,6 +731,7 @@ impl GpuResources {
+         let _current = self.current();
+         let c = write_address(c);
+         // SAFETY: as `gemm`'s.
++        crate::meter::flops("symm", [m, n, order(side, m, n), 1], 2);
+         blas_status("symm", || unsafe {
+             T::SYMM(
+                 self.blas,
+@@ -919,6 +924,7 @@ impl GpuResources {
+         let _current = self.current();
+         let c = write_address(c);
+         // SAFETY: as `gemm`'s.
++        crate::meter::flops("syrk", [n, n, k, 1], 1);
+         blas_status("syrk", || unsafe {
+             T::SYRK(
+                 self.blas,
+@@ -973,6 +979,7 @@ impl GpuResources {
+         let _current = self.current();
+         let c = write_address(c);
+         // SAFETY: as `gemm`'s.
++        crate::meter::flops("syr2k", [n, n, k, 1], 2);
+         blas_status("syr2k", || unsafe {
+             T::SYR2K(
+                 self.blas,
+diff --git a/core/gpu/src/device/stream.rs b/core/gpu/src/device/stream.rs
+index 32edf6fb6..a4391c1a9 100644
+--- a/core/gpu/src/device/stream.rs
++++ b/core/gpu/src/device/stream.rs
+@@ -460,6 +460,7 @@ impl Stream {
+         // SAFETY: `dst` is `bytes` of device memory with no other user
+         // until the work enqueued during its borrow finishes
+         // (`DeviceSliceMut`'s promise); the stream is live.
++        crate::meter::op("fill", [0; 4], bytes as u64);
+         runtime_status("wwr_memset_async", || unsafe {
+             wwr_sys::wwr_memset_async(ptr, i32::from(byte), bytes, self.raw)
+         })
+@@ -644,6 +645,7 @@ impl Stream {
+         // other user, so apart from `src`, both until the work enqueued
+         // here finishes (the contracts and the traits' promises); the
+         // stream is live.
++        crate::meter::op("copy device", [0; 4], (width * height) as u64);
+         runtime_status("wwr_memcpy2_d_async", || unsafe {
+             wwr_sys::wwr_memcpy2_d_async(
+                 to,
+@@ -721,6 +723,7 @@ impl Stream {
+             // leading dimension with no other user until the work enqueued
+             // here finishes (the contracts and `DeviceSliceMut`'s); the
+             // stream is live.
++            crate::meter::op("copy up", [0; 4], (width * height) as u64);
+             runtime_status("wwr_memcpy2_d_async", || unsafe {
+                 wwr_sys::wwr_memcpy2_d_async(
+                     to,
+@@ -757,6 +760,12 @@ impl Stream {
+         }
+         let _current = ScopedDevice::new(self.physical);
+         // SAFETY: the caller's promise for both ends; the stream is live.
++        let way = match kind {
++            wwr_memcpy_kind::WWR_MEMCPY_HOST_TO_DEVICE => "copy up",
++            wwr_memcpy_kind::WWR_MEMCPY_DEVICE_TO_HOST => "copy down",
++            _ => "copy device",
++        };
++        crate::meter::op(way, [0; 4], bytes as u64);
+         runtime_status("wwr_memcpy_async", || unsafe {
+             wwr_sys::wwr_memcpy_async(dst, src, bytes, kind, self.raw)
+         })
+diff --git a/core/gpu/src/flow.rs b/core/gpu/src/flow.rs
+index 118f2628a..2e0b812ad 100644
+--- a/core/gpu/src/flow.rs
++++ b/core/gpu/src/flow.rs
+@@ -152,6 +152,7 @@ pub use log::Level;
+ /// member but this one names rustflow (`docs/programming_model.md`, "CPU
+ /// workers").
+ pub use rustflow::Executor;
++pub(crate) use scope::place;
+ pub use scope::{Scope, ScopeTime};
+ pub use upload::{staging, upload, upload_triangle};
+ /// The step-end sync's negative control, for a dependent's tests alone.
+diff --git a/core/gpu/src/flow/scope.rs b/core/gpu/src/flow/scope.rs
+index 2ee928b51..f7d142cd8 100644
+--- a/core/gpu/src/flow/scope.rs
++++ b/core/gpu/src/flow/scope.rs
+@@ -166,7 +166,9 @@ pub(crate) fn collect<T>(
+         gpu: None,
+         sync,
+     };
++    crate::meter::began(step);
+     let out = with_context(Some(context), f);
++    crate::meter::ended(step);
+     let rows = std::mem::take(&mut *locked(&tree));
+     print(step, &rows, None, 0);
+     (out, rows)
+@@ -192,6 +194,11 @@ fn print(step: &str, rows: &[ScopeTime], parent: Option<usize>, depth: usize) {
+     }
+ }
+
++/// The step and the innermost open row on this thread (#7114).
++pub(crate) fn place() -> Option<(&'static str, Option<usize>)> {
++    CONTEXT.with(|c| c.borrow().as_ref().map(|c| (c.step, c.current)))
++}
++
+ /// This thread's step context, for a fan-out to carry to its threads.
+ pub(crate) fn current() -> Option<Context> {
+     CONTEXT.with(|c| c.borrow().clone())
+@@ -257,10 +264,12 @@ impl Scope {
+                         syncs: 0,
+                         blocked: Duration::ZERO,
+                     });
++                    crate::meter::defined(context.step, rows.len() - 1, parent, name);
+                     rows.len() - 1
+                 });
+             drop(rows);
+             context.current = Some(row);
++            crate::meter::mark('+', context.step, row);
+             Some(Record {
+                 step: context.step,
+                 tree: Arc::clone(&context.tree),
+@@ -317,6 +326,7 @@ impl Drop for Scope {
+         let Some(record) = self.record.take() else {
+             return;
+         };
++        crate::meter::mark('-', record.step, record.row);
+         let (syncs, blocked) = sync_meter();
+         if let Some(row) = locked(&record.tree).get_mut(record.row) {
+             row.count += 1;
+diff --git a/core/gpu/src/lib.rs b/core/gpu/src/lib.rs
+index 5790e2ec4..918d03bb1 100644
+--- a/core/gpu/src/lib.rs
++++ b/core/gpu/src/lib.rs
+@@ -51,6 +51,7 @@ pub mod budget;
+ pub mod device;
+ pub mod flow;
+ pub mod launch;
++mod meter;
+ #[cfg(feature = "test-support")]
+ pub mod testing;
+
+diff --git a/core/gpu/src/meter.rs b/core/gpu/src/meter.rs
+new file mode 100644
+index 000000000..3ed198222
+--- /dev/null
++++ b/core/gpu/src/meter.rs
+@@ -0,0 +1,119 @@
++//! #7114's meter, off unless `FB_METER` names a file: each scope's opens and
++//! closes with their epoch nanoseconds, and each device-layer call counted
++//! under the innermost scope open on its thread, by name and shape. One text
++//! line a record, tab separated:
++//!
++//! - `B`/`E` step ns: a step's `compute` begins or ends.
++//! - `D` step row parent name: a row of the step's tree, `-1` for no parent.
++//! - `+`/`-` step row ns: a scope of that row opens or closes.
++//! - `K` step row what m n k batch calls weight: the calls of one name and
++//!   shape under a row, written at the step's end; `weight` is flops for BLAS
++//!   and bytes for a copy or a fill.
++
++use std::collections::HashMap;
++use std::fs::File;
++use std::io::{BufWriter, Write};
++use std::sync::{Mutex, OnceLock};
++use std::time::{SystemTime, UNIX_EPOCH};
++
++use crate::budget::locked;
++
++type Key = (&'static str, i64, String, [i64; 4]);
++
++struct Meter {
++    out: BufWriter<File>,
++    ops: HashMap<Key, (u64, u64)>,
++}
++
++fn meter() -> Option<&'static Mutex<Meter>> {
++    static METER: OnceLock<Option<Mutex<Meter>>> = OnceLock::new();
++    METER
++        .get_or_init(|| {
++            let path = std::env::var_os("FB_METER")?;
++            let out = BufWriter::new(File::create(path).expect("FB_METER is a writable file"));
++            Some(Mutex::new(Meter {
++                out,
++                ops: HashMap::new(),
++            }))
++        })
++        .as_ref()
++}
++
++fn now() -> u128 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map_or(0, |d| d.as_nanos())
++}
++
++fn line(text: std::fmt::Arguments<'_>) {
++    if let Some(m) = meter() {
++        writeln!(locked(m).out, "{text}").expect("FB_METER takes a line");
++    }
++}
++
++pub(crate) fn defined(step: &str, row: usize, parent: Option<usize>, name: &str) {
++    let parent = parent.map_or(-1, |p| p as i64);
++    line(format_args!("D\t{step}\t{row}\t{parent}\t{name}"));
++}
++
++pub(crate) fn mark(sign: char, step: &str, row: usize) {
++    if meter().is_some() {
++        line(format_args!("{sign}\t{step}\t{row}\t{}", now()));
++    }
++}
++
++pub(crate) fn began(step: &str) {
++    line(format_args!("B\t{step}\t{}", now()));
++}
++
++pub(crate) fn ended(step: &'static str) {
++    let Some(m) = meter() else { return };
++    let mut m = locked(m);
++    let t = now();
++    let ops = std::mem::take(&mut m.ops);
++    for ((s, row, what, [a, b, c, d]), (calls, weight)) in ops {
++        if s == step {
++            writeln!(
++                m.out,
++                "K\t{s}\t{row}\t{what}\t{a}\t{b}\t{c}\t{d}\t{calls}\t{weight}"
++            )
++            .expect("FB_METER takes a line");
++        } else {
++            m.ops.insert((s, row, what, [a, b, c, d]), (calls, weight));
++        }
++    }
++    writeln!(m.out, "E\t{step}\t{t}").expect("FB_METER takes a line");
++    m.out.flush().expect("FB_METER flushes");
++}
++
++/// One call `what` under this thread's innermost scope.
++pub(crate) fn op(what: &str, shape: [i64; 4], weight: u64) {
++    let Some(m) = meter() else { return };
++    let Some((step, row)) = crate::flow::place() else {
++        return;
++    };
++    let what = what.split_once(" (").map_or(what, |(name, _)| name);
++    let key = (step, row.map_or(-1, |r| r as i64), what.to_owned(), shape);
++    let mut m = locked(m);
++    let at = m.ops.entry(key).or_insert((0, 0));
++    at.0 += 1;
++    at.1 += weight;
++}
++
++/// A gemm's shape and its `2 m n k` flops a batch member.
++pub(crate) fn gemm(what: &str, m: i32, n: i32, k: i32, batch: i32) {
++    flops(what, [m, n, k, batch], 2);
++}
++
++/// A level-3 call's shape and its `each · m n k` flops a batch member: a
++/// syrk's is 1, its triangle alone.
++pub(crate) fn flops(what: &str, shape: [i32; 4], each: i64) {
++    let shape = shape.map(i64::from);
++    let count = each * shape.iter().product::<i64>();
++    op(what, shape, u64::try_from(count).unwrap_or(0));
++}
++
++/// Whether a BLAS call is counted with its shape at its own site.
++pub(crate) fn shaped(what: &str) -> bool {
++    what.starts_with("gemm") || matches!(what, "gemv" | "symm" | "syrk" | "syr2k")
++}
