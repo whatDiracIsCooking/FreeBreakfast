@@ -1,0 +1,27 @@
+# gly5's PC-NEVPT2 gradient over its frontier CAS(6,6), one root: the run
+# whose Γ `gamma_dump.patch` dumps (README.md, "What is run").
+[molecule]
+xyz = "../../tests/data/gly5.xyz"
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+ncas = 6
+nelecas = 6
+
+[nevpt2]
+contraction = "pc"
+frozen_core = false
+
+[gradient]
+
+[nevpt2_response]
+symmetry_gate = false
+write_lambda = false
+
+[resources]
+host_compute_threads = 6

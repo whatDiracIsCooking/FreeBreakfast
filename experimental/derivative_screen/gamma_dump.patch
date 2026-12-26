@@ -1,0 +1,76 @@
+diff --git a/integrals/gpu/src/df_eri/gradient.rs b/integrals/gpu/src/df_eri/gradient.rs
+index 0e50938d1..b272dbbb4 100644
+--- a/integrals/gpu/src/df_eri/gradient.rs
++++ b/integrals/gpu/src/df_eri/gradient.rs
+@@ -3633,6 +3633,7 @@ pub(super) fn three_center(
+             // The launches read Γ: the ring stream forked behind it.
+             let stage = scope!(trace, "launches");
+             ring.fork_from(gpu.stream())?;
++            dump_gamma(gpu, kernel, &squares, (p0, rows, n_dens, n, q))?;
+             uploads.extend(launch_batch(
+                 kernel,
+                 records,
+@@ -3654,6 +3655,7 @@ pub(super) fn three_center(
+             // The launches read Γ: the ring stream forked behind it.
+             let stage = scope!(trace, "launches");
+             ring.fork_from(gpu.stream())?;
++            dump_gamma(gpu, kernel, &squares, (p0, rows, n_dens, n, q))?;
+             uploads.extend(launch_batch(
+                 kernel,
+                 records,
+@@ -3681,6 +3683,55 @@ pub(super) fn three_center(
+     Ok(())
+ }
+
++/// #7113: with `FB_GAMMA_DUMP` set, a batch's Γ appended to that file,
++/// `[p0, rows, n_dens, n_ao, n_aux]` as i64 then the squares' doubles as
++/// the kernels read them.
++fn dump_gamma(
++    gpu: &GpuResources,
++    kernel: Kernel,
++    squares: &DeviceTenant<f64>,
++    (p0, rows, n_dens, n, q): (usize, usize, usize, usize, usize),
++) -> Status {
++    use std::io::Write;
++    let Some(path) = std::env::var_os("FB_GAMMA_DUMP") else {
++        return Ok(());
++    };
++    if !matches!(kernel, Kernel::Gradient) {
++        return Ok(());
++    }
++    let len = n_dens * rows * n * n;
++    let cap = fb_core_gpu::budget::Cap {
++        written: Some(1 << 36),
++        used: 1 << 36,
++        reading: None,
++    };
++    let caps = fb_core_gpu::budget::Caps {
++        device: vec![cap],
++        host: cap,
++    };
++    let ledger =
++        fb_core_gpu::budget::Ledger::new(caps, fb_core_gpu::budget::Backing::Host, vec![0], false);
++    let host = ledger.budget("dump").heap::<f64>(len);
++    let host = gpu
++        .stream()
++        .download(host, &part(squares, 0, len))?
++        .sync()?;
++    let mut to = std::io::BufWriter::new(
++        std::fs::OpenOptions::new()
++            .create(true)
++            .append(true)
++            .open(path)
++            .expect("the dump"),
++    );
++    for v in [p0, rows, n_dens, n, q] {
++        to.write_all(&(v as i64).to_le_bytes()).expect("the dump");
++    }
++    for v in &host[..] {
++        to.write_all(&v.to_le_bytes()).expect("the dump");
++    }
++    Ok(())
++}
++
+ /// What every batch's launches read: the dimensions, the orbital and aux
+ /// bases, the bra records, and the aux records with each aux shell's
+ /// record prefix, first function and atom.
