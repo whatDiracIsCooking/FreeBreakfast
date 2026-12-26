@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use super::CasciOutput;
 use super::body::{compute, demands, mem_budget};
+use super::dipoles::{self, KEY};
 use super::options::{CasciStart, KeepReference, check_start, record, report};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -36,14 +37,16 @@ const BESIDE: [&str; 7] = [
 
 /// The RASCI (`[rasci]`), the run's method: [`CasciStep`](super::CasciStep)'s
 /// body, its stages, its scratch and its files, over the restricted space
-/// of `[rasci] ras`, `max_holes` and `max_electrons`
+/// of `[rasci] ras`, `min_holes`, `max_holes` and `max_electrons`
 /// ([`fb_mcscf::ras::Spec`]): the strings of each spin by class and the CI
 /// vectors over the space's blocks, the sigma's intermediate over the
 /// extended space's rows, in the full layout (`docs/rasscf.md`, "The
 /// space"). Its energies are the DF RASCI reference's, PySCF's
 /// `mcscf.CASCI` over a masked `fci.direct_spin1` at the SCF's density fit
 /// (`docs/rasscf.md`, "The bars"). `[eri] mode = "conventional"` is
-/// refused, as `[casci]` refuses it.
+/// refused, as `[casci]` refuses it. With `transition_dipoles` it ends
+/// with the dipoles from the input `[rasscf]` run's roots to its own
+/// ([`fb_mcscf::transition_dipoles`]).
 ///
 /// | Exploit | Answer |
 /// |---|---|
@@ -85,7 +88,8 @@ impl Step<MainBus> for RasciStep {
         let (space, spec) = options.over(&shared.config, &shared.dims)?;
         let roots = (options.nroots, options.start);
         let keep = budget.request::<KeepReference>().0;
-        mem_budget::<Self>(shared, budget, (space, Some(spec)), roots, keep)
+        let keeps = (keep, options.transition_dipoles);
+        mem_budget::<Self>(shared, budget, (space, Some(spec)), roots, keeps)
     }
 
     /// [`CasciStep`](super::CasciStep)'s stages over the space.
@@ -173,6 +177,10 @@ pub struct RasciTable {
     /// The most holes in RAS1, α and β together: required when n1 > 0,
     /// refused when n1 = 0.
     pub max_holes: Option<usize>,
+    /// The fewest holes in RAS1, α and β together: 1 for the states with a
+    /// hole in its 1s, 2 for those with two, `max_holes` then up to the most
+    /// RAS1 holds. Default 0, no lower limit.
+    pub min_holes: usize,
     /// The most electrons in RAS3, α and β together: required when
     /// n3 > 0, refused when n3 = 0.
     pub max_electrons: Option<usize>,
@@ -189,6 +197,13 @@ pub struct RasciTable {
     /// Where the orbitals come from, as `[casci] start`, `"input"` a
     /// `[rasscf]` run's `rasscf_orbitals.npy`. Default `"scf"`.
     pub start: CasciStart,
+    /// Whether `rasci.json` holds the dipoles from each root of the
+    /// `[rasscf]` run in `input` to each root here, over that run's one set
+    /// of orbitals (`docs/rasscf.md`, "Transition dipoles"). Default false;
+    /// refused without `start = "input"`, without that run's
+    /// `rasscf_ci.npy` and `rasscf.json`, and where its `ras`, `active` or
+    /// `nelecas` is not this table's.
+    pub transition_dipoles: bool,
     /// Whether the `rasci` step reads its files from the run's input
     /// instead of doing its work. Default false; refused beside `start =
     /// "input"`.
@@ -203,11 +218,13 @@ impl Default for RasciTable {
         RasciTable {
             ras: None,
             max_holes: None,
+            min_holes: 0,
             max_electrons: None,
             nelecas: None,
             active: Vec::new(),
             nroots: 1,
             start: CasciStart::Scf,
+            transition_dipoles: false,
             load: false,
             write: None,
         }
@@ -218,14 +235,18 @@ impl RasciTable {
     /// The active space and its spec the table names over `dims`' SCF
     /// ([`over`]).
     pub(crate) fn over(&self, config: &Config, dims: &Dims) -> Result<(Space, ras::Spec)> {
-        let limits = (self.ras, self.max_holes, self.max_electrons);
+        let holes = (self.min_holes, self.max_holes);
+        let limits = (self.ras, holes, self.max_electrons);
         over::<RasciStep>(config, dims, limits, (self.nelecas, &self.active))
     }
 }
 
+/// A table's `ras`, `(min_holes, max_holes)` and `max_electrons`.
+type Restriction = (Option<[usize; 3]>, (usize, Option<usize>), Option<usize>);
+
 /// The active space and its spec the table of the RAS step `S`, `[rasci]`
-/// or `[rasscf]`, names over `dims`' SCF from its `ras`, `max_holes` and
-/// `max_electrons`, and its `nelecas` and `active`, a refusal at the
+/// or `[rasscf]`, names over `dims`' SCF from its `ras`, `min_holes` and
+/// `max_holes`, and `max_electrons`, and its `nelecas` and `active`, a refusal at the
 /// table's line naming the key: `ras` missing, or a CAS (n1 = n3 = 0);
 /// [`Space::new`]'s, its `ncas` the sum of `ras`; and
 /// [`ras::Spec::new`]'s.
@@ -235,7 +256,7 @@ impl RasciTable {
 pub(crate) fn over<S: Entry>(
     config: &Config,
     dims: &Dims,
-    (ras, max_holes, max_electrons): (Option<[usize; 3]>, Option<usize>, Option<usize>),
+    (ras, holes, max_electrons): Restriction,
     (nelecas, active): (Option<usize>, &[usize]),
 ) -> Result<(Space, ras::Spec)> {
     let at = config.tables.at(S::TABLE).unwrap_or_default();
@@ -258,9 +279,30 @@ pub(crate) fn over<S: Entry>(
                     .replace(&format!("[{table}] ncas"), "ras, whose sum is ncas,"),
             )
         })?;
-    let spec = ras::Spec::new(ras, space.electrons, (0, max_holes), max_electrons)
+    let spec = ras::Spec::new(ras, space.electrons, holes, max_electrons)
         .map_err(|e| refused(&e.message))?;
     Ok((space, spec))
+}
+
+/// The refusals of `[rasscf] hold_ras1` over the table's `spec`
+/// (`docs/rasscf.md`, "The refusals"): held with no RAS1, and not held
+/// under a `min_holes` above 0.
+///
+/// # Errors
+/// Those refusals, `InvalidConfig` at the table's line naming the keys.
+pub(crate) fn holds_ras1(config: &Config, spec: &ras::Spec, hold_ras1: bool) -> Result<()> {
+    let at = config.tables.at("rasscf").unwrap_or_default();
+    let why = match (hold_ras1, spec.ras(), spec.min_holes()) {
+        (true, ras @ [0, ..], _) => {
+            format!("hold_ras1 = true with ras = {ras:?}: there is no RAS1 to hold")
+        }
+        (false, _, holes @ 1..) => format!(
+            "min_holes = {holes} without hold_ras1 = true: the minimum over RAS1's rotations is \
+             no core-hole state"
+        ),
+        _ => return Ok(()),
+    };
+    Err(Error::config(format!("{at}: [rasscf] {why}")))
 }
 
 impl Table for RasciTable {
@@ -276,7 +318,8 @@ impl Table for RasciTable {
     /// a table that reads a CASCI's or a CASSCF's result (`BESIDE`),
     /// naming both tables; a space or a spec that does not fit the SCF
     /// ([`RasciTable::over`]); `nroots` of 0 or past the space's
-    /// determinants; and `start = "input"` as `[casci]` refuses it;
+    /// determinants; `start = "input"` as `[casci]` refuses it; and
+    /// `transition_dipoles` without it or its run's files and orbitals;
     /// `InvalidConfig` naming the key.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<RasciStep>() {
@@ -301,6 +344,10 @@ impl Table for RasciTable {
         if self.start == CasciStart::Input {
             let table = format!("{at}: [rasci]");
             check_start((&table, RAS_ORBITALS), self.load, config, dims)?;
+        }
+        if self.transition_dipoles {
+            let key = format!("{at}: [rasci] {KEY}");
+            dipoles::check(&key, self.start, config, (&space, &spec))?;
         }
         Ok(())
     }

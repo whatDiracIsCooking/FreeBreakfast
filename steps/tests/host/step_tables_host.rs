@@ -529,8 +529,11 @@ fn every_examples_dry_budget_is_as_before() {
     for path in names {
         let mut config = Config::read(&path).unwrap();
         config.output = None;
-        let run = fb_steps::run(config, Backing::Dry).unwrap();
         let stem = path.file_stem().unwrap().to_string_lossy();
+        if stem == "hexs" {
+            config.input = Some(common::hexs_input());
+        }
+        let run = fb_steps::run(config, Backing::Dry).unwrap();
         let golden = format!("{stem}.budget.txt");
         let mut text = String::new();
         // The host line weighs the plan against the machine's free memory.
@@ -796,6 +799,8 @@ fn a_run_is_its_tables() {
         ),
         ("guess", "overlap guess".to_owned()),
         ("hessian", format!("{scf} {hessian}")),
+        ("hexs", format!("{scf} rasci")),
+        ("hexs_ground", format!("{scf} rasscf")),
         ("localization", format!("{scf} localization")),
         ("mixed", scf.to_owned()),
         ("mp2", format!("{scf} mp2_pairs mp2")),
@@ -939,7 +944,10 @@ fn a_run_is_its_tables() {
     let listed: Vec<String> = recorded.iter().map(|(n, _)| (*n).to_owned()).collect();
     assert_eq!(names, listed, "the examples");
     for (name, steps) in recorded {
-        let config = Config::read(&examples.join(format!("{name}.toml"))).unwrap();
+        let mut config = Config::read(&examples.join(format!("{name}.toml"))).unwrap();
+        if name == "hexs" {
+            config.input = Some(common::hexs_input());
+        }
         let bus = MainBus::setup(config, Backing::Dry).unwrap();
         let plan = plan(bus).unwrap_or_else(|e| panic!("{name}: {}", e.message));
         let names: Vec<&str> = plan.edges().into_iter().map(|(n, _)| n).collect();

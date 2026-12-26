@@ -106,7 +106,7 @@ pub(super) fn layout(
             &mut pinned,
             &dims.eri,
             tables,
-            (n, space.n_core, spec, false),
+            (n, space.n_core, spec, out.hold_ras1),
             out.nroots,
             lwork,
         )?,

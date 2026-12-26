@@ -291,6 +291,7 @@ mod solve_hexs_device;
 mod solve_ras_device;
 mod third_derivative_device;
 mod third_derivative_z_device;
+mod transition_dipoles_device;
 mod zeta_terms_device;
 mod zeta_terms_k0_device;
 mod zeta_terms_third_device;

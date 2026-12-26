@@ -5,6 +5,7 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use serde::{Deserialize, Serialize};
 
+use super::dipoles::Stick;
 use super::{CasciOutput, CasciStep};
 use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
@@ -13,6 +14,7 @@ use crate::steps::check_file;
 use crate::steps::selection::Space;
 use fb_core::primitives::triangle_len;
 use fb_core_gpu::flow::Step;
+use fb_mcscf::ras;
 
 /// `[casci]`: the CASCI over the SCF's orbitals, RHF or ROHF, an active
 /// space named by index ([`CasciStep`](crate::CasciStep)), the run's
@@ -196,37 +198,74 @@ pub(super) const RDM1: &str = "casci_rdm1.npy";
 /// `casci.json`: the space, E_core and each root's energy, ⟨S²⟩ and
 /// natural occupations, and the Davidson's iterations; a load reads all
 /// but the space, which it checks against `[casci]`. `rasci.json` is the
-/// same record with the spec beside the space, `ras`, `max_holes` and
-/// `max_electrons`, which a load checks against `[rasci]`.
+/// same record with the spec beside the space ([`Limits`]), which a load
+/// checks against `[rasci]`, and under `[rasci] transition_dipoles` the
+/// pairs' dipoles, a report's, which a load does not read.
 #[derive(Serialize, Deserialize)]
 struct Record {
     ncas: usize,
     nelecas: usize,
     n_core: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ras: Option<[usize; 3]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    max_holes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    max_electrons: Option<usize>,
+    #[serde(flatten)]
+    limits: Option<Limits>,
     core_energy: f64,
     energies: Vec<f64>,
     spin_squares: Vec<f64>,
     natural_occupations: Vec<Vec<f64>>,
     iterations: usize,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    transition_dipoles: Option<Vec<Stick>>,
+}
+
+/// A restricted space as its record holds it, in `casci/`'s and
+/// `casscf/`'s: `ras` and its limits, `min_holes` 0 in a file written
+/// without it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Limits {
+    pub(crate) ras: [usize; 3],
+    #[serde(default)]
+    min_holes: usize,
+    #[serde(default)]
+    max_holes: usize,
+    #[serde(default)]
+    max_electrons: usize,
+}
+
+impl Limits {
+    /// `spec`'s.
+    pub(crate) fn of(spec: &ras::Spec) -> Limits {
+        Limits {
+            ras: spec.ras(),
+            min_holes: spec.min_holes(),
+            max_holes: spec.max_holes(),
+            max_electrons: spec.max_electrons(),
+        }
+    }
+
+    /// The spec at these limits over `electrons`.
+    ///
+    /// # Errors
+    /// [`ras::Spec::new`]'s, for a record no run writes.
+    pub(crate) fn spec(self, electrons: (usize, usize)) -> Result<ras::Spec> {
+        let [n1, _, n3] = self.ras;
+        let holes = (self.min_holes, (n1 > 0).then_some(self.max_holes));
+        ras::Spec::new(
+            self.ras,
+            electrons,
+            holes,
+            (n3 > 0).then_some(self.max_electrons),
+        )
+    }
 }
 
 /// `casci.json` built from `out`.
 pub(super) fn record(out: &CasciOutput, _: &Shared) -> serde_json::Value {
     let (na, nb) = out.space.electrons;
-    let spec = out.ras();
     let record = Record {
         ncas: out.space.n_act,
         nelecas: na + nb,
         n_core: out.space.n_core,
-        ras: spec.map(fb_mcscf::ras::Spec::ras),
-        max_holes: spec.map(fb_mcscf::ras::Spec::max_holes),
-        max_electrons: spec.map(fb_mcscf::ras::Spec::max_electrons),
+        limits: out.ras().map(Limits::of),
         core_energy: out.core_energy,
         energies: out.energies.to_vec(),
         spin_squares: out.spin_squares.to_vec(),
@@ -235,6 +274,7 @@ pub(super) fn record(out: &CasciOutput, _: &Shared) -> serde_json::Value {
             .map(|k| out.natural_occupations(k).to_vec())
             .collect(),
         iterations: out.iterations,
+        transition_dipoles: (out.dipoles.as_ref()).map(|d| d.sticks(&out.energies).collect()),
     };
     serde_json::to_value(record).expect("the record is plain numbers")
 }
@@ -253,17 +293,9 @@ pub(super) fn set_record<S: Entry>(
     let (a, roots) = (out.space.n_act, out.energies.len());
     let shaped =
         r.natural_occupations.len() == roots && r.natural_occupations.iter().all(|o| o.len() == a);
-    let spec = out.ras();
-    let limits =
-        (spec.map(fb_mcscf::ras::Spec::ras)).zip(spec.map(|s| (s.max_holes(), s.max_electrons())));
-    let recorded = r.ras.map(|ras| {
-        (
-            ras,
-            (r.max_holes.unwrap_or(0), r.max_electrons.unwrap_or(0)),
-        )
-    });
+    let limits = out.ras().map(Limits::of);
     if (r.ncas, r.nelecas, r.n_core) != (a, na + nb, out.space.n_core)
-        || recorded != limits
+        || r.limits != limits
         || r.energies.len() != roots
         || r.spin_squares.len() != roots
         || !shaped
@@ -274,7 +306,7 @@ pub(super) fn set_record<S: Entry>(
             S::TABLE,
             r.nelecas,
             r.ncas,
-            spelled(recorded),
+            spelled(r.limits),
             r.n_core,
             r.energies.len(),
             na + nb,
@@ -292,30 +324,30 @@ pub(super) fn set_record<S: Entry>(
 }
 
 /// A record's restriction as a refusal or a report spells it, `[rasci]`'s
-/// and `[rasscf]`'s: `ras = [n1, n2, n3]` at its two limits, or nothing
-/// for a CAS.
-pub(crate) fn spelled(limits: Option<([usize; 3], (usize, usize))>) -> String {
-    limits.map_or_else(String::new, |(ras, (h, e))| {
-        format!(" restricted to ras = {ras:?}, max_holes = {h}, max_electrons = {e},")
+/// and `[rasscf]`'s: `ras = [n1, n2, n3]` at its limits, `min_holes` where
+/// it is one, or nothing for a CAS.
+pub(crate) fn spelled(limits: Option<Limits>) -> String {
+    limits.map_or_else(String::new, |l| {
+        let least = match l.min_holes {
+            0 => String::new(),
+            h => format!(" min_holes = {h},"),
+        };
+        format!(
+            " restricted to ras = {:?},{least} max_holes = {}, max_electrons = {},",
+            l.ras, l.max_holes, l.max_electrons
+        )
     })
 }
 
-/// The step's lines: the space, then one a root; `[rasci]`'s named
-/// `rasci`, with its spec.
+/// The step's lines: the space, one a root, then one a transition dipole;
+/// `[rasci]`'s named `rasci`, with its spec.
 pub(super) fn report(out: &CasciOutput) -> Vec<String> {
     let (na, nb) = out.space.electrons;
-    let (name, ras) = match out.ras() {
-        None => ("casci", String::new()),
-        Some(s) => (
-            "rasci",
-            format!(
-                " restricted to ras = {:?}, max_holes = {}, max_electrons = {},",
-                s.ras(),
-                s.max_holes(),
-                s.max_electrons()
-            ),
-        ),
+    let name = match out.ras() {
+        None => "casci",
+        Some(_) => "rasci",
     };
+    let ras = spelled(out.ras().map(Limits::of));
     let head = format!(
         "{name}: CAS({}, {}){ras} over a core of {}, {na} alpha and {nb} beta active \
          electrons; E_core {:.10} Eh; {} Davidson iterations",
@@ -337,5 +369,10 @@ pub(super) fn report(out: &CasciOutput) -> Vec<String> {
                 occupations.join(", ")
             )
         }))
+        .chain(
+            (out.dipoles.iter())
+                .flat_map(|d| d.sticks(&out.energies))
+                .map(|s| format!("{name}: {s}")),
+        )
         .collect()
 }

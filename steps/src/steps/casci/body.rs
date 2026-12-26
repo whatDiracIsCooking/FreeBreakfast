@@ -12,6 +12,7 @@ use fb_integrals::df_eri::EriManager;
 use fb_mcscf::{casci, ras};
 
 use super::CasciOutput;
+use super::dipoles::{self, Dipoles};
 use super::options::CasciStart;
 use super::options::report;
 use crate::bus::{MainBus, Shared};
@@ -42,7 +43,8 @@ pub(super) fn demands<S: Step<MainBus, Reads = CiReads>>(
 
 /// The `mem_budget` of the CI step `S`, `[casci]`'s or `[rasci]`'s, over
 /// `space` and, for `[rasci]`, its spec, for `nroots` roots from `start`,
-/// C and the vectors kept where `keep`: [`super::CasciStep::mem_budget`]'s.
+/// C and the vectors kept where `keep`, `[rasci]`'s dipoles held where
+/// `transition_dipoles`: [`super::CasciStep::mem_budget`]'s.
 ///
 /// # Errors
 /// [`super::CasciStep::mem_budget`]'s; [`casci::determinants`]' refusals.
@@ -51,7 +53,7 @@ pub(super) fn mem_budget<S: Step<MainBus>>(
     budget: &Budget<'_>,
     (space, spec): (Space, Option<ras::Spec>),
     (r, start): (usize, CasciStart),
-    keep: bool,
+    (keep, transition_dipoles): (bool, bool),
 ) -> Result<CasciOutput> {
     if shared.config.conventional() {
         return Err(Error::unsupported(format!(
@@ -73,6 +75,12 @@ pub(super) fn mem_budget<S: Step<MainBus>>(
     let eri = shared.options::<EriStep>();
     EriManager::active_space_fits(&dims.eri, (n, a), eri.ring, eri.mem_per_gpu)?;
     let (sets, spaces) = casci::determinants(a, space.electrons, spec.as_ref())?;
+    let dipoles = match (&spec, shared.config.input.as_deref()) {
+        (Some(spec), Some(input)) if transition_dipoles => {
+            Some(Dipoles::new(input, budget, (&space, spec), r)?)
+        }
+        _ => None,
+    };
     let ras = spec.zip(spaces).map(|(spec, (s, e))| (spec, s, e));
     let mut out = CasciOutput {
         space,
@@ -83,6 +91,7 @@ pub(super) fn mem_budget<S: Step<MainBus>>(
         occupations: budget.heap(r * a),
         iterations: 0,
         kept: None,
+        dipoles,
         sets,
         ras,
         nroots: r,
@@ -160,6 +169,14 @@ pub(super) fn compute<S: Step<MainBus, Output = CasciOutput, Reads = CiReads>>(
         stream.copy_device(kept_c, &part(&c, 0, n * n))?;
         stream.copy_device(kept_vectors, &body.vectors())?;
     }
+    if let (Some(dipoles), Some(tenants), Some((spec, _, _))) =
+        (out.dipoles.as_mut(), l.dipoles, &out.ras)
+    {
+        let dipoles = (dipoles, (&out.space, spec));
+        let occupied = n * (out.space.n_core + out.space.n_act);
+        let states = (part(&c, 0, occupied), body.vectors());
+        tenants.run(shared, held.gpu(GPU0), scratch, dipoles, states)?;
+    }
     out.core_energy = core_energy;
     out.energies.copy_from_slice(&roots.energies);
     out.spin_squares.copy_from_slice(&roots.spin_squares);
@@ -174,7 +191,8 @@ pub(super) fn compute<S: Step<MainBus, Output = CasciOutput, Reads = CiReads>>(
 /// file's orbitals, the strings (over a restricted space the α copy with
 /// its tables), the sigma's table, then the body's
 /// ([`fb_mcscf::casci::Spans`], the manager call's among them); pinned,
-/// the file's host end, the strings' staging, then the body's.
+/// the file's host end, the strings' staging, then the body's; last, where
+/// they are asked for, the transition dipoles'.
 struct Tenants {
     device: Layout,
     pinned: Layout,
@@ -183,6 +201,7 @@ struct Tenants {
     strings: Strings,
     sigma: SigmaSpans,
     body: casci::Spans,
+    dipoles: Option<dipoles::Tenants>,
 }
 
 /// [`Tenants`] over `out`'s space; `lwork` is syevd's work at an order on
@@ -216,6 +235,8 @@ fn layout(
         r,
         lwork,
     )?;
+    let dipoles = (out.dipoles.as_ref())
+        .map(|d| dipoles::Tenants::new((&mut device, &mut pinned), d, (n, space), r));
     Ok(Tenants {
         device,
         pinned,
@@ -224,6 +245,7 @@ fn layout(
         strings,
         sigma,
         body,
+        dipoles,
     })
 }
 

@@ -11,6 +11,8 @@
 //! - `[rasci]` beside `[casci]`, `[casscf]`, `[gradient]`, `[nac]`,
 //!   `[hessian]` or `[nevpt2]`, `InvalidConfig` naming both tables.
 //! - `start = "input"` with no `input`, naming the key.
+//! - `transition_dipoles` without `start = "input"`, without its run's
+//!   files, and over another `ras`, `active` or `nelecas`, naming the key.
 //! - At the example's fixed space what the step declares, its scratch on
 //!   gpu0, is quadratic in the molecule; its bytes are the example's dry
 //!   golden's (`tests/data/dry/rasci.budget.txt`).
@@ -180,6 +182,76 @@ fn a_start_from_input_is_refused_without_its_input() {
             && error.message.contains("no input is set"),
         "{error}"
     );
+}
+
+/// `transition_dipoles = true` is refused at setup, `InvalidConfig` naming
+/// the key at the table's line (`docs/rasscf.md`, "Transition dipoles"):
+/// without `start = "input"`; with `rasscf.json` or `rasscf_ci.npy` missing
+/// or the CI of another shape; and over an input of another `ras` or
+/// `nelecas`, or an `active` naming other columns than its own. Over the
+/// ground state's files it budgets, whether or not their record holds
+/// `min_holes`.
+#[test]
+fn transition_dipoles_are_refused_without_one_specs_orbitals() {
+    let xyz =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ammonia_stretched.xyz");
+    let plan = |input: &std::path::Path, start: &str, keys: &str| {
+        let text = format!(
+            "[molecule]\nxyz = {:?}\n[basis]\nname = \"6-31g\"\n[eri]\n{FITTED}\
+             [rasci]\nmax_holes = 1\nmin_holes = 1\nnroots = 4\n\
+             transition_dipoles = true\n{start}{keys}",
+            xyz.display().to_string()
+        );
+        let mut config = Config::parse(&text, &common::geometry(""))?;
+        config.output = None;
+        config.input = Some(input.to_path_buf());
+        run(config, Backing::Dry)
+    };
+    let (start, own) = ("start = \"input\"\n", "ras = [1, 4, 0]\nnelecas = 6\n");
+    let named = |what: &str, result: Result<Run>, names: &str| {
+        let error = refused(what, result);
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        for part in ["config:", "[rasci] transition_dipoles = true", names] {
+            assert!(error.message.contains(part), "{part}: {error}");
+        }
+    };
+    let input = common::hexs_input_with("rasci_dipoles", |_| ());
+    plan(&input, start, own).expect("the ground state's files");
+    named(
+        "the SCF's orbitals",
+        plan(&input, "", own),
+        "start = \"input\"",
+    );
+    let other = "ras = [1, 4, 0]\nnelecas = 4\n";
+    named("other electrons", plan(&input, start, other), "CAS(6, 5)");
+    let columns = format!("{own}active = [0, 3, 4, 5, 6]\n");
+    named(
+        "other columns",
+        plan(&input, start, &columns),
+        "leave active out",
+    );
+
+    let ci = input.join("rasscf_ci.npy");
+    fb_io::npy::write_npy(&ci, &[48, 1], &[0.0; 48]).unwrap();
+    named(
+        "another space's CI",
+        plan(&input, start, own),
+        "rasscf_ci.npy",
+    );
+    std::fs::remove_file(&ci).unwrap();
+    named("no CI", plan(&input, start, own), "rasscf_ci.npy");
+
+    let input = common::hexs_input_with("rasci_dipoles_before", |record| {
+        record.as_object_mut().unwrap().remove("min_holes");
+    });
+    plan(&input, start, own).expect("a record without min_holes");
+    std::fs::remove_file(input.join("rasscf.json")).unwrap();
+    named("no record", plan(&input, start, own), "rasscf.json");
+
+    let input = common::hexs_input_with("rasci_dipoles_ras", |record| {
+        record["ras"] = [2, 3, 0].into_iter().collect();
+    });
+    named("another ras", plan(&input, start, own), "ras = [2, 3, 0]");
 }
 
 /// The bytes of the third difference's bar: the step's layout has fewer

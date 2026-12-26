@@ -56,6 +56,9 @@ const TAKEN: fd::Taken = fd::Taken {
 const SLOPE_BAR: f64 = 1e-6;
 /// g and H's diagonal against every pair's, relative: F's rounding.
 const ROUNDING: f64 = 1e-11;
+/// The roots at the reference's orbitals, hartree: the CI's
+/// (`docs/rasscf.md`, "The bars").
+const ROOT_BAR: f64 = 1e-10;
 /// H̃ against every pair's, relative: two runs' responses at 1e-8 each.
 const RESPONSE: f64 = 1e-7;
 /// C's columns against orthonormal in the tree's S.
@@ -63,7 +66,7 @@ const ORTHONORMAL: f64 = 1e-9;
 
 /// The molecule of case `name` and its SCF's orbitals, in the tree's AO
 /// order and the SCF's own, from a case of `rasscf_df.json` on it.
-fn scf(name: &str) -> (Molecule, Vec<f64>) {
+pub(crate) fn scf(name: &str) -> (Molecule, Vec<f64>) {
     let of = match name.starts_with("h2o") {
         true => "h2o_631g_ras222",
         false => "nh3_str2_631g_ras121",
@@ -72,13 +75,13 @@ fn scf(name: &str) -> (Molecule, Vec<f64>) {
 }
 
 /// The array `file` of case `name`, column-major.
-fn array(name: &str, file: &str) -> Vec<f64> {
+pub(crate) fn array(name: &str, file: &str) -> Vec<f64> {
     let path = data().join("caspt2/hexs").join(name).join(file);
     fb_io::npy::read_npy(&path).expect(name).data
 }
 
 /// The manifest's record of case `name`.
-fn record(name: &str) -> serde_json::Value {
+pub(crate) fn record(name: &str) -> serde_json::Value {
     let path = data().join("caspt2/hexs/hexs.json");
     let doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).expect("the manifest"))
@@ -87,7 +90,7 @@ fn record(name: &str) -> serde_json::Value {
 }
 
 /// Case `name`'s orbitals in the tree's AO order and normalization.
-fn orbitals(name: &str) -> Vec<f64> {
+pub(crate) fn orbitals(name: &str) -> Vec<f64> {
     let (molecule, _) = scf(name);
     let basis = fb_io::basis::resolve_basis("6-31g")
         .unwrap()
@@ -284,7 +287,20 @@ fn ammonias_held_gradient_is_the_energys_and_its_hessian_every_pairs() {
     held_against_every_pair(POINTS[1]);
 }
 
-/// At the point of case `name`: the roots the reference's within 1e-8
+/// Water's lowest root with two holes in the 1s at the ground partner's
+/// orbitals, the reference's within [`ROOT_BAR`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_double_core_hole_is_the_references() {
+    let name = "h2o_631g_hexs114_dexs";
+    let run = relaxed::run(point(name, true), Displace::No);
+    let want = &run.bus().shared.reference.cases[0].energies;
+    let off = max_abs_diff(&run.output(Probe).got[0].energies, want);
+    println!("{name}: the root off the reference by {off:.2e}");
+    assert!(off <= ROOT_BAR, "{name}: the root off by {off:e}");
+}
+
+/// At the point of case `name`: the roots the reference's within 1e-10
 /// hartree, g over the held pairs the energy's difference, and g, H's
 /// diagonal and H̃ those over every pair with RAS1's taken out.
 fn held_against_every_pair(name: &str) {
@@ -294,10 +310,7 @@ fn held_against_every_pair(name: &str) {
     let (got, every) = (&held.output(Probe).got[0], &all.output(Probe).got[0]);
     let off = max_abs_diff(&got.energies, &r.cases[0].energies);
     println!("{name}: the roots off the reference by {off:.2e}");
-    assert!(
-        off <= relaxed::ENERGY_BAR,
-        "{name}: the roots off by {off:e}"
-    );
+    assert!(off <= ROOT_BAR, "{name}: the roots off by {off:e}");
 
     let reference = fd::read(TEST, &TAKEN, name);
     fd::guard(TEST, &reference, &got.gradient, SLOPE_BAR);

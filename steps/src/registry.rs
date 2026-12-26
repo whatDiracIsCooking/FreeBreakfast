@@ -555,9 +555,14 @@ mod tests {
         out
     }
 
-    /// The plan of `text` over a dry bus, its paths from `examples/`.
+    /// The plan of `text` over a dry bus, its paths from `examples/`, but
+    /// the `input` `examples/hexs_ground.toml` writes, a fixture of zeros.
     fn planned(text: &str) -> fb_core_gpu::flow::Plan<MainBus> {
-        let config = Config::parse(text, &examples()).expect("the config parses");
+        let mut config = Config::parse(text, &examples()).expect("the config parses");
+        if config.input == Some(examples().join("hexs_ground")) {
+            let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dry");
+            config.input = Some(data.join("hexs_ground"));
+        }
         plan(MainBus::setup(config, Backing::Dry).expect("setup")).expect("the plan")
     }
 

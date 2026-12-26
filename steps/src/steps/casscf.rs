@@ -15,7 +15,7 @@
 //!
 //! **`[rasscf]`** ([`RasscfStep`], `rasscf`) is the same body over a
 //! restricted space (`docs/rasscf.md`, "Config"): its table names the
-//! space by `ras`, `max_holes` and `max_electrons` in `ncas`'s place, the
+//! space by `ras`, `min_holes`, `max_holes` and `max_electrons` in `ncas`'s place, the
 //! step's `mem_budget` and `compute` are this module's over the
 //! [`fb_mcscf::ras::Spec`], and it writes `casscf`'s five files named
 //! `rasscf`, the spec beside the space in `rasscf.json`.
@@ -26,7 +26,7 @@ pub mod gradient;
 pub mod hessian;
 pub mod options;
 pub mod rasscf;
-mod record;
+pub(crate) mod record;
 mod tenants;
 
 use std::path::PathBuf;
@@ -112,6 +112,8 @@ pub struct CasscfOutput {
     /// The restricted space's spec, and its space and extended space over
     /// `sets`; `None` for a CAS.
     ras: Option<(ras::Spec, CiSpace, CiSpace)>,
+    /// `[rasscf] hold_ras1`.
+    hold_ras1: bool,
     /// The roots asked for, and where the loop starts: with
     /// `[casscf] earlier_input`, its directory.
     nroots: usize,
@@ -248,7 +250,7 @@ impl Step<MainBus> for CasscfStep {
         mem_budget::<Self>(
             shared,
             budget,
-            (space, None),
+            (space, None, false),
             (options.nroots, options.start, options.earlier_input.clone()),
         )
     }

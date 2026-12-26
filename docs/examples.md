@@ -34,6 +34,7 @@ A run writes its files into `fbf_output`, beside the config.
 | Closed-shell DF-EOM-EE-CCSD singlet excitation energies over the DF-CCSD amplitudes, by Davidson | `eom_ccsd.toml` |
 | DF-CASCI over the RHF or ROHF orbitals, an active space by index, the lowest roots of the molecule's spin | `casci.toml` |
 | DF-RASCI: the CASCI over a restricted active space, RAS1, RAS2 and RAS3 at most `max_holes` holes in RAS1 and `max_electrons` electrons in RAS3 | `rasci.toml` |
+| Core-excited states from a DF-RASSCF ground state: the DF-RASCI under `min_holes`, its transition dipoles | `hexs_ground.toml`, then `hexs.toml` |
 | State-specific, state-averaged and dynamically weighted DF-RASSCF: the CASSCF over a restricted active space, with the rotations across its subspaces, from the RHF or ROHF orbitals or an earlier run's | `rasscf.toml`, `rasscf_sa.toml`, `rasscf_dw.toml` |
 | State-specific, state-averaged and dynamically weighted DF-CASSCF from the RHF or ROHF orbitals, or from an earlier run's, an active space by index | `casscf.toml`, `casscf_sa.toml`, `casscf_dw.toml` |
 | Analytic nuclear gradient of a state-specific DF-CASSCF over the SCF's own fit, from the RHF or ROHF orbitals | `casscf_gradient.toml` |

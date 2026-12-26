@@ -17,7 +17,7 @@ use super::record::{held, record, report, set_record};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::registry::Table;
-use crate::steps::casci::rasci::over;
+use crate::steps::casci::rasci::{holds_ras1, over};
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::overlap::OverlapStep;
@@ -26,14 +26,14 @@ use crate::steps::selection::Space;
 use crate::steps::{Entry, StepKind, check_file};
 
 /// `rasscf.json`'s name.
-const RECORD: &str = "rasscf.json";
+pub(crate) const RECORD: &str = "rasscf.json";
 /// The canonical orbitals' file, `n_ao × n_ao`, which `[rasscf] start =
 /// "input"` and `[rasci] start = "input"` read.
 pub(crate) const ORBITALS: &str = "rasscf_orbitals.npy";
 /// The canonical orbital energies' file, `n_ao`.
 const ORBITAL_ENERGIES: &str = "rasscf_orbital_energies.npy";
 /// The roots' CI vectors' file, `dim × nroots`, `dim` the space's.
-const CI: &str = "rasscf_ci.npy";
+pub(crate) const CI: &str = "rasscf_ci.npy";
 /// The roots' 1-RDMs' file, `nroots × ncas × ncas`, `ncas` the sum of
 /// `ras`.
 const RDM1: &str = "rasscf_rdm1.npy";
@@ -47,8 +47,8 @@ const BESIDE: [&str; 7] = [
 
 /// The RASSCF (`[rasscf]`), the run's method:
 /// [`CasscfStep`](super::CasscfStep)'s body, its stages, its scratch and
-/// its files, over the restricted space of `[rasscf] ras`, `max_holes`
-/// and `max_electrons` ([`fb_mcscf::ras::Spec`]): the strings of each
+/// its files, over the restricted space of `[rasscf] ras`, `min_holes`,
+/// `max_holes` and `max_electrons` ([`fb_mcscf::ras::Spec`]): the strings of each
 /// spin by class and the CI vectors over the space's blocks in the full
 /// layout, the pairs with the active–active ones across the subspaces
 /// (`docs/rasscf.md`, "The space", "The pairs", "The loop"), state-specific
@@ -96,12 +96,13 @@ impl Step<MainBus> for RasscfStep {
         let options = shared.options::<Self>();
         let (space, spec) = options.over(&shared.config, &shared.dims)?;
         let roots = (options.nroots, options.start, None);
-        mem_budget::<Self>(shared, budget, (space, Some(spec)), roots)
+        let over = (space, Some(spec), options.hold_ras1);
+        mem_budget::<Self>(shared, budget, over, roots)
     }
 
     /// [`CasscfStep`](super::CasscfStep)'s stages over the space, a start
     /// from `input` read from `rasscf_orbitals.npy` and `rasscf_ci.npy`
-    /// and held to `rasscf.json`'s spec where `input` holds it.
+    /// and held to `rasscf.json`'s space where `input` holds it.
     ///
     /// # Errors
     /// [`CasscfStep`](super::CasscfStep)'s.
@@ -214,9 +215,18 @@ pub struct RasscfTable {
     /// The most holes in RAS1, α and β together: required when n1 > 0,
     /// refused when n1 = 0.
     pub max_holes: Option<usize>,
+    /// The fewest holes in RAS1, α and β together: 1 for the states with a
+    /// hole in its 1s, 2 for those with two, `max_holes` then up to the most
+    /// RAS1 holds. Default 0, no lower limit; above 0 it needs `hold_ras1`.
+    pub min_holes: usize,
     /// The most electrons in RAS3, α and β together: required when
     /// n3 > 0, refused when n3 = 0.
     pub max_electrons: Option<usize>,
+    /// Whether RAS1's orbitals are the start's, every pair of theirs left
+    /// out of the optimization (`docs/rasscf.md`, "The pairs"). Default
+    /// false; refused when n1 = 0, required when `min_holes` > 0, whose
+    /// minimum over RAS1's rotations is no core-hole state.
+    pub hold_ras1: bool,
     /// The active electrons, as `[casscf] nelecas`. Required.
     pub nelecas: Option<usize>,
     /// The active orbitals' 0-based indices in the start's order, the sum
@@ -245,7 +255,8 @@ pub struct RasscfTable {
     /// Where the orbitals and the CI start, as `[casscf] start`, `"input"`
     /// an earlier `[rasscf]` run's `rasscf_orbitals.npy` and
     /// `rasscf_ci.npy`, held, where `input` holds its `rasscf.json`, to
-    /// this table's space and spec. Default `"scf"`.
+    /// this table's space and `ras`; at other limits or `nroots` than that
+    /// record's, its orbitals alone. Default `"scf"`.
     pub start: CasscfStart,
     /// Whether the `rasscf` step reads its files from the run's input
     /// instead of doing its work. Default false; refused beside `start =
@@ -262,7 +273,9 @@ impl Default for RasscfTable {
         RasscfTable {
             ras: None,
             max_holes: None,
+            min_holes: 0,
             max_electrons: None,
+            hold_ras1: false,
             nelecas: None,
             active: Vec::new(),
             nroots: 1,
@@ -279,11 +292,13 @@ impl Default for RasscfTable {
 }
 
 impl RasscfTable {
-    /// The active space and its spec the table names over `dims`' SCF
-    /// ([`over`]).
+    /// The active space and spec named over `dims`' SCF ([`over`], [`holds_ras1`]).
     pub(crate) fn over(&self, config: &Config, dims: &Dims) -> Result<(Space, ras::Spec)> {
-        let limits = (self.ras, self.max_holes, self.max_electrons);
-        over::<RasscfStep>(config, dims, limits, (self.nelecas, &self.active))
+        let holes = (self.min_holes, self.max_holes);
+        let limits = (self.ras, holes, self.max_electrons);
+        let (space, spec) = over::<RasscfStep>(config, dims, limits, (self.nelecas, &self.active))?;
+        holds_ras1(config, &spec, self.hold_ras1)?;
+        Ok((space, spec))
     }
 
     /// The loop's options.
@@ -322,7 +337,7 @@ impl Table for RasscfTable {
     /// above 0 ([`DynamicWeights::new`]); `conv_tol` or `conv_tol_grad` not above 0 and `max_cycle` of 0; and
     /// `start = "input"` beside `load`, with no `input` or with a file of
     /// it missing or of another shape, or beside a `rasscf.json` of another
-    /// space or spec; `InvalidConfig` naming the key.
+    /// space or `ras`; `InvalidConfig` naming the key.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<RasscfStep>() {
             return Ok(());
@@ -375,8 +390,10 @@ impl Table for RasscfTable {
                 )));
             };
             check_file(input, ORBITALS, &[dims.n_ao, dims.n_ao], refused)?;
-            check_file(input, CI, &[dim, self.nroots], refused)?;
-            held(RasscfStep::TABLE, &input.join(RECORD), &space, Some(&spec))?;
+            let over = (Some(&spec), self.nroots);
+            if held(RasscfStep::TABLE, &input.join(RECORD), &space, over)? {
+                check_file(input, CI, &[dim, self.nroots], refused)?;
+            }
         }
         Ok(())
     }

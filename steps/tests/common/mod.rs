@@ -653,6 +653,28 @@ pub fn fresh_output(name: &str) -> PathBuf {
     dir
 }
 
+/// `input` for `examples/hexs.toml`: what `[rasci] start = "input"` and
+/// `transition_dipoles` check at setup of `examples/hexs_ground.toml`'s
+/// output, over arrays of zeros.
+pub fn hexs_input() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dry/hexs_ground")
+}
+
+/// A copy of [`hexs_input`] in a directory `name`, its `rasscf.json`
+/// through `edit`.
+pub fn hexs_input_with(name: &str, edit: impl FnOnce(&mut serde_json::Value)) -> PathBuf {
+    let dir = fresh_output(name);
+    std::fs::create_dir(&dir).unwrap();
+    for file in ["rasscf_orbitals.npy", "rasscf_ci.npy"] {
+        std::fs::copy(hexs_input().join(file), dir.join(file)).unwrap();
+    }
+    let text = std::fs::read_to_string(hexs_input().join("rasscf.json")).unwrap();
+    let mut record = serde_json::from_str(&text).unwrap();
+    edit(&mut record);
+    std::fs::write(dir.join("rasscf.json"), record.to_string()).unwrap();
+    dir
+}
+
 /// The round trip of step `S` through its `files` (`docs/step_files.md`,
 /// "The round-trip tests"), the helper every step's round-trip test calls.
 /// `text` is a config over `tests/data`'s geometries whose last table is
