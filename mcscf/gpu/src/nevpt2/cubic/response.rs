@@ -9,7 +9,7 @@
 //!   coordinates' span, [`project`], and the parts' [`Host`] arrays.
 //! - `parts`: N's adjoint and [`one_root`] over the projected Cartesians.
 
-mod calls;
+pub(in crate::nevpt2::cubic) mod calls;
 pub(in crate::nevpt2::cubic) mod cartesian;
 mod parts;
 mod spans;

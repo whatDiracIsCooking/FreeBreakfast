@@ -16,14 +16,16 @@ use fb_integrals::df_eri::EriDims;
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::cubic::qd_body;
 use crate::nevpt2::cubic::response::Pc;
-use crate::nevpt2::cubic_product::qd_sc_cubic_product_scratch;
+use crate::nevpt2::cubic_product::{qd_pc_cubic_product_scratch, qd_sc_cubic_product_scratch};
 use crate::nevpt2::cubic_response::qd_pairs_share::qd_pairs_share_scratch;
 use crate::nevpt2::cubic_response::qd_solve::qd_solve_scratch;
 use crate::nevpt2::cubic_response::qd_z_share::qd_z_share_scratch;
 use crate::nevpt2::cubic_response::rho_share::rho_share_scratch;
-use crate::nevpt2::hessian_product::{product_len, qd_sc_hessian_product_scratch};
+use crate::nevpt2::hessian_product::{
+    product_len, qd_pc_hessian_product_scratch, qd_sc_hessian_product_scratch,
+};
 use crate::nevpt2::sc::Batch;
-use crate::nevpt2::{qd_adjoint, sc_adjoint, zc};
+use crate::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint, zc};
 use crate::orbital_pairs::Pairs;
 use crate::zvector::BlockSpans;
 use crate::{adjoint_xy, derivative, fock, third_derivative};
@@ -83,20 +85,11 @@ pub struct Spans {
     pub(super) h_end: Span<f64>,
     pub(super) h_io: Span<f64>,
     host_work: usize,
-}
-
-/// The refusal of what the QD response does not take: PC.
-///
-/// # Errors
-/// `Unsupported` naming it.
-pub(super) fn supported(name: &str, pc: Option<Pc>) -> Result<()> {
-    if pc.is_some() {
-        return Err(Error::unsupported(format!(
-            "{name}: a QD state's cubic under PC-NEVPT2 is not built; use [nevpt2] contraction = \
-             \"sc\""
-        )));
-    }
-    Ok(())
+    /// PC's floor and walks' work, none under SC; its walks' status on
+    /// gpu0 and its pinned end.
+    pub(super) pc: Option<Pc>,
+    pub(super) info: Span<i32>,
+    pub(super) h_info: Span<i32>,
 }
 
 impl Spans {
@@ -107,7 +100,7 @@ impl Spans {
     /// `room` bytes; `name` the caller's, for the errors.
     ///
     /// # Errors
-    /// `Unsupported` under PC, past a 32-bit extent, or where not one
+    /// `Unsupported` past a 32-bit extent, or where not one
     /// coordinate's product or not one line of the body fits `room`; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, the
     /// scratch queries' and [`qd_body::Spans::new`]'s.
     #[allow(
@@ -121,7 +114,6 @@ impl Spans {
         (weights, k): (&[f64], usize),
         (room, pc, name): (u64, Option<Pc>, &str),
     ) -> Result<Spans> {
-        supported(name, pc)?;
         let (n, q, a, nc) = (dims.n_ao, dims.n_aux, f.counts.act, f.counts.core);
         let (m, x, r) = (f.n_mo(), 3 * n_atom, weights.len());
         let (m2, qm2) = (m * m, q * m * m);
@@ -140,7 +132,10 @@ impl Spans {
         let ny = r * dim;
         let per = count + ny + r * (r - 1) / 2;
         let run_len = product_len(f, ny) + ny;
-        let product = |w: usize| qd_sc_hessian_product_scratch(f, &sigma, r, w, BATCH);
+        let product = |w: usize| match pc {
+            None => qd_sc_hessian_product_scratch(f, &sigma, r, w, BATCH),
+            Some(pc) => qd_pc_hessian_product_scratch(f, &sigma, r, w, (BATCH, pc.lwork)),
+        };
         #[allow(
             clippy::disallowed_methods,
             reason = "a few widths, at most k, on the host"
@@ -162,12 +157,17 @@ impl Spans {
         let pairs = qd_pairs_share_scratch(&sigma, a, r);
         let (solve, solve_host, solve_work) = qd_solve_scratch(f, &sigma, r);
         let phi = zc::adjoint_scratch(f, r, &sigma);
-        let walks = qd_adjoint::adjoint_scratch(
-            f,
-            dim,
-            sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(&f.counts, BATCH)?,
-        )?;
-        let cubic = qd_sc_cubic_product_scratch(f, &sigma, r, BATCH)?;
+        let (cubic, walks) = match pc {
+            None => (
+                qd_sc_cubic_product_scratch(f, &sigma, r, BATCH)?,
+                sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(&f.counts, BATCH)?,
+            ),
+            Some(Pc { lwork, .. }) => (
+                qd_pc_cubic_product_scratch(f, &sigma, r, (BATCH, lwork))?,
+                pc_adjoint::pc_effective_hamiltonian_adjoint_scratch(&f.counts, r, BATCH, lwork)?,
+            ),
+        };
+        let walks = qd_adjoint::adjoint_scratch(f, dim, walks)?;
         let work = [
             own,
             rho.0,
@@ -215,6 +215,7 @@ impl Spans {
         let line = device.span(cubic.0);
         let h_line = pinned.span(cubic.1.max(1));
         let work = device.span(work.into_iter().fold(0, usize::max));
+        let (info, h_info) = (device.span(1), pinned.span(1));
         let ao = x * n * n;
         let h_first = [3 * q * q, ao, ao, ao].map(|l| pinned.span(l));
 
@@ -291,6 +292,9 @@ impl Spans {
             host_work: [product_work, solve_work, phi.2, cubic.2, body_ends.2]
                 .into_iter()
                 .fold(0, usize::max),
+            pc,
+            info,
+            h_info,
         })
     }
 
@@ -394,22 +398,5 @@ impl Host {
             total: heap(x3),
             next: heap(x3),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// PC is refused by name, SC is not.
-    #[test]
-    fn pc_is_refused_by_name() {
-        let pc = Pc {
-            floor: 1e-8,
-            lwork: 1,
-        };
-        let refused = supported("step", Some(pc)).unwrap_err().to_string();
-        assert!(refused.contains("PC-NEVPT2"), "{refused}");
-        assert!(supported("step", None).is_ok());
     }
 }

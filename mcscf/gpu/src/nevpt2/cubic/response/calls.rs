@@ -22,11 +22,11 @@ use crate::nevpt2::{pc_adjoint, sc_adjoint};
 
 /// PC's walks' floor and work, the products' pool and the walks' status
 /// on gpu0 and its pinned end; none under SC.
-pub(super) struct PcEnds<'a, 'l> {
-    pub(super) pc: Pc,
-    pub(super) pool: &'a HeldPool,
-    pub(super) info: &'a mut DeviceScratch<'l, i32>,
-    pub(super) h_info: &'a mut Option<PinnedScratch<'l, i32>>,
+pub(in crate::nevpt2::cubic) struct PcEnds<'a, 'l> {
+    pub(in crate::nevpt2::cubic) pc: Pc,
+    pub(in crate::nevpt2::cubic) pool: &'a HeldPool,
+    pub(in crate::nevpt2::cubic) info: &'a mut DeviceScratch<'l, i32>,
+    pub(in crate::nevpt2::cubic) h_info: &'a mut Option<PinnedScratch<'l, i32>>,
 }
 
 /// The point the products take: h and B over every orbital, the root and
@@ -208,7 +208,7 @@ pub(super) fn cubic_product(
 /// `rows` (`k × 3 n_atom`): a pair recorded along any Cartesian x with
 /// Q_ix nonzero is coordinate i's, its f^(A) and split Σ_x Q_ix of the
 /// recorded ones, as the Hessian's degenerate terms take them.
-pub(super) fn coordinate_records(
+pub(in crate::nevpt2::cubic) fn coordinate_records(
     records: &[Degenerate],
     rows: &[f64],
     n_x: usize,

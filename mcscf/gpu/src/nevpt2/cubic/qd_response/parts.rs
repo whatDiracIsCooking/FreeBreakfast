@@ -14,15 +14,15 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
 
-use super::spans::{BATCH, RootSpans};
-use super::{GPU0, Host, Inputs as RunInputs, expand, up};
+use super::calls::{At, cubic_product};
+use super::spans::RootSpans;
+use super::{GPU0, Host, Inputs as RunInputs, PcEnds, expand, up};
 use crate::adjoint_xy::Skeleton;
 use crate::derivative::Point as DerivativePoint;
 use crate::df_cubic::K2Inputs;
 use crate::fock::{self, Matrices};
 use crate::hessian_response::Columns;
 use crate::nevpt2::cubic::qd_body::{self, qd_body};
-use crate::nevpt2::cubic_product::qd_sc_cubic_product;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::zvector::rotating_pairs;
@@ -76,7 +76,7 @@ pub(super) struct Tenants<'l> {
 )]
 #[allow(
     clippy::too_many_arguments,
-    reason = "the run's inputs, the point's, the tenants, the operators, the ends, the parts and the host arrays"
+    reason = "the run's inputs, the point's, the tenants, the operators, the ends, PC's, the parts and the host arrays"
 )]
 pub(super) fn parts<'l>(
     held: &mut Held<'_>,
@@ -89,6 +89,7 @@ pub(super) fn parts<'l>(
         &mut Option<PinnedScratch<'l, f64>>,
         &mut [f64],
     ),
+    mut pc: Option<&mut PcEnds<'_, '_>>,
     mut out: [&mut [f64]; 12],
     h: &mut Host,
 ) -> Result<f64> {
@@ -290,20 +291,20 @@ pub(super) fn parts<'l>(
                  l: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
                  g: &mut PartMut<'_, f64>|
      -> Status {
-        qd_sc_cubic_product(
-            gpu,
+        let at = At {
             f,
-            (h_mo, b_mo),
-            (spare, i.strings),
-            (weights, vectors),
-            (run.w, i.zc),
-            BATCH,
-            (l.0, l.1, l.2, None),
-            g,
+            integrals: (h_mo, b_mo),
+            average: (weights, vectors),
+            wz: (run.w, i.zc),
+            strings: i.strings,
+        };
+        cubic_product(
+            gpu,
+            at,
+            (spare, l, g),
             (&mut h_line, work),
-            &mut line,
+            (&mut line, pc.as_deref_mut()),
         )
-        .map(|_| ())
     };
     // The body adds onto the parts.
     out.iter_mut().for_each(|p| p.fill(0.0));

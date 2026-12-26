@@ -1,18 +1,22 @@
 //! `fb_mcscf::nevpt2::cubic::qd_response` (tier 4; `docs/nevpt2_cubic.md`,
 //! "A QD state", "The bars"): the QD pieces in order, from the Hessian's
-//! kept tangents to the body's parts, at the harness's unequal-weight
-//! point under SC, every Cartesian a coordinate, in one plan.
+//! kept tangents to the body's parts, at the harness's points, unequal
+//! weights under SC and PC and equal ones under PC (at
+//! `point::PC_FLOOR`), every Cartesian a coordinate, in one plan each. The
+//! sets are `qd_<unequal|equal>_*_<sc|pc>`'s.
 //!
-//! - **b^A** against `qd_unequal_b_sc` within twice its bar, every row.
-//! - **The multiplier responses**: z^c,A against
-//!   `qd_unequal_responses_zcx_from_b_sc` within twice its bar, and (Z,
-//!   {z_r}, Θ)^A against `qd_unequal_responses_zx_sc` within twice its bar
-//!   plus ‖A⁻¹‖ τ, `nevpt2_cubic_qd_solve_device`'s bars; every column's
-//!   unreduced residual under τ.
-//! - **Check (a)**, along `qd_unequal_total_sc`'s two rows: the parts'
+//! - **b^A** against `_b` within twice its bar, every row.
+//! - **The multiplier responses**: z^c,A against `_responses_zcx_from_b`
+//!   and at equal weights ζ^A against `_responses_zetax`, each within twice
+//!   its bar, and (Z, {z_r}, Θ)^A against `_responses_zx` within twice its
+//!   bar plus ‖A⁻¹‖ τ, `nevpt2_cubic_qd_solve_device`'s bars; every
+//!   column's unreduced residual under τ.
+//! - **Check (a)**, along `_total`'s two rows: the parts'
 //!   sum, at the function's own b^A and responses, and k = 3 against aᵀ
 //!   R(v) b less eq. qd3's terms, within twice R(v)'s bar and the pair
-//!   bound, plus S. N's k = 3 is the library's (`adjoint_xyz`), which has
+//!   bound, plus S and under PC the kept span's, the row's `extra` and
+//!   ε / kept of the total's largest element, as
+//!   `nevpt2_cubic_qd_body_device`'s. N's k = 3 is the library's (`adjoint_xyz`), which has
 //!   no bar; the relaxed density's is the committed row, `df_cubic`'s
 //!   being the skeleton step's, its bar added.
 //!   `nevpt2_cubic_qd_body_device` runs the body at the committed
@@ -40,6 +44,8 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::nevpt2::cubic::accumulate;
 use fb_mcscf::nevpt2::cubic::qd_body;
 use fb_mcscf::nevpt2::cubic::qd_response::{Host, Inputs, Lagrangian, Report, Spans, qd_response};
+use fb_mcscf::nevpt2::cubic::response::Pc;
+use fb_mcscf::nevpt2::cubic_product::qd_pc_cubic_product_pool;
 use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::{adjoint_xy, df_cubic, exy, hessian_explicit, sa_terms};
@@ -51,6 +57,7 @@ use crate::nevpt2_cubic_qd_solve_device::worst;
 use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 
 use common::nevpt2_cubic::b::inactive_pairs;
+use common::nevpt2_cubic::point::PC_FLOOR;
 use common::nevpt2_cubic::qd::body_probe;
 use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::straight::PAIRS;
@@ -66,7 +73,7 @@ const TAU: f64 = 1e-10;
 const ROOM: u64 = 2 << 30;
 
 /// What the plan takes: the point's C₀, weights and CP columns, the kept
-/// stacks and the SC state.
+/// stacks and the state.
 struct Extra {
     c: Vec<f64>,
     weights: Vec<f64>,
@@ -82,6 +89,14 @@ struct Got {
     z: Vec<f64>,
     parts: [Vec<f64>; 12],
     report: Report,
+}
+
+/// PC's floor and walks' work, none under SC.
+fn pc(e: &Extra, lwork: usize) -> Option<Pc> {
+    (e.qd.contraction == Contraction::Pc).then_some(Pc {
+        floor: PC_FLOOR,
+        lwork,
+    })
 }
 
 struct ProbeOutput {
@@ -149,7 +164,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             at,
             (&f, &sets),
             (&e.weights, k),
-            (ROOM, None, "the probe"),
+            (ROOM, pc(e, s.lwork), "the probe"),
         )?;
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), &e.weights)?
             .started_at(e.c.clone())
@@ -184,9 +199,13 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             ),
             work: vec![0.0; spans.host_work()],
             pool: HeldPool::new(
-                (qd_sc_hessian_product_pool(&f.counts, r))
-                    .map(|l| budget.heap(l))
-                    .collect(),
+                (match e.qd.contraction {
+                    Contraction::Sc => qd_sc_hessian_product_pool(&f.counts, r).collect(),
+                    Contraction::Pc => qd_pc_cubic_product_pool(&f.counts, r).collect::<Vec<_>>(),
+                })
+                .into_iter()
+                .map(|l| budget.heap(l))
+                .collect(),
             ),
             spans: Some((spans, body)),
             got: Mutex::new(None),
@@ -263,7 +282,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     metric: part(metric, 0, q * q),
                     average: (&e.weights, &p.energies, part(&p.roots, 0, ny)),
                     solve: (&eps, TAU),
-                    kept: (e.stacks.each_ref().map(|v| &v[..]), &rows),
+                    kept: (e.stacks.each_ref().map(|v| &v[..]), &rows, &[]),
                     w: &e.qd.w,
                     lagrangian: Lagrangian {
                         zc: &e.qd.zc,
@@ -301,7 +320,12 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                             v_x.fill(0.0);
                         },
                         |reports: &[_]| {
-                            assert_eq!(reports.len(), k, "a report a coordinate");
+                            let own = if e.qd.contraction == Contraction::Sc {
+                                k
+                            } else {
+                                0
+                            };
+                            assert_eq!(reports.len(), own, "a report a coordinate under SC");
                             Ok(())
                         },
                     ),
@@ -336,7 +360,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 
 /// b^A and the multiplier responses against their committed sets (the
 /// module's doc).
-fn check_responses(p: &Point, got: &Got) {
+fn check_responses(p: &Point, (at, t): (&str, &str), got: &Got) {
     let (m, n3) = (p.water.n_mo, p.coordinates());
     let per = got.z.len() / n3;
     let oo = inactive_pairs(m, (p.water.n_core, p.water.n_act));
@@ -352,8 +376,8 @@ fn check_responses(p: &Point, got: &Got) {
             };
         }
     }
-    let (_, want) = read_in("qd_unequal_b", "qd_unequal_b_sc.npy");
-    let (_, bar) = read_in("qd_unequal_b", "qd_unequal_b_sc_error_bar.npy");
+    let (_, want) = read_in(&format!("{at}_b"), &format!("{at}_b_{t}.npy"));
+    let (_, bar) = read_in(&format!("{at}_b"), &format!("{at}_b_{t}_error_bar.npy"));
     println!(
         "|b^A − the harness's| at most {:.2e} of twice the bar",
         worst("b^A", &b, (&want, &bar), 0.0)
@@ -365,48 +389,73 @@ fn check_responses(p: &Point, got: &Got) {
         println!("column {x}: unreduced residual {r:.3e} after {k} products");
         assert!(*r <= TAU, "column {x}'s residual {r:e}");
     }
-    let set = "qd_unequal_responses";
+    let set = &format!("{at}_responses");
     let inverse_norm = Manifest::read(set).doc["record"]["operator"]["inverse_norm"]
         .as_f64()
         .expect("‖A⁻¹‖");
-    let (_, zcx) = read_in(set, &format!("{set}_zcx_from_b_sc.npy"));
+    let (_, zcx) = read_in(set, &format!("{set}_zcx_from_b_{t}.npy"));
     let (want, bar) = zcx.split_at(zcx.len() / 2);
     let zc = worst("z^c,A", &got.zc, (want, bar), 0.0);
-    let (_, zx) = read_in(set, &format!("{set}_zx_sc.npy"));
+    // At equal weights the set's columns have no pair, its ζ^A their own.
+    let mut mine = got.z.clone();
+    let mut zeta = 0.0;
+    if at == "qd_equal" {
+        let (_, zetax) = read_in(set, &format!("{set}_zetax_{t}.npy"));
+        let (want, bar) = zetax.split_at(zetax.len() / 2);
+        let pairs = want.len() / n3;
+        let slots = |range: std::ops::Range<usize>| -> Vec<f64> {
+            (got.z.chunks(per))
+                .flat_map(|c| c[range.clone()].to_vec())
+                .collect()
+        };
+        zeta = worst("ζ^A", &slots(per - pairs..per), (want, bar), 0.0);
+        mine = slots(0..per - pairs);
+    }
+    let (_, zx) = read_in(set, &format!("{set}_zx_{t}.npy"));
     let (want, bar) = zx.split_at(zx.len() / 2);
-    let z = worst("(Z, {z_r}, Θ)^A", &got.z, (want, bar), inverse_norm * TAU);
+    let z = worst("(Z, {z_r}, Θ)^A", &mine, (want, bar), inverse_norm * TAU);
     println!(
-        "|the responses − the harness's| at most {zc:.2e} (z^c,A) of twice the bar and {z:.2e} \
+        "|the responses − the harness's| at most {zc:.2e} (z^c,A) and {zeta:.2e} (ζ^A) of twice the bar and {z:.2e} \
          ((Z, {{z_r}}, Θ)^A) of twice the bar plus ‖A⁻¹‖ τ"
     );
 }
 
 /// Check (a) (the module's doc).
-fn check_total(p: &Point, got: &Got) {
+fn check_total(p: &Point, (at, t): (&str, &str), qd: &Qd, got: &Got) {
     let n = p.coordinates();
-    let qd = &p.qd[0];
     let k3 = k3_at(p, qd);
     let mut total = vec![0.0; n.pow(3)];
     let own = got.parts.each_ref().map(|part| &part[..]);
     accumulate(&own, &mut total, n);
-    let (dirs, v) = (
-        directions(p),
-        Reference::read_case("qd_unequal_", qd.contraction).direction,
-    );
-    let (shape, rows) = read_in("qd_unequal_total", "qd_unequal_total_sc.npy");
+    let reference = Reference::read_case(&format!("{at}_"), qd.contraction);
+    let (dirs, v) = (directions(p), reference.direction);
+    let kept = match qd.contraction {
+        Contraction::Sc => 0.0,
+        Contraction::Pc => f64::EPSILON / reference.least_kept.expect("PC's kept span"),
+    };
+    let largest = total.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    let one = |x: &[f64]| x.iter().map(|v| v.abs()).sum::<f64>();
+    let set = format!("{at}_total");
+    let (shape, rows) = read_in(&set, &format!("{set}_{t}.npy"));
     assert_eq!(shape, [PAIRS.len(), COLUMNS], "the total's rows");
-    let extra = Manifest::read("qd_unequal_total").doc["record"]["sc"]["extra"]
+    let extra = Manifest::read(&set).doc["record"][t]["extra"]
         .as_f64()
-        .expect("the rows' S");
-    let (_, relaxed) = read_in("qd_unequal_skeleton", "qd_unequal_skeleton_relaxed_sc.npy");
+        .expect("the rows' S and kept terms");
+    let (_, relaxed) = read_in(
+        &format!("{at}_skeleton"),
+        &format!("{at}_skeleton_relaxed_{t}.npy"),
+    );
     let mut past = Vec::new();
     for (row, (&(i, j), line)) in PAIRS.iter().zip(rows.chunks(COLUMNS)).enumerate() {
         let d = [&dirs[i][..], &dirs[j][..], &v[..]];
-        let at = SKELETON.0 + row;
-        let (relaxed, relaxed_bar) = (relaxed[at], relaxed[SKELETON.1 + at]);
+        let column = SKELETON.0 + row;
+        let (relaxed, relaxed_bar) = (relaxed[column], relaxed[SKELETON.1 + column]);
         let mine = contract(&total, d) + contract(&k3, d) + relaxed;
         let want = line[REFERENCE.0] - line[EIGENVALUE.0];
-        let bar = 2.0 * (line[REFERENCE.1] + line[EIGENVALUE.1]) + relaxed_bar + extra;
+        let bar = 2.0 * (line[REFERENCE.1] + line[EIGENVALUE.1])
+            + relaxed_bar
+            + extra
+            + kept * largest * one(d[0]) * one(d[1]) * one(d[2]);
         let table: Vec<String> = (NAMES.iter().zip(&own))
             .map(|(name, part)| format!("{name} {:+.9e}", body_probe::along(part, d)))
             .collect();
@@ -424,7 +473,37 @@ fn check_total(p: &Point, got: &Got) {
     assert!(past.is_empty(), "past their bars: {past:#?}");
 }
 
-/// The module's three checks, one plan and N's k = 3's.
+/// The module's three checks at `p`, its fixtures' prefix `at`, under
+/// `contraction`: one plan and N's k = 3's.
+fn check(p: &Point, at: &str, contraction: Contraction) {
+    let start = Instant::now();
+    let t = match contraction {
+        Contraction::Sc => "sc",
+        Contraction::Pc => "pc",
+    };
+    let qd = (p.qd.iter().find(|q| q.contraction == contraction)).expect("the state");
+    let r = &p.responses;
+    let extra = Extra {
+        c: p.water.c.clone(),
+        weights: p.weights.clone(),
+        cp: [r.z_o.clone(), r.z_c.clone(), r.theta.clone()],
+        stacks: stacks(p),
+        qd: qd.clone(),
+    };
+    let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
+    let plan = water::run_on(water, p.case.bases, Probe, extra);
+    let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
+    let got = got.expect("the probe ran");
+    println!(
+        "{at} {t}: the plan, {:.1} s; {:?}",
+        start.elapsed().as_secs_f64(),
+        got.report
+    );
+    check_responses(p, (at, t), &got);
+    check_total(p, (at, t), qd, &got);
+    println!("{at} {t}: done in {:.1} s", start.elapsed().as_secs_f64());
+}
+
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_response_meets_the_committed_responses_and_the_energies_at_unequal_weights_sc() {
@@ -432,29 +511,25 @@ fn the_qd_response_meets_the_committed_responses_and_the_energies_at_unequal_wei
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let start = Instant::now();
-    let p = Point::unequal();
-    let qd = p.qd[0].clone();
-    assert_eq!(qd.contraction, Contraction::Sc, "the point's first state");
-    let r = &p.responses;
-    let extra = Extra {
-        c: p.water.c.clone(),
-        weights: p.weights.clone(),
-        cp: [r.z_o.clone(), r.z_c.clone(), r.theta.clone()],
-        stacks: stacks(&p),
-        qd,
-    };
-    let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
-    println!("the point: {:.1} s", start.elapsed().as_secs_f64());
-    let plan = water::run_on(water, p.case.bases, Probe, extra);
-    let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
-    let got = got.expect("the probe ran");
-    println!(
-        "the plan: {:.1} s; {:?}",
-        start.elapsed().as_secs_f64(),
-        got.report
-    );
-    check_responses(&p, &got);
-    check_total(&p, &got);
-    println!("done in {:.1} s", start.elapsed().as_secs_f64());
+    check(&Point::unequal(), "qd_unequal", Contraction::Sc);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_response_meets_the_committed_responses_and_the_energies_at_unequal_weights_pc() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&Point::unequal(), "qd_unequal", Contraction::Pc);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_response_meets_the_committed_responses_and_the_energies_at_equal_weights_pc() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&Point::equal(), "qd_equal", Contraction::Pc);
 }
