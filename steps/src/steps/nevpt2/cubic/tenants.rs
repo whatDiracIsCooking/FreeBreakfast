@@ -18,7 +18,7 @@ use fb_mcscf::nevpt2::cubic::{one_root, qd_body, qd_response};
 
 use crate::bus::Shared;
 use crate::steps::casscf::CasscfStep;
-use crate::steps::casscf::hessian::layout_weights;
+use crate::steps::casscf::cubic::average;
 use crate::steps::eri::EriStep;
 use crate::steps::nevpt2::response::tenants::{self as point, layout_past};
 use crate::steps::selection::Space;
@@ -67,9 +67,15 @@ impl Bodies {
 /// point's, and PC's walks' over its largest basis, `max(n_act³, 2
 /// n_act²)`, as `nevpt2_response`'s), PC's floor `[hessian] pc_floor`
 /// ([`HessianTable::floor`]), each batch the widest within `[eri]
-/// mem_per_gpu` (unset, [`DEFAULT_MEM_PER_GPU`]).
+/// mem_per_gpu` (unset, [`DEFAULT_MEM_PER_GPU`]). `converged` are the
+/// CASSCF's weights, where `compute` has them: the tenants keep those they
+/// are laid out at and average by them, and at dynamic weights
+/// `mem_budget` knows distinct ones alone. The extents read no more of the
+/// weights than which pairs rotate, every one at those and at converged
+/// ones [`average`] does not refuse, so the two layouts are one size.
 ///
 /// # Errors
+/// [`average`]'s;
 /// [`Spans::new`]'s or at a QD state
 /// [`qd_response::Spans::new`](fb_mcscf::nevpt2::cubic::qd_response::Spans::new)'s,
 /// the scratch query's, [`layout_past`]'s and
@@ -78,6 +84,7 @@ pub(super) fn layout(
     shared: &Shared,
     (space, sets): (&Space, &(StringSet, StringSet)),
     (f, k): (&Functional, usize),
+    converged: Option<&[f64]>,
     mut lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Tenants> {
     let dims = &shared.dims;
@@ -103,9 +110,8 @@ pub(super) fn layout(
         let spans = Bodies::One(spans, body);
         return Ok(Tenants { spans, point, pc });
     }
-    // At dynamic weights distinct ones, every pair rotating as at the
-    // converged.
-    let (weights, _) = layout_weights(shared)?;
+    let average = average(shared, converged)?;
+    let weights = average.map_or_else(|| Vec::from([1.0]), |average| average.weights);
     let start = (&mut device, &mut pinned);
     let spans = qd_response::Spans::new(start, at, (f, sets), (&weights, k), room)?;
     let mut point = layout_past(shared, space, sets, pc.is_some(), lwork, (device, pinned))?;
@@ -113,4 +119,54 @@ pub(super) fn layout(
     let body = spans.body(past, at, (f, sets), &weights)?;
     let spans = Bodies::Qd(spans, body);
     Ok(Tenants { spans, point, pc })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use fb_core_gpu::budget::Backing;
+    use fb_core_gpu::flow::Bus;
+
+    use super::layout;
+    use crate::Config;
+    use crate::bus::MainBus;
+    use crate::steps::nevpt2::response::tenants::functional;
+    use crate::steps::nevpt2::tenants::space;
+
+    /// The layout at converged dynamic weights is the plan's in bytes, on
+    /// gpu0 and past it, near-equal ones and one at its floor among them,
+    /// and is refused where two agree or one is under it: the plan never
+    /// budgets less than `compute` carves.
+    #[test]
+    fn the_layout_at_the_converged_weights_is_the_plans_size() {
+        let text = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"sto-3g\"\n\
+                    [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[casscf]\nncas = 2\nnelecas = 2\n\
+                    nroots = 2\ndynamic_weights_beta = 3.0\n[nevpt2]\nquasi_degenerate = true\n\
+                    contraction = \"sc\"\n[cubic]\n";
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let config = Config::parse(text, &examples).expect("the config parses");
+        let bus = MainBus::setup(config, Backing::Dry).expect("setup");
+        let shared = bus.shared();
+        let (space, sets) = space(shared).expect("the active space");
+        let f = functional(shared, &space);
+        let bytes = |converged: Option<&[f64]>| {
+            let k = 3 * shared.dims.n_atom;
+            let t = layout(shared, (&space, &sets), (&f, k), converged, |n| {
+                Ok(4 * n * n)
+            })?;
+            Ok::<_, fb_core::error_handling::Error>((
+                t.point.device.bytes(),
+                t.point.pinned.bytes(),
+                t.spans.others(),
+            ))
+        };
+        let plan = bytes(None).expect("the plan's");
+        for w in [0.4, 0.5 - 1e-6, 1.000_001e-6] {
+            assert_eq!(bytes(Some(&[1.0 - w, w])).expect("its own"), plan, "{w}");
+        }
+        for w in [0.5, 0.0, 1e-9] {
+            assert!(bytes(Some(&[1.0 - w, w])).is_err(), "{w} is refused");
+        }
+    }
 }

@@ -495,8 +495,9 @@ refused before either side runs.
 transposed solve, `qd_dynamic::body` in `qd_body`'s place, and in b^A's
 x rows the weights' share (`qd_weight_share`)
 Σ_s (ρ_s + q_s) D_A g_s + Σ_s q̇^A_s g_s + Σ_r ẇ^A_r ∂_x(z·g_r),
-q = W′ᵀ b, its CI rows off every root, ½ [K(Z), G_r] on its orbital rows and none
-on κ_oo's: Z's share takes D_A g_SA = 0, at fixed ω −Σ_r ẇ^A_r g_r. The parts keep the ẇ products with D g_r apart
+q = W′ᵀ b, its CI rows off every root, ½ [K(Z), G_r] on its orbital rows
+and none on κ_oo's: Z's share takes D_A g_SA = 0, at fixed ω
+−Σ_r ẇ^A_r g_r. The parts keep the ẇ products with D g_r apart
 (`dynamic_cross`) from eq. dw3's rank-`nroots` ones (`dynamic_third`).
 
 **The body's CASSCF side** (`qd_dynamic::casscf`) takes every scalar
