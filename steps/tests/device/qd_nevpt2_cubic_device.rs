@@ -404,7 +404,7 @@ fn the_record(
     past
 }
 
-/// The message of `config`'s refusal, `Numerical`, into `output`: no cubic
+/// The text of `config`'s refusal, `Numerical`, into `output`: no cubic
 /// step ran, and nothing of the cubic's is written.
 fn refused(mut config: Config, output: &str) -> String {
     let start = std::time::Instant::now();
@@ -420,7 +420,8 @@ fn refused(mut config: Config, output: &str) -> String {
         fb_core::error_handling::ErrorKind::Numerical,
         "{error}"
     );
-    let message = error.message.clone();
+    // The step is in the context, past the message.
+    let message = error.to_string();
     assert!(message.contains("nevpt2_hessian_response"), "{message}");
     for file in ["cubic.npy", "cubic.json"] {
         assert!(!dir.join(file).exists(), "{file} beside a refusal");
