@@ -57,9 +57,9 @@
 //! - the group with `z_terms` at a zero equal pair's θ^x, and that less
 //!   the CI chart's multipliers too (`zeta_shifts`' part of `zeta_hessian`,
 //!   and `chart_multipliers`' term by `Second::term`), and with those
-//!   multipliers alone out: each term is under the bar, so each of the
-//!   three misses by more than ten times the group's own miss, at every
-//!   counted triple.
+//!   multipliers alone out: each term is under the bar, so the three are
+//!   told from the whole at [`GROUP_FLOOR`]: the group is within it and
+//!   each of the three past it, at every counted triple.
 //!
 //! **Inputs**, plain stacks along the fixtures' own at each point
 //! (`<qd_unequal|qd_equal>`): the CP columns x^A, Θ at every pair
@@ -147,6 +147,13 @@ const CAS: (usize, usize, usize) = (3, 2, 11);
 /// The response's residual τ, every column's (the one-root
 /// `nevpt2_cubic_multiplier_z_device`'s).
 const TAU: f64 = 1e-10;
+/// What tells the Lagrangian's group from one with a term out at equal
+/// weights, hartree/bohr³. The group's own miss is the committed k = 3
+/// rows' rounding: `relaxed` less `root` at steps of 0.75 to 2 times
+/// their 2⁻⁷ scatters about its even fit in h by up to 1.1e-6 a D(2⁻⁷),
+/// 4/3 of it in R, against 1e-7 of `qd_equal_third`'s rows and 1e-10 from
+/// run to run. The floor is 2.7 of that; the least term out is 9.6e-6.
+const GROUP_FLOOR: f64 = 4e-6;
 /// The harness's step at equal weights, bohr: `qd_equal_multiplier`'s,
 /// 2⁻⁹.
 pub(crate) const H: f64 = 1.0 / 512.0;
@@ -1185,23 +1192,34 @@ fn equal_side(k: usize) {
                  {control:e}, its bar {side_bar:e} and own miss {miss:e}"
             ));
         }
+        let own = (group - want).abs();
+        if own > GROUP_FLOOR {
+            past.push(format!(
+                "{contraction:?} {triple:?}: the Lagrangian's group off {own:e}, past the floor \
+                 {GROUP_FLOOR:e} its controls are told from it by"
+            ));
+        }
         for (what, left) in [
             ("no equal pair's θ in z_terms", still_group),
             ("none of the chart's terms", unshifted),
             ("neither", neither),
         ] {
-            if (left - want).abs() <= 10.0 * (group - want).abs() {
+            let out = (left - want).abs();
+            println!(
+                "{contraction:?} {triple:?}: with {what} {:.1} floors, its own miss {:.2}",
+                out / GROUP_FLOOR,
+                own / GROUP_FLOOR
+            );
+            if out <= GROUP_FLOOR {
                 past.push(format!(
-                    "{contraction:?} {triple:?}: with {what} the group misses by only {:e}, \
-                     its own miss {:e}",
-                    (left - want).abs(),
-                    (group - want).abs()
+                    "{contraction:?} {triple:?}: with {what} the group misses by only {out:e}, \
+                     within the floor {GROUP_FLOOR:e}"
                 ));
             }
         }
         for (what, miss, bar) in [
             ("the side", miss, side_bar),
-            ("the Lagrangian's group", (group - want).abs(), bar),
+            ("the Lagrangian's group", own, bar),
         ] {
             if miss > bar {
                 past.push(format!(

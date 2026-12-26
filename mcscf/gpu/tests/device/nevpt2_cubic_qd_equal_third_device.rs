@@ -3,10 +3,17 @@
 //! state", "The bars"): L[W^P]'s third derivative at fixed multipliers
 //! along the one parametrization at the equal-weight QD point, each term
 //! apart, SC and PC, its set `qd_equal_third`, by `qd_unequal_third`'s
-//! array, steps, check (a), ladder and guard
+//! array, check (a), ladder and guard
 //! (`nevpt2_cubic_qd_unequal_third_device.rs`'s module doc), over
 //! `qd_equal_point.json`.
 //!
+//! - **The steps**: L's and E^corr\[W^P\]'s are `qd_unequal_third`'s. A
+//!   term no perturber's norm enters takes the step of its least error bar,
+//!   1.375 σ / h³ + 60 |b| h⁴ for D(s) = D₀ + a s² + b s⁴, b read off
+//!   ladders at 2⁻⁹, so a bound: their spreads are mostly rounding. The
+//!   largest of the three triples' bars is least at 1.5 · 2⁻⁹ for E_ρ
+//!   ([`H_RHO`]) and between 2.5 and 4 times 2⁻⁹ for the others, flat at 3
+//!   ([`H_CAS`]). At these steps the bars are still mostly rounding.
 //! - **The pairs' terms**: every pair is an equal one, so no Θ enters,
 //!   the pairs' coefficient is the point's ζ_sr alone (its rounding Σ
 //!   |ζ_sr| times |E_ρ|, `qd::third::rounding`), and each corner's roots
@@ -42,10 +49,13 @@ use common::water::Contraction;
 const SET: &str = "qd_equal_third";
 /// PC's step on L and E^corr, bohr: 2⁻¹¹.
 const H_PC: f64 = 1.0 / 2048.0;
-/// The step of the terms no perturber's norm enters (E_ρ, Z·g_SA, the
-/// roots' and the pairs' terms, ⟨z^c, f^SA⟩), bohr: 2⁻⁹, the one-root
-/// set's, PC's dropped counts the point's at 4h along a + b + c.
-const H_CAS: f64 = 1.0 / 512.0;
+/// E_ρ's step, bohr: 3 · 2⁻¹⁰, the module's "The steps".
+const H_RHO: f64 = 3.0 / 1024.0;
+/// The step of the other terms no perturber's norm enters (Z·g_SA, the
+/// roots' and the pairs' terms, ⟨z^c, f^SA⟩), bohr: 3 · 2⁻⁹, twice
+/// [`H_RHO`], so that the two ladders share two rungs. PC's dropped counts
+/// are the point's at 4h along every corner.
+const H_CAS: f64 = 3.0 / 512.0;
 /// The ladder's ratio, 4 within a fifth.
 const RATIO: (f64, f64) = (4.0, 0.8);
 /// The gradient's own error beside the difference's, hartree/bohr: the
@@ -61,6 +71,8 @@ const GUARD: f64 = 1e-8;
 const COLUMNS: [&str; 6] = ["value", "error", "ratio", "d_h", "d_2h", "d_4h"];
 /// The terms SC's near-null perturbers enter: L and E^corr.
 const PERTURBED: [usize; 2] = [0, 2];
+/// E_ρ, in `TERMS`.
+const E_RHO: usize = 1;
 
 /// The point, timed.
 fn point() -> Point {
@@ -104,10 +116,11 @@ fn least_width(p: &Point, lines: &[Vec<f64>]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// Each term's step along a triple under `c` (`qd_unequal_third`'s "The
-/// steps"), SC's least width over its corners' lines `w`.
+/// Each term's step along a triple under `c` (the module's "The steps"),
+/// SC's least width over its corners' lines `w`.
 fn steps(c: Contraction, w: f64) -> [f64; 7] {
     let mut out = [H_CAS; 7];
+    out[E_RHO] = H_RHO;
     for t in PERTURBED {
         out[t] = match c {
             Contraction::Pc => H_PC,
