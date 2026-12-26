@@ -46,7 +46,7 @@
 
 use crate::common::fd;
 use crate::relaxed_hessian_device::{
-    Case, ENERGY_BAR, Probe, Reference, STEP, check, data, references, run,
+    Case, Displace, ENERGY_BAR, Probe, Reference, STEP, check, data, references, run,
 };
 use fb_core::primitives::max_abs;
 
@@ -144,7 +144,8 @@ fn reference_at(names: &[&str], at: At) -> Reference {
         n_core: size("ncore"),
         n_act: size("ncas"),
         active: sizes("ras"),
-        limits: Some((size("max_holes"), size("max_electrons"))),
+        limits: Some((0, size("max_holes"), size("max_electrons"))),
+        hold_ras1: false,
         n_alpha: nelec[0],
         n_beta: nelec[1],
         cases: Vec::new(),
@@ -229,7 +230,7 @@ fn reference_at(names: &[&str], at: At) -> Reference {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_ras_relaxed_hessian_is_positive_and_the_relaxed_gradients_derivative() {
-    check(&run(reference(), false), TEST, |name| {
+    check(&run(reference(), Displace::No), TEST, |name| {
         fd::read(TEST, &TAKEN, name)
     });
 }
@@ -246,7 +247,7 @@ fn writes_the_difference_references() {
         return;
     }
     let started = std::time::Instant::now();
-    let plan = run(reference(), true);
+    let plan = run(reference(), Displace::Directions);
     println!("the run took {:.1} s", started.elapsed().as_secs_f64());
     fd::write(
         TEST,
@@ -263,7 +264,7 @@ fn writes_the_difference_references() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_response_at_the_scf_orbitals_is_positive_off_the_roots() {
-    let plan = run(reference_at(&[START], At::Start), false);
+    let plan = run(reference_at(&[START], At::Start), Displace::No);
     let r = &plan.bus().shared.reference;
     let (case, got) = (&r.cases[0], &plan.output(Probe).got[0]);
     for (root, (e, want)) in got.energies.iter().zip(&case.energies).enumerate() {

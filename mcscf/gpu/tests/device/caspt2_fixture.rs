@@ -392,7 +392,7 @@ pub(crate) fn spec_of(c: &serde_json::Value) -> ras::Spec {
     let nelec = (at(&c["nelecas"], 0), at(&c["nelecas"], 1));
     let holes = (ras[0] > 0).then(|| size("max_holes"));
     let electrons = (ras[2] > 0).then(|| size("max_electrons"));
-    ras::Spec::new(ras, nelec, holes, electrons).expect("the record's spec")
+    ras::Spec::new(ras, nelec, (0, holes), electrons).expect("the record's spec")
 }
 
 /// B (`(Q, p, q)` Fortran) and h (`m × m` Fortran) of `m` orbitals and

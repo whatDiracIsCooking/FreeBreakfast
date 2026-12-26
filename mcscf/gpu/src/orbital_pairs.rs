@@ -36,6 +36,11 @@
 //! q active, p in [nocc, nmo):   ncore (nmo − ncore) + (q − ncore)(nmo − nocc) + (p − nocc)
 //! ```
 //!
+//! **A held RAS1** ([`Pairs::holding_ras1`]; `docs/rasscf.md`, "The
+//! pairs") leaves out every pair with an orbital of the first active
+//! subspace: its own block, and its rows of the core's, which then start
+//! past it. Nothing else of the order changes.
+//!
 //! It is PySCF's `uniq_var_indices` mask read in column-major order, where
 //! PySCF's own packing reads it row-major: a comparison with PySCF matches
 //! pairs by (p, q), not by position ([`Pairs::position`]).
@@ -67,6 +72,12 @@ use crate::OP_T;
 /// assert_eq!(ras.position(3, 2), Some(14));
 /// assert_eq!(ras.position(5, 2), Some(16));
 /// assert_eq!(ras.position(4, 3), None); // within RAS2
+///
+/// // RAS1 held: the core's 2 · 6 rows past it, and RAS2's 2 · 4.
+/// let held = ras.holding_ras1();
+/// assert_eq!(held.count(), 12 + 8);
+/// assert_eq!((held.position(2, 0), held.position(5, 2)), (None, None));
+/// assert_eq!(held.position(3, 0), Some(0));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pairs {
@@ -74,6 +85,8 @@ pub struct Pairs {
     ncore: usize,
     /// The active subspaces' sizes in order, trailing ones 0.
     active: [usize; MAX_SUBSPACES],
+    /// Whether the first active subspace's pairs are left out.
+    holds_ras1: bool,
 }
 
 /// The most active subspaces: RAS1, RAS2 and RAS3 (`docs/rasscf.md`, "Out
@@ -131,12 +144,59 @@ impl Pairs {
             nmo,
             ncore,
             active: sizes,
+            holds_ras1: false,
         })
+    }
+
+    /// These pairs less every one with an orbital of the first active
+    /// subspace, RAS1, which no rotation over the pairs left moves (the
+    /// module's doc).
+    #[must_use]
+    pub fn holding_ras1(self) -> Pairs {
+        Pairs {
+            holds_ras1: true,
+            ..self
+        }
+    }
+
+    /// The orbitals, `nmo`.
+    #[must_use]
+    pub fn nmo(&self) -> usize {
+        self.nmo
+    }
+
+    /// The core orbitals.
+    #[must_use]
+    pub fn ncore(&self) -> usize {
+        self.ncore
+    }
+
+    /// The active orbitals, every subspace's.
+    #[must_use]
+    pub fn nact(&self) -> usize {
+        self.active.iter().sum()
+    }
+
+    /// The active subspaces' sizes in order, trailing ones 0.
+    pub(crate) fn active(&self) -> [usize; MAX_SUBSPACES] {
+        self.active
+    }
+
+    /// Whether RAS1 is held ([`Pairs::holding_ras1`]).
+    pub(crate) fn holds_ras1(&self) -> bool {
+        self.holds_ras1
+    }
+
+    /// Whether a pair is across two active subspaces.
+    pub(crate) fn crosses_subspaces(&self) -> bool {
+        let nocc = self.ncore + self.nact();
+        (self.blocks().iter().skip(1)).any(|b| b.cols > 0 && b.row < nocc)
     }
 
     /// The number of pairs, the sum over the spaces `[s, t)` of
     /// `(t − s)(nmo − t)`: the packed vector's length. One subspace's is
-    /// `ncore (nmo − ncore) + ncas (nmo − nocc)`.
+    /// `ncore (nmo − ncore) + ncas (nmo − nocc)`. RAS1 held, its term and
+    /// its `ncore n1` rows of the core's are not in it.
     #[must_use]
     pub fn count(&self) -> usize {
         self.blocks().iter().map(|b| b.rows * b.cols).sum()
@@ -144,7 +204,7 @@ impl Pairs {
 
     /// The packed position of the pair `(p, q)`, `p > q` (the module's
     /// formula); `None` for a pair within one space, an active subspace
-    /// among them, for `p ≤ q` and for an orbital past `nmo`.
+    /// among them, for one of a held RAS1, for `p ≤ q` and for an orbital past `nmo`.
     #[must_use]
     pub fn position(&self, p: usize, q: usize) -> Option<usize> {
         self.blocks().into_iter().find_map(|b| {
@@ -221,7 +281,8 @@ impl Pairs {
 
     /// The packed order's blocks of the full matrix, a space each but the
     /// virtuals: the core columns' rows past the core, then each active
-    /// subspace's columns' rows past it; an empty space's block is empty.
+    /// subspace's columns' rows past it; an empty space's block is empty,
+    /// and so is a held RAS1's, whose rows the core's start past.
     fn blocks(&self) -> [Block; 1 + MAX_SUBSPACES] {
         let mut blocks = [Block {
             row: 0,
@@ -231,19 +292,27 @@ impl Pairs {
             at: 0,
         }; 1 + MAX_SUBSPACES];
         let (mut col, mut at) = (0, 0);
-        for (b, cols) in blocks
+        for (space, (b, size)) in blocks
             .iter_mut()
             .zip([self.ncore].iter().chain(&self.active))
+            .enumerate()
         {
-            let row = col + cols;
+            let end = col + size;
+            // A held RAS1: past its rows in the core's block, no column in
+            // its own.
+            let (row, cols) = match (self.holds_ras1, space) {
+                (true, 0) => (end + self.active[0], *size),
+                (true, 1) => (end, 0),
+                _ => (end, *size),
+            };
             *b = Block {
                 row,
                 rows: self.nmo - row,
                 col,
-                cols: *cols,
+                cols,
                 at,
             };
-            (col, at) = (row, at + b.rows * b.cols);
+            (col, at) = (end, at + b.rows * b.cols);
         }
         blocks
     }

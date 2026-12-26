@@ -1825,6 +1825,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/sa_points_device.rs`: `the_equal_weight_sa3_reaches_its_committed_point`; representatives `h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc`.
 - `mcscf/gpu/tests/device/sa_terms_transition_device.rs`: `transition_moves_with_its_orbitals_as_fock_rotated_and_is_z_c_at_the_point`; representatives `z_c_at_every_pair_agrees_with_the_rotating_pairs_layout`.
 - `mcscf/gpu/tests/device/solve_device.rs`: `the_cc_pvdz_cases_reach_pyscfs_df_casscf`, `the_nh2_doublet_average_reaches_pyscfs_df_casscf`, `the_nh2_doublet_average_at_unequal_weights_reaches_pyscfs_df_casscf`; representatives `h2o_631g_reaches_pyscfs_df_casscf`, `the_ch2_triplet_average_reaches_pyscfs_df_casscf`.
+- `mcscf/gpu/tests/device/solve_hexs_device.rs`: `ammonias_core_hole_reaches_its_minimum`; representatives `waters_core_hole_reaches_its_minimum`.
 - `mcscf/gpu/tests/device/solve_ras_device.rs`: `the_ammonia_cation_doublet_reaches_its_minimum`, `the_ammonia_two_root_average_reaches_its_minimum`; representatives `the_ammonia_singlet_reaches_its_minimum`, `the_ammonia_two_root_average_holds_its_minimum`.
 - `mcscf/gpu/tests/device/zeta_terms_device.rs`: `zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.
 - `mcscf/gpu/tests/device/zeta_terms_k0_device.rs`: `lll_is_the_third_difference_of_t_along_its_lines`; representatives `zeta_xx_blocks_on_sa2_are_ts_mixed_differences`.

@@ -64,6 +64,7 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::unpack_lower;
+use fb_core::testing::max_abs_diff;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
@@ -88,6 +89,9 @@ const CONV_TOL_GRAD: f64 = 1e-9;
 /// The recomputed energy against the loop's, and γ's sum against the
 /// weighted γ.
 const REBUILT_BAR: f64 = 1e-10;
+/// A held RAS1's orbitals against the start's (`docs/rasscf.md`, "The
+/// bars").
+const HELD_BAR: f64 = 1e-10;
 /// ⟨S²⟩ against S(S+1): the CI's own slack.
 const SPIN_BAR: f64 = 1e-6;
 /// Dynamic weights against the reference's: a weight moves by at most β
@@ -150,13 +154,21 @@ pub(crate) struct Case {
     pub(crate) electrons: (usize, usize),
     /// The restricted space, `None` for a CAS.
     pub(crate) ras: Option<ras::Spec>,
+    /// Whether RAS1's orbitals are held at the start's.
+    pub(crate) hold_ras1: bool,
 }
 
 impl Case {
-    /// The active subspaces' sizes in order: `[n_act]` for a CAS.
-    fn active(&self) -> Vec<usize> {
-        self.ras
-            .map_or(vec![self.n_act], |spec| spec.ras().to_vec())
+    /// The pairs the solve is over.
+    fn pairs(&self) -> Result<Pairs> {
+        let Some(spec) = self.ras else {
+            return Pairs::new(self.n_mo, self.n_core, self.n_act);
+        };
+        let pairs = Pairs::with_subspaces(self.n_mo, self.n_core, &spec.ras())?;
+        Ok(match self.hold_ras1 {
+            true => pairs.holding_ras1(),
+            false => pairs,
+        })
     }
 }
 
@@ -232,6 +244,7 @@ fn case(name: &str) -> Case {
         n_act,
         electrons,
         ras: None,
+        hold_ras1: false,
     }
 }
 
@@ -429,6 +442,8 @@ struct SolveOutput {
     strings_staging: Option<PinnedBuf<u64>>,
     slab: Vec<f64>,
     solution: Option<Solution>,
+    /// The orbitals the solve returned, canonicalized over a space.
+    end: Vec<f64>,
     /// The rebuild's energy and ‖g‖, and the solve's seconds.
     rebuilt: (f64, f64),
     seconds: f64,
@@ -467,7 +482,7 @@ impl SolveS {
                 pinned,
                 &s.dims,
                 sets,
-                (r.n_mo, r.n_core, spec),
+                (r.n_mo, r.n_core, spec, r.hold_ras1),
                 roots,
                 lwork,
             ),
@@ -501,7 +516,7 @@ impl Step<Run> for SolveS {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let r = &s.case;
         let (m, a, roots) = (r.n_mo, r.n_act, r.weights.len());
-        let count = Pairs::with_subspaces(m, r.n_core, &r.active())?.count();
+        let count = r.pairs()?.count();
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         // The tables after the step's other tenants, which may need the
         // start of gpu0's region; sized by a sigma laid out apart.
@@ -535,6 +550,7 @@ impl Step<Run> for SolveS {
             slab: vec![f64::NAN; q * a * m],
             spans: Some(spans),
             solution: None,
+            end: Vec::new(),
             rebuilt: (f64::NAN, f64::NAN),
             seconds: 0.0,
             tables: Some(tables),
@@ -559,8 +575,8 @@ impl Step<Run> for SolveS {
         let mut work = tables.work.carve(lease);
         let r = &s.case;
         let (n, m, a) = (s.dims.n_ao, r.n_mo, r.n_act);
-        let subspaces = r.active();
-        let count = Pairs::with_subspaces(m, r.n_core, &subspaces)?.count();
+        let pairs = r.pairs()?;
+        let count = pairs.count();
         let dim = sigma.dim(CiLayout::Full);
         let block = dim * r.weights.len();
         let manager = &view.read(EriS).manager;
@@ -615,6 +631,7 @@ impl Step<Run> for SolveS {
         if r.ras.is_some() {
             tenants.canonicalize(held, &mut out.c, &mut vec![0.0; m])?;
         }
+        (out.end, staging) = download_at(held.gpu(0).stream(), &out.c, (0, n * m), staging)?;
 
         // The rebuild at the solution's C with its CI, nothing of the loop's.
         let mut into = ActiveSpaceInto {
@@ -657,7 +674,7 @@ impl Step<Run> for SolveS {
             (&s.dims, &s.basis),
             held,
             (part(&out.h, 0, n * n), part(&out.c, 0, n * m), m),
-            (r.n_core, &subspaces),
+            &pairs,
             (e_core, &into),
             (part(&out.gamma, 0, a * a), part(&out.gamma2, 0, a.pow(4))),
             (&mut out.fock_scratch, staging),
@@ -865,6 +882,15 @@ pub(crate) fn check_case(name: &str, case: Case, share: Option<f64>) {
         (energy - sol.energy).abs() <= REBUILT_BAR,
         "{name}: the rebuilt energy"
     );
+
+    // A held RAS1's orbitals are the start's.
+    if let Some(spec) = r.ras.filter(|_| r.hold_ras1) {
+        let n = r.c.len() / r.n_mo;
+        let held = n * r.n_core..n * (r.n_core + spec.ras()[0]);
+        let off = max_abs_diff(&out.end[held.clone()], &r.c[held]);
+        println!("{name}: RAS1's orbitals moved by {off:.2e}");
+        assert!(off <= HELD_BAR, "{name}: RAS1 moved by {off:e}");
+    }
 
     // Each root's γ sums at the weights to the weighted one.
     let a2 = r.n_act * r.n_act;

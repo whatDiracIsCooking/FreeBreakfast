@@ -113,6 +113,50 @@ fn pack_then_unpack_is_the_identity_over_subspaces() {
     }
 }
 
+/// RAS1 held at (nmo, ncore) = (12, 2) over [2, 3, 2], [1, 4, 0] and with
+/// RAS1 or the core empty: the packed order is the one of all the pairs
+/// with every pair of a RAS1 orbital taken out, `count` is
+/// `n_core (n2 + n3 + n_virt) + n2 (n3 + n_virt) + n3 n_virt`, and `unpack`
+/// then `pack` is the identity, κ zero over RAS1: all exact. With RAS1
+/// empty they are all the pairs.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pack_then_unpack_is_the_identity_with_ras1_held() {
+    fb_core_gpu::check_library().unwrap();
+    let ledger = testing::ledger(&[0]).unwrap();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let nmo = 12;
+    for (ncore, active) in [
+        (2, [2, 3, 2]),
+        (2, [1, 4, 0]),
+        (2, [0, 3, 2]),
+        (0, [2, 3, 2]),
+    ] {
+        let all = Pairs::with_subspaces(nmo, ncore, &active).unwrap();
+        let held = all.holding_ras1();
+        let [n1, n2, n3] = active;
+        let virtuals = nmo - ncore - n1 - n2 - n3;
+        assert_eq!(
+            held.count(),
+            ncore * (n2 + n3 + virtuals) + n2 * (n3 + virtuals) + n3 * virtuals
+        );
+        let ras1 = ncore..ncore + n1;
+        // The pairs left, in the order of all of them.
+        let mut left: Vec<(usize, usize)> = (0..nmo)
+            .flat_map(|q| (0..nmo).map(move |p| (p, q)))
+            .filter(|(p, q)| all.position(*p, *q).is_some())
+            .filter(|(p, q)| !ras1.contains(p) && !ras1.contains(q))
+            .collect();
+        left.sort_by_key(|&(p, q)| all.position(p, q));
+        let shape = format!("(nmo, ncore, active) = ({nmo}, {ncore}, {active:?}), RAS1 held");
+        round_trip(&budget, &gpu, &held, nmo, &shape, |p, q| {
+            left.iter().position(|&pair| pair == (p, q))
+        });
+    }
+}
+
 /// One subspace is `Pairs::new`: the same pairs, count and position for
 /// every (p, q); the subspace formula agrees with the CASSCF's; empty
 /// subspaces add no pair; and more than three subspaces is `Unsupported`,
