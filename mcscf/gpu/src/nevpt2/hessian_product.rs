@@ -234,6 +234,13 @@
 //! exponential parametrization does not have. A partner is passed to the
 //! walk, which scores it.
 //!
+//! **The raw ẏ**, Σ_r ẏ_r c_rᵀ's own ẏ_r before K* takes it, is the tangent
+//! of every root's raw ȳ_r along (ḣ, Ḃ, u, ẇ). Along an orthonormal path of
+//! the roots, where c_s·ċ_r = −c_r·ċ_s and so u = ċ, it is the CI part of
+//! N″ t, the first-order adjoint the cubic's 𝔞^C takes
+//! (`docs/nevpt2_cubic.md`, eq. nabc); a product given room for it past its
+//! fields keeps it there.
+//!
 //! **The weight slot** ẇ rides the QD body and Φ^SA's stencil, whose line
 //! is (B + t Ḃ, c + t u, w + t ẇ): Φ^SA is linear in w through γ_SA, so its
 //! adjoint stays a polynomial of degree four on the line and the stencil is
@@ -4228,7 +4235,9 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
 /// directions: every ḣ̄ (`n_mo²` each), then every Λ̇, ẏ (every root's,
 /// root r's at `r n_det`), Ẋ and Ȧ, ḣ̄ and Λ̇ in [`sc_adjoint`]'s layouts, ẏ
 /// in the generators' image (the module's "The QD product"), Ẋ and Ȧ
-/// [`source_tangent`]'s. It returns [`qd_adjoint()`]'s result, Φ^SA, each
+/// [`source_tangent`]'s, and, where `product` holds `n n_det` doubles a
+/// direction past them, every raw ẏ, laid as ẏ is (the module's "The raw
+/// ẏ"). It returns [`qd_adjoint()`]'s result, Φ^SA, each
 /// direction's [`QdEmptyReport`] and ṗ (the module's "The QD product").
 /// The host end and `work` hold
 /// [`qd_sc_hessian_product_scratch`]'s; the directions are taken in chunks
@@ -4288,11 +4297,11 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
     "each direction's ẇ sums to 0, so the weights stay an average"
 )]
 #[debug_requires(
-    eq!(
-        product.len(),
-        directions.0.len() / h_mo.len() * product_len(f, vectors.len())
-    ),
-    "product holds every direction's"
+    [0, directions.2.len()].map(|raw| {
+        directions.0.len() / h_mo.len() * product_len(f, vectors.len()) + raw
+    })
+    .contains(&product.len()),
+    "product holds every direction's fields, and every raw ẏ or none"
 )]
 #[allow(
     clippy::too_many_arguments,
@@ -4363,7 +4372,9 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut ht, mut rest) = split_at_mut(product, count * m2);
     let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
     let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
-    let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
+    let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
+    let (mut at, mut raw) = split_at_mut(&mut rest, count * m2);
+    let raws = !raw.is_empty();
     let sizes = (m2, bq, ny);
     #[allow(clippy::disallowed_methods, reason = "a report a direction")]
     let mut reports = Vec::with_capacity(count);
@@ -4392,6 +4403,8 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 &mut part_mut(&mut xt, k * m2, width * m2),
                 &mut part_mut(&mut at, k * m2, width * m2),
             ),
+            raws.then(|| part_mut(&mut raw, k * ny, width * ny))
+                .as_mut(),
             (&mut *host, &mut *work),
             scratch,
             (
@@ -4545,9 +4558,10 @@ fn root_set_terms(n: usize, [s, gd, gy, gu, py]: [&[f64]; 5]) -> [Vec<f64>; 4] {
 }
 
 /// One chunk of a QD product's directions, each with its partner where
-/// `partners` is not empty (the directions' weight slot beside them), into the chunk's fields of the product, the
-/// pair walk backwards and its second order `walks`: the second given,
-/// beside the value's and the direction's [`QdBuilt`], the partner's. It
+/// `partners` is not empty (the directions' weight slot beside them), into
+/// the chunk's fields of the product and `raw`, the raw ẏ where the caller
+/// holds it, the pair walk backwards and its second order `walks`: the
+/// second given, beside the value's and the direction's [`QdBuilt`], the partner's. It
 /// returns [`qd_adjoint()`]'s result, Φ^SA and each direction's report.
 #[allow(
     clippy::too_many_arguments,
@@ -4580,6 +4594,7 @@ fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
         &mut PartMut<'_, f64>,
         &mut PartMut<'_, f64>,
     ),
+    raw: Option<&mut PartMut<'_, f64>>,
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
     (walk, mut hvp): (
@@ -4721,6 +4736,7 @@ fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
         (&mut h_bar, &mut lambda, &mut y),
         (&mut w_act, &mut moved, &mut gram),
         (ht, lt, yt, xt, at),
+        raw,
         (&s, dims),
         &mut p_dot,
         (host, work),
@@ -4803,9 +4819,9 @@ fn qd_generators<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// "The QD product"): Φ^SA's adjoint onto h̄, Λ and ȳ, its tangent onto
 /// the product's Λ̇ and ẏ and its share of ṗ onto `p_dot`, the builders'
 /// value and tangents read from `value` and `tangents` at `outputs`
-/// doubles a set, X's and A's tangents at the sums, and every ẏ taken to
-/// the root set's terms over `u`, the directions' generators, `s` the
-/// roots' overlaps. It returns Φ^SA.
+/// doubles a set, X's and A's tangents at the sums, and every ẏ, copied to
+/// `raw` where it is given, taken to the root set's terms over `u`, the
+/// directions' generators, `s` the roots' overlaps. It returns Φ^SA.
 ///
 /// # Errors
 /// [`zc::adjoint`]'s, Φ^SA's tangent's and [`source_tangent`]'s; a gemm's,
@@ -4847,6 +4863,7 @@ fn qd_tail<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut PartMut<'_, f64>,
         &mut PartMut<'_, f64>,
     ),
+    raw: Option<&mut PartMut<'_, f64>>,
     (s, dims): (&[f64], (i32, i32)),
     p_dot: &mut [f64],
     (host, work): (&mut Option<H>, &mut [f64]),
@@ -4908,6 +4925,9 @@ fn qd_tail<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (&mut *xt, &mut *at),
     )?;
 
+    if let Some(raw) = raw {
+        gpu.stream().copy_device(raw, &*yt)?;
+    }
     // The root set's terms: y = K*(Σ_r ẏ_r c_rᵀ + ½ Σ_r [ȳ_r u_rᵀ −
     // (K_u ȳ_r) c_rᵀ]), as Ẏ K_ẏ + Ȳ K_ȳ + U K_u + C K_c.
     let yv = part(&*y, 0, ny);
@@ -5364,11 +5384,11 @@ where
     "each direction's ẇ sums to 0, so the weights stay an average"
 )]
 #[debug_requires(
-    eq!(
-        product.len(),
-        directions.0.len() / h_mo.len() * product_len(f, vectors.len())
-    ),
-    "product holds every direction's"
+    [0, directions.2.len()].map(|raw| {
+        directions.0.len() / h_mo.len() * product_len(f, vectors.len()) + raw
+    })
+    .contains(&product.len()),
+    "product holds every direction's fields, and every raw ẏ or none"
 )]
 #[allow(
     clippy::too_many_arguments,
@@ -5456,7 +5476,9 @@ where
     let (mut ht, mut rest) = split_at_mut(product, count * m2);
     let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
     let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
-    let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
+    let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
+    let (mut at, mut raw) = split_at_mut(&mut rest, count * m2);
+    let raws = !raw.is_empty();
     let sizes = (m2, bq, ny);
     #[allow(clippy::disallowed_methods, reason = "a direction's lifts")]
     let mut lifts = Vec::with_capacity(count);
@@ -5486,6 +5508,8 @@ where
                 &mut part_mut(&mut xt, k * m2, width * m2),
                 &mut part_mut(&mut at, k * m2, width * m2),
             ),
+            raws.then(|| part_mut(&mut raw, k * ny, width * ny))
+                .as_mut(),
             (&mut *host, &mut *work),
             &mut scratch,
             (
@@ -6391,6 +6415,7 @@ fn qd_uniform_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
         (&mut h_bar, &mut lambda, &mut y),
         (&mut w_act, &mut moved, &mut gram),
         (ht, lt, yt, xt, at),
+        None,
         (&s, dims),
         &mut p_dot,
         (host, work),

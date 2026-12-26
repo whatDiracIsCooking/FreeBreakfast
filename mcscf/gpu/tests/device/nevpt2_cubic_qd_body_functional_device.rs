@@ -11,23 +11,28 @@
 //!   `qd_adjoint` at W^P plus `zc::adjoint` at the weights and the
 //!   contraction's own z^c, as `nevpt2_cubic_qd_n_share_device`'s ȳ takes
 //!   them; each 𝔞^C N″ t_C over the raw inputs (`docs/nevpt2_cubic.md`,
-//!   eq. nabc), its ḣ̄ and Λ̇ the QD Hessian product's along t_C at W^P and
-//!   its ẏ the raw y's tangent, the five-point stencil of N's y along
-//!   (h, B, C) + s t_C at [`STEP`] (the product's ẏ is the generators'
-//!   image, not N″ t_C's); the QD product through `qd_sc_cubic_product`
+//!   eq. nabc), the QD Hessian product's ḣ̄, Λ̇ and raw ẏ along t_C at W^P;
+//!   the QD product through `qd_sc_cubic_product`
 //!   or `qd_pc_cubic_product`; and z^c,C, the committed
 //!   `qd_<point>_zcx_<sc|pc>.npy`. The skew H₂CO is C₁, so no coordinate
 //!   is projected.
-//! - **The stencil** is held to the product on the fields both give: its
-//!   ḣ̄ and Λ̇ within [`RESOLVED`] of their largest, the miss its relative
-//!   error, which the CI line carries through ẏ.
+//! - **The raw ẏ** ([`Task::Raw`], a case of its own at the unequal
+//!   point), the products' fields contracted along the straight set's
+//!   seeded direction a, by linearity the product along t_a: ẏ, ḣ̄ and Λ̇
+//!   against the five-point stencil D(s) of N's adjoint along
+//!   (h, B, C) + s t_a at s = [`STEPS`], within 2 |D(s) − D(2s)|, thirty
+//!   times D(s)'s leading truncation, plus its rounding 1.5 σ / s, 1.5 the
+//!   stencil's Σ|w| and σ the adjoint's noise, the largest element's by
+//!   its eighth difference over i s, i = −4..4. The generators'
+//!   image of the raw ẏ, K* formed densely on the host (`hessian_product`'s
+//!   "The QD product"), is the product's own ẏ within [`ROUNDOFF`] of its
+//!   largest, and the raw one is not: they part by more than ten bars.
 //! - **Check (a)**, along each of the straight set's seeded triples
 //!   (`SEEDS`, `TRIPLES`):
 //!   - (i) `skeleton_second` + `rotation` + `product` contracted, plus
 //!     `qd_<point>_skeleton_adjoint_<sc|pc>.npy`'s row (k = 3 at N's
 //!     adjoint), against `qd_<point>_third`'s `e_corr` + `phi`, within
-//!     twice their error bars, the k = 3 row's and the stencil's relative
-//!     error of the rotation part;
+//!     twice their error bars and the k = 3 row's;
 //!   - (ii) `multiplier_zc` contracted against `qd_<point>_multiplier`'s
 //!     `f` column within twice its `f_error`;
 //!   - under PC each adds ε / kept of the parts' largest element through
@@ -52,6 +57,8 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::stencil::FIRST_5;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -92,18 +99,45 @@ use common::water::{self, BATCH, Cas, Contraction, EriS, Run, Shared};
 const VISIBLE: f64 = 10.0;
 /// The directions the QD Hessian product takes at once.
 const K: usize = 4;
-/// The raw ẏ^C's stencil step.
-const STEP: f64 = 1.0 / 16384.0;
-/// The stencil's largest relative miss on ḣ̄ and Λ̇, which the product
-/// gives exactly: a sanity bound that it resolves the line.
-const RESOLVED: f64 = 1e-3;
+/// The raw ẏ's stencil steps, SC and PC: PC's adjoint along the direction
+/// is analytic over a shorter radius, its small kept eigenvalues'.
+const STEPS: (f64, f64) = (1.0 / 16384.0, 1.0 / 131_072.0);
+/// The image's round-off, relative to its largest element.
+const ROUNDOFF: f64 = 1e-12;
 /// The set whose generator writes the fixtures read here.
 const SET: &str = "qd_unequal_third";
 
-/// The plan's extra: the contraction, the state average and W^P, the
+/// What the plan computes: the body's parts, or the first-order adjoints'
+/// check along one direction at a step (the module's "The raw ẏ").
+#[derive(Clone)]
+enum Task {
+    Parts,
+    Raw(Vec<f64>, f64),
+}
+
+/// One tangent's fields ḣ̄, Λ̇ and ẏ.
+type Fields = [Vec<f64>; 3];
+
+/// [`Task::Raw`]'s: the product's fields along the direction, its ẏ raw,
+/// the product's own ẏ, N's ȳ, and N's adjoint at i s along it, i = −4..4.
+struct Raw {
+    product: Fields,
+    image: Vec<f64>,
+    y: Vec<f64>,
+    samples: Vec<Fields>,
+}
+
+/// What the plan returns, by its [`Task`].
+enum Got {
+    Parts([Vec<f64>; 4]),
+    Raw(Raw),
+}
+
+/// The plan's extra: the task, the contraction, the state average and W^P, the
 /// point's inputs and z^c, the stacks (ḣ, Ḃ, raw ċ, κ, κ_nr) and z^c,C a
 /// coordinate each.
 struct Extra {
+    task: Task,
     contraction: Contraction,
     weights: Vec<f64>,
     w: Vec<f64>,
@@ -130,7 +164,6 @@ struct Bufs {
     first: DeviceBuf<f64>,
     fd_in: [DeviceBuf<f64>; 3],
     fd_out: [DeviceBuf<f64>; 3],
-    y_raw: DeviceBuf<f64>,
     adjoint: [DeviceBuf<f64>; 3],
     w_act: DeviceBuf<f64>,
     arrays: [DeviceBuf<f64>; 2],
@@ -149,7 +182,7 @@ struct ProbeOutput {
     cas: Cas,
     spans: Option<(Spans, [Span<f64>; 2])>,
     bufs: Bufs,
-    got: Mutex<Option<([Vec<f64>; 4], f64)>>,
+    got: Mutex<Option<Got>>,
 }
 
 #[derive(Clone, Copy)]
@@ -233,7 +266,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             hessian.1,
             walk.1,
             phi.1,
-            k * product_len(&f, ny),
+            k * (product_len(&f, ny) + ny),
             qm2,
             3 * q * q,
             ny,
@@ -272,10 +305,9 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 z: dev(m2),
                 stacks: [k * m2, k * qm2, k * ny, k * m2, k * m2].map(dev),
                 zcs: dev(k * m2),
-                first: dev(k * product_len(&f, ny)),
+                first: dev(k * (product_len(&f, ny) + ny)),
                 fd_in: [m2, qm2, ny].map(dev),
                 fd_out: [m2, qm2, ny].map(dev),
-                y_raw: dev(k * ny),
                 adjoint: [m2, qm2, ny].map(dev),
                 w_act: dev(f.counts.act.pow(2)),
                 arrays: [arrays_len, bars_len].map(dev),
@@ -374,7 +406,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             println!("N's adjoint: {:.1} s", clock.elapsed().as_secs_f64());
             let clock = std::time::Instant::now();
             // 𝔞^C, the QD Hessian product along every t_C at W^P and z^c.
-            let len = k * product_len(&f, ny);
+            let (raw_at, len) = (k * product_len(&f, ny), k * (product_len(&f, ny) + ny));
             let directions = (stacks.0, stacks.1, stacks.2, None);
             let none = (
                 part(&bufs.h_mo, 0, 0),
@@ -417,35 +449,36 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     )?;
                 }
             }
-            // ẏ^C raw, N″ t_C's CI part: the five-point stencil of N's y
-            // along the straight line (h, B, C) + s t_C, beside the
-            // product's ḣ̄ and Λ̇ as a check of the stencil.
-            let largest = |v: &[f64]| v.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
-            let mut y_raw = vec![0.0; k * ny];
-            let (mut off_h, mut off_l) = (0.0_f64, 0.0_f64);
-            let product_host = download(held, &mut bufs.host, &bufs.first, len)?;
-            for c in 0..k {
-                let mut tangent = [vec![0.0; m2], vec![0.0; qm2], vec![0.0; ny]];
-                // Stays: its terms run +h, −h, +2h, −2h, not `FIRST_5`'s ascending sum.
-                for (s, wt) in [
-                    (STEP, 8.0),
-                    (-STEP, -8.0),
-                    (2.0 * STEP, -1.0),
-                    (-2.0 * STEP, 1.0),
-                ] {
-                    let moved = [
-                        (&e.h_mo, &e.stacks[0][c * m2..(c + 1) * m2]),
-                        (&e.b_mo, &e.stacks[1][c * qm2..(c + 1) * qm2]),
-                        (&e.roots, &e.stacks[2][c * ny..(c + 1) * ny]),
-                    ]
-                    .map(|(x, d)| {
-                        x.iter()
-                            .zip(d)
-                            .map(|(x, d)| x + s * d)
-                            .collect::<Vec<f64>>()
-                    });
-                    for (from, to) in moved.iter().zip(&mut bufs.fd_in) {
-                        upload(held, &mut bufs.host, from, to)?;
+            if let Task::Raw(d, step) = &e.task {
+                let fields = download(held, &mut bufs.host, &bufs.first, len)?;
+                let along = |at: usize, l: usize| -> Vec<f64> {
+                    let mut out = vec![0.0; l];
+                    for (x, w) in d.iter().enumerate() {
+                        (out.iter_mut())
+                            .zip(&fields[at + x * l..at + (x + 1) * l])
+                            .for_each(|(o, v)| *o += w * v);
+                    }
+                    out
+                };
+                let product = [along(0, m2), along(k * m2, qm2), along(raw_at, ny)];
+                let image = along(k * (m2 + qm2), ny);
+                let y = download(held, &mut bufs.host, y, ny)?;
+                // N's adjoint at (h, B, C) + s t_a.
+                let t = [(0, m2), (1, qm2), (2, ny)].map(|(field, l)| {
+                    let mut out = vec![0.0; l];
+                    for (x, w) in d.iter().enumerate() {
+                        (out.iter_mut())
+                            .zip(&e.stacks[field][x * l..(x + 1) * l])
+                            .for_each(|(o, v)| *o += w * v);
+                    }
+                    out
+                });
+                let mut at = |s: f64| -> Result<Fields> {
+                    for ((from, d), to) in
+                        ([&e.h_mo, &e.b_mo, &e.roots].into_iter().zip(&t)).zip(&mut bufs.fd_in)
+                    {
+                        let moved: Vec<f64> = from.iter().zip(d).map(|(x, d)| x + s * d).collect();
+                        upload(held, &mut bufs.host, &moved, to)?;
                     }
                     let [h_s, b_s, c_s] = &bufs.fd_in;
                     n_adjoint(
@@ -458,39 +491,30 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                         (&mut bufs.host, &mut *host_info, &mut bufs.work),
                         (&mut own, &mut *info),
                     )?;
-                    for (t, (buf, l)) in tangent
-                        .iter_mut()
-                        .zip(bufs.fd_out.iter().zip([m2, qm2, ny]))
-                    {
-                        let got = download(held, &mut bufs.host, buf, l)?;
-                        t.iter_mut()
-                            .zip(&got)
-                            .for_each(|(o, v)| *o += wt * v / (12.0 * STEP));
+                    let mut out: Fields = Default::default();
+                    for ((o, buf), l) in out.iter_mut().zip(&bufs.fd_out).zip([m2, qm2, ny]) {
+                        *o = download(held, &mut bufs.host, buf, l)?;
                     }
-                }
-                let at = |field: usize, l: usize| field + c * l;
-                off_h = (tangent[0]
-                    .iter()
-                    .zip(&product_host[at(0, m2)..at(0, m2) + m2]))
-                .fold(off_h, |o, (a, b)| o.max((a - b).abs()));
-                off_l = (tangent[1]
-                    .iter()
-                    .zip(&product_host[at(k * m2, qm2)..at(k * m2, qm2) + qm2]))
-                .fold(off_l, |o, (a, b)| o.max((a - b).abs()));
-                y_raw[c * ny..(c + 1) * ny].copy_from_slice(&tangent[2]);
+                    Ok(out)
+                };
+                let samples = (-4..=4)
+                    .map(|i| at(f64::from(i) * step))
+                    .collect::<Result<Vec<Fields>>>()?;
+                println!(
+                    "the raw ẏ's stencil: {:.1} s",
+                    clock.elapsed().as_secs_f64()
+                );
+                return Ok(Got::Raw(Raw {
+                    product,
+                    image,
+                    y,
+                    samples,
+                }));
             }
-            let stencil = (off_h / largest(&product_host[..k * m2]))
-                .max(off_l / largest(&product_host[k * m2..k * (m2 + qm2)]));
-            println!("the stencil's ḣ̄ and Λ̇ against the product's: {stencil:.2e} of their largest");
-            assert!(
-                stencil < RESOLVED,
-                "the stencil's tangent misses the product's by {stencil:e}"
-            );
-            upload(held, &mut bufs.host, &y_raw, &mut bufs.y_raw)?;
             let first = (
                 part(&bufs.first, 0, k * m2),
                 part(&bufs.first, k * m2, k * qm2),
-                part(&bufs.y_raw, 0, k * ny),
+                part(&bufs.first, raw_at, k * ny),
             );
             let adjoint = (part(h_bar, 0, m2), part(lambda, 0, qm2), part(y, 0, ny));
 
@@ -583,7 +607,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 (skeleton, rotation, product, zc_part),
             )?;
             println!("the functional: {:.1} s", clock.elapsed().as_secs_f64());
-            Ok((parts, stencil))
+            Ok(Got::Parts(parts))
         })?;
         *got.get_mut().expect("unpoisoned") = Some(seen);
         Ok(())
@@ -810,14 +834,19 @@ impl Group {
 
 /// The plan at `p`'s state `qd` over `stacks` ([`stacks`]'), z^c,C
 /// `prefix`'s: `skeleton_second`, `rotation`, `product` and
-/// `multiplier_zc`, each `n³`, and the stencil's relative miss (the
-/// module's "The inputs", "The stencil").
-pub(crate) fn probe(
-    p: &Point,
-    qd: &Qd,
-    prefix: &str,
-    stacks: &[Vec<f64>; 5],
-) -> ([Vec<f64>; 4], f64) {
+/// `multiplier_zc`, each `n³` (the module's "The inputs").
+///
+/// # Panics
+/// If the plan fails.
+pub(crate) fn probe(p: &Point, qd: &Qd, prefix: &str, stacks: &[Vec<f64>; 5]) -> [Vec<f64>; 4] {
+    match run(p, qd, prefix, stacks, Task::Parts) {
+        Got::Parts(parts) => parts,
+        Got::Raw(_) => unreachable!("the task is the parts"),
+    }
+}
+
+/// The plan of `task` at `p`'s state `qd` ([`probe`]'s arguments).
+fn run(p: &Point, qd: &Qd, prefix: &str, stacks: &[Vec<f64>; 5], task: Task) -> Got {
     let n = p.coordinates();
     let tag = match qd.contraction {
         Contraction::Sc => "sc",
@@ -825,6 +854,7 @@ pub(crate) fn probe(
     };
     let zcx = array(&format!("{prefix}zcx_{tag}.npy"));
     let extra = Extra {
+        task,
         contraction: qd.contraction,
         weights: p.weights.clone(),
         w: qd.w.clone(),
@@ -841,27 +871,34 @@ pub(crate) fn probe(
     got.expect("the probe ran")
 }
 
-/// Check (a) at `p` (the module's), its sets' files under `prefix`.
-fn check(p: &Point, prefix: &str) {
+/// ε / kept at the reference's least kept eigenvalue under PC, zero under
+/// SC.
+fn kept(prefix: &str, contraction: Contraction) -> f64 {
+    match contraction {
+        Contraction::Sc => 0.0,
+        Contraction::Pc => {
+            let least = Reference::read_case(prefix, Contraction::Pc)
+                .least_kept
+                .expect("PC's kept span");
+            f64::EPSILON / least
+        }
+    }
+}
+
+/// Check (a) at `p` under `contraction` (the module's), its sets' files
+/// under `prefix`.
+fn check(p: &Point, prefix: &str, contraction: Contraction) {
     let dirs = directions(p);
     let one = |v: &[f64]| v.iter().map(|x| x.abs()).sum::<f64>();
     let stacks = stacks(p);
-    for (qd, tag) in p.qd.iter().zip(["sc", "pc"]) {
-        let qd: &Qd = qd;
+    for (qd, tag) in (p.qd.iter().zip(["sc", "pc"])).filter(|(qd, _)| qd.contraction == contraction)
+    {
         let start = std::time::Instant::now();
-        let ([skeleton, rotation, product, multiplier_zc], stencil) = probe(p, qd, prefix, &stacks);
+        let [skeleton, rotation, product, multiplier_zc] = probe(p, qd, prefix, &stacks);
         let at = format!("{prefix}{tag}");
         println!("{at}: the plan in {:.1} s", start.elapsed().as_secs_f64());
 
-        let kept = match qd.contraction {
-            Contraction::Sc => 0.0,
-            Contraction::Pc => {
-                let least = Reference::read_case(prefix, Contraction::Pc)
-                    .least_kept
-                    .expect("PC's kept span");
-                f64::EPSILON / least
-            }
-        };
+        let kept = kept(prefix, qd.contraction);
         let largest = |t: &[f64]| t.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         let third = array(&format!("{prefix}third_{tag}.npy"));
         let k3 = array(&format!("{prefix}skeleton_adjoint_{tag}.npy"));
@@ -897,9 +934,7 @@ fn check(p: &Point, prefix: &str) {
             let mine =
                 contract(&skeleton, d) + contract(&rotation, d) + contract(&product, d) + k3[t];
             let kept_n = kept * (largest(&skeleton) + largest(&rotation) + largest(&product));
-            let rotation_d = contract(&rotation, d);
-            let bar = 2.0 * (row(2, 1) + row(6, 1) + k3[k3_rows + t] + stencil * rotation_d.abs())
-                + kept_n * through;
+            let bar = 2.0 * (row(2, 1) + row(6, 1) + k3[k3_rows + t]) + kept_n * through;
             let straight = array(&format!("{prefix}straight_{tag}.npy"));
             println!(
                 "{at} triple {t}: skeleton_second {:.6e}, rotation {:.6e}, product {:.6e} (the \
@@ -931,30 +966,194 @@ fn check(p: &Point, prefix: &str) {
     }
 }
 
-/// Check (a) at the unequal-weight point (the module's doc), SC and PC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_functional_side_at_unequal_weights_is_the_harnesss_sc_and_pc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
+/// The generators' image of the raw `y_dot` along `c_dot` at the roots `c`
+/// with N's adjoint `y` (`hessian_product`'s "The QD product"), every root
+/// `dim` long and side by side, formed densely:
+/// K*(Σ_r ẏ_r c_rᵀ + ½ Σ_r [ȳ_r u_rᵀ − (K_u ȳ_r) c_rᵀ]).
+fn image([c, c_dot, y, y_dot]: [&[f64]; 4], dim: usize) -> Vec<f64> {
+    let n = c.len() / dim;
+    let dot = |a: &[f64], i: usize, b: &[f64], j: usize| -> f64 {
+        (0..dim).map(|e| a[i * dim + e] * b[j * dim + e]).sum()
+    };
+    let mut u = c_dot.to_vec();
+    for r in 0..n {
+        for s in 0..n {
+            let half = 0.5 * (dot(c, s, c_dot, r) + dot(c, r, c_dot, s));
+            (0..dim).for_each(|e| u[r * dim + e] -= half * c[s * dim + e]);
+        }
     }
-    let start = std::time::Instant::now();
-    let p = Point::unequal();
-    println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
-    check(&p, "qd_unequal_");
+    let mut xi = u.clone();
+    for r in 0..n {
+        for s in 0..n {
+            let along = dot(c, s, &u, r);
+            (0..dim).for_each(|e| xi[r * dim + e] -= along * c[s * dim + e]);
+        }
+    }
+    // M, dim × dim at `row dim + column`.
+    let mut m = vec![0.0; dim * dim];
+    for r in 0..n {
+        let mut turned = vec![0.0; dim];
+        for s in 0..n {
+            let (cy, xy) = (dot(c, s, y, r), dot(&xi, s, y, r));
+            (0..dim).for_each(|e| turned[e] += u[s * dim + e] * cy - c[s * dim + e] * xy);
+        }
+        for i in 0..dim {
+            for j in 0..dim {
+                let (ri, rj) = (r * dim + i, r * dim + j);
+                m[i * dim + j] += (y_dot[ri] - 0.5 * turned[i]) * c[rj] + 0.5 * y[ri] * u[rj];
+            }
+        }
+    }
+    // (M − Mᵀ) C − ½ C (Q − Qᵀ), Q = Cᵀ M C.
+    let mut out = vec![0.0; n * dim];
+    for r in 0..n {
+        for i in 0..dim {
+            out[r * dim + i] = (0..dim)
+                .map(|j| (m[i * dim + j] - m[j * dim + i]) * c[r * dim + j])
+                .sum();
+        }
+    }
+    // Cᵀ (M − Mᵀ) C is Q − Qᵀ.
+    let first = out.clone();
+    for r in 0..n {
+        for s in 0..n {
+            let q = dot(c, s, &first, r);
+            (0..dim).for_each(|i| out[r * dim + i] -= 0.5 * c[s * dim + i] * q);
+        }
+    }
+    out
 }
 
-/// Check (a) at the equal-weight point (the module's doc), SC and PC.
+/// The QD Hessian products' raw ẏ (the module's "The raw ẏ"), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_qd_functional_side_at_equal_weights_is_the_harnesss_sc_and_pc() {
+fn the_qd_hessian_products_raw_y_is_the_adjoints_difference_sc_and_pc() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let start = std::time::Instant::now();
-    let p = Point::equal();
-    println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
-    check(&p, "qd_equal_");
+    let p = Point::unequal();
+    let prefix = "qd_unequal_";
+    let [d, ..] = directions(&p);
+    let stacks = stacks(&p);
+    let c_dot = p.along(&d).c_dot;
+    let dim = p.roots.len() / p.weights.len();
+    let largest = |v: &[f64]| v.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+    let off = |a: &[f64], b: &[f64]| max_abs_diff(a, b);
+    for qd in &p.qd {
+        let start = std::time::Instant::now();
+        let at = format!("{:?}", qd.contraction);
+        let step = match qd.contraction {
+            Contraction::Sc => STEPS.0,
+            Contraction::Pc => STEPS.1,
+        };
+        let Got::Raw(got) = run(&p, qd, prefix, &stacks, Task::Raw(d.clone(), step)) else {
+            unreachable!("the task is the raw ẏ");
+        };
+        println!("{at}: the plan in {:.1} s", start.elapsed().as_secs_f64());
+        let mut y_bar = 0.0;
+        for (i, name) in ["ḣ̄", "Λ̇", "the raw ẏ"].into_iter().enumerate() {
+            let along = |e: usize| got.samples.iter().map(move |f| f[i][e]);
+            // D(s) and D(2s), and σ the largest element's by its eighth
+            // difference over i = −4..4.
+            let [fine, coarse] = [1_i32, 2].map(|rung| -> Vec<f64> {
+                let over = f64::from(FIRST_5.denominator() * rung) * step;
+                (0..got.product[i].len())
+                    .map(|e| {
+                        (FIRST_5.points().iter())
+                            .map(|&(k, w)| {
+                                f64::from(w) * got.samples[(4 + rung * k) as usize][i][e]
+                            })
+                            .sum::<f64>()
+                            / over
+                    })
+                    .collect()
+            });
+            // √((8!)² / 16!), an eighth difference's scale at unit noise.
+            let gamma: f64 = (1..=8).map(|i| f64::from(i) / f64::from(8 + i)).product();
+            let sigma = (0..got.product[i].len()).fold(0.0_f64, |l, e| {
+                let mut table: Vec<f64> = along(e).collect();
+                while table.len() > 1 {
+                    table = table.windows(2).map(|w| w[1] - w[0]).collect();
+                }
+                l.max(gamma.sqrt() * table[0].abs())
+            });
+            let spread = off(&fine, &coarse);
+            let miss = off(&got.product[i], &fine);
+            let bar = 2.0 * spread + 1.5 * sigma / step;
+            println!(
+                "{at} {name}: {:.6e} at its largest, off the stencil by {miss:.3e}, {:.3} of the \
+                 bar {bar:.3e} (spread {spread:.3e}, σ {sigma:.1e})",
+                largest(&got.product[i]),
+                miss / bar
+            );
+            assert!(
+                miss <= bar,
+                "{at}: {name} is off the adjoint's difference by {miss:e}, past {bar:e}"
+            );
+            y_bar = bar;
+        }
+        let raw = &got.product[2];
+        let mine = image([&p.roots, &c_dot, &got.y, raw], dim);
+        let (miss, scale) = (
+            off(&mine, &got.image),
+            largest(&got.image).max(largest(raw)),
+        );
+        let parted = off(raw, &got.image);
+        println!(
+            "{at}: the image off the product's ẏ by {miss:.3e} of {scale:.3e}, the raw ẏ by {parted:.3e}"
+        );
+        assert!(
+            miss <= ROUNDOFF * scale,
+            "{at}: the raw ẏ's image is off the product's ẏ by {miss:e}"
+        );
+        assert!(
+            parted > 10.0 * y_bar,
+            "{at}: the raw ẏ and its image part by {parted:e}, under ten bars of {y_bar:e}"
+        );
+    }
+}
+
+/// Check (a) at the unequal-weight point (the module's doc), SC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_functional_side_at_unequal_weights_is_the_harnesss_sc() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&Point::unequal(), "qd_unequal_", Contraction::Sc);
+}
+
+/// Check (a) at the unequal-weight point (the module's doc), PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_functional_side_at_unequal_weights_is_the_harnesss_pc() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&Point::unequal(), "qd_unequal_", Contraction::Pc);
+}
+
+/// Check (a) at the equal-weight point (the module's doc), SC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_functional_side_at_equal_weights_is_the_harnesss_sc() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&Point::equal(), "qd_equal_", Contraction::Sc);
+}
+
+/// Check (a) at the equal-weight point (the module's doc), PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_functional_side_at_equal_weights_is_the_harnesss_pc() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&Point::equal(), "qd_equal_", Contraction::Pc);
 }

@@ -21,9 +21,8 @@
 //!   contracted along the row, plus the array's R, against the harness's
 //!   `e_corr` + `phi`, `qd_unequal_total.json`'s ladders of the row,
 //!   within twice their bars plus the array's. Each row prints its miss
-//!   in bars, and beside it the stencil's relative miss of the rotation
-//!   part and, under PC, ε / kept of the parts' largest through ‖a‖₁ ‖b‖₁
-//!   ‖v‖₁, which the bar does not take.
+//!   in bars, and beside it, under PC, ε / kept of the parts' largest
+//!   through ‖a‖₁ ‖b‖₁ ‖v‖₁, which the bar does not take.
 //! - **The fast case**, on the committed arrays: R and its bar recomputed
 //!   from the ladder are the committed ones, the ratio within 4 ± 0.8
 //!   wherever a row's spread is resolved, and every bar at most
@@ -401,7 +400,7 @@ fn the_n_side_meets_the_harnesss_e_corr_and_phi_sc_and_pc() {
     for (qd, c) in p.qd.iter().zip(CONTRACTIONS) {
         let t = tag(c);
         let lines = lines(&p, c);
-        let ([skeleton, rotation, product, _], stencil) = probe(&p, qd, PREFIX, &tangents);
+        let [skeleton, rotation, product, _] = probe(&p, qd, PREFIX, &tangents);
         println!("{t}: the plan, {:.1} s", start.elapsed().as_secs_f64());
         let (_, k3) = read_in(SET, &format!("{SET}_adjoint_{t}.npy"));
         let kept = match c {
@@ -425,12 +424,12 @@ fn the_n_side_meets_the_harnesss_e_corr_and_phi_sc_and_pc() {
             let (want, want_bar) = harness(&rows, t, row);
             let bar = 2.0 * want_bar + adjoint_bar;
             let miss = mine - want;
-            let beside = stencil * parts[1].abs() + kept * one(tr[0]) * one(tr[1]) * one(tr[2]);
+            let beside = kept * one(tr[0]) * one(tr[1]) * one(tr[2]);
             println!(
                 "{t} row {row}: the N side {mine:+.10e} (skeleton_second {:+.6e}, rotation \
                  {:+.6e}, product {:+.6e}, adjoint k3 {adjoint:+.10e} ± {adjoint_bar:.2e}) \
                  against e_corr + phi {want:+.10e} ± {want_bar:.2e}; miss {miss:+.3e}, {:.3} \
-                 bars of {bar:.3e}; the stencil's and kept span's {beside:.2e} beside",
+                 bars of {bar:.3e}; the kept span's {beside:.2e} beside",
                 parts[0],
                 parts[1],
                 parts[2],
