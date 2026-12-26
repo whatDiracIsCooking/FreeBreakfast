@@ -64,10 +64,21 @@
 //! **exactly**: the weights cancel the s² and s⁴ terms of the odd part, and
 //! nothing past s⁴ is there. It is a derivative, not a finite-difference
 //! approximation, so it has no truncation and no generated reference; `s`
-//! is chosen for rounding alone, the power of two nearest a 64th of the
+//! is chosen for rounding alone, the power of two nearest an eighth of the
 //! smallest ‖x‖ / ‖ẋ‖ over the groups ẋ moves (B; `h1e`, `h2e` and the
-//! `h1e_v`; the RDMs; the orbital energies), so the widest rung moves no
-//! group past a twentieth of its size. The six reverse passes at the shifted
+//! `h1e_v`; the RDMs; the orbital energies). At ρ = s ‖ẋ‖ / ‖x‖ a value at
+//! the rung k is at most (1 + kρ)⁶ of the point's, so the derivative's
+//! rounding is under
+//!
+//! ```text
+//! ε Σ_k |w_k| (1 + kρ)⁶ / kρ,    the second's ε Σ_k 2 |w_k| (1 + kρ)⁶ / (kρ)²,
+//! ```
+//!
+//! least at ρ near 0.15 and near 0.45: an eighth is within a tenth of the
+//! first's least and about seven times the second's, and is the largest
+//! power of two whose widest rung, 3 √2 / 8 of a group's size at the most,
+//! takes no group through zero, where a metric's ⟨Y, Y⟩ would fall under
+//! its guard. The six reverse passes at the shifted
 //! inputs, each at its rung's share of the base multipliers (the bars are
 //! linear in them), give the bars' term and, from what each finish read,
 //! Ṅ, Ḣ, Δ̇, ⟨X, Y⟩˙ and Ṡ. The orbital energies are read by R alone, a
@@ -89,7 +100,7 @@
 //! - **along Ḃ at fixed ε**, the six shifted passes of its reverse at
 //!   B ± k s Ḃ by the same weights, each at its rung's coefficient: Λ's
 //!   bar is cubic in B and the orbital energies' quartic, so the stencil is
-//!   **exact** here too, `s` the power of two nearest a 64th of ‖B‖ / ‖Ḃ‖;
+//!   **exact** here too, `s` the power of two nearest an eighth of ‖B‖ / ‖Ḃ‖;
 //! - **along ε̇ at fixed B**, analytically, since the bars are rational in
 //!   D: one walk of the reverse's own permutes, gemms and `divide_t1`
 //!   with each 1/D's tangent −Ḋ / D², Ḋ applied by a scale per j and one
@@ -120,11 +131,11 @@
 //!   no generated reference holds them. Across a pair (u, v), N^vv and
 //!   H^vv come from six passes along v at its own step, and N^uv = (N^ww −
 //!   N^uu − N^vv) / 2 by polarization over w = u + v, six passes at
-//!   min(s_u, s_v) / 2, which keeps the widest rung within a twentieth of
-//!   each group; H^uv likewise. Those passes are at zero multipliers.
+//!   min(s_u, s_v) / 2, which keeps the widest rung's reach that of u's
+//!   and v's; H^uv likewise. Those passes are at zero multipliers.
 //! - **Populated**: N^uu above [`POPULATED`] of the direction's population
-//!   scale, the larger of its largest |N^uu| and the largest |N| over (8
-//!   s)² over every finished perturber ([`EmptyReport::scale`]; one class's
+//!   scale, the larger of its largest |N^uu| and the largest |N| over
+//!   s² over every finished perturber ([`EmptyReport::scale`]; one class's
 //!   alone in [`class_energy_hvp`]). A perturber empty by spin stays empty
 //!   along every direction of that spin, its N^uu round-off under the
 //!   floor: it is never populated, takes no partner and is not refused.
@@ -176,6 +187,10 @@ use super::sc_adjoint::{
 /// The rungs k and their weights w_k: Σ_k w_k (A(k s) − A(−k s)) / 2ks is
 /// A's derivative, exact for A a polynomial of degree at most six.
 pub(super) const LINE: [(f64, f64); 3] = [(1.0, 1.5), (2.0, -0.6), (3.0, 0.1)];
+
+/// The rungs' step is the smallest ‖x‖ / ‖ẋ‖ over this, from the stencils'
+/// rounding bound (the module's "Exact by degree").
+pub(super) const STEP_DIVISOR: f64 = 8.0;
 
 /// The classes [`class_energy_hvp`] takes through a finish at fixed
 /// multipliers; Sijrs's is its own (the module's "Sijrs").
@@ -343,7 +358,7 @@ pub struct EmptyReport {
     pub population: f64,
     /// The direction's population scale: the larger of its largest
     /// |N^uu| over every finished perturber and the largest |N| over
-    /// (8 s)², `s` its step; 0 when nothing is empty. A perturber is
+    /// s², `s` its step; 0 when nothing is empty. A perturber is
     /// populated past [`POPULATED`] of it.
     pub scale: f64,
     /// Per partner, in the order given, the weighted defect: max ρ_τ w_t
@@ -696,7 +711,7 @@ fn largest_norm<L: Deref<Target = [f64]>>(lines: &[(Class, Line<L>)]) -> f64 {
 pub(super) fn population_scale(lines: &[(Class, Line)], n: &[Vec<f64>], s: f64) -> f64 {
     n.iter()
         .flatten()
-        .fold(largest_norm(lines) / (64.0 * s * s), |m, x| m.max(x.abs()))
+        .fold(largest_norm(lines) / (s * s), |m, x| m.max(x.abs()))
 }
 
 /// The empty perturbers of the finished classes' `lines` along `direction`
@@ -1085,9 +1100,7 @@ pub(super) fn partner_scores_into<
         .iter()
         .copied()
         .flatten()
-        .fold(largest_norm(lines) / (64.0 * s_v * s_v), |m, x| {
-            m.max(x.abs())
-        });
+        .fold(largest_norm(lines) / (s_v * s_v), |m, x| m.max(x.abs()));
     let pair = |k: usize, t: usize| {
         let [n_v, h_v, n_x, h_x] = &tables[k];
         Pair {
@@ -1820,7 +1833,7 @@ where
 }
 
 /// The step the line is taken at (the module's "Exact by degree"): the
-/// power of two nearest a 64th of the smallest ‖x‖ / ‖ẋ‖ over the groups
+/// power of two nearest a [`STEP_DIVISOR`]-th of the smallest ‖x‖ / ‖ẋ‖ over the groups
 /// the direction moves, B's alone when `b_only`, or none when it moves
 /// none of them. Its squares are summed on the device into `work`'s head
 /// and read through the host end.
@@ -1836,7 +1849,7 @@ pub(super) fn line_step<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let pairs = group_squares(gpu, point, along, host, work)?;
     Ok(nearest(
         &pairs[..if b_only { 1 } else { pairs.len() }],
-        64.0,
+        STEP_DIVISOR,
     ))
 }
 
@@ -1947,12 +1960,76 @@ mod tests {
     use fb_core_gpu::device::GpuResources;
 
     use super::{
-        LINE, Line, Multipliers, Pair, class_energies_hvp_scratch, partner_scores,
+        LINE, Line, Multipliers, Pair, STEP_DIVISOR, class_energies_hvp_scratch, partner_scores,
         partner_scores_into, rungs, rungs_into,
     };
     use crate::nevpt2::sc::{Batch, Class, perturbers, walked};
     use crate::nevpt2::sc_adjoint::tests::{COUNTS, Point, with_bars};
     use crate::nevpt2::sc_adjoint::{Report, Seed, fixed};
+    use crate::nevpt2::sc_second::Stencil;
+
+    /// The rounding of the first derivative (`order` 1) or the second (2)
+    /// at the step `rho` of the group's size, in units of ε |A(0)|: the
+    /// module's bound for A(t) = (1 + t)^`degree`.
+    fn rounding(order: i32, rho: f64, degree: i32) -> f64 {
+        LINE.iter()
+            .map(|(k, w)| {
+                let t = k * rho;
+                f64::from(order) * w.abs() * (1.0 + t).powi(degree) / t.powi(order)
+            })
+            .sum()
+    }
+
+    /// The derivative of (1 + t)^`degree` at 0 by the products' own
+    /// coefficients ([`Stencil`]) on the rungs at `rho`.
+    fn derivative(order: i32, rho: f64, degree: i32) -> f64 {
+        let (stencil, centre) = match order {
+            1 => (Stencil::Odd, 0.0),
+            _ => (Stencil::Even, Stencil::centre(rho)),
+        };
+        LINE.iter()
+            .flat_map(|&(k, w)| [1.0, -1.0].map(|sign| (sign, k, w)))
+            .map(|(sign, k, w)| {
+                stencil.coefficient(sign, k, w, rho) * (1.0 + sign * k * rho).powi(degree)
+            })
+            .fold(centre, |sum, x| sum + x)
+    }
+
+    /// The step's divisor is the bound's: the first derivative's rounding
+    /// at 1 / `STEP_DIVISOR` within a quarter of the least any step gives,
+    /// and no larger power of two keeps the widest rung, at a step rounded
+    /// up by √2, from taking a group through zero.
+    #[test]
+    fn the_steps_divisor_is_the_rounding_bounds() {
+        let at = rounding(1, 1.0 / STEP_DIVISOR, 6);
+        let least = (1..=1000)
+            .map(|k| rounding(1, f64::from(k) * 1e-3, 6))
+            .fold(f64::INFINITY, f64::min);
+        assert!(at <= 1.25 * least, "{at} against the least {least}");
+        let reach = |divisor: f64| 3.0 * 2.0_f64.sqrt() / divisor;
+        assert!(reach(STEP_DIVISOR) < 1.0 && reach(STEP_DIVISOR / 2.0) > 1.0);
+    }
+
+    /// At the step and at half of it the derivatives agree within the two
+    /// steps' rounding for a polynomial of the stencil's degree, six for
+    /// the first and seven for the second, and do not one degree past it.
+    #[test]
+    fn the_stencils_agree_at_half_the_step_only_through_their_degree() {
+        let (s, half) = (1.0 / STEP_DIVISOR, 0.5 / STEP_DIVISOR);
+        for (order, exact) in [(1, 6), (2, 7)] {
+            for degree in 0..=exact + 1 {
+                let off = (derivative(order, s, degree) - derivative(order, half, degree)).abs();
+                let bound = 4.0
+                    * f64::EPSILON
+                    * (rounding(order, s, degree) + rounding(order, half, degree));
+                assert_eq!(
+                    off <= bound,
+                    degree <= exact,
+                    "order {order}, degree {degree}: {off:e} against {bound:e}"
+                );
+            }
+        }
+    }
 
     /// The rows forms against the `Vec` forms at one seeded random point
     /// over every class but Sijrs: [`rungs_into`] along a direction at

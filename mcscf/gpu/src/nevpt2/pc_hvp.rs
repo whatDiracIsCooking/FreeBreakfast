@@ -121,8 +121,8 @@
 //!
 //! **exactly**, [`super::sc_hvp`]'s weights, its line and its step: a derivative, not a
 //! finite-difference approximation, with no truncation and no generated
-//! reference; `s` is chosen for rounding alone, the power of two nearest a
-//! 64th of the smallest ‖x‖ / ‖ẋ‖ over the groups ẋ moves (B; `h1e`,
+//! reference; `s` is chosen for rounding alone, the power of two nearest an
+//! eighth of the smallest ‖x‖ / ‖ẋ‖ over the groups ẋ moves (B; `h1e`,
 //! `h2e` and the `h1e_v`; the RDMs and f3; the orbital energies). The six
 //! fixed walks at the shifted inputs, each at its rung's share of the base
 //! multipliers (the bars are linear in them), give the bars' term and,
@@ -138,10 +138,10 @@
 //! the smallest ‖x‖ / ‖ẋ‖ over the integrals and the RDMs (`cpp-final`'s
 //! `pc_solve_tangent`, `tangent_steps` and `polarization_step`). The two
 //! carry different rounding into `Ṡ′ = Uᵀ Ṡ U`, whose thin modes amplify
-//! it by 1 / kept: the six rungs at a 64th of the ratio carry about
-//! Σ |w_k| / k · 64 ≈ 117 times a build's rounding over the tangent's
-//! scale, the polarization about one. At a class kept near 1e-8 the rungs'
-//! left the product asymmetric by 1e-11 of its largest term,
+//! it by 1 / kept: the six rungs at an eighth of the ratio carry about
+//! Σ |w_k| / k · 8 ≈ 15 times a build's rounding over the tangent's
+//! scale, the polarization about one. At a class kept near 1e-8 rungs at a 64th,
+//! 117 times, left the product asymmetric by 1e-11 of its largest term,
 //! `h2co_skew_ccpvdz_sa3_weighted`'s state 1 Hessian by 6e-9 of its
 //! largest element against the page's 1e-9; the polarization's by 6e-11.
 //! Then `Ṡ′ = Uᵀ Ṡ U` and `K̇′`.
@@ -310,7 +310,7 @@ use super::pc_adjoint::{
 };
 use super::sc::{Batch, Class, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
-use super::sc_hvp::{LINE, line_step, metric_step, moved, shift, shifted_lens};
+use super::sc_hvp::{LINE, STEP_DIVISOR, line_step, metric_step, moved, shift, shifted_lens};
 
 /// The classes [`class_energy_hvp_at`] takes: every class with a solve.
 const TAKEN: [Class; 7] = [
@@ -971,8 +971,8 @@ where
         // along the line, so one pair of builds at ± s_m is exact, and s_m
         // the power of two nearest the smallest ‖x‖ / ‖ẋ‖ over the groups
         // they read keeps the difference's rounding at the tangent's own
-        // scale, where the line's six rungs at a 64th of it carry about a
-        // hundred times that into Ṡ′ = Uᵀ Ṡ U, whose thin modes amplify it
+        // scale, where the line's six rungs at an eighth of it carry about
+        // fifteen times that into Ṡ′ = Uᵀ Ṡ U, whose thin modes amplify it
         // by 1 / kept (#4218).
         if let Some(sm) = metric_step(
             gpu,
@@ -1652,7 +1652,7 @@ where
     }
     // h at fixed multipliers enters the bars linearly and S h′ is affine
     // in h, so a direction along ḣ alone is exact at any step.
-    let (s, s_m) = (step.unwrap_or(1.0 / 64.0), metric.unwrap_or(1.0));
+    let (s, s_m) = (step.unwrap_or(1.0 / STEP_DIVISOR), metric.unwrap_or(1.0));
     let (e, e_dot, cb, cb_dot) = (&turn.e, &turn.e_dot, &turn.cb, &turn.cb_dot);
 
     let (bigi, mi) = (dispatch(class, big)?, dispatch(class, m)?);

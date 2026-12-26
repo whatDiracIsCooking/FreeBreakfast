@@ -94,7 +94,7 @@ const GUARD: f64 = 1e-12;
 /// The classes, each with check (c)'s step h₃: where the generator's
 /// ladder from 2⁻² to 2⁻¹² is tightest, the cut dropping no mode and no
 /// intruder met over its stencil.
-const POINTS: [(Class, f64); 4] = [
+pub(crate) const POINTS: [(Class, f64); 4] = [
     (Class::Sijr, 1.5625e-2),
     (Class::Srsi, 1.5625e-2),
     (Class::Srs, 9.765_625e-4),
@@ -103,7 +103,7 @@ const POINTS: [(Class, f64); 4] = [
 
 /// The classes whose cut drops their null modes at the point, check (a)'s
 /// alone along `held`'s lines.
-const HELD: [Class; 3] = [Class::Sir, Class::Sr, Class::Si];
+pub(crate) const HELD: [Class; 3] = [Class::Sir, Class::Sr, Class::Si];
 
 /// The fixed random unit weight the bars are contracted with, shaped as
 /// `at`.
@@ -112,7 +112,7 @@ fn weight(at: &Point) -> Point {
 }
 
 /// `TAKEN`'s ẋ and ẍ at `at`.
-fn tangents(at: &Point) -> (Point, Point) {
+pub(crate) fn tangents(at: &Point) -> (Point, Point) {
     let [u, a] = TAKEN.directions.map(|s| direction(s, at));
     (u, a)
 }
@@ -132,7 +132,7 @@ fn straight(u: &Point) -> Point {
 
 /// `u` with its RDM fields (dm1, dm2, dm3, f3ca and f3ac) zero: a line
 /// that moves no metric, along which a null mode stays null.
-fn held(u: &Point) -> Point {
+pub(crate) fn held(u: &Point) -> Point {
     let mut out = u.clone();
     for f in &mut out.fields[5..10] {
         f.fill(0.0);
@@ -223,7 +223,7 @@ fn energy(
 
 /// `pc_hvp`'s product of `class` at `p` along `d`, the kept span's rotation
 /// taken (none where the cut drops no mode).
-fn hvp(
+pub(crate) fn hvp(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,
@@ -257,7 +257,7 @@ fn hvp(
 }
 
 /// The second line tangent of `class` at `p` along (ẋ, ẍ).
-fn second(
+pub(crate) fn second(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,

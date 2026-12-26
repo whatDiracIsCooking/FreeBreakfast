@@ -3126,8 +3126,8 @@ fn derivative_into(
 
 /// The empty perturbers a direction populates on one ket (the module's
 /// "Empty perturbers"): N^uu above [`POPULATED`] of the ket's population
-/// scale, the larger of its largest |N^uu| and its largest |N| over (8
-/// s)², over the ket's finished classes `finished`, their reads `reads`
+/// scale, the larger of its largest |N^uu| and its largest |N| over
+/// s², over the ket's finished classes `finished`, their reads `reads`
 /// and second tables `seconds` (N's, H's) at the step `s`. It returns the
 /// ket's report, its scale 0 when nothing is empty, and writes per class
 /// each populated perturber's ray's limit into `rays`, T̄ = −1 / (Δ + η)
@@ -3154,7 +3154,7 @@ fn populated_into<B: Deref<Target = [f64]>, C: DerefMut<Target = [f64]>>(
     report.scale = seconds
         .iter()
         .flat_map(|[n, _]| n.iter())
-        .fold(largest / (64.0 * s * s), |m, x| m.max(x.abs()));
+        .fold(largest / (s * s), |m, x| m.max(x.abs()));
     for (((read, [nuu, huu]), class), [tbar, eta_at, nuu_at, huu_at]) in
         reads.iter().zip(seconds).zip(finished).zip(rays)
     {
