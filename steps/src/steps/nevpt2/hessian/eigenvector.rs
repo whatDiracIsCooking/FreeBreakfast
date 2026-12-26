@@ -45,15 +45,15 @@ use crate::files::{self as step_files, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
-use crate::steps::hessian::sum::Hessian;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::options::Contraction;
-use crate::steps::nevpt2::response::Nevpt2ResponseStep;
+use crate::steps::nevpt2::response::{Nevpt2ResponseStep, derivative_state};
 use crate::steps::nevpt2::tenants::space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 /// The `nevpt2_eigenvector_response` step, `[hessian]` beside `[nevpt2]
-/// quasi_degenerate` at QD state P = `[hessian] root`: on gpu0 under the
+/// quasi_degenerate` at QD state P = `[hessian] root`, or a cubic's
+/// `[cubic] root`: on gpu0 under the
 /// manager's lock and every GPU's, at the CASSCF's canonical C and roots,
 ///
 /// 1. `nevpt2_response`'s point (`prelude::prelude`) and `df_gradient`'s
@@ -187,7 +187,7 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
             kept: lens.map(|len| budget.heap(kept * len)),
             weights: weights::budget(shared, budget, request),
             scalars: Scalars {
-                state: state(&shared.config),
+                state: derivative_state(&shared.config),
                 contraction,
                 perturbers: shared.options::<Nevpt2Step>().perturbers,
                 coupling_pairs: request.coupling_pairs,
@@ -300,11 +300,6 @@ impl fb_core_gpu::flow::Request for PairRequest {
         self.every_pair |= other.every_pair;
         self.coupling_pairs |= other.coupling_pairs;
     }
-}
-
-/// The QD state `[hessian] root` names, 0 where unset.
-fn state(config: &Config) -> usize {
-    config.options::<Hessian<crate::Scf>>().root.unwrap_or(0)
 }
 
 /// The run's line: the state, the largest term, the sum rule, the

@@ -33,6 +33,7 @@ use fb_core_gpu::{budget::Budget, budget::Lease, device::part, scope};
 use fb_mcscf::nevpt2::adjoint::Built;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
+pub(in crate::steps::nevpt2) use qd::derivative_state;
 
 use super::{Nevpt2Step, options::Contraction, tenants::space};
 use crate::bus::{Config, Dims, MainBus, Shared};

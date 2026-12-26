@@ -6,6 +6,8 @@ use std::num::NonZeroUsize;
 use fb_core::error_handling::{Error, Result};
 use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 use fb_mcscf::nevpt2::sc::Class;
+use fb_mcscf::solve::resolved;
+use fb_mcscf::zvector::rotating_pairs;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2Step;
@@ -267,10 +269,11 @@ impl Nevpt2Table {
     /// reference; `frozen_core` other than `false` or 0; a state average
     /// without `quasi_degenerate`; a `root` other than 0 without it; the
     /// uniform perturbers; then the CASSCF cubic's refusals of `root`
-    /// (`casscf::cubic::sum`'s `refused`). Past them a QD state's cubic
-    /// `Unsupported` at `[cubic]`'s line, not built, at dynamic weights
-    /// naming eq. dw3's products; one root's SC or PC
-    /// cubic passes, an open shell's too (`docs/casscf_cubic.md`, "Closed
+    /// (`casscf::cubic::sum`'s `refused`). Past them a QD state's cubic is
+    /// `Unsupported` at `[cubic]`'s line where not built: at dynamic
+    /// weights, naming eq. dw3's products, under PC, and at two equal
+    /// weights; under SC at unequal ones it passes, and one root's SC or PC
+    /// cubic, an open shell's too (`docs/casscf_cubic.md`, "Closed
     /// and open shells").
     /// Without `[cubic]`, nothing.
     fn cubic(&self, config: &Config) -> Result<()> {
@@ -318,20 +321,33 @@ impl Nevpt2Table {
             );
         }
         refused(table, config, at)?;
-        let casscf = config.options::<CasscfStep>();
-        match (self.quasi_degenerate, casscf.dynamic_weights_beta) {
-            (false, _) => Ok(()),
-            (true, Some(beta)) => Err(Error::unsupported(format!(
-                "{at}: [cubic] beside [nevpt2] quasi_degenerate = true at [casscf] \
-                 dynamic_weights_beta = {beta}: a dynamically weighted QD state's cubic, \
-                 eq. dw3's per-root products (implemented by: one root, quasi_degenerate = \
-                 false)"
-            ))),
-            (true, None) => Err(Error::unsupported(format!(
-                "{at}: [cubic] beside [nevpt2] quasi_degenerate = true: a QD state's cubic \
-                 (implemented by: one root, quasi_degenerate = false)"
-            ))),
+        if !self.quasi_degenerate {
+            return Ok(());
         }
+        let unbuilt = |why: &str| {
+            Err(Error::unsupported(format!(
+                "{at}: [cubic] beside [nevpt2] quasi_degenerate = true {why} (implemented by: \
+                 contraction = \"sc\" at [casscf] weights no two of them equal)"
+            )))
+        };
+        let casscf = config.options::<CasscfStep>();
+        if let Some(beta) = casscf.dynamic_weights_beta {
+            return unbuilt(&format!(
+                "at [casscf] dynamic_weights_beta = {beta}: a dynamically weighted QD state's \
+                 cubic, eq. dw3's per-root products"
+            ));
+        }
+        if self.contraction == Contraction::Pc {
+            return unbuilt("under contraction = \"pc\": a PC-QD state's cubic");
+        }
+        let weights = resolved(&casscf.weights, roots, None)?;
+        if rotating_pairs(&weights).any(|rotates| !rotates) {
+            return unbuilt(&format!(
+                "at [casscf] weights = {weights:?}, two of them equal: a QD state's cubic at an \
+                 equal pair"
+            ));
+        }
+        Ok(())
     }
 }
 

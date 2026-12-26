@@ -5,17 +5,20 @@
 //! `nevpt2_response`'s point
 //! ([`layout_past`](crate::steps::nevpt2::response::tenants::layout_past)),
 //! then the parts' body
-//! ([`Spans::body`](fb_mcscf::nevpt2::cubic::response::Spans::body)).
+//! ([`Spans::body`](fb_mcscf::nevpt2::cubic::response::Spans::body)); at a
+//! QD state [`qd_response`]'s and its body's in the one-root ones' place.
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Layout;
 use fb_core_gpu::device::syevd_lwork;
 use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::cubic::one_root;
 use fb_mcscf::nevpt2::cubic::response::{Pc, Spans};
+use fb_mcscf::nevpt2::cubic::{one_root, qd_body, qd_response};
+use fb_mcscf::solve::resolved;
 
 use crate::bus::Shared;
+use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
 use crate::steps::nevpt2::response::tenants::{self as point, layout_past};
 use crate::steps::selection::Space;
@@ -25,10 +28,38 @@ use crate::{Contraction, DEFAULT_MEM_PER_GPU, HessianTable, Nevpt2Step};
 /// `nevpt2_response`'s point (`point`, its layouts the region's), then
 /// the parts' body; and PC's floor and walks' work, none under SC.
 pub(super) struct Tenants {
-    pub(super) spans: Spans,
+    pub(super) spans: Bodies,
     pub(super) point: point::Tenants,
-    pub(super) body: one_root::Spans,
     pub(super) pc: Option<Pc>,
+}
+
+/// The method crate's body and its parts' one: one root's, or a QD
+/// state's.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one is laid out a call and moved into its body; it is never stored"
+)]
+pub(super) enum Bodies {
+    One(Spans, one_root::Spans),
+    Qd(qd_response::Spans, qd_body::Spans),
+}
+
+impl Bodies {
+    /// The body's host work, doubles.
+    pub(super) fn host_work(&self) -> usize {
+        match self {
+            Bodies::One(spans, _) => spans.host_work(),
+            Bodies::Qd(spans, _) => spans.host_work(),
+        }
+    }
+
+    /// The parts' bytes on every other GPU, device and pinned.
+    pub(super) fn others(&self) -> (usize, usize) {
+        match self {
+            Bodies::One(_, body) => body.others(),
+            Bodies::Qd(_, body) => body.others(),
+        }
+    }
 }
 
 /// [`Tenants`] over `space` and its strings `sets` at the functional `f`,
@@ -39,7 +70,9 @@ pub(super) struct Tenants {
 /// mem_per_gpu` (unset, [`DEFAULT_MEM_PER_GPU`]).
 ///
 /// # Errors
-/// [`Spans::new`]'s, the scratch query's, [`layout_past`]'s and
+/// [`Spans::new`]'s or at a QD state
+/// [`qd_response::Spans::new`](fb_mcscf::nevpt2::cubic::qd_response::Spans::new)'s,
+/// the scratch query's, [`layout_past`]'s and
 /// [`Spans::body`]'s.
 pub(super) fn layout(
     shared: &Shared,
@@ -60,19 +93,22 @@ pub(super) fn layout(
     };
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let at = (&dims.eri, dims.n_atom);
-    let spans = Spans::new(
-        (&mut device, &mut pinned),
-        at,
-        (f, sets),
-        (space.n_core, k),
-        (room, pc, "nevpt2_cubic_response"),
-    )?;
+    let room = (room, pc, "nevpt2_cubic_response");
+    let casscf = shared.options::<CasscfStep>();
+    if casscf.nroots == 1 {
+        let start = (&mut device, &mut pinned);
+        let spans = Spans::new(start, at, (f, sets), (space.n_core, k), room)?;
+        let mut point = layout_past(shared, space, sets, pc.is_some(), lwork, (device, pinned))?;
+        let body = spans.body((&mut point.device, &mut point.pinned), at, (f, sets))?;
+        let spans = Bodies::One(spans, body);
+        return Ok(Tenants { spans, point, pc });
+    }
+    let weights = resolved(&casscf.weights, casscf.nroots, None)?;
+    let start = (&mut device, &mut pinned);
+    let spans = qd_response::Spans::new(start, at, (f, sets), (&weights, k), room)?;
     let mut point = layout_past(shared, space, sets, pc.is_some(), lwork, (device, pinned))?;
-    let body = spans.body((&mut point.device, &mut point.pinned), at, (f, sets))?;
-    Ok(Tenants {
-        spans,
-        point,
-        body,
-        pc,
-    })
+    let past = (&mut point.device, &mut point.pinned);
+    let body = spans.body(past, at, (f, sets), &weights)?;
+    let spans = Bodies::Qd(spans, body);
+    Ok(Tenants { spans, point, pc })
 }

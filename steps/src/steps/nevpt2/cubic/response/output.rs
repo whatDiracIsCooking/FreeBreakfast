@@ -2,19 +2,23 @@
 //! its own beside the step, which would pass its length's cap with them.
 
 use fb_core_gpu::budget::HeapBuf;
-use fb_mcscf::nevpt2::cubic::response::Host;
+use fb_mcscf::nevpt2::cubic::{qd_response, response};
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use serde::{Deserialize, Serialize};
 
+use crate::files::HostArray;
+
 /// b^A, z^c,A and (Z, z)^A over the k coordinates of
 /// `nevpt2_hessian_response`, a coordinate's column after another, and the
-/// eight parts past k = 3.
+/// parts past k = 3: one root's eight, or a QD state's twelve.
 pub struct Nevpt2CubicResponseOutput {
     pub(super) b: HeapBuf<f64>,
     pub(super) zc: HeapBuf<f64>,
     pub(super) z: HeapBuf<f64>,
-    /// The eight parts past k = 3, `(3 n_atom)³` each, in `PARTS`' order.
-    pub(super) parts: [HeapBuf<f64>; 8],
+    /// The parts past k = 3, `(3 n_atom)³` each, in `names`' order,
+    /// [`PARTS`] or [`QD_PARTS`]; those past them empty.
+    pub(super) parts: [HeapBuf<f64>; 12],
+    pub(super) names: &'static [&'static str],
     pub(super) report: Report,
     /// The products', the solve's and the parts' host work, and the
     /// parts' host arrays.
@@ -25,7 +29,13 @@ pub struct Nevpt2CubicResponseOutput {
     pub(super) pool: HeldPool,
 }
 
-/// The parts' names, in `cubic.json`'s `terms` order.
+/// The parts' host arrays, the body's.
+pub(super) enum Host {
+    One(response::Host),
+    Qd(qd_response::Host),
+}
+
+/// One root's parts' names, in `cubic.json`'s `terms` order.
 pub(super) const PARTS: [&str; 8] = [
     "cas",
     "z_terms",
@@ -36,6 +46,85 @@ pub(super) const PARTS: [&str; 8] = [
     "multiplier_z",
     "multiplier_zc",
 ];
+
+/// A QD state's, in [`qd_body`](fb_mcscf::nevpt2::cubic::qd_body::qd_body())'s
+/// order: E_ρ's k = 2, 1 and 0 in E_cas's place, ζ's Hessian shares at ζ^C
+/// and its third share.
+pub(super) const QD_PARTS: [&str; 12] = [
+    "e_rho_2",
+    "e_rho_1",
+    "e_rho_0",
+    "z_terms",
+    "koo_rows",
+    "multiplier_z",
+    "zeta_hessian",
+    "zeta_third",
+    "skeleton_second",
+    "rotation",
+    "product",
+    "multiplier_zc",
+];
+
+/// [`PARTS`]' files.
+const FILES: [&str; 8] = [
+    "nevpt2_cubic_response_cas.npy",
+    "nevpt2_cubic_response_z_terms.npy",
+    "nevpt2_cubic_response_skeleton_second.npy",
+    "nevpt2_cubic_response_rotation.npy",
+    "nevpt2_cubic_response_product.npy",
+    "nevpt2_cubic_response_koo_rows.npy",
+    "nevpt2_cubic_response_multiplier_z.npy",
+    "nevpt2_cubic_response_multiplier_zc.npy",
+];
+
+/// [`QD_PARTS`]' files.
+const QD_FILES: [&str; 12] = [
+    "nevpt2_cubic_response_e_rho_2.npy",
+    "nevpt2_cubic_response_e_rho_1.npy",
+    "nevpt2_cubic_response_e_rho_0.npy",
+    "nevpt2_cubic_response_z_terms.npy",
+    "nevpt2_cubic_response_koo_rows.npy",
+    "nevpt2_cubic_response_multiplier_z.npy",
+    "nevpt2_cubic_response_zeta_hessian.npy",
+    "nevpt2_cubic_response_zeta_third.npy",
+    "nevpt2_cubic_response_skeleton_second.npy",
+    "nevpt2_cubic_response_rotation.npy",
+    "nevpt2_cubic_response_product.npy",
+    "nevpt2_cubic_response_multiplier_zc.npy",
+];
+
+/// Part `I`, for its file.
+fn part<const I: usize>(out: &Nevpt2CubicResponseOutput) -> &[f64] {
+    &out.parts[I]
+}
+
+/// Part `I`, for its file's load.
+fn part_mut<const I: usize>(out: &mut Nevpt2CubicResponseOutput) -> &mut [f64] {
+    &mut out.parts[I]
+}
+
+/// The parts' files by name and place, one root's or a QD state's
+/// (`quasi`).
+pub(super) fn part_files(
+    quasi: bool,
+) -> impl Iterator<Item = (&'static str, HostArray<Nevpt2CubicResponseOutput>)> {
+    let arrays: [HostArray<Nevpt2CubicResponseOutput>; 12] = [
+        (part::<0>, part_mut::<0>),
+        (part::<1>, part_mut::<1>),
+        (part::<2>, part_mut::<2>),
+        (part::<3>, part_mut::<3>),
+        (part::<4>, part_mut::<4>),
+        (part::<5>, part_mut::<5>),
+        (part::<6>, part_mut::<6>),
+        (part::<7>, part_mut::<7>),
+        (part::<8>, part_mut::<8>),
+        (part::<9>, part_mut::<9>),
+        (part::<10>, part_mut::<10>),
+        (part::<11>, part_mut::<11>),
+    ];
+    let names: &[_] = if quasi { &QD_FILES } else { &FILES };
+    names.iter().copied().zip(arrays)
+}
 
 /// The solves' scalars, the record's.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -51,12 +140,16 @@ pub(super) struct Report {
     /// ‖(Z, z)‖, `nevpt2_response`'s multipliers' norm.
     #[serde(default)]
     pub(super) z_norm: f64,
+    /// The largest |Θ^A| at a QD state, none at one root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) max_theta: Option<f64>,
 }
 
 impl Nevpt2CubicResponseOutput {
     /// b^A, `count + n_det + n_mo²` a coordinate: the (κ_nr, c) rows,
     /// `Pairs`' packed order then the root's full layout, and the κ_oo
-    /// rows, `n_mo²` column-major (`Source`'s).
+    /// rows, `n_mo²` column-major (`Source`'s); at a QD state every
+    /// root's c and the pairs r < s, s inner, before the κ_oo rows.
     #[must_use]
     pub fn b(&self) -> &[f64] {
         &self.b
@@ -69,7 +162,8 @@ impl Nevpt2CubicResponseOutput {
     }
 
     /// (Z, z)^A, `count + n_det` a coordinate: Z over `Pairs`' packed
-    /// order, then z over the root's full layout.
+    /// order, then z over the root's full layout; at a QD state every
+    /// root's, then Θ^A at the pairs r < s, s inner.
     #[must_use]
     pub fn z(&self) -> &[f64] {
         &self.z
@@ -87,12 +181,18 @@ impl Nevpt2CubicResponseOutput {
         self.report.max_zc
     }
 
-    /// The eight parts past k = 3 by name, in `cubic.json`'s `terms`
-    /// order, each `(3 n_atom)³` at `(x n + y) n + z` over the Cartesians
-    /// projected onto the coordinates' span.
+    /// The parts past k = 3 by name, in `cubic.json`'s `terms` order,
+    /// each `(3 n_atom)³` at `(x n + y) n + z` over the Cartesians
+    /// projected onto the coordinates' span: one root's eight, a QD
+    /// state's twelve.
+    pub fn parts(&self) -> impl Iterator<Item = (&'static str, &[f64])> {
+        (self.names.iter().copied()).zip(self.parts.iter().map(|part| &part[..]))
+    }
+
+    /// The largest |Θ^A| at a QD state, none at one root.
     #[must_use]
-    pub fn parts(&self) -> [(&'static str, &[f64]); 8] {
-        std::array::from_fn(|i| (PARTS[i], &self.parts[i][..]))
+    pub fn max_theta(&self) -> Option<f64> {
+        self.report.max_theta
     }
 
     /// The cubic product's raw asymmetry.

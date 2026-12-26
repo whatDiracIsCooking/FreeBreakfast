@@ -68,7 +68,7 @@ const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 75] = [
+const EXAMPLES: [&str; 76] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -138,6 +138,7 @@ const EXAMPLES: [&str; 75] = [
     "nevpt2_hessian.toml",
     "nevpt2_cubic.toml",
     "nevpt2_pc_cubic.toml",
+    "qd_nevpt2_cubic.toml",
     "rasci.toml",
     "rasscf.toml",
     "rasscf_sa.toml",
@@ -185,7 +186,7 @@ fn free_breakfast(cwd: &Path, config: &Path) -> Output {
 
 /// The example `file` through the binary in a fresh copy of `examples/`
 /// named `name`: [`ran_in`].
-fn ran(name: &str, file: &str) -> PathBuf {
+pub(crate) fn ran(name: &str, file: &str) -> PathBuf {
     let cwd = examples_copy(name);
     ran_in(name, &cwd, &cwd.join(file)).0
 }

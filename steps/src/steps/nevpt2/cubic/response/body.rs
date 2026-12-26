@@ -1,19 +1,22 @@
 //! `nevpt2_cubic_response`'s `compute` (the step's doc), in a module of its
 //! own beside the step, which would pass its length's cap with it: the
-//! reads, SC's mixing refusal, the point, and [`response`] at it, the
-//! first derivatives' host ends and SC's empty-perturber refusal handed
-//! to it.
+//! reads, SC's mixing refusal, the point, and [`response`] at it, or at a
+//! QD state [`qd_response`], the first derivatives' host ends and SC's
+//! empty-perturber refusal handed to it.
 
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_integrals_host::v_potential_en::point_charges;
+use fb_mcscf::nevpt2::cubic::qd_response::{self, Lagrangian, qd_response};
 use fb_mcscf::nevpt2::cubic::response::{Inputs, response};
 use fb_mcscf::nevpt2::hessian::mixing_step;
+use fb_mcscf::nevpt2::qd_hvp::QdEmptyReport;
+use fb_mcscf::nevpt2::sc_hvp::EmptyReport;
 
-use super::super::tenants::{Tenants, layout};
-use super::output::Report;
+use super::super::tenants::{Bodies, Tenants, layout};
+use super::output::{Host, Report};
 use super::refusal::refusal;
 use super::{Nevpt2CubicResponseOutput, Nevpt2CubicResponseStep};
 use crate::bus::MainBus;
@@ -24,15 +27,20 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
+use crate::steps::nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep;
 use crate::steps::nevpt2::hessian::first_derivatives;
 use crate::steps::nevpt2::hessian::response::Nevpt2HessianResponseStep;
-use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::nevpt2::response::prelude::{Point, prelude};
 use crate::steps::nevpt2::response::tenants::functional;
+use crate::steps::nevpt2::response::{Nevpt2ResponseStep, derivative_state};
 use crate::steps::nevpt2::tenants::space;
 use crate::steps::{GPU0, aux_basis};
 
 /// The step's `compute` (its doc).
+#[allow(
+    clippy::too_many_lines,
+    reason = "the reads, then one root's call or a QD state's, each its inputs off the bus"
+)]
 pub(super) fn compute(
     out: &mut Nevpt2CubicResponseOutput,
     view: &View<'_, MainBus, Nevpt2CubicResponseStep>,
@@ -57,7 +65,6 @@ pub(super) fn compute(
     let Tenants {
         spans,
         point: point_spans,
-        body,
         pc,
     } = layout(shared, (&space, &sets), (&f, k), |w| {
         held.gpu(GPU0).syevd_lwork(w)
@@ -71,7 +78,8 @@ pub(super) fn compute(
     let (metric, cp) = (view.read(MetricStep), view.read(CasscfHessianResponseStep));
     let manager = eri.fitted()?;
     let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
-    let vector = part(casscf.vectors(), 0, dim);
+    let r = casscf.weights().len();
+    let vectors = part(casscf.vectors(), 0, dim * r);
     let eps = casscf.orbital_energies();
     let tolerance = shared.options::<CasscfStep>().response_tolerance;
     let keyed = (shared.options::<Hessian<crate::Scf>>().coordinates).is_some();
@@ -84,7 +92,16 @@ pub(super) fn compute(
     )]
     let charges = point_charges(&shared.molecule);
     let (z_o, z_c) = lagrangian.multipliers();
-    let (cp_o, cp_c, _) = cp.lambda();
+    let (cp_o, cp_c, cp_theta) = cp.lambda();
+    let eigenvector = view.read_optional(Nevpt2EigenvectorResponseStep);
+    // W^P = R_P R_Pᵀ, blind to R_P's sign.
+    let w = eigenvector.as_deref().map(|e| {
+        let (_, vectors) = e.spectrum();
+        let p = &vectors[derivative_state(&shared.config) * r..][..r];
+        #[allow(clippy::disallowed_methods, reason = "W, the roots squared")]
+        let w: Vec<f64> = (0..r * r).map(|ij| p[ij / r] * p[ij % r]).collect();
+        w
+    });
 
     prelude(
         (manager, (&dims.eri, &shared.basis)),
@@ -93,14 +110,14 @@ pub(super) fn compute(
         ((h, c, m), (space.n_core, space.n_act), shared.e_nuc),
         (
             &sets,
-            (casscf.energies(), casscf.weights(), vector),
+            (casscf.energies(), casscf.weights(), vectors),
             tolerance,
         ),
         |held, point| {
             let Point {
                 roots,
                 e_core,
-                into,
+                into: active,
                 integrals,
                 fock,
                 rdms,
@@ -108,56 +125,107 @@ pub(super) fn compute(
                 diagonal,
                 ..
             } = point;
-            let inputs = Inputs {
-                name,
-                f: &f,
-                manager,
-                at: (&dims.eri, dims.n_atom),
-                n_core: space.n_core,
-                bases: (&shared.basis, aux),
-                charges: &charges,
-                build: (c, h),
-                metric: part(&metric.gpus()[GPU0], 0, q * q),
-                root: (vector, eps, tolerance),
-                kept: (stacks, rows, kept.degenerate()),
-                lagrangian: (
-                    &lagrangian.zc[..],
-                    (part(z_o, 0, z_o.len()), part(z_c, 0, z_c.len())),
-                    lagrangian.adjoint(0).x,
-                ),
-                cp: (cp_o, cp_c),
+            let (at, bases) = ((&dims.eri, dims.n_atom), (&shared.basis, aux));
+            let (build, metric) = ((c, h), part(&metric.gpus()[GPU0], 0, q * q));
+            let zc = &lagrangian.zc[..];
+            let z = (part(z_o, 0, z_o.len()), part(z_c, 0, z_c.len()));
+            let first = |[m1, s_x, h_x, v_x]: [&mut [f64]; 4]| {
+                first_derivatives(shared, aux, &store, (m1, s_x, h_x, v_x));
             };
+            let into = (&mut out.b[..], &mut out.zc[..], &mut out.z[..]);
             let pool = out.pool.clone();
-            let [p0, p1, p2, p3, p4, p5, p6, p7] = &mut out.parts;
-            let got = response(
-                held,
-                (scratch, spans, body),
-                inputs,
-                (
-                    (roots.0, (e_core, into), integrals, fock, rdms, diagonal),
-                    &mut relaxed,
-                ),
-                (
-                    (&mut out.b[..], &mut out.zc[..], &mut out.z[..]),
-                    [p0, p1, p2, p3, p4, p5, p6, p7].map(|p| &mut p[..]),
-                ),
-                (
-                    (&mut out.work[..], &mut out.host),
-                    &pool,
-                    (
-                        |[m1, s_x, h_x, v_x]: [&mut [f64]; 4]| {
-                            first_derivatives(shared, aux, &store, (m1, s_x, h_x, v_x));
+            out.report = match (spans, &mut out.host) {
+                (Bodies::One(spans, body), Host::One(host)) => {
+                    let inputs = Inputs {
+                        name,
+                        f: &f,
+                        manager,
+                        at,
+                        n_core: space.n_core,
+                        bases,
+                        charges: &charges,
+                        build,
+                        metric,
+                        root: (vectors, eps, tolerance),
+                        kept: (stacks, rows, kept.degenerate()),
+                        lagrangian: (zc, z, lagrangian.adjoint(0).x),
+                        cp: (cp_o, cp_c),
+                    };
+                    let [p0, p1, p2, p3, p4, p5, p6, p7, ..] = &mut out.parts;
+                    let refuse = |reports: &[EmptyReport]| {
+                        refusal(reports.iter().map(std::slice::from_ref), keyed)
+                    };
+                    let got = response(
+                        held,
+                        (scratch, spans, body),
+                        inputs,
+                        (
+                            (roots.0, (e_core, active), integrals, fock, rdms, diagonal),
+                            &mut relaxed,
+                        ),
+                        (into, [p0, p1, p2, p3, p4, p5, p6, p7].map(|p| &mut p[..])),
+                        ((&mut out.work[..], host), &pool, (first, refuse)),
+                    )?;
+                    Report {
+                        max_zc: got.max_zc,
+                        residuals: got.residuals,
+                        products: got.products,
+                        asymmetry: got.asymmetry,
+                        z_norm: got.z_norm,
+                        max_theta: None,
+                    }
+                }
+                (Bodies::Qd(spans, body), Host::Qd(host)) => {
+                    let w = w.as_deref().ok_or_else(|| {
+                        Error::config(format!(
+                            "{name}: a QD state's plan without nevpt2_eigenvector_response"
+                        ))
+                    })?;
+                    let inputs = qd_response::Inputs {
+                        name,
+                        f: &f,
+                        manager,
+                        at,
+                        bases,
+                        charges: &charges,
+                        build,
+                        metric,
+                        average: (casscf.weights(), casscf.energies(), vectors),
+                        solve: (eps, tolerance),
+                        kept: (stacks, rows),
+                        w,
+                        lagrangian: Lagrangian {
+                            zc,
+                            z,
+                            theta: lagrangian.theta(0),
+                            x: lagrangian.adjoint(0).x,
                         },
-                        |reports: &[_]| refusal(reports, keyed),
-                    ),
-                ),
-            )?;
-            out.report = Report {
-                max_zc: got.max_zc,
-                residuals: got.residuals,
-                products: got.products,
-                asymmetry: got.asymmetry,
-                z_norm: got.z_norm,
+                        cp: (cp_o, cp_c, cp_theta),
+                    };
+                    let refuse = |reports: &[QdEmptyReport]| {
+                        refusal(reports.iter().map(|r| &r.kets[..]), keyed)
+                    };
+                    let got = qd_response(
+                        held,
+                        (scratch, spans, body),
+                        &inputs,
+                        (
+                            (roots.0, (e_core, active), integrals, fock, rdms, diagonal),
+                            &mut relaxed,
+                        ),
+                        (into, out.parts.each_mut().map(|p| &mut p[..])),
+                        ((&mut out.work[..], host), &pool, (first, refuse)),
+                    )?;
+                    Report {
+                        max_zc: got.max_zc,
+                        residuals: got.residuals,
+                        products: got.products,
+                        asymmetry: got.asymmetry,
+                        z_norm: got.z_norm,
+                        max_theta: Some(got.max_theta),
+                    }
+                }
+                _ => unreachable!("the Output's host arrays are the layout's body's"),
             };
             Ok(())
         },

@@ -3,7 +3,8 @@
 //! "What a method implements with its own body"): the NEVPT2 cubic behind
 //! `nevpt2_response`, as the Hessian is `Hessian<Casscf>`'s. The sum of
 //! `df_cubic`'s k = 3, `nevpt2_cubic_skeleton`'s and
-//! `nevpt2_cubic_response`'s eight parts, its asymmetry, symmetrized form
+//! `nevpt2_cubic_response`'s parts, at a QD state eq. qd3's terms past
+//! term (i) with them, its asymmetry, symmetrized form
 //! and sum rule, and the normal-mode constants at the `hessian` step's
 //! harmonic analysis, the step's `mem_budget` and `compute` beside
 //! `[nevpt2]` ([`compute`]'s page has the spec).
@@ -13,8 +14,9 @@ use std::marker::PhantomData;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Lease};
-use fb_core_gpu::flow::{Held, Step, View};
+use fb_core_gpu::flow::{Demands, Held, Step, View};
 use fb_core_gpu::scope;
+use fb_mcscf::nevpt2::cubic::eigenvalue::{EigenvalueThird, eigenvalue_third};
 use fb_mcscf::nevpt2::cubic::response::project;
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 use serde_json::{Map, json};
@@ -32,7 +34,10 @@ use crate::steps::df_cubic::DfCubic;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::hessian::coordinates::projector;
+use crate::steps::nevpt2::hessian::eigenvector::{Nevpt2EigenvectorResponseStep, PairRequest};
+use crate::steps::nevpt2::hessian::response::{Nevpt2HessianRequest, Nevpt2HessianResponseStep};
 use crate::steps::nevpt2::options::Contraction;
+use crate::steps::nevpt2::response::derivative_state;
 
 /// The view `Cubic<Casscf>`'s body reads through.
 type CubicView<'v, 'a> = &'v View<'a, MainBus, Cubic<Casscf>>;
@@ -66,13 +71,58 @@ pub(crate) const FILES: [&str; 10] = [
     "cubic_multiplier_zc.npy",
 ];
 
-/// `Cubic<Casscf>`'s budget beside `[nevpt2]`: `Cubic<Scf>`'s at root 0,
-/// under `[cubic] terms` [`TERMS`]' arrays.
+/// A QD state's terms ("A QD state"), in the same order: `term_eigen` eq.
+/// qd3's terms past term (i).
+pub(crate) const QD_TERMS: [&str; 15] = [
+    "e3",
+    "skeleton",
+    "e_rho_2",
+    "e_rho_1",
+    "e_rho_0",
+    "z_terms",
+    "koo_rows",
+    "multiplier_z",
+    "zeta_hessian",
+    "zeta_third",
+    "skeleton_second",
+    "rotation",
+    "product",
+    "multiplier_zc",
+    "term_eigen",
+];
+
+/// [`QD_TERMS`]' files.
+pub(crate) const QD_FILES: [&str; 15] = [
+    "cubic_e3.npy",
+    "cubic_skeleton.npy",
+    "cubic_e_rho_2.npy",
+    "cubic_e_rho_1.npy",
+    "cubic_e_rho_0.npy",
+    "cubic_z_terms.npy",
+    "cubic_koo_rows.npy",
+    "cubic_multiplier_z.npy",
+    "cubic_zeta_hessian.npy",
+    "cubic_zeta_third.npy",
+    "cubic_skeleton_second.npy",
+    "cubic_rotation.npy",
+    "cubic_product.npy",
+    "cubic_multiplier_zc.npy",
+    "cubic_term_eigen.npy",
+];
+
+/// `Cubic<Casscf>`'s budget beside `[nevpt2]`: `Cubic<Scf>`'s at root 0
+/// or the QD state, under `[cubic] terms` [`TERMS`]' or [`QD_TERMS`]'
+/// arrays.
 ///
 /// # Errors
 /// `Cubic<Scf>`'s.
 pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOutput> {
-    budgeted(shared, budget, (None, Some(0)), &TERMS)
+    let names: &[_] = match shared.options::<CasscfStep>().nroots {
+        1 => &TERMS,
+        _ => &QD_TERMS,
+    };
+    let root = derivative_state(&shared.config);
+    budgeted(shared, budget, (None, Some(root)), names)
 }
 
 /// `Cubic<Casscf>`'s work beside `[nevpt2]`, over a one-root `[casscf]`
@@ -82,6 +132,10 @@ pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOu
 /// E_ABC = e3 + skeleton + cas + z_terms + skeleton_second + rotation + product
 ///       + koo_rows + multiplier_z + multiplier_zc
 /// ```
+///
+/// and of QD state P of a state average under SC, [`QD_TERMS`]' sum: term
+/// (i) at W^P, `e3` at ρ's relaxed density and the response's twelve
+/// parts, and `term_eigen` ([`eigen`]).
 ///
 /// `e3` `DfCubic<Casscf>`'s, `skeleton` `nevpt2_cubic_skeleton`'s, each
 /// taken into the coordinates' span on every index where `[hessian]
@@ -111,6 +165,57 @@ pub(crate) fn compute(
     modes(out, view.shared(), hessian.total(), held, scratch)
 }
 
+/// Eq. qd3's terms past term (i) of the run's QD state and its mixing
+/// rates ([`eigenvalue_third`]), Cartesian, from
+/// `nevpt2_eigenvector_response`'s every pair's h^A and every state's
+/// gradient and `nevpt2_hessian_response`'s h^AB_PQ; none at one root.
+///
+/// # Errors
+/// `InvalidConfig` where a step keeps no pairs; [`eigenvalue_third`]'s.
+fn eigen(view: CubicView<'_, '_>) -> Result<Option<EigenvalueThird>> {
+    let Some(eigenvector) = view.read_optional(Nevpt2EigenvectorResponseStep) else {
+        return Ok(None);
+    };
+    let missing = || {
+        Error::config("the cubic step at a QD state: the plan keeps no pair's h^AB_PQ or gradient")
+    };
+    let response = (view.read_optional(Nevpt2HessianResponseStep)).ok_or_else(missing)?;
+    let second = response.couplings().ok_or_else(missing)?;
+    let (energies, _) = eigenvector.spectrum();
+    let (pairs, gradients) = (eigenvector.couplings(), eigenvector.gradients());
+    if gradients.is_empty() {
+        return Err(missing());
+    }
+    let (m, x) = (energies.len(), 3 * view.shared().dims.n_atom);
+    let state = derivative_state(&view.shared().config);
+    // The pair's row, P < Q in row order.
+    let row = |p: usize, q: usize| {
+        let (p, q) = (p.min(q), p.max(q));
+        p * (2 * m - p - 1) / 2 + q - p - 1
+    };
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "h^A of every pair, m² a coordinate"
+    )]
+    let first: Vec<f64> = (0..m * m * x)
+        .map(|i| {
+            let (q, r, a) = (i % m, i / m % m, i / (m * m));
+            match q == r {
+                true => gradients[q * x + a],
+                false => pairs[row(q, r) * x + a],
+            }
+        })
+        .collect();
+    #[allow(clippy::disallowed_methods, reason = "h^AB_PQ, x² a state")]
+    let second: Vec<f64> = (0..m)
+        .flat_map(|q| {
+            let block = (q != state).then(|| &second[row(state, q) * x * x..][..x * x]);
+            (0..x * x).map(move |i| block.map_or(0.0, |b| b[i]))
+        })
+        .collect();
+    eigenvalue_third(energies, (&first, &second), state).map(Some)
+}
+
 /// The terms' sum into `out` (the [`compute`] doc's), its checks and
 /// records.
 ///
@@ -137,6 +242,10 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
     )]
     let mut own = vec![0.0; 3 * x3];
     let (cartesian, next) = own.split_at_mut(2 * x3);
+    let mut eigenvalue = eigen(view)?;
+    if let (Some(e), Some(pi)) = (&mut eigenvalue, &pi) {
+        project(&mut e.terms, pi, x, next);
+    }
     for (slab, group) in cartesian
         .chunks_exact_mut(x3)
         .zip([k3.k3(), skeleton.skeleton()])
@@ -146,9 +255,9 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
             project(slab, pi, x, next);
         }
     }
-    let parts = response.parts();
     let terms: Vec<&[f64]> = (cartesian.chunks_exact(x3))
-        .chain(parts.iter().map(|(_, t)| *t))
+        .chain(response.parts().map(|(_, t)| t))
+        .chain(eigenvalue.iter().map(|e| &e.terms[..]))
         .collect();
     for (i, v) in out.total.iter_mut().enumerate() {
         *v = terms.iter().map(|t| t[i]).sum();
@@ -184,6 +293,19 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
         keys.insert(key.to_owned(), value);
     }
     let r = &n.report;
+    if let (Some(qd), Some(e)) = (&n.qd, &eigenvalue) {
+        for (key, value) in [
+            ("state", json!(qd.state)),
+            ("w", json!(qd.w)),
+            ("rho", json!(qd.rho)),
+            ("eigenvalues", json!(qd.eigenvalues)),
+            ("phi", json!(e.phi)),
+            ("chi", json!(e.chi)),
+            ("max_theta_response", json!(response.max_theta())),
+        ] {
+            keys.insert(key.to_owned(), value);
+        }
+    }
     let own = match n.contraction {
         Contraction::Sc => [
             ("defect", json!(r.defect)),
@@ -206,6 +328,27 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
     }
     out.nevpt2 = Some(keys);
     Ok(())
+}
+
+/// What `Cubic<Casscf>` asks at a QD state: every pair's h^A with each
+/// state's gradient of `nevpt2_eigenvector_response`, and each pair's
+/// h^AB_PQ of `nevpt2_hessian_response`; nothing at one root or beside
+/// `[casscf]` alone.
+pub(crate) fn demands(shared: &Shared, on: &mut Demands<'_, MainBus, Cubic<Casscf>>) {
+    let roots = shared.options::<CasscfStep>().nroots;
+    if roots == 1 || !shared.config.written::<Nevpt2Step>() {
+        return;
+    }
+    let pairs = PairRequest {
+        every_pair: true,
+        coupling_pairs: true,
+    };
+    on.request(Some(Nevpt2EigenvectorResponseStep), pairs);
+    let hessian = Nevpt2HessianRequest {
+        kept_tangents: false,
+        coupling_pairs: true,
+    };
+    on.request(Some(Nevpt2HessianResponseStep), hessian);
 }
 
 /// The NEVPT2 cubic's steps `Cubic<Casscf>` requests beside `[nevpt2]`,

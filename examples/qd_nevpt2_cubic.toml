@@ -1,0 +1,41 @@
+# The analytic cubic force constants of the highest of skew formaldehyde's
+# three SC-QD-NEVPT2 states in cc-pVDZ (h2co_skew.xyz: no symmetry, so no
+# displacement empties an SC perturber), over its three lowest singlets'
+# state-averaged DF-CASSCF at weights no two of them equal, CAS(4,3) over
+# the RHF's frontier orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT: the
+# third nuclear derivative of the state's eigenvalue of H_eff, eq. qd3's
+# term (i) at W = R_P R_P^T and its terms in every pair's first- and
+# second-derivative couplings, Cartesian and in the state's Hessian's
+# normal modes. Writes the SCF's and the CASSCF's files, hessian.npy and
+# hessian.json as qd_nevpt2_hessian.toml does, then cubic.npy
+# ((3 n_atom)^3, hartree/bohr^3, exactly symmetric, the xyz file's atom
+# order) and cubic.json (the state, W, its diagonal rho, H_eff's
+# eigenvalues, the states' mixing rates phi and chi, the asymmetry, the
+# sum rule, the response residual and its estimate S, each term's norm and
+# the normal-mode constants with their units), beside budget.txt and
+# timing.json.
+
+[molecule]
+xyz = "h2co_skew.xyz"  # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: QD needs a [casscf] of two roots or more
+ncas = 3
+nelecas = 4
+nroots = 3
+weights = [0.5, 0.3, 0.2]  # fixed, no two equal: an equal pair's cubic and dynamic_weights_beta's are not built
+conv_tol_grad = 1e-10  # the cubic is first order in |g|: tighten it past the default 1e-6
+response_tolerance = 1e-10  # default 1e-10: every CP column's and multiplier response's unreduced residual, the cubic first order in each
+
+[nevpt2]               # the run's method; with [cubic] no nevpt2 energy step runs
+contraction = "sc"     # default "pc", whose QD state's cubic is not built
+quasi_degenerate = true  # [cubic] root is then a QD state
+
+[cubic]                # the QD state's cubic: nevpt2_response, the QD Hessian's steps with every pair's couplings, then df_cubic, nevpt2_cubic_skeleton, nevpt2_cubic_response and cubic
+root = 2               # the QD state P, H_eff's eigenvalues ascending; default 0; past the roots is refused
+terms = true           # default false: cubic.json holds each term's norm and cubic_e3.npy .. cubic_term_eigen.npy hold the terms

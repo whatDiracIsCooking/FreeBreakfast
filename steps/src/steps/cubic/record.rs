@@ -12,6 +12,7 @@ use crate::bus::{Config, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
+use crate::steps::nevpt2::cubic::sum as nevpt2_sum;
 
 /// `a`, `rows × cols` row by row, as nested rows.
 fn rows(a: &[f64], cols: usize) -> Value {
@@ -40,7 +41,7 @@ pub(super) fn group_mut<const G: usize>(out: &mut CubicOutput) -> &mut [f64] {
 /// The groups' files under `[cubic] terms`, `cubic_<group>.npy`, `x³`
 /// each: the four groups', or beside `[nevpt2]` its terms'.
 pub(super) fn group_files(config: &Config, x: usize) -> Vec<File<CubicOutput>> {
-    let arrays: [HostArray<CubicOutput>; 10] = [
+    let arrays: [HostArray<CubicOutput>; 15] = [
         (group::<0>, group_mut::<0>),
         (group::<1>, group_mut::<1>),
         (group::<2>, group_mut::<2>),
@@ -51,9 +52,15 @@ pub(super) fn group_files(config: &Config, x: usize) -> Vec<File<CubicOutput>> {
         (group::<7>, group_mut::<7>),
         (group::<8>, group_mut::<8>),
         (group::<9>, group_mut::<9>),
+        (group::<10>, group_mut::<10>),
+        (group::<11>, group_mut::<11>),
+        (group::<12>, group_mut::<12>),
+        (group::<13>, group_mut::<13>),
+        (group::<14>, group_mut::<14>),
     ];
     let names: &[&'static str] = match config.written::<crate::steps::nevpt2::Nevpt2Step>() {
-        true => &crate::steps::nevpt2::cubic::sum::FILES,
+        true if config.options::<CasscfStep>().nroots > 1 => &nevpt2_sum::QD_FILES,
+        true => &nevpt2_sum::FILES,
         false => &[
             "cubic_e3.npy",
             "cubic_e2.npy",
