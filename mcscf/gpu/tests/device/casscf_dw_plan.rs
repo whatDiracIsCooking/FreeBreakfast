@@ -2801,6 +2801,7 @@ fn z_third(
         weights: &z.got.weights,
         root: BODY_ROOT,
         z: &column,
+        zeta: &[],
     };
     let stack = 3 * s.n_atom() * m * m;
     let pair = || (vec![f64::NAN; a * a], vec![f64::NAN; a.pow(4)]);

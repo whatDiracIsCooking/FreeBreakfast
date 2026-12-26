@@ -11,7 +11,10 @@
 //! - F\[I^(x)\] at the average, [`derivative::Tenants::run`]'s stack in
 //!   runs of atoms;
 //! - z_c's transition γ_T, Γ_T and F\[I^(x)\]_T
-//!   ([`sa_terms::Tenants::z_c`] at the average's point);
+//!   ([`sa_terms::Tenants::z_c`] at the average's point), and with ζ the
+//!   folded transition's of T = Σ_{r<s} ζ_sr ⟨c_s|H|c_r⟩ onto them
+//!   ([`sa_terms::Tenants::transition`] over the roots c ± ½ C S at
+//!   weights 1/n, `crate::zeta_terms`' polarized roots);
 //! - K, z's orbital pairs unpacked ([`Pairs::unpack`]), and F\[I^(x)\]′,
 //!   F\[I^(x)\]'s derivative along C → C (1 + ε K) with both indices
 //!   moved: [`derivative::Tenants::fock_rotated`]'s, which holds the
@@ -208,6 +211,10 @@ pub struct K3AverageInputs<'a> {
     pub root: usize,
     /// z, one column in the operator's layout ([`crate::zvector`]'s).
     pub z: &'a [f64],
+    /// ζ of a QD Lagrangian's T, a value a pair of roots r < s in
+    /// [`crate::zeta_terms`]' layout; empty or all zero where there is no
+    /// T, and nothing is formed for it.
+    pub zeta: &'a [f64],
 }
 
 /// Where [`k3_average`] leaves z's share, which it overwrites: the host
@@ -216,9 +223,9 @@ pub struct K3AverageInputs<'a> {
 pub struct K3AverageInto<'a> {
     /// Root I's γ (`n_act²`) and Γ (`n_act⁴`), the `K3Inputs`' density.
     pub root: (&'a mut [f64], &'a mut [f64]),
-    /// z_c's γ_T and Γ_T.
+    /// z_c's γ_T and Γ_T, ζ's with them.
     pub transition: (&'a mut [f64], &'a mut [f64]),
-    /// F\[I^(x)\]_T, `3 n_atom n_mo²`.
+    /// F\[I^(x)\]_T, `3 n_atom n_mo²`, ζ's with it.
     pub fock_x_transition: &'a mut [f64],
     /// The average's γ and Γ.
     pub average: (&'a mut [f64], &'a mut [f64]),
@@ -257,6 +264,11 @@ pub struct K3AverageInto<'a> {
     "h is n_ao², C n_ao × n_mo, the roots dim a weight, and root I one of them"
 )]
 #[debug_requires(
+    input.zeta.is_empty()
+        || input.zeta.len() == spans.shape.roots * (spans.shape.roots - 1) / 2,
+    "ζ is empty or a value a pair of roots"
+)]
+#[debug_requires(
     eq!(into.root.0.len(), spans.shape.a.pow(2))
         && eq!(into.root.1.len(), spans.shape.a.pow(4))
         && eq!(into.transition.0.len(), spans.shape.a.pow(2))
@@ -279,7 +291,7 @@ pub struct K3AverageInto<'a> {
 )]
 #[allow(
     clippy::too_many_lines,
-    reason = "the point, the walk, z_c, then K and the rotation"
+    reason = "the point, the walk, z_c and ζ, then K and the rotation"
 )]
 #[track_caller]
 pub fn k3_average(
@@ -301,6 +313,7 @@ pub fn k3_average(
         weights,
         root,
         z,
+        zeta,
     } = *input;
     let K3AverageInto {
         root: (gamma_i, gamma2_i),
@@ -470,11 +483,60 @@ pub fn k3_average(
         (e_core, &integrals),
         z,
         Transition {
-            gamma: gamma_t,
-            gamma2: gamma2_t,
-            fock: fock_x_transition,
+            gamma: &mut *gamma_t,
+            gamma2: &mut *gamma2_t,
+            fock: &mut *fock_x_transition,
         },
     )?;
+
+    // ζ's onto it, by the roots c ± ½ dc at weights 1/n, dc_r = (n/4) Σ_s
+    // 𝒵_rs c_s: the stacks' end holds the vectors, and F[I^(x)]'s, which
+    // step 5 overwrites, ζ's.
+    if zeta.iter().any(|&z| z != 0.0) {
+        let lr = dim * r;
+        h_stacks = turn_read!(held.gpu(GPU0).stream().download(h_stacks, &roots)?)?;
+        let (plus, rest) = h_stacks.split_at_mut(lr);
+        let minus = &mut rest[..lr];
+        minus.fill(0.0);
+        let every = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
+        for ((low, high), value) in every.zip(zeta) {
+            let scale = r as f64 / 4.0 * value;
+            for i in 0..dim {
+                minus[low * dim + i] += scale * plus[high * dim + i];
+                minus[high * dim + i] += scale * plus[low * dim + i];
+            }
+        }
+        for (p, m) in plus.iter_mut().zip(minus.iter_mut()) {
+            (*p, *m) = (*p + 0.5 * *m, *p - 0.5 * *m);
+        }
+        h_weights.fill(1.0 / r as f64);
+        #[allow(clippy::disallowed_macros, reason = "ζ's γ and Γ, a few n_act⁴")]
+        let mut own = vec![0.0; a * a + a.pow(4)];
+        let (gamma, gamma2) = own.split_at_mut(a * a);
+        terms.transition(
+            manager,
+            (dims, bases),
+            held,
+            (&mut walk, &mut sigma, sets),
+            (&h_sx, &h_hx),
+            m1,
+            &point,
+            (c, Some((e_core, &integrals))),
+            (&h_weights[..], &*plus, &*minus),
+            Transition {
+                gamma: &mut *gamma,
+                gamma2: &mut *gamma2,
+                fock: &mut *fock_x_k,
+            },
+        )?;
+        for (to, from) in [
+            (gamma_t, &*gamma),
+            (gamma2_t, &*gamma2),
+            (fock_x_transition, &*fock_x_k),
+        ] {
+            to.iter_mut().zip(from).for_each(|(t, v)| *t += v);
+        }
+    }
 
     // 5. K, z's pairs unpacked, and F[I^(x)] along it with its outer index
     //    held, then moved on the host.

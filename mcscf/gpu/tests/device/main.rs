@@ -58,6 +58,7 @@ mod df_cubic_k2_z_device;
 mod df_cubic_k3_device;
 mod df_cubic_k3_sa_device;
 mod df_cubic_k3_sa_harness_device;
+mod df_cubic_k3_zeta_device;
 mod df_cubic_mixture_device;
 mod df_cubic_response_sa_device;
 mod df_cubic_z_terms_device;
