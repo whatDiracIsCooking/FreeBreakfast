@@ -243,7 +243,7 @@ fn every_state_reaches_the_richardson_values(name: &str) {
 /// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn h8_ring_sa3_states_are_the_richardson_values() {
+fn h8_ring_sa3_runs_are_the_richardson_values() {
     if fb_core::testing::fast_tests() {
         return;
     }
