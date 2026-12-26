@@ -12,7 +12,8 @@
 //! u^A_Q = h^A_PQ / Δ_Q the first-order eigenvector's component along R_Q.
 //! The gaps and the mixing rates are the page's "The divisions": a gap
 //! under 1e-8 Eh, and φ = max |u^A_Q| above 0.5 per bohr, are
-//! [`mixing`]'s to refuse; φ and χ = max |h^AB_PQ| / |Δ_Q| are reported for the pair bound.
+//! [`mixing`]'s to refuse; φ and χ = max |h^AB_PQ| / |Δ_Q| are reported
+//! for the pair bound.
 
 use contracts::debug_requires;
 use fb_core::error_handling::Result;

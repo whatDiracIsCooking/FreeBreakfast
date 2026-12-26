@@ -152,8 +152,8 @@ pub(super) struct Cartesian<'a> {
 /// # Errors
 /// The derivative's, the tangents' (`Numerical` for a degenerate inactive
 /// pair SC refuses, naming the Cartesian), in a QD cubic's run
-/// [`rotations`]' (`Numerical` for a θ past 1 per bohr), the gemms', the zeros' and the
-/// unpacks' failures.
+/// [`rotations`]' (`Numerical` for a θ past 1 per bohr), the gemms', the
+/// zeros' and the unpacks' failures.
 #[allow(
     clippy::too_many_arguments,
     reason = "the manager's pass, the point, the Cartesians, Q, the run's spans and the stacks"

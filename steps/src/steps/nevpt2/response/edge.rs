@@ -1,7 +1,7 @@
 //! `nevpt2_response`'s table of divisions in a QD Hessian's or cubic's run
 //! (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What divides, and
-//! each one's refusal"; `docs/nevpt2_cubic.md`, "The divisions"): the ensemble's edge, root n + 1 of the CI at the
-//! CASSCF's orbitals, by one more `fb_ci::solver` solve over H₀'s sigma
+//! each one's refusal"; `docs/nevpt2_cubic.md`, "The divisions"): the
+//! ensemble's edge, root n + 1 of the CI at the CASSCF's orbitals, by one more `fb_ci::solver` solve over H₀'s sigma
 //! (the port of `cpp-final:src/hessian/df_qd_nevpt2.cpp`'s
 //! `qd_sc_edge_gap`), and [`refuse`]'s call of
 //! [`fb_mcscf::nevpt2::divisions::divisions`] right after H_eff, before the
@@ -37,14 +37,14 @@ pub(in crate::steps::nevpt2) fn order(config: &Config) -> Option<Order> {
     }
 }
 
-/// A QD Hessian's or cubic's divisions' tenants: the edge's solve over n + 1 roots
-/// and their vectors, none where the CI has no further root of the roots'
+/// A QD Hessian's or cubic's divisions' tenants: the edge's solve over
+/// n + 1 roots and their vectors, none where the CI has no further root of the roots'
 /// spin ([`spin_states`]) or the space no further vector.
 pub(super) struct Spans(Order, Option<(Solver, Span<f64>)>);
 
 impl Spans {
-    /// In a QD Hessian's or cubic's run ([`order`], beside `[casscf] nroots` past
-    /// one) the tenants after what `device` and `pinned` hold, over H₀'s
+    /// In a QD Hessian's or cubic's run ([`order`], beside `[casscf]
+    /// nroots` past one) the tenants after what `device` and `pinned` hold, over H₀'s
     /// `sigma` and the strings `sets`, `lwork` syevd's work at an order;
     /// none outside one.
     ///
