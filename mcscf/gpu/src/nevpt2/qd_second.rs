@@ -627,6 +627,7 @@ pub fn sc_effective_hamiltonian_second<
                     q: &seed.q,
                     r: &seed.r,
                     eta: seed.eta,
+                    one: None,
                 },
                 &mut on,
                 (&mut *lambda, frozen),

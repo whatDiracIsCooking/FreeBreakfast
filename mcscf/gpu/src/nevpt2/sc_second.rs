@@ -117,6 +117,7 @@ use super::sc::{
 };
 use super::sc_adjoint::{
     EnergyBars, Report, Seed, fixed, fixed_into, onto_energies, reverse, sijrs_along,
+    takes_one_function,
 };
 use super::sc_hvp::{LINE, hvp_scratch, line_step, moved, shift, shifted_lens};
 
@@ -220,6 +221,7 @@ pub fn class_energy_second<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<
         q: &[],
         r: &[],
         eta: (0.0, 0.0),
+        one: None,
     };
     let base = {
         let (_, mut work) = split_at_mut(scratch, shifted_len);
@@ -319,6 +321,7 @@ pub fn class_energy_second<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<
                 q: &seed.q,
                 r: &seed.r,
                 eta: seed.eta,
+                one: None,
             },
             bars,
             (&mut *lambda, frozen),
@@ -569,6 +572,7 @@ pub(super) fn walk<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target =
     let shifted_len: usize = lens.iter().sum();
     let (mut held, mut work) = split_at_mut(scratch, shifted_len);
     let along = [(along, 1.0)];
+    let one = takes_one_function(gpu, class, counts, inputs, host)?;
     let mut reads = Vec::with_capacity(2 * LINE.len());
     for (k, w) in LINE {
         for sign in [1.0, -1.0] {
@@ -581,6 +585,7 @@ pub(super) fn walk<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target =
                 q: &q,
                 r: &[],
                 eta: (c * m.eta.0, c * m.eta.1),
+                one: Some(one),
             };
             let e_core = moved(inputs.e_core, &along, t, |d| d.e_core);
             let e_virt = moved(inputs.e_virt, &along, t, |d| d.e_virt);

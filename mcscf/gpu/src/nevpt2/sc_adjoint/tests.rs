@@ -207,6 +207,7 @@ fn the_into_forms_are_the_vec_forms_to_the_bit() {
             q: &q,
             r: &r,
             eta: (0.3, -0.2),
+            one: None,
         };
 
         // The fixed walk's report.

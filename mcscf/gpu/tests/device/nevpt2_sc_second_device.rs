@@ -92,7 +92,7 @@ const ENERGY: f64 = 1e-13;
     clippy::type_complexity,
     reason = "a table: the point, its key, and each class with its step"
 )]
-const POINTS: [(usize, &str, &[(Class, f64)]); 4] = [
+pub(crate) const POINTS: [(usize, &str, &[(Class, f64)]); 4] = [
     (
         0,
         "cas44_casscf_mixed",
@@ -124,13 +124,13 @@ fn weight(at: &Point) -> Point {
 }
 
 /// `TAKEN`'s ẋ and ẍ at `at`.
-fn tangents(at: &Point) -> (Point, Point) {
+pub(crate) fn tangents(at: &Point) -> (Point, Point) {
     let [u, a] = TAKEN.directions.map(|s| direction(s, at));
     (u, a)
 }
 
 /// `p` scaled by zero: a line's ẍ when it is straight.
-fn nothing(p: &Point) -> Point {
+pub(crate) fn nothing(p: &Point) -> Point {
     p.moved(p, -1.0)
 }
 
@@ -146,7 +146,7 @@ fn orbital_energies(p: &Point) -> Point {
 
 /// The second line tangent of `class` at `p` along (ẋ, ẍ), its returned
 /// energy and its empty perturbers.
-fn second(
+pub(crate) fn second(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,

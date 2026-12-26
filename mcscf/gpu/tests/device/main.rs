@@ -195,6 +195,7 @@ mod nevpt2_lagrangian_device;
 mod nevpt2_lagrangian_stationarity_device;
 mod nevpt2_lambda_host_device;
 mod nevpt2_lambda_target_device;
+mod nevpt2_line_step_device;
 mod nevpt2_nac_antisymmetry_device;
 mod nevpt2_nac_device;
 mod nevpt2_open_shell_device;

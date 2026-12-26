@@ -170,7 +170,7 @@ use super::sc::{
 };
 use super::sc_adjoint::{
     EnergyBars, Report, Seed, adjoint_scratch, fixed, fixed_into, reverse, sijrs_along,
-    sijrs_along_scratch,
+    sijrs_along_scratch, takes_one_function,
 };
 
 /// The rungs k and their weights w_k: Σ_k w_k (A(k s) − A(−k s)) / 2ks is
@@ -1250,6 +1250,7 @@ pub(super) fn rungs_into<
             q_row.len()
         )));
     }
+    let one = takes_one_function(gpu, class, counts, inputs, host)?;
     let lens = shifted_lens(counts);
     let shifted_len: usize = lens.iter().sum();
     let (mut held, mut work) = split_at_mut(scratch, shifted_len);
@@ -1269,7 +1270,13 @@ pub(super) fn rungs_into<
                     (&p_row[..p.len()], &q_row[..q.len()], (c * a, c * b))
                 }
             };
-            let seed = Seed::Fixed { p, q, r: &[], eta };
+            let seed = Seed::Fixed {
+                p,
+                q,
+                r: &[],
+                eta,
+                one: Some(one),
+            };
             let e_core = moved(inputs.e_core, along, t, |d| d.e_core);
             let e_virt = moved(inputs.e_virt, along, t, |d| d.e_virt);
             let shifted = scope!(trace, "rung shift");
@@ -1376,6 +1383,7 @@ fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]
         q: &[],
         r: &[],
         eta: (0.0, 0.0),
+        one: None,
     };
     let base = {
         let (_, mut work) = split_at_mut(scratch, shifted_len);
@@ -1465,6 +1473,7 @@ fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]
         q: &tangent.q,
         r: &tangent.r,
         eta: tangent.eta,
+        one: None,
     };
     {
         let (_, mut work) = split_at_mut(scratch, shifted_len);
@@ -2052,6 +2061,7 @@ mod tests {
                 q: &[],
                 r: &[],
                 eta: (0.0, 0.0),
+                one: None,
             };
             let base = with_bars(&budget, stream, |bars, lambda| {
                 fixed(

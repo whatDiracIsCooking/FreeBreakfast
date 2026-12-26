@@ -2000,7 +2000,11 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
         let index = |which: Intermediate| built.iter().position(|&b| b == which);
         let eta = match one_function(class) {
             Some((metric, dyall)) if own => {
-                self.eta(class, get(metric), get(dyall), &mut region)?
+                let one = match seeds.first() {
+                    Some(&Seed::Fixed { one, .. }) => one,
+                    _ => None,
+                };
+                self.eta((class, one), get(metric), get(dyall), &mut region)?
             }
             _ => None,
         };
@@ -2290,26 +2294,24 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
         Ok(done)
     }
 
-    /// A one-function class's η and ⟨Y, Y⟩, or none: the forward's test
-    /// and dots ([`super::sc`], "The walk").
+    /// A one-function class's η and ⟨Y, Y⟩, or none: the forward's test,
+    /// or `one` where a seed holds the form, and its dots ([`super::sc`],
+    /// "The walk").
     #[track_caller]
     fn eta(
         &mut self,
-        class: Class,
+        (class, one): (Class, Option<bool>),
         metric: Part<'_, f64>,
         dyall: Part<'_, f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Result<Option<(f64, f64)>> {
         let gpu = self.gpu;
         let n = self.counts.act;
-        let dm1 = self.read(&self.inputs.dm1)?;
-        let electrons: f64 = (0..n).map(|p| dm1[p * n + p]).sum();
-        let one = if class == Class::Srs {
-            electrons
-        } else {
-            2.0 * n as f64 - electrons
+        let one = match one {
+            Some(one) => one,
+            None => takes_one_function(gpu, class, self.counts, self.inputs, self.host)?,
         };
-        if one.round() != 2.0 {
+        if !one {
             return Ok(None);
         }
         let n4 = n.pow(4);
@@ -2352,13 +2354,44 @@ pub(super) enum Seed<'s> {
     /// a one-function class's bars on its blocks through η, `a Y` on X and
     /// `a X + b Y` on Y (the state's own entry's are `a = η̄ / S` and `b =
     /// −2η a`). Nothing is recomputed from the tables, so at fixed
-    /// multipliers the bars are polynomials in the inputs.
+    /// multipliers the bars are polynomials in the inputs. `one` holds
+    /// whether the class is one function, a line's rungs' at the point's
+    /// ([`takes_one_function`]), whatever they make of dm1's trace; none
+    /// asks the inputs.
     Fixed {
         p: &'s [f64],
         q: &'s [f64],
         r: &'s [f64],
         eta: (f64, f64),
+        one: Option<bool>,
     },
+}
+
+/// Whether `class` is one function at `inputs`: the forward's test on
+/// dm1's trace, two active electrons for Srs and two active holes for Sij
+/// ([`super::sc`], "The walk"). No other class reads it.
+#[track_caller]
+pub(super) fn takes_one_function<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    inputs: &EnergyInputs<'_>,
+    host: &mut Option<H>,
+) -> Result<bool> {
+    if one_function(class).is_none() {
+        return Ok(false);
+    }
+    let n = counts.act;
+    let end = crate::home(host, "nevpt2 SC reverse's");
+    let end = turn_read!(gpu.stream().download(end, &inputs.dm1)?)?;
+    let electrons: f64 = (0..n).map(|p| end[p * n + p]).sum();
+    *host = Some(end);
+    let one = if class == Class::Srs {
+        electrons
+    } else {
+        2.0 * n as f64 - electrons
+    };
+    Ok(one.round() == 2.0)
 }
 
 /// What a class's finish read at fixed multipliers, perturber by

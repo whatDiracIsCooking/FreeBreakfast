@@ -1282,6 +1282,7 @@ where
                     q: &t.q,
                     r: &t.r,
                     eta: t.eta,
+                    one: None,
                 };
                 let mut unread = lent(store, count, None)?;
                 fixed_into(
@@ -2785,6 +2786,7 @@ pub(super) const ZERO: Seed<'static> = Seed::Fixed {
     q: &[],
     r: &[],
     eta: (0.0, 0.0),
+    one: None,
 };
 
 /// `f` over the bars a pair's norm walk adds onto: `shared`'s shared
