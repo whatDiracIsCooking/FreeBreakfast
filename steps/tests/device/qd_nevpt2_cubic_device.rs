@@ -29,14 +29,14 @@
 //! - **`df_cubic`'s k = 3 at the QD Lagrangian's relaxed density**
 //!   (`cubic_e3.npy`) along the same rows against
 //!   `<point>_skeleton_relaxed_sc` within twice its ladder's bar.
-//! - `cubic.npy` symmetric bitwise. Under SC at the unequal weights,
-//!   against the total the chain committed
-//!   (`tests/data/<example>_example.npy`) within 1e-9 of its largest
-//!   element, two independently converged solves; ε / kept is past that
-//!   under PC. There and under PC at the equal weights its sum over the
-//!   atoms is under 1e-7 hartree/bohr³; at the other two it is over that and
-//!   printed (`docs/measured/nevpt2_cubic.md`, "The SC-QD cubic at equal
-//!   weights, by step", "The PC-QD cubic, by step").
+//! - `cubic.npy` symmetric bitwise. Under SC at the unequal weights and
+//!   under PC at the equal ones its sum over the atoms is under 1e-7
+//!   hartree/bohr³; at the other two it is printed
+//!   (`docs/measured/nevpt2_cubic.md`, "The SC-QD cubic at equal weights,
+//!   by step", "The PC-QD cubic, by step"). No total is committed: the bar
+//!   SC's rounding bound gives is wider than the directional check's (there,
+//!   "The SC-QD cubic at unequal weights, by step"), and PC's ε / kept is
+//!   past 1e-9 of the largest element.
 //! - **PC's refusals in a cubic's run**, on the Hessian's fixtures at
 //!   `pc_floor = 0`: a ket kept under 1e-10 and the blocks a lift within a
 //!   millibohr refuses, each naming the state, and no `cubic.json`.
@@ -102,22 +102,21 @@ fn vector(v: &serde_json::Value) -> Vec<f64> {
 
 /// A point: its example, its fixtures' prefix, the terms whose absence
 /// is a control, the multiplier responses' key `cubic.json` holds and the
-/// one it does not, and whether round-off lets its total be held to a
-/// committed one and its sum over the atoms to 1e-7.
+/// one it does not, and whether round-off lets its sum over the atoms be
+/// held to 1e-7.
 struct Case {
     example: &'static str,
     contraction: &'static str,
     at: &'static str,
     controls: &'static [&'static str],
     response: [&'static str; 2],
-    committed: bool,
     translates: bool,
 }
 
 /// Slow (`docs/testing.md`, "Slow cases").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_qd_cubic_example_is_its_directional_total_and_its_committed_one() {
+fn the_qd_cubic_example_is_its_directional_total() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
@@ -128,7 +127,6 @@ fn the_qd_cubic_example_is_its_directional_total_and_its_committed_one() {
         at: "qd_unequal",
         controls: &["term_eigen"],
         response: ["max_theta_response", "max_zeta_response"],
-        committed: true,
         translates: true,
     });
 }
@@ -151,7 +149,6 @@ fn the_equal_weight_qd_cubic_example_is_its_directional_total() {
         // it is held to at the unequal weights. It is round-off of the
         // seven-point stencil in the state's own diagonal block, W(2, 2),
         // by how it falls as the step grows.
-        committed: false,
         translates: false,
     });
 }
@@ -172,7 +169,6 @@ fn the_pc_qd_cubic_example_is_its_directional_total() {
         response: ["max_theta_response", "max_zeta_response"],
         // #7181: the sum over the atoms measures 1.8e-7 here, over the 1e-7
         // the SC twin is held to.
-        committed: false,
         translates: false,
     });
 }
@@ -191,8 +187,6 @@ fn the_equal_weight_pc_qd_cubic_example_is_its_directional_total() {
         at: "qd_equal",
         controls: &["term_eigen", "zeta_third", "zeta_hessian"],
         response: ["max_zeta_response", "max_theta_response"],
-        // ε / kept is 3.5e-9 of the total here, past a 1e-9 comparison.
-        committed: false,
         translates: true,
     });
 }
@@ -244,18 +238,6 @@ fn check(case: &Case) {
     println!("cubic.json: {record}");
     let mut past = directions(case, &record, &total, &terms);
     past.extend(the_record(case, &record, &total, &terms));
-
-    if case.committed {
-        // The committed total last: the run that commits it reports the rest.
-        let want =
-            fb_io::npy::read_npy(&common::data(&format!("{}_example.npy", case.example))).unwrap();
-        let largest = max_abs(&want.data);
-        let worst = max_abs_diff(&total, &want.data);
-        println!("cubic.npy against the committed total: {worst:e} of {largest:e}");
-        if !(largest > 0.0 && worst <= 1e-9 * largest) {
-            past.push(format!("the committed total: {worst:e} of {largest:e}"));
-        }
-    }
     assert!(past.is_empty(), "{past:#?}");
 }
 
