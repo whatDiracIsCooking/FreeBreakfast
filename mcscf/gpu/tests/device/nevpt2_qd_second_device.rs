@@ -86,7 +86,7 @@ const ROUNDING: f64 = 7.55;
 /// The guard, and the elements against the forward's.
 const GUARD: f64 = 1e-12;
 /// The case.
-const CASE: &str = "h8_ring_sto3g_sa3_polished";
+pub(crate) const CASE: &str = "h8_ring_sto3g_sa3_polished";
 
 /// One state set's bar buffers and their lengths.
 type Set = (Vec<DeviceBuf<f64>>, Vec<usize>);
@@ -94,7 +94,7 @@ type Set = (Vec<DeviceBuf<f64>>, Vec<usize>);
 type Handed = BTreeMap<(usize, usize), Vec<Vec<f64>>>;
 
 /// The fixed random symmetric W over `n` states.
-fn weight(n: usize) -> Vec<f64> {
+pub(crate) fn weight(n: usize) -> Vec<f64> {
     let a = fd::direction(TAKEN.seed, n * n);
     (0..n * n)
         .map(|k| 0.5 * (a[k] + a[(k % n) * n + k / n]))
@@ -102,7 +102,7 @@ fn weight(n: usize) -> Vec<f64> {
 }
 
 /// `p` scaled by zero: a line's ẍ when it is straight.
-fn nothing(p: &Point) -> Point {
+pub(crate) fn nothing(p: &Point) -> Point {
     p.moved(p, -1.0)
 }
 
@@ -168,7 +168,7 @@ fn read_back(
 }
 
 /// Which call [`bars`] makes.
-enum Call<'a> {
+pub(crate) enum Call<'a> {
     /// `sc_effective_hamiltonian_hvp` along the direction.
     Tangent(&'a Point),
     /// `sc_effective_hamiltonian_second` along the line (ẋ, ẍ).
@@ -181,7 +181,7 @@ enum Call<'a> {
     clippy::too_many_lines,
     reason = "the inputs on the card, the two calls and the bars read back"
 )]
-fn bars(
+pub(crate) fn bars(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,

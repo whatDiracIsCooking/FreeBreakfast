@@ -1,8 +1,27 @@
-//! The NEVPT2 products' line at a one-function class
-//! (`fb_mcscf::nevpt2::sc_hvp`) on GPU 0 (tier 4): the rungs are taken in
-//! the point's form, so the product at half the step is the same within
-//! 1e-10 of each field's largest element, the fixed-path bar
-//! (`docs/testing.md`, "Acceptance criteria: one run, a bar from analysis").
+//! The NEVPT2 products' line step (`fb_mcscf::nevpt2::sc_hvp`, "Exact by
+//! degree, not a difference") on GPU 0 (tier 4): each product's stencil is
+//! exact, so the product taken at a shorter step is the same to rounding,
+//! where a function of a degree past the stencil's would move by the sixth
+//! power of the step. At the committed points `nevpt2_sc_second_device.rs`,
+//! `nevpt2_pc_second_device.rs` and `nevpt2_qd_second_device.rs` hold their
+//! products at, along their seeded random tangents:
+//!
+//! - **One root**: every class's first and second products of SC and of PC.
+//!   A tangent in an input the class does not read (another class's
+//!   `h1e_v`; B_aa for Sijrs) leaves the product as it is and shortens the
+//!   step, which is taken from every input, to half.
+//! - **QD**: the pair walk reads every input, so its products are held by
+//!   their dependence on the direction instead, along v, a tangent of the
+//!   orbital energies long enough to halve every walk's step: the first
+//!   product and the second's ẍ part are linear, P(u) = P(u + v) − P(v),
+//!   and the second's ẋ part quadratic, 2 Q(u) = Q(u + v) + Q(u − v) −
+//!   2 Q(v).
+//!
+//! Each bar's fields and Λ agree within 1e-10 of the largest element the
+//! comparison reads: the fixed-path bar (`docs/testing.md`, "Acceptance
+//! criteria: one run, a bar from analysis"), over the two steps' rounding,
+//! about 1e-14 of the bars' size times what the multipliers amplify, and
+//! under a seventh-degree term's 36 ρ⁶, 1.4e-4 at the step ρ = 1/8.
 
 #![allow(
     clippy::disallowed_methods,
@@ -12,13 +31,20 @@
 
 use crate::common;
 
-use common::fd;
+use std::time::Instant;
+
+use common::{fd, qd_point};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::device::GpuResources;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::sc::{Batch, Class};
 
-use super::{nevpt2_sc_hvp_device as sc, nevpt2_sc_second_device as sc_second};
+use super::nevpt2_qd_second_device::Call;
+use super::{
+    nevpt2_pc_hvp_device as pc, nevpt2_pc_second_device as pc_second,
+    nevpt2_qd_second_device as qd, nevpt2_sc_hvp_device as sc,
+    nevpt2_sc_second_device as sc_second,
+};
 
 /// The bars at two steps, relative to the largest element compared.
 const BAR: f64 = 1e-10;
@@ -139,6 +165,197 @@ fn rows<'a>(fields: &'a [Vec<f64>], lambda: &'a [f64]) -> (Vec<&'a [f64]>, Vec<f
         .collect();
     let largest = all.iter().map(|x| max_abs(x)).collect();
     (all, largest)
+}
+
+/// SC's first and second products of every class, at the step and at half
+/// of it, the one-function classes' where the rungs move dm1's trace off
+/// their count of electrons. Slow: forty products.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn each_sc_class_products_are_the_same_at_half_the_step() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let ledger = sc::ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let started = Instant::now();
+    for (v, point, classes) in sc_second::POINTS {
+        let (c, at) = sc::load(&sc::VARIANTS[v]);
+        let (u, a) = sc_second::tangents(&at);
+        for &(class, _) in classes {
+            let half = |d: &sc::Point| {
+                let (fields, b) = shortened(&c, class, (&at.fields, &at.b), (&d.fields, &d.b));
+                sc::Point { fields, b }
+            };
+            let (hu, ha) = (half(&u), half(&a));
+            let first = |d| sc::hvp(&budget, &gpu, &c, class, (&at, d), Batch::Budget).1;
+            let second = |u, a| sc_second::second(&budget, &gpu, &c, class, (&at, u, a)).1;
+            for (what, long, short) in [
+                ("first", first(&u), first(&hu)),
+                ("second", second(&u, &a), second(&hu, &ha)),
+            ] {
+                let ((x, scale), (y, _)) =
+                    (rows(&long.fields, &long.b), rows(&short.fields, &short.b));
+                agree(&format!("{point} {class:?}'s {what}"), &x, &y, &scale);
+            }
+        }
+    }
+    eprintln!("in {:.2} s", started.elapsed().as_secs_f64());
+}
+
+/// PC's first and second products of every class with a solve, at the step
+/// and at half of it; Sir, Sr and Si, whose cut drops modes at the point,
+/// along the lines that move no metric. Slow: twenty-eight products.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn each_pc_class_products_are_the_same_at_half_the_step() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let ledger = pc::ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let started = Instant::now();
+    let (c, at) = pc::load(&pc::VARIANT);
+    let (u, a) = pc_second::tangents(&at);
+    let still = (pc_second::held(&u), pc_second::held(&a));
+    let classes = (pc_second::POINTS
+        .iter()
+        .map(|&(class, _)| (class, (&u, &a))))
+    .chain(pc_second::HELD.map(|class| (class, (&still.0, &still.1))));
+    for (class, (u, a)) in classes {
+        let half = |d: &pc::Point| {
+            let (fields, b) = shortened(&c, class, (&at.fields, &at.b), (&d.fields, &d.b));
+            pc::Point { fields, b }
+        };
+        let (hu, ha) = (half(u), half(a));
+        let first = |d| pc_second::hvp(&budget, &gpu, &c, class, (&at, d));
+        let second = |u, a| pc_second::second(&budget, &gpu, &c, class, (&at, u, a)).1;
+        for (what, long, short) in [
+            ("first", first(u), first(&hu)),
+            ("second", second(u, a), second(&hu, &ha)),
+        ] {
+            let ((x, scale), (y, _)) = (rows(&long.fields, &long.b), rows(&short.fields, &short.b));
+            agree(&format!("{class:?}'s {what}"), &x, &y, &scale);
+        }
+    }
+    eprintln!("in {:.2} s", started.elapsed().as_secs_f64());
+}
+
+/// The SC pair walk's first and second products, by their linearity and
+/// their parallelogram along a tangent that halves every walk's step.
+/// Slow: ten pair walks.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_pair_walks_products_are_the_same_at_a_shorter_step() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let ledger = qd_point::ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let started = Instant::now();
+    let (c, at) = qd_point::load(qd::CASE);
+    let w = qd::weight(at.n);
+    let [u, a] = [SEED + 1, SEED + 2].map(|s| qd_point::direction(s, &at));
+    // v: the orbital energies' tangent at half the smallest ratio of any
+    // state's or pair's walk along u or a.
+    let least = [&u, &a]
+        .iter()
+        .flat_map(|d| {
+            let pair = |p: &qd_point::Point, i: usize, j: usize| {
+                let of: Vec<&Vec<f64>> = (0..5).map(|k| &p.fields[p.rdm(i, j, k)]).collect();
+                square(&of)
+            };
+            let shared = |p: &qd_point::Point, k: std::ops::Range<usize>| {
+                square(&p.fields[k].iter().collect::<Vec<_>>())
+            };
+            let mut groups = vec![
+                (b_square(&c, &at.b), b_square(&c, &d.b)),
+                (shared(&at, 0..5), shared(d, 0..5)),
+                (shared(&at, 5..7), shared(d, 5..7)),
+            ];
+            for i in 0..at.n {
+                for j in 0..at.n {
+                    groups.push((pair(&at, i, j), pair(d, i, j)));
+                }
+            }
+            groups
+        })
+        .fold(f64::INFINITY, |m, g| m.min(ratio(&[g])));
+    let mut v = qd::nothing(&u);
+    let energies = square(&[&at.fields[5], &at.fields[6]]).sqrt();
+    for (f, k) in [(5, 0), (6, 1)] {
+        // Each a unit vector of its own, √2 the pair's norm; the factor 3
+        // over the half keeps u's and a's own energies from undoing it.
+        v.fields[f] = fd::direction(SEED * 10 + k, at.fields[f].len())
+            .iter()
+            .map(|x| 3.0 * energies / (2.0_f64.sqrt() * least) * x)
+            .collect();
+    }
+    let run = |call: &Call<'_>| {
+        let (_, bars, _) = qd::bars(&budget, &gpu, &c, (&at, &w), call);
+        let mut fields = bars.fields;
+        fields.push(bars.lambda);
+        fields
+    };
+    let combined = |parts: &[(f64, &Vec<Vec<f64>>)]| -> Vec<Vec<f64>> {
+        (0..parts[0].1.len())
+            .map(|f| {
+                (0..parts[0].1[f].len())
+                    .map(|i| parts.iter().map(|(c, p)| c * p[f][i]).sum())
+                    .collect()
+            })
+            .collect()
+    };
+    let check = |what: &str, long: &[(f64, &Vec<Vec<f64>>)], short: &[(f64, &Vec<Vec<f64>>)]| {
+        let (x, y) = (combined(long), combined(short));
+        let scale: Vec<f64> = (0..x.len())
+            .map(|f| {
+                (long.iter().chain(short))
+                    .map(|(c, p)| c.abs() * max_abs(&p[f]))
+                    .fold(0.0, f64::max)
+            })
+            .collect();
+        let (x, y): (Vec<&[f64]>, Vec<&[f64]>) = (
+            x.iter().map(Vec::as_slice).collect(),
+            y.iter().map(Vec::as_slice).collect(),
+        );
+        agree(what, &x, &y, &scale);
+    };
+    let (up, down, turned) = (u.moved(&v, 1.0), u.moved(&v, -1.0), a.moved(&v, 1.0));
+    let none = qd::nothing(&a);
+
+    let first = [&u, &up, &v].map(|d| run(&Call::Tangent(d)));
+    check(
+        "the first product",
+        &[(1.0, &first[0])],
+        &[(1.0, &first[1]), (-1.0, &first[2])],
+    );
+    let straight = [&u, &up, &down, &v].map(|d| run(&Call::Second(d, &none)));
+    check(
+        "the second product along ẋ",
+        &[(2.0, &straight[0])],
+        &[
+            (1.0, &straight[1]),
+            (1.0, &straight[2]),
+            (-2.0, &straight[3]),
+        ],
+    );
+    let curved = [&a, &turned, &v].map(|x| run(&Call::Second(&u, x)));
+    check(
+        "the second product along ẍ",
+        &[(1.0, &curved[0]), (-1.0, &straight[0])],
+        &[(1.0, &curved[1]), (-1.0, &curved[2])],
+    );
+    eprintln!("in {:.2} s", started.elapsed().as_secs_f64());
 }
 
 /// Srs at two active electrons is one function along the whole line: the
