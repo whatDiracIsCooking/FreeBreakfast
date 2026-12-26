@@ -195,7 +195,7 @@ pub(super) fn compute(
                         metric,
                         average: (casscf.weights(), casscf.energies(), vectors),
                         solve: (eps, tolerance),
-                        kept: (stacks, rows),
+                        kept: (stacks, rows, kept.degenerate()),
                         w,
                         lagrangian: Lagrangian {
                             zc,

@@ -8,9 +8,9 @@
 //!   `root` past the QD states or other than a `[hessian] root` or
 //!   `[gradient] root` beside it; the uniform perturbers.
 //! - Past every refusal, a QD state's table is `Unsupported` at
-//!   `[cubic]`'s line where not built: under PC, and at dynamic weights,
-//!   naming eq. dw3's per-root products. Under SC at fixed ones, a pair of
-//!   roots equal or not, it plans one root's steps and the pairs'.
+//!   `[cubic]`'s line at dynamic weights, SC's or PC's, naming eq. dw3's
+//!   per-root products. At fixed ones, a pair of roots equal or not, each
+//!   plans one root's steps and the pairs'.
 //! - One root's SC and PC tables, a doublet's among them
 //!   (`docs/nevpt2_cubic.md`, "Open shells"), plan the Hessian's steps, `df_cubic`,
 //!   `nevpt2_cubic_skeleton`, `nevpt2_cubic_response` and the sum
@@ -107,59 +107,46 @@ fn each_refusal_names_its_keys_at_the_cubics_line() {
 }
 
 /// Past every refusal a table not built reaches its `Unsupported` line:
-/// a QD state's under PC, at equal weights as at unequal ones, and at
-/// dynamic weights, naming eq. dw3's per-root products.
+/// a QD state's at dynamic weights, SC's or PC's, naming eq. dw3's
+/// per-root products.
 #[test]
 fn a_valid_table_is_unsupported_until_its_steps_are_built() {
     let sc = "[nevpt2]\nquasi_degenerate = true\ncontraction = \"sc\"\n";
-    let unequal = "weights = [0.6, 0.4]\n";
-    let root = "[hessian]\nroot = 1\n[cubic]\nroot = 1\n";
-    let cases: [(String, &[&str]); 3] = [
-        (
-            format!("{SA2}{unequal}{QD}{root}"),
-            &["quasi_degenerate = true", "contraction = \"pc\"", "PC-QD"],
-        ),
-        (
-            format!("{SA2}{QD}[cubic]\n"),
-            &["contraction = \"pc\"", "PC-QD"],
-        ),
-        (
-            format!("{SA2}dynamic_weights_beta = 3.0\n{sc}[cubic]\n"),
-            &[
-                "dynamic_weights_beta = 3",
-                "a dynamically weighted QD state's cubic, eq. dw3's per-root products",
-            ],
-        ),
+    let names = [
+        "dynamic_weights_beta = 3",
+        "a dynamically weighted QD state's cubic, eq. dw3's per-root products",
     ];
-    for (tables, names) in cases {
-        refused("", &tables, ErrorKind::Unsupported, "[cubic]", names);
+    for contraction in [sc, QD] {
+        let tables = format!("{SA2}dynamic_weights_beta = 3.0\n{contraction}[cubic]\n");
+        refused("", &tables, ErrorKind::Unsupported, "[cubic]", &names);
     }
 }
 
-/// A QD state's SC cubic at unequal, equal and mixed weights plans one
-/// root's steps with
-/// `nevpt2_eigenvector_response` before them, the sum reading its pairs
+/// A QD state's SC and PC cubics at unequal, equal and mixed weights plan
+/// one root's steps with `nevpt2_eigenvector_response` before them, the sum reading its pairs
 /// and `nevpt2_hessian_response`'s; `[cubic] root` alone is the state of
 /// every step, the plan's one `root`.
 #[test]
-fn a_qd_states_sc_cubic_plans_the_pairs_steps_too() {
+fn a_qd_states_cubic_plans_the_pairs_steps_too() {
     let sa3 = SA2.replace("nroots = 2", "nroots = 3");
     for average in [
         format!("{SA2}weights = [0.6, 0.4]\n"),
         SA2.to_owned(),
         format!("{sa3}weights = [0.4, 0.4, 0.2]\n"),
     ] {
-        plans_the_pairs_steps(&average);
+        for contraction in ["sc", "pc"] {
+            plans_the_pairs_steps(&average, contraction);
+        }
     }
 }
 
-/// [`a_qd_states_sc_cubic_plans_the_pairs_steps_too`] at the `[casscf]`
-/// table `average`.
-fn plans_the_pairs_steps(average: &str) {
+/// [`a_qd_states_cubic_plans_the_pairs_steps_too`] at the `[casscf]`
+/// table `average` under `contraction`.
+fn plans_the_pairs_steps(average: &str, contraction: &str) {
     let text = format!(
         "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{average}\
-         [nevpt2]\nquasi_degenerate = true\ncontraction = \"sc\"\n[cubic]\nroot = 1\n"
+         [nevpt2]\nquasi_degenerate = true\ncontraction = \"{contraction}\"\n[cubic]\nroot = 1\n"
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;

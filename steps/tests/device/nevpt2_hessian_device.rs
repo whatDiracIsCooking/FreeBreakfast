@@ -100,7 +100,7 @@ fn fixtures(name: &str) -> &'static str {
 
 /// `name`'s reference `<name>.json`: a light fixture's beside its config,
 /// else `fb-mcscf`'s carried one.
-fn reference(name: &str) -> serde_json::Value {
+pub(crate) fn reference(name: &str) -> serde_json::Value {
     let path = if LIGHT.contains(&name) {
         common::data(fixtures(name)).join(format!("{name}.json"))
     } else {
@@ -120,7 +120,7 @@ fn square(value: &serde_json::Value) -> Vec<f64> {
 }
 
 /// A reference matrix, by rows.
-fn rows(value: &serde_json::Value) -> Vec<Vec<f64>> {
+pub(crate) fn rows(value: &serde_json::Value) -> Vec<Vec<f64>> {
     (value.as_array().unwrap().iter())
         .map(|row| {
             (row.as_array().unwrap().iter())
@@ -198,7 +198,7 @@ fn span(n_atom: usize, rows: usize) -> Vec<Vec<f64>> {
 
 /// `coordinates = q` as a TOML line, each double as Rust spells it, which
 /// TOML reads back exactly.
-fn key(q: &[Vec<f64>]) -> String {
+pub(crate) fn key(q: &[Vec<f64>]) -> String {
     let rows: Vec<String> = (q.iter())
         .map(|row| {
             let r: Vec<String> = row.iter().map(|v| format!("{v:?}")).collect();

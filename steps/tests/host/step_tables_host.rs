@@ -913,6 +913,24 @@ fn a_run_is_its_tables() {
             format!("{scf} casscf nevpt2_response df_gradient nac"),
         ),
         (
+            "qd_nevpt2_pc_cubic",
+            format!(
+                "{scf} hessian_shell casscf nevpt2_response df_hessian \
+                 casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
+                 nevpt2_eigenvector_response hessian df_cubic nevpt2_cubic_skeleton \
+                 nevpt2_cubic_response cubic"
+            ),
+        ),
+        (
+            "qd_nevpt2_pc_equal_cubic",
+            format!(
+                "{scf} hessian_shell casscf nevpt2_response df_hessian \
+                 casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
+                 nevpt2_eigenvector_response hessian df_cubic nevpt2_cubic_skeleton \
+                 nevpt2_cubic_response cubic"
+            ),
+        ),
+        (
             "qd_nevpt2_roots_nac",
             format!(
                 "{scf} casscf nevpt2_response df_gradient densities one_electron_gradient gradient \

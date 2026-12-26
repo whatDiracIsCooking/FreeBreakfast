@@ -133,7 +133,7 @@ pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOu
 ///       + koo_rows + multiplier_z + multiplier_zc
 /// ```
 ///
-/// and of QD state P of a state average under SC, [`QD_TERMS`]' sum: term
+/// and of QD state P of a state average, SC's or PC's, [`QD_TERMS`]' sum: term
 /// (i) at W^P, `e3` at ρ's relaxed density and the response's twelve
 /// parts, and `term_eigen` ([`eigen`]).
 ///
@@ -332,7 +332,13 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
         ]
         .to_vec(),
     };
-    for (key, value) in own {
+    // PC's a ket, at a QD state alone.
+    let kets = [
+        ("ket_kept", r.ket_kept.as_ref().map(|k| json!(k))),
+        ("ket_lift_step", r.ket_lift_step.as_ref().map(|t| json!(t))),
+    ];
+    let kets = kets.into_iter().filter_map(|(key, v)| Some((key, v?)));
+    for (key, value) in own.into_iter().chain(kets) {
         keys.insert(key.to_owned(), value);
     }
     out.nevpt2 = Some(keys);
