@@ -32,9 +32,12 @@ use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point as DerivativePoint;
 use fb_mcscf::df_cubic::{self, K2Inputs};
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_response::Columns;
+use fb_mcscf::nevpt2::cubic::dynamic::Roots;
 use fb_mcscf::nevpt2::cubic::qd_body::casscf::{self, Spans};
+use fb_mcscf::nevpt2::cubic::qd_dynamic;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
@@ -60,6 +63,23 @@ pub struct Side {
     pub zetas: Vec<f64>,
     pub shares: Vec<f64>,
     pub x_n: Vec<f64>,
+    /// At dynamic weights: the call is `qd_dynamic::casscf`'s.
+    pub rates: Option<Rates>,
+}
+
+/// `fb_mcscf::nevpt2::cubic::qd_dynamic::Rates`' stacks, in its layouts,
+/// ṗ^A and D_A a_r as one, −μ^A.
+#[derive(Clone)]
+pub struct Rates {
+    pub weights: DynamicWeights,
+    pub energies: Vec<f64>,
+    pub total: Vec<f64>,
+    pub second: Vec<f64>,
+    pub b: Vec<f64>,
+    pub a_second: Vec<f64>,
+    pub mu: Vec<f64>,
+    pub gradients: Vec<f64>,
+    pub moved: Vec<f64>,
 }
 
 /// What the probe takes, every stack a column a coordinate: C₀, the
@@ -79,13 +99,15 @@ struct Extra {
 /// What the probe saw, each matrix `n_mo²` column-major: the roots, each
 /// root's generalized Fock at its one-hot weights, each of the asked RDMs'
 /// generalized Fock and F^I, and each call's seven parts (`casscf`'s
-/// order), `(3 n_atom)³` each.
+/// order), `(3 n_atom)³` each, with the cross terms and `dynamic_third`,
+/// zero at fixed weights.
 #[derive(Default)]
 pub struct Got {
     pub roots: Vec<f64>,
     pub focks: Vec<Vec<f64>>,
     pub rdm_focks: Vec<[Vec<f64>; 2]>,
     pub parts: Vec<[Vec<f64>; 7]>,
+    pub dynamic: Vec<[Vec<f64>; 2]>,
 }
 
 /// gpu0's buffers: the metric and M¹, the active space's four, each
@@ -371,9 +393,47 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let mut parts: Vec<[Vec<f64>; 7]> = (e.calls.iter())
                 .map(|_| std::array::from_fn(|_| vec![0.0; x.pow(3)]))
                 .collect();
-            for (side, parts) in e.calls.iter().zip(&mut parts) {
+            let mut dynamic: Vec<[Vec<f64>; 2]> = (e.calls.iter())
+                .map(|_| std::array::from_fn(|_| vec![0.0; x.pow(3)]))
+                .collect();
+            for ((side, parts), dynamic) in e.calls.iter().zip(&mut parts).zip(&mut dynamic) {
                 let start = Instant::now();
                 let [e2, e1, e0, z_terms, koo, mz, zeta] = parts;
+                if let Some(rates) = &side.rates {
+                    let p_dot: Vec<f64> = rates.mu.iter().map(|m| -m).collect();
+                    let [cross, third] = dynamic;
+                    qd_dynamic::casscf(
+                        manager,
+                        &s.dims,
+                        held,
+                        (&mut tenants, &mut *p.relaxed, p.sets),
+                        (&average, &each, &columns),
+                        (&side.w, &side.z),
+                        (
+                            &side.lambdas,
+                            (&e.kappa.0, &e.kappa.1),
+                            &side.shares,
+                            &side.x_n,
+                        ),
+                        &qd_dynamic::Rates {
+                            weights: rates.weights,
+                            roots: Roots {
+                                energies: &rates.energies,
+                                total: &rates.total,
+                                second: &rates.second,
+                                b: &rates.b,
+                                a_second: &rates.a_second,
+                                p_dot: &p_dot,
+                                a_dot: &vec![0.0; p_dot.len()],
+                            },
+                            gradients: &rates.gradients,
+                            moved: &rates.moved,
+                        },
+                        [e2, e1, e0, z_terms, koo, mz, cross, third],
+                    )?;
+                    println!("one dynamic call: {:.1} s", start.elapsed().as_secs_f64());
+                    continue;
+                }
                 casscf::casscf(
                     manager,
                     &s.dims,
@@ -397,6 +457,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 focks,
                 rdm_focks,
                 parts,
+                dynamic,
             })
         })?;
         *got.get_mut().expect("unpoisoned") = Some(seen);
@@ -469,15 +530,17 @@ pub fn sides(p: &Point, at: &str) -> [Side; 2] {
                 read_in(&responses, &format!("{responses}_zetax_{t}.npy")).1[..n * n_pairs].to_vec()
             }
         };
+        // At dynamic weights the weights' share too (`PARTS_DYNAMIC`).
+        let n_parts = if p.dynamic.is_some() { 5 } else { 4 };
         let b_shares = format!("{at}_b_shares");
         let (shape, b) = read_in(&b_shares, &format!("{b_shares}_{t}.npy"));
         let n_param = shape[1];
-        assert_eq!(shape, [4, n_param, n], "{b_shares}_{t}.npy's shape");
+        assert_eq!(shape, [n_parts, n_param, n], "{b_shares}_{t}.npy's shape");
         let mut shares = vec![0.0; n * count];
         for c in 0..n {
             for at in 0..count {
                 // E_ρ's, Z's and the pairs' parts (`qd::b_shares::PARTS`).
-                shares[c * count + at] = (1..4).map(|k| b[(k * n_param + at) * n + c]).sum();
+                shares[c * count + at] = (1..n_parts).map(|k| b[(k * n_param + at) * n + c]).sum();
             }
         }
         Side {
@@ -487,6 +550,7 @@ pub fn sides(p: &Point, at: &str) -> [Side; 2] {
             zetas,
             shares,
             x_n: qd.x.clone(),
+            rates: None,
         }
     })
 }

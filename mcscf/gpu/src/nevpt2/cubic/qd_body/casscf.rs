@@ -405,6 +405,13 @@ pub struct Tenants<'a> {
     shape: Shape,
 }
 
+impl Tenants<'_> {
+    /// `(n_mo, n_core, n_act)`, the layout's.
+    pub(in crate::nevpt2::cubic) fn orbitals(&self) -> (usize, usize, usize) {
+        self.shape.orbitals
+    }
+}
+
 /// E_ρ's k = 2, 1 and 0, `z_terms`, `koo_rows`, `multiplier_z` and
 /// `zeta_hessian` (the module's) added onto `into`'s seven, each `(3
 /// n_atom)³` at `(A n + B) n + C`, at one W.
@@ -477,10 +484,6 @@ pub struct Tenants<'a> {
     reason = "mixture's, groups' and the Z terms': the manager's, the tenants and the operator, the points, W and the multipliers, the stacks and the parts"
 )]
 #[allow(clippy::type_complexity, reason = "the host stacks, spelled out once")]
-#[allow(
-    clippy::too_many_lines,
-    reason = "E_ρ, the Z terms, the operator rows and the multiplier term, in order"
-)]
 #[track_caller]
 pub fn casscf(
     manager: &EriManager,
@@ -494,6 +497,44 @@ pub fn casscf(
     (average, roots, columns): (&K2Inputs<'_>, &[K2Inputs<'_>], &Columns<'_>),
     (w, z): (&[f64], &[f64]),
     (lambdas, zetas, kappa, shares, x_n): (&[f64], &[f64], (&[f64], &[f64]), &[f64], &[f64]),
+    into: [&mut [f64]; 7],
+) -> Status {
+    casscf_turned(
+        manager,
+        dims,
+        held,
+        (tenants, relaxed, sets),
+        (average, roots, columns),
+        (w, z),
+        (lambdas, zetas, kappa, shares, x_n),
+        None,
+        into,
+    )
+}
+
+/// [`casscf`], λ̃^C left in `turned`, a column a coordinate in the
+/// operator's layout at every pair's rotation, for the cross terms dynamic
+/// weights add (`docs/nevpt2_cubic.md`, "Dynamic weights").
+#[allow(clippy::too_many_arguments, reason = "casscf's, and λ̃^C")]
+#[allow(clippy::type_complexity, reason = "casscf's")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "E_ρ, the Z terms, the operator rows and the multiplier term, in order"
+)]
+#[track_caller]
+pub(in crate::nevpt2::cubic) fn casscf_turned(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    (tenants, relaxed, sets): (
+        &mut Tenants<'_>,
+        &mut RelaxedHessian<'_, '_>,
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    (average, roots, columns): (&K2Inputs<'_>, &[K2Inputs<'_>], &Columns<'_>),
+    (w, z): (&[f64], &[f64]),
+    (lambdas, zetas, kappa, shares, x_n): (&[f64], &[f64], (&[f64], &[f64]), &[f64], &[f64]),
+    mut turned: Option<&mut [f64]>,
     into: [&mut [f64]; 7],
 ) -> Status {
     let Tenants {
@@ -654,6 +695,9 @@ pub fn casscf(
             let column = &average.lambda[c * wide..][..wide];
             let chart = cas_parts::chart_multipliers((count, lr), column, &padded, weights);
             tilde.iter_mut().zip(&chart).for_each(|(t, m)| *t += m);
+            if let Some(turned) = turned.as_deref_mut() {
+                turned[c * wide..][..wide].copy_from_slice(&tilde);
+            }
             if let Some(every_terms) = terms_every.as_mut() {
                 let mut end = home(host, "the multiplier's");
                 end[..wide].copy_from_slice(&tilde);

@@ -102,7 +102,7 @@ pub fn koo_rows(n_mo: usize, x_n: &[f64], kappa: (&[f64], &[f64]), w: &[f64]) ->
 
 /// `out += s (x y − y x)`, `n × n` column-major, each product skipping
 /// its right factor's zeros.
-fn commutator(n: usize, s: f64, x: &[f64], y: &[f64], out: &mut [f64]) {
+pub(super) fn commutator(n: usize, s: f64, x: &[f64], y: &[f64], out: &mut [f64]) {
     for (left, right, sign) in [(x, y, s), (y, x, -s)] {
         for j in 0..n {
             for l in 0..n {
