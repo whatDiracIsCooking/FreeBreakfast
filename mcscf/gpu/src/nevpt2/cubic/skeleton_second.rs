@@ -28,6 +28,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSliceMut, OP_N, OP_T, Part, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
@@ -37,7 +38,7 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 use crate::adjoint_xy::{Skeleton, Tenants};
 use crate::gradient::MoAdjoint;
-use crate::nevpt2::adjoint::{Functional, read};
+use crate::nevpt2::adjoint::Functional;
 
 /// The GPU the one-index terms run on, the build's.
 const GPU0: usize = 0;
@@ -214,7 +215,11 @@ pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 OP_T, OP_N, mi, mi, qmi, 2.0, &b_mo, qmi, &ll, qmi, 1.0, &mut xx, mi,
             )?;
         }
-        let down = read(held.gpu(GPU0), host, &part_mut(&mut hat, 0, need))?;
+        // Read where it lands: the end comes home once the build has read it.
+        let end = crate::home(host, "nevpt2 cubic k = 2's");
+        let stream = held.gpu(GPU0).stream();
+        let end = turn_read!(stream.download(end, &part_mut(&mut hat, 0, need))?)?;
+        let down = &end[..need];
         tenants.build(
             manager,
             (dims, bases),
@@ -235,6 +240,7 @@ pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 w: &mut *w,
             },
         )?;
+        *host = Some(end);
         let terms = [
             kinetic_hessian(bases.0, density),
             potential_en_hessian(bases.0, charges, density),
