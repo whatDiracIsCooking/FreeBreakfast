@@ -553,7 +553,7 @@ fn x_rho(focks: &[Vec<f64>], w: &[f64]) -> Vec<f64> {
 
 /// The third's recorded |value| over its error of `term` along `triple`
 /// under `t`, `qd_unequal_third.json`'s.
-fn third_seen(t: &str, term: &str, triple: [usize; 3]) -> f64 {
+pub(crate) fn third_seen(t: &str, term: &str, triple: [usize; 3]) -> f64 {
     let doc = Manifest::read("qd_unequal_third").doc;
     (doc["record"]["visibility"][t].as_array())
         .expect("the third's visibility")
