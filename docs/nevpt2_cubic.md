@@ -484,13 +484,27 @@ D_A E_s, D_AB E_s, a_r's first and second path derivatives, ẇ and μ^A.
 With W′ = W″ = W‴ = 0 it is the fixed-weight cubic at the converged
 weights.
 
-Beside a QD `[nevpt2]` `casscf_cubic_roots` gives the CASSCF's scalars
-at the Lagrangian's z, z^C = 0, along κ_nr in the global frame: D_A E_s,
-D_AB E_s, a_r, z·D_A g_r and D_AB a_r over Y = [Λ, 0]. Their conversion
-to the one parametrization's C e^{κ_nr + κ_oo} (in D_AB E_s eq. bch's
-−½ g_s·([κ_nr^A, κ_oo^B] + [κ_nr^B, κ_oo^A]), in a_r's the turned
-multipliers and the frame) is `nevpt2_cubic_response`'s, beside eq.
-koo3's rows.
+**The body's CASSCF side** (`qd_dynamic::casscf`) takes every scalar
+along κ_nr in the global frame, as `casscf_cubic_roots` gives them beside
+a QD `[nevpt2]`, unconverted: D_AB E_s, and D_AB a_r over Y = [Λ, 0] at
+the Lagrangian's z, its Θ included. Eqs. koo3, wsh and frame hold of the
+whole constraint g = Σ_r ω_r g_r, ω riding: D_A g = 0, while
+Σ_r w_r D_A g_r = −Σ_r ẇ^A_r g_r is not. So they are applied once, to all
+of the side: G and W^A are the whole side's, W^A with b^A's weights'
+share and −G W′ᵀ μ^A, and the ẇ cross terms take the turned multiplier
+λ̃^C, not λ^C. The frame's and the chart's rows of λ̃^C are those at the
+converged weights: the CI and pair rows are zero to first order along the
+CP columns root by root, so ω's motion in them is of the next order.
+D_B g_r in the cross terms is `rho_share`'s own-frame row at ρ = e_r with
+[κ_oo^B + ½ κ_nr^B, G_r] on its orbital rows; its CI rows take no turn,
+(H − E_r) c_r being zero, and D_B ⟨c_s|H|c_r⟩ is zero along the CP
+columns.
+
+**k = 3 is `df_cubic`'s at the mix v**, linear in W′; W″ and W‴ are
+`dynamic_third`'s alone. The harness's k = 3 row of the relaxed
+functional holds μ·(ω − w(E)) whole, and so W″ and W‴ over E's skeleton
+derivatives, in the third difference and in the moved term it takes out
+alike: it is no k = 3 for this side.
 
 ### The divisions
 
@@ -717,6 +731,7 @@ record.
 | The QD body's functional side (`qd_body::functional`) along the harness's seeded triples: N's parts and k = 3 against `third`'s `e_corr` + `phi`; `multiplier_zc` against `multiplier`'s `f` share | twice their error bars and the k = 3 row's; under PC plus ε / kept of the parts' largest | the fixtures' own errors | #6897, #7160 |
 | The same with the weight slot at the dynamic point, the library's k = 3 | twice `e_corr`'s, `phi`'s and `f`'s error bars, N‴ alone twice `straight`'s; without the slot `multiplier_zc` on every row and N‴ on one more than ten times the bar off, N's side, whose slot shares cancel, 0.8 to 2.7 | the fixtures' own errors | #7171 |
 | Its CASSCF side (`qd_body::casscf` with `zeta_third`) and k = 3 against `third`'s other rows and `multiplier`'s `cas` share | twice their error bars plus the k = 3 row's, b^A's shares' carried through the κ_oo rows, and S of the multiplier parts; under PC plus ε / kept of the largest | the fixtures' own errors, the solve's residual | #6898, #7106 |
+| Its CASSCF side at dynamic weights (`qd_dynamic::casscf`) and the library's k = 3 against `third`'s rows but `e_corr` and `phi`, and `multiplier`'s `cas` share; without the cross terms or `dynamic_third` past the bar, both too small at this point for ten times it | the CASSCF side's less the k = 3 row's, S at ‖J⁻ᵀ‖ | the same | #7172 |
 | The QD body's total (`qd_body`) and k = 3 along the directional reference's rows, against aᵀ R(v) b less eq. qd3's terms | the total's row: twice R(v)'s bar and the pair bound, plus S and the k = 3 rows' bars; under PC plus ε / kept of the largest element | the energies' own error; the fixtures' | #5246 |
 | The QD pieces in one plan (`qd_response`) at its own responses: b^A, z^c,A and (Z, {z_r}, Θ)^A against the committed sets; the total as the row above, N's k = 3 `adjoint_xyz`'s | each set's own case's; the row above's less N's k = 3 row's bar | the fixtures' and the energies' own errors | #7168 |
 | k = 3 at a QD state's N adjoint, `adjoint_xyz`, along the QD points' five k = 3 rows | the rows' ladders' bars | the rows' rounding, 1.375 σ / h³ | #5246 |
@@ -753,6 +768,7 @@ exact quantity (third differences at h = 5e-3):
 | Eq. koo3 | an energy invariant and a constraint covariant under a block-diagonal rotation of six orbitals, along e^{κ_nr + κ_oo} against e^{κ_nr}, two seeds | 4.4e-9 and 8.6e-9 against 3.3e-7 and 4.3e-7; the rows 0.17 and 0.16 |
 | Eq. qd3 with eq. hab | an eigenvalue of a 4 × 4 symmetric matrix cubic in three coordinates | 9.2e-7 against 2.8e-5, of a value 5.4; 4.0 without the gap-squared sums |
 | Eq. dw3 with eq. muA, β = 0.5 and 1 | three roots' energies and an energy reading the weights, quartic, `w_r = exp(β q_r·E) / 3` | 2.6e-9 and 2.1e-8 against 3.7e-8 and 6.0e-7; μ^A's closed form the full solve's to 3e-16; 9.8e-3 and 0.13 without W‴ |
+| Eqs. dw3, koo3, wsh and frame at riding weights (`test_nevpt2_cubic_dynamic_formula.py`, exact derivatives in nilpotent variables) | a determinant CASSCF of five orbitals and three dynamically weighted roots, every multiplier seeded, three seeds | within 1e-11 of the side; past a thousand times that without the cross terms, the frame's and the chart's rows, or W″ and W‴ |
 
 Not checked by them: eqs. nabc, tx3, ci3 and rot3, the chain rule written
 out, which the harness checks on a molecule (#5208, #5221); eq. line, an

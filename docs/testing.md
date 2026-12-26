@@ -1701,6 +1701,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_doublet_zc_device.rs`: `the_qd_doublet_closed_form_at_the_point_is_the_lagrangians`; representatives `the_qd_doublet_committed_ladder_holds_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_dynamic_b_device.rs`: `the_qd_dynamic_lagrangian_gradient_is_the_difference_at_the_check_geometries`; representatives `the_qd_dynamic_b_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_dynamic_b_shares_device.rs`: `the_qd_dynamic_shares_are_their_terms_differences_and_hold_the_guard`; representatives `the_qd_dynamic_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_qd_dynamic_casscf_device.rs`: `the_qd_casscf_side_is_the_whole_paths_at_dynamic_weights_sc`; representatives `the_qd_dynamic_third_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_dynamic_couplings_device.rs`: `the_qd_dynamic_couplings_are_the_numerators`; representatives `the_qd_dynamic_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_dynamic_multiplier_device.rs`: `the_qd_dynamic_terms_hold_their_guard`; representatives `the_committed_qd_dynamic_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_dynamic_point_device.rs`: `the_qd_dynamic_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_qd_dynamic_guard_fails_on_a_changed_input`.

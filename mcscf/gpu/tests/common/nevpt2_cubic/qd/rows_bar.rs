@@ -21,17 +21,27 @@ use super::point::Point;
 /// propagation. ∂ row / ∂ share is ¼ ⟨[κ_nr^B, E_pq − E_qp], κ_oo^C⟩ on its
 /// orderings, checked against `rows` itself at seeded shares.
 pub fn rows_bar(set: &str, p: &Point, k: usize, parts: Range<usize>) -> Vec<f64> {
+    let shares = b_shares::read(set, p.qd[k].contraction);
+    assert_eq!(
+        shares.shape[1],
+        p.coordinates(),
+        "{set}: a column a coordinate"
+    );
+    rows_bar_of(p, k, &shares.bar[parts])
+}
+
+/// [`rows_bar`] from the shares' bars themselves, a parameter's row a
+/// coordinate each, their orbital rows summed.
+pub fn rows_bar_of(p: &Point, k: usize, bars: &[Vec<f64>]) -> Vec<f64> {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let pairs = Pairs::new(m, nc, a).expect("the pairs");
     let (n, count) = (p.coordinates(), pairs.count());
     let contraction = p.qd[k].contraction;
-    let shares = b_shares::read(set, contraction);
-    assert_eq!(shares.shape[1], n, "{set}: a column a coordinate");
     let mut bar = vec![0.0; n * count];
     for c in 0..n {
         for at in 0..count {
-            bar[c * count + at] = parts.clone().map(|q| shares.bar[q][at * n + c]).sum();
+            bar[c * count + at] = bars.iter().map(|b| b[at * n + c]).sum();
         }
     }
     let (nr, oo) = split(&p.tangents.kappa, &pairs, m);
