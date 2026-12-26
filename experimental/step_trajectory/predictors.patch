@@ -1,0 +1,225 @@
+diff --git a/mcscf/gpu/src/solve.rs b/mcscf/gpu/src/solve.rs
+index a30ee6e06..44624d724 100644
+--- a/mcscf/gpu/src/solve.rs
++++ b/mcscf/gpu/src/solve.rs
+@@ -982,6 +982,16 @@ impl<'t> Tenants<'t> {
+                 start,
+                 vectors,
+             )?;
++            // Scoring (#7124): the first point alone.
++            if std::env::var("FB_SCORE_GUESSES").is_ok() {
++                log::info!(
++                    "score: gradient {:.17e} energy {:.12} ci {}",
++                    point.norm,
++                    point.energy,
++                    point.roots.iterations
++                );
++                return Err(Error::divergence("scored"));
++            }
+             let mut ci_iterations = point.roots.iterations;
+             let ci_floor = floor(if cycle == 1 {
+                 point.energy
+diff --git a/mcscf/gpu/src/zvector.rs b/mcscf/gpu/src/zvector.rs
+index 37f2528b6..44324dec6 100644
+--- a/mcscf/gpu/src/zvector.rs
++++ b/mcscf/gpu/src/zvector.rs
+@@ -263,6 +263,13 @@ const RESTART: f64 = 0.5;
+ const RESPONSE_PER_TOLERANCE: f64 = 1e-2;
+ const RESPONSE_FLOOR: f64 = 1e-10;
+
++/// Scoring (#7124): the solves' extra starts, a list a solve in the order
++/// they run; each its orbital and CI rows and the file its residual goes to.
++#[allow(clippy::type_complexity, missing_docs)]
++pub static PROBES: std::sync::Mutex<
++    std::collections::VecDeque<Vec<(Vec<f64>, Vec<f64>, std::path::PathBuf)>>,
++> = std::sync::Mutex::new(std::collections::VecDeque::new());
++
+ /// The CI response's tolerance inside H̃
+ /// ([`RelaxedHessian::response_tolerance`]) for a Z-vector whose true
+ /// residual is held to `tolerance`: 1e-2 of it, at least 1e-10. Each
+@@ -1258,7 +1265,20 @@ impl BlockTenants<'_> {
+             let (nk, lk, pb) = (n * kb, l * kb, p * kb);
+             let kbi = kb as i32;
+             into.products[first..first + kb].fill(0);
+-            for pass in 0..=passes {
++            // Scoring (#7124): each probe is a start more, its residual
++            // written and nothing solved, before the solve's own passes.
++            let mut probes = PROBES
++                .lock()
++                .expect("one thread")
++                .pop_front()
++                .unwrap_or_default();
++            let extra = probes.len();
++            for turn in 0..=passes + extra {
++                let pass = turn.saturating_sub(extra);
++                let probe = (turn < extra).then(|| std::mem::take(&mut probes[turn]));
++                let start = probe.as_ref().map_or(start, |(o, c, _)| {
++                    Some((&o[..], &c[..], start.expect("a start").2))
++                });
+                 let started = pass == 0 && start.is_some();
+                 // b and −y up, t on the host: the caller's rows on the first
+                 // pass, the unreduced residual's after it (b = r_o, −y = −r_c,
+@@ -1700,11 +1720,35 @@ impl BlockTenants<'_> {
+                     }
+                 }
+
++                let host_squares = [host[0], host[kb]];
+                 // λ down into the caller's stacks.
+                 let host = turn_read!(gpu.stream().download(host, &part(lambda_o, 0, nk))?)?;
+                 into.orbital[first * n..][..nk].copy_from_slice(&host[..nk]);
+                 let host = turn_read!(gpu.stream().download(host, &part(lambda_c, 0, lk))?)?;
+                 into.ci[first * l..][..lk].copy_from_slice(&host[..lk]);
++                if started {
++                    log::info!(
++                        "score: residual {} orbital {:.17e} ci {:.17e} all {:.17e}",
++                        probe
++                            .as_ref()
++                            .map_or("start".to_owned(), |(_, _, at)| at.display().to_string()),
++                        host_squares[0].sqrt(),
++                        host_squares[1].sqrt(),
++                        into.residuals[first]
++                    );
++                }
++                let host = if let Some((_, _, at)) = &probe {
++                    let host = turn_read!(gpu.stream().download(host, &part(minus, 0, nk))?)?;
++                    let mut whole = host[..nk].to_vec();
++                    let host = turn_read!(gpu.stream().download(host, &part(w, 0, lk))?)?;
++                    whole.extend_from_slice(&host[..lk]);
++                    let bytes: Vec<u8> = whole.iter().flat_map(|x| x.to_le_bytes()).collect();
++                    std::fs::write(at, bytes).expect("the residual's file");
++                    *h_io = Some(host);
++                    continue;
++                } else {
++                    host
++                };
+                 *h_io = Some(host);
+                 into.theta[first * p..][..pb].copy_from_slice(&theta[..pb]);
+                 let (column, residual, [orbital_rows, ci_rows, rotation_rows]) = largest;
+@@ -1721,6 +1765,10 @@ impl BlockTenants<'_> {
+                 let met = into.residuals[first..first + kb]
+                     .iter()
+                     .all(|r| *r <= tolerance);
++                // The last scored column's residual is out: the run is over.
++                if extra > 0 && PROBES.lock().expect("one thread").is_empty() {
++                    std::process::exit(0);
++                }
+                 if met {
+                     break;
+                 }
+diff --git a/steps/src/steps/casscf/body.rs b/steps/src/steps/casscf/body.rs
+index 261a8a9ef..7c1b5b75a 100644
+--- a/steps/src/steps/casscf/body.rs
++++ b/steps/src/steps/casscf/body.rs
+@@ -136,6 +136,7 @@ pub(super) fn compute<S: Step<MainBus, Output = CasscfOutput, Reads = CasscfRead
+
+     // The start in the space's order, and the strings.
+     let mut guess = None;
++    let mut staged = (None, None);
+     let strings;
+     {
+         let gpu = &*held.gpu(GPU0);
+@@ -149,7 +150,7 @@ pub(super) fn compute<S: Step<MainBus, Output = CasscfOutput, Reads = CasscfRead
+                 let mut c = scratch.device(GPU0, s.c);
+                 // Each copy is dropped: its host end is a tenant of the
+                 // lease, and what reads it is on the same stream.
+-                drop(stream.upload(&mut c, h_c)?);
++                staged.0 = Some(fb_core_gpu::turn_read!(stream.upload(&mut c, h_c)?)?);
+                 out.space.rotate(stream, n, &c, &mut out.c)?;
+                 let overlap = view.read(OverlapStep);
+                 let overlap = overlap.s();
+@@ -169,7 +170,7 @@ pub(super) fn compute<S: Step<MainBus, Output = CasscfOutput, Reads = CasscfRead
+                 let mut h_ci = scratch.pinned(GPU0, s.h_ci);
+                 read_file::<S>(shared, ci_file, &[block / r, r], &mut h_ci)?;
+                 let mut ci = scratch.device(GPU0, s.ci);
+-                drop(stream.upload(&mut ci, h_ci)?);
++                staged.1 = Some(fb_core_gpu::turn_read!(stream.upload(&mut ci, h_ci)?)?);
+                 guess = Some(ci);
+             }
+         }
+@@ -184,6 +185,42 @@ pub(super) fn compute<S: Step<MainBus, Output = CasscfOutput, Reads = CasscfRead
+         l.sigmas.0.carve(scratch, GPU0),
+         l.sigmas.1.carve(scratch, GPU0),
+     );
++    // Scoring (#7124): the first point at the start above, then at each
++    // directory's orbitals and CI, as they are; nothing solved.
++    if let Ok(guesses) = std::env::var("FB_SCORE_GUESSES") {
++        for dir in std::iter::once("").chain(guesses.split(':')) {
++            if !dir.is_empty() {
++                let dir = std::path::Path::new(dir);
++                let stream = held.gpu(GPU0).stream();
++                let mut h_c = staged.0.take().expect("start = input");
++                read_file_in(dir, orbitals, &[n, n], &mut h_c)?;
++                staged.0 = Some(fb_core_gpu::turn_read!(stream.upload(&mut out.c, h_c)?)?);
++                let mut h_ci = staged.1.take().expect("start = input");
++                read_file_in(dir, ci_file, &[block / r, r], &mut h_ci)?;
++                staged.1 = Some(fb_core_gpu::turn_read!(
++                    stream.upload(guess.as_mut().expect("start = input"), h_ci)?
++                )?);
++            }
++            log::info!("score: guess {dir}");
++            let scored = tenants.solve(
++                manager,
++                (&shared.dims.eri, &shared.basis),
++                held,
++                (part(h.h(), 0, n * n), shared.e_nuc),
++                (&mut sigma, &mut response),
++                (alpha, beta.unwrap_or(alpha)),
++                (weights, loop_options),
++                guess.as_ref().map(|g| part(g, 0, block)),
++                (&mut out.c, &mut out.vectors),
++            );
++            if let Err(e) = scored
++                && e.message != "scored"
++            {
++                return Err(e);
++            }
++        }
++        std::process::exit(0);
++    }
+     let solution = tenants.solve(
+         manager,
+         (&shared.dims.eri, &shared.basis),
+diff --git a/steps/src/steps/nevpt2/response/start.rs b/steps/src/steps/nevpt2/response/start.rs
+index 98af12d1a..ad4629492 100644
+--- a/steps/src/steps/nevpt2/response/start.rs
++++ b/steps/src/steps/nevpt2/response/start.rs
+@@ -263,6 +263,39 @@ pub(super) fn carry<'s>(
+         at,
+         (&mut *work.0, &mut *work.1),
+     )?;
++    // Scoring (#7124): the columns of each point FB_SCORE_FROM names, carried
++    // here, handed to the solves as starts beside their own; the residuals
++    // go to FB_SCORE_INTO.
++    if let (Ok(points), Ok(into)) = (
++        std::env::var("FB_SCORE_FROM"),
++        std::env::var("FB_SCORE_INTO"),
++    ) {
++        let mut probes: Vec<Vec<_>> = (0..k).map(|_| Vec::new()).collect();
++        for (j, dir) in points.split(':').enumerate() {
++            let dir = Path::new(dir);
++            let record: Value = read_json(&dir.join(RECORD), refused)?;
++            let mut to = (vec![0.0; o], vec![0.0; c], vec![0.0; t]);
++            carried(
++                (dir, &record),
++                frame,
++                here,
++                (&mut *from.0, &mut *from.1),
++                (&mut to.0, &mut to.1, &mut to.2),
++                (&mut *work.0, &mut *work.1),
++            )?;
++            for (column, list) in probes.iter_mut().enumerate() {
++                list.push((
++                    to.0[column * lens.0..][..lens.0].to_vec(),
++                    to.1[column * lens.1..][..lens.1].to_vec(),
++                    Path::new(&into).join(format!("residual_{column}_{}.f64", j + 1)),
++                ));
++            }
++        }
++        fb_mcscf::zvector::PROBES
++            .lock()
++            .expect("one thread")
++            .extend(probes);
++    }
+     if let (Some(dir), Some(spans)) = (earlier(config), spans.earlier) {
+         let record: Value = read_json(&dir.join(RECORD), refused)?;
+         let mut before = (pin(spans.0), pin(spans.1), pin(spans.2));

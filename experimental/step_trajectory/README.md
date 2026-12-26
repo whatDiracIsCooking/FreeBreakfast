@@ -90,7 +90,7 @@ swing would hide a solver's drift.
 |---|---|
 | The extrapolated starts along a trajectory | nothing to port: they hold for 40 steps, at 9 to 15 products against `cold`'s 23 to 36 |
 | Today's tolerances | no drift seen in 20 fs. Looser ones are #7123's |
-| A higher-order start | not settled here: the first residuals are about ten times the ledger's, so there is room. #7124 scores it on these states |
+| A higher-order start | port four points: 7 to 10 of a step's 31 to 41 Z-vector products fewer ([`predictors.md`](predictors.md), #7124) |
 | Counts from the ledger's step | low for a real step: a decapentaene lever counted on `../step_redundancy/`'s step should be read against this table |
 
 ## The states
