@@ -18,8 +18,11 @@
 //! - `[rasscf]` beside `[rasci]`, `[casci]`, `[casscf]`, `[gradient]`,
 //!   `[nac]`, `[hessian]` or `[nevpt2]`, `InvalidConfig` naming both
 //!   tables.
+//! - `min_holes` without `hold_ras1`, naming both keys, and `hold_ras1`
+//!   with no RAS1.
 //! - `start = "input"` with no `input`, and beside a `rasscf.json` of
-//!   another spec over files of this space's shapes, naming the key.
+//!   another `ras` over files of this space's shapes, naming the key; over
+//!   one of other limits or roots it takes the orbitals and asks for no CI.
 
 #![allow(
     clippy::disallowed_macros,
@@ -276,4 +279,60 @@ fn a_start_from_input_is_refused_without_its_input_or_with_another_spec() {
     std::fs::write(input.join("rasscf.json"), record([1, 2, 1])).unwrap();
     run(config(FITTED, &start, Some(&input)).unwrap(), Backing::Dry)
         .expect("the record of this spec");
+}
+
+/// `min_holes` above 0 without `hold_ras1 = true` is refused naming both
+/// keys, and `hold_ras1` over an empty RAS1 naming it, `InvalidConfig` at
+/// the table's line; the two together budget (`docs/rasscf.md`, "The
+/// refusals").
+#[test]
+fn a_core_hole_needs_ras1_held_and_a_hold_a_ras1() {
+    let error = refused("no hold", dry(FITTED, &format!("{RASSCF}min_holes = 1\n")));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    for part in ["config:", "[rasscf] min_holes = 1", "hold_ras1 = true"] {
+        assert!(error.message.contains(part), "{part}: {error}");
+    }
+    let empty = "[rasscf]\nras = [0, 3, 1]\nnelecas = 4\nmax_electrons = 1\nhold_ras1 = true\n";
+    let error = refused("no RAS1", dry(FITTED, empty));
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    for part in ["config:", "[rasscf] hold_ras1 = true", "ras = [0, 3, 1]"] {
+        assert!(error.message.contains(part), "{part}: {error}");
+    }
+    dry(
+        FITTED,
+        &format!("{RASSCF}min_holes = 1\nhold_ras1 = true\n"),
+    )
+    .expect("both keys");
+}
+
+/// `start = "input"` over a `rasscf.json` of this space and other limits,
+/// or another count of roots, takes the orbitals alone: `rasscf_ci.npy`
+/// may be of any shape or absent, where at the record's own limits and
+/// roots it is held to its shape. A record written before `min_holes` was
+/// a key is one of no lower limit. An `active` naming other columns than
+/// the file's is refused either way.
+#[test]
+fn a_start_over_other_limits_or_roots_asks_for_no_ci() {
+    let input = common::hexs_input_with("rasscf_other_limits", |record| {
+        record.as_object_mut().unwrap().remove("min_holes");
+    });
+    std::fs::remove_file(input.join("rasscf_ci.npy")).unwrap();
+    let table = "[rasscf]\nras = [1, 4, 0]\nnelecas = 6\nmax_holes = 1\nhold_ras1 = true\n\
+                 start = \"input\"\n";
+    let start = |keys: &str| {
+        let config = config(FITTED, &format!("{table}{keys}"), Some(&input)).unwrap();
+        run(config, Backing::Dry)
+    };
+    let error = refused("its own limits and roots, no CI", start(""));
+    assert!(error.message.contains("rasscf_ci.npy"), "{error}");
+    let error = refused("the same limits spelled", start("min_holes = 0\n"));
+    assert!(error.message.contains("rasscf_ci.npy"), "{error}");
+    start("min_holes = 1\n").expect("other limits");
+    start("nroots = 2\n").expect("other roots");
+    let error = refused(
+        "other columns",
+        start("min_holes = 1\nactive = [0, 3, 4, 5, 6]\n"),
+    );
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    assert!(error.message.contains("leave active out"), "{error}");
 }

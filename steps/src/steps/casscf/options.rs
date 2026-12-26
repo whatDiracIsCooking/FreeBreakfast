@@ -328,7 +328,8 @@ impl Table for CasscfTable {
                 if earlier.join(CI).is_file() {
                     check_file(earlier, CI, &[dim(&space, None)?, self.nroots], beside(CI))?;
                 }
-                super::record::held(CasscfStep::TABLE, &earlier.join(RECORD), &space, None)
+                let over = (None, self.nroots);
+                super::record::held(CasscfStep::TABLE, &earlier.join(RECORD), &space, over)
                     .map_err(|e| beside(RECORD)(e.message))?;
             }
         } else if self.earlier_input.is_some() {

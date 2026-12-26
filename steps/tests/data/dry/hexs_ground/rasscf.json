@@ -1,0 +1,27 @@
+{
+  "ncas": 5,
+  "nelecas": 6,
+  "n_core": 2,
+  "ras": [
+    1,
+    4,
+    0
+  ],
+  "min_holes": 0,
+  "max_holes": 1,
+  "max_electrons": 0,
+  "energy": 0.0,
+  "energies": [
+    0.0
+  ],
+  "spin_squares": [
+    0.0
+  ],
+  "weights": [
+    1.0
+  ],
+  "gradient_norm": 0.0,
+  "macro_iterations": 2,
+  "hessian_products": 0,
+  "jk_passes": 0
+}

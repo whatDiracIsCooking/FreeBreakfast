@@ -14,12 +14,13 @@
 //!
 //! **`[rasci]`** ([`RasciStep`], `rasci`) is the same body over a
 //! restricted space (`docs/rasscf.md`, "Config"): its table names the
-//! space by `ras`, `max_holes` and `max_electrons` in `ncas`'s place, the
+//! space by `ras`, `min_holes`, `max_holes` and `max_electrons` in `ncas`'s place, the
 //! step's `mem_budget` and `compute` are this module's over the
 //! [`fb_mcscf::ras::Spec`], and it writes `rasci.json` and
 //! `rasci_rdm1.npy`, `casci`'s two files with the spec beside the space.
 
 pub(crate) mod body;
+mod dipoles;
 pub mod options;
 pub mod rasci;
 
@@ -94,6 +95,8 @@ pub struct CasciOutput {
     /// C in the space's order, `n_ao × n_ao`, and the roots' CI vectors,
     /// root r at `[r dim, (r + 1) dim)` in the full layout, where kept.
     kept: Option<(DeviceBuf<f64>, DeviceBuf<f64>)>,
+    /// `[rasci] transition_dipoles`'.
+    dipoles: Option<dipoles::Dipoles>,
 }
 
 impl CasciOutput {
@@ -209,7 +212,7 @@ impl Step<MainBus> for CasciStep {
             budget,
             (space?, None),
             (options.nroots, options.start),
-            keep,
+            (keep, false),
         )
     }
 

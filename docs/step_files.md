@@ -511,12 +511,17 @@ CASSCF's.
 space, from a `[rasscf]` run's `rasscf_orbitals.npy` and `rasscf_ci.npy`:
 the selection, the carry, the size check (the CI `dim × nroots`, `dim`
 the space's determinants) and the refusals are the CASSCF start's, each
-naming `[rasscf] start = "input"`, and a `rasscf.json` in `input` is
-held to the config's space and spec at setup, before anything is
-allocated: a changed spec can keep the CI's shape too.
+naming `[rasscf] start = "input"`. A `rasscf.json` in `input` is read at
+setup, before anything is allocated: another `ras`, `nelecas` or core is
+refused, and so is an `active` naming other columns than the file's
+active ones. Other limits (`min_holes`, `max_holes`, `max_electrons`) or
+`nroots` take the orbitals and no CI, whose shape a changed limit can
+keep.
 `[rasci] start = "input"` takes a `[rasscf]` run's `rasscf_orbitals.npy`
 the way `[casci]`'s takes `casscf_orbitals.npy`, its refusals naming
-`[rasci] start = "input"`.
+`[rasci] start = "input"`. With `transition_dipoles = true` it takes
+`rasscf_ci.npy` and `rasscf.json` too, held to its `ras`, `active` and
+`nelecas` ([`rasscf.md`](rasscf.md), "Transition dipoles").
 
 ## The round-trip tests
 

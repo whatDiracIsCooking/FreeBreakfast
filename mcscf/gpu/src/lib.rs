@@ -33,7 +33,8 @@
 //! Beside the loop, the CASCI at fixed orbitals ([`casci`]), the body of
 //! `fb-steps`' `[casci]`, so the steps hold their wiring alone; and the
 //! spec of a restricted active space and its refusals ([`ras`]), whose
-//! subspaces the pairs pack across.
+//! subspaces the pairs pack across; and the dipoles between two sets of
+//! roots over one set of orbitals ([`transition_dipoles`]).
 //! Over a reference's orbitals and roots, CASPT2's energy ([`caspt2`]).
 //! It ports `cpp-final:src/response`, `cpp-final:src/mcscf` and
 //! `cpp-final:src/nevpt2`, one module at a time.
@@ -81,6 +82,7 @@ pub mod rotation;
 pub mod sa_terms;
 pub mod solve;
 pub mod third_derivative;
+pub mod transition_dipoles;
 pub mod transport;
 pub mod zeta_terms;
 pub mod zvector;

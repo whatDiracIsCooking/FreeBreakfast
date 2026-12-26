@@ -1,0 +1,27 @@
+# The K-edge of ammonia with two N-H bonds stretched: the DF-RASCI of the
+# states with exactly one hole in nitrogen's 1s (HEXS), at the orbitals of
+# hexs_ground.toml's RASSCF, and the dipoles to them from its ground state.
+# Run hexs_ground.toml first: input is its output. Writes rasci.json (the
+# four roots, and per root the excitation energy, the overlap, the dipole
+# and the oscillator strength) and rasci_rdm1.npy, beside the SCF's files,
+# budget.txt and timing.json.
+
+input = "hexs_ground"           # hexs_ground.toml's output
+
+[molecule]
+xyz = "ammonia_stretched.xyz"   # Angstrom, relative to this file
+
+[basis]
+name = "6-31g"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[rasci]
+ras = [1, 4, 0]        # the input run's
+nelecas = 6
+max_holes = 1
+min_holes = 1          # default 0: the fewest holes in RAS1; 1 is one core hole, 2 (with max_holes = 2) two
+nroots = 4
+start = "input"        # rasscf_orbitals.npy's core, active and virtual columns, so no active key
+transition_dipoles = true   # default false: from each root of the input's [rasscf] to each root here

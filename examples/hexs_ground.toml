@@ -1,0 +1,30 @@
+# The ground state a core-excited calculation starts from: the
+# state-specific DF-RASSCF of ammonia with two N-H bonds stretched, in
+# 6-31G over the DF-RHF's own fit in cc-pVDZ-JKFIT. Nitrogen's 1s is RAS1,
+# at most one hole in it and held at the SCF's; the two lowest valence
+# orbitals are the core. hexs.toml reads this run's output, so run this one
+# first. Writes what rasscf.toml writes, into hexs_ground/.
+
+output = "hexs_ground"          # hexs.toml's input
+
+[molecule]
+xyz = "ammonia_stretched.xyz"   # Angstrom, relative to this file
+
+[basis]
+name = "6-31g"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the start's orbitals, and the 1s held: a tight SCF
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[rasscf]
+ras = [1, 4, 0]        # RAS1 the 1s, RAS2 four valence orbitals, no RAS3 and so no max_electrons
+nelecas = 6
+max_holes = 1
+min_holes = 0          # default 0: the fewest holes in RAS1; above 0 it needs hold_ras1
+hold_ras1 = true       # default false: RAS1's orbitals stay the start's
+active = [0, 3, 4, 5, 6]   # the 1s, then the four around the frontier
+conv_tol_grad = 1e-9

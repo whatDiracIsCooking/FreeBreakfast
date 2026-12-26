@@ -48,7 +48,7 @@ pub(super) fn demands<S: Step<MainBus, Reads = CasscfReads>>(
 }
 
 /// The `mem_budget` of the CASSCF step `S`, `[casscf]`'s or `[rasscf]`'s,
-/// over `space` and, for `[rasscf]`, its spec, for `nroots` roots from
+/// over `space` and, for `[rasscf]`, its spec and `hold_ras1`, for `nroots` roots from
 /// `start`, extrapolated with `[casscf] earlier_input`'s where given: [`CasscfStep::mem_budget`](super::CasscfStep::mem_budget)'s.
 ///
 /// # Errors
@@ -56,7 +56,7 @@ pub(super) fn demands<S: Step<MainBus, Reads = CasscfReads>>(
 pub(super) fn mem_budget<S: Step<MainBus> + Entry>(
     shared: &Shared,
     budget: &Budget<'_>,
-    (space, spec): (Space, Option<ras::Spec>),
+    (space, spec, hold_ras1): (Space, Option<ras::Spec>, bool),
     (r, start, earlier): (usize, CasscfStart, Option<PathBuf>),
 ) -> Result<CasscfOutput> {
     if shared.config.conventional() {
@@ -98,6 +98,7 @@ pub(super) fn mem_budget<S: Step<MainBus> + Entry>(
         counts: (0, 0, 0),
         sets,
         ras,
+        hold_ras1,
         nroots: r,
         start,
         earlier,
@@ -143,7 +144,7 @@ pub(super) fn compute<S: Step<MainBus, Output = CasscfOutput, Reads = CasscfRead
         match l.start {
             None => out.space.rotate(stream, n, scf.c_device(), &mut out.c)?,
             Some(s) => {
-                record::carried::<S>(shared, out)?;
+                let carries_ci = record::carried::<S>(shared, out)?;
                 let mut h_c = scratch.pinned(GPU0, s.h_c);
                 read_file::<S>(shared, orbitals, &[n, n], &mut h_c)?;
                 let mut c = scratch.device(GPU0, s.c);
@@ -166,11 +167,13 @@ pub(super) fn compute<S: Step<MainBus, Output = CasscfOutput, Reads = CasscfRead
                     }
                     _ => s.carry.run(gpu, scratch, overlap, &mut out.c)?,
                 }
-                let mut h_ci = scratch.pinned(GPU0, s.h_ci);
-                read_file::<S>(shared, ci_file, &[block / r, r], &mut h_ci)?;
-                let mut ci = scratch.device(GPU0, s.ci);
-                drop(stream.upload(&mut ci, h_ci)?);
-                guess = Some(ci);
+                if carries_ci {
+                    let mut h_ci = scratch.pinned(GPU0, s.h_ci);
+                    read_file::<S>(shared, ci_file, &[block / r, r], &mut h_ci)?;
+                    let mut ci = scratch.device(GPU0, s.ci);
+                    drop(stream.upload(&mut ci, h_ci)?);
+                    guess = Some(ci);
+                }
             }
         }
         let spaces = out.ras.as_ref().map(|(_, s, e)| (s, e));

@@ -68,7 +68,7 @@ const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 73] = [
+const EXAMPLES: [&str; 75] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -142,6 +142,8 @@ const EXAMPLES: [&str; 73] = [
     "rasscf.toml",
     "rasscf_sa.toml",
     "rasscf_dw.toml",
+    "hexs_ground.toml",
+    "hexs.toml",
 ];
 
 /// `examples/<file>`.
@@ -1134,6 +1136,61 @@ fn rasci_example() {
     for k in 0..2 {
         let trace: f64 = (0..6).map(|t| rdm1.data[k + 14 * t]).sum();
         assert!((trace - 6.0).abs() <= 1e-12, "root {k}: tr γ = {trace}");
+    }
+}
+
+/// The core-excited chain, `hexs_ground.toml` and then `hexs.toml` over its
+/// output: the ground state `hexs.json`'s at 1e-8 hartree, the four roots
+/// at 1e-6 and each dipole component at 1e-6 a.u., a root's sign free
+/// (`docs/rasscf.md`, "The bars"), with `min_holes` in both records. Then,
+/// from the ground state's files over other limits and roots and so
+/// without their CI, the RASSCF of the four roots at equal weights, each at
+/// 1e-8 hartree of the reference's minimum.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `rasci_device.rs`' `ammonias_core_excited_states_follow_its_ground_state`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn hexs_examples() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    let cwd = examples_copy("example_hexs");
+    let read = |config: &str, dir: &str, file: &str| -> serde_json::Value {
+        let out = free_breakfast(&cwd, &cwd.join(config));
+        assert_eq!(out.status.code(), Some(0), "{config} exits 0");
+        let text = std::fs::read_to_string(cwd.join(dir).join(file)).unwrap();
+        println!("{config}: {text}");
+        serde_json::from_str(&text).unwrap()
+    };
+    let ground = read("hexs_ground.toml", "hexs_ground", "rasscf.json");
+    assert_eq!(ground["min_holes"].as_u64(), Some(0));
+    let off = crate::rasci_device::ground_off(ground["energies"][0].as_f64().unwrap());
+    assert!(off <= 1e-8, "the ground state is off by {off:e}");
+    let roots = read("hexs.toml", "fbf_output", "rasci.json");
+    assert_eq!(roots["min_holes"].as_u64(), Some(1));
+    crate::rasci_device::check_core_excited(&roots);
+
+    let mut text = std::fs::read_to_string(cwd.join("hexs_ground.toml")).unwrap();
+    for (from, to) in [
+        (
+            "output = \"hexs_ground\"",
+            "input = \"hexs_ground\"\noutput = \"minimum\"",
+        ),
+        ("min_holes = 0", "min_holes = 1"),
+        ("active = [0, 3, 4, 5, 6]", "nroots = 4\nstart = \"input\""),
+    ] {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text = text.replace(from, to);
+    }
+    std::fs::write(cwd.join("minimum.toml"), text).unwrap();
+    let minimum = read("minimum.toml", "minimum", "rasscf.json");
+    let want = crate::rasci_device::hexs_energies("nh3_str2_631g_hexs114_sa4");
+    for (k, want) in want.iter().enumerate() {
+        let off = (minimum["energies"][k].as_f64().unwrap() - want).abs();
+        println!("root {k} of the minimum is off by {off:.1e}");
+        assert!(off <= 1e-8, "root {k} of the minimum is off by {off:e}");
     }
 }
 
@@ -4467,11 +4524,10 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
     }
 }
 
-/// The keys no example sets, each shown in a comment instead: `input`
-/// names a previous run's directory, which must exist, and `[casscf]
-/// earlier_input` the one before it; `[hessian] pc_floor`, PC's, which
-/// neither NEVPT2 Hessian's example, both SC, sets.
-const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "casscf.earlier_input", "hessian.pc_floor"];
+/// The keys no example sets, each shown in a comment instead: `[casscf]
+/// earlier_input`, a run's directory before `input`'s; `[hessian]
+/// pc_floor`, PC's, which neither NEVPT2 Hessian's example, both SC, sets.
+const SHOWN_IN_A_COMMENT: [&str; 2] = ["casscf.earlier_input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
 /// does, when its entry is dropped: `[casscf_cubic_roots]`', planned
