@@ -15,6 +15,7 @@ use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::derivative;
 use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::divisions::{Order, rotations};
 use fb_mcscf::nevpt2::hessian::{Coordinates, accumulate};
 use fb_mcscf::nevpt2::hessian_tangents::{Degenerate, qd_tangents, tangents};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -23,6 +24,7 @@ use super::tenants::RUN;
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::hessian::sum::Hessian;
+use crate::steps::nevpt2::response::order;
 
 /// Q from `[hessian] coordinates`, its k rows each a coordinate over the
 /// `3 n_atom` Cartesians, k at most `3 n_atom`, and whether the key gave
@@ -149,7 +151,8 @@ pub(super) struct Cartesian<'a> {
 ///
 /// # Errors
 /// The derivative's, the tangents' (`Numerical` for a degenerate inactive
-/// pair SC refuses, naming the Cartesian), the gemms', the zeros' and the
+/// pair SC refuses, naming the Cartesian), in a QD cubic's run
+/// [`rotations`]' (`Numerical` for a θ past 1 per bohr), the gemms', the zeros' and the
 /// unpacks' failures.
 #[allow(
     clippy::too_many_arguments,
@@ -296,6 +299,10 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
                 into,
             )?;
         }
+    }
+    // The cubic's bound, where every pair's θ is first formed.
+    if let (Some((weights, _)), Some(Order::Cubic)) = (qd, order(&shared.config)) {
+        rotations(&found.theta, weights.len())?;
     }
     let gpu = held.gpu(GPU0);
     // A QD state's ċ is the tangents' own, ξ with θ's rotations, taken in

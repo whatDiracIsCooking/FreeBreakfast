@@ -71,7 +71,7 @@ pub(in crate::steps) struct Tenants {
     pub(super) end: Option<Span<f64>>,
     /// With dynamic weights, G's and the roots' Z-vectors'.
     pub(in crate::steps::nevpt2) dynamic: Option<super::dynamic::Spans>,
-    /// In a QD Hessian's run, [`layout`]'s alone, the edge's solve.
+    /// In a QD Hessian's or cubic's run, [`layout`]'s alone, the edge's solve.
     pub(super) edge: Option<super::edge::Spans>,
     /// Each group of tenants by name, its `(device, pinned)` bytes, in
     /// the layout's order ([`Parts`]).

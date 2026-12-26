@@ -1,11 +1,12 @@
-//! `fb_mcscf::nevpt2::divisions::divisions`, the QD Hessian's table of
-//! divisions (`docs/nevpt2_hessian.md`, "The QD Hessian", its table
-//! "What divides, and each one's refusal"), at constructed inputs: a host function with no derivative
+//! `fb_mcscf::nevpt2::divisions`, the QD Hessian's table of divisions
+//! (`docs/nevpt2_hessian.md`, "The QD Hessian", its table "What divides,
+//! and each one's refusal") and the QD cubic's (`docs/nevpt2_cubic.md`,
+//! "The divisions"), at constructed inputs: a host function with no derivative
 //! to check, so each case puts one gap either side of the 1e-8 Eh floor,
-//! at 5e-9 and 2e-8, and holds the refusal's kind and the names it gives.
+//! at 5e-9 and 2e-8, or one rate either side of the cubic's bound, and holds the refusal's kind and the names it gives.
 
 use fb_core::error_handling::{Error, ErrorKind};
-use fb_mcscf::nevpt2::divisions::{Divisions, divisions};
+use fb_mcscf::nevpt2::divisions::{Divisions, Order, divisions, mixing, rotations};
 
 /// Three CASSCF roots, gaps of 0.1 and 0.15 Eh.
 const ROOTS: [f64; 3] = [-1.0, -0.9, -0.75];
@@ -18,7 +19,7 @@ const GIVEN: (f64, f64) = (0.25, 0.4);
 
 /// The table at `roots`, `edge` and `qd`, QD state 0.
 fn table(roots: &[f64], edge: Option<f64>, qd: &[f64]) -> Result<Divisions, Error> {
-    divisions(roots, edge, qd, 0, GIVEN)
+    divisions(Order::Cubic, roots, edge, qd, 0, GIVEN)
 }
 
 /// `what`'s refusal: `Numerical`, naming `names`.
@@ -69,7 +70,7 @@ fn a_qd_gap_under_the_floor_is_reported_not_refused() {
     let got = table(&ROOTS, Some(EDGE), &qd).expect("a QD gap is reported");
     assert!((got.qd_gap - 5e-9).abs() < 1e-15, "{got:?}");
     // State 2's own gap: to state 1, 0.2 Eh, the closer pair not its.
-    let far = divisions(&ROOTS, Some(EDGE), &QD, 2, GIVEN).unwrap();
+    let far = divisions(Order::Hessian, &ROOTS, Some(EDGE), &QD, 2, GIVEN).unwrap();
     assert!((far.qd_gap - 0.2).abs() < 1e-14, "{far:?}");
 }
 
@@ -100,6 +101,38 @@ fn the_inactive_gap_and_the_denominator_are_reported_as_given() {
     assert!((got.edge_gap - 0.2).abs() < 1e-14, "{got:?}");
     assert!((got.qd_gap - 0.08).abs() < 1e-14, "{got:?}");
     // A tiny inactive gap is not this table's to refuse.
-    let tiny = divisions(&ROOTS, Some(EDGE), &QD, 0, (1e-12, 1e-9)).unwrap();
+    let tiny = divisions(Order::Hessian, &ROOTS, Some(EDGE), &QD, 0, (1e-12, 1e-9)).unwrap();
     assert_eq!((tiny.min_inactive_gap, tiny.min_denominator), (1e-12, 1e-9));
+}
+
+#[test]
+fn a_rate_past_the_cubics_bound_is_refused_naming_the_pair_and_the_coordinate() {
+    // Three roots' pairs along atoms 0 and 1; (1, 2) turns fast along
+    // atom 1's z.
+    let mut theta = [0.2; 18];
+    theta[17] = -0.99;
+    assert_eq!(rotations(&theta, 3).expect("within 1 per bohr"), 0.99);
+    for past in [-1.01, f64::NAN] {
+        theta[17] = past;
+        let e = rotations(&theta, 3).expect_err("past 1 per bohr");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        let text = e.to_string();
+        assert!(text.contains("roots 1 and 2"), "{text}");
+        assert!(text.contains("atom 1's z"), "{text}");
+    }
+    // State 1's gaps are 0.08 and 0.2 Eh: state 0 is the pair past it.
+    let h = |scale: f64| move |q: usize, a: usize| [0.08, f64::NAN, 0.02][q] * scale * a as f64;
+    let phi = mixing(&QD, 1, 6, h(0.0998)).expect("within 0.5 per bohr");
+    assert!((phi - 0.499).abs() < 1e-12, "{phi}");
+    let e = mixing(&QD, 1, 6, h(0.1002)).expect_err("past 0.5 per bohr");
+    assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+    let text = e.to_string();
+    assert!(text.contains("QD state 1 mixes into state 0"), "{text}");
+    assert!(text.contains("atom 1's z"), "{text}");
+}
+
+#[test]
+fn one_root_has_no_rotation_and_no_mixing() {
+    assert_eq!(rotations(&[], 1).unwrap(), 0.0);
+    assert_eq!(mixing(&[-1.0], 0, 3, |_, _| f64::NAN).unwrap(), 0.0);
 }
