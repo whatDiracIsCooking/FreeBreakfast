@@ -56,6 +56,7 @@ fn text() -> String {
 }
 
 /// The cubic of state 0, every later writer's files asked for.
+// FULL CHAIN: the CASSCF is loaded from the case's own first run.
 fn cubic_text() -> String {
     let writes: String = (WRITERS.iter())
         .map(|s| format!("[{s}]\nwrite = true\n"))
