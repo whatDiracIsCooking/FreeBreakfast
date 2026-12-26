@@ -95,7 +95,6 @@ pub fn qd_weight_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let k = directions.0.len() / m2;
     let count = Pairs::new(f.n_mo(), f.counts.core, f.counts.act)?.count();
     let per = count + roots.len() + nr * nr.saturating_sub(1) / 2;
-    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let mut omega = p_dot.to_vec();
     for r in 0..nr {
         let mut rho = vec![0.0; nr];
@@ -110,11 +109,25 @@ pub fn qd_weight_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             &mut *scratch,
             host,
         )?;
-        let own = &z_c[r * n_det..(r + 1) * n_det];
-        for (x, rows) in share.rows.chunks_exact(per).enumerate().take(k) {
-            let ci = &rows[count + r * n_det..count + (r + 1) * n_det];
-            omega[r + nr * x] += dot(z_o, &rows[..count]) + dot(own, ci);
-        }
+        add_root(&mut omega, (r, nr), &share.rows[..k * per], (z_o, z_c));
     }
     Ok(omega)
+}
+
+/// Root `r` of `nr`'s z·D_A g_r onto its ω rows, `rows` [`rho_share`]'s
+/// at ρ = e_r and `(z_o, z_c)` as [`qd_weight_rows`] takes them.
+pub(in crate::nevpt2) fn add_root(
+    omega: &mut [f64],
+    (r, nr): (usize, usize),
+    rows: &[f64],
+    (z_o, z_c): (&[f64], &[f64]),
+) {
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let (count, n_det) = (z_o.len(), z_c.len() / nr);
+    let per = rows.len() * nr / omega.len();
+    let own = &z_c[r * n_det..(r + 1) * n_det];
+    for (x, rows) in rows.chunks_exact(per).enumerate() {
+        let ci = &rows[count + r * n_det..count + (r + 1) * n_det];
+        omega[r + nr * x] += dot(z_o, &rows[..count]) + dot(own, ci);
+    }
 }

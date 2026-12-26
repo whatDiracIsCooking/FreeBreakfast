@@ -43,7 +43,9 @@ use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::nevpt2::cubic::accumulate;
 use fb_mcscf::nevpt2::cubic::qd_body;
-use fb_mcscf::nevpt2::cubic::qd_response::{Host, Inputs, Lagrangian, Report, Spans, qd_response};
+use fb_mcscf::nevpt2::cubic::qd_response::{
+    Dynamic, Host, Inputs, Lagrangian, Report, Spans, qd_response,
+};
 use fb_mcscf::nevpt2::cubic::response::Pc;
 use fb_mcscf::nevpt2::cubic_product::qd_pc_cubic_product_pool;
 use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
@@ -59,7 +61,7 @@ use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 
 use common::nevpt2_cubic::b::inactive_pairs;
 use common::nevpt2_cubic::point::PC_FLOOR;
-use common::nevpt2_cubic::qd::body_probe;
+use common::nevpt2_cubic::qd::body_probe::{self, Rates};
 use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
@@ -69,27 +71,28 @@ use common::reference_point::{self, GAUGE};
 use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The response tolerance τ, the page's ceiling.
-const TAU: f64 = 1e-10;
+pub(crate) const TAU: f64 = 1e-10;
 /// The room each batch is sized within, bytes.
 const ROOM: u64 = 2 << 30;
 
 /// What the plan takes: the point's C₀, weights and CP columns, the kept
-/// stacks and the state.
+/// stacks, the state and at dynamic weights the roots' scalars.
 struct Extra {
     c: Vec<f64>,
     weights: Vec<f64>,
     cp: [Vec<f64>; 3],
     stacks: [Vec<f64>; 5],
     qd: Qd,
+    rates: Option<Rates>,
 }
 
 /// b^A, z^c,A, (Z, {z_r}, Θ)^A, the parts and the scalars.
-struct Got {
-    b: Vec<f64>,
-    zc: Vec<f64>,
-    z: Vec<f64>,
-    parts: [Vec<f64>; 12],
-    report: Report,
+pub(crate) struct Got {
+    pub(crate) b: Vec<f64>,
+    pub(crate) zc: Vec<f64>,
+    pub(crate) z: Vec<f64>,
+    pub(crate) parts: [Vec<f64>; 12],
+    pub(crate) report: Report,
 }
 
 /// PC's floor and walks' work, none under SC.
@@ -197,6 +200,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 (k, k),
                 (s.dims.n_ao, &f),
                 (s.count(), r, s.dim()),
+                e.rates.is_some(),
             ),
             work: vec![0.0; spans.host_work()],
             pool: HeldPool::new(
@@ -293,6 +297,14 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     solve: (&eps, TAU),
                     kept: (e.stacks.each_ref().map(|v| &v[..]), &rows, &[]),
                     w: &e.qd.w,
+                    dynamic: e.rates.as_ref().map(|r| Dynamic {
+                        weights: r.weights,
+                        total: &r.total,
+                        second: &r.second,
+                        a_second: &r.a_second,
+                        b: &r.b,
+                        gradients: &r.gradients,
+                    }),
                     lagrangian: Lagrangian {
                         zc: &e.qd.zc,
                         z: (part(z_o, 0, count), part(z_r, 0, ny)),
@@ -367,9 +379,9 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     }
 }
 
-/// b^A and the multiplier responses against their committed sets (the
-/// module's doc).
-fn check_responses(p: &Point, (at, t): (&str, &str), got: &Got) {
+/// b^A and the multiplier responses against `at`'s committed sets (the
+/// module's doc), ‖A⁻¹‖ the record's `norm`.
+pub(crate) fn check_responses(p: &Point, got: &Got, (at, t): (&str, &str), norm: &str) {
     let (m, n3) = (p.water.n_mo, p.coordinates());
     let per = got.z.len() / n3;
     let oo = inactive_pairs(m, (p.water.n_core, p.water.n_act));
@@ -385,21 +397,25 @@ fn check_responses(p: &Point, (at, t): (&str, &str), got: &Got) {
             };
         }
     }
-    let (_, want) = read_in(&format!("{at}_b"), &format!("{at}_b_{t}.npy"));
-    let (_, bar) = read_in(&format!("{at}_b"), &format!("{at}_b_{t}_error_bar.npy"));
+    let set = format!("{at}_b");
+    let (_, want) = read_in(&set, &format!("{set}_{t}.npy"));
+    let (_, bar) = read_in(&set, &format!("{set}_{t}_error_bar.npy"));
+    // The dynamic set's ω rows are past these.
+    let (want, bar) = (&want[..b.len()], &bar[..b.len()]);
     println!(
         "|b^A − the harness's| at most {:.2e} of twice the bar",
-        worst("b^A", &b, (&want, &bar), 0.0)
+        worst("b^A", &b, (want, bar), 0.0)
     );
     for (x, (r, k)) in (got.report.residuals.iter())
         .zip(&got.report.products)
         .enumerate()
     {
         println!("column {x}: unreduced residual {r:.3e} after {k} products");
-        assert!(*r <= TAU, "column {x}'s residual {r:e}");
     }
+    let most = got.report.residuals.iter().copied().fold(0.0, f64::max);
+    assert!(most <= TAU, "a column's residual {most:e}");
     let set = &format!("{at}_responses");
-    let inverse_norm = Manifest::read(set).doc["record"]["operator"]["inverse_norm"]
+    let inverse_norm = Manifest::read(set).doc["record"]["operator"][norm]
         .as_f64()
         .expect("‖A⁻¹‖");
     let (_, zcx) = read_in(set, &format!("{set}_zcx_from_b_{t}.npy"));
@@ -482,6 +498,34 @@ fn check_total(p: &Point, (at, t): (&str, &str), qd: &Qd, got: &Got) {
     assert!(past.is_empty(), "past their bars: {past:#?}");
 }
 
+/// `qd_response` at `p` and its state `qd`, `rates` the roots' scalars at
+/// dynamic weights, timed.
+///
+/// # Panics
+/// If the plan fails.
+pub(crate) fn run(p: &Point, qd: Qd, rates: Option<Rates>) -> Got {
+    let start = Instant::now();
+    let r = &p.responses;
+    let extra = Extra {
+        c: p.water.c.clone(),
+        weights: p.weights.clone(),
+        cp: [r.z_o.clone(), r.z_c.clone(), r.theta.clone()],
+        stacks: stacks(p),
+        qd,
+        rates,
+    };
+    let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
+    let plan = water::run_on(water, p.case.bases, Probe, extra);
+    let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
+    let got = got.expect("the probe ran");
+    println!(
+        "the plan: {:.1} s; {:?}",
+        start.elapsed().as_secs_f64(),
+        got.report
+    );
+    got
+}
+
 /// The module's three checks at `p`, its fixtures' prefix `at`, under
 /// `contraction`: one plan and N's k = 3's.
 fn check(p: &Point, at: &str, contraction: Contraction) {
@@ -491,24 +535,9 @@ fn check(p: &Point, at: &str, contraction: Contraction) {
         Contraction::Pc => "pc",
     };
     let qd = (p.qd.iter().find(|q| q.contraction == contraction)).expect("the state");
-    let r = &p.responses;
-    let extra = Extra {
-        c: p.water.c.clone(),
-        weights: p.weights.clone(),
-        cp: [r.z_o.clone(), r.z_c.clone(), r.theta.clone()],
-        stacks: stacks(p),
-        qd: qd.clone(),
-    };
-    let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
-    let plan = water::run_on(water, p.case.bases, Probe, extra);
-    let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
-    let got = got.expect("the probe ran");
-    println!(
-        "{at} {t}: the plan, {:.1} s; {:?}",
-        start.elapsed().as_secs_f64(),
-        got.report
-    );
-    check_responses(p, (at, t), &got);
+    println!("{at} {t}");
+    let got = run(p, qd.clone(), None);
+    check_responses(p, &got, (at, t), "inverse_norm");
     check_total(p, (at, t), qd, &got);
     println!("{at} {t}: done in {:.1} s", start.elapsed().as_secs_f64());
 }

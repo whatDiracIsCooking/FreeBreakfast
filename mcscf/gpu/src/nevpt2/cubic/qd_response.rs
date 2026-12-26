@@ -15,9 +15,11 @@
 //! - `calls`: the calls SC and PC answer each by their own.
 //! - `parts`: [`qd_body`](super::qd_body::qd_body()) over the projected
 //!   Cartesians.
+//! - `dynamic`: what dynamic weights add.
 //! - `spans`: the tenants and the [`Host`] arrays.
 
 mod calls;
+mod dynamic;
 mod parts;
 mod spans;
 
@@ -34,6 +36,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::v_potential_en::PointCharge;
 
+pub use dynamic::Dynamic;
 pub use spans::{Host, Spans};
 
 use super::qd_body;
@@ -42,6 +45,7 @@ use super::response::cartesian::expand;
 use super::response::{project, up};
 use crate::fock::Matrices;
 use crate::nevpt2::adjoint::Functional;
+use crate::nevpt2::cubic_response::qd_dynamic_solve::qd_dynamic_solve;
 use crate::nevpt2::cubic_response::qd_n_share::{QdNShare, qd_n_share};
 use crate::nevpt2::cubic_response::qd_pairs_share::qd_pairs_share;
 use crate::nevpt2::cubic_response::qd_solve::qd_solve;
@@ -95,6 +99,9 @@ pub struct Inputs<'a> {
     pub kept: ([&'a [f64]; 5], &'a [f64], &'a [Degenerate]),
     /// The symmetric W, `n_roots²`: W^P = R_P R_Pᵀ of the state P.
     pub w: &'a [f64],
+    /// At dynamic weights, their function and the roots' scalars; none at
+    /// fixed ones.
+    pub dynamic: Option<Dynamic<'a>>,
     /// The state's Lagrangian.
     pub lagrangian: Lagrangian<'a>,
     /// The CP columns λ^x, orbital, every root's CI and Θ at the rotating
@@ -126,9 +133,12 @@ pub struct Report {
     pub max_theta: f64,
     /// The largest |ζ^A|, 0 where every pair rotates.
     pub max_zeta: f64,
-    /// Each column's unreduced residual.
+    /// μ^A at dynamic weights, a root a coordinate; empty at fixed ones.
+    pub mu: Vec<f64>,
+    /// Each column's unreduced residual, then at dynamic weights Y's
+    /// (eq. dw3), a root each.
     pub residuals: Vec<f64>,
-    /// Each column's products of H̃.
+    /// Each coordinate's column's products of H̃.
     pub products: Vec<usize>,
     /// The cubic product's raw asymmetry, max |T_ABC − T_BAC| over max
     /// |T|.
@@ -206,6 +216,13 @@ pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[
 ///    ([`qd_body`](super::qd_body::qd_body())), k = 3 absent and the total
 ///    dropped, each part then projected by P on every index ([`project`]).
 ///
+/// At dynamic weights ([`Inputs::dynamic`]) the same six with ẇ^A in stage
+/// 3's directions, stage 4's E_ρ share at the mix with the weights' own
+/// ([`qd_weight_share`](crate::nevpt2::cubic_response::qd_weight_share::qd_weight_share())),
+/// stage 5's [`qd_dynamic_solve`], μ^A with it, and stage 6's
+/// [`qd_dynamic::body`](super::qd_dynamic::body()), whose parts' order
+/// `parts_into` is then.
+///
 /// `first` fills M¹, S^x, h^x and V^x on the host, every Cartesian's, h^x
 /// the core Hamiltonian's (V^x within it), before the walk. `into` is, a
 /// coordinate, b^A (its rows, the packed pairs, every root's and the pairs
@@ -228,7 +245,9 @@ pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[
 /// adjoint's, the product's, `refuse`'s, the shares' and the solve's (a
 /// degenerate inactive pair, an equal pair's roots too close or its θ^A
 /// too large, a column past its tolerance), and the body's;
-/// `InvalidConfig` with no coordinate.
+/// `InvalidConfig` with no coordinate. At dynamic weights `Unsupported`
+/// where two converged weights agree and `Numerical` for one under the
+/// floor, both before any device work, and [`qd_dynamic_solve`]'s.
 #[allow(
     clippy::too_many_lines,
     reason = "the integrals, the adjoint, the product, the shares, the solve and the parts, in order"
@@ -271,6 +290,16 @@ pub fn qd_response(
     let k = rows.len() / x;
     let (weights, energies, vectors) = i.average;
     let (eps, tolerance) = i.solve;
+    if let Some(dynamic) = &i.dynamic {
+        if spans.pc.is_some() {
+            return Err(Error::unsupported(format!(
+                "{}: a dynamically weighted PC-QD state's cubic",
+                i.name
+            )));
+        }
+        dynamic.holds(energies, weights)?;
+    }
+    let moving = (i.dynamic.as_ref()).map(|dynamic| (dynamic, dynamic.kept(energies, rows, x)));
     let (r, ny) = (weights.len(), vectors.len());
     let dim = ny / r;
     let pairs = Pairs::new(m, nc, a)?;
@@ -490,6 +519,7 @@ pub fn qd_response(
     )]
     let mut reports: Vec<QdEmptyReport> = Vec::new();
     let mut n_share: Option<QdNShare> = None;
+    let mut omega = Vec::new();
     for start in (0..k).step_by(width) {
         let w = width.min(k - start);
         let gpu = held.gpu(GPU0);
@@ -501,13 +531,17 @@ pub fn qd_response(
                 part(&h_dev, start * m2, w * m2),
                 part(&b_dev, start * qm2, w * qm2),
                 part(&c_dev, start * ny, w * ny),
+                (moving.as_ref()).map(|(_, kept)| &kept.slot[start * r..(start + w) * r]),
             ),
             &mut part_mut(&mut products, 0, w * (len + ny)),
             (&mut end, &mut *host_work, pool),
             (&mut part_mut(&mut work, 0, work_len), ends.as_mut()),
         )?;
-        #[allow(clippy::disallowed_methods, reason = "a run's reports")]
-        reports.extend(got);
+        #[allow(clippy::disallowed_methods, reason = "a run's reports and ṗ")]
+        {
+            reports.extend(got.0);
+            omega.extend(got.1);
+        }
         // 𝔞^C's ẏ is the raw one, past the products.
         let fields = [(0, m2), (w * m2, qm2), (w * len, ny)];
         for (stack, (at, l)) in first_order.iter_mut().zip(fields) {
@@ -598,20 +632,34 @@ pub fn qd_response(
             })
             .collect(),
     );
+    let rho = match &moving {
+        None => rho_share(
+            held.gpu(GPU0),
+            f,
+            (&host.h_mo[..m2], &host.b_mo[..qm2]),
+            ((&host.roots[..ny], dim), &rho),
+            (h_dot, b_dot, c_dot),
+            (&mut sigma, strings),
+            &mut part_mut(&mut work, 0, work_len),
+            &mut end,
+        )?,
+        Some((dynamic, kept)) => dynamic.shares(
+            held.gpu(GPU0),
+            f,
+            (energies, &rho, kept),
+            (rows, x),
+            (h_dot, b_dot, c_dot),
+            &mut omega,
+            (&mut sigma, strings),
+            &mut part_mut(&mut work, 0, work_len),
+            &mut end,
+            host,
+        )?,
+    };
     let (at_point, at_roots) = (
         (&host.h_mo[..m2], &host.b_mo[..qm2]),
         (&host.roots[..ny], dim),
     );
-    let rho = rho_share(
-        held.gpu(GPU0),
-        f,
-        at_point,
-        (at_roots, &rho),
-        (h_dot, b_dot, c_dot),
-        (&mut sigma, strings),
-        &mut part_mut(&mut work, 0, work_len),
-        &mut end,
-    )?;
     let turned = qd_pairs_share(
         held.gpu(GPU0),
         f,
@@ -643,18 +691,40 @@ pub fn qd_response(
     let stage = scope!(info, "solve");
     let turned = equal_rotations(weights, at_roots, c_dot);
     let mut block = block.carve(scratch);
-    let got = qd_solve(
-        held,
-        (&mut block, &mut *relaxed),
-        (diagonal, tolerance),
-        f,
-        ((&b.rows, &b.koo), eps, records.as_deref()),
-        (energies, &turned),
-        ((h_mo, b_mo), at_point, vectors),
-        (&mut sigma, strings),
-        (&mut end, &mut *host_work),
-        &mut part_mut(&mut work, 0, work_len),
-    )?;
+    let mut mu = Vec::new();
+    let got = match &i.dynamic {
+        None => qd_solve(
+            held,
+            (&mut block, &mut *relaxed),
+            (diagonal, tolerance),
+            f,
+            ((&b.rows, &b.koo), eps, records.as_deref()),
+            (energies, &turned),
+            ((h_mo, b_mo), at_point, vectors),
+            (&mut sigma, strings),
+            (&mut end, &mut *host_work),
+            &mut part_mut(&mut work, 0, work_len),
+        )?,
+        Some(dynamic) => {
+            let got = qd_dynamic_solve(
+                held,
+                (&mut block, &mut *relaxed),
+                (diagonal, tolerance),
+                f,
+                ((&b.rows, &b.koo, &omega), eps, records.as_deref()),
+                (energies, dynamic.gradients, Some(dynamic.weights)),
+                ((h_mo, b_mo), at_point, vectors),
+                (&mut sigma, strings),
+                (&mut end, &mut *host_work),
+                &mut part_mut(&mut work, 0, work_len),
+            )?;
+            mu = got.mu;
+            let mut responses = got.responses;
+            #[allow(clippy::disallowed_methods, reason = "a number a root")]
+            responses.residuals.extend(got.residuals);
+            responses
+        }
+    };
     for c in 0..k {
         let column = &mut b_out[c * (per + m2)..(c + 1) * (per + m2)];
         column[..per].copy_from_slice(&b.rows[c * per..(c + 1) * per]);
@@ -687,6 +757,7 @@ pub fn qd_response(
             kappa: (kappa, kappa_nr),
             solved: (&*zc_out, &*z_out),
             turned: &turned,
+            mu: &mu,
         },
         (
             PartTenants {
@@ -715,6 +786,7 @@ pub fn qd_response(
         max_zc: got.max_zc,
         max_theta: got.theta.iter().fold(0.0, |l, v| l.max(v.abs())),
         max_zeta: got.max_zeta,
+        mu,
         residuals: got.residuals,
         products: got.products,
         asymmetry,

@@ -8,6 +8,7 @@ pub mod qd_pairs_share;
 pub mod qd_solve;
 pub mod qd_source;
 pub mod qd_weight_rows;
+pub mod qd_weight_share;
 pub mod qd_z_share;
 pub mod rho_share;
 pub mod solve;
