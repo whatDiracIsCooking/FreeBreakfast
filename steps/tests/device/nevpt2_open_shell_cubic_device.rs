@@ -25,6 +25,7 @@
 //!   `qd_doublet_total.json`'s pairs and v, over the same in-plane
 //!   coordinates. The total is exactly symmetric and `cubic.json`'s
 //!   `response_residual` under `[casscf] response_tolerance`.
+//! - **The QD state's sum over the atoms** under 1e-7 hartree/bohr³.
 //!
 //! The plan's budget holds at its peak: the ledger's own check, on every
 //! run.
@@ -180,12 +181,13 @@ fn the_doublets_sc_qd_states_cubic_is_its_directional_total() {
         return;
     }
     let _card = common::hold_the_card();
-    check_a("qd_doublet", "sc");
+    let sum_rule = check_a("qd_doublet", "sc");
+    assert!(sum_rule <= 1e-7, "the sum over the atoms {sum_rule:e}");
 }
 
 /// The state and check (a) of `set` under `contraction`,
-/// `<set>_total.json`'s record of that tag.
-fn check_a(set: &str, contraction: &str) {
+/// `<set>_total.json`'s record of that tag; the sum over the atoms.
+fn check_a(set: &str, contraction: &str) -> f64 {
     let case = case(set, contraction);
     let config = config(&case, set, contraction);
     let start = Instant::now();
@@ -293,4 +295,5 @@ fn check_a(set: &str, contraction: &str) {
              {allowance:e}"
         );
     }
+    out.sum_rule()
 }

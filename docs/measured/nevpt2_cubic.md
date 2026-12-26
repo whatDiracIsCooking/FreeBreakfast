@@ -101,3 +101,17 @@ run, 864.1 s of execute. The steps not named take under 0.4 s each.
   the residual falls 35 times and the sum by a quarter, and κ_oo's own
   sum is 8e-11, under the unequal point's 2.2e-10. Which perturber does
   is not shown (#7181).
+
+## The SC-QD cubic of a doublet
+
+State 2 of the skew water cation's SA-3 of doublets at equal weights,
+STO-3G / cc-pVDZ-JKFIT, CAS(5,4), over the six in-plane coordinates, the
+debug test binary on an RTX 3080, 2026-12-26 (#5256), one run: 272.0 s for
+the chain.
+
+- The total misses the directional reference by 2.1e-8 and 1.2e-8 on its
+  two rows, bars 1.1e-4 and 1.2e-4.
+- The sum over the atoms is 7.0e-9 hartree/bohr³, under the 1e-7 that the
+  equal-weight H₂CO point exceeds. The harness's narrowest near-null width
+  w along its triples is 1.1e-2 bohr here and 2.7e-3 there.
+- max |ζ^A| is 0.253, and the CP residual 5.6e-11.
