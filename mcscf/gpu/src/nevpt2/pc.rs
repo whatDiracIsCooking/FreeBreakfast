@@ -192,12 +192,16 @@ const THRSHS: f64 = 1e-8;
 pub(crate) enum Cut<'a> {
     /// PC's, at the caller's floor.
     Relative(f64),
+    /// PC's at the floor over the functions the slice marks 1 alone:
+    /// those it marks 0, which S couples to none of them, have rows of
+    /// exactly 0 in U.
+    Projected(f64, &'a [f64]),
     /// OpenMolcas's (`sbdiag_ser.F90`, CASPT2's at IPEA ≠ 0): S scaled
     /// to `D^−½ S D^−½`, `D_p = m_p S_pp` with `m` the slice (each
     /// function's multiplicity in an over-complete basis, so the scaled
     /// spectrum is that of the distinct functions), a function with
     /// `D_p ≤ 1e-10` scaled by 0, the scaled eigenvalues at or below
-    /// 1e-8 cut.
+    /// 1e-8 cut; at a multiplicity of 0 a function is projected out.
     Scaled(&'a [f64]),
 }
 
@@ -1670,10 +1674,10 @@ where
     )]
     #[debug_requires(
         match cut {
-            Cut::Scaled(m) => m.len() == d,
+            Cut::Scaled(m) | Cut::Projected(_, m) => m.len() == d,
             Cut::Relative(_) => true,
         },
-        "the multiplicities hold d"
+        "the multiplicities, or the projection's marks, hold d"
     )]
     #[allow(
         clippy::too_many_arguments,
@@ -1739,9 +1743,11 @@ where
         }
 
         // At the scaled cut, D^−½ over the functions that pass 1e-10 and
-        // 0 elsewhere, from S's diagonal (stride d + 1) read through inv.
+        // 0 elsewhere, from S's diagonal (stride d + 1) read through inv;
+        // at a projected one, its marks.
         let scale: Option<Vec<f64>> = match cut {
             Cut::Relative(_) => None,
+            Cut::Projected(_, keep) => Some(keep.to_vec()),
             Cut::Scaled(multiplicity) => {
                 let stride = dispatch(d + 1)?;
                 let mut diagonal = part_mut(&mut inv, 0, d);
@@ -1778,9 +1784,10 @@ where
         let s_max = sigma[d - 1];
         if s_max == 0.0 {
             // S is exactly zero only where the class has no function by
-            // its particle count (Srs over one active electron), and its
-            // scaled form also where no function passes 1e-10: an empty
-            // kept range, no mode and no U.
+            // its particle count (Srs over one active electron), its
+            // scaled form also where no function passes 1e-10, and its
+            // projected one where none is kept: an empty kept range, no
+            // mode and no U.
             return Ok(Solved {
                 lambda: Vec::new(),
                 dropped: d,
@@ -1797,7 +1804,9 @@ where
         }
         // The scaled cut's eigenvalues are its own, not over the largest.
         let (threshold, norm) = match cut {
-            Cut::Relative(floor) => (relative_cut(d, floor) * s_max, s_max),
+            Cut::Relative(floor) | Cut::Projected(floor, _) => {
+                (relative_cut(d, floor) * s_max, s_max)
+            }
             Cut::Scaled(_) => (THRSHS, 1.0),
         };
         let dropped = sigma.iter().take_while(|&&e| e <= threshold).count();

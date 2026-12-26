@@ -133,7 +133,8 @@ fn at_pc(class: Class, case: &Case, name: &str) -> Vec<f64> {
 /// The basis a check runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Basis {
-    /// U = 1, the amplitudes the raw probe.
+    /// U = 1, a struck function's column zero, the amplitudes the raw
+    /// probe.
     Unit,
     /// PC's per-tuple U, `class_energy`'s.
     Pc,
@@ -265,8 +266,9 @@ impl Side {
         let c = case.space.counts;
         let d = basis(class, c.act);
         if basis_of == Basis::Unit || (class == Class::Sijrs && basis_of == Basis::Pc) {
+            let kept = case.kept(class, d);
             let u = (0..d * d)
-                .map(|k| f64::from(u8::from(k % (d + 1) == 0)))
+                .map(|k| if k % (d + 1) == 0 { kept[k / d] } else { 0.0 })
                 .collect();
             return Side {
                 class,

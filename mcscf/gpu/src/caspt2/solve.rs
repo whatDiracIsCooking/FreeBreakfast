@@ -574,6 +574,10 @@ impl Operator<'_, '_> {
     inputs.ras.is_none_or(|spec| inputs.canonical.block_diagonal_in(&spec)),
     "over a RAS reference f_tu is F̂′'s, zero between the subspaces"
 )]
+#[debug_requires(
+    inputs.ras.is_none_or(|s| s.min_holes() == 0 || s.min_holes() == s.max_holes()),
+    "a core-excited reference has one number of holes in RAS1"
+)]
 #[allow(
     clippy::too_many_arguments,
     reason = "the state, its shifts, the stop and the four tenants"

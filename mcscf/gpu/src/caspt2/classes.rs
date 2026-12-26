@@ -60,6 +60,13 @@
 //! 3 S, scale alike), and on each of Srs's and Sij's ± blocks over its
 //! distinct functions, their per-tuple S keeping PC's.
 //!
+//! **Over a core-excited reference** the functions that refill the core
+//! are struck (`docs/caspt2.md`, "The classes"; [`super::Refilling`]):
+//! their rows and columns of S and A are 0, and the solve, which reads its
+//! metric from the intermediates, projects them (`pc::Cut::Projected`, or
+//! a multiplicity of 0 at the scaled cut), so their rows of U are 0 and,
+//! through U, b and both sides of every coupling have none of them.
+//!
 //! # The ± coordinates
 //!
 //! **PC's per-tuple coordinates** are a class's [`ClassEnergy::g`]: m a
@@ -114,7 +121,7 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{PinnedBuf, widest};
 use fb_core_gpu::device::{
@@ -124,7 +131,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
-use super::{FockBlock, Inputs, Shift};
+use super::{FockBlock, Inputs, Refilling, Shift};
 use crate::nevpt2::integrals::{Counts, ExtBlock, MoBlocks, slab};
 use crate::nevpt2::intermediates::{Intermediate, make, make_transition};
 use crate::nevpt2::pc::{self, ClassEnergy, Cut, Poles, Walk, finish_shifted};
@@ -170,6 +177,68 @@ pub(super) fn labels(class: Class) -> &'static [f64] {
         Class::Sir => &[1.0, -1.0],
         Class::Sijrs => &[],
     }
+}
+
+/// Which of `class`'s functions over `inputs` refill the core and are
+/// projected out (`docs/caspt2.md`, "The classes"), over S's columns; none
+/// where the class strikes none. Each label changes RAS1's holes by its
+/// sign, −1 created into and +1 annihilated from, and a function that
+/// leaves fewer is struck.
+fn struck(class: Class, inputs: &Inputs<'_>) -> Option<Vec<bool>> {
+    let spec = inputs.ras.filter(|s| s.min_holes() > 0)?;
+    if inputs.refilling == Refilling::Keep {
+        return None;
+    }
+    let (signs, n) = (labels(class), inputs.space.counts.act);
+    let [n1, ..] = spec.ras();
+    let refills = |p: usize| {
+        let (fewer, _) = signs.iter().rev().fold((0.0, p), |(sum, at), sign| {
+            let in_ras1 = at % n < n1;
+            (sum + if in_ras1 { *sign } else { 0.0 }, at / n)
+        });
+        fewer > 0.0
+    };
+    let out: Vec<bool> = (0..pc::sizes(class, &inputs.space.counts).0)
+        .map(refills)
+        .collect();
+    out.contains(&true).then_some(out)
+}
+
+/// 1 for each of `d` functions `struck` does not mark, and 0.
+fn kept(struck: Option<&[bool]>, d: usize) -> Vec<f64> {
+    (0..d)
+        .map(|p| f64::from(u8::from(!struck.is_some_and(|s| s[p]))))
+        .collect()
+}
+
+/// The rows and columns of `m`, row-major `d × d`, that `struck` marks set
+/// to 0 out of `zeros`, `n_act⁴` at least.
+fn strike(
+    gpu: &GpuResources,
+    n: usize,
+    struck: &[bool],
+    zeros: &impl DeviceSlice<f64>,
+    m: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (d, on) = (struck.len(), gpu.stream());
+    // In range: d is within the BLAS's dispatch, whose d² is.
+    let di = d as i32;
+    let mut p = 0;
+    while p < d {
+        // Runs whose d columns' worth of zeros are within n_act⁴.
+        let most = (zeros.len() / d).clamp(1, n);
+        let run = struck[p..d.min(p + most)]
+            .iter()
+            .take_while(|&&x| x)
+            .count();
+        if run > 0 {
+            on.zero(&mut part_mut(m, p * d, run * d))?;
+            let mut columns = part_mut(m, p, (d - 1) * d + run);
+            on.copy_2d(&mut columns, di, zeros, run as i32, run as i32, di)?;
+        }
+        p += run.max(1);
+    }
+    Ok(())
 }
 
 /// Whether A reads d2′, dm3f less E0^act dm2.
@@ -691,11 +760,11 @@ fn made_part<'m>(
 
 /// S and A of `class` (the module's "A"), row-major `d × d`, into `s` and
 /// `a`, and the metric's intermediates of the state into `made`, from
-/// `of` (the state's) and `connected`; `work` the builds' scratch
-/// ([`build_len`]).
+/// `of` (the state's) and `connected`, the functions `out` marks zero in
+/// both; `work` the builds' scratch ([`build_len`]).
 #[allow(
     clippy::too_many_arguments,
-    reason = "the class, its two sources and its four tenants"
+    reason = "the class, its two sources, its struck functions and its four tenants"
 )]
 #[track_caller]
 fn build(
@@ -704,6 +773,7 @@ fn build(
     counts: &Counts,
     of: &EnergyInputs<'_>,
     connected: &Connected<'_>,
+    out: Option<&[bool]>,
     made: &mut impl DeviceSliceMut<f64>,
     (s, a): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     work: &mut impl DeviceSliceMut<f64>,
@@ -770,13 +840,13 @@ fn build(
     let signs = labels(class);
     let d = s.len().isqrt();
     let ni = n as i32;
-    let s = part(&*s, 0, d * d);
+    let dressed = part(&*s, 0, d * d);
     for (k, &sign) in signs.iter().enumerate() {
         let inner = n.pow((signs.len() - 1 - k) as u32);
         if inner == 1 {
             let rows = (d * d / n) as i32;
             gpu.gemm(
-                OP_N, OP_N, ni, rows, ni, sign, &f_act, ni, &s, ni, 1.0, a, ni,
+                OP_N, OP_N, ni, rows, ni, sign, &f_act, ni, &dressed, ni, 1.0, a, ni,
             )?;
         } else {
             let (ii, stride, count) = (
@@ -785,10 +855,14 @@ fn build(
                 (d * d / (n * inner)) as i32,
             );
             gpu.gemm_strided_batched(
-                OP_N, OP_N, ii, ni, ni, sign, &s, ii, stride, &f_act, ni, 0, 1.0, a, ii, stride,
-                count,
+                OP_N, OP_N, ii, ni, ni, sign, &dressed, ii, stride, &f_act, ni, 0, 1.0, a, ii,
+                stride, count,
             )?;
         }
+    }
+    if let Some(out) = out {
+        strike(gpu, n, out, &of.h2e, s)?;
+        strike(gpu, n, out, &of.h2e, a)?;
     }
     Ok(())
 }
@@ -895,6 +969,7 @@ where
         &c,
         &of,
         &connected,
+        struck(class, inputs).as_deref(),
         &mut made,
         (&mut s, &mut a),
         &mut work,
@@ -1089,12 +1164,14 @@ where
     let (mut s, mut rest) = split_at_mut(&mut rest, d * d);
     let (mut a, mut rest) = split_at_mut(&mut rest, d * d);
     let (mut t, mut region) = split_at_mut(&mut rest, d * d);
+    let out = struck(class, inputs);
     build(
         gpu,
         class,
         &c,
         &of,
         &connected,
+        out.as_deref(),
         &mut made,
         (&mut s, &mut a),
         &mut region,
@@ -1150,15 +1227,13 @@ where
         _ if which == dyall(class) => a,
         _ => made_part(list, n, &made, which),
     };
-    // At an IPEA ε ≠ 0 OpenMolcas's cut, each function once; Srs's and
-    // Sij's per-tuple functions keep PC's, their ± blocks taking it.
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "d multiplicities of 1, sized once"
-    )]
-    let once = vec![1.0; d];
+    // At an IPEA ε ≠ 0 OpenMolcas's cut, each kept function once; Srs's
+    // and Sij's per-tuple functions keep PC's, their ± blocks taking it.
+    let once = kept(out.as_deref(), d);
     let cut = if ipea != 0.0 && !scaled_pm(class, ipea) {
         Cut::Scaled(&once)
+    } else if out.is_some() {
+        Cut::Projected(0.0, &once)
     } else {
         Cut::Relative(0.0)
     };
@@ -1821,8 +1896,10 @@ where
         let base = pc::relative_cut(d, 0.0);
         // At an IPEA ε ≠ 0 OpenMolcas's cut of each block over its
         // distinct functions: (p, q) and (q, p) are one at p ≠ q.
+        let out_of = struck(class, inputs);
+        let keep = kept(out_of.as_deref(), d);
         let multiplicity: Vec<f64> = (0..d)
-            .map(|k| if k / n == k % n { 1.0 } else { 2.0 })
+            .map(|k| keep[k] * if k / n == k % n { 1.0 } else { 2.0 })
             .collect();
         let scaled = ipea != 0.0;
         let mut solved = Vec::new();
@@ -1853,24 +1930,17 @@ where
                 "caspt2 − block"
             };
             let tenants = (&mut into, &mut empty_t1);
-            let one = if scaled {
-                let cut = Cut::Scaled(&multiplicity);
-                walk.solve_class_dressed(
-                    class,
-                    &get,
-                    d,
-                    cut,
-                    None,
-                    tenants,
-                    &mut region,
-                    true,
-                    info,
-                )
+            let floor = base * joint / largest[b];
+            let cut = if scaled {
+                Cut::Scaled(&multiplicity)
+            } else if out_of.is_some() {
+                Cut::Projected(floor, &keep)
             } else {
-                let floor = base * joint / largest[b];
-                walk.solve_class(class, &get, d, floor, tenants, &mut region, true, info)
-            }
-            .map_err(|e| e.with_context(block))?;
+                Cut::Relative(floor)
+            };
+            let one = walk
+                .solve_class_dressed(class, &get, d, cut, None, tenants, &mut region, true, info)
+                .map_err(|e| e.with_context(block))?;
             // A scaled block none of whose functions passes 1e-10 is empty.
             if one.lambda.is_empty() {
                 solved.push(None);

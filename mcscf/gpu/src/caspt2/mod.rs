@@ -560,6 +560,18 @@ fn subspace(spec: &ras::Spec, t: usize) -> usize {
     usize::from(t >= n1) + usize::from(t >= n1 + n2)
 }
 
+/// What becomes of the class functions that refill the core over a
+/// core-excited reference (`docs/caspt2.md`, "The classes").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Refilling {
+    /// Projected out of the first-order space.
+    #[default]
+    Project,
+    /// Kept, as OpenMolcas keeps them: a test's switch, which no config
+    /// key reads.
+    Keep,
+}
+
 /// One state's arrays the classes read, each dense row-major on gpu0 but
 /// the canonical energies, which the host reads: the energy is a
 /// function of `(h, B, c)` through them, B through the MO blocks and the
@@ -596,4 +608,7 @@ pub struct Inputs<'a> {
     /// A RAS reference's spec, whose subspaces f_tu is zero between
     /// ([`block_diagonal`]); none over a CAS.
     pub ras: Option<ras::Spec>,
+    /// Whether the core-refilling functions are projected out, over a spec
+    /// whose `min_holes` is above 0; read over no other.
+    pub refilling: Refilling,
 }

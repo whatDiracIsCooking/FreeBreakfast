@@ -670,10 +670,10 @@ RAS root over F̂′ with the internal space omitted, its goldens
 | OpenMolcas's RASPT2 E2, IPEA 0.25 included, and XMS correlation energies at IPEA 0 | `tests/data/caspt2_outside/`, its RAS rows | 2e-4 hartree | as the CAS rows: DF-MP2's error under 1e-4; IPEA in OpenMolcas's frame ("IPEA") |
 | Each class's S, A and b over a core-excited root, the struck labels' rows zero | the HEXS goldens (`caspt2/hexs/`) | 1e-10 | as at a RAS one |
 | Each coupling's σ there | the HEXS goldens | 1e-10 relative | one contraction |
-| The coupled total of each root of the averages and of the state-specific minima, at every shift | the HEXS goldens | 1e-8 hartree; at IPEA 0.25 too, whose least denominator at water's `_ss` is 0.79 with the functions projected and 0.0025 with them kept | as the coupled total |
+| The coupled total of each root of the averages and of the state-specific minima, at every shift | the HEXS goldens | 1e-8 hartree; at IPEA 0.25 too, whose least denominator at water's `_ss` is 0.79 with the functions projected and 0.0025 with them kept | as the coupled total; ammonia's third averaged root unshifted is refused ("The coupled solve"), its Sr amplitude 1.44 at −0.0013 hartree. Ammonia's ground partner at IPEA 0.25 is held to E0 alone: its active 1s is all but full, Sij keeps scaled modes at 2e-8 over S_PP near 1e-7, and S's rounding from the density matrices (9e-15) moves it by 1.7e-6 |
 | XMS over the four roots | the HEXS goldens' XMS cases | U and F_IJ 1e-10; H_eff 1e-8 hartree | as XMS |
 | The refilling functions kept and, uncoupled, alone | E2(keep) − E2(project), class by class | 1e-12 hartree | the two sides share no element of S or A |
-| OpenMolcas's RASPT2 E2 at IPEA 0 over ammonia's four averaged roots, the functions kept | `tests/data/caspt2_outside/`, its HEXS rows | 2e-4 hartree | as the CAS rows; the variant apart, `"project"` is 6e-4 to 1.4e-3 from it. Water's average there is the symmetric saddle and is not compared |
+| OpenMolcas's RASPT2 E2 at IPEA 0 over ammonia's four averaged roots, the functions kept, unshifted but for the refused third and at the imaginary shift of 0.2 | `tests/data/caspt2_outside/`, its HEXS rows | 2e-4 hartree | as the CAS rows; the variant apart, `"project"` is 6e-4 to 1.4e-3 from it. Water's average there is the symmetric saddle and is not compared |
 
 **OpenMolcas's one element that is not this page's.** Its H0 between VJTU
 and VJAI (Si and Sijr, through f_ia) is √2 times the operators'

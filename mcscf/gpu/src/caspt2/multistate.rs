@@ -107,8 +107,7 @@ impl Spans {
     /// over the extended space's rows.
     ///
     /// # Errors
-    /// [`Spans::new`]'s, and the space's refusals
-    /// (`fb_mcscf::casci::determinants`').
+    /// [`Spans::new`]'s and [`state::Spans::restricted`]'s.
     #[debug_requires(le!(1, space.counts.act) && le!(1, roots), "an active space and a root")]
     #[debug_requires(
         eq!(spec.ras().iter().sum::<usize>(), space.counts.act),
