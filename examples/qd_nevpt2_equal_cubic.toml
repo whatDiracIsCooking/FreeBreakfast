@@ -33,7 +33,7 @@ conv_tol_grad = 1e-10  # the cubic is first order in |g|: tighten it past the de
 response_tolerance = 1e-10  # default 1e-10: every CP column's and multiplier response's unreduced residual, the cubic first order in each
 
 [nevpt2]               # the run's method; with [cubic] no nevpt2 energy step runs
-contraction = "sc"     # default "pc", whose QD state's cubic is not built
+contraction = "sc"     # default "pc", qd_nevpt2_pc_equal_cubic.toml's
 quasi_degenerate = true  # [cubic] root is then a QD state
 
 [cubic]                # the QD state's cubic: nevpt2_response, the QD Hessian's steps with every pair's couplings, then df_cubic, nevpt2_cubic_skeleton, nevpt2_cubic_response and cubic

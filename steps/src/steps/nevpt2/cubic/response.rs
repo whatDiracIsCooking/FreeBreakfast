@@ -1,7 +1,6 @@
 //! `nevpt2_cubic_response` (`docs/nevpt2_cubic.md`, "Steps", "The 2n+1
 //! form"): b^A, the multiplier responses z^c,A and (Z, z)^A and the parts
-//! past k = 3 of the one-root SC or PC cubic or of a QD state's under SC,
-//! on gpu0 under the manager's lock and every GPU's.
+//! past k = 3 of the one-root SC or PC cubic or of a QD state's, on gpu0 under the manager's lock and every GPU's.
 //! The step's spec is on [`Nevpt2CubicResponseStep`]'s page.
 
 use fb_ci::strings::StringSet;
@@ -11,7 +10,7 @@ use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::cubic::{qd_response, response};
-use fb_mcscf::nevpt2::cubic_product::pc_cubic_product_pool;
+use fb_mcscf::nevpt2::cubic_product::{pc_cubic_product_pool, qd_pc_cubic_product_pool};
 use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
@@ -156,8 +155,8 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
     /// `tenants` module's layout, the product's run of coordinates and the
     /// parts' lines the widest within `[eri] mem_per_gpu`), the parts'
     /// skeleton's and CASSCF side's on every other GPU, under PC the
-    /// products' heap pool (`pc_cubic_product_pool`'s, which holds the
-    /// Hessian's product's too), the manager's lock and every GPU's.
+    /// products' heap pool (`pc_cubic_product_pool`'s or a QD state's
+    /// `qd_pc_cubic_product_pool`'s, each the Hessian's product's too), the manager's lock and every GPU's.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, and the calls'
@@ -202,7 +201,7 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
                 &PARTS,
                 pc.map_or_else(Vec::new, |_| pc_cubic_product_pool(&f.counts).collect()),
             ),
-            (Bodies::Qd(..), _) => (
+            (Bodies::Qd(..), pc) => (
                 Host::Qd(qd_response::Host::new(
                     heap,
                     (k, x),
@@ -210,7 +209,10 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
                     (count, r, dim),
                 )),
                 &QD_PARTS,
-                qd_sc_hessian_product_pool(&f.counts, r).collect(),
+                match pc {
+                    None => qd_sc_hessian_product_pool(&f.counts, r).collect(),
+                    Some(_) => qd_pc_cubic_product_pool(&f.counts, r).collect(),
+                },
             ),
         };
         Ok(Nevpt2CubicResponseOutput {

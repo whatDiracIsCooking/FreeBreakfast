@@ -22,7 +22,7 @@ name = "6-31g"
 [eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
 aux_basis = "cc-pvdz-jkfit"
 
-[casscf]               # the reference, one root: a state average's cubic is a QD state's, under PC not built
+[casscf]               # the reference, one root: a state average's cubic is a QD state's, qd_nevpt2_pc_cubic.toml
 ncas = 4
 nelecas = 4
 active = [2, 3, 5, 6]

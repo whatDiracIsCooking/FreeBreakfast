@@ -1,22 +1,31 @@
 //! `cubic` beside `[nevpt2] quasi_degenerate` on a card (tier 4,
-//! `docs/nevpt2_cubic.md`, "A QD state", "The bars"): the SC-QD-NEVPT2
-//! cubic of one state through the binary, at `fb-mcscf`'s QD harness
+//! `docs/nevpt2_cubic.md`, "A QD state", "The bars"): the SC- and
+//! PC-QD-NEVPT2 cubic of one state through the binary, at `fb-mcscf`'s QD harness
 //! points (`tests/data/nevpt2_cubic_point/`'s `qd_unequal_*` and
 //! `qd_equal_*`), the skew H₂CO in cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,3), QD
 //! state 2: `examples/qd_nevpt2_cubic.toml` at (0.5, 0.3, 0.2), every pair
 //! of roots rotating, and `examples/qd_nevpt2_equal_cubic.toml` at equal
-//! weights, every pair with a ζ. One chain a point serves every check,
-//! each read from its files:
+//! weights, every pair with a ζ, SC's, and their PC twins
+//! `examples/qd_nevpt2_pc_cubic.toml` and
+//! `examples/qd_nevpt2_pc_equal_cubic.toml` at the default floor of 1e-10.
+//! One chain a point and contraction serves every check, each read from
+//! its files:
 //!
 //! - **Check (a)**: `cubic.npy` against aᵀ R(v) b, the directional
 //!   difference of the analytic QD Hessian, along the point's two rows
-//!   (`<point>_total`), within twice the reference's bar plus S.
+//!   (`<point>_total`), within twice the reference's bar plus S, under PC
+//!   plus ε / kept and η max_N |R_NP| Σ_M |R_MP| / kept_N of the largest
+//!   element, both from the run's `ket_kept` and `w`.
 //! - **The controls**, each a term left out, one row or more missing by
 //!   over ten times that bar: eq. qd3's eigenvalue terms
 //!   (`cubic_term_eigen.npy`), and at equal weights ζ's third share
 //!   (`cubic_zeta_third.npy`) and ζ^A's term (`cubic_zeta_hessian.npy`).
+//!   Under PC at the unequal weights the eigenvalue terms are 4.2e-5 and
+//!   8.9e-4 along the rows, under ten of the reference's own bars, so the
+//!   total cannot show them and the control is their own check alone.
 //!   Along each row the eigenvalue terms are the harness's within its pair
-//!   bound and S.
+//!   bound and the allowance past the reference's bar, and one row or more
+//!   without them misses that by over ten times.
 //! - **`df_cubic`'s k = 3 at the QD Lagrangian's relaxed density**
 //!   (`cubic_e3.npy`) along the same rows against
 //!   `<point>_skeleton_relaxed_sc` within twice its ladder's bar.
@@ -27,7 +36,12 @@
 //!   neither is held: the sum is printed, 2e-6 to 4e-6, round-off of the SC
 //!   product's stencil (`docs/measured/nevpt2_cubic.md`, "The SC-QD cubic
 //!   at equal weights, by step"), which moves the total by as much.
-//! - `cubic.json`: the state, ρ = diag W, the fifteen terms, the response
+//! - **PC's refusals in a cubic's run**, on the Hessian's fixtures at
+//!   `pc_floor = 0`: a ket kept under 1e-10 and the blocks a lift within a
+//!   millibohr refuses, each naming the state, and no `cubic.json`.
+//! - `cubic.json`: under PC `pc_floor`, and each ket's kept over 1e-10 and
+//!   lift step over 1e-3 bohr (`ket_kept`, `ket_lift_step`), the refusals'
+//!   margins; the state, ρ = diag W, the fifteen terms, the response
 //!   residual under `[casscf] response_tolerance`, the asymmetry under
 //!   `residual_estimate`, and max |Θ^A| or max |ζ^A| by the pairs' kind.
 
@@ -41,10 +55,13 @@ use std::path::Path;
 
 use fb_core::primitives::max_abs;
 use fb_core::testing::max_abs_diff;
+use fb_core_gpu::budget::Backing;
+use fb_steps::Config;
 
 use crate::common;
 use crate::examples::ran;
 use crate::nevpt2_cubic_device::{along_cube, array, point};
+use crate::nevpt2_hessian_device::{key, reference, rows};
 
 /// `<point>_total`'s columns: eq. qd3's terms and their pair bound,
 /// aᵀ R(v) b and its bar.
@@ -88,6 +105,7 @@ fn vector(v: &serde_json::Value) -> Vec<f64> {
 /// the atoms be held (the module's last check but one).
 struct Case {
     example: &'static str,
+    contraction: &'static str,
     at: &'static str,
     controls: &'static [&'static str],
     response: [&'static str; 2],
@@ -104,6 +122,7 @@ fn the_qd_cubic_example_is_its_directional_total_and_its_committed_one() {
     }
     check(&Case {
         example: "qd_nevpt2_cubic",
+        contraction: "sc",
         at: "qd_unequal",
         controls: &["term_eigen"],
         response: ["max_theta_response", "max_zeta_response"],
@@ -121,6 +140,7 @@ fn the_equal_weight_qd_cubic_example_is_its_directional_total() {
     }
     check(&Case {
         example: "qd_nevpt2_equal_cubic",
+        contraction: "sc",
         at: "qd_equal",
         controls: &["term_eigen", "zeta_third", "zeta_hessian"],
         response: ["max_zeta_response", "max_theta_response"],
@@ -130,6 +150,72 @@ fn the_equal_weight_qd_cubic_example_is_its_directional_total() {
         // by how it falls as the step grows.
         held: false,
     });
+}
+
+/// Slow (`docs/testing.md`, "Slow cases").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_pc_qd_cubic_example_is_its_directional_total() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&Case {
+        example: "qd_nevpt2_pc_cubic",
+        contraction: "pc",
+        at: "qd_unequal",
+        controls: &[],
+        response: ["max_theta_response", "max_zeta_response"],
+        held: true,
+    });
+}
+
+/// Slow (`docs/testing.md`, "Slow cases").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_equal_weight_pc_qd_cubic_example_is_its_directional_total() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    check(&Case {
+        example: "qd_nevpt2_pc_equal_cubic",
+        contraction: "pc",
+        at: "qd_equal",
+        controls: &["term_eigen", "zeta_third", "zeta_hessian"],
+        response: ["max_zeta_response", "max_theta_response"],
+        held: true,
+    });
+}
+
+/// PC's allowance of the run `record`'s total, whose largest element is
+/// `largest`: ε over the least kept, and the Hessian's
+/// η max_N |R_NP| Σ_M |R_MP| / kept_N at η = 1e-15 (`docs/nevpt2_hessian.md`,
+/// "The bars"), Σ_M |W_NM| that numerator; 0 under SC.
+fn kept_span(record: &serde_json::Value, largest: f64) -> f64 {
+    let Some(kets) = record["ket_kept"].as_array() else {
+        return 0.0;
+    };
+    let w = vector(&record["w"]);
+    let n = kets.len();
+    // Sijrs, with no metric, reads 0.
+    let kept: Vec<f64> = (kets.iter())
+        .map(|k| {
+            (vector(k).into_iter())
+                .filter(|k| *k > 0.0)
+                .fold(1.0, f64::min)
+        })
+        .collect();
+    let least = kept.iter().fold(1.0_f64, |l, k| l.min(*k));
+    let turned = (w.chunks(n).zip(&kept))
+        .map(|(row, k)| 1e-15 * row.iter().map(|v| v.abs()).sum::<f64>() / k)
+        .fold(0.0_f64, f64::max);
+    println!(
+        "the kept span: least kept {least:.3e}, ε / kept {:.3e}, η's term {turned:.3e}, of the \
+         largest element {largest:.3e}",
+        f64::EPSILON / least
+    );
+    (f64::EPSILON / least + turned) * largest
 }
 
 /// The module's checks at `case`.
@@ -147,7 +233,7 @@ fn check(case: &Case) {
     let terms = TERMS.map(|name| cube(&format!("cubic_{name}")));
     let record = json(&dir.join("cubic.json"));
     println!("cubic.json: {record}");
-    let mut past = directions(case, &total, &terms);
+    let mut past = directions(case, &record, &total, &terms);
     past.extend(the_record(case, &record, &total, &terms));
 
     if case.held {
@@ -166,7 +252,12 @@ fn check(case: &Case) {
 
 /// The checks along the harness's rows (the module's first three), each
 /// past its bar named.
-fn directions(case: &Case, total: &[f64], terms: &[Vec<f64>]) -> Vec<String> {
+fn directions(
+    case: &Case,
+    record: &serde_json::Value,
+    total: &[f64],
+    terms: &[Vec<f64>],
+) -> Vec<String> {
     let of = |name: &str| {
         let at = TERMS.iter().position(|t| *t == name).expect("a term");
         &terms[at][..]
@@ -174,15 +265,18 @@ fn directions(case: &Case, total: &[f64], terms: &[Vec<f64>]) -> Vec<String> {
     let (e3, eigen) = (of("e3"), of("term_eigen"));
     let at = case.at;
     let set = json(&point(&format!("{at}_total.json")));
-    let own = &set["record"]["sc"];
+    let tag = case.contraction;
+    let own = &set["record"][tag];
     assert_eq!(own["state"], 2, "the harness's state");
-    let s = own["extra"].as_f64().unwrap();
+    // `s` where the record splits it from PC's terms, `extra` under SC.
+    let s =
+        (own["s"].as_f64()).or(own["extra"].as_f64()).unwrap() + kept_span(record, max_abs(total));
     let dirs: Vec<Vec<f64>> = (own["directions"].as_array().unwrap().iter())
         .map(vector)
         .collect();
     let v = vector(&own["v"]);
-    let (shape, rows) = array(&format!("{at}_total_sc.npy"));
-    let (_, relaxed) = array(&format!("{at}_skeleton_relaxed_sc.npy"));
+    let (shape, rows) = array(&format!("{at}_total_{tag}.npy"));
+    let (_, relaxed) = array(&format!("{at}_skeleton_relaxed_{tag}.npy"));
     let mut past = Vec::new();
     let mut check = |what: &str, value: f64, want: f64, bar: f64| {
         let miss = (value - want).abs();
@@ -197,6 +291,7 @@ fn directions(case: &Case, total: &[f64], terms: &[Vec<f64>]) -> Vec<String> {
         miss / bar
     };
     let mut without = vec![0.0_f64; case.controls.len()];
+    let mut blind = 0.0_f64;
     let pairs = set["record"]["layout"]["pairs"].as_array().unwrap();
     for (row, (pair, line)) in pairs.iter().zip(rows.chunks(shape[1])).enumerate() {
         let dir = |i: usize| &dirs[pair[i].as_u64().unwrap() as usize][..];
@@ -213,12 +308,22 @@ fn directions(case: &Case, total: &[f64], terms: &[Vec<f64>]) -> Vec<String> {
         let own = along_cube(eigen, d);
         let (term, bound) = (line[EIGENVALUE.0], line[EIGENVALUE.1]);
         check(&format!("row {row}: term_eigen"), own, term, bound + s);
+        let bars = 2.0 * line[REFERENCE.1] + s;
+        println!(
+            "row {row}: term_eigen is {:.2} of the total's bar",
+            own.abs() / bars
+        );
+        blind = blind.max(term.abs() / (bound + s));
         let (k3, k3_bar) = (
             relaxed[SKELETON.0 + row],
             relaxed[SKELETON.0 + SKELETON.1 + row],
         );
         let bar = 2.0 * k3_bar;
         check(&format!("row {row}: e3"), along_cube(e3, d), k3, bar);
+    }
+    println!("without term_eigen its own check misses by {blind:.1} bars");
+    if blind <= 10.0 {
+        past.push(format!("without term_eigen: {blind} of its own bars"));
     }
     for (name, bars) in case.controls.iter().zip(without) {
         println!("without {name} the total misses by {bars:.1} bars");
@@ -260,7 +365,23 @@ fn the_record(
     holds("the sum over the atoms", !case.held || sum_rule <= 1e-7);
     let number = |key: &str| record[key].as_f64().unwrap_or(f64::NAN);
     holds("state", record["state"] == 2 && record["root"] == 2);
-    holds("contraction", record["contraction"] == "sc");
+    let tag = case.contraction;
+    holds("contraction", record["contraction"] == tag);
+    if tag == "pc" {
+        holds("the floor", record["pc_floor"] == 1e-10);
+        let kets = |key: &str| record[key].as_array().cloned().unwrap_or_default();
+        let (kept, lifts) = (kets("ket_kept"), kets("ket_lift_step"));
+        holds("a kept a ket", kept.len() == 3 && lifts.len() == 3);
+        let least = (kept.iter().flat_map(vector))
+            .filter(|k| *k > 0.0)
+            .fold(1.0, f64::min);
+        let step = (lifts.iter().flat_map(|k| k.as_array().unwrap().clone()))
+            .filter_map(|t| t.as_f64())
+            .fold(f64::INFINITY, f64::min);
+        println!("the refusals' margins: kept {least:e} over 1e-10, t* {step:e} over 1e-3 bohr");
+        holds("every ket kept over 1e-10", least > 1e-10);
+        holds("every lift past a millibohr", step > 1e-3);
+    }
     let (w, rho) = (vector(&record["w"]), vector(&record["rho"]));
     holds("rho = diag W", (0..3).all(|r| w[4 * r] == rho[r]));
     holds("tr W = 1", (rho.iter().sum::<f64>() - 1.0).abs() <= 1e-12);
@@ -281,4 +402,107 @@ fn the_record(
     let off = max_abs_diff(&summed, total);
     holds("the terms' sum", off <= asymmetry + 1e-12 * max_abs(total));
     past
+}
+
+/// The message of `config`'s refusal, `Numerical`, into `output`: no cubic
+/// step ran, and nothing of the cubic's is written.
+fn refused(mut config: Config, output: &str) -> String {
+    let start = std::time::Instant::now();
+    let dir = common::fresh_output(output);
+    config.output = Some(dir.clone());
+    let Err(error) = fb_steps::run(config, Backing::Real) else {
+        panic!("{output}: the PC-QD cubic is refused");
+    };
+    let seconds = start.elapsed().as_secs_f64();
+    println!("{output}: refused in {seconds:.1} s: {error}");
+    assert_eq!(
+        error.kind,
+        fb_core::error_handling::ErrorKind::Numerical,
+        "{error}"
+    );
+    let message = error.message.clone();
+    assert!(message.contains("nevpt2_hessian_response"), "{message}");
+    for file in ["cubic.npy", "cubic.json"] {
+        assert!(!dir.join(file).exists(), "{file} beside a refusal");
+    }
+    message
+}
+
+/// The kept refusal at a QD state: `h2co_c2v_sto3g` over two roots, whose
+/// ket's Sr keeps under 1e-10 at `pc_floor = 0`, refused by the Hessian's
+/// product before its walk and every cubic step, naming the state.
+/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is
+/// its fast representative, the product whose walks refuse it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the Hessian's refusal fixture at two roots, a CASSCF no run
+// directory holds.
+fn a_pc_qd_ket_kept_under_1e_10_is_refused_in_a_cubics_run() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
+    let text = (text.replace(
+        "conv_tol_grad = 1e-10\n",
+        "conv_tol_grad = 1e-10\nnroots = 2\n",
+    ))
+    .replace(
+        "contraction = \"pc\"",
+        "contraction = \"pc\"\nquasi_degenerate = true",
+    );
+    let text = format!("{text}[hessian]\npc_floor = 0\n[cubic]\n");
+    let m = refused(
+        Config::parse(&text, &dir).unwrap(),
+        "qd_nevpt2_cubic_pc_kept",
+    );
+    assert!(m.contains("it keeps ") && m.contains(" of state "), "{m}");
+    assert!(m.contains("a pc_floor of 1e-10 or more cuts it"), "{m}");
+}
+
+/// The Schur-lift refusal at a QD state: `h2nb_sto3g_sa2` in its golden's
+/// symmetry-adapted coordinates, states 0 and 1 each refused naming the
+/// three blocks of (B2 1, B2 2), a diagonal one among them, as the Hessian
+/// alone refuses them, the ket among each: no partner is taken.
+/// Slow:
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_lifted_pc_qd_blocks_of_h2nb_are_refused_in_a_cubics_run() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let name = "h2nb_sto3g_sa2";
+    let golden = reference(name);
+    let at = |label: &str| {
+        (golden["coordinates"]["labels"].as_array().unwrap().iter())
+            .position(|l| l == label)
+            .expect("the golden's label")
+    };
+    let mut lifted = [at("B2 1"), at("B2 2")];
+    lifted.sort_unstable();
+    let [i, j] = lifted;
+    let q = rows(&golden["coordinates"]["vectors"]);
+    let text = std::fs::read_to_string(common::data("nevpt2_hessian").join(format!("{name}.toml")))
+        .unwrap();
+    for state in 0..2 {
+        let text = format!(
+            "{text}contraction = \"pc\"\n[hessian]\nroot = {state}\npc_floor = 0\n{}[cubic]\n\
+             root = {state}\n",
+            key(&q)
+        );
+        let config = common::loaded(name, common::from_casscf(&text));
+        let m = refused(config, &format!("qd_nevpt2_cubic_pc_lift_state{state}"));
+        for (a, b) in [(i, i), (i, j), (j, j)] {
+            let block = [format!("({a}, {b})"), format!("({b}, {a})")];
+            assert!(block.iter().any(|b| m.contains(b)), "({a}, {b}): {m}");
+        }
+        assert_eq!(m.matches("with t* ").count(), 3, "a block a pair: {m}");
+        assert!(m.contains("ket 1's"), "the state: {m}");
+    }
 }

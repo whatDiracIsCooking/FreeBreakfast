@@ -573,8 +573,9 @@ returns no cubic. **The Hessian's refusals stand**
 ([`nevpt2_hessian.md`](nevpt2_hessian.md), "Where there is no Hessian"),
 on every model state a QD state's couplings read: SC's conditioning
 (ρ_t past 1e-7) and mixing step (t_mix under 1e-3 bohr), PC's kept floor
-(1e-10) and Schur lift (t* under 1e-3 bohr, a chunk's blocks refused
-outright since the cubic takes no partners), a pole, the divisions'
+(1e-10) and Schur lift (t* under 1e-3 bohr along each t_A's CI part u, a
+chunk's blocks refused outright since the cubic takes no partners; a
+product line's own lift guards that line's stencil alone), a pole, the divisions'
 table, and the CP solve's own.
 
 **A symmetry-empty perturber under SC.** The Hessian takes an SC
@@ -688,13 +689,14 @@ refusals ([`nevpt2_hessian.md`](nevpt2_hessian.md), "Config";
 CASSCF cubic's keys (`asymmetry`, `sum_rule`, `max_abs`, `normal_modes`,
 `root`, `response_residual`, `residual_estimate`, `terms`) and
 `hessian.json`'s NEVPT2 keys for the same run (`contraction`,
-`pc_floor`, `e_casscf`, `e_corr`, `max_zc`, the gaps, SC's or PC's), with
+`pc_floor`, `e_casscf`, `e_corr`, `max_zc`, the gaps, SC's or PC's, a
+PC-QD state's `ket_kept` and `ket_lift_step` among them), with
 `max_zc_response` (max \|z^c,A\|), and at a QD state `state`, `w`, `rho`,
 `eigenvalues`, the Hessian's own `gaps` and the divisions' rates (`phi`,
 `chi`, `max_theta` over every pair, `max_theta_response`, at an equal pair
 `max_zeta_response`).
-**Not built**, `Unsupported` at the same line: a QD state's under PC and
-at dynamic weights.
+**Not built**, `Unsupported` at the same line: a QD state's at dynamic
+weights.
 
 ## What it holds
 

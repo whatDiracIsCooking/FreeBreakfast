@@ -68,7 +68,7 @@ const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 77] = [
+const EXAMPLES: [&str; 79] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -140,6 +140,8 @@ const EXAMPLES: [&str; 77] = [
     "nevpt2_pc_cubic.toml",
     "qd_nevpt2_cubic.toml",
     "qd_nevpt2_equal_cubic.toml",
+    "qd_nevpt2_pc_cubic.toml",
+    "qd_nevpt2_pc_equal_cubic.toml",
     "rasci.toml",
     "rasscf.toml",
     "rasscf_sa.toml",
