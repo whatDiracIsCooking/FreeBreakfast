@@ -61,6 +61,24 @@ under 0.5 s each.
   those rows in its place misses by the same (8.2e-7 and 1.4e-6, #7168),
   so that miss is the rows' own difference error.
 
+The run again with the product's step at an eighth of the smallest
+‖x‖ / ‖ẋ‖, not a 64th (2026-12-26, #7181, 809.7 s for the case):
+
+| | a 64th | an eighth |
+|---|---|---|
+| The sum over the atoms, hartree/bohr³ | 3.06e-8 | 3.62e-9 |
+| The total's miss, row 0 | 5.7e-9 | 4.4e-9 |
+| row 1 | 1.9e-8 | 1.8e-8 |
+
+- The two totals differ by at most 2.19e-8, on a largest element of 3.75.
+  That is inside the wider step's rounding bound and says nothing else:
+  the kept perturber of least norm, N = 5.7e-8, is known to 2.0e-9 of
+  itself, `product`'s largest element is 1.73e3, and `sc_hvp`'s bound
+  multiplies their product, 3.5e-6, by 97 to 180 at a 64th and by 35 to 39
+  at an eighth.
+- So no total is committed: the bar that bound gives at an eighth, 1.2e-4,
+  is wider than the directional check's 5.2e-5.
+
 ## The SC-QD cubic at equal weights, by step
 
 `examples/qd_nevpt2_equal_cubic.toml`, the same molecule, sets and state

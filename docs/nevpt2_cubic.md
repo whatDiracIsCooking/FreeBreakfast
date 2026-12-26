@@ -750,7 +750,7 @@ record.
 | The QD body's total against its sides' own calls summed, in one plan | as one root's, the parts' bars added; under PC without `z_terms`' summation bound, under its ε / kept | round-off, the same terms in another order | #5246 |
 | Without eq. qd3's eigenvalue terms; at equal weights without ζ's third share or ζ^A's term; at dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #5251, #5252, #5254 |
 | At W′ = W″ = W‴ = 0 | the fixed-weight cubic at the converged weights | 1e-10 (layer), 1e-8 (step) | #5249, #5254 |
-| A chain run of each example, but the equal-weight QD one, against the body's committed total | 1e-9 of the largest element | two independently converged solves | #5248, #5250, #5251 |
+| A chain run of each example, but a QD state's, whose rounding bound is over the directional bar, against the body's committed total | 1e-9 of the largest element | two independently converged solves | #5248, #5250 |
 | The sum over atoms on each index, but at a QD state of equal weights, printed | zero, 1e-7 hartree/bohr³ | translational invariance at the device bar; round-off passes it there ([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)) | #5248 |
 | The references' ladders | the ratio settles at 4 within the policy's tolerance | the stencil's order | #5202, #5208, #5209, #5221, #5224 |
 | A refusal | its message, at a planted point, running no CP solve where the plan orders it before them | the plan's order | #5218, #5226, #5231, #5250, #5253, #5257 |
