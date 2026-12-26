@@ -1,0 +1,157 @@
+diff --git a/mcscf/gpu/Cargo.toml b/mcscf/gpu/Cargo.toml
+index d32cb3c0a..7c87de708 100644
+--- a/mcscf/gpu/Cargo.toml
++++ b/mcscf/gpu/Cargo.toml
+@@ -49,3 +49,8 @@ fb-integrals = { workspace = true, features = ["test-support"] }
+ fb-io.workspace = true
+ # `casscf_fock.json` and `casscf_df.json`.
+ serde_json.workspace = true
++
++# #7161's seeded check.
++[[example]]
++name = "one_gemm"
++path = "../../experimental/step_one_gemm/seeded.rs"
+diff --git a/mcscf/gpu/src/nevpt2/integrals.rs b/mcscf/gpu/src/nevpt2/integrals.rs
+index ac0840349..138fec9d2 100644
+--- a/mcscf/gpu/src/nevpt2/integrals.rs
++++ b/mcscf/gpu/src/nevpt2/integrals.rs
+@@ -1940,45 +1940,21 @@ fn reverse(
+             if swapped {
+                 // B_vc's (r, i) lies at B_cv's (i, r): over i, the run's
+                 // r a run of rows n_aux apart.
+-                gpu.gemm_strided_batched(
+-                    OP_N,
+-                    OP_N,
+-                    q32,
+-                    tx,
+-                    tk,
+-                    1.0,
++                shared(
++                    gpu,
++                    (false, [q32, tx, tk, ny32]),
+                     &y_t,
+-                    q32,
+-                    0,
+-                    &c_t,
+-                    run32,
+-                    i64::from(cols32),
+-                    1.0,
+-                    &mut onto,
+-                    q32,
+-                    line as i64,
+-                    ny32,
++                    (&c_t, run32, i64::from(cols32)),
++                    (&mut onto, line as i64),
+                 )?;
+             } else {
+                 // Over x, its y a run of rows n_aux apart.
+-                gpu.gemm_strided_batched(
+-                    OP_N,
+-                    OP_N,
+-                    q32,
+-                    ny32,
+-                    tk,
+-                    1.0,
++                shared(
++                    gpu,
++                    (false, [q32, ny32, tk, tx]),
+                     &y_t,
+-                    q32,
+-                    0,
+-                    &c_t,
+-                    cols32,
+-                    i64::from(run32),
+-                    1.0,
+-                    &mut onto,
+-                    q32,
+-                    line as i64,
+-                    tx,
++                    (&c_t, cols32, i64::from(run32)),
++                    (&mut onto, line as i64),
+                 )?;
+             }
+
+@@ -1986,30 +1962,66 @@ fn reverse(
+             // never B_vc here, so never swapped.
+             lambda.open(gpu, counts, y, zr.clone())?;
+             let (mut onto, line, _) = lambda.seat(counts, y, [zr.start, 0]);
+-            gpu.gemm_strided_batched(
+-                OP_N,
+-                OP_T,
+-                q32,
+-                nw32,
+-                tx * ny32,
+-                1.0,
++            shared(
++                gpu,
++                (true, [q32, nw32, tx * ny32, tz]),
+                 &x_b,
+-                q32,
+-                0,
+-                &c_t,
+-                cols32,
+-                i64::from(nw32),
+-                1.0,
+-                &mut onto,
+-                q32,
+-                line as i64,
+-                tz,
++                (&c_t, cols32, i64::from(nw32)),
++                (&mut onto, line as i64),
+             )
+         })?;
+     }
+     Ok(())
+ }
+
++/// #7161's switch: whether [`shared`] calls a batch as one gemm where it is
++/// one. `Some` sets it; unset, `FB_ONE_GEMM=1` in the environment does.
++pub fn one_gemm(set: Option<bool>) -> bool {
++    use std::sync::atomic::{AtomicU8, Ordering};
++    static ON: AtomicU8 = AtomicU8::new(2);
++    if let Some(on) = set {
++        ON.store(u8::from(on), Ordering::Relaxed);
++    }
++    match ON.load(Ordering::Relaxed) {
++        2 => one_gemm(Some(
++            std::env::var_os("FB_ONE_GEMM").is_some_and(|v| v == "1"),
++        )),
++        on => on == 1,
++    }
++}
++
++/// `onto_b += a op(c_b)` over `batch` members sharing `a`, `q × k` at
++/// stride 0: member `b`'s `op(c_b)`, `k × n`, starts `apart` doubles after
++/// the last at leading dimension `ldc`, and its target, `q × n`, `line`
++/// after the last at `q`.
++///
++/// It is one gemm of `n · batch` columns where both march on by exactly `n`
++/// columns: the target's `line = q n`, and `op(c)`'s `apart = ldc n` for
++/// `OP_N` (its columns are the array's) or `apart = n` for `OP_T`,
++/// `transposed` (its columns are the array's rows).
++#[track_caller]
++fn shared(
++    gpu: &GpuResources,
++    (transposed, [q, n, k, batch]): (bool, [i32; 4]),
++    a: &Part<'_, f64>,
++    (c, ldc, apart): (&Part<'_, f64>, i32, i64),
++    (onto, line): (&mut PartMut<'_, f64>, i64),
++) -> Status {
++    let columns = i64::from(n) * i64::from(batch);
++    let (op, runs_on) = if transposed {
++        (OP_T, i64::from(n))
++    } else {
++        (OP_N, i64::from(ldc) * i64::from(n))
++    };
++    let whole = line == i64::from(q) * i64::from(n) && apart == runs_on;
++    if let (true, true, Ok(columns)) = (one_gemm(None), whole, i32::try_from(columns)) {
++        return gpu.gemm(OP_N, op, q, columns, k, 1.0, a, q, c, ldc, 1.0, onto, q);
++    }
++    gpu.gemm_strided_batched(
++        OP_N, op, q, n, k, 1.0, a, q, 0, c, ldc, apart, 1.0, onto, q, line, batch,
++    )
++}
++
+ /// Every run of X's rows in `range` and tile of Y's `n_z` rows that one
+ /// [`BlockSource::operands`] call takes, the runs outer: one pair where
+ /// both are resident or their staging holds them whole.
