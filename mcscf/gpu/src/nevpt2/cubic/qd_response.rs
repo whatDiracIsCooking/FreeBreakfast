@@ -640,7 +640,7 @@ pub fn qd_response(
             ((&host.roots[..ny], dim), &rho),
             (h_dot, b_dot, c_dot),
             (&mut sigma, strings),
-            &mut part_mut(&mut work, 0, work_len),
+            (&mut part_mut(&mut work, 0, work_len), &mut host.b_line),
             &mut end,
         )?,
         Some((dynamic, kept)) => dynamic.shares(
@@ -667,7 +667,7 @@ pub fn qd_response(
         (at_roots, &p),
         (h_dot, b_dot, c_dot),
         (&mut sigma, strings),
-        &mut part_mut(&mut work, 0, work_len),
+        (&mut part_mut(&mut work, 0, work_len), &mut host.b_line),
         &mut end,
     )?;
     // The CASSCF side's orbital rows: b^A's past N's share.

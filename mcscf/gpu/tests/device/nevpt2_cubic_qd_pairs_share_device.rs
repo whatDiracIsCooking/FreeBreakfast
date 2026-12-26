@@ -88,6 +88,7 @@ pub(crate) fn pairs_share_at(p: &Point, qd: &Qd, coefficient: &[f64]) -> QdPairs
     at_point(p, qd, 1, |card| {
         let a = card.f.counts.act;
         let (need, host) = qd_pairs_share_scratch(card.spans, a, nr);
+        let mut b_line = vec![0.0; p.b_mo.len()];
         let mut scratch = card.budget.device::<f64>(0, need);
         let mut host = Some(card.budget.pinned::<f64>(0, host));
         qd_pairs_share(
@@ -97,7 +98,7 @@ pub(crate) fn pairs_share_at(p: &Point, qd: &Qd, coefficient: &[f64]) -> QdPairs
             ((&p.roots, p.roots.len() / nr), coefficient),
             (&h_dot, &b_dot, &c_dot),
             (&mut *card.sigma, card.sets),
-            &mut part_mut(&mut scratch, 0, need),
+            (&mut part_mut(&mut scratch, 0, need), &mut b_line),
             &mut host,
         )
     })
@@ -187,6 +188,7 @@ fn qd_pairs_share_is_linear_in_p() {
     let (need, host_len) = qd_pairs_share_scratch(&sizing, a, n);
     let mut scratch = budget.device::<f64>(0, need);
     let mut host = Some(budget.pinned::<f64>(0, host_len));
+    let mut b_line = vec![0.0; b.len()];
     let mut share = |p: &[f64]| {
         qd_pairs_share(
             &gpu,
@@ -195,7 +197,7 @@ fn qd_pairs_share_is_linear_in_p() {
             ((&roots, dim), p),
             (&h_dot, &b_dot, &c_dot),
             (&mut sigma, (&sets.0, &sets.1)),
-            &mut part_mut(&mut scratch, 0, need),
+            (&mut part_mut(&mut scratch, 0, need), &mut b_line),
             &mut host,
         )
         .unwrap()

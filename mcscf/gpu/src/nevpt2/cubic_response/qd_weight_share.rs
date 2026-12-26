@@ -62,8 +62,8 @@ pub struct Moving<'a> {
 /// takes them: `rho` the state's ρ, `each` root's [`rho_share`] at ρ = e_r
 /// over the k coordinates, `m` the weights' and `(z_o, z_c, theta)` the
 /// held multipliers, Z over [`Pairs`]' packed order, z every root's full
-/// layout and Θ every pair r < s, s inner; `sigma`, `sets`, `scratch` and
-/// the host end as [`rho_share`] takes them.
+/// layout and Θ every pair r < s, s inner; `sigma`, `sets`, `scratch`,
+/// `b_line` and the host end as [`rho_share`] takes them.
 ///
 /// # Errors
 /// [`rho_share`]'s; [`Pairs::new`]'s.
@@ -102,7 +102,7 @@ pub fn qd_weight_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     m: &Moving<'_>,
     (z_o, z_c, theta): (&[f64], &[f64], &[f64]),
     (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet<'_>, &DeviceStringSet<'_>)),
-    scratch: &mut PartMut<'_, f64>,
+    (scratch, b_line): (&mut PartMut<'_, f64>, &mut [f64]),
     host: &mut Option<H>,
 ) -> Result<QdRhoShare> {
     let (n_mo, r, count) = (f.n_mo(), rho.len(), z_o.len());
@@ -179,7 +179,7 @@ pub fn qd_weight_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             ((roots, n_det), &one),
             (&h_dot, &b_dot, &c_dot),
             (&mut *sigma, sets),
-            &mut *scratch,
+            (&mut *scratch, &mut *b_line),
             host,
         )?;
         for row in along.rows[count..count + r * n_det].chunks_mut(n_det) {

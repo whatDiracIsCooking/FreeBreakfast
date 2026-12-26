@@ -12,7 +12,7 @@ guess                     11.28 KiB            -            -
 hessian                           -            -     2.34 KiB
 hessian_shell                     -            -     1.08 MiB
 metric                   270.28 KiB            -            -
-nevpt2_cubic_response             -            -     9.70 MiB
+nevpt2_cubic_response             -            -    11.75 MiB
 nevpt2_cubic_skeleton             -            -    13.50 KiB
 nevpt2_eigenvector_response            -            -     7.11 MiB
 nevpt2_hessian_response            -            -    30.73 MiB
@@ -21,13 +21,13 @@ nevpt2_response            2.39 KiB            -     2.08 MiB
 orthogonalizer            11.28 KiB            -            -
 overlap                   11.28 KiB            -            -
 scf                       22.86 KiB            -    22.86 KiB
-outputs (sum)              9.02 MiB     3.64 MiB    51.60 MiB
+outputs (sum)              9.02 MiB     3.64 MiB    53.64 MiB
 scratch (packed)           1.03 GiB    86.62 MiB            -
   plain sum                1.39 GiB   187.11 MiB            -
   lower bound              1.03 GiB    86.62 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                  1.11 MiB            -            -
-total                      1.16 GiB    90.25 MiB    51.60 MiB
+total                      1.16 GiB    90.25 MiB    53.64 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
