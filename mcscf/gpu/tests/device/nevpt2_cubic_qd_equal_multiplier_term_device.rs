@@ -3,12 +3,15 @@
 //! state", "The κ_oo rows at third order", "The bars"), SC and PC, along
 //! the straight set's `TRIPLES`: `nevpt2_cubic_qd_body_casscf_device`'s
 //! probe and inputs, `casscf` run at the fixtures' (Z, {z_r}, Θ)^C and ζ^C
-//! and again at ζ^C alone.
+//! and again at ζ^C − s alone, s `cas_parts::zeta_shifts`. `casscf` adds
+//! s, the Lagrangian's and no part of this term, to the ζ^C it is given, so
+//! the second call's `zeta_hessian` is at ζ^C, and at ζ^C − s it is twice
+//! that less the first's.
 //!
-//! **ζ^C's share**: what ζ^C moves, `zeta_hessian` and
-//! `koo_rows`' share (W^A's ζ^A ∇_K T, the call at ζ^C alone less
+//! **ζ^C's share**, at ζ^C − s: what it moves, `zeta_hessian` and
+//! `koo_rows`' share (W^A's ζ^A ∇_K T, the second call less
 //! `cas_parts::rows` at b^A's shares alone), contracted along the triple,
-//! against the harness's ζ^C·D_AB g along the whole path, κ_oo in it
+//! against the harness's (ζ^C − s)·D_AB g along the whole path, κ_oo in it
 //! (`qd::multiplier::second`'s D_ab g, each pair's row ⟨c_s|H|c_r⟩, by
 //! `Second::term` over the triple's three pairings). The bar: twice the
 //! term's Richardson bar, plus ζ^C's bars through |R_ab g|, the
@@ -55,7 +58,9 @@ use common::nevpt2_cubic::total::Reference;
 use common::water::Contraction;
 
 use super::nevpt2_cubic_multiplier_device::pairs;
-use super::nevpt2_cubic_qd_body_casscf_device::{H, along, probe_at, tag, zeta_along};
+use super::nevpt2_cubic_qd_body_casscf_device::{
+    Bare, H, along, combined, probe_at, shifted, tag, zeta_along, zeta_shifts,
+};
 use super::nevpt2_cubic_qd_unequal_straight_device::directions;
 
 /// `qd_equal_multiplier`'s row: its difference error, its g_cas share,
@@ -89,7 +94,7 @@ fn the_qd_multiplier_term_and_its_zeta_share_close_at_equal_weights_sc_and_pc() 
         rotating_pairs(&p.weights).all(|rotates| !rotates),
         "every pair is an equal one"
     );
-    let got = probe_at(&p, "qd_equal", true);
+    let got = probe_at(&p, "qd_equal", &[Bare::Zeta]);
     println!("the probe: {:.1} s", start.elapsed().as_secs_f64());
     let dim = p.roots.len() / p.weights.len();
     for (k, (mine, theirs)) in got.roots.chunks(dim).zip(p.roots.chunks(dim)).enumerate() {
@@ -119,7 +124,10 @@ fn the_qd_multiplier_term_and_its_zeta_share_close_at_equal_weights_sc_and_pc() 
             "qd_equal_responses",
             &format!("qd_equal_responses_zetax_{t}.npy"),
         );
-        let along_d: Vec<_> = dirs.iter().map(|d| zeta_along(&p, &zetax, d)).collect();
+        let shifts = zeta_shifts(&p, k);
+        let along_d: Vec<_> = (dirs.iter())
+            .map(|d| shifted(zeta_along(&p, &zetax, d), -1.0, &combined(&shifts, d)))
+            .collect();
         let (_, multiplier) = read_in(
             "qd_equal_multiplier",
             &format!("qd_equal_multiplier_{t}.npy"),
@@ -145,7 +153,8 @@ fn the_qd_multiplier_term_and_its_zeta_share_close_at_equal_weights_sc_and_pc() 
             (&kappa.0, &kappa.1),
             (&shares, &zero),
         );
-        let (whole, bare) = (&got.parts[k], &got.bare[k]);
+        let whole = &got.parts[k];
+        let bare = &got.bare[k][0];
         let (mut counted, mut whole_counted) = (0, 0);
         for (row, triple) in TRIPLES.iter().enumerate() {
             let d = triple.map(|i| &dirs[i][..]);
@@ -153,7 +162,11 @@ fn the_qd_multiplier_term_and_its_zeta_share_close_at_equal_weights_sc_and_pc() 
             let abs_d = [&abs_d[0][..], &abs_d[1][..], &abs_d[2][..]];
             let koo_alone = along(&alone, d);
             // ζ^C's share against the whole path's.
-            let (koo_zeta, zeta) = (along(&bare[KOO], d) - koo_alone, along(&bare[ZETA], d));
+            let at_zeta = along(&bare[ZETA], d);
+            let (koo_zeta, zeta) = (
+                along(&bare[KOO], d) - koo_alone,
+                2.0 * at_zeta - along(&whole[ZETA], d),
+            );
             let [i, j, l] = *triple;
             let term = [(i, j, l), (j, l, i), (i, l, j)]
                 .iter()
@@ -189,7 +202,7 @@ fn the_qd_multiplier_term_and_its_zeta_share_close_at_equal_weights_sc_and_pc() 
                 along(&whole[KOO], d) - koo_alone,
                 along(&whole[MZ], d) - along(&bare[MZ], d),
             );
-            let analytic = koo + mz + along(&whole[ZETA], d);
+            let analytic = koo + mz + at_zeta;
             let (difference, cas) = (
                 multiplier[row * CAS.2 + CAS.0],
                 multiplier[row * CAS.2 + CAS.1],

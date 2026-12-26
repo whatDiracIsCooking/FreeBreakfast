@@ -39,6 +39,7 @@
 //! pass's quartic and the connection's degree eight, and a higher degree
 //! left by the displaced orbitals is under `576 (h ‖K‖)⁸` of a value.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use contracts::debug_requires;
@@ -61,6 +62,7 @@ use crate::derivative::{self, Point};
 use crate::orbital_pairs::Pairs;
 use crate::sa_terms::{self, Transition};
 use crate::third_derivative::Rotations;
+use crate::zvector::rotating_pairs;
 use crate::{OP_N, OP_T, exy, hessian_explicit, home};
 
 /// The GPU everything past the manager's passes runs on.
@@ -135,6 +137,7 @@ struct Shape {
     size: usize,
     atoms: usize,
     most: usize,
+    rotations: Rotations,
 }
 
 /// [`k2`]'s scratch on gpu0, the first tenants of the step's lease
@@ -335,6 +338,20 @@ impl K2Spans {
         )
     }
 
+    /// This layout with the columns λ^x, z and z^x at every pair's rotation,
+    /// an equal pair's θ in its slot ([`Rotations::Every`]) and not only
+    /// the rotating pairs': for columns along a path that turns the
+    /// equal-weight roots. E_SA is invariant under θ at the point, so only
+    /// ½ g_st's second-order roots ½ {A_λ, A_z} c_r have it. The spans are
+    /// the same.
+    #[must_use]
+    pub fn with_every_rotation(mut self) -> K2Spans {
+        let pairs = self.shape.roots * (self.shape.roots - 1) / 2;
+        self.shape.size = self.shape.count + self.shape.dim * self.shape.roots + pairs;
+        self.shape.rotations = Rotations::Every;
+        self
+    }
+
     /// The constructors' layout past `device` and `pinned`, the
     /// average's tenants when `averaged`.
     fn lay(
@@ -428,6 +445,7 @@ impl K2Spans {
                 size: count + dim * roots + Rotations::Unequal.slots(weights),
                 atoms: n_atom,
                 most,
+                rotations: Rotations::Unequal,
             },
             bytes: (0, 0),
             explicit,
@@ -540,12 +558,13 @@ pub struct K2Inputs<'a> {
     pub first: (&'a [f64], &'a [f64]),
     /// λ^x, the Hessian's CP columns in the operator's layout at the
     /// average's weights (the packed pairs, every root's CI rows, then Θ at
-    /// the rotating pairs), one column a coordinate.
+    /// the rotating pairs, or at every pair on
+    /// [`K2Spans::with_every_rotation`]'s layout), one column a coordinate.
     pub lambda: &'a [f64],
 }
 
 /// What [`k2_averaged`] reads beside [`K2Inputs`]: a state average's
-/// terms, every column in the operator's layout at its weights.
+/// terms, every column in [`K2Inputs::lambda`]'s layout.
 #[derive(Clone, Copy)]
 pub struct K2Average<'a> {
     /// The average's point on gpu0, at its weights.
@@ -914,6 +933,7 @@ fn body(
         size,
         atoms,
         most,
+        rotations,
         ..
     } = tenants_shape;
     let K2Tenants {
@@ -957,7 +977,7 @@ fn body(
                 let (d_z, rest) = rest.split_at_mut(lr);
                 let (theta_z, rest) = rest.split_at_mut(r2);
                 let (plus, rest) = rest.split_at_mut(lr);
-                direction(&average.z[count..], c, layout, (d_z, theta_z));
+                direction(&average.z[count..], c, (layout, rotations), (d_z, theta_z));
                 plus.copy_from_slice(d_z);
                 rotate(c, theta_z, plus);
                 let minus = &mut rest[..lr];
@@ -986,7 +1006,7 @@ fn body(
             h_column[..head].copy_from_slice(&column[..head]);
             let mut from = column[head..].iter();
             let mut to = h_column[head..].iter_mut();
-            for (kept, one_hot) in Rotations::Unequal
+            for (kept, one_hot) in rotations
                 .pairs(layout)
                 .zip(Rotations::Unequal.pairs(point.weights))
             {
@@ -1073,7 +1093,7 @@ fn body(
                 fit.1,
                 average.point,
                 active,
-                column,
+                &at_weights(column, head, (layout, rotations)),
                 Transition {
                     gamma: &mut at.h_gamma[..],
                     gamma2: &mut at.h_gamma2[..],
@@ -1307,6 +1327,7 @@ fn second_order(
         roots,
         atoms,
         most,
+        rotations,
         ..
     } = shape;
     let (nm, m2, a2, lr, r2) = (n * m, m * m, a * a, dim * roots, roots * roots);
@@ -1342,7 +1363,12 @@ fn second_order(
     let (minus_z, rest) = rest.split_at_mut(lr);
     let (up, rest) = rest.split_at_mut(2 * lr);
     let down = &mut rest[..2 * lr];
-    direction(&column[count..], c, point.weights, (d_lambda, theta_lambda));
+    direction(
+        &column[count..],
+        c,
+        (point.weights, rotations),
+        (d_lambda, theta_lambda),
+    );
     densities::ci_rows(c, (d_lambda, theta_lambda), (d_z, theta_z), (up, down));
     let (t_z, rest) = h_rdms.split_at_mut(a2);
     let (t_z2, rest) = rest.split_at_mut(ga - a2);
@@ -1365,7 +1391,7 @@ fn second_order(
         fit.1,
         point,
         active,
-        column,
+        &at_weights(column, count + lr, (point.weights, rotations)),
         Transition {
             gamma: &mut *t_lambda,
             gamma2: &mut *t_lambda2,
@@ -1500,11 +1526,32 @@ fn second_order(
     Ok(())
 }
 
+/// `column` in the layout `sa_terms::Tenants::z_c` takes, Θ at the rotating
+/// pairs alone past `head`: an equal pair's transition Σ_r w_r is
+/// antisymmetric in it, zero.
+fn at_weights<'a>(
+    column: &'a [f64],
+    head: usize,
+    (weights, rotations): (&[f64], Rotations),
+) -> Cow<'a, [f64]> {
+    if rotations == Rotations::Unequal || rotating_pairs(weights).all(|rotates| rotates) {
+        return Cow::Borrowed(column);
+    }
+    let theta = (column[head..].iter().zip(rotating_pairs(weights)))
+        .filter_map(|(&value, rotates)| rotates.then_some(value));
+    Cow::Owned(column[..head].iter().copied().chain(theta).collect())
+}
+
 /// A column's CI rows and Θ (`column`, past its pairs) at `weights` as
 /// [`densities::ci_rows`]' direction over the roots `roots`: `d` the rows
 /// taken off every root, `theta` Θ R × R, Θ_sr at `s + R r`, from the
-/// slots at the pairs that rotate (`sa_terms::Tenants::z_c`'s dc).
-fn direction(column: &[f64], roots: &[f64], weights: &[f64], (d, theta): (&mut [f64], &mut [f64])) {
+/// slots at the pairs `rotations` keeps (`sa_terms::Tenants::z_c`'s dc).
+fn direction(
+    column: &[f64],
+    roots: &[f64],
+    (weights, rotations): (&[f64], Rotations),
+    (d, theta): (&mut [f64], &mut [f64]),
+) {
     let nr = weights.len();
     let (lr, dim) = (roots.len(), roots.len() / nr);
     d.copy_from_slice(&column[..lr]);
@@ -1521,7 +1568,7 @@ fn direction(column: &[f64], roots: &[f64], weights: &[f64], (d, theta): (&mut [
     theta.fill(0.0);
     let mut slots = column[lr..].iter();
     let pairs = (0..nr).flat_map(|low| (low + 1..nr).map(move |high| (low, high)));
-    for ((low, high), rotates) in pairs.zip(Rotations::Unequal.pairs(weights)) {
+    for ((low, high), rotates) in pairs.zip(rotations.pairs(weights)) {
         if rotates && let Some(&value) = slots.next() {
             theta[high + nr * low] = value;
             theta[low + nr * high] = -value;
