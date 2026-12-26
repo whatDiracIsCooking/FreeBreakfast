@@ -9,8 +9,9 @@
 //! by [`fock::build`] and [`nac::transition_gradient`] at its folded
 //! RDMs); `multiplier_z` by [`multiplier_z`] over
 //! [`sa_terms::Tenants::z_terms`] at λ̃^C = λ^C +
-//! [`cas_parts::frame_multipliers`] at κ_oo^C + ½ κ_nr^C, every root's CI
-//! rows and Θ at the rotating pairs, along the CP columns with every
+//! [`cas_parts::frame_multipliers`] at κ_oo^C + ½ κ_nr^C, with
+//! [`cas_parts::chart_multipliers`] too where every pair rotates, every
+//! root's CI rows and Θ at the rotating pairs, along the CP columns with every
 //! pair's θ^A where a pair is equal ([`Rotations::Every`], Θ zero there);
 //! and `zeta_hessian`, ζ's Hessian
 //! shares at ζ^C in the multiplier term, D_AB (ζ^C·T) by [`multiplier_z`]
@@ -595,6 +596,11 @@ pub fn casscf(
                 .iter_mut()
                 .zip(&lambdas[c * size..][..size])
                 .for_each(|(t, l)| *t += l);
+            if rotating_pairs(weights).all(|rotates| rotates) {
+                let column = &average.lambda[c * wide..][..wide];
+                let chart = cas_parts::chart_multipliers((count, lr), column, z, weights);
+                tilde.iter_mut().zip(&chart).for_each(|(t, m)| *t += m);
+            }
             if let Some(every_terms) = terms_every.as_mut() {
                 // Every pair's rotation a parameter, Θ zero at an equal pair.
                 #[allow(clippy::disallowed_macros, reason = "λ̃^C at every pair")]

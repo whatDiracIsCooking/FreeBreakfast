@@ -331,6 +331,23 @@ is zero (D g = 0), so the Hessian's Z terms and `multiplier_z` are
 frame-free. The ½ and its sign are measured: `multiplier_z` at ½ λ_M is
 `third_nr_own` less `third_nr` within 1.1e-7 of terms up to 0.37.
 
+**At a state average λ_M^C has CI-chart rows too.** The Z terms are in
+the global chart on the CI side as well, d/dε E_SA(e^{x + ελ}), while b^A,
+and so λ^C, is taken over the Rayleigh rows at z_r held, Σ_r 2 w_r
+z_r·(H − E_r) c_r + Σ_{r<s} 2 (w_r − w_s) Θ_sr ⟨c_s|H|c_r⟩. The two agree
+at the point, and to first order along x^C the second is the first at
+λ + M^C λ, M^C λ half the commutator of x^C and λ plus the held z_r's part
+along the moved roots. Its orbital commutator is λ_M^C, X̂ c_r's part
+along c_s on the pair's row. Its CI half, at unequal weights, is added to
+λ̃^C whole:
+
+```text
+root r's CI rows:  −½ Σ_s Θ^C_sr z_s + ½ Σ_s ξ^C_s Θ_sr
+pair r < s:        ½ (w_r + w_s)/(w_r − w_s) (ξ^C_s·z_r + ξ^C_r·z_s) + ½ [Θ^C, Θ]_sr
+```
+
+Each is zero at one root (`cas_parts::chart_multipliers`).
+
 ### One root, assembled
 
 ```text
