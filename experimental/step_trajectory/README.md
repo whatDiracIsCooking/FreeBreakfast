@@ -81,15 +81,15 @@ largest component, sign aligned. ΔE, in hartree, is not gated.
   to 6.0e-7 hartree, where the three `cold` ones leave under 1e-9, at
   their tighter response tolerance.
 
-For #7123: compare the shadow energies, which `table` prints. The raw energy's
-swing would hide a solver's drift.
+[`tolerances.md`](tolerances.md) compares other tolerances' shadow energies
+with this trajectory's. The raw energy's swing would hide a solver's drift.
 
 ## Verdict
 
 | Row | Verdict |
 |---|---|
 | The extrapolated starts along a trajectory | nothing to port: they hold for 40 steps, at 9 to 15 products against `cold`'s 23 to 36 |
-| Today's tolerances | no drift seen in 20 fs. Looser ones are #7123's |
+| Today's tolerances | keep `response_tolerance`: its drift is 1e-8's, and the program refuses a looser one. Set `conv_tol` to 1e-9: it saves a macro iteration where the gradient is already converged ([`tolerances.md`](tolerances.md), #7123) |
 | A higher-order start | port four points: 7 to 10 of a step's 31 to 41 Z-vector products fewer ([`predictors.md`](predictors.md), #7124) |
 | Counts from the ledger's step | low for a real step: a decapentaene lever counted on `../step_redundancy/`'s step should be read against this table |
 
@@ -124,10 +124,13 @@ python3 trajectory.py run --steps 0   # then check, run, cold, table
 
 Each run takes the card's lock itself and pauses after it, so never wrap this
 in `with_gpu_card`. `run` resumes at the first missing step.
-`--response-tolerance`, `--conv-tol-grad`, `--dt`, `--kelvin`, `--seed` and
+`--response-tolerance`, `--conv-tol-grad`, `--conv-tol`, `--dt`, `--kelvin`, `--seed` and
 `--steps` change the trajectory, under another `--name`. `--states` is where
 the states go, `states/` here by default. `table` exits 1 when a `cold` row
-fails.
+fails. `compare` reads several trajectories against the tightest, `again` runs
+single steps of one at other tolerances, and `run --prune` keeps a step's
+arrays only while a next step starts from them
+([`tolerances.md`](tolerances.md)).
 
 ## Every step
 

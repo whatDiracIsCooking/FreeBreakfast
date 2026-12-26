@@ -504,6 +504,13 @@ class Trajectory:
         self.shadow = shadow(masses, self.dt, self.states, self.g)
 
 
+def halves(y: list[float]) -> str:
+    """The slopes of y's two halves: how far a slope moves with its window,
+    which a standard error of these correlated residues would understate."""
+    middle = len(y) // 2
+    return f"{slope(y[: middle + 1])[0]:.1e}, {slope(y[middle:])[0]:.1e}"
+
+
 def cmd_compare(args) -> None:
     """The trajectories in `--runs` against the first, the tightest. All of
     them move by one integrator from one start, so the difference of two
@@ -513,16 +520,15 @@ def cmd_compare(args) -> None:
     masses = [MASSES[n] * DALTON for n in names]
     first = Trajectory(args.runs[0], masses)
     print(
-        "| Trajectory | Steps | Raw drift, hartree a step | Shadow drift, its standard "
-        "error | rms about it | Shadow less the tightest's: slope, standard error "
-        "| rms | At the last step | Largest move from the tightest's, bohr |"
+        "| Trajectory | Steps | Raw drift, hartree a step | Shadow drift (first, "
+        "second half) | rms about it | Shadow less the tightest's: slope (first, "
+        "second half) | rms | At the last step | Largest "
+        "| Largest move from the tightest's, bohr |"
     )
-    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for into in args.runs:
         t = Trajectory(into, masses, first.last)
         base = Trajectory(args.runs[0], masses, t.last)
-        n = len(t.shadow)
-        spread = math.sqrt(n * (n * n - 1) / 12)  # of the index about its mean
         raw, _ = slope([s["total"] for s in t.states])
         drift, rest = slope(t.shadow)
         gap = [a - b for a, b in zip(t.shadow, base.shadow, strict=True)]
@@ -533,9 +539,9 @@ def cmd_compare(args) -> None:
             for p, q in zip(a["x"], b["x"], strict=True)
         )
         print(
-            f"| {into.name} | {t.last} | {raw:.2e} | {drift:.2e} ± "
-            f"{rest / spread:.1e} | {rest:.1e} | {off:.2e} ± "
-            f"{left / spread:.1e} | {left:.1e} | {gap[-1]:.1e} "
+            f"| {into.name} | {t.last} | {raw:.2e} | {drift:.2e} ({halves(t.shadow)}) "
+            f"| {rest:.1e} | {off:.2e} ({halves(gap)}) | {left:.1e} | {gap[-1]:.1e} "
+            f"| {max(map(abs, gap)):.1e} "
             f"| {away:.1e} |"
         )
     print(
