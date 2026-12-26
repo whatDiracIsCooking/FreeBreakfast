@@ -12,6 +12,12 @@
 //! | 1 | `Σ_(x\|yz) x^yᵀ ∂_x(∂²T/∂λ∂λ) x^z` | [`xx_r::Tenants::blocks`]' sum over the path columns | each coordinate's block added at its three splits, [`k2::split`] |
 //! | 0 | ∇³_λ T(x^x, x^y, x^z) | [`k0::Tenants::lll`] | added |
 //!
+//! **Past k3.** [`Share::lxyz`] is [`Share::k3`], eq. exyz less the moved
+//! term, plus [`Share::moved`], that term, which counts with k = 2 wherever
+//! k = 3 is `df_cubic::k3`'s at a density holding T's. So
+//! [`Tenants::lower`], the share for such a caller, is the moved term and
+//! the groups k = 2, 1 and 0.
+//!
 //! **The covector** ([`Tenants::covector`]) is in 𝒵's eigenbasis, as
 //! [`xx_r`] and [`k0`] take it: with `xx_r::eigenbasis`' V, shifted
 //! weights w and σ, and x′ a column's image (its pairs, D V and Vᵀ A V's
@@ -265,16 +271,14 @@ impl Tenants<'_> {
         columns: &[f64],
         into: &mut [f64],
     ) -> Status {
-        share.lxyz(
+        share.k3(
             manager,
             (dims, bases, molecule),
             held,
             (k3, scratch),
             (pool, first),
-            (&mut *explicit, &mut *connection, moved),
             (point.h, point.c),
-            fit,
-            s_x,
+            fit.0,
             polarized,
             lxy,
             into,
@@ -286,7 +290,7 @@ impl Tenants<'_> {
             held,
             (walk, sigma, sets, operator),
             (explicit, connection),
-            (along, turned, triple),
+            (moved, along, turned, triple),
             (s_x, h_x, charges),
             fit,
             (point, active),
@@ -296,11 +300,11 @@ impl Tenants<'_> {
         )
     }
 
-    /// The share's k = 2, 1 and 0 groups (the module's table) added onto
-    /// `into`, as [`Self::third`] adds them past its k = 3: for a caller
-    /// whose k = 3 is another's, at the Lagrangian's relaxed density. Its
-    /// inputs are [`Self::third`]'s less the k = 3 group's, and it reads
-    /// what [`Share::lxy`] leaves at the same ζ, point and manager.
+    /// The share less [`Share::k3`] (the module's "Past k3") added onto
+    /// `into`, for a caller whose k = 3 is [`df_cubic::k3`](crate::df_cubic::k3())'s
+    /// at the Lagrangian's relaxed density. Its inputs are
+    /// [`Self::third`]'s less [`Share::k3`]'s, and it reads what
+    /// [`Share::lxy`] leaves at the same ζ, point and manager.
     ///
     /// # Errors
     /// The groups' (`Unsupported` for a basis past the derivative kernels,
@@ -321,7 +325,7 @@ impl Tenants<'_> {
     )]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the three groups' tenants and inputs, the columns and the share"
+        reason = "the groups' tenants and inputs, the columns and the share"
     )]
     #[track_caller]
     pub fn lower(
@@ -337,7 +341,8 @@ impl Tenants<'_> {
             &mut third_derivative::Tenants<'_>,
         ),
         (explicit, connection): (&mut hessian_explicit::Tenants<'_>, &mut exy::Tenants<'_>),
-        (along, turned, triple): (
+        (moved, along, turned, triple): (
+            &mut xyz::Tenants<'_>,
             &mut xxl::Tenants<'_>,
             &mut xx_r::Tenants<'_>,
             &mut k0::Tenants<'_>,
@@ -350,6 +355,16 @@ impl Tenants<'_> {
         into: &mut [f64],
     ) -> Status {
         let k = self.shape.k;
+        share.moved(
+            manager,
+            (dims, bases),
+            held,
+            (&mut *explicit, &mut *connection, moved),
+            (point.h, point.c),
+            fit,
+            (s_x, charges),
+            into,
+        )?;
         share.lxxl(
             manager,
             (dims, bases),

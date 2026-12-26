@@ -432,6 +432,9 @@ stationary, so its share is its whole third path derivative at ρ with
 every pair's rotation a parameter, as `casscf_cubic_roots` takes each
 root's D_xyz E_s, summed at ρ; ζ's term T is its full third path
 derivative too, plus its Hessian shares at ζ^C in the multiplier term.
+The skeleton step's k = 3 at the relaxed density leaves eq. exyz's moved
+term Σ_(xy|z) 2⟨F[I^(xy)], τ^z⟩ of each: E_ρ's counts with its k = 2, and
+T's with `zeta_third`.
 The product is the QD product at W^P along each t, the root set's
 exponential to third order (eq. ci3) on the host. One state's cubic is one
 call at W^P: x^A does not depend on W, so one CP solve serves every W.
@@ -693,7 +696,7 @@ record.
 | ⟨d, g″(d)⟩ and each class energy | the third central difference D of E_corr + Φ (or E[W] + Φ^SA) along d, within 2 \|D(h) − D(2h)\| + 7.5 σ_E / h³ | likewise, σ_E E's rounding | #5203, #5211, #5212, #5223, #5227, #5229, #5233, #5383 |
 | The host closed forms (eqs. koo3, qd3, dw3) on seeded models in Rust | as the pytest's; without the gap-squared sums a thousand bars off, with W‴ = 0 ten | the same | #5214, #5216, #5217 |
 | Each piece against the harness's arrays at its physical point | twice the array's recorded error bar, a Richardson estimate from at least three steps with the ratio check | the fixture's own error | #5204, #5205, #5225, #5226, #5228, #5231, #5235, #5236, #5237, #5242, #5245, #5246, #5247, #5249, #6425 |
-| ζ's third share against its four groups' sum; ⟨(∂²T/∂λ∂λ)·x^A, x^B⟩ against `xx`'s blocks | 1e-12 relative | round-off: each is the same terms added or contracted otherwise | #5384 |
+| ζ's third share against its four groups' sum, and against `Share::k3` plus the share past it; ⟨(∂²T/∂λ∂λ)·x^A, x^B⟩ against `xx`'s blocks | 1e-12 relative | round-off: each is the same terms added or contracted otherwise | #5384 |
 | (Z, z)^A, (Z, {z_r}, Θ)^A, ζ^A against the harness's dense solve | twice its error bar plus `‖A⁻¹‖ τ` | the solve's residual | #5230, #5240, #5244 |
 | h^AB_PQ along the harness's directions | the committed second difference of E[W^PQ], twice its error bar plus 1e-7 hartree/bohr² | the difference's error and the solves | #5234, #5241 |
 | The total, each case, against the directional references | twice the reference's error bar plus S; under PC plus ε / kept of the largest element; at a PC-QD state plus the Hessian's η max_N \|R_NP\| Σ_M \|R_MP\| / kept_N | the reference's own error; the solves at first order; the kept span's repeatability | #5248, #6500, #5250, #5251, #5252, #5253, #5254, #5255, #5256, #5258 |

@@ -39,7 +39,8 @@
 //! whose term is within its bar is printed and not counted.
 //!
 //! **The whole side at equal weights**, along the same triples: the parts
-//! with `zeta_third` (T's k = 2, 1 and 0 at the Lagrangian's ζ) and
+//! with `zeta_third` (T's moved term and k = 2, 1 and 0 at the
+//! Lagrangian's ζ) and
 //! `qd_equal_skeleton_relaxed_<sc|pc>`'s k = 3, against
 //! `qd_equal_third_<sc|pc>`'s e_rho, orbital, ci and pairs rows (the pairs
 //! row ζ's) and `qd_equal_multiplier_<sc|pc>`'s `cas`, at the unequal
@@ -51,11 +52,14 @@
 //! within its error (the multiplier row's within its `difference_error`)
 //! is printed and not counted. **The controls**, each from the same calls:
 //! - the side less ζ's shares, `zeta_third` and what ζ^C moves of
-//!   `zeta_hessian`, misses past ten times the bar at every counted triple;
+//!   `zeta_hessian`, misses past the bar, and by more than ten times the
+//!   side's own miss, at every counted triple;
 //! - the group with `z_terms` at a zero equal pair's θ^x, and that less
 //!   the CI chart's multipliers too (`zeta_shifts`' part of `zeta_hessian`,
-//!   and `chart_multipliers`' term by `Second::term`), each past the bar
-//!   at a triple.
+//!   and `chart_multipliers`' term by `Second::term`), and with those
+//!   multipliers alone out: each term is under the bar, so each of the
+//!   three misses by more than ten times the group's own miss, at every
+//!   counted triple.
 //!
 //! **Inputs**, plain stacks along the fixtures' own at each point
 //! (`<qd_unequal|qd_equal>`): the CP columns x^A, Θ at every pair
@@ -1078,8 +1082,6 @@ fn equal_side(k: usize) {
         panic!("the two bare calls");
     };
     let (mut counted, mut control_least) = (0, f64::INFINITY);
-    // The group's largest miss over its bar, still and with neither.
-    let (mut still_most, mut neither_most) = (0.0_f64, 0.0_f64);
     for (row, triple) in TRIPLES.iter().enumerate() {
         let d = triple.map(|i| &dirs[i][..]);
         let abs_d = triple.map(|i| dirs[i].iter().map(|v| v.abs()).collect::<Vec<f64>>());
@@ -1122,16 +1124,19 @@ fn equal_side(k: usize) {
             .fold(Term::default(), |s, t| s.plus(&t))
             .richardson(2);
         let neither = still_group - bare[6] - rows_term;
+        let unshifted = group - bare[6] - rows_term;
         println!(
             "{contraction:?} {triple:?}: the Lagrangian's group against {want:+.10e} \
              (orbital {:+.4e}, ci {:+.4e}, pairs {:+.4e}), bar {bar:.3e}: off {:+.3e}; with \
-             no equal pair's θ in z_terms {:+.3e}; without the chart's terms too {:+.3e} \
+             no equal pair's θ in z_terms {:+.3e}; without the chart's terms {:+.3e}; with \
+             neither {:+.3e} \
              (chart rows {rows_term:+.4e}, ζ shift {:+.4e})",
             at(3, 0),
             at(4, 0),
             at(5, 0),
             group - want,
             still_group - want,
+            unshifted - want,
             neither - want,
             bare[6]
         );
@@ -1174,8 +1179,26 @@ fn equal_side(k: usize) {
         }
         counted += 1;
         control_least = control_least.min(control / side_bar);
-        still_most = still_most.max((still_group - want).abs() / bar);
-        neither_most = neither_most.max((neither - want).abs() / bar);
+        if control <= side_bar || control <= 10.0 * miss {
+            past.push(format!(
+                "{contraction:?} {triple:?}: without ζ's shares the side misses by only \
+                 {control:e}, its bar {side_bar:e} and own miss {miss:e}"
+            ));
+        }
+        for (what, left) in [
+            ("no equal pair's θ in z_terms", still_group),
+            ("none of the chart's terms", unshifted),
+            ("neither", neither),
+        ] {
+            if (left - want).abs() <= 10.0 * (group - want).abs() {
+                past.push(format!(
+                    "{contraction:?} {triple:?}: with {what} the group misses by only {:e}, \
+                     its own miss {:e}",
+                    (left - want).abs(),
+                    (group - want).abs()
+                ));
+            }
+        }
         for (what, miss, bar) in [
             ("the side", miss, side_bar),
             ("the Lagrangian's group", (group - want).abs(), bar),
@@ -1187,28 +1210,9 @@ fn equal_side(k: usize) {
             }
         }
     }
-    println!(
-        "{contraction:?}: over the bars, without ζ's shares at least {control_least:.1}; at \
-         most {still_most:.1} with no θ in z_terms, {neither_most:.1} with neither"
-    );
+    println!("{contraction:?}: without ζ's shares at least {control_least:.1} times the bar");
     if counted == 0 {
         past.push(format!("{contraction:?}: no triple is visible"));
-    }
-    if control_least <= 10.0 {
-        past.push(format!(
-            "{contraction:?}: without ζ's shares the side misses by only \
-             {control_least:.1} of the bar"
-        ));
-    }
-    for (what, most) in [
-        ("with no equal pair's θ in z_terms", still_most),
-        ("without the chart's terms too", neither_most),
-    ] {
-        if most <= 1.0 {
-            past.push(format!(
-                "{contraction:?}: {what} the group is within its bar"
-            ));
-        }
     }
     println!("done in {:.1} s", start.elapsed().as_secs_f64());
     assert!(past.is_empty(), "past their bars: {past:#?}");

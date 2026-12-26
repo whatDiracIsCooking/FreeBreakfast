@@ -13,6 +13,11 @@
 //! zeros), within 1e-12 of the largest element: the assembly adds and
 //! places, nothing more.
 //!
+//! **The share past `k3`** (`Tenants::lower`) plus `Share::k3`,
+//! `df_cubic::k3` at T's density alone, against the assembly at the same
+//! bar, the moved term over ten times it: a caller that takes its k = 3
+//! from `df_cubic::k3` gets the whole share.
+//!
 //! **Check (b), the dot-product form**: ⟨(∂²T/∂λ∂λ)·x^A, x^B⟩ over every
 //! pair of columns against x^Aᵀ `xx::Tenants::blocks` x^B, the existing
 //! blocks' sum at the same ζ and roots, within 1e-12 of the largest
@@ -332,8 +337,8 @@ struct Layouts {
     connection: exy::Spans,
     explicit: hessian_explicit::Spans,
     share: zeta_terms::Spans,
-    /// The assembly's, then the groups' run apart.
-    k3: [K3Spans; 2],
+    /// The assembly's, the groups' run apart, then `Share::k3`'s alone.
+    k3: [K3Spans; 3],
     moved: xyz::Spans,
     along: xxl::Spans,
     turned: xx_r::Spans,
@@ -348,6 +353,8 @@ struct Probe {
     third: Vec<f64>,
     /// The four groups' outputs run apart, k = 3, 2, 1 placed and 0.
     groups: [Vec<f64>; 4],
+    /// `Share::k3` alone, and `Tenants::lower` into zeros.
+    split: [Vec<f64>; 2],
     /// A covector a column, and `xx`'s sum over the columns, `k × k`.
     covectors: Vec<f64>,
     xx: Vec<f64>,
@@ -456,7 +463,7 @@ impl Step<Run> for ProbeS {
                 atoms,
             )
         };
-        let k3 = [k3()?, k3()?];
+        let k3 = [k3()?, k3()?, k3()?];
         let moved = xyz::Spans::new((&mut device, &mut pinned), &s.dims, atoms, orbitals);
         let along = xxl::Spans::new(
             (&mut device, &mut pinned),
@@ -505,6 +512,7 @@ impl Step<Run> for ProbeS {
         Ok(Probe {
             third: Vec::new(),
             groups: Default::default(),
+            split: Default::default(),
             covectors: Vec::new(),
             xx: Vec::new(),
             integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(dev),
@@ -572,7 +580,7 @@ impl Step<Run> for ProbeS {
         let mut triple = l.triple.carve(lease);
         let mut third = l.third.carve(lease);
         let mut blocks = l.blocks.carve(lease);
-        let [k3, k3_apart] = l.k3;
+        let [k3, k3_apart, k3_alone] = l.k3;
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let (m, nc, a) = s.orbitals;
         let (dim, nr, size) = (s.dim(), s.weights.len(), s.size);
@@ -816,6 +824,35 @@ impl Step<Run> for ProbeS {
             &mut g0,
         )?;
         out.groups = [g3, g2, g1, g0];
+        let (mut alone, mut lower) = (vec![f64::NAN; n3 * nn], vec![0.0; n3 * nn]);
+        share.k3(
+            manager,
+            (&s.dims, (&s.basis, &s.aux), &s.molecule),
+            held,
+            (k3_alone, lease),
+            (&s.pool, &Built(s)),
+            (h, c),
+            metric,
+            &polarized,
+            lxy_pieces,
+            &mut alone,
+        )?;
+        third.lower(
+            &mut share,
+            manager,
+            (&s.dims, (&s.basis, &s.aux)),
+            held,
+            (&mut walk, &mut response, sets, &mut operator),
+            (&mut explicit, &mut connection),
+            (&mut moved, &mut along, &mut turned, &mut triple),
+            (&sx, &hx, &charges),
+            (metric, m1),
+            (&point, (e_core, &into)),
+            &s.zeta,
+            &s.columns,
+            &mut lower,
+        )?;
+        out.split = [alone, lower];
         // The covectors, then xx's blocks at the folded RDMs, on H₀'s sigma.
         let mut covectors = vec![f64::NAN; n3 * size];
         third.covector(
@@ -1077,6 +1114,22 @@ fn the_third_share_is_its_groups_sum_and_the_covector_pairs_as_xx() {
     assert!(
         tops.iter().all(|&t| t > 0.0) && gap <= EXACT * top,
         "{CASE} third share: off by {gap:e}"
+    );
+    // The share past `k3`, and the moved term it holds.
+    let [alone, lower] = &got.split;
+    let (mut off, mut moved) = (0.0_f64, 0.0_f64);
+    for (i, whole) in got.third.iter().enumerate() {
+        off = off.max((alone[i] + lower[i] - whole).abs());
+        moved = moved.max((got.groups[0][i] - alone[i]).abs());
+    }
+    println!(
+        "{CASE} k3 and the share past it: off the whole by {off:.2e} (bar {:.1e}), the moved \
+         term {moved:.3e}",
+        EXACT * top
+    );
+    assert!(
+        off <= EXACT * top && moved > 10.0 * EXACT * top,
+        "{CASE} the share past k3: off by {off:e}, the moved term {moved:e}"
     );
     // ⟨(∂²T/∂λ∂λ)·x^A, x^B⟩ against x^Aᵀ xx x^B.
     let column = |a: usize| &s.columns[a * size..][..size];

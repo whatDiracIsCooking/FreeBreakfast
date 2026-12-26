@@ -37,7 +37,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
-use fb_integrals_host::v_potential_en::point_charges;
+use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
 
 use super::{GPU0, Polarized, Tenants as Share};
 use crate::cubic::densities::FirstOrder;
@@ -215,17 +215,67 @@ impl Share<'_> {
         (w_pq, densities): (&[f64], &[f64]),
         out: &mut [f64],
     ) -> Status {
+        self.k3(
+            manager,
+            (dims, bases, molecule),
+            held,
+            (k3, scratch),
+            (pool, first),
+            h_c,
+            fit.0,
+            polarized,
+            (w_pq, densities),
+            out,
+        )?;
+        self.moved(
+            manager,
+            (dims, bases),
+            held,
+            (explicit, connection, moved),
+            (h_c.0, h_c.1),
+            fit,
+            (s_x, &point_charges(molecule)),
+            out,
+        )
+    }
+
+    /// [`Self::lxyz`]'s first part into `out`, which it overwrites: eq.
+    /// exyz less the moved term, [`df_cubic::k3`] at 𝔡_T, of its inputs.
+    ///
+    /// # Errors
+    /// [`df_cubic::k3`]'s.
+    ///
+    /// # Panics
+    /// As [`df_cubic::k3`]'s.
+    #[debug_requires(
+        eq!(self.shape.n, dims.n_ao) && eq!(self.shape.q, dims.n_aux)
+            && eq!(self.shape.n_atom, bases.0.natoms() as usize)
+            && eq!(out.len(), (3 * self.shape.n_atom).pow(3)),
+        "the spans were laid out for this manager and molecule, and out (3 n_atom)³"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "k3's spans and host derivatives, the integrals, the metric, the polarized \
+                  halves, lxy's pieces and out"
+    )]
+    #[track_caller]
+    pub fn k3(
+        &self,
+        manager: &EriManager,
+        (dims, bases, molecule): (&EriDims, (&BasisSet, &BasisSet), &Molecule),
+        held: &mut Held<'_>,
+        (k3, scratch): (K3Spans, &Lease<'_>),
+        (pool, first): (&HostPool, &dyn FirstDerivatives),
+        h_c: (Part<'_, f64>, Part<'_, f64>),
+        metric: Part<'_, f64>,
+        polarized: &Polarized<'_>,
+        (w_pq, densities): (&[f64], &[f64]),
+        out: &mut [f64],
+    ) -> Status {
         let super::Shape {
-            n,
-            m,
-            nc,
-            a,
-            q,
-            n_atom,
-            ..
+            nc, a, q, n_atom, ..
         } = self.shape;
-        let (o, n2, m2, ga) = (nc + a, n * n, m * m, a * a + a.pow(4));
-        let side = q * o * o;
+        let side = q * (nc + a) * (nc + a);
         df_cubic::k3(
             manager,
             dims,
@@ -236,7 +286,7 @@ impl Share<'_> {
                 basis: bases,
                 molecule,
                 h_c,
-                metric: fit.0,
+                metric,
                 rdms: (&*polarized.gamma, &*polarized.gamma2, 0.0),
                 store: (&self.h_store[..side], &self.h_partner[..side]),
                 w_pq,
@@ -245,9 +295,61 @@ impl Share<'_> {
             },
             0..3 * n_atom,
             out,
-        )?;
-        let (h, c) = h_c;
-        let charges = point_charges(molecule);
+        )
+    }
+
+    /// The moved term `Σ_(xy|z) 2⟨F[I^(xy)], τ^z⟩` at 𝔡_T added onto `out`,
+    /// `(3 n_atom)³` as [`Self::lxyz`]'s: the term [`Self::k3`] leaves,
+    /// which a caller whose k = 3 is [`df_cubic::k3`]'s at another density
+    /// holding 𝔡_T still owes. It reads both signs' RDMs
+    /// [`Self::lxy`] leaves; the rest are [`Self::lxyz`]'s, `charges` the
+    /// nuclei's.
+    ///
+    /// # Errors
+    /// [`k2::Tenants::build`]'s, and an enqueue's or a read's.
+    ///
+    /// # Panics
+    /// As [`k2::Tenants::build`]'s. If an earlier read through the tenants
+    /// failed, which took its host end with it.
+    #[debug_requires(
+        eq!(moved.shape.n, dims.n_ao) && eq!(moved.shape.m, self.shape.m)
+            && eq!(moved.shape.atoms, self.shape.n_atom),
+        "the spans were laid out for this manager, these orbitals and this molecule"
+    )]
+    #[debug_requires(
+        eq!(h.len(), dims.n_ao * dims.n_ao) && eq!(c.len(), dims.n_ao * self.shape.m)
+            && eq!(s_x.len(), 3 * self.shape.n_atom * dims.n_ao * dims.n_ao)
+            && eq!(out.len(), (3 * self.shape.n_atom).pow(3)),
+        "h is n_ao², C n_ao × n_mo, S^x every coordinate's AO blocks and out (3 n_atom)³"
+    )]
+    #[debug_requires(
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao)) && fits_i32!(dims.n_ao.checked_mul(self.shape.m)),
+        "n_ao² and n_ao n_mo are 32-bit extents"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the passes' tenants, the integrals, the fit, the overlaps and charges, and out"
+    )]
+    #[track_caller]
+    pub fn moved(
+        &self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (explicit, connection, moved): (
+            &mut hessian_explicit::Tenants<'_>,
+            &mut exy::Tenants<'_>,
+            &mut Tenants<'_>,
+        ),
+        (h, c): (Part<'_, f64>, Part<'_, f64>),
+        fit: (Part<'_, f64>, Part<'_, f64>),
+        (s_x, charges): (&[f64], &[PointCharge]),
+        out: &mut [f64],
+    ) -> Status {
+        let super::Shape {
+            n, m, a, n_atom, ..
+        } = self.shape;
+        let (n2, m2, ga) = (n * n, m * m, a * a + a.pow(4));
         let rdms = &self.h_rdms[..2 * ga];
         let sign = |k: usize| {
             (
@@ -296,7 +398,7 @@ impl Share<'_> {
                 (dims, bases),
                 held,
                 (&mut *explicit, &mut *connection),
-                (h, s_x, &charges),
+                (h, s_x, charges),
                 fit,
                 (&mut h_store[..], &mut h_partner[..]),
                 &[value(0, 0.5), value(1, -0.5)],
