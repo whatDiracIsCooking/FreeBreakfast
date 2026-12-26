@@ -118,7 +118,17 @@ run, 864.1 s of execute. The steps not named take under 0.4 s each.
 - Neither the CP residual nor κ_oo carries it: at the tighter tolerance
   the residual falls 35 times and the sum by a quarter, and κ_oo's own
   sum is 8e-11, under the unequal point's 2.2e-10. Which perturber does
-  is not shown (#7181).
+  is not shown.
+- **At a step of an eighth of the smallest ‖x‖ / ‖ẋ‖, not a 64th**
+  (2026-12-26, #7181, 862.1 s of execute), the sum is 5.5e-7, 4.4 times
+  less and still over 1e-7. `sc_hvp`'s bound falls by 2.7 to 4.7 between
+  the two. The total misses by 1.0e-7 and 5.0e-8.
+- That is the residual left, and it stays printed. A step of half the
+  ratio gives 𝔞^C's sum 5 times less again, but its outer rungs can take a
+  group through zero, and at the unequal weights it gives 3 times more.
+  Arithmetic past double precision in the product would do it, which is not
+  worth it: the total misses its reference by under a thousandth of its
+  bar.
 
 ## The SC-QD cubic of a doublet
 
@@ -133,6 +143,16 @@ the chain.
   equal-weight H₂CO point exceeds. The harness's narrowest near-null width
   w along its triples is 1.1e-2 bohr here and 2.7e-3 there.
 - max |ζ^A| is 0.253, and the CP residual 5.6e-11.
+
+The cation's three cubics before and after the product's step went from a
+64th to an eighth of the smallest ‖x‖ / ‖ẋ‖ (2026-12-26, #7181), one run
+each; one root's are SC's and PC's at its own point:
+
+| | Sum over the atoms, a 64th | an eighth | The total moves by |
+|---|---|---|---|
+| One root, SC | 3.3e-7 | 1.6e-8 | 4.6e-7 |
+| One root, PC | 1.1e-7 | 9.3e-9 | 1.4e-7 |
+| The QD state, SC | 5.9e-9 | 6.6e-10 | 2.8e-9 |
 
 ## The PC-QD cubic, by step
 
@@ -169,8 +189,10 @@ steps not named take under 0.5 s each.
 - **The sum over the atoms is 1.8e-7 hartree/bohr³ at the unequal
   weights**, over the 1e-7 the SC twin meets there, and 8.2e-9 at the equal
   ones, where SC's is 2.4e-6. Why PC's is the larger at the unequal ones is
-  not shown (#7181). No total is committed at either: ε / kept is past the
-  1e-9 it would be held to.
+  not shown. Both runs took the product's step at a 64th of the smallest
+  ‖x‖ / ‖ẋ‖, which is now an eighth (#7181); neither is run again, so the
+  unequal one's sum stays printed. No total is committed at either: ε / kept
+  is past the 1e-9 it would be held to.
 - At C2v formaldehyde (STO-3G / cc-pVDZ-JKFIT, CAS(4,3), two roots at
   (0.6, 0.4), state 0) the cubic runs in 292 s, no product line's own lift
   refusing it, its sum over the atoms 1.9e-9.

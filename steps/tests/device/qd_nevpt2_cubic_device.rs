@@ -145,10 +145,10 @@ fn the_equal_weight_qd_cubic_example_is_its_directional_total() {
         at: "qd_equal",
         controls: &["term_eigen", "zeta_third", "zeta_hessian"],
         response: ["max_zeta_response", "max_theta_response"],
-        // #7181: the sum over the atoms measures 2e-6 to 4e-6 here, over the 1e-7
-        // it is held to at the unequal weights. It is round-off of the
-        // seven-point stencil in the state's own diagonal block, W(2, 2),
-        // by how it falls as the step grows.
+        // The sum over the atoms measures 5.5e-7 here, over the 1e-7 it is
+        // held to at the unequal weights: round-off of the seven-point
+        // stencil in the state's own diagonal block, W(2, 2), at the step
+        // that leaves the least of it.
         translates: false,
     });
 }
@@ -167,8 +167,9 @@ fn the_pc_qd_cubic_example_is_its_directional_total() {
         at: "qd_unequal",
         controls: &[],
         response: ["max_theta_response", "max_zeta_response"],
-        // #7181: the sum over the atoms measures 1.8e-7 here, over the 1e-7
-        // the SC twin is held to.
+        // The sum over the atoms measured 1.8e-7 here at a step of a 64th of
+        // the ratio (`docs/measured/nevpt2_cubic.md`, "The PC-QD cubic, by
+        // step"), over the 1e-7 the SC twin is held to.
         translates: false,
     });
 }
