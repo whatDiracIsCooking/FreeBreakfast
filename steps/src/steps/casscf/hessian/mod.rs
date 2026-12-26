@@ -63,6 +63,7 @@ mod total;
 
 pub(crate) use fb_mcscf::df_hessian::stack_columns;
 
+pub(crate) use body::zeta_of;
 pub(crate) use coupling::Coupling;
 pub use coupling::CouplingPairs;
 pub(crate) use cp::{block_pass_least, cp_columns};

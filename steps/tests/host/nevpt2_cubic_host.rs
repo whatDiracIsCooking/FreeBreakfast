@@ -8,9 +8,9 @@
 //!   `root` past the QD states or other than a `[hessian] root` or
 //!   `[gradient] root` beside it; the uniform perturbers.
 //! - Past every refusal, a QD state's table is `Unsupported` at
-//!   `[cubic]`'s line where not built: under PC, at two equal weights, and
-//!   at dynamic weights, naming eq. dw3's per-root products. Under SC at
-//!   unequal ones it plans one root's steps and the pairs'.
+//!   `[cubic]`'s line where not built: under PC, and at dynamic weights,
+//!   naming eq. dw3's per-root products. Under SC at fixed ones, a pair of
+//!   roots equal or not, it plans one root's steps and the pairs'.
 //! - One root's SC and PC tables, a doublet's among them
 //!   (`docs/nevpt2_cubic.md`, "Open shells"), plan the Hessian's steps, `df_cubic`,
 //!   `nevpt2_cubic_skeleton`, `nevpt2_cubic_response` and the sum
@@ -107,25 +107,21 @@ fn each_refusal_names_its_keys_at_the_cubics_line() {
 }
 
 /// Past every refusal a table not built reaches its `Unsupported` line:
-/// a QD state's under PC, at two equal weights, and at dynamic weights,
-/// naming eq. dw3's per-root products.
+/// a QD state's under PC, at equal weights as at unequal ones, and at
+/// dynamic weights, naming eq. dw3's per-root products.
 #[test]
 fn a_valid_table_is_unsupported_until_its_steps_are_built() {
     let sc = "[nevpt2]\nquasi_degenerate = true\ncontraction = \"sc\"\n";
     let unequal = "weights = [0.6, 0.4]\n";
     let root = "[hessian]\nroot = 1\n[cubic]\nroot = 1\n";
-    let cases: [(String, &[&str]); 4] = [
+    let cases: [(String, &[&str]); 3] = [
         (
             format!("{SA2}{unequal}{QD}{root}"),
             &["quasi_degenerate = true", "contraction = \"pc\"", "PC-QD"],
         ),
         (
-            format!("{SA2}{sc}{root}"),
-            &["weights = [0.5, 0.5]", "two of them equal"],
-        ),
-        (
-            format!("{SA2}weights = [0.5, 0.5]\n{sc}[cubic]\n"),
-            &["weights = [0.5, 0.5]", "two of them equal"],
+            format!("{SA2}{QD}[cubic]\n"),
+            &["contraction = \"pc\"", "PC-QD"],
         ),
         (
             format!("{SA2}dynamic_weights_beta = 3.0\n{sc}[cubic]\n"),
@@ -140,15 +136,29 @@ fn a_valid_table_is_unsupported_until_its_steps_are_built() {
     }
 }
 
-/// A QD state's SC cubic at unequal weights plans one root's steps with
+/// A QD state's SC cubic at unequal, equal and mixed weights plans one
+/// root's steps with
 /// `nevpt2_eigenvector_response` before them, the sum reading its pairs
 /// and `nevpt2_hessian_response`'s; `[cubic] root` alone is the state of
 /// every step, the plan's one `root`.
 #[test]
 fn a_qd_states_sc_cubic_plans_the_pairs_steps_too() {
+    let sa3 = SA2.replace("nroots = 2", "nroots = 3");
+    for average in [
+        format!("{SA2}weights = [0.6, 0.4]\n"),
+        SA2.to_owned(),
+        format!("{sa3}weights = [0.4, 0.4, 0.2]\n"),
+    ] {
+        plans_the_pairs_steps(&average);
+    }
+}
+
+/// [`a_qd_states_sc_cubic_plans_the_pairs_steps_too`] at the `[casscf]`
+/// table `average`.
+fn plans_the_pairs_steps(average: &str) {
     let text = format!(
         "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{SA2}weights = [0.6, 0.4]\n\
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{average}\
          [nevpt2]\nquasi_degenerate = true\ncontraction = \"sc\"\n[cubic]\nroot = 1\n"
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();

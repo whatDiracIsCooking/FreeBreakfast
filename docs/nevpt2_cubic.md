@@ -617,7 +617,7 @@ dynamic weights:                                                        casscf_c
 
 - **`df_cubic`**, `DfCubic<Casscf>` beside `[nevpt2]`: the CASSCF's k = 3
   at the Lagrangian's relaxed density, the root's (or ρ's, or the mix v's)
-  densities plus Z's, `nevpt2_response` in `casscf_response`'s place as
+  densities plus Z's and ζ's, `nevpt2_response` in `casscf_response`'s place as
   for the Hessian.
 - **`nevpt2_cubic_skeleton`**, on every GPU under the manager's lock:
   ⟨N_I, I^ABC⟩ by `adjoint_xyz` at the adjoint `nevpt2_response` keeps.
@@ -684,8 +684,8 @@ CASSCF cubic's keys (`asymmetry`, `sum_rule`, `max_abs`, `normal_modes`,
 `max_zc_response` (max \|z^c,A\|), and at a QD state `state`, `w`, `rho`,
 `eigenvalues` and the divisions' rates (`phi`, `chi`,
 `max_theta_response`, at an equal pair `max_zeta_response`).
-**Not built**, `Unsupported` at the same line: a QD state's under PC, at
-two equal weights, and at dynamic ones.
+**Not built**, `Unsupported` at the same line: a QD state's under PC and
+at dynamic weights.
 
 ## What it holds
 
@@ -738,8 +738,8 @@ record.
 | The QD body's total against its sides' own calls summed, in one plan | as one root's, the parts' bars added; under PC without `z_terms`' summation bound, under its ε / kept | round-off, the same terms in another order | #5246 |
 | Without eq. qd3's eigenvalue terms; at equal weights without ζ's third share or ζ^A's term; at dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #5251, #5252, #5254 |
 | At W′ = W″ = W‴ = 0 | the fixed-weight cubic at the converged weights | 1e-10 (layer), 1e-8 (step) | #5249, #5254 |
-| A chain run of each example against the body's committed total | 1e-9 of the largest element | two independently converged solves | #5248, #5250, #5251 |
-| The sum over atoms on each index | zero, 1e-7 hartree/bohr³ | translational invariance at the device bar | #5248 |
+| A chain run of each example, but the equal-weight QD one, against the body's committed total | 1e-9 of the largest element | two independently converged solves | #5248, #5250, #5251 |
+| The sum over atoms on each index, but at a QD state of equal weights, printed | zero, 1e-7 hartree/bohr³ | translational invariance at the device bar; round-off passes it there ([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)) | #5248 |
 | The references' ladders | the ratio settles at 4 within the policy's tolerance | the stencil's order | #5202, #5208, #5209, #5221, #5224 |
 | A refusal | its message, at a planted point, running no CP solve where the plan orders it before them | the plan's order | #5218, #5226, #5231, #5250, #5253, #5257 |
 | L[W^P]_x at a moved QD point, term by term, each share against its term's five-point difference | 1e-7 of the term's largest share; under SC at 2t under the point's least w | the truncation (below) and the rounding of the term alone | #5986 |

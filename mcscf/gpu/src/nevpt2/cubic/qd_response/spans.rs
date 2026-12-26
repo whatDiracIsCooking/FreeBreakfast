@@ -25,7 +25,7 @@ use crate::nevpt2::hessian_product::{product_len, qd_sc_hessian_product_scratch}
 use crate::nevpt2::sc::Batch;
 use crate::nevpt2::{qd_adjoint, sc_adjoint, zc};
 use crate::orbital_pairs::Pairs;
-use crate::zvector::{BlockSpans, rotating_pairs};
+use crate::zvector::BlockSpans;
 use crate::{adjoint_xy, derivative, fock, third_derivative};
 
 /// The walks' batch: the widest the product's scratch holds.
@@ -85,22 +85,15 @@ pub struct Spans {
     host_work: usize,
 }
 
-/// The refusals of what the QD response does not take: PC, and a pair of
-/// equal weights.
+/// The refusal of what the QD response does not take: PC.
 ///
 /// # Errors
-/// `Unsupported` naming the one it meets.
-pub(super) fn supported(name: &str, weights: &[f64], pc: Option<Pc>) -> Result<()> {
+/// `Unsupported` naming it.
+pub(super) fn supported(name: &str, pc: Option<Pc>) -> Result<()> {
     if pc.is_some() {
         return Err(Error::unsupported(format!(
             "{name}: a QD state's cubic under PC-NEVPT2 is not built; use [nevpt2] contraction = \
              \"sc\""
-        )));
-    }
-    if rotating_pairs(weights).any(|rotates| !rotates) {
-        return Err(Error::unsupported(format!(
-            "{name}: a QD state's cubic at equal weights is not built; the weights {weights:?} \
-             hold an equal pair"
         )));
     }
     Ok(())
@@ -114,9 +107,8 @@ impl Spans {
     /// `room` bytes; `name` the caller's, for the errors.
     ///
     /// # Errors
-    /// `Unsupported` under PC, at a pair of equal weights, past a 32-bit
-    /// extent, or where not one coordinate's product or not one line of
-    /// the body fits `room`; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, the
+    /// `Unsupported` under PC, past a 32-bit extent, or where not one
+    /// coordinate's product or not one line of the body fits `room`; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, the
     /// scratch queries' and [`qd_body::Spans::new`]'s.
     #[allow(
         clippy::too_many_lines,
@@ -129,7 +121,7 @@ impl Spans {
         (weights, k): (&[f64], usize),
         (room, pc, name): (u64, Option<Pc>, &str),
     ) -> Result<Spans> {
-        supported(name, weights, pc)?;
+        supported(name, pc)?;
         let (n, q, a, nc) = (dims.n_ao, dims.n_aux, f.counts.act, f.counts.core);
         let (m, x, r) = (f.n_mo(), 3 * n_atom, weights.len());
         let (m2, qm2) = (m * m, q * m * m);
@@ -348,6 +340,7 @@ pub struct Host {
     pub(super) z: HeapBuf<f64>,
     pub(super) shares: HeapBuf<f64>,
     pub(super) cp: [HeapBuf<f64>; 3],
+    pub(super) turned: HeapBuf<f64>,
     pub(super) packed: HeapBuf<f64>,
     pub(super) lagrangian: HeapBuf<f64>,
     pub(super) rdms: HeapBuf<f64>,
@@ -388,6 +381,7 @@ impl Host {
             z: heap(x * per),
             shares: heap(x * count),
             cp: [count, ny, pairs].map(|l| heap(x * l)),
+            turned: heap(x * pairs),
             packed: heap(x * per),
             lagrangian: heap(per),
             rdms: heap((r + 1) * (a * a + a.pow(4))),
@@ -407,17 +401,15 @@ impl Host {
 mod tests {
     use super::*;
 
-    /// PC and an equal pair are refused by name, SC at unequal weights is
-    /// not.
+    /// PC is refused by name, SC is not.
     #[test]
-    fn pc_and_an_equal_pair_are_refused_by_name() {
+    fn pc_is_refused_by_name() {
         let pc = Pc {
             floor: 1e-8,
             lwork: 1,
         };
-        let says = |weights: &[f64], pc| supported("step", weights, pc).unwrap_err().to_string();
-        assert!(says(&[0.5, 0.3, 0.2], Some(pc)).contains("PC-NEVPT2"));
-        assert!(says(&[0.4, 0.4, 0.2], None).contains("equal weights"));
-        assert!(supported("step", &[0.5, 0.3, 0.2], None).is_ok());
+        let refused = supported("step", Some(pc)).unwrap_err().to_string();
+        assert!(refused.contains("PC-NEVPT2"), "{refused}");
+        assert!(supported("step", None).is_ok());
     }
 }

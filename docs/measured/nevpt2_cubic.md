@@ -60,3 +60,44 @@ under 0.5 s each.
   rows by 8.4e-7 and 1.4e-6, bars 3.9e-5 and 5.5e-5. `qd_response` with
   those rows in its place misses by the same (8.2e-7 and 1.4e-6, #7168),
   so that miss is the rows' own difference error.
+
+## The SC-QD cubic at equal weights, by step
+
+`examples/qd_nevpt2_equal_cubic.toml`, the same molecule, sets and state
+at equal weights, the debug binary on an RTX 3080, 2026-12-26 (#5252), one
+run, 864.1 s of execute. The steps not named take under 0.4 s each.
+
+| Step | Seconds |
+|---|---|
+| `nevpt2_cubic_response` | 787.4 |
+| `nevpt2_hessian_response` | 46.2 |
+| `df_hessian` | 16.1 |
+| `df_cubic` | 8.8 |
+| `nevpt2_eigenvector_response` | 2.0 |
+| `nevpt2_cubic_skeleton` | 1.4 |
+| `nevpt2_hessian_skeleton` | 1.2 |
+| `casscf_hessian_response` | 0.5 |
+
+- The total misses the directional reference by 3.4e-7 and 4.3e-8 on its
+  two rows, bars 2.2e-4 and 2.1e-4. Without ζ's third share it misses by
+  57.0 and 44.7 bars, without ζ^A's term by 20.9 and 3.8, without
+  `term_eigen` by 6.8 and 11.9.
+- max |ζ^A| is 0.299, the harness's.
+- `df_cubic`'s k = 3 without ζ in its density misses
+  `qd_equal_skeleton_relaxed_sc` by 100 to 664 bars; with it, by at most
+  0.52 of one.
+- **The sum over the atoms is 2.4e-6 hartree/bohr³, over the 1e-7 the
+  unequal point meets** (3.1e-8). An earlier run at the same inputs gave
+  4.0e-6, and one at a response tolerance of 3e-12, not 1e-10, 3.0e-6. The
+  total itself moves by up to 3.3e-6 between them, so no total is
+  committed.
+- **It is round-off of the SC product's seven-point stencil**, in 𝔞^C's ẏ.
+  A translation's twelve products sum to 3.7e-6 there, where the product
+  along their summed tangent is 1.4e-9: no term is missing. The sum is
+  3.3e-5 at a sixteenth of `line_step`'s step, 4.4e-6 at the step itself
+  in the same run and 7.0e-7 at four times it, as round-off falls and
+  truncation would not. Nearly all of it is in the state's own block, W_22.
+- Neither the CP residual nor κ_oo carries it: at the tighter tolerance
+  the residual falls 35 times and the sum by a quarter, and κ_oo's own
+  sum is 8e-11, under the unequal point's 2.2e-10. Which perturber does
+  is not shown (#7181).

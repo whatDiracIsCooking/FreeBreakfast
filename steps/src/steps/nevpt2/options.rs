@@ -6,8 +6,6 @@ use std::num::NonZeroUsize;
 use fb_core::error_handling::{Error, Result};
 use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
 use fb_mcscf::nevpt2::sc::Class;
-use fb_mcscf::solve::resolved;
-use fb_mcscf::zvector::rotating_pairs;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2Step;
@@ -271,9 +269,8 @@ impl Nevpt2Table {
     /// uniform perturbers; then the CASSCF cubic's refusals of `root`
     /// (`casscf::cubic::sum`'s `refused`). Past them a QD state's cubic is
     /// `Unsupported` at `[cubic]`'s line where not built: at dynamic
-    /// weights, naming eq. dw3's products, under PC, and at two equal
-    /// weights; under SC at unequal ones it passes, and one root's SC or PC
-    /// cubic, an open shell's too (`docs/casscf_cubic.md`, "Closed
+    /// weights, naming eq. dw3's products, and under PC; under SC at fixed
+    /// ones, equal or not, it passes, and one root's SC or PC cubic, an open shell's too (`docs/casscf_cubic.md`, "Closed
     /// and open shells").
     /// Without `[cubic]`, nothing.
     fn cubic(&self, config: &Config) -> Result<()> {
@@ -327,7 +324,7 @@ impl Nevpt2Table {
         let unbuilt = |why: &str| {
             Err(Error::unsupported(format!(
                 "{at}: [cubic] beside [nevpt2] quasi_degenerate = true {why} (implemented by: \
-                 contraction = \"sc\" at [casscf] weights no two of them equal)"
+                 contraction = \"sc\" at fixed [casscf] weights)"
             )))
         };
         let casscf = config.options::<CasscfStep>();
@@ -339,13 +336,6 @@ impl Nevpt2Table {
         }
         if self.contraction == Contraction::Pc {
             return unbuilt("under contraction = \"pc\": a PC-QD state's cubic");
-        }
-        let weights = resolved(&casscf.weights, roots, None)?;
-        if rotating_pairs(&weights).any(|rotates| !rotates) {
-            return unbuilt(&format!(
-                "at [casscf] weights = {weights:?}, two of them equal: a QD state's cubic at an \
-                 equal pair"
-            ));
         }
         Ok(())
     }

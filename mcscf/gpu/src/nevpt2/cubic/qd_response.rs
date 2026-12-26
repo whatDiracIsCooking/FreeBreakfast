@@ -1,10 +1,16 @@
 //! A QD state's term (i) past k = 3 along the Hessian's kept tangents
 //! (`docs/nevpt2_cubic.md`, "A QD state", "The 2n+1 form"): b^A, the
-//! multiplier responses z^c,A and (Z, {z_r}, Θ)^A and the body's twelve
-//! parts at one symmetric W, by [`qd_response()`] over [`Spans`]' tenants,
-//! the QD sibling of [`response`](super::response::response()). It takes
-//! SC at unequal weights, where every pair of roots rotates and ζ is
-//! zero; [`Spans::new`] refuses PC and an equal pair.
+//! multiplier responses z^c,A, ζ^A and (Z, {z_r}, Θ)^A and the body's
+//! twelve parts at one symmetric W, by [`qd_response()`] over [`Spans`]'
+//! tenants, the QD sibling of [`response`](super::response::response()).
+//! It takes SC; [`Spans::new`] refuses PC.
+//!
+//! **A pair of roots** r < s, s inner, is either of two kinds by
+//! [`rotating_pairs`]. A rotating one has a multiplier Θ_sr and a CP
+//! column's Θ^x_sr; an equal one has a multiplier ζ_sr, and its rotation
+//! θ^A_sr (`docs/nevpt2_hessian.md`, Eq. `qd-theta`) is read off the kept
+//! tangents, ⟨c_s|ċ^A_r⟩ ([`equal_rotations`]). Weights with pairs of both
+//! kinds take each at its own.
 //!
 //! - `parts`: [`qd_body`](super::qd_body::qd_body()) over the projected
 //!   Cartesians.
@@ -13,9 +19,11 @@
 mod parts;
 mod spans;
 
+use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
+use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
@@ -47,6 +55,7 @@ use crate::nevpt2::zc;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::third_derivative::{Rotations, ThirdDerivative};
+use crate::zvector::rotating_pairs;
 use parts::{Inputs as PartInputs, Tenants as PartTenants, parts};
 use spans::BATCH;
 
@@ -84,8 +93,8 @@ pub struct Inputs<'a> {
     pub w: &'a [f64],
     /// The state's Lagrangian.
     pub lagrangian: Lagrangian<'a>,
-    /// The CP columns λ^x, orbital, every root's CI and Θ at every pair
-    /// r < s, the Cartesians', a column after another.
+    /// The CP columns λ^x, orbital, every root's CI and Θ at the rotating
+    /// pairs, the Cartesians', a column after another.
     pub cp: (&'a [f64], &'a [f64], &'a [f64]),
 }
 
@@ -95,8 +104,11 @@ pub struct Lagrangian<'a> {
     pub zc: &'a [f64],
     /// Z over the packed pairs and every root's z_r, on gpu0.
     pub z: (Part<'a, f64>, Part<'a, f64>),
-    /// Θ_sr on the host, every pair r < s, s inner.
+    /// Θ_sr on the host, every pair r < s, s inner, not read at an equal
+    /// one.
     pub theta: &'a [f64],
+    /// ζ_sr on the host in the same layout, zero at a rotating pair.
+    pub zeta: &'a [f64],
     /// X of N's adjoint, `n_mo²`.
     pub x: &'a [f64],
 }
@@ -106,8 +118,10 @@ pub struct Lagrangian<'a> {
 pub struct Report {
     /// The largest |z^c,A|.
     pub max_zc: f64,
-    /// The largest |Θ^A|.
+    /// The largest |Θ^A|, 0 where no pair rotates.
     pub max_theta: f64,
+    /// The largest |ζ^A|, 0 where every pair rotates.
+    pub max_zeta: f64,
     /// Each column's unreduced residual.
     pub residuals: Vec<f64>,
     /// Each column's products of H̃.
@@ -117,6 +131,48 @@ pub struct Report {
     pub asymmetry: f64,
     /// ‖(Z, {z_r}, Θ)‖, the Lagrangian's multipliers' norm.
     pub z_norm: f64,
+}
+
+/// θ^A_sr = ⟨c_s|ċ^A_r⟩ at each equal pair r < s of `weights`, a coordinate
+/// after another, from the orthonormal `roots` and the tangents' `c_dot`,
+/// each root's part `dim` long: ċ^A_r = ξ^A_r + Σ_s θ^A_sr c_s with ξ^A_r
+/// off every root.
+///
+/// ```
+/// use fb_mcscf::nevpt2::cubic::qd_response::equal_rotations;
+///
+/// // Two roots of three determinants turned by 0.25, ξ_0 past them.
+/// let roots = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+/// let c_dot = [0.0, 0.25, 0.5, -0.25, 0.0, 0.0];
+/// assert_eq!(equal_rotations(&[0.5, 0.5], (&roots, 3), &c_dot), [0.25]);
+/// assert!(equal_rotations(&[0.6, 0.4], (&roots, 3), &c_dot).is_empty());
+/// ```
+#[debug_requires(
+    eq!(roots.len(), weights.len() * dim) && eq!(c_dot.len() % roots.len(), 0),
+    "a root a weight, and c_dot every root's a coordinate"
+)]
+#[must_use]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a number an equal pair and coordinate"
+)]
+pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[f64]) -> Vec<f64> {
+    let r = weights.len();
+    c_dot
+        .chunks_exact(roots.len())
+        .flat_map(|column| {
+            (0..r)
+                .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
+                .zip(rotating_pairs(weights))
+                .filter(|(_, rotates)| !rotates)
+                .map(move |((low, high), _)| {
+                    (roots[high * dim..(high + 1) * dim].iter())
+                        .zip(&column[low * dim..(low + 1) * dim])
+                        .map(|(c, d)| c * d)
+                        .sum()
+                })
+        })
+        .collect()
 }
 
 /// b^A, z^c,A, (Z, {z_r}, Θ)^A and the body's twelve parts into `into` and
@@ -136,9 +192,9 @@ pub struct Report {
 ///    𝔞^C, then its empty-perturber reports handed to `refuse`, one a
 ///    coordinate;
 /// 4. E_ρ's share at ρ = diag W ([`rho_share`]), Z's ([`qd_z_share`]) and
-///    the pairs' at p_sr = 2 (w_r − w_s) Θ_sr ([`qd_pairs_share`]), and
+///    the pairs' at p_sr = 2 (w_r − w_s) Θ_sr + ζ_sr ([`qd_pairs_share`]), and
 ///    b^A ([`qd_source`]);
-/// 5. z^c,A and (Z, {z_r}, Θ)^A ([`qd_solve`]);
+/// 5. z^c,A, ζ^A and (Z, {z_r}, Θ)^A ([`qd_solve`]);
 /// 6. every first-order stack taken onto the Cartesians projected onto the
 ///    coordinates' span, P e_x with P = QᵀQ, each root's RDMs and Fock
 ///    matrices, and the twelve parts
@@ -149,7 +205,7 @@ pub struct Report {
 /// the core Hamiltonian's (V^x within it), before the walk. `into` is, a
 /// coordinate, b^A (its rows, the packed pairs, every root's and the pairs
 /// r < s, then its κ_oo rows, `n_mo²`), z^c,A (`n_mo²`) and (Z, {z_r},
-/// Θ)^A (b^A's rows' layout); `parts_into` is
+/// Θ)^A (b^A's rows' layout, an equal pair's row its ζ^A); `parts_into` is
 /// [`qd_body`](super::qd_body::qd_body())'s order; `host` is
 /// [`Spans::host_work`] doubles and the [`Host`] arrays, and `pool` holds
 /// [`qd_sc_hessian_product_pool`](crate::nevpt2::hessian_product::qd_sc_hessian_product_pool)'s
@@ -158,7 +214,8 @@ pub struct Report {
 /// # Errors
 /// An enqueue's, a copy's or a read's failure, the manager calls', N's
 /// adjoint's, the product's, `refuse`'s, the shares' and the solve's (a
-/// degenerate inactive pair, a column past its tolerance), and the body's;
+/// degenerate inactive pair, an equal pair's roots too close or its θ^A
+/// too large, a column past its tolerance), and the body's;
 /// `InvalidConfig` with no coordinate.
 #[allow(
     clippy::too_many_lines,
@@ -477,7 +534,12 @@ pub fn qd_response(
     stream.copy_device(&mut part_mut(&mut lambda, count, ny), &part(&z_r, 0, ny))?;
     io = turn_read!(stream.download(io, &part(&lambda, 0, cas))?)?;
     host.lagrangian[..cas].copy_from_slice(&io[..cas]);
-    host.lagrangian[cas..].copy_from_slice(&i.lagrangian.theta[..n_pairs]);
+    let rotates = || rotating_pairs(weights);
+    host.lagrangian[cas..].fill(0.0);
+    let held_theta = (i.lagrangian.theta.iter().zip(rotates())).filter(|(_, rotates)| *rotates);
+    for (to, (theta, _)) in host.lagrangian[cas..].iter_mut().zip(held_theta) {
+        *to = *theta;
+    }
     let mut op = op.carve(scratch);
     let mut third = ThirdDerivative::with_rotations(
         manager,
@@ -513,8 +575,12 @@ pub fn qd_response(
         (0..r).map(|s| i.w[s * r + s]).collect(),
         (0..r)
             .flat_map(|low| (low + 1..r).map(move |high| (low, high)))
-            .zip(i.lagrangian.theta)
-            .map(|((low, high), theta)| 2.0 * (weights[low] - weights[high]) * theta)
+            .zip(i.lagrangian.theta.iter().zip(i.lagrangian.zeta))
+            .zip(rotates())
+            .map(|(((low, high), (theta, zeta)), rotates)| match rotates {
+                true => 2.0 * (weights[low] - weights[high]) * theta,
+                false => *zeta,
+            })
             .collect(),
     );
     let (at_point, at_roots) = (
@@ -560,6 +626,7 @@ pub fn qd_response(
     drop(stage);
 
     let stage = scope!(info, "solve");
+    let turned = equal_rotations(weights, at_roots, c_dot);
     let mut block = block.carve(scratch);
     let got = qd_solve(
         held,
@@ -567,7 +634,7 @@ pub fn qd_response(
         (diagonal, tolerance),
         f,
         ((&b.rows, &b.koo), eps, None),
-        (energies, &[]),
+        (energies, &turned),
         ((h_mo, b_mo), at_point, vectors),
         (&mut sigma, strings),
         (&mut end, &mut *host_work),
@@ -580,7 +647,11 @@ pub fn qd_response(
         let z = &mut z_out[c * per..(c + 1) * per];
         z[..count].copy_from_slice(&got.orbital[c * count..(c + 1) * count]);
         z[count..cas].copy_from_slice(&got.ci[c * ny..(c + 1) * ny]);
-        z[cas..].copy_from_slice(&got.theta[c * n_pairs..(c + 1) * n_pairs]);
+        for (values, kind) in [(&got.theta, true), (&got.zeta, false)] {
+            let own = &values[c * (values.len() / k)..];
+            let places = (z[cas..].iter_mut().zip(rotates())).filter(|(_, r)| *r == kind);
+            places.zip(own).for_each(|((to, _), v)| *to = *v);
+        }
     }
     zc_out.copy_from_slice(&got.zc[..k * m2]);
     drop(stage);
@@ -600,6 +671,7 @@ pub fn qd_response(
             rdms,
             kappa: (kappa, kappa_nr),
             solved: (&*zc_out, &*z_out),
+            turned: &turned,
         },
         (
             PartTenants {
@@ -626,6 +698,7 @@ pub fn qd_response(
     Ok(Report {
         max_zc: got.max_zc,
         max_theta: got.theta.iter().fold(0.0, |l, v| l.max(v.abs())),
+        max_zeta: got.max_zeta,
         residuals: got.residuals,
         products: got.products,
         asymmetry,
