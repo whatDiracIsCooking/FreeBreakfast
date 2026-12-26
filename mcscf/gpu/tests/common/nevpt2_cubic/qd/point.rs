@@ -113,6 +113,7 @@ pub const CONTRACTIONS: [Contraction; 2] = [Contraction::Sc, Contraction::Pc];
 
 /// One contraction's QD state and term (i)'s Lagrangian at the point (the
 /// module's doc), on the host.
+#[derive(Clone)]
 pub struct Qd {
     pub contraction: Contraction,
     /// H_eff (`n²`, symmetric), its eigenvalues ascending, V_nn included,

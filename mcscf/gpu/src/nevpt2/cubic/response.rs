@@ -10,7 +10,7 @@
 //! - `parts`: N's adjoint and [`one_root`] over the projected Cartesians.
 
 mod calls;
-mod cartesian;
+pub(in crate::nevpt2::cubic) mod cartesian;
 mod parts;
 mod spans;
 
@@ -106,7 +106,7 @@ pub struct Report {
 
 /// `host` up into `dst`'s head through the pinned end `end`, handed back
 /// once the copy is done.
-fn up<'l>(
+pub(in crate::nevpt2::cubic) fn up<'l>(
     held: &mut Held<'_>,
     mut end: PinnedScratch<'l, f64>,
     host: &[f64],

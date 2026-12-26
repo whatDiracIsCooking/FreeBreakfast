@@ -439,6 +439,8 @@ The product is the QD product at W^P along each t, the root set's
 exponential to third order (eq. ci3) on the host. One state's cubic is one
 call of the body, `qd_body`, at W^P, its two sides in one layout as
 `one_root`'s: x^A does not depend on W, so one CP solve serves every W.
+`qd_response` runs the pieces in order at one W, from the Hessian's kept
+tangents to the body's parts, as `response` does for one root.
 
 ### Dynamic weights
 
@@ -707,6 +709,7 @@ record.
 | The QD body's functional side (`qd_body::functional`) along the harness's seeded triples: N's parts and k = 3 against `third`'s `e_corr` + `phi`; `multiplier_zc` against `multiplier`'s `f` share | twice their error bars and the k = 3 row's; under PC plus ε / kept of the parts' largest | the fixtures' own errors | #6897, #7160 |
 | Its CASSCF side (`qd_body::casscf` with `zeta_third`) and k = 3 against `third`'s other rows and `multiplier`'s `cas` share | twice their error bars plus the k = 3 row's, b^A's shares' carried through the κ_oo rows, and S of the multiplier parts; under PC plus ε / kept of the largest | the fixtures' own errors, the solve's residual | #6898, #7106 |
 | The QD body's total (`qd_body`) and k = 3 along the directional reference's rows, against aᵀ R(v) b less eq. qd3's terms | the total's row: twice R(v)'s bar and the pair bound, plus S and the k = 3 rows' bars; under PC plus ε / kept of the largest element | the energies' own error; the fixtures' | #5246 |
+| The QD pieces in one plan (`qd_response`) at its own responses: b^A, z^c,A and (Z, {z_r}, Θ)^A against the committed sets; the total as the row above, N's k = 3 `adjoint_xyz`'s | each set's own case's; the row above's less N's k = 3 row's bar | the fixtures' and the energies' own errors | #7168 |
 | k = 3 at a QD state's N adjoint, `adjoint_xyz`, along the QD points' five k = 3 rows | the rows' ladders' bars | the rows' rounding, 1.375 σ / h³ | #5246 |
 | The QD body's total against its sides' own calls summed, in one plan | as one root's, the parts' bars added; under PC without `z_terms`' summation bound, under its ε / kept | round-off, the same terms in another order | #5246 |
 | Without eq. qd3's eigenvalue terms; at equal weights without ζ's third share or ζ^A's term; at dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #5251, #5252, #5254 |
