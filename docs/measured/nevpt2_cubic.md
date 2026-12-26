@@ -201,14 +201,14 @@ steps not named take under 0.5 s each.
 
 `examples/qd_nevpt2_dw_cubic.toml`, the same molecule, sets and state at
 β = 3 (converged weights 0.489, 0.406, 0.106), the debug binary on an RTX
-3080, 2026-12-26 (#5254), one run, 1023.6 s of execute on a box three
-other builds shared. The steps not named take under 0.4 s each.
+3080, 2026-12-26 (#5254), one run, 1015.2 s of execute, other builds
+on the box. The steps not named take under 0.4 s each.
 
 | Step | Seconds |
 |---|---|
-| `nevpt2_cubic_response` | 738.6 |
-| `casscf_cubic_roots` | 197.5 |
-| `nevpt2_hessian_response` | 56.6 |
+| `nevpt2_cubic_response` | 732.1 |
+| `casscf_cubic_roots` | 197.3 |
+| `nevpt2_hessian_response` | 54.8 |
 | `df_hessian` | 17.2 |
 | `df_cubic` | 7.8 |
 | `nevpt2_eigenvector_response` | 2.0 |
@@ -216,11 +216,30 @@ other builds shared. The steps not named take under 0.4 s each.
 | `nevpt2_hessian_skeleton` | 1.2 |
 | `casscf_hessian_response` | 0.5 |
 
-- The total misses the directional reference by 4.2e-8, 5.3e-8 and 5.5e-8
+- The total misses the directional reference by 4.2e-8, 5.4e-8 and 5.5e-8
   on its three rows, bars 9.9e-5, 9.6e-5 and 1.1e-5. Without `term_eigen`
   it misses by 7.4, 10.3 and 1048 bars; without the W‴ term the third row,
   the one that sees it, misses by 202.
-- The sum over the atoms is 1.5e-8 hartree/bohr³, under 1e-7.
+- The sum over the atoms is 2.6e-9 hartree/bohr³, under 1e-7.
 - max |μ^A| is 0.306, max |Θ^A| 0.881 and max |z^c,A| 0.312; the
   divisions' rates φ 0.176, χ 0.294 and θ 0.253.
-@@ZERO@@
+
+With the weights' derivatives at zero (the control, 1015.4 s) against the
+fixed-weight cubic at the control's converged weights, started from its
+CASSCF (802.1 s), in the test binary the same day:
+
+| | Largest element | Difference |
+|---|---|---|
+| The total | 3.98 | 1.035e-8 |
+| `multiplier_zc` | 37.3 | 7.9e-9 |
+| E_ρ's three, `z_terms`, `multiplier_z`, `term_eigen` | 60.6 | 9.0e-10 |
+| `product`, `rotation`, `skeleton_second` | 3.7e3 | 2.1e-7 |
+
+- The dynamic-only terms, `dynamic_cross` and `dynamic_third`, are zero.
+- **The total's difference is over the 1e-8 the bar first was**, by 3.5 %,
+  a number with no derivation. The bar is now the two runs' summed
+  `residual_estimate`, 3.34e-8 and 1.43e-8, so 4.77e-8: each is the page's
+  estimate, not a bound, of one solve's error ([`nevpt2_cubic.md`](../nevpt2_cubic.md),
+  "The residuals"), and two solves differ by at most the sum of theirs.
+- The difference is largest in the large terms the two runs share, which
+  cancel in the total, not in those the dynamic path forms itself.
