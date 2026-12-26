@@ -1342,8 +1342,22 @@ fn the_h8_rings_qd_energies_and_states_are_the_goldens() {
     qd_reaches_the_goldens("h8_ring_sto3g_sa3_polished", "h8_ring_sto3g");
 }
 
-/// tr C's bar under a turn of two roots, relative.
-const TRACE_BAR: f64 = 1e-12;
+/// tr C's bar under a turn of two roots, relative: the rounding of the
+/// stacked Dyall block A = K + S (h ⊗ 1), carried by the thin modes the cut
+/// keeps.
+///
+/// tr C's derivative along A is Σ c t tᵀ over the tuples and roots, t the
+/// amplitudes U y / (ω + Δ − E) over the perturbers themselves, so an error
+/// δA moves it by at most ‖δA‖ D, D = Σ c |t|². A mode of S at σ makes its t
+/// as long as σ^−½: Srs keeps one at 4e-8 of S's largest eigenvalue, and D
+/// is 15.9 there with ‖A‖ = 8.8 hartree. Srsi's D is at most 2.7 with ‖A‖ =
+/// 1.2, and the other classes' under 0.05 together.
+///
+/// An element of A sums N = `n_act`² dim = 256 terms (h2e over the 16
+/// determinants of CAS(6, 4)), in an order that moves from run to run and
+/// under a turn: √N ε of ‖A‖, once in each of the two runs, so
+/// 2 · 16 ε · (8.8 · 15.9 + 1.2 · 2.7) hartree over |tr C| = 0.24.
+const TRACE_BAR: f64 = 4.2e-12;
 
 /// The H₈ ring's SA3 through the step's body over the uniform perturber
 /// space: its QD energies `qd_nevpt2_uniform/`'s `eigenvalues` at
