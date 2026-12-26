@@ -39,6 +39,23 @@
 //! - **Printed, not gated**: every part along the rows, the sum's
 //!   asymmetry, and its sum over the atoms on each index, k = 3's absent.
 //!
+//! **At dynamic weights** (`fb_mcscf::nevpt2::cubic::qd_dynamic::body`; the
+//! page's "Dynamic weights"), the harness's dynamic point, SC, in one plan:
+//!
+//! - **The inputs** past the fixed-weight ones: the weight slot ẇ
+//!   (`Rates::slot`) in the first-order adjoints and the product's lines,
+//!   and the CASSCF side's call as `nevpt2_cubic_qd_dynamic_casscf_device`
+//!   builds it. k = 3 is the library's in both sides, N's `adjoint_xyz`
+//!   and `k3_averaged` at the mix v, neither with a bar of its own.
+//! - **Check (a)** along `qd_dynamic_total`'s three rows, against aᵀ R(v)
+//!   b less eq. qd3's terms, within twice R(v)'s bar and the pair bound,
+//!   plus S (`energies_bar`). On the third, less the W‴ term
+//!   (`qd::total::weight_third`), it misses by more than [`CONTROL`] bars.
+//! - **At zero rates** (β = [`STILL`], W′, W″ and W‴ zero to rounding) it
+//!   is `qd_body`, elementwise within [`SAME`] of the parts' largest
+//!   elements added. Both are handed the first call's lines, kept on the
+//!   host, and its first-order adjoints, so neither runs a product.
+//!
 //! Slow (`docs/testing.md`, "Slow cases"): the harness's fixtures' fast
 //! cases are this set's.
 
@@ -54,6 +71,8 @@ use std::time::Instant;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -68,11 +87,12 @@ use fb_mcscf::derivative::Point as DerivativePoint;
 use fb_mcscf::df_cubic::{
     self, K2Average, K2Inputs, K2Spans, K10Inputs, K10Spans, k0_z, k1_z, k2_z, k2_z_magnitude,
 };
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::nevpt2::cubic::qd_body::{Spans, casscf, functional, qd_body};
-use fb_mcscf::nevpt2::cubic::{accumulate, cas_parts};
+use fb_mcscf::nevpt2::cubic::{accumulate, cas_parts, qd_dynamic};
 use fb_mcscf::nevpt2::cubic_product::{
     qd_pc_cubic_product, qd_pc_cubic_product_pool, qd_pc_cubic_product_scratch,
     qd_sc_cubic_product, qd_sc_cubic_product_scratch,
@@ -89,6 +109,9 @@ use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_body_functional_device::{contract, n_adjoint, stacks};
+use crate::nevpt2_cubic_qd_dynamic_casscf_device::dynamic_side;
+use crate::nevpt2_cubic_qd_dynamic_couplings_device::unit;
+use crate::nevpt2_cubic_qd_dynamic_total_device::{ROWS, energies_bar};
 use crate::nevpt2_cubic_qd_unequal_skeleton_device::TRIPLES;
 use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 
@@ -96,7 +119,7 @@ use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::point::PC_FLOOR;
 use common::nevpt2_cubic::qd::body_probe::{self, Side};
 use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::nevpt2_cubic::qd::share;
+use common::nevpt2_cubic::qd::{share, total};
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{Manifest, read_in};
@@ -119,6 +142,25 @@ pub(crate) const NAMES: [&str; 12] = [
     "product",
     "multiplier_zc",
 ];
+/// The parts at dynamic weights, in `qd_dynamic::body`'s order.
+const DYNAMIC_NAMES: [&str; 12] = [
+    "e_rho_2",
+    "e_rho_1",
+    "e_rho_0",
+    "z_terms",
+    "koo_rows",
+    "multiplier_z",
+    "cross",
+    "dynamic_third",
+    "skeleton_second",
+    "rotation",
+    "product",
+    "multiplier_zc",
+];
+/// The β of zero rates, 1/hartree: W′ is of its square.
+const STILL: f64 = 1e-60;
+/// What the third row misses by without the W‴ term, in bars.
+const CONTROL: f64 = 10.0;
 /// `z_terms`' place among them.
 const Z_TERMS: usize = 3;
 /// A part's bar in the identity, of its largest element: the same terms in
@@ -168,6 +210,9 @@ struct Got {
     sums: (f64, f64, f64),
     apart: [Vec<f64>; 12],
     summands: Vec<f64>,
+    /// At dynamic weights, the parts and total of the body at zero rates,
+    /// then `qd_body`'s.
+    still: Vec<([Vec<f64>; 12], Vec<f64>)>,
 }
 
 /// gpu0's buffers: the functional side's (C and h_AO, the point's h, B,
@@ -490,7 +535,8 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let [h_bar, lambda, y] = &bufs.adjoint;
             // 𝔞^C, the QD Hessian product along every t_C at W^P and z^c.
             let (raw_at, len) = (k * product_len(&f, ny), k * (product_len(&f, ny) + ny));
-            let directions = (stacks.0, stacks.1, stacks.2, None);
+            let slot = e.side.rates.as_ref().map(|rates| rates.library().slot());
+            let directions = (stacks.0, stacks.1, stacks.2, slot.as_deref());
             let none = (
                 part(&bufs.h_mo, 0, 0),
                 part(&bufs.h_mo, 0, 0),
@@ -657,56 +703,65 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let (mut raw, mut total) = (vec![0.0; k.pow(3)], vec![0.0; k.pow(3)]);
             let sets = p.sets;
             let plen = product_len(&f, ny);
-            // The product's lines in the body's order, for the sides' call.
-            let mut lines: Vec<Vec<f64>> = Vec::new();
+            // The product's lines in the body's order, each with its p̈, for
+            // the calls after it.
+            let mut lines: Vec<(Vec<f64>, Vec<f64>)> = Vec::new();
             let (line_host, line_end, host_info, info) = (
                 &mut bufs.line_host,
                 &mut bufs.line_end,
                 &mut bufs.host_info,
                 &mut bufs.info,
             );
-            let cubic = |gpu: &GpuResources,
-                         (spare, work): (&mut Sigma<'_>, &mut [f64]),
-                         l: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-                         g: &mut PartMut<'_, f64>|
+            #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
+            let mut cubic = |gpu: &GpuResources,
+                             (spare, work): (&mut Sigma<'_>, &mut [f64]),
+                             l: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+                             g: &mut PartMut<'_, f64>,
+                             p_ddot: &mut [f64]|
              -> Status {
-                let l = (l.0, l.1, l.2, None);
-                match e.contraction {
-                    Contraction::Sc => qd_sc_cubic_product(
-                        gpu,
-                        &f,
-                        integrals,
-                        (spare, sets),
-                        (&e.weights, roots),
-                        (&e.side.w, z),
-                        BATCH,
-                        l,
-                        g,
-                        (&mut *line_host, work),
-                        &mut line,
-                    )
-                    .map(|_| ()),
-                    Contraction::Pc => qd_pc_cubic_product(
-                        gpu,
-                        &f,
-                        integrals,
-                        (spare, sets),
-                        (&e.weights, roots),
-                        (&e.side.w, z),
-                        (BATCH, PC_FLOOR),
-                        l,
-                        g,
-                        (&mut *line_host, &mut *host_info, work, cubic_pool),
-                        &mut line,
-                        &mut *info,
-                    )
-                    .map(|_| ()),
-                }?;
+                let got = match e.contraction {
+                    Contraction::Sc => {
+                        qd_sc_cubic_product(
+                            gpu,
+                            &f,
+                            integrals,
+                            (spare, sets),
+                            (&e.weights, roots),
+                            (&e.side.w, z),
+                            BATCH,
+                            l,
+                            g,
+                            (&mut *line_host, work),
+                            &mut line,
+                        )?
+                        .p_ddot
+                    }
+                    Contraction::Pc => {
+                        qd_pc_cubic_product(
+                            gpu,
+                            &f,
+                            integrals,
+                            (spare, sets),
+                            (&e.weights, roots),
+                            (&e.side.w, z),
+                            (BATCH, PC_FLOOR),
+                            l,
+                            g,
+                            (&mut *line_host, &mut *host_info, work, cubic_pool),
+                            &mut line,
+                            &mut *info,
+                        )?
+                        .p_ddot
+                    }
+                };
+                // None is asked for with no slot.
+                let asked = p_ddot.len();
+                p_ddot.copy_from_slice(&got[..asked]);
                 assert_eq!(g.len(), plen, "a line's product");
                 let end = line_end.take().expect("the line's end is home");
                 let (g, end) = download_at(gpu.stream(), &*g, (0, plen), end)?;
                 *line_end = Some(end);
-                lines.push(g);
+                lines.push((g, p_ddot.to_vec()));
                 Ok(())
             };
             macro_rules! build {
@@ -737,6 +792,121 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 &e.side.x_n[..],
             );
             let zcs = part(&bufs.zcs, 0, k * m2);
+            // A kept line handed again, `at` the next one's place.
+            #[allow(
+                clippy::type_complexity,
+                reason = "the lines and an end, spelled out once"
+            )]
+            fn again(
+                gpu: &GpuResources,
+                (lines, at): (&[(Vec<f64>, Vec<f64>)], &mut usize),
+                line_end: &mut Option<PinnedBuf<f64>>,
+                g: &mut PartMut<'_, f64>,
+                p_ddot: &mut [f64],
+            ) -> Status {
+                let (line, second) = &lines[*at];
+                *at += 1;
+                p_ddot.copy_from_slice(&second[..p_ddot.len()]);
+                let mut end = line_end.take().expect("the line's end is home");
+                end[..line.len()].copy_from_slice(line);
+                *line_end = Some(turn_read!(gpu.stream().upload(g, end)?)?);
+                Ok(())
+            }
+            if let Some(rates) = &e.side.rates {
+                let moving = (host_stacks.0, host_stacks.2, host_stacks.3, host_stacks.4);
+                macro_rules! dynamic {
+                    ($product:expr, $rates:expr, $parts:expr, $total:expr) => {
+                        qd_dynamic::body(
+                            &mut tenants,
+                            &f,
+                            manager,
+                            bases,
+                            held,
+                            build!(),
+                            (point, (&e.weights, (&mut *p.spare, sets))),
+                            (adjoint, first, stacks, zcs),
+                            (&[], $product),
+                            (&mut bufs.host, &mut bufs.chunk_host, &mut bufs.work),
+                            (pieces!(), &mut raw),
+                            &mut *p.relaxed,
+                            (&average, &each, &columns),
+                            (&e.side.w, &e.side.z),
+                            moving,
+                            $rates,
+                            &[],
+                            $parts.each_mut().map(|part| &mut part[..]),
+                            $total,
+                        )?
+                    };
+                }
+                let clock = Instant::now();
+                let sums = dynamic!(&mut cubic, &rates.library(), parts, &mut total);
+                println!("the dynamic body: {:.1} s", clock.elapsed().as_secs_f64());
+
+                // Zero rates, then the fixed-weight body.
+                let clock = Instant::now();
+                let still = body_probe::Rates {
+                    weights: DynamicWeights::new(STILL)?,
+                    ..rates.clone()
+                };
+                let empty = || (zeros(), vec![0.0; k.pow(3)]);
+                let ((mut held_still, mut its_total), (mut fixed, mut fixed_total)) =
+                    (empty(), empty());
+                let line_end = &mut bufs.line_end;
+                let mut at = 0;
+                #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
+                let kept = |gpu: &GpuResources,
+                            _: (&mut Sigma<'_>, &mut [f64]),
+                            _: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+                            g: &mut PartMut<'_, f64>,
+                            p_ddot: &mut [f64]|
+                 -> Status {
+                    again(gpu, (&lines, &mut at), line_end, g, p_ddot)
+                };
+                let _ = dynamic!(kept, &still.library(), held_still, &mut its_total);
+                let line_end = &mut bufs.line_end;
+                let mut at = 0;
+                let kept = |gpu: &GpuResources,
+                            _: (&mut Sigma<'_>, &mut [f64]),
+                            _: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+                            g: &mut PartMut<'_, f64>|
+                 -> Status {
+                    again(gpu, (&lines, &mut at), line_end, g, &mut [])
+                };
+                let _ = qd_body(
+                    &mut tenants,
+                    &f,
+                    manager,
+                    bases,
+                    held,
+                    build!(),
+                    (point, (&e.weights, (&mut *p.spare, sets))),
+                    (adjoint, first, stacks, zcs),
+                    (&[], kept),
+                    (&mut bufs.host, &mut bufs.chunk_host, &mut bufs.work),
+                    (pieces!(), &mut raw),
+                    &mut *p.relaxed,
+                    (&average, &each, &columns),
+                    (&e.side.w, &e.side.z, &e.zeta),
+                    host_stacks,
+                    &[],
+                    fixed.each_mut().map(|part| &mut part[..]),
+                    &mut fixed_total,
+                )?;
+                println!(
+                    "zero rates and the fixed: {:.1} s",
+                    clock.elapsed().as_secs_f64()
+                );
+                return Ok(Got {
+                    roots: roots_here,
+                    parts,
+                    total,
+                    sums,
+                    apart,
+                    summands: Vec::new(),
+                    still: vec![(held_still, its_total), (fixed, fixed_total)],
+                });
+            }
             let clock = Instant::now();
             let sums = qd_body(
                 &mut tenants,
@@ -747,7 +917,15 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 build!(),
                 (point, (&e.weights, (&mut *p.spare, sets))),
                 (adjoint, first, stacks, zcs),
-                (&[], cubic),
+                (
+                    &[],
+                    |gpu: &GpuResources,
+                     ends: (&mut Sigma<'_>, &mut [f64]),
+                     (h, b, c): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+                     g: &mut PartMut<'_, f64>| {
+                        cubic(gpu, ends, (h, b, c, None), g, &mut [])
+                    },
+                ),
                 (&mut bufs.host, &mut bufs.chunk_host, &mut bufs.work),
                 (pieces!(), &mut raw),
                 &mut *p.relaxed,
@@ -762,20 +940,16 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 
             // The sides' own calls, on the tenants the body left.
             let clock = Instant::now();
-            let mut kept = lines.iter();
+            let mut at = 0;
             let line_end = &mut bufs.line_end;
             #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
-            let again = |gpu: &GpuResources,
-                         _: (&mut Sigma<'_>, &mut [f64]),
-                         _: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-                         g: &mut PartMut<'_, f64>,
-                         _: &mut [f64]|
-             -> Status {
-                let mut end = line_end.take().expect("the line's end is home");
-                end[..plen].copy_from_slice(kept.next().expect("the body's lines"));
-                *line_end = Some(turn_read!(gpu.stream().upload(g, end)?)?);
-                Ok(())
-            };
+            let kept =
+                |gpu: &GpuResources,
+                 _: (&mut Sigma<'_>, &mut [f64]),
+                 _: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+                 g: &mut PartMut<'_, f64>,
+                 p_ddot: &mut [f64]|
+                 -> Status { again(gpu, (&lines, &mut at), line_end, g, p_ddot) };
             let [
                 e2,
                 e1,
@@ -802,7 +976,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 first,
                 (stacks.0, stacks.1, stacks.2, stacks.3, stacks.4, None),
                 zcs,
-                (&[], again),
+                (&[], kept),
                 (&mut bufs.host, &mut bufs.chunk_host, &mut bufs.work),
                 pieces!(),
                 &mut raw,
@@ -898,6 +1072,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 sums,
                 apart,
                 summands,
+                still: Vec::new(),
             })
         })?;
         *got.get_mut().expect("unpoisoned") = Some(seen);
@@ -1326,4 +1501,123 @@ fn the_qd_body_is_the_energies_term_i_and_its_sides_sum_at_equal_weights_pc() {
         return;
     }
     check(&Point::equal(), "qd_equal", 1);
+}
+
+/// The dynamic body's check (a), its W‴ control and zero rates (the
+/// module's "At dynamic weights"), SC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the inputs, zero rates, then each row's sum"
+)]
+fn the_dynamic_body_is_the_energies_term_i_and_at_zero_rates_the_fixed_body_sc() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let start = Instant::now();
+    let p = Point::dynamic();
+    let (k, at) = (0, "qd_dynamic");
+    let (qd, n) = (&p.qd[k], p.coordinates());
+    let (side, k3_mix) = dynamic_side(&p, k);
+    let k3_n = k3_at(&p, qd);
+    let mut extra = extra(&p, at, k);
+    extra.side = side;
+    let water = p.water_at(&vec![0.0; n], p.water.c.clone());
+    let plan = water::run_on(water, p.case.bases, Probe, extra);
+    let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
+    let got = got.expect("the probe ran");
+    println!("the plans: {:.1} s", start.elapsed().as_secs_f64());
+    let dim = p.roots.len() / p.weights.len();
+    for (r, (mine, theirs)) in got.roots.chunks(dim).zip(p.roots.chunks(dim)).enumerate() {
+        let overlap: f64 = mine.iter().zip(theirs).map(|(u, v)| u * v).sum();
+        assert!(
+            (overlap - 1.0).abs() < 1e-8,
+            "root {r}: the plan's is not the point's, overlap {overlap}"
+        );
+    }
+    let mut past = Vec::new();
+
+    // Zero rates against the fixed-weight body.
+    let [(still, its_total), (fixed, fixed_total)] = &got.still[..] else {
+        panic!("the plan ran both");
+    };
+    let mut bar = 0.0;
+    for (i, (mine, theirs)) in still.iter().zip(fixed).enumerate() {
+        let size = max_abs(theirs);
+        bar += SAME * size;
+        println!(
+            "zero rates: {} / {} {size:.6e} at its largest, off by {:.3e}",
+            DYNAMIC_NAMES[i],
+            NAMES[i],
+            max_abs_diff(mine, theirs)
+        );
+    }
+    let off = max_abs_diff(its_total, fixed_total);
+    println!(
+        "zero rates: the totals off by {off:.3e}, {:.4} of the bar {bar:.3e}, the largest {:.3e}",
+        off / bar,
+        max_abs(fixed_total)
+    );
+    if off > bar {
+        past.push(format!("zero rates: off {off:e}, past {bar:e}"));
+    }
+
+    // Check (a), along the total's rows.
+    let [a, b, c] = directions(&p);
+    let v = Reference::read_case(&format!("{at}_"), qd.contraction).direction;
+    let dirs = [a, b, c, unit(n)];
+    let set = format!("{at}_total");
+    let (shape, rows) = read_in(&set, &format!("{set}_sc.npy"));
+    assert_eq!(shape, [ROWS.len(), COLUMNS], "{set}_sc's rows");
+    let rows_extra = Manifest::read(&set).doc["record"]["sc"]["extra"]
+        .as_f64()
+        .expect("the rows' S");
+    let (asymmetry, body_asymmetry, body_rule) = got.sums;
+    println!(
+        "the product's raw asymmetry {asymmetry:.3e}, the sum's {body_asymmetry:.3e}, its sum \
+         over the atoms without k = 3 {body_rule:.3e}"
+    );
+    for (row, (&(i, j), line)) in ROWS.iter().zip(rows.chunks(COLUMNS)).enumerate() {
+        let d = [&dirs[i][..], &dirs[j][..], &v[..]];
+        let (n_side, mix) = (contract(&k3_n, d), contract(&k3_mix, d));
+        let mine = contract(&got.total, d) + n_side + mix;
+        let want = line[REFERENCE.0] - line[EIGENVALUE.0];
+        let bar = energies_bar(line, rows_extra);
+        let miss = mine - want;
+        let third = total::weight_third(
+            p.dynamic.expect("dynamic weights"),
+            (&p.energies, &p.mu[k], &p.responses.total),
+            d,
+        );
+        let table: Vec<String> = (DYNAMIC_NAMES.iter().zip(&got.parts))
+            .map(|(name, part)| format!("{name} {:+.6e}", body_probe::along(part, d)))
+            .collect();
+        println!(
+            "row {row}: {}, k3 of N {n_side:+.6e}, at the mix {mix:+.6e}",
+            table.join(", ")
+        );
+        let without = (miss - third).abs() / bar;
+        println!(
+            "row {row}: term (i) {mine:+.10e} against the energies' {want:+.10e}, off \
+             {miss:+.3e}, {:.4} of the bar {bar:.3e} (R(v) {:.1e}, the pair bound {:.1e}, S \
+             {rows_extra:.1e}); without the W‴ term {third:+.3e}, {without:.1} bars; the \
+             harness's own term (i) off by {:+.3e}",
+            miss.abs() / bar,
+            line[REFERENCE.1],
+            line[EIGENVALUE.1],
+            line[HARNESS.0] + line[HARNESS.1] - want
+        );
+        if miss.abs() > bar {
+            past.push(format!("row {row}: off {miss:e}, past {bar:e}"));
+        }
+        if row == PAIRS.len() && without <= CONTROL {
+            past.push(format!(
+                "row {row}: without the W‴ term {without:.1} bars off"
+            ));
+        }
+    }
+    println!("done in {:.1} s", start.elapsed().as_secs_f64());
+    assert!(past.is_empty(), "past their bars: {past:#?}");
 }

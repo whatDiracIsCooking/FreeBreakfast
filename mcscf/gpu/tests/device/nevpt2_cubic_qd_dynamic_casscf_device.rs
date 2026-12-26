@@ -55,7 +55,7 @@ use crate::nevpt2_cubic_qd_n_share_device::{at_point, functional};
 use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 
 use common::nevpt2_cubic::qd::b_shares;
-use common::nevpt2_cubic::qd::body_probe::{self, Rates, along};
+use common::nevpt2_cubic::qd::body_probe::{self, Rates, Side, along};
 use common::nevpt2_cubic::qd::point::{DYNAMIC, Point};
 use common::nevpt2_cubic::qd::rows_bar::rows_bar_of;
 use common::nevpt2_cubic::straight::TRIPLES;
@@ -217,6 +217,53 @@ fn moved(p: &Point, k: usize) -> Vec<f64> {
     rows.expect("each root's rows")
 }
 
+/// The roots' weights in the relaxed density of `p`'s state `k`, v = ρ +
+/// W′ᵀ b.
+fn mix(p: &Point, k: usize) -> Vec<f64> {
+    let (qd, r) = (&p.qd[k], p.weights.len());
+    let w1 = (p.dynamic.expect("a point at dynamic weights")).jacobian(&p.energies);
+    (0..r)
+        .map(|s| {
+            let back: f64 = (0..r).map(|q| w1[q + r * s] * p.mu[k][q]).sum();
+            qd.w[s + r * s] - back
+        })
+        .collect()
+}
+
+/// `p`'s state `k`'s call (the module's "Inputs") at `seen`.
+fn side(p: &Point, k: usize, seen: &Scalars) -> Side {
+    let (n, r) = (p.coordinates(), p.weights.len());
+    let t = ["sc", "pc"][k];
+    let mu = read_in(
+        "qd_dynamic_responses",
+        &format!("qd_dynamic_responses_mu_{t}.npy"),
+    )
+    .1;
+    let mut side = body_probe::sides(p, "qd_dynamic")[k].clone();
+    side.rates = Some(Rates {
+        weights: p.dynamic.expect("a point at dynamic weights"),
+        energies: seen.energies.clone(),
+        total: seen.total.clone(),
+        second: seen.second.clone(),
+        b: p.mu[k].iter().map(|m| -m).collect(),
+        a_second: seen.a_second.clone(),
+        p_dot: mu[..n * r].iter().map(|m| -m).collect(),
+        a_dot: vec![0.0; n * r],
+        gradients: seen.gradients.clone(),
+        moved: moved(p, k),
+    });
+    side
+}
+
+/// `p`'s state `k`'s CASSCF call at dynamic weights and its k = 3 at the
+/// mix, `(3 n_atom)³` (the module's "Inputs").
+pub(crate) fn dynamic_side(p: &Point, k: usize) -> (Side, Vec<f64>) {
+    let qd = &p.qd[k];
+    let z = [qd.z_o.clone(), qd.z_c.clone(), qd.theta.clone()];
+    let seen = scalars(p, z, &mix(p, k), None);
+    (side(p, k, &seen), seen.third)
+}
+
 /// Check (a) and the controls (the module's doc), SC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -235,17 +282,8 @@ fn the_qd_casscf_side_is_the_whole_paths_at_dynamic_weights_sc() {
     let k = 0;
     assert_eq!(p.qd[k].contraction, Contraction::Sc, "SC is the first");
     let qd = &p.qd[k];
-    let (n, r) = (p.coordinates(), p.weights.len());
-    let w1 = p
-        .dynamic
-        .expect("a point at dynamic weights")
-        .jacobian(&p.energies);
-    let mix: Vec<f64> = (0..r)
-        .map(|s| {
-            let back: f64 = (0..r).map(|q| w1[q + r * s] * p.mu[k][q]).sum();
-            qd.w[s + r * s] - back
-        })
-        .collect();
+    let r = p.weights.len();
+    let mix = mix(&p, k);
     let z = || [qd.z_o.clone(), qd.z_c.clone(), qd.theta.clone()];
     let seen = scalars(&p, z(), &mix, None);
     for root in 0..r {
@@ -260,20 +298,7 @@ fn the_qd_casscf_side_is_the_whole_paths_at_dynamic_weights_sc() {
             assert!(off <= PHASE * largest, "root {root}: {name} is {off:e} off");
         }
     }
-    let rows = moved(&p, k);
-    let mu = read_in("qd_dynamic_responses", "qd_dynamic_responses_mu_sc.npy").1;
-    let [mut side, _] = body_probe::sides(&p, "qd_dynamic");
-    side.rates = Some(Rates {
-        weights: p.dynamic.expect("a point at dynamic weights"),
-        energies: seen.energies.clone(),
-        total: seen.total.clone(),
-        second: seen.second.clone(),
-        b: p.mu[k].iter().map(|m| -m).collect(),
-        a_second: seen.a_second.clone(),
-        mu: mu[..n * r].to_vec(),
-        gradients: seen.gradients.clone(),
-        moved: rows,
-    });
+    let side = side(&p, k, &seen);
     let calls = vec![side];
     let got = body_probe::run(&p, calls, Vec::new());
     println!("the probe: {:.1} s", start.elapsed().as_secs_f64());
