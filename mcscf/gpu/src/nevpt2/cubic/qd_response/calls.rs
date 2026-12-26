@@ -80,7 +80,7 @@ pub(super) fn walk(
 ///
 /// # Errors
 /// The product's.
-pub(super) fn hessian_product(
+pub(super) fn qd_hessian_product(
     gpu: &GpuResources,
     at: At<'_>,
     sigma: &mut Sigma<'_>,
@@ -139,7 +139,7 @@ pub(super) fn hessian_product(
     clippy::type_complexity,
     reason = "the closure's arguments, spelled out as qd_body hands them"
 )]
-pub(super) fn cubic_product(
+pub(super) fn qd_cubic_product(
     gpu: &GpuResources,
     at: At<'_>,
     (spare, l, g): (

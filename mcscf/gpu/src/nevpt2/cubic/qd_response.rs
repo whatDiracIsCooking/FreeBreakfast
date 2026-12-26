@@ -59,7 +59,7 @@ use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::third_derivative::{Rotations, ThirdDerivative};
 use crate::zvector::rotating_pairs;
-use calls::{At, hessian_product, walk as walk_back};
+use calls::{At, qd_hessian_product, walk as walk_back};
 use parts::{Inputs as PartInputs, Tenants as PartTenants, parts};
 
 /// The GPU the body runs on.
@@ -493,7 +493,7 @@ pub fn qd_response(
     for start in (0..k).step_by(width) {
         let w = width.min(k - start);
         let gpu = held.gpu(GPU0);
-        let got = hessian_product(
+        let got = qd_hessian_product(
             gpu,
             at,
             &mut sigma,
