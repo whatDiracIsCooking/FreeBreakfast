@@ -1,5 +1,6 @@
 """A velocity-Verlet trajectory of carried steps over the release binary
-(#7119): `run`, `check`, `cold` and `table`.
+(#7119): `run`, `check`, `cold` and `table`; and `compare`, trajectories at
+other solver tolerances against the tightest one (#7123).
 
 Decapentaene SA2-CAS(10,10) on its upper QD state. Each step is
 `../step_redundancy/step.toml`, the ledger's carried step: its CASSCF starts
@@ -20,9 +21,12 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import re
+import shutil
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -155,6 +159,8 @@ def step_config(args, xyz: Path, output: Path, source: Path) -> dict:
         c["casscf"]["response_tolerance"] = args.response_tolerance
     if args.conv_tol_grad:
         c["casscf"]["conv_tol_grad"] = args.conv_tol_grad
+    if args.conv_tol:
+        c["casscf"]["conv_tol"] = args.conv_tol
     return c
 
 
@@ -164,6 +170,7 @@ def run_binary(args, config: dict, name: str, into: Path) -> None:
     workstation.run_config(
         "cuda", Path(args.binary).resolve(), path, into / f"{name}.log", args.commit
     )
+    time.sleep(args.pause)
 
 
 def read_gradient(run: Path) -> tuple[list[float], Vectors]:
@@ -183,6 +190,13 @@ def state_of(into: Path, n: int) -> dict:
     return json.loads((into / f"{label(n)}.state.json").read_text())
 
 
+def prune(run: Path) -> None:
+    """Drop a finished step's arrays that only a next step starts from."""
+    for p in run.glob("*.npy"):
+        if p.name not in ("gradient.npy", "nac.npy"):
+            p.unlink()
+
+
 def cmd_run(args) -> None:
     into = args.states / args.name
     into.mkdir(parents=True, exist_ok=True)
@@ -194,11 +208,15 @@ def cmd_run(args) -> None:
             "seed",
             "response_tolerance",
             "conv_tol_grad",
+            "conv_tol",
             "commit",
         )
     } | {"start": str(args.start), "converged": str(args.converged)}
     record = into / "trajectory.json"
-    if record.exists() and json.loads(record.read_text()) != settings:
+    # A record from before #7123 has no conv_tol: the default's.
+    if record.exists() and (
+        {"conv_tol": None} | json.loads(record.read_text()) != settings
+    ):
         sys.exit(f"{record} holds other settings: give another --name")
     record.write_text(json.dumps(settings, indent=1) + "\n")
 
@@ -229,6 +247,8 @@ def cmd_run(args) -> None:
             c["nevpt2_response"]["start"] = "input"
         if n >= CARRIED_FROM:
             c["casscf"]["earlier_input"] = str(into / label(n - 2))
+        # What a run that was cut short left behind.
+        shutil.rmtree(into / label(n), ignore_errors=True)
         run_binary(args, c, label(n), into)
         energies, g = read_gradient(into / label(n))
         if n:
@@ -246,7 +266,13 @@ def cmd_run(args) -> None:
             "x": x,
             "v": v,
         }
-        (into / f"{label(n)}.state.json").write_text(json.dumps(state) + "\n")
+        # The state marks the step done, so it lands whole and after its files.
+        part = into / f"{label(n)}.state.part"
+        part.write_text(json.dumps(state) + "\n")
+        os.sync()
+        part.rename(into / f"{label(n)}.state.json")
+        if args.prune and n >= CARRIED_FROM:
+            prune(into / label(n - 2))
         print(
             f"step {n}: V {potential:.10f} T {moving:.10f} E {potential + moving:.10f}"
         )
@@ -300,6 +326,39 @@ def cmd_cold(args) -> None:
         del c["casscf"]["response_tolerance"], c["nevpt2_response"]
         if not (into / name / "gradient.json").exists():
             run_binary(args, c, name, into)
+
+
+def cmd_again(args) -> None:
+    """The steps `--at` of the trajectory `--of` from its own stored states,
+    at this command's tolerances, each beside the original: the counts, and
+    the upper state's gradient against `--of`'s `cold` run, or against the
+    original where it has none."""
+    into, of = args.states / args.name, args.of
+    into.mkdir(parents=True, exist_ok=True)
+    print(
+        "| Step | Run | Macro | CASSCF J/K passes | Products | \\|g\\| at the end "
+        "| Steps' runs, s | Max \\|Δg\\| | Norm |"
+    )
+    print("|---:|---|---:|---:|---:|---:|---:|---:|---:|")
+    for n in args.at:
+        c = step_config(
+            args, of / f"{label(n)}.xyz", into / label(n), of / label(n - 1)
+        )
+        c["nevpt2_response"]["start"] = "input"
+        c["casscf"]["earlier_input"] = str(of / label(n - 2))
+        if not (into / label(n) / "gradient.json").exists():
+            run_binary(args, c, label(n), into)
+        cold = of / f"cold_{n:04d}"
+        _, g = read_gradient(cold if cold.exists() else of / label(n))
+        for where in (of, into):
+            r = counts(where, n)
+            error = moved(read_gradient(where / label(n))[1], -1.0, g)
+            print(
+                f"| {n} | {where.name} | {r['macro']} | {r['jk']} | {r['products']} "
+                f"| {r['norm_end']:.1e} | {r['runs_s']:.1f} "
+                f"| {max(abs(a) for q in error for a in q):.1e} "
+                f"| {math.sqrt(dot(error, error)):.1e} |"
+            )
 
 
 # ---------------------------------------------------------------- reading
@@ -429,9 +488,109 @@ def cmd_table(args) -> None:
     sys.exit(0 if fine else 1)
 
 
+class Trajectory:
+    """A trajectory's states, the upper state's gradients and shadow energies,
+    over its first `last` steps, or all of them."""
+
+    def __init__(self, into: Path, masses: list[float], last: int | None = None):
+        self.into, self.states = into, []
+        while (into / f"{label(len(self.states))}.state.json").exists():
+            if last is not None and len(self.states) > last:
+                break
+            self.states.append(state_of(into, len(self.states)))
+        self.last = len(self.states) - 1
+        self.dt = json.loads((into / "trajectory.json").read_text())["dt"] * FEMTOSECOND
+        self.g = [read_gradient(into / label(n))[1] for n in range(self.last + 1)]
+        self.shadow = shadow(masses, self.dt, self.states, self.g)
+
+
+def cmd_compare(args) -> None:
+    """The trajectories in `--runs` against the first, the tightest. All of
+    them move by one integrator from one start, so the difference of two
+    shadow energies at a step holds the solvers' errors and little of the
+    integrator's own residue, which is most of either one's scatter."""
+    names, _ = ledger.read_xyz(args.start)
+    masses = [MASSES[n] * DALTON for n in names]
+    first = Trajectory(args.runs[0], masses)
+    print(
+        "| Trajectory | Steps | Raw drift, hartree a step | Shadow drift, its standard "
+        "error | rms about it | Shadow less the tightest's: slope, standard error "
+        "| rms | At the last step | Largest move from the tightest's, bohr |"
+    )
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for into in args.runs:
+        t = Trajectory(into, masses, first.last)
+        base = Trajectory(args.runs[0], masses, t.last)
+        n = len(t.shadow)
+        spread = math.sqrt(n * (n * n - 1) / 12)  # of the index about its mean
+        raw, _ = slope([s["total"] for s in t.states])
+        drift, rest = slope(t.shadow)
+        gap = [a - b for a, b in zip(t.shadow, base.shadow, strict=True)]
+        off, left = slope(gap)
+        away = max(
+            math.dist(p, q)
+            for a, b in zip(t.states, base.states, strict=True)
+            for p, q in zip(a["x"], b["x"], strict=True)
+        )
+        print(
+            f"| {into.name} | {t.last} | {raw:.2e} | {drift:.2e} ± "
+            f"{rest / spread:.1e} | {rest:.1e} | {off:.2e} ± "
+            f"{left / spread:.1e} | {left:.1e} | {gap[-1]:.1e} "
+            f"| {away:.1e} |"
+        )
+    print(
+        "\n| Trajectory | Steps | Macro iterations | CASSCF J/K passes "
+        "| All J/K passes | Z-vector products | Sigmas: CASSCF, Z | Steps' runs, s "
+        "| A step: products, all J/K, s |"
+    )
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for into in args.runs:
+        t = Trajectory(into, masses, first.last)
+        rows = [counts(into, n) for n in range(CARRIED_FROM, t.last + 1)]
+        total = {
+            k: sum(r[k] for r in rows)
+            for k in ("macro", "jk", "jk_total", "casscf_sigmas", "z_sigmas", "runs_s")
+        }
+        products = [sum(r["products"][k] for r in rows) for k in range(3)]
+        print(
+            f"| {into.name} | {CARRIED_FROM} to {t.last} | {total['macro']} "
+            f"| {total['jk']} | {total['jk_total']} | {sum(products)} "
+            f"({' + '.join(map(str, products))}) | {total['casscf_sigmas']}, "
+            f"{total['z_sigmas']} | {total['runs_s']:.0f} "
+            f"| {sum(products) / len(rows):.1f}, {total['jk_total'] / len(rows):.0f}, "
+            f"{total['runs_s'] / len(rows):.1f} |"
+        )
+    print(
+        "\nA carried gradient's error, the upper state's, against `cold` at the same "
+        "geometry, and its work over a step's move:\n"
+    )
+    print("| Trajectory | Step | Max \\|Δg\\| | Norm | Work, hartree | Its bound |")
+    print("|---|---:|---:|---:|---:|---:|")
+    for into in args.runs:
+        for p in sorted(into.glob("cold_*/gradient.json")):
+            n = int(p.parent.name.removeprefix("cold_"))
+            _, cold = read_gradient(p.parent)
+            _, warm = read_gradient(into / label(n))
+            state = state_of(into, n)
+            error = moved(warm, -1.0, cold)
+            dt = args.dt * FEMTOSECOND
+            norm = math.sqrt(dot(error, error))
+            path = dt * math.sqrt(dot(state["v"], state["v"]))
+            largest, work = (
+                max(abs(a) for q in error for a in q),
+                dot(error, state["v"]),
+            )
+            print(
+                f"| {into.name} | {n} | {largest:.1e} | {norm:.1e} | {dt * work:.1e} "
+                f"| {norm * path:.1e} |"
+            )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("run", "check", "cold", "table"))
+    parser.add_argument(
+        "command", choices=("run", "check", "cold", "table", "compare", "again")
+    )
     parser.add_argument("--states", type=Path, default=HERE / "states")
     parser.add_argument("--name", default="base")
     parser.add_argument("--start", type=Path, default=LEDGER / "moved.xyz")
@@ -447,8 +606,19 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=7119)
     parser.add_argument("--response-tolerance", type=float)
     parser.add_argument("--conv-tol-grad", type=float)
+    parser.add_argument("--conv-tol", type=float)
+    parser.add_argument(
+        "--pause", type=float, default=0.0, help="seconds between two holds, besides"
+    )
+    parser.add_argument(
+        "--prune", action="store_true", help="run: keep the last two steps' arrays only"
+    )
     parser.add_argument("--h", type=float, default=0.01, help="check: bohr")
     parser.add_argument("--at", type=int, nargs="*", default=[2, 21, 40])
+    parser.add_argument(
+        "--runs", type=Path, nargs="*", help="compare: directories, the tightest first"
+    )
+    parser.add_argument("--of", type=Path, help="again: a trajectory's directory")
     parser.add_argument("--binary", default=str(workstation.binary_of("cuda")))
     parser.add_argument(
         "--commit", help="the binary's commit (default this checkout's)"
@@ -462,7 +632,11 @@ def main() -> None:
         "check": cmd_check,
         "cold": cmd_cold,
         "table": cmd_table,
+        "compare": cmd_compare,
+        "again": cmd_again,
     }
+    if args.of:
+        args.of = args.of.resolve()
     commands[args.command](args)
 
 
