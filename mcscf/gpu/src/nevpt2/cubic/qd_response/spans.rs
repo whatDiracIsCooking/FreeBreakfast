@@ -357,8 +357,10 @@ pub struct Host {
     pub(super) raw: HeapBuf<f64>,
     pub(super) total: HeapBuf<f64>,
     pub(super) next: HeapBuf<f64>,
-    /// At dynamic weights each root's D_x g_r, empty at fixed ones.
+    /// At dynamic weights each root's D_x g_r and [B, K(Z)], empty at
+    /// fixed ones.
     pub(super) moved: HeapBuf<f64>,
+    pub(super) b_turned: HeapBuf<f64>,
 }
 
 impl Host {
@@ -403,6 +405,7 @@ impl Host {
             total: heap(x3),
             next: heap(x3),
             moved: heap(if dynamic { r * x * per } else { 0 }),
+            b_turned: heap(if dynamic { q * m2 } else { 0 }),
         }
     }
 }

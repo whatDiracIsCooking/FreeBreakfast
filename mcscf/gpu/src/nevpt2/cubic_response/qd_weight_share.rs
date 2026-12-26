@@ -63,7 +63,8 @@ pub struct Moving<'a> {
 /// over the k coordinates, `m` the weights' and `(z_o, z_c, theta)` the
 /// held multipliers, Z over [`Pairs`]' packed order, z every root's full
 /// layout and Θ every pair r < s, s inner; `sigma`, `sets`, `scratch`,
-/// `b_line` and the host end as [`rho_share`] takes them.
+/// `b_line` and the host end as [`rho_share`] takes them, and `b_dot`
+/// [B, K(Z)], B's size.
 ///
 /// # Errors
 /// [`rho_share`]'s; [`Pairs::new`]'s.
@@ -83,6 +84,7 @@ pub struct Moving<'a> {
     eq!(z_c.len(), roots.len()) && eq!(2 * theta.len(), rho.len() * (rho.len() - 1)),
     "z is every root's full layout and Θ every pair"
 )]
+#[debug_requires(eq!(b_dot.len(), b_mo.len()), "[B, K(Z)] is B's size")]
 #[allow(
     clippy::too_many_arguments,
     reason = "rho_share's, the shares, the weights' and the multipliers"
@@ -102,7 +104,7 @@ pub fn qd_weight_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     m: &Moving<'_>,
     (z_o, z_c, theta): (&[f64], &[f64], &[f64]),
     (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet<'_>, &DeviceStringSet<'_>)),
-    (scratch, b_line): (&mut PartMut<'_, f64>, &mut [f64]),
+    (scratch, b_line, b_dot): (&mut PartMut<'_, f64>, &mut [f64], &mut [f64]),
     host: &mut Option<H>,
 ) -> Result<QdRhoShare> {
     let (n_mo, r, count) = (f.n_mo(), rho.len(), z_o.len());
@@ -144,7 +146,7 @@ pub fn qd_weight_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let mut h_dot = vec![0.0; m2];
     commutator(n_mo, 1.0, h_mo, &turn, &mut h_dot);
     let fits = b_mo.len() / m2;
-    let mut b_dot = vec![0.0; b_mo.len()];
+    b_dot.fill(0.0);
     let at = |i: usize, j: usize| fits * (j + n_mo * i);
     for l in 0..n_mo {
         for j in 0..n_mo {
@@ -177,7 +179,7 @@ pub fn qd_weight_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             f,
             (h_mo, b_mo),
             ((roots, n_det), &one),
-            (&h_dot, &b_dot, &c_dot),
+            (&h_dot, &*b_dot, &c_dot),
             (&mut *sigma, sets),
             (&mut *scratch, &mut *b_line),
             host,

@@ -196,3 +196,31 @@ steps not named take under 0.5 s each.
 - At C2v formaldehyde (STO-3G / cc-pVDZ-JKFIT, CAS(4,3), two roots at
   (0.6, 0.4), state 0) the cubic runs in 292 s, no product line's own lift
   refusing it, its sum over the atoms 1.9e-9.
+
+## The SC-QD cubic at dynamic weights, by step
+
+`examples/qd_nevpt2_dw_cubic.toml`, the same molecule, sets and state at
+β = 3 (converged weights 0.489, 0.406, 0.106), the debug binary on an RTX
+3080, 2026-12-26 (#5254), one run, 1023.6 s of execute on a box three
+other builds shared. The steps not named take under 0.4 s each.
+
+| Step | Seconds |
+|---|---|
+| `nevpt2_cubic_response` | 738.6 |
+| `casscf_cubic_roots` | 197.5 |
+| `nevpt2_hessian_response` | 56.6 |
+| `df_hessian` | 17.2 |
+| `df_cubic` | 7.8 |
+| `nevpt2_eigenvector_response` | 2.0 |
+| `nevpt2_cubic_skeleton` | 1.4 |
+| `nevpt2_hessian_skeleton` | 1.2 |
+| `casscf_hessian_response` | 0.5 |
+
+- The total misses the directional reference by 4.2e-8, 5.3e-8 and 5.5e-8
+  on its three rows, bars 9.9e-5, 9.6e-5 and 1.1e-5. Without `term_eigen`
+  it misses by 7.4, 10.3 and 1048 bars; without the W‴ term the third row,
+  the one that sees it, misses by 202.
+- The sum over the atoms is 1.5e-8 hartree/bohr³, under 1e-7.
+- max |μ^A| is 0.306, max |Θ^A| 0.881 and max |z^c,A| 0.312; the
+  divisions' rates φ 0.176, χ 0.294 and θ 0.253.
+@@ZERO@@
