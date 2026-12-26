@@ -15,6 +15,7 @@ mod caspt2_classes_device;
 mod caspt2_couplings_device;
 mod caspt2_fock_device;
 mod caspt2_heff_device;
+mod caspt2_hexs_device;
 mod caspt2_ipea_device;
 mod caspt2_multistate_device;
 mod caspt2_open_shell_device;

@@ -1,7 +1,8 @@
 //! The oracle's cases of `tests/data/caspt2/` on the host and on GPU 0,
 //! shared by the `caspt2_*_device.rs` modules: the closed- and
-//! open-shell manifests (`manifest_of`) and the RAS goldens' (`raspt2/`,
-//! [`RAS_CASES`], each with its spec), each case's h, B, f, E0, B
+//! open-shell manifests (`manifest_of`), the RAS goldens' (`raspt2/`,
+//! [`RAS_CASES`], each with its spec) and the core-excited ones' (`hexs/`,
+//! [`HEXS_CASES`]), each case's h, B, f, E0, B
 //! blocks, F^I, CI vector and dm1 to dm3 on the host, dm4f by
 //! `fb_ci::rdm::rdm4_f` over the state's f_tu, the [`Inputs`] over them,
 //! the oracle's labels as PC's (`relabel`), a reference's roots on the host
@@ -24,7 +25,9 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scra
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, syevd_lwork};
 use fb_core_gpu::testing;
 use fb_mcscf::caspt2::state::{Reference, Results, Spans};
-use fb_mcscf::caspt2::{Canonical, Inputs, Options, Shift, Solution, Space, solve, solve_scratch};
+use fb_mcscf::caspt2::{
+    Canonical, Inputs, Options, Refilling, Shift, Solution, Space, solve, solve_scratch,
+};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::sc::Class;
 use fb_mcscf::{casci, ras};
@@ -60,6 +63,18 @@ pub(crate) const RAS_CASES: [&str; 6] = [
 ];
 /// The RAS goldens' manifest, under `tests/data/caspt2/`.
 pub(crate) const RAS_MANIFEST: &str = "raspt2/raspt2.json";
+
+/// The core-excited goldens' RASPT2 cases with arrays
+/// (`hexs/hexs.json`): each molecule's lowest root at its own minimum, and
+/// the second root of its four-root average.
+pub(crate) const HEXS_CASES: [&str; 4] = [
+    "h2o_631g_hexs114_ss_pt2",
+    "nh3_str2_631g_hexs114_ss_pt2",
+    "h2o_631g_hexs114_sa4_pt2",
+    "nh3_str2_631g_hexs114_sa4_pt2",
+];
+/// The core-excited goldens' manifest, under `tests/data/caspt2/`.
+pub(crate) const HEXS_MANIFEST: &str = "hexs/hexs.json";
 
 /// The oracle's manifest.
 pub(crate) fn manifest() -> serde_json::Value {
@@ -161,6 +176,8 @@ pub(crate) struct Case {
     pub(crate) dir: String,
     /// A RAS case's spec; none over a CAS, the RAS control's among them.
     pub(crate) ras: Option<ras::Spec>,
+    /// What its [`Inputs`] do with the core-refilling functions.
+    pub(crate) refilling: Refilling,
     pub(crate) space: Space,
     pub(crate) canonical: Canonical,
     pub(crate) e0: f64,
@@ -194,6 +211,45 @@ impl Case {
     /// The RAS goldens' case `name` ([`RAS_CASES`]).
     pub(crate) fn ras(name: &'static str) -> Case {
         Case::read_in(RAS_MANIFEST, name)
+    }
+
+    /// The core-excited goldens' case `name` ([`HEXS_CASES`]), its record
+    /// the case's with the root's its arrays are of.
+    pub(crate) fn hexs(name: &'static str) -> Case {
+        let manifest = manifest_of(HEXS_MANIFEST);
+        let mut c = manifest["cases"][name].clone();
+        let at = c["arrays_root"].as_u64().expect("arrays_root") as usize;
+        let root = c["roots"][at].as_object().expect("the root").clone();
+        let record = c.as_object_mut().expect("a record");
+        record.extend(root);
+        record.insert("shifts".into(), manifest["shifts"].clone());
+        let dir = format!("caspt2/hexs/{name}");
+        let e0 = c["e0"].as_f64();
+        Case::of(
+            (name, "hexs/"),
+            &c,
+            npy(&dir, "fock"),
+            npy(&dir, "ci"),
+            e0,
+            None,
+        )
+    }
+
+    /// 1 for each of the `d` functions of `class`'s PC basis the oracle
+    /// keeps, 0 for one it strikes, whose row of its metric is zero; every
+    /// one where the case strikes none.
+    pub(crate) fn kept(&self, class: Class, d: usize) -> Vec<f64> {
+        if self.record["struck"].is_null() || class == Class::Sijrs {
+            return vec![1.0; d];
+        }
+        let metric = npy(&self.dir, &format!("metric_{class:?}"));
+        assert_eq!(metric.len(), d * d, "{}: {class:?}'s metric", self.name);
+        let mut kept = vec![0.0; d];
+        for (k, row) in metric.chunks(d).enumerate() {
+            let at = relabel(class, self.space.counts.act, k);
+            kept[at] = f64::from(u8::from(row.iter().any(|&x| x != 0.0)));
+        }
+        kept
     }
 
     /// Manifest `document`'s case `name`, its arrays beside the manifest.
@@ -326,6 +382,7 @@ impl Case {
             name,
             dir: format!("caspt2/{under}{name}"),
             ras,
+            refilling: Refilling::default(),
             space,
             canonical,
             e0,
@@ -383,8 +440,9 @@ fn prefix(document: &str) -> &str {
         .map_or("", |(dir, _)| &document[..=dir.len()])
 }
 
-/// The RAS spec of record `c`: its `ras`, `nelecas`, `max_holes` and
-/// `max_electrons`, a limit given for a non-empty subspace alone.
+/// The RAS spec of record `c`: its `ras`, `nelecas`, `min_holes` where it
+/// has one, `max_holes` and `max_electrons`, an upper limit given for a
+/// non-empty subspace alone.
 pub(crate) fn spec_of(c: &serde_json::Value) -> ras::Spec {
     let size = |key: &str| c[key].as_u64().expect(key) as usize;
     let at = |v: &serde_json::Value, k: usize| v[k].as_u64().expect("a count") as usize;
@@ -392,7 +450,8 @@ pub(crate) fn spec_of(c: &serde_json::Value) -> ras::Spec {
     let nelec = (at(&c["nelecas"], 0), at(&c["nelecas"], 1));
     let holes = (ras[0] > 0).then(|| size("max_holes"));
     let electrons = (ras[2] > 0).then(|| size("max_electrons"));
-    ras::Spec::new(ras, nelec, (0, holes), electrons).expect("the record's spec")
+    let least = c["min_holes"].as_u64().unwrap_or(0) as usize;
+    ras::Spec::new(ras, nelec, (least, holes), electrons).expect("the record's spec")
 }
 
 /// B (`(Q, p, q)` Fortran) and h (`m × m` Fortran) of `m` orbitals and
@@ -507,6 +566,7 @@ impl OnCard {
             dm3: whole(dm3, case.rdms[2].len()),
             dm4f: self.dm4f.as_ref().map(|d| whole(d, d.len())),
             ras: case.ras,
+            refilling: case.refilling,
         }
     }
 }
@@ -730,6 +790,40 @@ impl Raw {
         }
     }
 
+    /// The core-excited goldens' reference `name`, its roots in block
+    /// order and their energies.
+    pub(crate) fn hexs(name: &str) -> Raw {
+        let c = &manifest_of(HEXS_MANIFEST)["cases"][name];
+        let size = |key: &str| c[key].as_u64().expect(key) as usize;
+        let frozen = size("nfrozen");
+        let spec = spec_of(c);
+        let dir = format!("caspt2/hexs/{name}");
+        let energies = numbers(&c["energies"]);
+        // ci_ras's npy is (r, k) in Fortran order.
+        let ci = npy(&dir, "ci_ras");
+        let n = energies.len();
+        let rows = ci.len() / n;
+        Raw {
+            space: Space {
+                counts: Counts {
+                    aux: size("naux"),
+                    core: size("ncore") - frozen,
+                    act: size("nact"),
+                    virt: size("nvirt"),
+                },
+                frozen,
+            },
+            h: npy(&dir, "h1"),
+            b: npy(&dir, "b"),
+            ci: (0..n * rows)
+                .map(|k| ci[k / rows + n * (k % rows)])
+                .collect(),
+            energies,
+            electrons: spec.nelec(),
+            ras: Some(spec),
+        }
+    }
+
     /// The reference with root `k` alone.
     pub(crate) fn root(&self, k: usize) -> Raw {
         let rows = self.ci.len() / self.energies.len();
@@ -786,6 +880,17 @@ impl Raw {
 pub(crate) fn state(
     gpu: &GpuResources,
     raw: &Raw,
+    at: (Shift, f64),
+    tolerance: f64,
+) -> Result<Vec<Results>> {
+    state_with(gpu, raw, Refilling::default(), at, tolerance)
+}
+
+/// [`state`] with the core-refilling functions as `refilling` says.
+pub(crate) fn state_with(
+    gpu: &GpuResources,
+    raw: &Raw,
+    refilling: Refilling,
     (shift, ipea): (Shift, f64),
     tolerance: f64,
 ) -> Result<Vec<Results>> {
@@ -860,7 +965,7 @@ pub(crate) fn state(
         ..Options::default()
     };
     let mut results = vec![Results::default(); roots];
-    spans.carve(&lease).roots(
+    spans.refilling(refilling).carve(&lease).roots(
         gpu,
         &reference,
         (&sets[0], &sets[1]),

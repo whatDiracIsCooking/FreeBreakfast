@@ -421,7 +421,7 @@ fn miss(got: &[f64], want: &[f64]) -> (f64, f64) {
 
 /// σ both ways at each of `cases` against its oracle's, per tuple or
 /// (`pm`) a paired class's side in its ± coordinates.
-fn against_the_oracle(cases: impl IntoIterator<Item = Case>, pm: bool) {
+pub(crate) fn against_the_oracle(cases: impl IntoIterator<Item = Case>, pm: bool) {
     each_pair(cases, |case, _, (bp, bq), run| {
         let (name, c) = (case.name, case.space.counts);
         let dir = &case.dir;
@@ -447,17 +447,17 @@ fn against_the_oracle(cases: impl IntoIterator<Item = Case>, pm: bool) {
     });
 }
 
-/// The identity basis of `class` over `n` active orbitals: its raw
-/// functions, Sijrs's its own.
-fn identity(class: Class, n: usize) -> Basis {
+/// The identity basis of `class` at `case`: its raw functions, a struck
+/// one's column zero, Sijrs's its own.
+fn identity(class: Class, case: &Case) -> Basis {
     let d = if class == Class::Sijrs {
         1
     } else {
-        pc_basis(class, n)
+        pc_basis(class, case.space.counts.act)
     };
     let mut u = vec![0.0; d * d];
-    for k in 0..d {
-        u[k * (d + 1)] = 1.0;
+    for (k, x) in case.kept(class, d).into_iter().enumerate() {
+        u[k * (d + 1)] = x;
     }
     Basis {
         class,
@@ -486,7 +486,7 @@ pub(crate) fn at_unit_against_the_oracle(cases: impl IntoIterator<Item = Case>) 
         let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
         for (p, q) in PAIRS {
-            let (ip, iq) = (identity(p, n), identity(q, n));
+            let (ip, iq) = (identity(p, &case), identity(q, &case));
             let h = factors(&budget, &gpu, (p, q), &inputs, (&ip, &iq));
             for (to, from) in [(p, q), (q, p)] {
                 let probe = to_pc(from, &case, &npy(&case.dir, &format!("probe_{from:?}")));

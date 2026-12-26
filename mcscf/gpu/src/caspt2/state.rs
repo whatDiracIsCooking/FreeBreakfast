@@ -63,8 +63,9 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::sigma_it::basis;
 use super::{
-    CLASSES, Canonical, FockBlock, Inputs, Options, Shift, Solution, Space, block_diagonal,
-    canonicalize, canonicalize_scratch, fock, fock_host_len, fock_scratch, solve, solve_scratch,
+    CLASSES, Canonical, FockBlock, Inputs, Options, Refilling, Shift, Solution, Space,
+    block_diagonal, canonicalize, canonicalize_scratch, fock, fock_host_len, fock_scratch, solve,
+    solve_scratch,
 };
 use crate::nevpt2::integrals::MoBlocks;
 use crate::{OP_N, OP_T, casci, ras};
@@ -124,6 +125,7 @@ pub struct Spans {
     /// A RAS reference's spec and its extended space's dimension, the
     /// rows its RDMs walk.
     ras: Option<(ras::Spec, usize)>,
+    refilling: Refilling,
     /// The roots.
     roots: usize,
     /// F^I, f, the canonical f, Rᵀ F^I R, C (the identity, then R) and R.
@@ -184,8 +186,9 @@ impl Spans {
     /// space").
     ///
     /// # Errors
-    /// [`Spans::new`]'s, and the space's refusals
-    /// ([`casci::determinants`]').
+    /// [`Spans::new`]'s, the space's refusals
+    /// ([`casci::determinants`]'), and `Unsupported` naming `min_holes` and
+    /// `max_holes` for `min_holes` above 0 and below `max_holes`.
     #[debug_requires(le!(1, space.counts.act), "an active space")]
     #[debug_requires(
         eq!(spec.ras().iter().sum::<usize>(), space.counts.act),
@@ -252,6 +255,7 @@ impl Spans {
             space,
             dim,
             ras,
+            refilling: Refilling::default(),
             roots,
             squares: [(); 6].map(|()| device.span(m * m)),
             rotated: device.span(m * m * q),
@@ -270,6 +274,13 @@ impl Spans {
             host_info: pinned.span(2),
             host_gamma: pinned.span(a * a),
         })
+    }
+
+    /// The same tenants with the core-refilling functions as `refilling`
+    /// says, projected out without it.
+    #[must_use]
+    pub fn refilling(self, refilling: Refilling) -> Spans {
+        Spans { refilling, ..self }
     }
 
     /// The tenants of `scratch` on gpu0, carved once a body by
@@ -307,6 +318,7 @@ impl Spans {
         Body {
             space: self.space,
             ras: self.ras.map(|(spec, _)| spec),
+            refilling: self.refilling,
             inactive,
             f,
             canonical,
@@ -399,8 +411,19 @@ impl Tenants<'_> {
 /// space").
 ///
 /// # Errors
-/// The space's refusals ([`casci::determinants`]').
+/// `Unsupported` naming `min_holes` and `max_holes` for a core-excited
+/// space of more than one number of holes, whose functions have
+/// determinants on both sides of `min_holes` (`docs/caspt2.md`, "The
+/// classes"); the space's refusals ([`casci::determinants`]').
 pub(super) fn restricted_dimensions(spec: &ras::Spec) -> Result<[usize; 2]> {
+    let (least, most) = (spec.min_holes(), spec.max_holes());
+    if least > 0 && least < most {
+        return Err(Error::unsupported(format!(
+            "caspt2: a reference with min_holes = {least} below max_holes = {most}: a first-order \
+             function has determinants on both sides of min_holes, so none can be projected out \
+             whole; give min_holes = max_holes"
+        )));
+    }
     let (_, spaces) = casci::determinants(spec.ras().iter().sum(), spec.nelec(), Some(spec))?;
     let (over, extended) =
         spaces.ok_or_else(|| Error::config("caspt2: the RAS spec makes no restricted space"))?;
@@ -413,6 +436,7 @@ pub(super) struct Body<'a> {
     space: Space,
     /// A RAS reference's spec, F̂′'s subspaces.
     ras: Option<ras::Spec>,
+    refilling: Refilling,
     /// F^I, f, the canonical f, Rᵀ F^I R, C (the identity, then R) and R.
     inactive: DeviceScratch<'a, f64>,
     f: DeviceScratch<'a, f64>,
@@ -701,6 +725,7 @@ impl Body<'_> {
             dm3: part(&self.dm3, 0, self.dm3.len()),
             dm4f: Some(part(&self.dm4f, 0, self.dm4f.len())),
             ras: self.ras,
+            refilling: self.refilling,
         };
         let solved = solve(
             gpu,
@@ -763,6 +788,7 @@ impl Body<'_> {
             dm3: part(&self.dm3, 0, self.dm3.len()),
             dm4f: Some(part(&self.dm4f, 0, self.dm4f.len())),
             ras: self.ras,
+            refilling: self.refilling,
         };
         super::couplings(
             gpu,

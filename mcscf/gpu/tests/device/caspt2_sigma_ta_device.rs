@@ -195,12 +195,13 @@ fn solved(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs
     }
 }
 
-/// The identity basis of `class`.
-fn identity(class: Class, n: usize) -> Solved {
-    let d = basis(class, n);
+/// The identity basis of `class` at `case`, a struck function's column
+/// zero.
+fn identity(class: Class, case: &Case) -> Solved {
+    let d = basis(class, case.space.counts.act);
     let mut u = vec![0.0; d * d];
-    for k in 0..d {
-        u[k * (d + 1)] = 1.0;
+    for (k, x) in case.kept(class, d).into_iter().enumerate() {
+        u[k * (d + 1)] = x;
     }
     Solved {
         class,
@@ -464,9 +465,9 @@ fn sigma_ta_is_the_oracles_block() {
 /// block, at U = 1 and, `in_bases`, in the classes' bases.
 pub(crate) fn oracle_blocks(cases: impl IntoIterator<Item = Case>, in_bases: bool) {
     each_pair(cases, |case, _, pair, (sl, su), run| {
-        let (name, n) = (case.name, case.space.counts.act);
+        let name = case.name;
         let dir = &case.dir;
-        let (il, iu) = (identity(sl.class, n), identity(su.class, n));
+        let (il, iu) = (identity(sl.class, case), identity(su.class, case));
         for (toward, bf, bt) in [(Toward::Lower, su, sl), (Toward::Upper, sl, su)] {
             let (from, to) = (bf.class, bt.class);
             let probe = to_pc(from, case, &npy(dir, &format!("probe_{from:?}")));
