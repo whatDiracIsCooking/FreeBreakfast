@@ -1771,18 +1771,26 @@ fn check(plan: &Plan<Run>) {
 }
 
 /// The SA-2 (`0`) or the skew SA-3 (`1`) plan with its combinations,
-/// built once for the binary for its slow cases. The gate's pairs run in a
-/// plan of their own without the combinations, the cost.
+/// built once for the binary: every case that reads it is slow.
 fn shared(at: usize) -> &'static Plan<Run> {
     static PLANS: [OnceLock<Plan<Run>>; 2] = [OnceLock::new(), OnceLock::new()];
     PLANS[at].get_or_init(|| run([formaldehyde, skew][at](), true))
 }
 
 /// H₂CO SA-2: both ordered pairs against PySCF's DF couplings.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the plan's solves; `fb-steps`'
+/// `casscf_nac_device.rs`'
+/// `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric`, which
+/// holds the numerator, the CSF term and their total to PySCF's, is its
+/// fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sa2_coupling_densities_match_pyscf() {
-    check(&run(formaldehyde(), false));
+    if fast_tests() {
+        return;
+    }
+    check(shared(0));
 }
 
 /// The skew H₂CO SA-3: all six ordered pairs against PySCF's DF couplings.
