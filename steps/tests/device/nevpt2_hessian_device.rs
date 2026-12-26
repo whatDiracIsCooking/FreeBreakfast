@@ -1842,7 +1842,8 @@ fn the_pc_qd_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_referen
 /// metric's largest eigenvalue: refused `Numerical` by the product, naming
 /// the state, the class, its kept, under 1e-10, and the `pc_floor` of
 /// 1e-10 that cuts it.
-/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
+/// Slow:
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative, the PC-QD chain through the product whose
 /// walks refuse it.
 #[test]
