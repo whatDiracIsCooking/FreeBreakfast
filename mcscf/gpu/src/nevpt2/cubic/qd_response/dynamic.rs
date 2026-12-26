@@ -121,7 +121,7 @@ impl Dynamic<'_> {
                 (at_roots, &one),
                 directions,
                 (&mut *sigma, sets),
-                &mut *scratch,
+                (&mut *scratch, &mut host.b_line),
                 end,
             )?;
             expand(rows, x, (per, |c, l| share.rows[c * per + l]), moved);
@@ -144,7 +144,7 @@ impl Dynamic<'_> {
             &moving,
             (z_o, z_c, theta),
             (sigma, sets),
-            scratch,
+            (scratch, &mut host.b_line),
             end,
         )
     }

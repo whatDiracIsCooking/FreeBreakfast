@@ -193,6 +193,7 @@ fn moved(p: &Point, k: usize) -> Vec<f64> {
     }
     let rows = at_point(p, &p.qd[k], ny, |card| {
         let (need, pinned) = rho_share_scratch(card.spans, f.counts.act, nr);
+        let mut b_line = vec![0.0; p.b_mo.len()];
         let mut scratch = card.budget.device::<f64>(0, need);
         let mut host = Some(card.budget.pinned::<f64>(0, pinned));
         let mut rows = Vec::new();
@@ -206,7 +207,7 @@ fn moved(p: &Point, k: usize) -> Vec<f64> {
                 ((&p.roots, ny / nr), &rho),
                 (&h_dot, &b_dot, &c_dot),
                 (&mut *card.sigma, card.sets),
-                &mut part_mut(&mut scratch, 0, need),
+                (&mut part_mut(&mut scratch, 0, need), &mut b_line),
                 &mut host,
             )?;
             rows.extend(share.rows);

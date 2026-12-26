@@ -73,6 +73,7 @@ fn built(p: &Point) -> (Vec<f64>, Vec<f64>) {
         let (need, pinned, work) = qd_sc_hessian_product_scratch(&f, card.spans, nr, n3, BATCH)?;
         let (rows_need, rows_host) = qd_weight_rows_scratch(card.spans, f.counts.act, nr);
         let need = need.max(rows_need);
+        let mut b_line = vec![0.0; p.b_mo.len()];
         let mut scratch = budget.device::<f64>(0, need);
         let mut host = Some(budget.pinned::<f64>(0, pinned.max(len).max(rows_host)));
         let mut work = vec![0.0; work];
@@ -115,7 +116,7 @@ fn built(p: &Point) -> (Vec<f64>, Vec<f64>) {
             &got.p_dot,
             (&qd.z_o, &qd.z_c),
             (&mut *card.sigma, card.sets),
-            &mut part_mut(&mut scratch, 0, need),
+            (&mut part_mut(&mut scratch, 0, need), &mut b_line),
             &mut host,
         )?;
         fb_core::error_handling::Result::Ok((got.p_dot, omega))

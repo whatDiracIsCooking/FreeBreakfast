@@ -108,7 +108,8 @@ struct Rows {
 /// weights `rho`, a value a root of either sign, along the k
 /// coordinates' MO tangents `(h_dot, b_dot, c_dot)`, ċ raw, every root's;
 /// all on the host. `sigma` is a spare over `sets`, whose integrals this
-/// rewrites; `scratch` and the host end hold [`rho_share_scratch`]'s.
+/// rewrites; `scratch` and the host end hold [`rho_share_scratch`]'s, and
+/// `b_line` each stencil point's B, one after another.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under
@@ -122,6 +123,7 @@ struct Rows {
     eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(b_mo.len(), f.counts.aux * h_mo.len()),
     "h is n_mo² and B n_aux n_mo²"
 )]
+#[debug_requires(eq!(b_line.len(), b_mo.len()), "the line's B is the point's size")]
 #[debug_requires(
     eq!(roots.len() % n_det, 0)
         && eq!(rho.len() * n_det, roots.len()),
@@ -139,7 +141,7 @@ struct Rows {
 )]
 #[allow(
     clippy::too_many_arguments,
-    reason = "the integrals, the roots and ρ, the directions, the CI, the scratch and the host end"
+    reason = "the integrals, the roots and ρ, the directions, the CI, the scratch, the line's B and the host end"
 )]
 #[allow(
     clippy::disallowed_macros,
@@ -161,7 +163,7 @@ pub fn rho_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     ((roots, n_det), rho): ((&[f64], usize), &[f64]),
     (h_dot, b_dot, c_dot): (&[f64], &[f64], &[f64]),
     (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet<'_>, &DeviceStringSet<'_>)),
-    scratch: &mut PartMut<'_, f64>,
+    (scratch, b_line): (&mut PartMut<'_, f64>, &mut [f64]),
     host: &mut Option<H>,
 ) -> Result<QdRhoShare> {
     let (m, c) = (f.n_mo(), &f.counts);
@@ -403,7 +405,10 @@ pub fn rho_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             &mut koo[x * m2..(x + 1) * m2],
         );
         for (o, w) in STENCIL {
-            let at = evaluate(&line(h_mo, hd, o), &line(b_mo, bd, o), &line(roots, &u, o))?;
+            for ((to, v), d) in b_line.iter_mut().zip(b_mo).zip(bd) {
+                *to = v + o * s * d;
+            }
+            let at = evaluate(&line(h_mo, hd, o), b_line, &line(roots, &u, o))?;
             let scale = w / (60.0 * s);
             column
                 .iter_mut()

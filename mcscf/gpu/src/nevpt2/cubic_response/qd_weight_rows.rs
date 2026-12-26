@@ -45,7 +45,7 @@ pub fn qd_weight_rows_scratch(sizing: &SigmaSpans, n_act: usize, roots: usize) -
 /// coordinates ([`super::super::hessian_product::QdScHessianProduct`]'s,
 /// or the PC one's) and the held multipliers `(z_o, z_c)`, Z over
 /// [`Pairs`]' packed order and z every root's full layout; `sigma`,
-/// `sets`, `scratch` and the host end as [`rho_share`] takes them, at
+/// `sets`, `scratch`, `b_line` and the host end as [`rho_share`] takes them, at
 /// [`qd_weight_rows_scratch`]'s.
 ///
 /// # Errors
@@ -87,7 +87,7 @@ pub fn qd_weight_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     p_dot: &[f64],
     (z_o, z_c): (&[f64], &[f64]),
     (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet<'_>, &DeviceStringSet<'_>)),
-    scratch: &mut PartMut<'_, f64>,
+    (scratch, b_line): (&mut PartMut<'_, f64>, &mut [f64]),
     host: &mut Option<H>,
 ) -> Result<Vec<f64>> {
     let nr = roots.len() / n_det;
@@ -106,7 +106,7 @@ pub fn qd_weight_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             ((roots, n_det), &rho),
             directions,
             (&mut *sigma, sets),
-            &mut *scratch,
+            (&mut *scratch, &mut *b_line),
             host,
         )?;
         add_root(&mut omega, (r, nr), &share.rows[..k * per], (z_o, z_c));

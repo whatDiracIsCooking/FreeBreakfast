@@ -577,6 +577,7 @@ pub(crate) fn rho_share_at(p: &Point, qd: &Qd) -> QdRhoShare {
     }
     at_point(p, qd, 1, |card| {
         let (need, host) = rho_share_scratch(card.spans, card.f.counts.act, nr);
+        let mut b_line = vec![0.0; p.b_mo.len()];
         let mut scratch = card.budget.device::<f64>(0, need);
         let mut host = Some(card.budget.pinned::<f64>(0, host));
         rho_share(
@@ -586,7 +587,7 @@ pub(crate) fn rho_share_at(p: &Point, qd: &Qd) -> QdRhoShare {
             ((&p.roots, p.roots.len() / nr), &rho),
             (&h_dot, &b_dot, &c_dot),
             (&mut *card.sigma, card.sets),
-            &mut part_mut(&mut scratch, 0, need),
+            (&mut part_mut(&mut scratch, 0, need), &mut b_line),
             &mut host,
         )
     })
