@@ -143,7 +143,7 @@ pub(crate) const NAMES: [&str; 12] = [
     "multiplier_zc",
 ];
 /// The parts at dynamic weights, in `qd_dynamic::body`'s order.
-const DYNAMIC_NAMES: [&str; 12] = [
+pub(crate) const DYNAMIC_NAMES: [&str; 12] = [
     "e_rho_2",
     "e_rho_1",
     "e_rho_0",
@@ -160,7 +160,7 @@ const DYNAMIC_NAMES: [&str; 12] = [
 /// The β of zero rates, 1/hartree: W′ is of its square.
 const STILL: f64 = 1e-60;
 /// What the third row misses by without the W‴ term, in bars.
-const CONTROL: f64 = 10.0;
+pub(crate) const CONTROL: f64 = 10.0;
 /// `z_terms`' place among them.
 const Z_TERMS: usize = 3;
 /// A part's bar in the identity, of its largest element: the same terms in

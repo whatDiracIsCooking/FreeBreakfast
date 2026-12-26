@@ -78,19 +78,25 @@ impl Rates<'_> {
             .collect()
     }
 
-    /// Whether the state average at `weights` has a cubic at these.
-    ///
-    /// # Errors
-    /// `Unsupported` where two weights agree; [`dynamic_third`]'s.
+    /// [`hold`] at these.
     fn hold(&self, weights: &[f64]) -> Status {
-        if !rotating_pairs(weights).all(|rotates| rotates) {
-            return Err(Error::unsupported(
-                "the NEVPT2 cubic at dynamic weights: two converged weights agree, a \
-                 degenerate pair of CASSCF roots",
-            ));
-        }
-        weight_floor(self.weights, self.roots.energies)
+        hold(self.weights, self.roots.energies, weights)
     }
+}
+
+/// Whether the state average at the converged `weights`, w at `energies`,
+/// has a cubic.
+///
+/// # Errors
+/// `Unsupported` where two weights agree; [`dynamic_third`]'s.
+pub(super) fn hold(w: DynamicWeights, energies: &[f64], weights: &[f64]) -> Status {
+    if !rotating_pairs(weights).all(|rotates| rotates) {
+        return Err(Error::unsupported(
+            "the NEVPT2 cubic at dynamic weights: two converged weights agree, a \
+             degenerate pair of CASSCF roots",
+        ));
+    }
+    weight_floor(w, energies)
 }
 
 /// The CASSCF side at dynamic weights (the module's) added onto `into`'s
@@ -444,5 +450,23 @@ fn cross_terms(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two weights alike and one under the floor are each refused by name;
+    /// distinct ones above it are not.
+    #[test]
+    fn agreeing_weights_and_one_under_the_floor_are_refused() {
+        let w = DynamicWeights::new(3.0).unwrap();
+        let refused = |energies: &[f64]| hold(w, energies, &w.weights(energies));
+        assert!(refused(&[-1.2, -1.0, -0.9]).is_ok());
+        let alike = refused(&[-1.2, -1.0, -1.0]).unwrap_err().to_string();
+        assert!(alike.contains("two converged weights agree"), "{alike}");
+        let under = refused(&[-1.2, -1.0, 9.0]).unwrap_err().to_string();
+        assert!(under.contains("under the floor"), "{under}");
     }
 }

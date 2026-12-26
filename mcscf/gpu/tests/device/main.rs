@@ -125,6 +125,7 @@ mod nevpt2_cubic_qd_dynamic_b_device;
 mod nevpt2_cubic_qd_dynamic_b_shares_device;
 mod nevpt2_cubic_qd_dynamic_casscf_device;
 mod nevpt2_cubic_qd_dynamic_couplings_device;
+mod nevpt2_cubic_qd_dynamic_driver_device;
 mod nevpt2_cubic_qd_dynamic_multiplier_device;
 mod nevpt2_cubic_qd_dynamic_point_device;
 mod nevpt2_cubic_qd_dynamic_responses_device;

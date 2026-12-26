@@ -23,6 +23,7 @@ use crate::df_cubic::K2Inputs;
 use crate::fock::{self, Matrices};
 use crate::hessian_response::Columns;
 use crate::nevpt2::cubic::qd_body::{self, qd_body};
+use crate::nevpt2::cubic::qd_dynamic;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::zvector::rotating_pairs;
@@ -47,6 +48,8 @@ pub(super) struct Inputs<'a> {
     pub(super) solved: (&'a [f64], &'a [f64]),
     /// θ^A, an equal pair a coordinate.
     pub(super) turned: &'a [f64],
+    /// μ^A, a root a coordinate, at dynamic weights.
+    pub(super) mu: &'a [f64],
 }
 
 /// The tenants [`parts`] takes, ḣ, Ḃ and ċ, 𝔞^C and N's adjoint already in
@@ -286,10 +289,15 @@ pub(super) fn parts<'l>(
     let [h_bar, bar, y, _] = &adjoint;
     let n_adjoint = (part(h_bar, 0, m2), part(bar, 0, qm2), part(y, 0, ny));
     let (h_mo, b_mo, _) = i.point;
-    let cubic = |gpu: &GpuResources,
-                 (spare, work): (&mut Sigma<'_>, &mut [f64]),
-                 l: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-                 g: &mut PartMut<'_, f64>|
+    #[allow(
+        clippy::type_complexity,
+        reason = "the bodies' closures' own arguments"
+    )]
+    let mut cubic = |gpu: &GpuResources,
+                     (spare, work): (&mut Sigma<'_>, &mut [f64]),
+                     l: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+                     g: &mut PartMut<'_, f64>,
+                     p_ddot: &mut [f64]|
      -> Status {
         let at = At {
             f,
@@ -301,7 +309,7 @@ pub(super) fn parts<'l>(
         qd_cubic_product(
             gpu,
             at,
-            (spare, l, g),
+            (spare, l, g, p_ddot),
             (&mut h_line, work),
             (&mut line, pc.as_deref_mut()),
         )
@@ -309,40 +317,71 @@ pub(super) fn parts<'l>(
     // The body adds onto the parts.
     out.iter_mut().for_each(|p| p.fill(0.0));
     let mut tenants = body.carve(scratch);
-    let (asymmetry, _, _) = qd_body(
-        &mut tenants,
-        f,
-        manager,
-        (dims, run.bases),
-        held,
-        (run.build, i.fit, (i.first, run.charges)),
-        (i.point, (weights, (sigma, i.strings))),
-        (n_adjoint, first_order, device_stacks, part(zcs, 0, x * m2)),
-        (&[], cubic),
-        (end, &mut h_chunk, host_work),
-        (
-            Skeleton {
-                phi: &mut h.phi,
-                density: &mut h.density,
-                weight: &mut h.weight,
-                w: &mut h.w,
-            },
-            &mut h.raw,
-        ),
-        relaxed,
-        (&average, &each, &columns),
-        (run.w, &h.lagrangian[..size], run.lagrangian.zeta),
-        (
-            &h.z[..x * size],
-            &h.zeta,
-            (&h.kappa_nr, &h.kappa_oo),
-            &h.shares,
-            run.lagrangian.x,
-        ),
-        &[],
-        out,
-        &mut h.total,
-    )?;
+    let build = (run.build, i.fit, (i.first, run.charges));
+    let point = (i.point, (weights, (sigma, i.strings)));
+    let zcs = part(zcs, 0, x * m2);
+    let pieces = Skeleton {
+        phi: &mut h.phi,
+        density: &mut h.density,
+        weight: &mut h.weight,
+        w: &mut h.w,
+    };
+    let (lambdas, kappa) = (&h.z[..x * size], (&h.kappa_nr[..], &h.kappa_oo[..]));
+    let (z, x_n) = (&h.lagrangian[..size], run.lagrangian.x);
+    let (asymmetry, _, _) = match &run.dynamic {
+        None => qd_body(
+            &mut tenants,
+            f,
+            manager,
+            (dims, run.bases),
+            held,
+            build,
+            point,
+            (n_adjoint, first_order, device_stacks, zcs),
+            (
+                &[],
+                |gpu: &GpuResources,
+                 ends: (&mut Sigma<'_>, &mut [f64]),
+                 (h, b, c): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+                 g: &mut PartMut<'_, f64>| {
+                    cubic(gpu, ends, (h, b, c, None), g, &mut [])
+                },
+            ),
+            (end, &mut h_chunk, host_work),
+            (pieces, &mut h.raw),
+            relaxed,
+            (&average, &each, &columns),
+            (run.w, z, run.lagrangian.zeta),
+            (lambdas, &h.zeta, kappa, &h.shares, x_n),
+            &[],
+            out,
+            &mut h.total,
+        )?,
+        Some(dynamic) => {
+            let back = dynamic.back(i.mu, (rows, x));
+            qd_dynamic::body(
+                &mut tenants,
+                f,
+                manager,
+                (dims, run.bases),
+                held,
+                build,
+                point,
+                (n_adjoint, first_order, device_stacks, zcs),
+                (&[], cubic),
+                (end, &mut h_chunk, host_work),
+                (pieces, &mut h.raw),
+                relaxed,
+                (&average, &each, &columns),
+                (run.w, z),
+                (lambdas, kappa, &h.shares, x_n),
+                &dynamic.rates(run.average.1, &back, &h.moved),
+                &[],
+                out,
+                &mut h.total,
+            )?
+        }
+    };
     Ok(asymmetry)
 }
 

@@ -19,6 +19,15 @@ use crate::nevpt2::qd_adjoint::{Handoff, QdBuilt};
 use crate::nevpt2::qd_hvp::QdEmptyReport;
 use crate::nevpt2::sc_adjoint::{EnergyBars, sc_effective_hamiltonian_adjoint};
 
+/// A run's or a line's (ḣ, Ḃ, ċ) and at dynamic weights its slot ẇ, a root
+/// a direction, as the products take them.
+pub(super) type Slotted<'h, 'b, 'c, 'w> = (
+    Part<'h, f64>,
+    Part<'b, f64>,
+    Part<'c, f64>,
+    Option<&'w [f64]>,
+);
+
 /// The point the products take: h and B over every orbital, the average's
 /// weights and roots, W and the Lagrangian's z^c, and the strings.
 #[derive(Clone, Copy)]
@@ -73,8 +82,8 @@ pub(super) fn walk(
     }
 }
 
-/// The QD Hessian's first-order product along a run's `directions` into
-/// `into` with each raw ẏ, partner-free and over `pool`: SC's with its
+/// The QD Hessian's first-order product along a run's `directions`, at
+/// dynamic weights with their slot ẇ, into `into`, its ṗ beside, with each raw ẏ, partner-free and over `pool`: SC's with its
 /// empty-perturber reports, or PC's at the floor, which reports none and
 /// refuses a block its lifts along the generator u refuse.
 ///
@@ -84,14 +93,13 @@ pub(super) fn qd_hessian_product(
     gpu: &GpuResources,
     at: At<'_>,
     sigma: &mut Sigma<'_>,
-    (h_dot, b_dot, c_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    directions: Slotted<'_, '_, '_, '_>,
     into: &mut PartMut<'_, f64>,
     (end, work, pool): (&mut Option<PinnedScratch<'_, f64>>, &mut [f64], &HeldPool),
     (scratch, pc): (&mut PartMut<'_, f64>, Option<&mut PcEnds<'_, '_>>),
-) -> Result<Vec<QdEmptyReport>> {
+) -> Result<(Vec<QdEmptyReport>, Vec<f64>)> {
     let none = part(&at.integrals.0, 0, 0);
     let (spare, none) = ((sigma, at.strings), (none, none, none));
-    let directions = (h_dot, b_dot, c_dot, None);
     match pc {
         None => qd_sc_hessian_product(
             gpu,
@@ -107,7 +115,7 @@ pub(super) fn qd_hessian_product(
             (end, work, pool),
             scratch,
         )
-        .map(|got| got.reports),
+        .map(|got| (got.reports, got.p_dot)),
         Some(p) => qd_pc_hessian_product(
             gpu,
             at.f,
@@ -123,11 +131,12 @@ pub(super) fn qd_hessian_product(
             scratch,
             p.info,
         )
-        .map(|_| Vec::new()),
+        .map(|got| (Vec::new(), got.p_dot)),
     }
 }
 
-/// The cubic product along one line `l` into `g`, SC's or PC's at the
+/// The cubic product along one line `l`, its slot ẇ with it, into `g` and
+/// as many of its p̈ as `p_ddot` takes, SC's or PC's at the
 /// floor over the pool, the closure
 /// [`qd_body`](crate::nevpt2::cubic::qd_body::qd_body()) takes. PC's
 /// refuses a line whose own raw path lifts a block: a guard of its stencil,
@@ -142,16 +151,17 @@ pub(super) fn qd_hessian_product(
 pub(super) fn qd_cubic_product(
     gpu: &GpuResources,
     at: At<'_>,
-    (spare, l, g): (
+    (spare, l, g, p_ddot): (
         &mut Sigma<'_>,
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        Slotted<'_, '_, '_, '_>,
         &mut PartMut<'_, f64>,
+        &mut [f64],
     ),
     (h_line, work): (&mut Option<PinnedScratch<'_, f64>>, &mut [f64]),
     (line, pc): (&mut DeviceScratch<'_, f64>, Option<&mut PcEnds<'_, '_>>),
 ) -> Status {
-    let (spare, l) = ((spare, at.strings), (l.0, l.1, l.2, None));
-    match pc {
+    let spare = (spare, at.strings);
+    let got = match pc {
         None => qd_sc_cubic_product(
             gpu,
             at.f,
@@ -165,7 +175,7 @@ pub(super) fn qd_cubic_product(
             (h_line, work),
             line,
         )
-        .map(|_| ()),
+        .map(|got| got.p_ddot)?,
         Some(p) => qd_pc_cubic_product(
             gpu,
             at.f,
@@ -180,6 +190,8 @@ pub(super) fn qd_cubic_product(
             line,
             p.info,
         )
-        .map(|_| ()),
-    }
+        .map(|got| got.p_ddot)?,
+    };
+    p_ddot.copy_from_slice(&got[..p_ddot.len()]);
+    Ok(())
 }

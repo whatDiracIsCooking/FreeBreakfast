@@ -17,8 +17,8 @@ use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::cubic::qd_body;
 use crate::nevpt2::cubic::response::Pc;
 use crate::nevpt2::cubic_product::{qd_pc_cubic_product_scratch, qd_sc_cubic_product_scratch};
+use crate::nevpt2::cubic_response::qd_dynamic_solve::qd_dynamic_solve_scratch;
 use crate::nevpt2::cubic_response::qd_pairs_share::qd_pairs_share_scratch;
-use crate::nevpt2::cubic_response::qd_solve::qd_solve_scratch;
 use crate::nevpt2::cubic_response::qd_z_share::qd_z_share_scratch;
 use crate::nevpt2::cubic_response::rho_share::rho_share_scratch;
 use crate::nevpt2::hessian_product::{
@@ -155,7 +155,7 @@ impl Spans {
         let rho = rho_share_scratch(&sigma, a, r);
         let z = qd_z_share_scratch(&sigma, orbitals, r, k)?;
         let pairs = qd_pairs_share_scratch(&sigma, a, r);
-        let (solve, solve_host, solve_work) = qd_solve_scratch(f, &sigma, r);
+        let (solve, solve_host, solve_work) = qd_dynamic_solve_scratch(f, &sigma, r);
         let phi = zc::adjoint_scratch(f, r, &sigma);
         let (cubic, walks) = match pc {
             None => (
@@ -356,17 +356,20 @@ pub struct Host {
     pub(super) raw: HeapBuf<f64>,
     pub(super) total: HeapBuf<f64>,
     pub(super) next: HeapBuf<f64>,
+    /// At dynamic weights each root's D_x g_r, empty at fixed ones.
+    pub(super) moved: HeapBuf<f64>,
 }
 
 impl Host {
     /// The arrays at `k` coordinates over `x` Cartesians, `n` AOs at `f`,
-    /// `count` pairs and `r` roots of `dim` determinants, each from `heap`
-    /// at its length.
+    /// `count` pairs and `r` roots of `dim` determinants, `dynamic` where
+    /// the run's weights are, each from `heap` at its length.
     pub fn new(
         mut heap: impl FnMut(usize) -> HeapBuf<f64>,
         (k, x): (usize, usize),
         (n, f): (usize, &Functional),
         (count, r, dim): (usize, usize, usize),
+        dynamic: bool,
     ) -> Host {
         let (m2, q, a) = (f.n_mo() * f.n_mo(), f.counts.aux, f.counts.act);
         let (ny, pairs, x3) = (r * dim, r * (r - 1) / 2, x.pow(3));
@@ -397,6 +400,7 @@ impl Host {
             raw: heap(x3),
             total: heap(x3),
             next: heap(x3),
+            moved: heap(if dynamic { r * x * per } else { 0 }),
         }
     }
 }
