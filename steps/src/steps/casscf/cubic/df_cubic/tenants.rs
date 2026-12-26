@@ -9,7 +9,7 @@ use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet, StringSpans};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, PinnedScratch, Span};
-use fb_core_gpu::device::{GpuResources, Part};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part};
 use fb_core_gpu::turn_read;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::{
@@ -177,8 +177,10 @@ pub(super) fn relaxed(shared: &Shared, converged: Option<&[f64]>) -> Result<Opti
     average(shared, converged)
 }
 
-/// γ and Γ of the `roots` at the weights `rho`, formed on gpu0 in
-/// `[γ, Γ, work]` and read into their host ends `into`, which come back.
+/// γ and Γ of the `roots` at `rho`, a sum of 1, formed on gpu0 in `[γ, Γ,
+/// work]` and read into their host ends `into`, which come back: at an
+/// average at once, and at dynamic weights' mix, which may have negative
+/// entries, Σ_s ρ_s of each root's own.
 ///
 /// # Errors
 /// [`rdm12`](fb_ci::rdm::rdm12)'s and the reads' failure.
@@ -192,17 +194,108 @@ pub(super) fn mixed<'s>(
     [mut gamma, mut gamma2, mut work]: [DeviceScratch<'s, f64>; 3],
     into: (PinnedScratch<'s, f64>, PinnedScratch<'s, f64>),
 ) -> Result<(PinnedScratch<'s, f64>, PinnedScratch<'s, f64>)> {
-    rdm::rdm12(
-        gpu,
-        sets,
-        CiLayout::Full,
-        rho,
-        &roots,
-        &mut gamma,
-        &mut gamma2,
-        &mut work,
-    )?;
     let stream = gpu.stream();
-    let reads = (stream.download(into.0, &gamma)?).join(stream.download(into.1, &gamma2)?)?;
-    turn_read!(reads)
+    let mut at = |weights: &[f64], vectors: Part<'_, f64>, (h, h2)| {
+        rdm::rdm12(
+            gpu,
+            sets,
+            CiLayout::Full,
+            weights,
+            &vectors,
+            &mut gamma,
+            &mut gamma2,
+            &mut work,
+        )?;
+        let reads = (stream.download(h, &gamma)?).join(stream.download(h2, &gamma2)?)?;
+        turn_read!(reads)
+    };
+    if rho.iter().all(|&v| v >= 0.0) {
+        return at(rho, roots, into);
+    }
+    let dim = roots.len() / rho.len();
+    let mut ends = into;
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "γ and Γ of the active orbitals, small host scratch"
+    )]
+    let (mut g, mut g2) = (vec![0.0; ends.0.len()], vec![0.0; ends.1.len()]);
+    for (s, &v) in rho.iter().enumerate() {
+        ends = at(&[1.0], part(&roots, s * dim, dim), ends)?;
+        g.iter_mut().zip(&*ends.0).for_each(|(o, x)| *o += v * x);
+        g2.iter_mut().zip(&*ends.1).for_each(|(o, x)| *o += v * x);
+    }
+    ends.0.copy_from_slice(&g);
+    ends.1.copy_from_slice(&g2);
+    Ok(ends)
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_ci::rdm;
+    use fb_ci::strings::{StringSet, StringSpans};
+    use fb_core::testing::{Seeded, max_abs_diff};
+    use fb_core_gpu::budget::{Kind, Layout};
+    use fb_core_gpu::device::{GpuResources, part};
+    use fb_core_gpu::testing::{ledger, upload};
+
+    use super::mixed;
+
+    /// γ and Γ at dynamic weights' mix (3/4, 1/2, −1/4) are 5/4 of the
+    /// average's at (3/5, 2/5, 0) less 1/4 of root 2's, three seeded roots
+    /// of four electrons in three orbitals: linear in the weights, of
+    /// either sign, to rounding.
+    #[test]
+    #[ignore = "tier 4: needs a GPU"]
+    fn a_mix_with_a_negative_entry_is_its_roots_sum() {
+        const A: usize = 3;
+        fb_core_gpu::check_library().expect("the library");
+        let set = || StringSet::new(A, 2).expect("the strings");
+        let sets = (set(), set());
+        let dim = sets.0.count() * sets.1.count();
+        let mut seeded = Seeded::splitmix64(5254);
+        let roots = seeded.uniform(3 * dim);
+
+        let layout = || {
+            let (mut device, mut pinned) = (Layout::new(), Layout::new());
+            let strings = StringSpans::new(&mut device, &mut pinned, &sets, false);
+            let at = [A * A, A.pow(4), rdm::scratch_len(A, dim)].map(|l| device.span::<f64>(l));
+            let host = [A * A, A.pow(4)].map(|l| pinned.span::<f64>(l));
+            (strings, at, host, [device.bytes(), pinned.bytes()])
+        };
+        let owner = ledger(&[0]).expect("a ledger");
+        let [device, pinned] = layout().3;
+        owner.budget("mixed").scratch(0, Kind::Device, device);
+        owner.budget("mixed").scratch(0, Kind::Pinned, pinned);
+        owner.finish(&["mixed"], &[Vec::new()]).expect("the plan");
+        let gpu = GpuResources::new(0, 0);
+        let gpu = gpu.lock().expect("the card");
+        let own = ledger(&[0]).expect("a ledger");
+        let vectors = upload(&own.budget("roots"), 0, gpu.stream(), &roots).expect("the roots");
+
+        let rdms = |rho: &[f64]| -> Vec<f64> {
+            let lease = owner.lease("mixed");
+            let (strings, at, host, _) = layout();
+            let strings = strings.carve(gpu.stream(), &sets, &lease);
+            let strings = strings.expect("the strings' tables");
+            let on = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
+            let [g, g2] = host.map(|s| lease.pinned(0, s));
+            let (g, g2) = mixed(
+                &gpu,
+                (on, rho, part(&vectors, 0, roots.len())),
+                at.map(|s| lease.device(0, s)),
+                (g, g2),
+            )
+            .expect("the RDMs");
+            g.iter().chain(&*g2).copied().collect()
+        };
+        let got = rdms(&[0.75, 0.5, -0.25]);
+        let (average, root) = (rdms(&[0.6, 0.4, 0.0]), rdms(&[0.0, 0.0, 1.0]));
+        let want: Vec<f64> = (average.iter().zip(&root))
+            .map(|(a, r)| 1.25 * a - 0.25 * r)
+            .collect();
+        let largest = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let off = max_abs_diff(&got, &want);
+        println!("the mix's RDMs: {off:e} off of {largest:e}");
+        assert!(largest > 0.0 && off <= 1e-13 * largest.max(1.0), "{off:e}");
+    }
 }
