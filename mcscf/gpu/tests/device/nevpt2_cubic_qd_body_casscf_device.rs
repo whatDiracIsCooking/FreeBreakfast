@@ -67,7 +67,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::download_at;
-use fb_integrals::df_eri::ActiveSpaceInto;
+use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point as DerivativePoint;
@@ -99,8 +99,8 @@ use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::read_in;
 use common::nevpt2_cubic::straight::TRIPLES;
 
-/// The parts `casscf` returns, in its order.
-const NAMES: [&str; 7] = [
+/// The parts `casscf` returns, in its order, then `zeta_third`'s.
+const NAMES: [&str; 8] = [
     "e_rho_2",
     "e_rho_1",
     "e_rho_0",
@@ -108,6 +108,7 @@ const NAMES: [&str; 7] = [
     "koo_rows",
     "multiplier_z",
     "zeta_hessian",
+    "zeta_third",
 ];
 /// `qd_unequal_third`'s rows the parts are: e_rho, orbital, ci and pairs,
 /// of its seven terms, each value then its bar.
@@ -125,11 +126,12 @@ const TAU: f64 = 1e-10;
 pub(crate) const H: f64 = 1.0 / 512.0;
 
 /// One contraction's W and multipliers: W^P (`n_roots²`), the
-/// Lagrangian's (Z, {z_r}, Θ) packed, (Z, {z_r}, Θ)^C, ζ^C, b^A's shares
-/// and X_N.
+/// Lagrangian's (Z, {z_r}, Θ) packed and its ζ, (Z, {z_r}, Θ)^C, ζ^C,
+/// b^A's shares and X_N.
 struct Side {
     w: Vec<f64>,
     z: Vec<f64>,
+    zeta: Vec<f64>,
     lambdas: Vec<f64>,
     zetas: Vec<f64>,
     shares: Vec<f64>,
@@ -149,12 +151,12 @@ struct Extra {
     bare: bool,
 }
 
-/// What the probe saw: the roots, each contraction's seven parts, and
+/// What the probe saw: the roots, each contraction's eight parts, and
 /// with `bare` each contraction's again at (Z, {z_r}, Θ)^C zero.
 #[derive(Default)]
 pub(crate) struct Got {
     pub(crate) roots: Vec<f64>,
-    pub(crate) parts: [[Vec<f64>; 7]; 2],
+    pub(crate) parts: [[Vec<f64>; 8]; 2],
     pub(crate) bare: Vec<[Vec<f64>; 7]>,
 }
 
@@ -205,6 +207,9 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             sa_terms::least(&s.dims, &s.aux, w.n_mo),
             hessian_explicit::least(&s.dims, &s.aux, (w.n_core, w.n_act), 1),
             exy::least(&s.dims, w.n_mo),
+            hessian_explicit::rotated_least(&s.dims, &s.aux, (w.n_mo, w.n_core, w.n_act), 1),
+            EriManager::transform_least(&s.dims, (w.n_mo, w.n_mo)),
+            EriManager::transform_derivative_least(&s.dims, &s.aux, (w.n_mo, w.n_mo)),
         ];
         let (device, pinned) =
             (calls.into_iter()).fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)));
@@ -394,11 +399,11 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let [o, c, t] = &e.columns;
             let columns = Columns::new((o, c, t), (count, lr), x);
             let mut tenants = spans.take().expect("laid out once").carve(lease);
-            let mut parts: [[Vec<f64>; 7]; 2] =
+            let mut parts: [[Vec<f64>; 8]; 2] =
                 std::array::from_fn(|_| std::array::from_fn(|_| vec![0.0; x.pow(3)]));
             for (side, parts) in e.sides.iter().zip(&mut parts) {
                 let start = Instant::now();
-                let [e2, e1, e0, z_terms, koo, mz, zeta] = parts;
+                let [e2, e1, e0, z_terms, koo, mz, zeta, third] = parts;
                 casscf::casscf(
                     manager,
                     &s.dims,
@@ -414,6 +419,15 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                         &side.x_n,
                     ),
                     [e2, e1, e0, z_terms, koo, mz, zeta],
+                )?;
+                casscf::zeta_third(
+                    manager,
+                    &s.dims,
+                    held,
+                    (&mut tenants, p.sets),
+                    &average,
+                    &side.zeta,
+                    third,
                 )?;
                 println!("one call: {:.1} s", start.elapsed().as_secs_f64());
             }
@@ -509,11 +523,13 @@ pub(crate) fn probe_at(p: &Point, at: &str, bare: bool) -> Got {
         let t = tag(qd.contraction);
         let responses = format!("{at}_responses");
         let (_, zx) = read_in(&responses, &format!("{responses}_zx_{t}.npy"));
-        let zetas = match rotating_pairs(&p.weights).all(|rotates| rotates) {
-            true => vec![0.0; n * n_pairs],
-            false => {
-                read_in(&responses, &format!("{responses}_zetax_{t}.npy")).1[..n * n_pairs].to_vec()
-            }
+        let (zeta, zetas) = match rotating_pairs(&p.weights).all(|rotates| rotates) {
+            true => (vec![0.0; n_pairs], vec![0.0; n * n_pairs]),
+            false => (
+                qd.zeta.clone(),
+                read_in(&responses, &format!("{responses}_zetax_{t}.npy")).1[..n * n_pairs]
+                    .to_vec(),
+            ),
         };
         let b_shares = format!("{at}_b_shares");
         let (shape, b) = read_in(&b_shares, &format!("{b_shares}_{t}.npy"));
@@ -529,6 +545,7 @@ pub(crate) fn probe_at(p: &Point, at: &str, bare: bool) -> Got {
         Side {
             w: qd.w.clone(),
             z: [&qd.z_o[..], &qd.z_c[..], &qd.theta[..]].concat(),
+            zeta,
             lambdas: zx[..n * size].to_vec(),
             zetas,
             shares,

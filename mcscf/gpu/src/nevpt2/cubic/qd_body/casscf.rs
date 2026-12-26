@@ -16,9 +16,9 @@
 //! and `zeta_hessian`, ζ's Hessian
 //! shares at ζ^C in the multiplier term, D_AB (ζ^C·T) by [`multiplier_z`]
 //! over [`zeta_terms`]' three shares, ζ unturned. Each `(3 n_atom)³` over
-//! the caller's coordinates, unsummed. E_ρ's k = 3 is the skeleton step's,
-//! at the Lagrangian's relaxed density, and ζ's third share T's own, not
-//! this side's.
+//! the caller's coordinates, unsummed; and [`zeta_third`], ζ's third
+//! share, T's k = 2, 1 and 0 at the Lagrangian's ζ. E_ρ's k = 3 and T's
+//! are the skeleton step's, at the Lagrangian's relaxed density.
 //!
 //! **ζ's shares a pair at a time.** T is linear in ζ, so D_AB (ζ^C·T) =
 //! Σ_p ζ^C_p D_AB T_p, T_p the pair p's ⟨c_s|H|c_r⟩: [`zeta_terms`]' runs
@@ -57,7 +57,7 @@ use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::third_derivative::{self, Rotations, ThirdDerivative};
 use crate::zeta_terms::xx::{self, Blocks};
-use crate::zeta_terms::{self, Polarized};
+use crate::zeta_terms::{self, Polarized, k0, third, xx_r, xxl};
 use crate::zvector::rotating_pairs;
 use crate::{derivative, exy, fock, hessian_explicit, nac, sa_terms};
 
@@ -75,7 +75,9 @@ const GPU0: usize = 0;
 /// columns), the CP columns at every pair's rotation and ζ's folded RDMs
 /// on gpu0, and pinned the polarized halves and the pieces; then on gpu0 a
 /// pair's transition Fock matrices, [`fock::build`]'s scratch and its
-/// transition gradient.
+/// transition gradient; then [`zeta_third`]'s, [`third::Spans`]',
+/// [`xxl::Spans`]', [`xx_r::Spans`]' and [`k0::Spans`]' over the
+/// coordinates' columns.
 pub struct Spans {
     mix: ResponseSpans,
     k2: K2Spans,
@@ -99,6 +101,10 @@ pub struct Spans {
     pair_fock: [Span<f64>; 4],
     pair_scratch: Span<f64>,
     pair_rows: Span<f64>,
+    third: third::Spans,
+    along: xxl::Spans,
+    turned: xx_r::Spans,
+    triple: k0::Spans,
     shape: Shape,
 }
 
@@ -120,13 +126,17 @@ impl Spans {
     /// roots' strings `sets`, the walks in runs of at most `most` atoms,
     /// laid past what `device` and `pinned` hold. The manager is made at a
     /// least holding `df_cubic::response_least`, `sa_terms::least`,
-    /// `hessian_explicit::least`, `exy::least` and [`xx::least`].
+    /// `hessian_explicit::least`, `exy::least` and [`xx::least`], and for
+    /// [`zeta_third`] `hessian_explicit::rotated_least` and
+    /// [`EriManager::transform_least`] and
+    /// [`EriManager::transform_derivative_least`] at `(n_mo, n_mo)`.
     ///
     /// # Errors
     /// [`ResponseSpans::mixture`]'s, [`cas_parts::spans`]',
     /// [`SigmaSpans::new`]'s, [`third_derivative::Spans::new`]'s,
-    /// [`sa_terms::Spans::new`]'s, [`zeta_terms::Spans::new`]'s and
-    /// [`xx::Spans::new`]'s.
+    /// [`sa_terms::Spans::new`]'s, [`zeta_terms::Spans::new`]'s,
+    /// [`xx::Spans::new`]'s, [`third::Spans::new`]'s, [`xxl::Spans::new`]'s,
+    /// [`xx_r::Spans::new`]'s and [`k0::Spans::new`]'s.
     pub fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
@@ -231,6 +241,37 @@ impl Spans {
         let pair_fock = [m * m, m * m, m * m, count].map(|len| device.span(len));
         let pair_scratch = device.span(fock::scratch_len(dims.n_ao, m, a));
         let pair_rows = device.span(count);
+        let third = third::Spans::new(
+            (&mut *device, &mut *pinned),
+            dims,
+            orbitals,
+            (dim, r),
+            n3,
+            n_atom,
+        )?;
+        let along = xxl::Spans::new(
+            (&mut *device, &mut *pinned),
+            dims,
+            orbitals,
+            (dim, weights),
+            (most, n_atom),
+        )?;
+        let turned = xx_r::Spans::new(
+            (&mut *device, &mut *pinned),
+            dims,
+            orbitals,
+            (dim, weights),
+            n3,
+            (most, n_atom),
+        )?;
+        let triple = k0::Spans::new(
+            (&mut *device, &mut *pinned),
+            dims,
+            (&sets.0, &sets.1),
+            orbitals,
+            r,
+            n3,
+        )?;
         let others = [mix.others(), k2.others(), explicit.others()]
             .into_iter()
             .fold((0, 0), |l, o| (l.0.max(o.0), l.1.max(o.1)));
@@ -257,6 +298,10 @@ impl Spans {
             pair_fock,
             pair_scratch,
             pair_rows,
+            third,
+            along,
+            turned,
+            triple,
             shape: Shape {
                 orbitals,
                 n: n3,
@@ -314,6 +359,10 @@ impl Spans {
             pair_fock: self.pair_fock.map(dev),
             pair_scratch: dev(self.pair_scratch),
             pair_rows: dev(self.pair_rows),
+            third: self.third.carve(lease),
+            along: self.along.carve(lease),
+            turned: self.turned.carve(lease),
+            triple: self.triple.carve(lease),
             shape: self.shape,
         }
     }
@@ -343,6 +392,10 @@ pub struct Tenants<'a> {
     pair_fock: [DeviceScratch<'a, f64>; 4],
     pair_scratch: DeviceScratch<'a, f64>,
     pair_rows: DeviceScratch<'a, f64>,
+    third: third::Tenants<'a>,
+    along: xxl::Tenants<'a>,
+    turned: xx_r::Tenants<'a>,
+    triple: k0::Tenants<'a>,
     shape: Shape,
 }
 
@@ -461,6 +514,7 @@ pub fn casscf(
         pair_scratch,
         pair_rows,
         shape,
+        ..
     } = tenants;
     let (m, nc, a) = shape.orbitals;
     let pairs = Pairs::new(m, nc, a)?;
@@ -909,5 +963,140 @@ pub fn casscf(
             Ok(())
         },
         zeta_hessian,
+    )
+}
+
+/// ζ's third share, T = Σ ζ_sr ⟨c_s|H|c_r⟩'s third path derivative less
+/// its k = 3 (the skeleton step's, at the Lagrangian's relaxed density,
+/// as E_ρ's is), added onto `into`, `(3 n_atom)³` at `(A n + B) n + C`:
+/// [`third::Tenants::lower`] after [`zeta_terms::Tenants::lxy`] at `zeta`,
+/// the Lagrangian's, a value a pair r < s in ζ's layout and zero at a
+/// rotating pair, along the CP columns at every pair's rotation,
+/// `average.lambda`. ζ is not turned: T's κ_oo rows are `koo_rows`' through
+/// the Lagrangian's X_N. It runs on `tenants` as [`casscf`] leaves them, at
+/// `average` and `sets` as [`casscf`] takes them, and at a ζ of zeros it
+/// runs nothing.
+///
+/// # Errors
+/// [`zeta_terms::Tenants::lxy`]'s and [`third::Tenants::lower`]'s.
+///
+/// # Panics
+/// As [`zeta_terms::Tenants::lxy`]'s and [`third::Tenants::lower`]'s.
+#[debug_requires(
+    eq!(average.point.weights, &tenants.shape.weights[..])
+        && eq!(average.lambda.len(), tenants.shape.n * tenants.shape.every),
+    "the average is the layout's, its columns at every pair's rotation"
+)]
+#[debug_requires(
+    eq!(
+        zeta.len(),
+        tenants.shape.weights.len() * (tenants.shape.weights.len() - 1) / 2
+    ) && eq!(into.len(), tenants.shape.n.pow(3)),
+    "ζ a value a pair, and into (3 n_atom)³"
+)]
+#[track_caller]
+pub fn zeta_third(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    (tenants, sets): (
+        &mut Tenants<'_>,
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    average: &K2Inputs<'_>,
+    zeta: &[f64],
+    into: &mut [f64],
+) -> Status {
+    if zeta.iter().all(|&z| z == 0.0) {
+        return Ok(());
+    }
+    let Tenants {
+        sigma,
+        explicit,
+        walk,
+        op,
+        connection,
+        zeta: share,
+        polarized,
+        pieces,
+        third,
+        along,
+        turned,
+        triple,
+        shape,
+        ..
+    } = tenants;
+    let n = shape.n;
+    let (nn, n2, q) = (n * n, dims.n_ao * dims.n_ao, dims.n_aux);
+    let [gamma, gamma2, fock, orbital, ci, hamiltonian] = &mut *polarized;
+    let mut halves = Polarized {
+        gamma,
+        gamma2,
+        stacks: derivative::Stacks {
+            fock,
+            rhs_orbital: orbital,
+            rhs_ci: ci,
+            rhs_theta: &mut [],
+            hamiltonian,
+        },
+    };
+    let (second, rest) = pieces.split_at_mut(nn);
+    let (fock_x, rest) = rest.split_at_mut(nn);
+    let (twice, rest) = rest.split_at_mut(nn);
+    let (density, rest) = rest.split_at_mut(n2);
+    let (weight, rest) = rest.split_at_mut(n2);
+    let (three_center, rest) = rest.split_at_mut(nn);
+    let (cross_coulomb, rest) = rest.split_at_mut(nn);
+    let (cross_exchange, rest) = rest.split_at_mut(nn);
+    let (cross_active, w_pq) = rest.split_at_mut(nn);
+    let (s_x, h_x) = average.first;
+    #[allow(clippy::disallowed_macros, reason = "∂²T/∂R∂R, which the share leaves")]
+    let mut skeleton = vec![0.0; nn];
+    share.lxy(
+        manager,
+        (dims, average.basis),
+        held,
+        (&mut *walk, &mut *sigma, sets),
+        (&mut *connection, &mut *explicit),
+        (s_x, h_x, average.charges),
+        average.fit,
+        average.point,
+        average.active,
+        zeta,
+        (
+            &mut halves,
+            (
+                Connection {
+                    second,
+                    fock: fock_x,
+                    twice,
+                    density,
+                    weight,
+                },
+                Pieces {
+                    three_center,
+                    cross_coulomb,
+                    cross_exchange,
+                    cross_active,
+                    w: &mut w_pq[..q * q],
+                },
+            ),
+        ),
+        &mut skeleton,
+    )?;
+    third.lower(
+        share,
+        manager,
+        (dims, average.basis),
+        held,
+        (walk, sigma, sets, op),
+        (explicit, connection),
+        (along, turned, triple),
+        (s_x, h_x, average.charges),
+        average.fit,
+        (average.point, average.active),
+        zeta,
+        &average.lambda[..n * shape.every],
+        into,
     )
 }

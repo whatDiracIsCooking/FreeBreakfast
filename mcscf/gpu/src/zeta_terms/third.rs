@@ -265,7 +265,6 @@ impl Tenants<'_> {
         columns: &[f64],
         into: &mut [f64],
     ) -> Status {
-        let k = self.shape.k;
         share.lxyz(
             manager,
             (dims, bases, molecule),
@@ -280,6 +279,77 @@ impl Tenants<'_> {
             lxy,
             into,
         )?;
+        self.lower(
+            share,
+            manager,
+            (dims, bases),
+            held,
+            (walk, sigma, sets, operator),
+            (explicit, connection),
+            (along, turned, triple),
+            (s_x, h_x, charges),
+            fit,
+            (point, active),
+            zeta,
+            columns,
+            into,
+        )
+    }
+
+    /// The share's k = 2, 1 and 0 groups (the module's table) added onto
+    /// `into`, as [`Self::third`] adds them past its k = 3: for a caller
+    /// whose k = 3 is another's, at the Lagrangian's relaxed density. Its
+    /// inputs are [`Self::third`]'s less the k = 3 group's, and it reads
+    /// what [`Share::lxy`] leaves at the same ζ, point and manager.
+    ///
+    /// # Errors
+    /// The groups' (`Unsupported` for a basis past the derivative kernels,
+    /// before anything is launched), an enqueue's and a read's.
+    ///
+    /// # Panics
+    /// As the groups'. If an earlier read through the tenants failed,
+    /// which took its host end with it.
+    #[debug_requires(
+        eq!(self.shape.k, 3 * self.shape.n_atom)
+            && eq!(self.shape.n_atom, bases.0.natoms() as usize),
+        "the spans were laid out for a column a coordinate of this molecule"
+    )]
+    #[debug_requires(
+        eq!(columns.len(), self.shape.k * self.shape.size)
+            && eq!(into.len(), self.shape.k.pow(3)),
+        "a column a coordinate at every pair's rotation, and into (3 n_atom)³"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the three groups' tenants and inputs, the columns and the share"
+    )]
+    #[track_caller]
+    pub fn lower(
+        &mut self,
+        share: &mut Share<'_>,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (walk, sigma, sets, operator): (
+            &mut derivative::Tenants<'_>,
+            &mut Sigma<'_>,
+            (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+            &mut third_derivative::Tenants<'_>,
+        ),
+        (explicit, connection): (&mut hessian_explicit::Tenants<'_>, &mut exy::Tenants<'_>),
+        (along, turned, triple): (
+            &mut xxl::Tenants<'_>,
+            &mut xx_r::Tenants<'_>,
+            &mut k0::Tenants<'_>,
+        ),
+        (s_x, h_x, charges): (&[f64], &[f64], &[PointCharge]),
+        fit: (Part<'_, f64>, Part<'_, f64>),
+        (point, active): (&Point<'_>, (f64, &ActiveSpaceInto<'_>)),
+        zeta: &[f64],
+        columns: &[f64],
+        into: &mut [f64],
+    ) -> Status {
+        let k = self.shape.k;
         share.lxxl(
             manager,
             (dims, bases),
