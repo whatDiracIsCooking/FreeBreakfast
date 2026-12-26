@@ -484,6 +484,12 @@ D_A E_s, D_AB E_s, a_r's first and second path derivatives, ẇ and μ^A.
 With W′ = W″ = W‴ = 0 it is the fixed-weight cubic at the converged
 weights.
 
+**The body** (`qd_dynamic::body`) is `qd_body`'s one layout and sum at
+dynamic weights: the functional side with ẇ, then the CASSCF side below.
+Its caller takes ẇ from `qd_dynamic::Rates::slot` for the Hessian product
+of the first-order adjoints too. Two converged weights that agree are
+refused before either side runs.
+
 **The body's CASSCF side** (`qd_dynamic::casscf`) takes every scalar
 along κ_nr in the global frame, as `casscf_cubic_roots` gives them beside
 a QD `[nevpt2]`, unconverted: D_AB E_s, and D_AB a_r over Y = [Λ, 0] at
@@ -734,6 +740,7 @@ record.
 | Its CASSCF side at dynamic weights (`qd_dynamic::casscf`) and the library's k = 3 against `third`'s rows but `e_corr` and `phi`, and `multiplier`'s `cas` share; without the cross terms or `dynamic_third` past the bar, both too small at this point for ten times it | the CASSCF side's less the k = 3 row's, S at ‖J⁻ᵀ‖ | the same | #7172 |
 | The QD body's total (`qd_body`) and k = 3 along the directional reference's rows, against aᵀ R(v) b less eq. qd3's terms | the total's row: twice R(v)'s bar and the pair bound, plus S and the k = 3 rows' bars; under PC plus ε / kept of the largest element | the energies' own error; the fixtures' | #5246 |
 | The QD pieces in one plan (`qd_response`) at its own responses: b^A, z^c,A and (Z, {z_r}, Θ)^A against the committed sets; the total as the row above, N's k = 3 `adjoint_xyz`'s | each set's own case's; the row above's less N's k = 3 row's bar | the fixtures' and the energies' own errors | #7168 |
+| The QD body's total at dynamic weights (`qd_dynamic::body`) and the library's k = 3 along `qd_dynamic_total`'s three rows, against aᵀ R(v) b less eq. qd3's terms; without the W‴ term at the third, more than ten times the bar off | twice R(v)'s bar and the pair bound, plus S | the energies' own error | #5249 |
 | k = 3 at a QD state's N adjoint, `adjoint_xyz`, along the QD points' five k = 3 rows | the rows' ladders' bars | the rows' rounding, 1.375 σ / h³ | #5246 |
 | The QD body's total against its sides' own calls summed, in one plan | as one root's, the parts' bars added; under PC without `z_terms`' summation bound, under its ε / kept | round-off, the same terms in another order | #5246 |
 | Without eq. qd3's eigenvalue terms; at equal weights without ζ's third share or ζ^A's term; at dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #5251, #5252, #5254 |

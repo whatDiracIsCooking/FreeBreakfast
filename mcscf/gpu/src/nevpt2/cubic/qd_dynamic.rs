@@ -1,11 +1,9 @@
 //! A QD state's body at dynamic weights (`docs/nevpt2_cubic.md`,
 //! "Dynamic weights", eq. dw3): [`body`], term (i)'s parts past k = 3, its
-//! two sides in [`qd_body`](super::qd_body)'s one layout, the functional
-//! one ([`qd_body::functional`](super::qd_body::functional)) along the
-//! weight slot; and the other side, [`casscf`], every term that is not
-//! E^corr's or Φ^SA's, over
-//! [`qd_body::casscf`](super::qd_body::casscf) at the mix v = ρ + W′ᵀ b in
-//! ρ's place, with
+//! two sides in [`qd_body`]'s one layout, the functional one
+//! ([`qd_body::functional`]) along the weight slot; and the other side,
+//! [`casscf`], every term that is not E^corr's or Φ^SA's, over
+//! [`qd_body::casscf`] at the mix v = ρ + W′ᵀ b in ρ's place, with
 //!
 //! - **the cross terms** Σ_(AB|C) Σ_r (ẇ^A_r λ̃^C·D_B g_r + ẇ^B_r λ̃^C·D_A
 //!   g_r), D_B g_r along (κ_nr, c) in the global frame from the own-frame

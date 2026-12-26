@@ -33,7 +33,8 @@
 //! - [`one_root`]: the one-root body, by its sides.
 //! - [`qd_body`]: a QD state's body at one symmetric W, by its sides, the
 //!   functional one along a weight slot too.
-//! - [`qd_dynamic`]: that body's CASSCF side at dynamic weights.
+//! - [`qd_dynamic`]: that body at dynamic weights, and its CASSCF side
+//!   there.
 //! - [`response`]: `nevpt2_cubic_response`'s body, b^A, the multiplier
 //!   responses along the Hessian's kept tangents and the parts past k = 3
 //!   over [`one_root`].
