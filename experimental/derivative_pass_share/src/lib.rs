@@ -1,11 +1,15 @@
 //! What the crate's binaries share: a molecule's bra and aux records on
 //! GPU 0 as the derivative pass forms them, the screen's kept pairs, and
-//! a launch's cells cut into sub-cells (`share`, `pass_two`).
+//! a launch's cells cut into sub-cells (`share`, `pass_two`); and the fit's
+//! product cut along k ([`product`]).
 
 #![allow(
     clippy::disallowed_methods,
+    clippy::disallowed_macros,
     reason = "a harness allocates its buffers on the plain heap and waits on the stream: it is not a step's body"
 )]
+
+pub mod product;
 
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::error_handling::{Error, Result};

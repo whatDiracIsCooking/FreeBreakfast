@@ -28,6 +28,10 @@
 //! bash -c '. devtools/lib.sh && with_gpu_card cuda \
 //!     experimental/derivative_pass_share/target/release/store [n_aux n_core n_act n_mo]'
 //! ```
+//!
+//! `store product <GB>` is instead the fit's product cut along k against
+//! the one gemm, in that much device memory (`fb_derivative_pass_share::product`,
+//! `product_cut.md`).
 
 #![allow(
     clippy::disallowed_methods,
@@ -639,7 +643,14 @@ fn uploaded(
 
 fn main() -> Result<()> {
     fb_core_gpu::check_library().map_err(Error::config)?;
-    let args: Vec<usize> = (std::env::args().skip(1))
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if let [mode, gb] = &words[..]
+        && mode == "product"
+    {
+        let gb = (gb.parse()).map_err(|_| Error::config(format!("{gb}: not a size in GB")))?;
+        return fb_derivative_pass_share::product::run(gb);
+    }
+    let args: Vec<usize> = (words.iter())
         .map(|s| {
             s.parse()
                 .map_err(|_| Error::config(format!("{s}: not a dimension")))
