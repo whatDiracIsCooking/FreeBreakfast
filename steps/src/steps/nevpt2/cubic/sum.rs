@@ -299,6 +299,8 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
             ("w", json!(qd.w)),
             ("rho", json!(qd.rho)),
             ("eigenvalues", json!(qd.eigenvalues)),
+            ("gaps", json!(qd.gaps)),
+            ("max_theta", json!(r.max_theta)),
             ("phi", json!(e.phi)),
             ("chi", json!(e.chi)),
         ] {

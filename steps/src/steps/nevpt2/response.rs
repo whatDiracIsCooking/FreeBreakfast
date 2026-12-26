@@ -47,6 +47,7 @@ use crate::steps::overlap::OverlapStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 pub(crate) use coupling::Coupling;
 pub(crate) use edge::Gaps;
+pub(in crate::steps::nevpt2) use edge::order;
 use files::{files, report};
 use keep::keep;
 pub(crate) use nac::{solves_state, states as coupling_states};
@@ -80,7 +81,7 @@ use walks::walk_back as walk;
 ///    and Φ backwards, z^c, X and A, the Z-vector to `[casscf] response_tolerance` and the
 ///    symmetry gate, refused past 1e-8 (none under `[nevpt2_response] symmetry_gate = false`).
 ///
-/// Of a QD state in a Hessian's run, the table of divisions comes between
+/// Of a QD state in a Hessian's or a cubic's run, the table of divisions comes between
 /// H_eff and the Lagrangian (the `edge` module's): the ensemble's edge by
 /// one more CI solve over n + 1 roots, and two roots or the edge under
 /// 1e-8 Eh refused before any CP solve.
@@ -170,7 +171,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', the
     /// walk's (a PC refusal, the step's error; in a Hessian's run a PC class
-    /// kept below 1e-10, `Numerical`), of a QD state in a Hessian's run
+    /// kept below 1e-10, `Numerical`), of a QD state in a Hessian's or a cubic's run
     /// the edge's solve's and the divisions' (`Numerical` naming two roots,
     /// or the last and the edge, under 1e-8 Eh), z^c's (`Numerical` for a
     /// near-degenerate inactive pair), the Z-vector's past its tolerance
@@ -239,9 +240,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let uniform = !out.perturbers.is_state_specific();
                 let walked_as = (&counts, uniform); // a QD state's, the uniform space's or its own
                 // A Hessian's or a cubic's run refuses PC's thin kept classes.
-                let hessian = (shared.config)
-                    .written::<crate::steps::hessian::sum::Hessian<crate::Scf>>()
-                    || (shared.config).written::<crate::steps::cubic::Cubic<crate::Scf>>();
+                let hessian = order(&shared.config).is_some();
                 roots.1.1 = prelude::parity(shared, &sets);
                 let [mut h_bar, _, mut x] = t.adjoint.map(dev); // Λ the `Output`'s
                 let (mut h_zo, mut h_zc) =

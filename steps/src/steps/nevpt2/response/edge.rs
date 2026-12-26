@@ -1,6 +1,6 @@
-//! `nevpt2_response`'s table of divisions in a QD Hessian's run
+//! `nevpt2_response`'s table of divisions in a QD Hessian's or cubic's run
 //! (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What divides, and
-//! each one's refusal"): the ensemble's edge, root n + 1 of the CI at the
+//! each one's refusal"; `docs/nevpt2_cubic.md`, "The divisions"): the ensemble's edge, root n + 1 of the CI at the
 //! CASSCF's orbitals, by one more `fb_ci::solver` solve over H₀'s sigma
 //! (the port of `cpp-final:src/hessian/df_qd_nevpt2.cpp`'s
 //! `qd_sc_edge_gap`), and [`refuse`]'s call of
@@ -13,25 +13,37 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::flow::Held;
-use fb_mcscf::nevpt2::divisions::{Divisions, divisions, spin_states};
+use fb_mcscf::nevpt2::divisions::{Divisions, Order, divisions, spin_states};
 use serde::Serialize;
 
 use super::output::Nevpt2ResponseOutput;
-use crate::bus::Shared;
+use crate::bus::{Config, Shared};
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::cubic::Cubic;
+use crate::steps::hessian::sum::Hessian;
 
 /// The edge's Davidson: `fb_mcscf::casci`'s relative residual and
 /// iterations, the CASCI at fixed orbitals this solve is.
 const LIMITS: (f64, usize) = (1e-12, 100);
 
-/// A QD Hessian's divisions' tenants: the edge's solve over n + 1 roots
+/// The highest derivative the run divides for: the cubic's beside
+/// `[cubic]`, else the Hessian's beside `[hessian]`; none outside both.
+pub(in crate::steps::nevpt2) fn order(config: &Config) -> Option<Order> {
+    let hessian = config.written::<Hessian<crate::Scf>>();
+    match config.written::<Cubic<crate::Scf>>() {
+        true => Some(Order::Cubic),
+        false => hessian.then_some(Order::Hessian),
+    }
+}
+
+/// A QD Hessian's or cubic's divisions' tenants: the edge's solve over n + 1 roots
 /// and their vectors, none where the CI has no further root of the roots'
 /// spin ([`spin_states`]) or the space no further vector.
-pub(super) struct Spans(Option<(Solver, Span<f64>)>);
+pub(super) struct Spans(Order, Option<(Solver, Span<f64>)>);
 
 impl Spans {
-    /// In a QD Hessian's run (`[hessian]` beside `[casscf] nroots` past
+    /// In a QD Hessian's or cubic's run ([`order`], beside `[casscf] nroots` past
     /// one) the tenants after what `device` and `pinned` hold, over H₀'s
     /// `sigma` and the strings `sets`, `lwork` syevd's work at an order;
     /// none outside one.
@@ -46,31 +58,32 @@ impl Spans {
         lwork: impl FnOnce(usize) -> Result<usize>,
     ) -> Result<Option<Spans>> {
         let roots = shared.options::<CasscfStep>().nroots;
-        let hessian = (shared.config).written::<crate::steps::hessian::sum::Hessian<crate::Scf>>();
-        if !hessian || roots < 2 {
+        let Some(order) = order(&shared.config).filter(|_| roots > 1) else {
             return Ok(None);
-        }
+        };
         let (na, nb) = (sets.0.n_electrons(), sets.1.n_electrons());
         let states = spin_states(sets.0.n_orbitals(), na + nb, na.abs_diff(nb));
         let dim = sets.0.count() * sets.1.count();
         if (roots + 1) as f64 > states + 0.5 || roots + 1 > dim {
-            return Ok(Some(Spans(None)));
+            return Ok(Some(Spans(order, None)));
         }
         let solver = Solver::new(device, pinned, sigma, (&sets.0, &sets.1), roots + 1, lwork)?;
-        Ok(Some(Spans(Some((solver, device.span(dim * (roots + 1)))))))
+        let tenants = (solver, device.span(dim * (roots + 1)));
+        Ok(Some(Spans(order, Some(tenants))))
     }
 
     /// The tenants carved from `scratch` on gpu0, once for the body.
     pub(super) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Edge<'a> {
         Edge(
-            self.0
+            self.0,
+            self.1
                 .map(|(solver, vectors)| (solver.carve(scratch), scratch.device(GPU0, vectors))),
         )
     }
 }
 
 /// The divisions' tenants, carved.
-pub(super) struct Edge<'a>(Option<(Solving<'a>, DeviceScratch<'a, f64>)>);
+pub(super) struct Edge<'a>(Order, Option<(Solving<'a>, DeviceScratch<'a, f64>)>);
 
 /// QD state `state`'s table of divisions, `Numerical` before the Lagrangian
 /// where two of the CASSCF's `energies`, or its last and the edge, are
@@ -88,7 +101,8 @@ pub(super) fn refuse(
     (energies, eigenvalues, state): (&[f64], &[f64], usize),
     min_denominator: f64,
 ) -> Result<Divisions> {
-    let edge = match edge.0.as_mut() {
+    let order = edge.0;
+    let edge = match edge.1.as_mut() {
         None => None,
         Some((solving, vectors)) => {
             let roots = solving.solve(held, sigma, strings, LIMITS, None, vectors)?;
@@ -96,11 +110,12 @@ pub(super) fn refuse(
         }
     };
     let given = (f64::INFINITY, min_denominator);
-    divisions(energies, edge, eigenvalues, state, given)
+    divisions(order, energies, edge, eigenvalues, state, given)
 }
 
-/// `hessian.json`'s `gaps`, hartree (`docs/nevpt2_hessian.md`, "The QD
-/// Hessian", its "What divides, and each one's refusal"), as [`refuse`]
+/// `hessian.json`'s and `cubic.json`'s `gaps`, hartree
+/// (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What divides, and each
+/// one's refusal"; `docs/nevpt2_cubic.md`, "The divisions"), as [`refuse`]
 /// refused or reported them before the Lagrangian: the QD gap of the
 /// state, the smallest of two CASSCF roots, the ensemble's edge (null
 /// where the CI has no further root of the roots' spin), the smallest
@@ -115,7 +130,7 @@ pub(crate) struct Gaps {
 }
 
 impl Nevpt2ResponseOutput {
-    /// Of a QD state in a Hessian's run (of one state), its [`Gaps`].
+    /// Of a QD state in a Hessian's or a cubic's run (of one state), its [`Gaps`].
     pub(crate) fn gaps(&self) -> Option<Gaps> {
         let r = self.qd.as_ref()?.report[0];
         Some(Gaps {

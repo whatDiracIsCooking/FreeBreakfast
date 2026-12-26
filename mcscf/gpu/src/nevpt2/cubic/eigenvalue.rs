@@ -11,18 +11,14 @@
 //!
 //! u^A_Q = h^A_PQ / Δ_Q the first-order eigenvector's component along R_Q.
 //! The gaps and the mixing rates are the page's "The divisions": a gap
-//! under 1e-8 Eh, and φ = max |u^A_Q| above 0.5 per bohr, are refused;
-//! φ and χ = max |h^AB_PQ| / |Δ_Q| are reported for the pair bound.
+//! under 1e-8 Eh, and φ = max |u^A_Q| above 0.5 per bohr, are
+//! [`mixing`]'s to refuse; φ and χ = max |h^AB_PQ| / |Δ_Q| are reported for the pair bound.
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core::{eq, lt};
 
-use crate::root_rotation::GAP_FLOOR;
-
-/// The most QD state P may mix into another, |h^A_PQ| / |E_P − E_Q|, per
-/// bohr (`docs/nevpt2_cubic.md`, "The divisions").
-const MAX_MIXING: f64 = 0.5;
+use super::super::divisions::mixing;
 
 /// What [`eigenvalue_third`] returns.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,9 +64,7 @@ pub struct EigenvalueThird {
 /// ```
 ///
 /// # Errors
-/// `Numerical` for a gap E_P − E_Q under 1e-8 Eh or not finite, naming
-/// both states; then for a mixing rate past 0.5 per bohr, naming both
-/// states and the coordinate. Nothing is formed before either.
+/// [`mixing`]'s, before anything is formed.
 #[debug_requires(lt!(state, energies.len()), "the state is one of H_eff's")]
 #[debug_requires(
     eq!(first.len() % energies.len().pow(2), 0),
@@ -87,17 +81,8 @@ pub fn eigenvalue_third(
 ) -> Result<EigenvalueThird> {
     let (m, p) = (energies.len(), state);
     let n = first.len() / (m * m);
-    let refuse = |why: String| Err(Error::numerical(format!("nevpt2 QD cubic: {why}")));
-    for q in (0..m).filter(|&q| q != p) {
-        let gap = (energies[p] - energies[q]).abs();
-        if !gap.is_finite() || gap < GAP_FLOOR {
-            return refuse(format!(
-                "QD states {p} and {q} are {gap:.3e} Eh apart, under {GAP_FLOOR:.0e}: eq. qd3 \
-                 divides by their gap squared, and a degenerate state has no cubic of this form"
-            ));
-        }
-    }
     let h = |q: usize, r: usize, a: usize| first[q + m * (r + m * a)];
+    let phi = mixing(energies, p, n, |q, a| h(p, q, a))?;
     let others: Vec<usize> = (0..m).filter(|&q| q != p).collect();
     // u^A_Q at Q + m A, zero at Q = P.
     #[allow(clippy::disallowed_methods, reason = "m n doubles on the host")]
@@ -111,22 +96,6 @@ pub fn eigenvalue_third(
             }
         })
         .collect();
-    let mut phi = 0.0_f64;
-    for a in 0..n {
-        for &q in &others {
-            let rate = u[q + m * a].abs();
-            if rate > MAX_MIXING {
-                let axis = ["x", "y", "z"][a % 3];
-                return refuse(format!(
-                    "QD state {p} mixes into state {q} at {rate:.3e} per bohr along coordinate \
-                     {a} (atom {}'s {axis}), past {MAX_MIXING}: so near an intersection the \
-                     couplings' error reaches the cubic past its bar (the pair bound)",
-                    a / 3
-                ));
-            }
-            phi = phi.max(rate);
-        }
-    }
     let mut chi = 0.0_f64;
     for &q in &others {
         let gap = (energies[p] - energies[q]).abs();

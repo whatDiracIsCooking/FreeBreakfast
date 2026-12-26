@@ -2,7 +2,7 @@
 //! functional and its Lagrangian"): [`solve`], the QD walks forward and
 //! H_eff's eigenpairs from the forward's elements ([`spectrum`], which a
 //! coupling's shares) and backwards at W ([`backwards`](super::walks::backwards)), SC's or PC's at the
-//! run's floor, in a Hessian's run the divisions
+//! run's floor, in a Hessian's or a cubic's run the divisions
 //! refused ([`super::edge`]), the state's part of the `Output` ([`set`]),
 //! its record [`super::qd_record`]'s.
 
@@ -41,7 +41,7 @@ use seeds::backwards;
 
 /// QD state `k`'s Lagrangian into `out`'s `at`-th state (`docs/nevpt2_gradient.md`, "Steps") at the QD point's
 /// `spectrum`, E\[W\]'s elements and H_eff's eigenpairs ([`spectrum`]'s, which the caller runs once
-/// and a coupling's `nac::solve` shares): with an `edge` (a Hessian's run) the divisions refused
+/// and a coupling's `nac::solve` shares): with an `edge` (a Hessian's or a cubic's run) the divisions refused
 /// over H₀'s `sigma` ([`refuse`]), and W = u_k u_kᵀ ([`state`]), then [`Tenants::qd_lagrangian`] at
 /// W over the walk backwards (with dynamic weights the `dynamic` roots' G and Z-vectors first,
 /// after W, [`Roots::solve`](super::dynamic::Roots::solve), their residuals into the state's, and
@@ -108,7 +108,7 @@ pub(super) fn solve<'a: 'r, 'r>(
     ),
 ) -> Result<Option<QdAdjoint<()>>> {
     let mut b: BRead<'_, '_, _> = b.into();
-    // In a Hessian's run the divisions are refused here, before the
+    // In a Hessian's or a cubic's run the divisions are refused here, before the
     // Lagrangian or any CP solve: the first point H_eff exists.
     let at_k = (energies, &eigenvalues[..], k);
     let least = elements.min_denominator.unwrap_or(f64::INFINITY);
@@ -382,14 +382,14 @@ pub(crate) struct QdReport {
     /// divides, and each one's refusal": reported, never refused); none
     /// under the uniform perturber space, whose walk reports none.
     pub(super) min_denominator: Option<f64>,
-    /// In a Hessian's run the smallest |E_K − E_Q| over H_eff's states Q
+    /// In a Hessian's or a cubic's run the smallest |E_K − E_Q| over H_eff's states Q
     /// ≠ K, hartree; none outside one.
     pub(super) qd_gap: Option<f64>,
     /// Under the uniform perturber space, max |τ_sr| over the equal-weight
     /// pairs of the largest |ȳ| (`QdLagrangian::tau`); none otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) tau: Option<f64>,
-    /// In a Hessian's run E_{n+1} − E_n, root n + 1 of the CI at the
+    /// In a Hessian's or a cubic's run E_{n+1} − E_n, root n + 1 of the CI at the
     /// CASSCF's orbitals over its last root, hartree; none outside one,
     /// and none where the CI has no further root of the roots' spin.
     pub(super) edge_gap: Option<f64>,

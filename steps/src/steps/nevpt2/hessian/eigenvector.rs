@@ -26,12 +26,14 @@ mod pairs;
 mod weights;
 
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::strict_index;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::gradient;
+use fb_mcscf::nevpt2::divisions::{Order, mixing};
 use fb_mcscf::nevpt2::hessian::eigenvector_response;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 
@@ -47,7 +49,7 @@ use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::options::Contraction;
-use crate::steps::nevpt2::response::{Nevpt2ResponseStep, derivative_state};
+use crate::steps::nevpt2::response::{Nevpt2ResponseStep, derivative_state, order};
 use crate::steps::nevpt2::tenants::space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
@@ -204,7 +206,9 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`; the preludes', each pair's solve's
-    /// and pass's, an enqueue's, a copy's or a read's failure; and
+    /// and pass's, an enqueue's, a copy's or a read's failure; in a cubic's
+    /// run [`mixing`]'s (`Numerical` for P mixing past 0.5 per bohr), before
+    /// any CP column, `casscf_hessian_response` reading this step; and
     /// [`eigenvector_response`]'s `Numerical` for two QD states under
     /// 1e-8 Eh apart.
     fn compute(
@@ -230,6 +234,12 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
         couplings(out, at, held, (t, scratch), (&casscf, h), pc)?;
         let _closed = scope!(info, "term (ii)");
         let k = 3 * shared.dims.n_atom;
+        // The cubic's bound on φ, where every h_PQ is first formed.
+        if order(&shared.config) == Some(Order::Cubic) {
+            let (n, p) = (out.eigenvalues.len(), out.scalars.state);
+            let row = |q: usize| strict_index(n, p.min(q), p.max(q));
+            mixing(&out.eigenvalues, p, k, |q, a| out.couplings[row(q) * k + a])?;
+        }
         let got = eigenvector_response(
             &out.eigenvalues,
             &out.eigenvectors,
