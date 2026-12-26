@@ -19,11 +19,10 @@
 //! - **The bar**: twice R(v)'s bar plus the pair bound, and the library
 //!   side's: the committed multipliers' bars through |R_ab g| (the row's
 //!   `multiplier_error`, the same λ^d), k = 3's ladders' bars, b^A's
-//!   shares' bars through `qd::rows_bar`, the stencil's relative miss of
-//!   the rotation part, and the row's S and kept-span terms (`extra`),
-//!   under PC plus ε / kept of the parts' largest through ‖a‖₁ ‖b‖₁ ‖v‖₁.
-//!   Each row prints its miss relative to its value, and the miss against
-//!   the bar less the multipliers' share.
+//!   shares' bars through `qd::rows_bar`, and the row's S and kept-span
+//!   terms (`extra`), under PC plus ε / kept of the parts' largest through
+//!   ‖a‖₁ ‖b‖₁ ‖v‖₁. Each row prints its miss relative to its value, and
+//!   the miss against the bar less the multipliers' share.
 //!
 //! **By group** (the second case), along the same rows: the CASSCF side
 //! in three groups (`nevpt2_cubic_qd_body_casscf_parts_device`'s
@@ -140,7 +139,7 @@ fn the_qd_body_meets_the_energies_at_unequal_weights_sc_and_pc() {
     let casscf = probe_at(&p, "qd_unequal", &[]);
     println!("the CASSCF side: {:.1} s", start.elapsed().as_secs_f64());
     let tangents = stacks(&p);
-    let functional: Vec<([Vec<f64>; 4], f64)> = (p.qd.iter())
+    let functional: Vec<[Vec<f64>; 4]> = (p.qd.iter())
         .map(|qd| probe(&p, qd, PREFIX, &tangents))
         .collect();
     println!(
@@ -172,7 +171,7 @@ fn the_qd_body_meets_the_energies_at_unequal_weights_sc_and_pc() {
             .as_f64()
             .expect("the row's S and kept terms");
         let shares_bar = rows_bar(&format!("{PREFIX}b_shares"), &p, k, 1..4);
-        let ([skeleton, rotation, product, multiplier_zc], stencil) = &functional[k];
+        let [skeleton, rotation, product, multiplier_zc] = &functional[k];
         let [(adjoint, adjoint_bar), (relaxed, relaxed_bar)] = &k3[k];
         let kept = match c {
             Contraction::Sc => 0.0,
@@ -181,7 +180,7 @@ fn the_qd_body_meets_the_energies_at_unequal_weights_sc_and_pc() {
                     .least_kept
                     .expect("PC's kept span");
                 let parts = (casscf.parts[k].iter())
-                    .chain(&functional[k].0)
+                    .chain(&functional[k])
                     .map(|part| largest(part))
                     .sum::<f64>();
                 f64::EPSILON / least * parts
@@ -201,7 +200,6 @@ fn the_qd_body_meets_the_energies_at_unequal_weights_sc_and_pc() {
                 + relaxed_bar[row]
                 + adjoint_bar[row]
                 + along(&shares_bar, abs_d)
-                + stencil * fun[1].abs()
                 + extra
                 + kept * through;
             let bar = own + line[MULTIPLIER_ERROR];
