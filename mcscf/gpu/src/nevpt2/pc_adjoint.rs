@@ -85,7 +85,8 @@
 //! **Refusals.** The solve is the forward's, and its poles the forward's,
 //! checked after the walk: a class the energy refuses is refused here with
 //! the energy's error, never summed in as zero, and on an error the bars
-//! are unspecified. Sijrs is SC's ([`super::sc_adjoint`]'s reverse, its
+//! are unspecified. A fixed walk (below) meets none: its bars divide by no
+//! λ + Δ. Sijrs is SC's ([`super::sc_adjoint`]'s reverse, its
 //! energy alone returned).
 //!
 //! # The fixed walk
@@ -2452,7 +2453,10 @@ where
             couplings[s].copy_from_slice(&shared_couplings);
         }
     }
-    poles.check(class, d)?;
+    // A fixed walk's bars divide by no λ + Δ: only a solve meets a pole.
+    if fixed.is_none() {
+        poles.check(class, d)?;
+    }
     if let Some((h, _)) = &fixed {
         h.m.onto(gpu, walk.host, &mut part_mut(&mut mggs, 0, m * m))?;
         h.m_delta
