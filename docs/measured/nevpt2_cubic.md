@@ -32,3 +32,31 @@ GH200, 2026-12-24 (#6096).
   misses its share by 2.8e-8, 9.7e-9, 2.1e-9 and 2.9e-10 hartree at
   t = 2⁻¹¹, 2⁻¹², 2⁻¹⁴ and 2⁻¹⁵: its w is under 2t = 1.22e-4 at 2⁻¹⁴,
   and the check takes 2⁻¹⁵ (1.3e-8 of the term's largest share).
+
+## The SC-QD cubic at unequal weights, by step
+
+`examples/qd_nevpt2_cubic.toml` (skew H₂CO, cc-pVDZ / cc-pVDZ-JKFIT,
+CAS(4,3) at (0.5, 0.3, 0.2), state 2), the debug binary on an RTX 3080,
+2026-12-26 (#5251), one run, 815.9 s of execute. The steps not named take
+under 0.5 s each.
+
+| Step | Seconds |
+|---|---|
+| `nevpt2_cubic_response` | 738.4 |
+| `nevpt2_hessian_response` | 48.4 |
+| `df_hessian` | 15.8 |
+| `df_cubic` | 7.6 |
+| `nevpt2_eigenvector_response` | 1.9 |
+| `nevpt2_cubic_skeleton` | 1.5 |
+| `nevpt2_hessian_skeleton` | 1.2 |
+
+- 718.3 s of the response are `qd_body`'s parts and 14.2 s its Hessian
+  product: the shifted kets are 149.8 s, the second pairs 133.7 s, the
+  derivative J/K 64.8 s and the rotated 55.7 s, the second kets 57.7 s and
+  the shifted pairs 49.1 s.
+- The total misses the directional reference by 5.7e-9 and 1.9e-8 on its
+  two rows, bars 5.2e-5 and 5.0e-5; without `term_eigen` by 14.9 bars.
+- `df_cubic`'s k = 3 is off the harness's `qd_unequal_skeleton_relaxed_sc`
+  rows by 8.4e-7 and 1.4e-6, bars 3.9e-5 and 5.5e-5. `qd_response` with
+  those rows in its place misses by the same (8.2e-7 and 1.4e-6, #7168),
+  so that miss is the rows' own difference error.

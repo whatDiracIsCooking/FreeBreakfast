@@ -1,0 +1,17 @@
+eri: B is 186 aux x 779 pair columns on the host, built in 6 pair batches of at most 189 columns; J/K calls in aux batches of 186
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 38 AOs
+casscf: CAS(4, 3) over a core of 6, 2 alpha and 2 beta active electrons; E = 0.0000000000 Eh, |g| = 0.000e0; 0 macro iterations, 0 Hessian products, 0 J/K calls
+nevpt2_response: Sc E_corr = 0.0000000000 Eh over the CASSCF's 0.0000000000; the Z-vector at 0.000e0 in 0 products
+nevpt2_response: max |z^c| 0.000e0, min inactive gap 0.000e0, Φ 0.000e0; the gate's blocks [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+nevpt2_response: QD state 2 of H_eff's [], mix []; max |ζ| 0.000e0, root gap 0.000e0, H_eff gap 0.000e0, smallest denominator none
+df_hessian: the derivative in runs of 4 of the 4 atoms; max |E_xy device piece| = 0.000000e0 hartree/bohr²
+casscf_hessian_response: 0 CP columns in batches of 15, 0 products of H̃, the largest unreduced residual 0.0e0; the probe's ρ = NaN
+nevpt2_hessian_response: max |part| ; max |κ_oo| 0.000e0, t_mix None bohr, 0 partnered pairs, defect 0.0e0, ρ_t []; the product 12 directions a chunk
+nevpt2_hessian_skeleton: max |skeleton| 0.000000e0
+nevpt2_eigenvector_response: QD state 2 term (ii) max |H| 0.000000e0, sum rule 0.0e0, smallest QD gap 0.000000e0 hartree, the couplings' largest residual 0.0e0
+hessian: Sc: max |H| = 0.000000e0 hartree/bohr², asymmetry 0.00e0, sum rule 0.00e0; 0 frequencies, 0.00 to 0.00 cm⁻¹, the rigid motions' eigenvalues 0.0e0 of the largest
+df_cubic: k = 3 at the root's density, max |E3| = 0.000000e0 hartree/bohr³
+nevpt2_cubic_skeleton: max |skeleton| 0.000000e0 hartree/bohr³
+nevpt2_cubic_response: max |b^A| 0.000e0, max |z^c,A| 0.000e0, max |(Z, z)^A| 0.000e0; the solves' largest residual 0.0e0 after 0 products
+nevpt2_cubic_response: the parts' max |T|: e_rho_2 0.000e0, e_rho_1 0.000e0, e_rho_0 0.000e0, z_terms 0.000e0, koo_rows 0.000e0, multiplier_z 0.000e0, zeta_hessian 0.000e0, zeta_third 0.000e0, skeleton_second 0.000e0, rotation 0.000e0, product 0.000e0, multiplier_zc 0.000e0; the product's raw asymmetry 0.0e0
+cubic: root 2: max |E| = 0.000000e0 hartree/bohr³, asymmetry 0.00e0, sum rule 0.00e0; 0 modes, max |Φ| = 0.000000e0 hartree/(bohr³ Da^(3/2))

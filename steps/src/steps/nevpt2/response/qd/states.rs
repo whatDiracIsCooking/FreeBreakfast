@@ -7,6 +7,7 @@ use fb_core_gpu::budget::{Budget, Layout, Span};
 use super::{Qd, QdReport};
 use crate::bus::{Config, Shared};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::cubic::Cubic;
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::sum::Hessian;
@@ -47,8 +48,8 @@ pub(in crate::steps::nevpt2::response) fn end(
 }
 
 /// The states the step solves, in order: `[gradient] roots`, else one,
-/// `[gradient] root`, else `[hessian] root` (the eigenvector step's
-/// state), else of a coupling alone `[nac] states`' bra, else 0.
+/// `[gradient] root`, else `[hessian] root`, else `[cubic] root` (the
+/// eigenvector step's state), else of a coupling alone `[nac] states`' bra, else 0.
 pub(in crate::steps::nevpt2::response) fn states(config: &Config) -> Vec<usize> {
     if let Some(roots) = &config.options::<Gradient<Scf>>().roots {
         return roots.clone();
@@ -56,10 +57,22 @@ pub(in crate::steps::nevpt2::response) fn states(config: &Config) -> Vec<usize> 
     let bra =
         super::super::nac::states(config).filter(|_| !super::super::nac::solves_state(config));
     let root = (config.options::<Gradient<Scf>>().root)
-        .or(config.options::<Hessian<Scf>>().root)
+        .or(derivative_root(config))
         .or(bra.map(|s| s.0))
         .unwrap_or(0);
     Vec::from([root])
+}
+
+/// The root the Hessian or the cubic names: `[hessian] root`, else
+/// `[cubic] root`; the two given together are one.
+fn derivative_root(config: &Config) -> Option<usize> {
+    (config.options::<Hessian<Scf>>().root).or(config.options::<Cubic<Scf>>().root)
+}
+
+/// The QD state P the Hessian's and the cubic's steps are of
+/// ([`derivative_root`]), 0 where unset.
+pub(in crate::steps::nevpt2) fn derivative_state(config: &Config) -> usize {
+    derivative_root(config).unwrap_or(0)
 }
 
 /// The QD state's line of the step's report, in a Hessian's run its QD

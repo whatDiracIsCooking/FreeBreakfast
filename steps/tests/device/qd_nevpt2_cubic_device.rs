@@ -1,0 +1,206 @@
+//! `cubic` beside `[nevpt2] quasi_degenerate` on a card (tier 4,
+//! `docs/nevpt2_cubic.md`, "A QD state", "The bars"): the SC-QD-NEVPT2
+//! cubic of one state at unequal weights, `examples/qd_nevpt2_cubic.toml`
+//! through the binary, at `fb-mcscf`'s QD harness point
+//! (`tests/data/nevpt2_cubic_point/`'s `qd_unequal_*`), the skew H₂CO in
+//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,3) at (0.5, 0.3, 0.2), QD state 2. One
+//! chain serves every check, each read from its files:
+//!
+//! - **Check (a)**: `cubic.npy` against aᵀ R(v) b, the directional
+//!   difference of the analytic QD Hessian, along `qd_unequal_total`'s two
+//!   rows, within twice the reference's bar plus S.
+//! - **Without eq. qd3's eigenvalue terms** (`cubic_term_eigen.npy`) one
+//!   row or more misses by over ten times that bar, and along each row the
+//!   terms are the harness's within its pair bound and S.
+//! - **`df_cubic`'s k = 3 at the QD Lagrangian's relaxed density**
+//!   (`cubic_e3.npy`) along the same rows against
+//!   `qd_unequal_skeleton_relaxed_sc` within twice its ladder's bar.
+//! - `cubic.npy` against the total the chain committed
+//!   (`tests/data/qd_nevpt2_cubic_example.npy`) within 1e-9 of its largest
+//!   element, two independently converged solves; symmetric bitwise; its
+//!   sum over the atoms under 1e-7 hartree/bohr³.
+//! - `cubic.json`: the state, ρ = diag W, the fifteen terms, the response
+//!   residual under `[casscf] response_tolerance` and the asymmetry under
+//!   `residual_estimate`.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own host checks, outside any step's body"
+)]
+
+use std::path::Path;
+
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
+
+use crate::common;
+use crate::examples::ran;
+use crate::nevpt2_cubic_device::{along_cube, array, point};
+
+/// `qd_unequal_total`'s columns: eq. qd3's terms and their pair bound,
+/// aᵀ R(v) b and its bar.
+const EIGENVALUE: (usize, usize) = (6, 7);
+const REFERENCE: (usize, usize) = (8, 9);
+/// `qd_unequal_skeleton`'s first row with v, of its five values, then
+/// their five bars.
+const SKELETON: (usize, usize) = (3, 5);
+/// The run's terms, `cubic.json`'s keys.
+const TERMS: [&str; 15] = [
+    "e3",
+    "skeleton",
+    "e_rho_2",
+    "e_rho_1",
+    "e_rho_0",
+    "z_terms",
+    "koo_rows",
+    "multiplier_z",
+    "zeta_hessian",
+    "zeta_third",
+    "skeleton_second",
+    "rotation",
+    "product",
+    "multiplier_zc",
+    "term_eigen",
+];
+
+/// The JSON file `file`.
+fn json(file: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+/// `v`'s numbers.
+fn vector(v: &serde_json::Value) -> Vec<f64> {
+    serde_json::from_value(v.clone()).expect("numbers")
+}
+
+/// The module's checks. Slow (`docs/testing.md`, "Slow cases").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_cubic_example_is_its_directional_total_and_its_committed_one() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let dir = ran("example_qd_nevpt2_cubic", "qd_nevpt2_cubic.toml");
+    let cube = |name: &str| {
+        let a = fb_io::npy::read_npy(&dir.join(format!("{name}.npy"))).unwrap();
+        assert_eq!(a.shape, [12, 12, 12], "{name}");
+        a.data
+    };
+    let total = cube("cubic");
+    let terms = TERMS.map(|name| cube(&format!("cubic_{name}")));
+    let record = json(&dir.join("cubic.json"));
+    println!("cubic.json: {record}");
+    let mut past = directions(&total, &terms[0], &terms[14]);
+    past.extend(the_record(&record, &total, &terms));
+
+    // The committed total last: the run that commits it reports the rest.
+    let want = fb_io::npy::read_npy(&common::data("qd_nevpt2_cubic_example.npy")).unwrap();
+    let largest = max_abs(&want.data);
+    let worst = max_abs_diff(&total, &want.data);
+    println!("cubic.npy against the committed total: {worst:e} of {largest:e}");
+    if !(largest > 0.0 && worst <= 1e-9 * largest) {
+        past.push(format!("the committed total: {worst:e} of {largest:e}"));
+    }
+    assert!(past.is_empty(), "{past:#?}");
+}
+
+/// The checks along the harness's rows (the module's first three), each
+/// past its bar named.
+fn directions(total: &[f64], e3: &[f64], eigen: &[f64]) -> Vec<String> {
+    let set = json(&point("qd_unequal_total.json"));
+    let case = &set["record"]["sc"];
+    assert_eq!(case["state"], 2, "the harness's state");
+    let s = case["extra"].as_f64().unwrap();
+    let dirs: Vec<Vec<f64>> = (case["directions"].as_array().unwrap().iter())
+        .map(vector)
+        .collect();
+    let v = vector(&case["v"]);
+    let (shape, rows) = array("qd_unequal_total_sc.npy");
+    let (_, relaxed) = array("qd_unequal_skeleton_relaxed_sc.npy");
+    let mut past = Vec::new();
+    let mut check = |what: &str, value: f64, want: f64, bar: f64| {
+        let miss = (value - want).abs();
+        println!(
+            "{what}: {value:+.10e} against {want:+.10e}, miss {miss:.3e}, {:.3} of the bar \
+             {bar:.3e}",
+            miss / bar
+        );
+        if miss > bar {
+            past.push(format!("{what}: off {miss:e}, past {bar:e}"));
+        }
+        miss / bar
+    };
+    let mut without = 0.0_f64;
+    let pairs = set["record"]["layout"]["pairs"].as_array().unwrap();
+    for (row, (pair, line)) in pairs.iter().zip(rows.chunks(shape[1])).enumerate() {
+        let of = |i: usize| &dirs[pair[i].as_u64().unwrap() as usize][..];
+        let d = (of(0), of(1), &v[..]);
+        let (want, bar) = (line[REFERENCE.0], 2.0 * line[REFERENCE.1] + s);
+        let value = along_cube(total, d);
+        check(&format!("row {row}: the total"), value, want, bar);
+        let own = along_cube(eigen, d);
+        without = without.max((value - own - want).abs() / bar);
+        let (term, bound) = (line[EIGENVALUE.0], line[EIGENVALUE.1]);
+        check(&format!("row {row}: term_eigen"), own, term, bound + s);
+        let (k3, k3_bar) = (
+            relaxed[SKELETON.0 + row],
+            relaxed[SKELETON.0 + SKELETON.1 + row],
+        );
+        let bar = 2.0 * k3_bar;
+        check(&format!("row {row}: e3"), along_cube(e3, d), k3, bar);
+    }
+    println!("without eq. qd3's eigenvalue terms the total misses by {without:.1} bars");
+    if without <= 10.0 {
+        past.push(format!("without term_eigen: {without} bars"));
+    }
+    past
+}
+
+/// `cubic.json`'s checks and the total's own (the module's last two), each
+/// that fails named.
+fn the_record(record: &serde_json::Value, total: &[f64], terms: &[Vec<f64>]) -> Vec<String> {
+    let mut past = Vec::new();
+    let mut holds = |what: &str, held: bool| {
+        if !held {
+            past.push(what.to_owned());
+        }
+    };
+    let at = |a: usize, b: usize, c: usize| total[(a * 12 + b) * 12 + c];
+    let symmetric = (0..1728)
+        .map(|i| (i / 144, (i / 12) % 12, i % 12))
+        .all(|(a, b, c)| {
+            [at(a, c, b), at(b, a, c), at(c, a, b)]
+                .iter()
+                .all(|w| w.to_bits() == at(a, b, c).to_bits())
+        });
+    holds("symmetric bitwise", symmetric);
+    let sum_rule = (0..432)
+        .map(|i| (i / 144, (i / 12) % 12, i % 12))
+        .map(|(k, b, c)| (0..4).map(|atom| at(3 * atom + k, b, c)).sum::<f64>().abs())
+        .fold(0.0_f64, f64::max);
+    println!("the sum over the atoms {sum_rule:e}");
+    holds("the sum over the atoms", sum_rule <= 1e-7);
+    let number = |key: &str| record[key].as_f64().unwrap_or(f64::NAN);
+    holds("state", record["state"] == 2 && record["root"] == 2);
+    holds("contraction", record["contraction"] == "sc");
+    let (w, rho) = (vector(&record["w"]), vector(&record["rho"]));
+    holds("rho = diag W", (0..3).all(|r| w[4 * r] == rho[r]));
+    holds("tr W = 1", (rho.iter().sum::<f64>() - 1.0).abs() <= 1e-12);
+    let residual = number("response_residual");
+    holds("the residual", residual > 0.0 && residual <= 1e-10);
+    let asymmetry = number("asymmetry");
+    holds("the asymmetry", asymmetry <= number("residual_estimate"));
+    let rates = [number("phi"), number("chi"), number("max_theta_response")];
+    holds("the rates", rates.iter().all(|r| *r > 0.0));
+    let norms = TERMS.iter().all(|t| record["terms"][t]["norm"].is_number());
+    holds("the terms' norms", norms);
+    let summed: Vec<f64> = (0..1728)
+        .map(|i| terms.iter().map(|t| t[i]).sum())
+        .collect();
+    // The symmetrization moves an element by under the asymmetry.
+    let off = max_abs_diff(&summed, total);
+    holds("the terms' sum", off <= asymmetry + 1e-12 * max_abs(total));
+    past
+}

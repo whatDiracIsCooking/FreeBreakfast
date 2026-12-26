@@ -646,7 +646,7 @@ plan's other steps past the CASSCF, as the Hessian's. Each body is
 |---|---|---|
 | `[cubic]` beside `[nevpt2]` | | The SC- or PC-NEVPT2 cubic (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[cubic] root`, at fixed or dynamic weights: `load` and `write` its files, `cubic.npy` and `cubic.json`, written by default ([`step_files.md`](step_files.md), "Files") |
 | `[cubic] root` | 0 | Without `quasi_degenerate`, 0 alone; with it the QD state, H_eff's eigenvalues ascending; past the last, or other than a `[hessian] root` or `[gradient] root` beside it, `InvalidConfig` at its line |
-| `[cubic] terms` | `false` | Write each part of "One root, assembled" beside the sum, `cubic_<term>.npy`, and their norms in `cubic.json`'s `terms`: `e3`, `skeleton`, `cas`, `z_terms`, `skeleton_second`, `rotation`, `product`, `koo_rows`, `multiplier_z`, `multiplier_zc`, and `zeta`, `dynamic_third` and `term_eigen` where they apply |
+| `[cubic] terms` | `false` | Write each part of "One root, assembled" beside the sum, `cubic_<term>.npy`, and their norms in `cubic.json`'s `terms`: `e3`, `skeleton`, `cas`, `z_terms`, `skeleton_second`, `rotation`, `product`, `koo_rows`, `multiplier_z`, `multiplier_zc`; at a QD state `e_rho_2`, `e_rho_1` and `e_rho_0` in `cas`' place, `zeta_hessian`, `zeta_third` and `term_eigen` too, and `dynamic_third` at dynamic weights |
 | `[nevpt2_cubic_skeleton]`, `[nevpt2_cubic_response]` | | Each step's table, `load` and `write` alone, its files off by default |
 | `[hessian] pc_floor` | 1e-10 | PC's floor for every part of the cubic too, one floor a run; `[cubic]` has no floor of its own |
 | `[casscf] response_tolerance` | 1e-10 | Every CP column's and multiplier response's; the cubic's steps request it at 1e-10 or under ("The residuals") |
@@ -662,8 +662,11 @@ CASSCF cubic's keys (`asymmetry`, `sum_rule`, `max_abs`, `normal_modes`,
 `root`, `response_residual`, `residual_estimate`, `terms`) and
 `hessian.json`'s NEVPT2 keys for the same run (`contraction`,
 `pc_floor`, `e_casscf`, `e_corr`, `max_zc`, the gaps, SC's or PC's), with
-`max_zc_response` (max \|z^c,A\|), and at a QD state the divisions' rates
-(`phi`, `chi`, `max_theta_response`, `max_zeta_response`).
+`max_zc_response` (max \|z^c,A\|), and at a QD state `state`, `w`, `rho`,
+`eigenvalues` and the divisions' rates (`phi`, `chi`,
+`max_theta_response`, at an equal pair `max_zeta_response`).
+**Not built**, `Unsupported` at the same line: a QD state's under PC, at
+two equal weights, and at dynamic ones.
 
 ## What it holds
 

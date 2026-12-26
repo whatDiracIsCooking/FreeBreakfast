@@ -333,11 +333,10 @@ fn the_parts_are_the_total(out: &fb_steps::Nevpt2CubicResponseOutput, q: &[Vec<f
     };
     let (e3, e3_bar) = k3(&format!("k3_relaxed_{tag}.npy"));
     let (skeleton, skeleton_bar) = k3(&format!("k3_adjoint_{tag}.npy"));
-    let parts = out.parts();
     let mut total = vec![0.0; n3];
     for t in [&e3[..], &skeleton[..]]
         .into_iter()
-        .chain(parts.iter().map(|(_, t)| *t))
+        .chain(out.parts().map(|(_, t)| t))
     {
         total.iter_mut().zip(t).for_each(|(s, v)| *s += v);
     }
@@ -394,7 +393,8 @@ fn the_parts_are_the_total(out: &fb_steps::Nevpt2CubicResponseOutput, q: &[Vec<f
         let k3_bar: f64 = bars.iter().map(|b| along_cube(b, (&aa, &ab, &av))).sum();
         let allowance = 2.0 * (want_bar + k3_bar) + s;
         let miss = (value - want).abs();
-        let shares: Vec<String> = (parts.iter())
+        let shares: Vec<String> = out
+            .parts()
             .map(|(name, t)| format!("{name} {:+.6e}", along_cube(t, d)))
             .collect();
         println!(
@@ -671,7 +671,7 @@ fn b_the_responses_and_the_parts_round_trip_through_their_files() {
     let held = |plan: &Plan<MainBus>| {
         let out = plan.output(Nevpt2CubicResponseStep);
         let (residuals, products) = out.residuals();
-        let parts: Vec<Vec<u64>> = out.parts().iter().map(|(_, t)| bits(t)).collect();
+        let parts: Vec<Vec<u64>> = out.parts().map(|(_, t)| bits(t)).collect();
         (
             [
                 bits(out.b()),

@@ -8,8 +8,9 @@
 //!   `root` past the QD states or other than a `[hessian] root` or
 //!   `[gradient] root` beside it; the uniform perturbers.
 //! - Past every refusal, a QD state's table is `Unsupported` at
-//!   `[cubic]`'s line, not built, at dynamic weights naming eq. dw3's
-//!   per-root products.
+//!   `[cubic]`'s line where not built: under PC, at two equal weights, and
+//!   at dynamic weights, naming eq. dw3's per-root products. Under SC at
+//!   unequal ones it plans one root's steps and the pairs'.
 //! - One root's SC and PC tables, a doublet's among them
 //!   (`docs/nevpt2_cubic.md`, "Open shells"), plan the Hessian's steps, `df_cubic`,
 //!   `nevpt2_cubic_skeleton`, `nevpt2_cubic_response` and the sum
@@ -106,19 +107,70 @@ fn each_refusal_names_its_keys_at_the_cubics_line() {
 }
 
 /// Past every refusal a table not built reaches its `Unsupported` line:
-/// a QD state's beside its Hessian's root, and at dynamic weights one
+/// a QD state's under PC, at two equal weights, and at dynamic weights,
 /// naming eq. dw3's per-root products.
 #[test]
 fn a_valid_table_is_unsupported_until_its_steps_are_built() {
-    let tables = format!("{SA2}{QD}[hessian]\nroot = 1\n[cubic]\nroot = 1\n");
-    let names = ["quasi_degenerate = true", "a QD state's cubic"];
-    refused("", &tables, ErrorKind::Unsupported, "[cubic]", &names);
-    let tables = format!("{SA2}dynamic_weights_beta = 3.0\n{QD}[cubic]\n");
-    let names = [
-        "dynamic_weights_beta = 3",
-        "a dynamically weighted QD state's cubic, eq. dw3's per-root products",
+    let sc = "[nevpt2]\nquasi_degenerate = true\ncontraction = \"sc\"\n";
+    let unequal = "weights = [0.6, 0.4]\n";
+    let root = "[hessian]\nroot = 1\n[cubic]\nroot = 1\n";
+    let cases: [(String, &[&str]); 4] = [
+        (
+            format!("{SA2}{unequal}{QD}{root}"),
+            &["quasi_degenerate = true", "contraction = \"pc\"", "PC-QD"],
+        ),
+        (
+            format!("{SA2}{sc}{root}"),
+            &["weights = [0.5, 0.5]", "two of them equal"],
+        ),
+        (
+            format!("{SA2}weights = [0.5, 0.5]\n{sc}[cubic]\n"),
+            &["weights = [0.5, 0.5]", "two of them equal"],
+        ),
+        (
+            format!("{SA2}dynamic_weights_beta = 3.0\n{sc}[cubic]\n"),
+            &[
+                "dynamic_weights_beta = 3",
+                "a dynamically weighted QD state's cubic, eq. dw3's per-root products",
+            ],
+        ),
     ];
-    refused("", &tables, ErrorKind::Unsupported, "[cubic]", &names);
+    for (tables, names) in cases {
+        refused("", &tables, ErrorKind::Unsupported, "[cubic]", names);
+    }
+}
+
+/// A QD state's SC cubic at unequal weights plans one root's steps with
+/// `nevpt2_eigenvector_response` before them, the sum reading its pairs
+/// and `nevpt2_hessian_response`'s; `[cubic] root` alone is the state of
+/// every step, the plan's one `root`.
+#[test]
+fn a_qd_states_sc_cubic_plans_the_pairs_steps_too() {
+    let text = format!(
+        "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+         [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{SA2}weights = [0.6, 0.4]\n\
+         [nevpt2]\nquasi_degenerate = true\ncontraction = \"sc\"\n[cubic]\nroot = 1\n"
+    );
+    let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+    config.output = None;
+    let run = run(config, Backing::Dry).expect("the plan");
+    let edges = run.plan.edges();
+    let reads = |step: &str| {
+        let (_, reads) = (edges.iter().find(|(n, _)| *n == step)).expect("the step");
+        reads.clone()
+    };
+    for read in [
+        "df_cubic",
+        "nevpt2_cubic_skeleton",
+        "nevpt2_cubic_response",
+        "nevpt2_hessian_response",
+        "nevpt2_eigenvector_response",
+    ] {
+        assert!(reads("cubic").contains(&read), "{read}");
+    }
+    assert!(reads("nevpt2_cubic_response").contains(&"nevpt2_eigenvector_response"));
+    let response = run.plan.output(fb_steps::Nevpt2CubicResponseStep);
+    assert_eq!(response.parts().count(), 12, "a QD state's parts");
 }
 
 /// One root's SC and PC cubics plan their steps after the Hessian's, the
@@ -185,6 +237,7 @@ fn plans_after_the_hessians(text: &str) {
         &[
             "casscf",
             "casscf_hessian_response",
+            "nevpt2_hessian_response",
             "hessian",
             "df_cubic",
             "nevpt2_cubic_skeleton",

@@ -9,6 +9,7 @@
 pub(super) mod seeds;
 mod states;
 
+pub(in crate::steps::nevpt2) use states::derivative_state;
 pub(super) use states::{budget, end, line, states};
 
 use fb_basis::BasisSet;

@@ -1,7 +1,7 @@
 //! `nevpt2_cubic_response` (`docs/nevpt2_cubic.md`, "Steps", "The 2n+1
-//! form"): b^A, the multiplier responses z^c,A and (Z, z)^A and the eight
-//! parts past k = 3 of the one-root SC or PC cubic, on gpu0 under the manager's
-//! lock and every GPU's.
+//! form"): b^A, the multiplier responses z^c,A and (Z, z)^A and the parts
+//! past k = 3 of the one-root SC or PC cubic or of a QD state's under SC,
+//! on gpu0 under the manager's lock and every GPU's.
 //! The step's spec is on [`Nevpt2CubicResponseStep`]'s page.
 
 use fb_ci::strings::StringSet;
@@ -10,15 +10,16 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::nevpt2::cubic::response::Host;
+use fb_mcscf::nevpt2::cubic::{qd_response, response};
 use fb_mcscf::nevpt2::cubic_product::pc_cubic_product_pool;
+use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{adjoint_xy, derivative, df_cubic, exy, hessian_explicit, sa_terms};
 use serde_json::json;
 
-use super::tenants::layout;
+use super::tenants::{Bodies, layout};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
@@ -29,6 +30,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
+use crate::steps::nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep;
 use crate::steps::nevpt2::hessian::response::{Nevpt2HessianRequest, Nevpt2HessianResponseStep};
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::nevpt2::response::tenants::functional;
@@ -40,7 +42,7 @@ mod output;
 mod refusal;
 
 pub use output::Nevpt2CubicResponseOutput;
-use output::{PARTS, Report};
+use output::{Host, PARTS, QD_PARTS, Report, part_files};
 
 /// The step's record.
 const RECORD: &str = "nevpt2_cubic_response.json";
@@ -104,6 +106,7 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
         CasscfHessianResponseStep,
         Nevpt2ResponseStep,
         Nevpt2HessianResponseStep,
+        Option<Nevpt2EigenvectorResponseStep>,
     );
     type Request = ();
 
@@ -170,38 +173,56 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
         derivative::fits(d, aux, (m, nc, a), limit)?;
         sa_terms::fits(d, aux, m, limit)?;
         let f = functional(shared, &space);
-        let (k, count, dim) = shape(&shared.config, &shared.dims);
+        let (k, count, rows) = shape(&shared.config, &shared.dims);
         let t = layout(shared, (&space, &sets), (&f, k), |w| {
             shared.syevd_lwork(budget, w)
         })?;
         budget.scratch(GPU0, Kind::Device, t.point.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.point.pinned.bytes());
         for gpu in 1..budget.gpus() {
-            let (device, pinned) = t.body.others();
+            let (device, pinned) = t.spans.others();
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
         }
         lock_eri_and_every_gpu(budget);
         let (x, q) = (3 * shared.dims.n_atom, d.n_aux);
+        let (r, dim) = (
+            shared.options::<CasscfStep>().nroots,
+            sets.0.count() * sets.1.count(),
+        );
+        let heap = |len| budget.heap(len);
+        let (host, names, slabs): (_, &[_], Vec<usize>) = match (&t.spans, t.pc) {
+            (Bodies::One(..), pc) => (
+                Host::One(response::Host::new(
+                    heap,
+                    (k, x),
+                    (d.n_ao, q, m, a),
+                    (count, dim),
+                )),
+                &PARTS,
+                pc.map_or_else(Vec::new, |_| pc_cubic_product_pool(&f.counts).collect()),
+            ),
+            (Bodies::Qd(..), _) => (
+                Host::Qd(qd_response::Host::new(
+                    heap,
+                    (k, x),
+                    (d.n_ao, &f),
+                    (count, r, dim),
+                )),
+                &QD_PARTS,
+                qd_sc_hessian_product_pool(&f.counts, r).collect(),
+            ),
+        };
         Ok(Nevpt2CubicResponseOutput {
-            b: budget.heap(k * (count + dim + m * m)),
+            b: budget.heap(k * (rows + m * m)),
             zc: budget.heap(k * m * m),
-            z: budget.heap(k * (count + dim)),
-            parts: std::array::from_fn(|_| budget.heap(x.pow(3))),
+            z: budget.heap(k * rows),
+            parts: std::array::from_fn(|i| budget.heap(if i < names.len() { x.pow(3) } else { 0 })),
+            names,
             report: Report::default(),
             work: budget.heap(t.spans.host_work().max(1)),
-            host: Host::new(
-                |len| budget.heap(len),
-                (k, x),
-                (d.n_ao, q, m, a),
-                (count, dim),
-            ),
-            pool: HeldPool::new(match t.pc {
-                Some(_) => (pc_cubic_product_pool(&f.counts))
-                    .map(|len| budget.heap(len))
-                    .collect(),
-                None => Vec::new(),
-            }),
+            host,
+            pool: HeldPool::new(slabs.into_iter().map(heap).collect()),
         })
     }
 
@@ -246,8 +267,9 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
     }
 }
 
-/// The k coordinates, the pairs' count and the root's determinants of the
-/// run's `[casscf]`, for the files' shapes before setup's space.
+/// The k coordinates, the pairs' count and the (Z, z) rows, the count,
+/// every root's determinants and the pairs of roots, of the run's
+/// `[casscf]`, for the files' shapes before setup's space.
 fn shape(config: &Config, dims: &Dims) -> (usize, usize, usize) {
     let k = (config.options::<Hessian<crate::Scf>>().coordinates.as_ref())
         .map_or(3 * dims.n_atom, Vec::len);
@@ -259,56 +281,23 @@ fn shape(config: &Config, dims: &Dims) -> (usize, usize, usize) {
         let set = |e: usize| StringSet::new(s.n_act, e).map_or(0, |set| set.count());
         set(s.electrons.0) * set(s.electrons.1)
     });
-    (k, count, dim)
+    let r = config.options::<CasscfStep>().nroots;
+    (k, count, count + r * dim + r * (r - 1) / 2)
 }
 
 /// `nevpt2_cubic_response.json`, the three arrays, each `k × rows` in C
-/// order as held, and the eight parts, a cube's file each
-/// ([`cube_files`]) by its name in `PARTS` (the parent module's "Its
+/// order as held, and the parts, a cube's file each
+/// ([`cube_files`]) by its name in `PARTS` or `QD_PARTS` (the parent module's "Its
 /// files").
 impl Entry for Nevpt2CubicResponseStep {
     type Options = crate::StepTable;
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2CubicResponseOutput>> {
-        let (k, count, dim) = shape(config, dims);
+        let (k, _, rows) = shape(config, dims);
         let m2 = dims.n_ao * dims.n_ao;
         let b: HostArray<Nevpt2CubicResponseOutput> = (|o| &o.b, |o| &mut o.b);
         let zc: HostArray<Nevpt2CubicResponseOutput> = (|o| &o.zc, |o| &mut o.zc);
         let z: HostArray<Nevpt2CubicResponseOutput> = (|o| &o.z, |o| &mut o.z);
-        let parts: [(&str, HostArray<Nevpt2CubicResponseOutput>); 8] = [
-            (
-                "nevpt2_cubic_response_cas.npy",
-                (|o| &o.parts[0], |o| &mut o.parts[0]),
-            ),
-            (
-                "nevpt2_cubic_response_z_terms.npy",
-                (|o| &o.parts[1], |o| &mut o.parts[1]),
-            ),
-            (
-                "nevpt2_cubic_response_skeleton_second.npy",
-                (|o| &o.parts[2], |o| &mut o.parts[2]),
-            ),
-            (
-                "nevpt2_cubic_response_rotation.npy",
-                (|o| &o.parts[3], |o| &mut o.parts[3]),
-            ),
-            (
-                "nevpt2_cubic_response_product.npy",
-                (|o| &o.parts[4], |o| &mut o.parts[4]),
-            ),
-            (
-                "nevpt2_cubic_response_koo_rows.npy",
-                (|o| &o.parts[5], |o| &mut o.parts[5]),
-            ),
-            (
-                "nevpt2_cubic_response_multiplier_z.npy",
-                (|o| &o.parts[6], |o| &mut o.parts[6]),
-            ),
-            (
-                "nevpt2_cubic_response_multiplier_zc.npy",
-                (|o| &o.parts[7], |o| &mut o.parts[7]),
-            ),
-        ];
         let mut files = Vec::from([
             File::record(
                 RECORD,
@@ -320,26 +309,22 @@ impl Entry for Nevpt2CubicResponseStep {
             ),
             File::host(
                 "nevpt2_cubic_response_b.npy",
-                Vec::from([k, count + dim + m2]),
+                Vec::from([k, rows + m2]),
                 true,
                 b,
             ),
             File::host("nevpt2_cubic_response_zc.npy", Vec::from([k, m2]), true, zc),
-            File::host(
-                "nevpt2_cubic_response_z.npy",
-                Vec::from([k, count + dim]),
-                true,
-                z,
-            ),
+            File::host("nevpt2_cubic_response_z.npy", Vec::from([k, rows]), true, z),
         ]);
-        files.extend(cube_files(dims, parts));
+        let quasi = config.options::<CasscfStep>().nroots > 1;
+        files.extend(cube_files(dims, part_files(quasi)));
         files
     }
 
     fn lines(out: &Nevpt2CubicResponseOutput, _: &Shared) -> Vec<String> {
         let residual = max_abs(&out.report.residuals);
         let products: usize = out.report.products.iter().sum();
-        let parts: Vec<String> = (PARTS.iter().zip(&out.parts))
+        let parts: Vec<String> = (out.parts())
             .map(|(name, p)| format!("{name} {:.3e}", max_abs(p)))
             .collect();
         Vec::from([

@@ -23,7 +23,7 @@ use std::marker::PhantomData;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Lease};
-use fb_core_gpu::flow::{Held, Placement, Read, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Read, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_mcscf::cubic::dynamic::Roots;
 use fb_mcscf::df_cubic::dynamic;
@@ -46,6 +46,8 @@ use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::cubic::response::Nevpt2CubicResponseStep;
 use crate::steps::nevpt2::cubic::skeleton::Nevpt2CubicSkeletonStep;
 use crate::steps::nevpt2::cubic::sum as nevpt2_sum;
+use crate::steps::nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep;
+use crate::steps::nevpt2::hessian::response::Nevpt2HessianResponseStep;
 use crate::steps::{Entry, StepKind};
 
 /// The CASSCF's `cubic` step (`[cubic]` beside `[casscf]`): one root's
@@ -64,6 +66,8 @@ impl Step<MainBus> for Cubic<Casscf> {
         Option<CasscfCubicRootsStep>,
         Option<Nevpt2CubicSkeletonStep>,
         Option<Nevpt2CubicResponseStep>,
+        Option<Nevpt2HessianResponseStep>,
+        Option<Nevpt2EigenvectorResponseStep>,
     );
     type Request = ();
 
@@ -73,6 +77,11 @@ impl Step<MainBus> for Cubic<Casscf> {
 
     fn placement(_: &Shared) -> Placement {
         Placement::Gpu0
+    }
+
+    /// At a QD state eq. qd3's inputs (`nevpt2_sum::demands`).
+    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        nevpt2_sum::demands(shared, on);
     }
 
     /// `Cubic<Scf>`'s: the harmonic analysis's and the transform's scratch

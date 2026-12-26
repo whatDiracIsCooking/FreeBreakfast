@@ -250,16 +250,16 @@ impl Nevpt2HessianRecord {
 /// |term (ii)| over max |H|, and the table of divisions' `gaps`.
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct QdRecord {
-    pub(super) state: usize,
-    pub(super) w: Vec<f64>,
-    pub(super) rho: Vec<f64>,
-    pub(super) eigenvalues: Vec<f64>,
-    pub(super) max_zeta: f64,
-    pub(super) term_ii_share: f64,
-    pub(super) gaps: crate::steps::nevpt2::response::Gaps,
+    pub(in crate::steps::nevpt2) state: usize,
+    pub(in crate::steps::nevpt2) w: Vec<f64>,
+    pub(in crate::steps::nevpt2) rho: Vec<f64>,
+    pub(in crate::steps::nevpt2) eigenvalues: Vec<f64>,
+    pub(in crate::steps::nevpt2) max_zeta: f64,
+    pub(in crate::steps::nevpt2) term_ii_share: f64,
+    pub(in crate::steps::nevpt2) gaps: crate::steps::nevpt2::response::Gaps,
     /// With dynamic weights `[casscf] dynamic_weights_beta`, the converged
     /// weights and the mix v = ρ + q + u.
-    pub(super) dynamic: Option<(f64, Vec<f64>, Vec<f64>)>,
+    pub(in crate::steps::nevpt2) dynamic: Option<(f64, Vec<f64>, Vec<f64>)>,
 }
 
 /// `hessian.json`'s `terms` keys, in the order [`HessianOutput::terms`]

@@ -40,6 +40,7 @@ use super::qd::{self, QdTenants};
 use crate::bus::Shared;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
+use crate::steps::nevpt2::response::derivative_state;
 use crate::steps::selection::Space;
 use crate::{Contraction, HessianTable, Nevpt2Step};
 use attribution::{Attribution, Composite, Measured, balanced};
@@ -264,7 +265,7 @@ pub(super) fn layout(
             lwork: syevd_lwork(1..=stacked * a.pow(3).max(2 * a * a), lwork)?,
             keyed: table.coordinates.is_some(),
             uniform,
-            state: table.root.unwrap_or(0),
+            state: derivative_state(&shared.config),
         }),
     };
     let limit = shared.options::<EriStep>().mem_per_gpu;
