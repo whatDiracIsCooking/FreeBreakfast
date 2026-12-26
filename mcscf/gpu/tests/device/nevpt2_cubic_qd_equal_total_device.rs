@@ -57,7 +57,7 @@ const PREFIX: &str = "qd_equal_";
 /// PC's step on E^corr, bohr: 2⁻¹¹, `qd_equal_third`'s.
 const H_PC: f64 = 1.0 / 2048.0;
 /// The step of L's parts no perturber's norm enters, bohr: 2⁻⁹,
-/// `qd_equal_third`'s.
+/// `qd_unequal_third`'s.
 const H_CAS: f64 = 1.0 / 512.0;
 /// The multiplier term's step, bohr: 2⁻⁹, `qd_equal_multiplier`'s.
 const H_MULTIPLIER: f64 = 1.0 / 512.0;
