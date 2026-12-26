@@ -14,7 +14,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
 
-use super::calls::{At, cubic_product};
+use super::calls::{At, qd_cubic_product};
 use super::spans::RootSpans;
 use super::{GPU0, Host, Inputs as RunInputs, PcEnds, expand, up};
 use crate::adjoint_xy::Skeleton;
@@ -298,7 +298,7 @@ pub(super) fn parts<'l>(
             wz: (run.w, i.zc),
             strings: i.strings,
         };
-        cubic_product(
+        qd_cubic_product(
             gpu,
             at,
             (spare, l, g),

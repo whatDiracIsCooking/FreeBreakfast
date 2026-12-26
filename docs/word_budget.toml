@@ -28,7 +28,7 @@
 "diagnostics.md" = 4600
 "documentation.md" = 4500
 "eom_ccsd.md" = 5100
-"examples.md" = 1285
+"examples.md" = 1300
 "gpu-vm.md" = 1700
 "glossary.md" = 1500
 "gpu_layer.md" = 12283
@@ -39,7 +39,7 @@
 "mp2_gradient.md" = 5100
 "mp2_hessian.md" = 5400
 "nevpt2.md" = 7100
-"nevpt2_cubic.md" = 9200
+"nevpt2_cubic.md" = 9400
 "nevpt2_gradient.md" = 13663
 "nevpt2_hessian.md" = 12700
 "overview.md" = 1600
@@ -53,10 +53,10 @@
 "rules/integrals.md" = 700
 "rules/mcscf.md" = 6200
 "rules/mp2.md" = 1700
-"rules/nevpt2.md" = 8600
+"rules/nevpt2.md" = 8800
 "rules/scf.md" = 2900
 "rules/steps.md" = 5406
 "step.md" = 9900
 "step_files.md" = 7418
 "style.md" = 2142
-"testing.md" = 33900
+"testing.md" = 34000
