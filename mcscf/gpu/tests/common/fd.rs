@@ -146,14 +146,123 @@ pub fn read(test: &str, taken: &Taken, key: &str) -> Case {
 /// If it moved past `bar`, naming the command that writes the reference
 /// again.
 pub fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
+    guard_each(test, reference, got, &vec![bar; got.len()])
+}
+
+/// [`guard`] with a bar of its own per value, where one of them carries the
+/// point's conditioning ([`conditioned`]).
+///
+/// # Panics
+/// If a value moved past its bar, naming the command that writes the
+/// reference again.
+pub fn guard_each(test: &str, reference: &Case, got: &[f64], bars: &[f64]) -> f64 {
     let moved_by = worst(got, &reference.value);
-    assert!(
-        moved_by <= bar,
-        "the differenced quantity moved by {moved_by:e} (bar {bar:e}) since the reference was \
-         taken: write it again with `{}`",
-        command(test)
-    );
+    for ((x, y), bar) in got.iter().zip(&reference.value).zip(bars) {
+        let moved = (x - y).abs();
+        assert!(
+            moved <= *bar,
+            "the differenced quantity moved by {moved:e} (bar {bar:e}) since the reference was \
+             taken: write it again with `{}`",
+            command(test)
+        );
+    }
     moved_by
+}
+
+/// Each input's share x_i ∂f/∂x_i of the contracted first tangent
+/// f(x) = ⟨w, Ė(x; ẋ)⟩, the bars E's gradient, from their second tangents
+/// `plus` and `minus` along the straight lines ẋ + w and ẋ − w: ∂f/∂x is
+/// ∇³E[ẋ, w, ·], and ∇³E is symmetric, so it is a quarter of their
+/// difference.
+pub fn shares(x: &[f64], plus: &[f64], minus: &[f64]) -> Vec<f64> {
+    assert!(
+        x.len() == plus.len() && x.len() == minus.len(),
+        "the lengths"
+    );
+    x.iter()
+        .zip(plus.iter().zip(minus))
+        .map(|(x, (p, m))| 0.25 * x * (p - m))
+        .collect()
+}
+
+/// [`conditioned`]'s norms: 2 m √ln(2 / p) at m = 4 and p = 1e-9.
+const NORMS: f64 = 37.0;
+
+/// The bar of a guard whose value f is ill-conditioned at the point:
+/// `path`, the bar of its own arithmetic, plus what two cards' rounding of
+/// the inputs moves it by, `shares` the a_i = x_i ∂f/∂x_i ([`shares`]).
+///
+/// A card's f is the exact one at inputs each moved by at most m = 4 ulp,
+/// x_i (1 + δ_i), |δ_i| ≤ m ε, the δ independent and of mean zero. So two
+/// cards differ, to first order, by Σ_i a_i (δ_i − δ′_i), and Hoeffding's
+/// inequality bounds the chance that this passes t by
+/// 2 exp(−t² / (2 m ε ‖a‖)²), which is p = 1e-9 at t = 2 m √ln(2 / p) ε ‖a‖,
+/// 37 ε ‖a‖. Nothing in it is sampled or fitted: ‖a‖ is computed at the
+/// point, whatever the card.
+pub fn conditioned(path: f64, shares: &[f64]) -> f64 {
+    path + NORMS * f64::EPSILON * norm(shares)
+}
+
+/// ‖a‖.
+fn norm(a: &[f64]) -> f64 {
+    a.iter().map(|x| x * x).sum::<f64>().sqrt()
+}
+
+/// How many bars a [`Stale`] input moves the value by, root mean square.
+const STALE: f64 = 1e3;
+
+/// A guard's control: every input changed by a seeded random fraction
+/// within `by` of itself, chosen so the value should move by about
+/// [`STALE`] of the guard's `bar`.
+pub struct Stale {
+    /// The changed inputs.
+    pub x: Vec<f64>,
+    pub by: f64,
+    /// The move the shares predict.
+    predicted: f64,
+    bar: f64,
+}
+
+impl Stale {
+    pub fn new(seed: u64, x: &[f64], shares: &[f64], bar: f64) -> Stale {
+        let turn = Seeded::splitmix64(seed).uniform(x.len());
+        let by = STALE * 3.0_f64.sqrt() * bar / norm(shares);
+        Stale {
+            x: x.iter().zip(&turn).map(|(x, d)| x + by * d * x).collect(),
+            by,
+            predicted: by * shares.iter().zip(&turn).map(|(a, d)| a * d).sum::<f64>(),
+            bar,
+        }
+    }
+
+    /// Holds the control: `got`, the value at the changed inputs, is past
+    /// the bar of the reference's, so [`guard_each`] would fail it, and off
+    /// `value`, the point's, by what the shares predict to a hundredth of
+    /// its size, so the bar is made of the guarded value's own derivative.
+    ///
+    /// # Panics
+    /// If either does not hold.
+    pub fn caught(&self, what: &str, got: f64, value: f64, reference: f64) {
+        let (moved, off) = ((got - reference).abs(), got - value - self.predicted);
+        eprintln!(
+            "{what}: the guard's bar {:.1e}; every input changed within {:.1e} of itself moves \
+             the value by {moved:.1e}, {:.0} bars, {off:.1e} off the predicted {:.1e}",
+            self.bar,
+            self.by,
+            moved / self.bar,
+            self.predicted
+        );
+        assert!(
+            moved > self.bar,
+            "{what}: a stale reference passes, {moved:e} within {:e}",
+            self.bar
+        );
+        assert!(
+            off.abs() <= 1e-2 * STALE * self.bar,
+            "{what}: the value moved {off:e} off the {:e} its shares predict",
+            self.predicted
+        );
+    }
 }
 
 /// Writes `test`'s reference file: `cases` by key, taken at `taken`, with

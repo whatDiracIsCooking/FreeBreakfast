@@ -2523,6 +2523,11 @@ hold it:
    bar fixed by analysis. When the code the reference was taken from
    changes what it computes, the guard fails, naming the command that
    writes the reference again.
+   Where the point is so ill-conditioned that another card's rounding of
+   the inputs moves the value past the bar of its own arithmetic, the bar
+   adds that move's bound, from the value's derivative computed at the
+   point (`fd::conditioned`, #7189), never from a move observed, and a
+   control in the case holds that a changed input is still caught.
 
 Each crate whose tests take differences keeps the helper in its own
 `tests/common/fd.rs`: `fb-integrals`' kernel tests
