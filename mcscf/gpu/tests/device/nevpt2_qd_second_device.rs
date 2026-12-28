@@ -30,11 +30,15 @@
 //!   one run, plus D(h₃)'s rounding bound `7.55 σ_E / h₃³`, σ_E = 4 ε |E|.
 //!
 //! E[W] and the contraction of the pair walk's tangent at the point are the
-//! guard, within 1e-12; the returned elements are `sc_effective_hamiltonian`'s
+//! guard, E[W] within 1e-12 and the contraction within that plus what the
+//! point's conditioning moves it by from one card to another
+//! (`fd::conditioned`, from two more calls of the function tested, along
+//! ẋ ± the contraction's direction), a control holding that a changed input
+//! is still caught; the returned elements are `sc_effective_hamiltonian`'s
 //! within 1e-12, and the empty report is empty.
 //!
-//! Slow: the line is twenty walks of every class a ket and an ordered
-//! pair, and the case sits in the nightly with `qd_hvp`'s.
+//! Slow: each of four lines is twenty walks of every class a ket and an
+//! ordered pair, and the case sits in the nightly with `qd_hvp`'s.
 
 #![allow(
     clippy::disallowed_methods,
@@ -83,8 +87,11 @@ const ULPS: f64 = 4.0;
 /// The nine-point third difference's rounding bound, in units of σ_E / h₃³:
 /// Σ_k 2 |a_k| / 240 over its weights a = (488, 338, 72, 7).
 const ROUNDING: f64 = 7.55;
-/// The guard, and the elements against the forward's.
+/// The guard but for the point's conditioning, and the elements against the
+/// forward's.
 const GUARD: f64 = 1e-12;
+/// The seed of the guard's control.
+const STALE_SEED: u64 = 7189;
 /// The case.
 pub(crate) const CASE: &str = "h8_ring_sto3g_sa3_polished";
 
@@ -104,6 +111,26 @@ pub(crate) fn weight(n: usize) -> Vec<f64> {
 /// `p` scaled by zero: a line's ẍ when it is straight.
 pub(crate) fn nothing(p: &Point) -> Point {
     p.moved(p, -1.0)
+}
+
+/// `fields` and then `b`, end to end.
+fn flat(fields: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
+    [&fields.concat(), b].concat()
+}
+
+/// The point of [`flat`] `x`, laid as `like`.
+fn point(like: &Point, x: &[f64]) -> Point {
+    let mut rest = x;
+    let mut take = |len: usize| {
+        let (head, tail) = rest.split_at(len);
+        rest = tail;
+        head.to_vec()
+    };
+    Point {
+        n: like.n,
+        fields: like.fields.iter().map(|f| take(f.len())).collect(),
+        b: take(like.b.len()),
+    }
 }
 
 /// One state set's bars, laid on `bufs` (h1e, h2e, the three `h1e_v`,
@@ -282,7 +309,8 @@ pub(crate) fn bars(
     (elements, bars, report)
 }
 
-/// Slow: the line is twenty walks of every class a ket and an ordered pair;
+/// Slow: each of four lines is twenty walks of every class a ket and an
+/// ordered pair;
 /// `nevpt2_qd_hvp_device`'s cases are its neighbours in the nightly.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -303,10 +331,30 @@ fn the_second_tangent_matches_the_differences() {
     let third = fd::read(TEST, &TAKEN, "third");
     let ahead = forward(&budget, &gpu, &c, &at);
     let energy = functional(&ahead, &w);
-    let (_, product, _) = bars(&budget, &gpu, &c, (&at, &w), &Call::Tangent(&u));
-    let value: f64 = terms(&product, &contraction).iter().sum();
-    fd::guard(TEST, &tangent, &[energy, value], GUARD);
+    let contracted = |p: &Point| -> f64 {
+        let (_, product, _) = bars(&budget, &gpu, &c, (p, &w), &Call::Tangent(&u));
+        terms(&product, &contraction).iter().sum()
+    };
+    let value = contracted(&at);
+    let straight = nothing(&a);
+    let [plus, minus] = [1.0, -1.0].map(|sign| {
+        let line = Call::Second(&u.moved(&contraction, sign), &straight);
+        let (_, got, _) = bars(&budget, &gpu, &c, (&at, &w), &line);
+        flat(&got.fields, &got.lambda)
+    });
+    let x = flat(&at.fields, &at.b);
+    let shares = fd::shares(&x, &plus, &minus);
+    let bar = fd::conditioned(GUARD, &shares);
+    let moved = fd::guard_each(TEST, &tangent, &[energy, value], &[GUARD, bar]);
+    eprintln!("the guard moved by {moved:.1e}, its bar {bar:.1e}");
     fd::guard(TEST, &third, &[energy], GUARD);
+    let stale = fd::Stale::new(STALE_SEED, &x, &shares, bar);
+    stale.caught(
+        "the control",
+        contracted(&point(&at, &stale.x)),
+        value,
+        tangent.value[1],
+    );
 
     let started = Instant::now();
     let (got, line, empty) = bars(&budget, &gpu, &c, (&at, &w), &Call::Second(&u, &a));
@@ -343,14 +391,8 @@ fn the_second_tangent_matches_the_differences() {
         "Ë is {off:e} off the difference of Ė, past {BAR:e} of {big:e}"
     );
 
-    let (_, straight, _) = bars(
-        &budget,
-        &gpu,
-        &c,
-        (&at, &w),
-        &Call::Second(&u, &nothing(&a)),
-    );
-    let t = terms(&straight, &u);
+    let (_, along, _) = bars(&budget, &gpu, &c, (&at, &w), &Call::Second(&u, &straight));
+    let t = terms(&along, &u);
     let [diff, twice] = [0, 1].map(|k| third.difference[0][k]);
     let sum = t.iter().sum::<f64>();
     let sigma = ULPS * f64::EPSILON * energy.abs();

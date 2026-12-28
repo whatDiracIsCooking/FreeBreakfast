@@ -25,7 +25,11 @@
 //!   RDM fields scaled by `RDM_SCALE`: along the unscaled ones ket 1's Sijr
 //!   (kept 4.6e-6 of its largest at 1e-10) drops a mode within 2⁻¹² and its
 //!   Srs (2.0e-6) meets an intruder. The class energy and the contracted
-//!   first tangent at the point are the guard, within 1e-12. And
+//!   first tangent at the point are the guard, the energy within 1e-12 and
+//!   the tangent within that plus what the point's conditioning moves it by
+//!   from one card to another (`fd::conditioned`, from two more calls of
+//!   the function tested, along ẋ ± the weight), a control holding that a
+//!   changed input is still caught. And
 //!   `Rotation::Out` beside a bra is `InvalidConfig`.
 //! - **The step**: the difference's truncation goes as `h⁴ Ë⁽³⁾ / 30` and
 //!   its rounding as `ε κ |Ė| / h`, κ the solve's 1 / kept. The generator
@@ -96,8 +100,10 @@ const FLOORS: [f64; 2] = [FLOOR, RAISED];
 /// before the kept span's ε / kept.
 const BAR: f64 = 1e-7;
 /// The guard: the class energy and the contracted first tangent at the
-/// point.
+/// point, but for the point's conditioning.
 const GUARD: f64 = 1e-12;
+/// The seed of the guard's control.
+const STALE_SEED: u64 = 7189;
 /// The classes with a solve, which the generator walks.
 const SOLVED: [Class; 7] = [
     Class::Sijr,
@@ -437,6 +443,46 @@ impl Setup<'_> {
     }
 }
 
+impl Setup<'_> {
+    /// Ket `j`'s inputs of `p`, laid as [`lens`] end to end.
+    fn laid(&self, j: usize, p: &Point) -> Vec<f64> {
+        self.places(j)
+            .iter()
+            .flat_map(|&f| &p.fields[f])
+            .chain(&p.b)
+            .copied()
+            .collect()
+    }
+
+    /// The point whose ket `j`'s inputs are `x`, [`Setup::laid`]'s, its
+    /// others `rest`'s.
+    fn placed(&self, j: usize, x: &[f64], rest: &Point) -> Point {
+        let mut p = rest.clone();
+        let mut at = 0;
+        for f in self.places(j) {
+            let len = p.fields[f].len();
+            p.fields[f].copy_from_slice(&x[at..at + len]);
+            at += len;
+        }
+        p.b.copy_from_slice(&x[at..]);
+        p
+    }
+
+    /// The field of a [`Point`] each run of [`lens`] but Λ is, a bra's
+    /// transition dm1, dm2 and dm3 one each.
+    fn places(&self, j: usize) -> Vec<usize> {
+        let bras = self.others(j);
+        (0..5)
+            .chain((0..RDMS.len()).map(|k| self.at.rdm(j, j, k)))
+            .chain([5, 6])
+            .chain(
+                bras.iter()
+                    .flat_map(|&i| (0..3).map(move |k| self.at.rdm(j, i, k))),
+            )
+            .collect()
+    }
+}
+
 fn key(class: Class, j: usize, floor: f64) -> String {
     format!("{floor:e}/ket{j}/{class:?}")
 }
@@ -454,7 +500,7 @@ fn setup<'b>(ledger: &'b fb_core_gpu::budget::Ledger, gpu: &'b GpuResources) -> 
     }
 }
 
-/// Slow: every ket and class is nineteen fixed walks;
+/// Slow: every ket and class is three lines of nineteen fixed walks;
 /// `fb-steps`' `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
@@ -474,16 +520,39 @@ fn a_kets_second_tangent_with_its_bras_matches_the_difference_of_its_first() {
         .second((Class::Sir, 0, FLOOR), (&u, &a), Rotation::Out)
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidConfig, "{refused}");
+    let straight = u.moved(&u, -1.0);
     let mut worst = 0.0_f64;
     for j in 0..s.at.n {
+        let x = s.laid(j, &s.at);
+        let toward = s.placed(j, &w.concat(), &straight);
         for (floor, class) in CASES {
             let what = key(class, j, floor);
             let reference = fd::read(TEST, &TAKEN, &what);
             let b = s.walk((class, j, floor), &s.at).unwrap();
-            let value: f64 = terms(&w, &s.product((class, j, floor), (&s.at, &u)).unwrap())
-                .iter()
-                .sum();
-            fd::guard(TEST, &reference, &[b.energy.energy, value], GUARD);
+            let contracted = |p: &Point| -> f64 {
+                terms(&w, &s.product((class, j, floor), (p, &u)).unwrap())
+                    .iter()
+                    .sum()
+            };
+            let value = contracted(&s.at);
+            let [plus, minus] = [1.0, -1.0].map(|sign| {
+                let line = u.moved(&toward, sign);
+                s.second((class, j, floor), (&line, &straight), Rotation::In)
+                    .unwrap()
+                    .concat()
+            });
+            let shares = fd::shares(&x, &plus, &minus);
+            let bar = fd::conditioned(GUARD, &shares);
+            let got = [b.energy.energy, value];
+            let moved = fd::guard_each(TEST, &reference, &got, &[GUARD, bar]);
+            eprintln!("{what}: the guard moved by {moved:.1e}, its bar {bar:.1e}");
+            let stale = fd::Stale::new(STALE_SEED, &x, &shares, bar);
+            stale.caught(
+                &what,
+                contracted(&s.placed(j, &stale.x, &s.at)),
+                value,
+                reference.value[1],
+            );
             let started = Instant::now();
             let got = terms(
                 &w,
