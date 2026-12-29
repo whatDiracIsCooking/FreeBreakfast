@@ -190,6 +190,10 @@ pub fn livvo_layout(
     into.valence_character.len() + block.m == block.n,
     "localize_virtuals: a t_val for every virtual"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the projector, its two eigensolves and the sort, over tenants each stage overwrites"
+)]
 pub fn localize_virtuals<S, I, D>(
     gpu: &GpuResources,
     basis: &BasisSet,

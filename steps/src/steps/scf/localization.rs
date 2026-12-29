@@ -605,6 +605,10 @@ pub(crate) mod tests {
             })
         }
 
+        #[expect(
+            clippy::too_many_lines,
+            reason = "the probe's upload, localization and downloads, an arm for each fixture's kind"
+        )]
         fn compute(
             out: &mut ProbeOutput,
             view: &View<'_, MainBus, Self>,
@@ -1038,6 +1042,10 @@ pub(crate) mod tests {
     /// Needs a GPU.
     #[test]
     #[ignore = "tier 4: needs a GPU"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "both molecules' checks against one reference file, under the same bars"
+    )]
     fn the_livvos_match_pyscfs_over_minao() {
         let reference = reference("livvo");
         let command = reference["provenance"]["command"].as_str().unwrap();

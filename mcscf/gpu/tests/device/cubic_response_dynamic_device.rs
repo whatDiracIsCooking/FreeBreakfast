@@ -115,6 +115,10 @@ fn tree(
     [orbital, ci.to_vec(), theta]
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "every piece of one run against the harness's, the later bars built from the earlier pieces"
+)]
 fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
     let (_, h) = case_of(HARNESS, beta);
     let plan = at_the_point(beta, Weighting::Dynamic);

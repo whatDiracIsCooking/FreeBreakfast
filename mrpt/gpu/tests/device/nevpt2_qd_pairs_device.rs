@@ -73,6 +73,10 @@ fn same(case: &str, want: &[f64], got: &[f64]) {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one card, tables and roots, then each pair's two builds compared over them"
+)]
 fn each_reversed_pair_is_the_directly_built_one() {
     let books = ledger();
     let budget = books.budget("test");

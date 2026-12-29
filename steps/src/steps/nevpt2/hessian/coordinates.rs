@@ -158,6 +158,10 @@ pub(super) struct Cartesian<'a> {
     clippy::too_many_arguments,
     reason = "the manager's pass, the point, the Cartesians, Q, the run's spans and the stacks"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk over the runs of atoms, filling every stack from the same integrals"
+)]
 pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
     (manager, shared, aux): (&EriManager, &Shared, &BasisSet),
     held: &mut Held<'_>,

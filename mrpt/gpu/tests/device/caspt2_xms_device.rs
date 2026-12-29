@@ -114,6 +114,10 @@ fn fock_of(
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the rotation's stages in order, each checked before the next one reads it"
+)]
 fn model_fock_rotation_and_rotated_dm1_match_the_oracle() {
     fb_core_gpu::check_library().unwrap();
     fb_ci::check_library().unwrap();

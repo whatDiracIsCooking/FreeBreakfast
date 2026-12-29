@@ -155,6 +155,10 @@ fn cubic(run: &Run) -> Read<'_, CubicOutput> {
 /// module's list).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the round trip loads the files the checked run wrote, so both are one chain"
+)]
 fn the_planned_cubic_is_the_harnesss_and_round_trips() {
     let _card = common::hold_the_card();
     let (hessian, harness) = (json("casscf_hessian.json"), json("casscf_cubic.json"));

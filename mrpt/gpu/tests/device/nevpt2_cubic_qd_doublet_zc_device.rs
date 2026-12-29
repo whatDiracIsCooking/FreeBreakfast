@@ -221,6 +221,10 @@ fn the_qd_doublet_closed_form_at_the_point_is_the_lagrangians() {
 /// `qd_doublet_zc.json`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the generator's refusals, then its ladder's files and the manifest that records them"
+)]
 fn writes_the_difference_references() {
     if !fd::writing() {
         return;

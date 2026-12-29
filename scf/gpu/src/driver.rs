@@ -222,6 +222,10 @@ impl<'a> Loop<'a> {
     /// Davidson stagnating; `MaxIterationsExceeded` at `[scf]
     /// max_iterations`.
     #[expect(clippy::too_many_arguments, reason = "the loop's inputs, each its own")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the loop's state is this function's locals, which every turn's branch reads and writes"
+    )]
     pub fn run<F>(
         self,
         held: &mut Held<'_>,

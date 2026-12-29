@@ -735,6 +735,10 @@ impl Step<Run> for CpS {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's CP solve and its share, in the order its buffers are written"
+    )]
     fn compute(
         out: &mut Cp,
         view: &View<'_, Run, Self>,

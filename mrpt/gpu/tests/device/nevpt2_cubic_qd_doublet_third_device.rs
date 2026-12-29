@@ -390,6 +390,10 @@ fn the_qd_doublet_third_ladders_hold_and_the_guard_fails_on_a_changed_point() {
 /// `qd_doublet_third.json`, refused off the ratio or check (a).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the generator's refusals, then its files and the manifest that records them"
+)]
 fn writes_the_difference_references() {
     if !fd::writing() {
         eprintln!("skipped: writes its references only under {}=1", fd::WRITE);

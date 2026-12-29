@@ -809,6 +809,10 @@ impl Tenants<'_> {
         reason = "the roots over their strings beside their energies, spelled out once"
     )]
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one right-hand side assembled in place, its pair part first and its response added"
+    )]
     pub fn combination_rhs(
         &mut self,
         manager: &EriManager,

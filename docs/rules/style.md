@@ -19,6 +19,11 @@ half's table.
 | `rustfmt.toml` states the format: `max_width` is 100 and `style_edition` the workspace's edition | [`style.md`](../style.md), "What is enforced in Rust, and where" | `doc_check/tests/lint_config.rs::rustfmt_states_the_width_and_the_style_edition` |
 | A lint is suppressed by an `#[expect]`, an `#[allow]` only under an `#[expect]` of `allow_attributes` naming the builds the lint fires in | [`style.md`](../style.md), "An allowed lint's reason" | lint `allow_attributes` |
 | Every `#[expect]` and `#[allow]` carries a `reason` | [`style.md`](../style.md), "An allowed lint's reason" | lint `allow_attributes_without_reason` |
+| A function is at most 100 lines | [`style.md`](../style.md), "A function's shape" | lint `too_many_lines` |
+| Every `clippy.toml` states the same three shape thresholds: 100 lines, 7 arguments, a type complexity of 250 | [`style.md`](../style.md), "A function's shape" | `doc_check/tests/lint_config.rs::every_clippy_toml_states_the_same_shape_thresholds` |
+| A member's suppressions of `too_many_lines`, `too_many_arguments` and `type_complexity` are at their ceilings, which only shrink | [`style.md`](../style.md), "A function's shape" | `doc_check/tests/shape_ceilings.rs::every_member_is_within_its_shape_ceilings` |
+| A parameter is no tuple of two or more but those a member has today, under a ceiling that only shrinks | [`style.md`](../style.md), "A function's shape" | `doc_check/tests/shape_ceilings.rs::every_member_is_within_its_shape_ceilings` |
+| More than seven inputs, and a return of more than two values of one type, are a struct with named fields | [`style.md`](../style.md), "A function's shape" | **unenforced** (review: `too_many_arguments` counts parameters, and no lint reads a return's types) |
 
 ## Kernel sources
 

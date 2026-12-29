@@ -708,6 +708,10 @@ impl Step<Run> for OpenProbe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's pairs, ring and solve in the order its buffers are written"
+    )]
     fn compute(
         out: &mut OpenOutput,
         view: &View<'_, Run, Self>,

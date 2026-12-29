@@ -219,6 +219,10 @@ fn param_names(params: &str) -> Vec<&str> {
 
 /// Every departure of `source`'s `impl <ty>` from the solver rule, each a
 /// message with its line; and how many solver calls were read.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk over the methods, whose every rule reports through the same closure"
+)]
 fn solver_departures(path: &str, source: &str, ty: &str) -> (Vec<String>, usize) {
     let code = code_only(source);
     let ms = methods(&code, ty);

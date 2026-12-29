@@ -431,6 +431,10 @@ impl Cards<'_> {
     /// densities, then `F^g` and the energy at them with `h`. Every device
     /// and pinned buffer and every host result starts as NaN, so an
     /// element no task wrote, or scratch read before it is written, shows.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the phases in the order they run, each on the outputs of the one before"
+    )]
     fn run(
         &mut self,
         phase: &DensityPhase,

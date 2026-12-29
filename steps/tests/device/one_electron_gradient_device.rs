@@ -158,6 +158,10 @@ fn store_bar(n: usize, m: &[f64], x: &[f64]) -> f64 {
 /// D and W (the module doc's "From the store").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every term of the one run against its contracted form, at the same D and W"
+)]
 fn waters_gradient_from_the_store_is_the_contracted_forms() {
     let config = common::loaded("h2o_ccpvdz", "[gradient]\n");
     let mut dag = Dag::new();

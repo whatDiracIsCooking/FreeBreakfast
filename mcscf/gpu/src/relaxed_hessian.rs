@@ -923,6 +923,10 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         "g and into hold k columns of the roots' full layout"
     )]
     #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one projected solve: its right-hand side, its iteration and its norms share the layout"
+    )]
     pub fn respond(
         &mut self,
         held: &mut Held<'_>,

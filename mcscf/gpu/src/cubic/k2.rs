@@ -408,6 +408,10 @@ impl Tenants<'_> {
 
     /// `density`'s D^AO (the module's Y form), times `scale`, added to
     /// `into` (`n_ao²`), on gpu0's stream.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a chain of products for one density, each on the slots the one before filled"
+    )]
     fn density(
         &mut self,
         held: &mut Held<'_>,

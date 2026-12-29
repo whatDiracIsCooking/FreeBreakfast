@@ -431,6 +431,10 @@ fn leading_let<'a>(rest: &'a str, params: &[&str]) -> Option<(&'a str, usize)> {
 /// so a private helper two public functions share holds their contracts no
 /// less. Test files and `#[cfg(test)]` modules are skipped, and so is a
 /// `const fn`, which `#[requires]` cannot carry.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scan of a body's opening run, whose every arm advances the same position"
+)]
 fn leading_preconditions(path: &str, source: &str) -> Vec<Leading> {
     if is_test_path(path) {
         return Vec::new();

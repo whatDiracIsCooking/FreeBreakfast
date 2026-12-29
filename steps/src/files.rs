@@ -381,6 +381,10 @@ where
 /// # Errors
 /// `Io` for a file gone or cut short since setup; `InvalidConfig` for a
 /// record that does not parse; an upload's failure.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the one loop over a step's files, an arm for each kind of home a file has"
+)]
 pub(crate) fn load<S: Entry>(
     out: &mut S::Output,
     view: &View<'_, MainBus, S>,

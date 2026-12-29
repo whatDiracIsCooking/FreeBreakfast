@@ -1084,6 +1084,10 @@ fn singlet(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
 /// Slow: `casscf_hessian_roots_device.rs`' `a_state_averages_root_matches_the_fixture` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every check over the one run, which is the case's whole cost"
+)]
 fn the_derivatives_are_the_fixtures() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

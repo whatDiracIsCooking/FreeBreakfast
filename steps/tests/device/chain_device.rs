@@ -360,6 +360,10 @@ fn several_gpus_give_benzenes_energy_on_one() {
 /// Slow: `waters_energy_matches_the_recorded_one` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the child process's runs and the parent's reading of its log, in one case by design"
+)]
 fn sync_stages_times_the_loop_by_stage() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

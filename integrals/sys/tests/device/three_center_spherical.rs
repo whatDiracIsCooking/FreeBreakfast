@@ -113,6 +113,10 @@ fn equals_the_experiments_output_on_water() {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one good call's arguments, then each refusal as that call with one of them broken"
+)]
 fn a_short_slice_or_a_stray_cell_is_refused_before_anything_is_enqueued() {
     let r = reference();
     let (n_rec, n_aux_rec, n_cell) = (r.records.len() / 11, r.aux.len() / 5, r.cells.len() / 6);

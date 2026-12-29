@@ -174,6 +174,10 @@ struct Geometry {
 }
 
 impl Geometry {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the launch's records, built in one numbering of the shells and their pairs"
+    )]
     fn new(budget: &Budget<'_>, stream: &Stream, m: &Molecule, names: (&str, &str)) -> Self {
         let (basis, aux) = bases(m, names);
         let shells = basis.shells();

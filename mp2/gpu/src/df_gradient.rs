@@ -175,6 +175,10 @@ impl DfGradient {
         clippy::too_many_arguments,
         reason = "the guard, the scratch, the step, the manager, the orbitals, the SCF, the relaxed densities, the stores, the terms and C D̄"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "pass one, the fit and pass two over the same slabs, each spending what the last one left"
+    )]
     pub fn run<C: DeviceSlice<f64>, D: DeviceSlice<f64>>(
         self,
         held: &mut Held<'_>,

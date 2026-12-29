@@ -801,6 +801,10 @@ impl DensityPhase {
 
     /// What every GPU forms once, from the unit matrix in `XM`: x and y, u,
     /// F̄, X̄, Ȳ, W̄, and `Ō + Ōᵀ` (in `OS`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one operation list over one set of slots: F̄, X̄, Ȳ, W̄ and Ō each read the intermediates before"
+    )]
     fn setup_ops(&self) -> [Op; 24] {
         let (o, v) = (self.n_act, self.n_vir);
         let [_, act, vir, all] = self.ranges();
@@ -983,6 +987,10 @@ impl DensityPhase {
 
     /// A batch of `nr` rows' list, its rows of B and of the ladder's part in
     /// `IN`: B̃ = x B y, Γ̃3 by blocks, then Γ3 = sym(xᵀ Γ̃3 yᵀ) into `G`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one batch's operation list, in order: each block of Γ̃3 reads the intermediates formed before it"
+    )]
     fn batch_ops(&self, nr: usize) -> [Op; 33] {
         let (o, v) = (self.n_act, self.n_vir);
         let [occ, act, vir, all] = self.ranges();
@@ -1458,6 +1466,10 @@ impl DensityPhase {
     /// [`run_lambda_x_share`](DensityPhase::run_lambda_x_share)'s: each
     /// batch's g1 share, or its tangent's, in place of its rows of Γ3.
     #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the slots are cut from one another in order, and every batch's list names them all"
+    )]
     fn densities<S, L>(
         &self,
         share: (usize, usize),

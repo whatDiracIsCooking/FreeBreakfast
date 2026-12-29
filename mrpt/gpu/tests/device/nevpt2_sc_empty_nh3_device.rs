@@ -482,6 +482,10 @@ fn sir_two(part: &str) -> Option<(f64, f64)> {
 /// `the_rays_limit_matches_the_second_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every check over the one run, which is the case's whole cost"
+)]
 fn the_a2_coordinates_populate_the_goldens_empty_perturbers() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

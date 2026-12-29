@@ -290,6 +290,10 @@ impl<'a> OrbitalHessian<'a> {
     /// [`OrbitalHessian::apply`] in the open or the external mode: each
     /// column's two left factors, one J/K call over the `2 m`, then each
     /// column's blocks.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one product: the J/K call's factors in, then each spin's blocks out of its results"
+    )]
     pub(super) fn apply_open<F>(
         &self,
         held: &mut Held<'_>,

@@ -60,6 +60,10 @@ fn bitwise(a: &[f64], b: &[f64]) -> bool {
 /// file.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every check compares the written run with the loaded one, both in scope once"
+)]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_localization_round_trips_through_its_files() {
     let (ran, loaded) = common::round_trip::<LocalizationStep>(

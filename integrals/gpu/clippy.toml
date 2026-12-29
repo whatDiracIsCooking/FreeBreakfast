@@ -1,3 +1,8 @@
+# The shape thresholds, clippy.toml's (doc_check's lint_config.rs).
+too-many-lines-threshold = 100
+too-many-arguments-threshold = 7
+type-complexity-threshold = 250
+
 # fb-integrals' own clippy.toml, which clippy reads in place of
 # clippy.toml for this package: fb-steps' list (steps/clippy.toml),
 # entry for entry, since its code (the ERI manager's build and its J/K

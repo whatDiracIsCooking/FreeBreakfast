@@ -214,6 +214,10 @@ impl Field<'_> {
     ///
     /// # Panics
     /// If a host end is not home: an earlier call failed partway.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the congruences of one Lagrangian through the same two slots, then their contraction"
+    )]
     pub fn relaxed(
         &mut self,
         (basis, pool): (&BasisSet, &HostPool),

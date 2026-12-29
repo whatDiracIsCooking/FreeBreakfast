@@ -181,6 +181,10 @@ fn w_bar(n: usize) -> Vec<f64> {
 
 /// `sc_effective_hamiltonian_adjoint` at `p` and `w`, or, at one state
 /// and `one_root`, `class_energies_adjoint`: the elements and the bars.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one call from its bars' buffers to their downloads, for one state or several"
+)]
 fn adjoint(
     budget: &Budget<'_>,
     gpu: &GpuResources,
@@ -301,6 +305,10 @@ fn adjoint(
 /// `sc_effective_hamiltonian_adjoint_seeds` at `p` over the seeds `ws` at
 /// `batch`, or at one seed the one-seed call: the elements and each seed's
 /// bars.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one call from its bars' buffers to their downloads, for one seed or several"
+)]
 fn seeded(
     budget: &Budget<'_>,
     gpu: &GpuResources,
@@ -898,6 +906,10 @@ fn pc_guard(elements: &[pc::ClassEnergies], w: &[f64], n: usize) -> Vec<f64> {
 /// `pc_effective_hamiltonian_adjoint` at `p`, `w` and `floor`, or, at one
 /// state and `one_root`, PC's `class_energies_adjoint`: the elements and
 /// the bars.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one call from its bars' buffers to their downloads, for one state or several"
+)]
 fn pc_adjoint(
     budget: &Budget<'_>,
     gpu: &GpuResources,
@@ -1134,6 +1146,10 @@ fn pc_at_one_root_and_unit_weight_it_is_class_energies_adjoint() {
 /// `pc_effective_hamiltonian_adjoint_seeds` at `p` over the seeds `ws` at
 /// `batch` and `floor`, or at one seed the one-seed call: the elements and
 /// each seed's bars.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one call from its bars' buffers to their downloads, for one seed or several"
+)]
 fn pc_seeded(
     budget: &Budget<'_>,
     gpu: &GpuResources,
@@ -1429,6 +1445,10 @@ fn writes_the_difference_references() {
 /// written.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one card, tables and reference, then each split against them"
+)]
 fn the_streamed_qd_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits() {
     use fb_mrpt::integrals::{LambdaRows, streamed_scratch};
     use fb_mrpt::nevpt2::adjoint::Functional;

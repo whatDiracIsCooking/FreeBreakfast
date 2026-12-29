@@ -578,6 +578,10 @@ fn reference() -> serde_json::Value {
 /// The plan on gpu0 for the case `name` at the evaluations `of` makes from
 /// the fixture's roots, the reference's columns, a root's determinants and
 /// the packed pairs, budgeted and run.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one plan's inputs, each read into the bus its step shares"
+)]
 fn run(
     name: &str,
     case: &serde_json::Value,

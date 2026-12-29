@@ -27,11 +27,12 @@ is how the code reads.
 | --- | --- | --- | --- |
 | Layout | `cargo fmt --check` | [`rustfmt.toml`](../rustfmt.toml) | commit hook, CI `lint` |
 | clippy's default groups, every warning an error | `cargo clippy -D warnings` over every member (`devtools/test.py cargo-lint`) | [`clippy.toml`](../clippy.toml), and a method crate's own beside its manifest | CI `lint` |
-| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
+| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason`, `too_many_lines` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
 | No broken intra-doc link, no rustdoc warning | `cargo doc` under `RUSTDOCFLAGS=-D warnings` | none | CI `link-free` |
 | A contract is written once, as a contract, its condition in the value checks | `doc_check/tests/contracts.rs`, `doc_check/tests/test_contracts.rs` | the scans' own lists | CI `link-free` |
 | `unsafe` only where the docs list it, and no debug-only contract on an extent it trusts | `doc_check/tests/unsafe_code.rs`, `doc_check/tests/unsafe_contracts.rs` | [`programming_model.md`](programming_model.md), "Capabilities are enforced by lints" | CI `link-free` |
 | The design docs' rules a scan of the sources holds (an error's one logging site, an `#[ignore]`'s reason, a step's file length) | `doc_check/tests/code_rules.rs`, `doc_check/tests/source_rules.rs`, `doc_check/tests/step_file_length.rs` | each file's header | CI `link-free` |
+| A function's shape past the limits is only what each member holds today | `doc_check/tests/shape_ceilings.rs` | its `CEILINGS` | CI `link-free` |
 | No issue number or history in a doc comment | `doc_check/tests/doc_history.rs` | none | CI `link-free` |
 | What `core/` holds is not copied outside it, and a helper is written once | `doc_check/tests/absorbed_copies.rs`, `doc_check/tests/copied_helpers.rs` | the scans' own lists | CI `link-free` |
 | The clippy bans are configured, each crate's list a superset of the workspace's | `doc_check/tests/lint_config.rs` | [`clippy.toml`](../clippy.toml) | CI `link-free` |
@@ -87,6 +88,34 @@ run's list of names says what no longer holds; `test_gemm_2` and
 ```rust
 fn a_tripped_check_ends_the_critical_line_with_its_operands() {
 ```
+
+### A function's shape
+
+**A function fits on two screens: at most 100 lines**, blank and comment
+lines not counted (clippy's `too_many_lines`). **More than seven inputs
+are a struct with named fields, never a tuple**, and a return of more than
+two values of one type is a struct too. A tuple hides the count from
+`too_many_arguments` and leaves its members without names, so two of one
+type swap and still compile. `densities` in
+`cc/gpu/src/ccsd/density/run.rs` takes its amplitudes so, two inputs that
+count as one:
+
+```rust
+(t1, t2): (&[f64], &[f64]),
+```
+
+The three thresholds are
+[`clippy.toml`](../clippy.toml)'s, repeated in each member's own.
+
+What breaks the rule today is counted, not excused.
+`doc_check/tests/shape_ceilings.rs` holds, for each member's code and its
+test code, the `#[expect]`s and `#[allow]`s of `too_many_lines`,
+`too_many_arguments` and `type_complexity` and the parameters that are a
+tuple of two or more, each at its count in the test's `CEILINGS`. The
+table only shrinks: a new long function is split, not bought with an
+`#[expect]`. A PR that lowers a count edits its line, and the failure
+prints the line to paste; where two such PRs meet, the later one takes the
+line its own run prints.
 
 ### An allowed lint's reason
 

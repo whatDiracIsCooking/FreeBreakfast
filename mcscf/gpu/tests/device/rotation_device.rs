@@ -1053,6 +1053,10 @@ fn assembled(s: &Shared, (connection, explicit): &(Pieces, Explicit)) -> Vec<f64
 }
 
 /// The plan on gpu0, budgeted and run.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one plan's inputs, each read into the bus its step shares"
+)]
 fn run() -> Plan<Run> {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("casscf_hessian.json")).expect("the fixture"),
@@ -1248,6 +1252,10 @@ fn check(what: &str, got: &[f64], want: &[f64], bar: f64) {
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every check over the one run, which is the case's whole cost"
+)]
 fn the_rotations_are_their_central_differences() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

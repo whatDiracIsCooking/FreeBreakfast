@@ -400,6 +400,10 @@ fn couplings(
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "both forms of the call on one card, against each other and the goldens"
+)]
 fn sc_couplings_are_the_goldens(names: &[&str]) {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");
@@ -795,6 +799,10 @@ fn pc_against_goldens(name: &str, case: &Case, got: &[Option<pc::ClassEnergies>]
     worst
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "both forms of the call on one card, against each other and the goldens"
+)]
 fn pc_couplings_are_the_goldens(names: &[&str]) {
     let (ledger, gpu) = card();
     let budget = ledger.budget("test");

@@ -195,6 +195,10 @@ pub(crate) struct Rotation<'a, B, I> {
 /// (entire, so Σ → 0 needs no case):
 /// `C_o = C_ref,o cos + C_ref,v κ sinc` and
 /// `C_v = C_ref,v + (C_ref,v κ (cos − 1)/κᵀκ − C_ref,o sinc) κᵀ`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one rotation: κᵀκ's eigensolve and its series through the same slots, each spent by the next"
+)]
 pub(crate) fn rotate<B, I>(
     gpu: &GpuResources,
     (n, o): (usize, usize),
@@ -1455,6 +1459,10 @@ mod tests {
     /// not recomputed").
     #[test]
     #[ignore = "tier 4: needs a GPU"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one model's energy as a closure over its matrices, then its difference and its gradient"
+    )]
     fn the_gradient_is_the_energys_derivative_along_a_rotation() {
         let (n, o) = (12, 4);
         let v = n - o;

@@ -713,6 +713,10 @@ pub fn round_trip<S: Step<MainBus>>(
 /// bytes: a file that also holds a report the loading run recomputes on
 /// the card (`hessian.json`'s CPHF record and dipole derivative), which
 /// is no read of a file. The caller compares such a file's read keys.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one round trip: every later parse and run is of the files the first one wrote"
+)]
 pub fn round_trip_reporting<S: Step<MainBus>>(
     text: &str,
     backing: Backing,

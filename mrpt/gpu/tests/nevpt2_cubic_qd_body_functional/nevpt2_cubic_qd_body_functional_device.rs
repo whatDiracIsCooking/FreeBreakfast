@@ -148,6 +148,10 @@ fn kept(prefix: &str, contraction: Contraction) -> f64 {
 
 /// Check (a) at `p` under `contraction` (the module's), its sets' files
 /// under `prefix`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the check's sets, row and bar, read once for every direction it holds"
+)]
 fn check(p: &Point, prefix: &str, contraction: Contraction) {
     let dirs = directions(p);
     let one = |v: &[f64]| v.iter().map(|x| x.abs()).sum::<f64>();

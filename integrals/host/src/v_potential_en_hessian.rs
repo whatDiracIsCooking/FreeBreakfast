@@ -303,6 +303,10 @@ fn distinct_exponents(
     "m is nao_sphe × nao_sphe"
 )]
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop nest over the shell pairs, whose innermost sums read every level's factors"
+)]
 pub fn potential_en_hessian(basis: &BasisSet, charges: &[PointCharge], m: &[f64]) -> Vec<f64> {
     let n = basis.nao_sphe() as usize;
     let views = SolidHarmonics::through(basis);

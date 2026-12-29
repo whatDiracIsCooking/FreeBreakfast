@@ -86,6 +86,10 @@ const KINDS: usize = 6;
     "m is nao_sphe × nao_sphe"
 )]
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop nest over the shell pairs, whose innermost sums read every level's factors"
+)]
 pub fn moment_hessian(basis: &BasisSet, origin: [f64; 3], order: usize, m: &[f64]) -> Vec<f64> {
     let n = basis.nao_sphe() as usize;
     let powers = components(order);

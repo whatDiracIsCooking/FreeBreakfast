@@ -118,6 +118,10 @@ struct Geometry {
 }
 
 impl Geometry {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the launch's records, built in one numbering of the shells and their primitives"
+    )]
     fn new(budget: &Budget<'_>, stream: &Stream, m: &Molecule, names: (&str, &str)) -> Self {
         let basis = fb_io::basis::resolve_basis(names.0)
             .expect("a carried basis")
@@ -382,6 +386,10 @@ impl Geometry {
     /// One launch of `family` for class `c` against momentum `lp` (and
     /// aux atom `atom` for `ssxeri3`) under `split`; `None` with no cell.
     #[expect(clippy::too_many_arguments, reason = "a probe's one launch")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one launch from its cells to its time, one arm a kernel family"
+    )]
     fn launch(
         &self,
         stream: &Stream,
@@ -626,6 +634,10 @@ fn line(family: Family, split: &str, l: &Launch) {
 /// their totals, and the slowest launches re-timed under each split.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a probe's report, its sections in the order they print, over the same timings"
+)]
 fn deep_contractions_probe() {
     if std::env::var("FB_PROBE_SYSTEM").is_err() {
         eprintln!("skipped: a probe, run by hand with FB_PROBE_SYSTEM set (module docs)");

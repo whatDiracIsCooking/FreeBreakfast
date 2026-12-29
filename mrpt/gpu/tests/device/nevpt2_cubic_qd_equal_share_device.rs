@@ -275,6 +275,10 @@ fn left_out(
 /// θ rows").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the share at every move, then the difference and the control that read them all"
+)]
 fn the_mixtures_theta_rows_are_the_shares_difference_along_v() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

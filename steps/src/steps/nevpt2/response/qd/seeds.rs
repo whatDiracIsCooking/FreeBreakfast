@@ -83,6 +83,10 @@ impl<'x> From<LambdaRows<'x>> for LambdaEnd<'x, '_> {
     clippy::type_complexity,
     reason = "the Lagrangian's call, the point, W, the walk, the solve and the outputs, as it takes them"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the walk is spelled at each call, so that its closure's type is that call's own"
+)]
 pub(in crate::steps::nevpt2) fn lagrangian<'a>(
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),

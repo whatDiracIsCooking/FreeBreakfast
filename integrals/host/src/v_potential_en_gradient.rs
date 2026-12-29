@@ -148,6 +148,10 @@ pub fn potential_en_gradient(basis: &BasisSet, charges: &[PointCharge], m: &[f64
 /// pairs: a primitive pair's Hermite expansions and each nucleus's `R_tuv`
 /// are built once and met by every matrix's cubes, each matrix's sum taken
 /// in the order its own sweep takes it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop nest over the shell pairs, whose innermost sums read every level's factors"
+)]
 pub(crate) fn potential_en_gradients(
     basis: &BasisSet,
     charges: &[PointCharge],

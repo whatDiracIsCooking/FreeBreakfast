@@ -653,6 +653,10 @@ impl Config {
 
     /// [`Config::parse`], its refusals, `[molecule]`'s spin and the
     /// tables located in `file`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the tables are taken out of one document in order, and what is left must parse"
+    )]
     fn parse_in(text: &str, dir: &Path, file: &str) -> Result<Config> {
         let line = |offset: usize| text[..offset].matches('\n').count() + 1;
         let located = |e: toml::de::Error| {
@@ -1157,6 +1161,10 @@ impl MainBus {
     /// and the integrals', the
     /// localization's and the MP2's with their tables; the BLAS library's refusal of
     /// `[resources] fp64_emulation_bits`; a cap's reading.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the run's setup in the order its parts need one another: molecule, bases, counts, handles"
+    )]
     pub fn setup(config: Config, backing: Backing) -> Result<Arc<MainBus>> {
         check_directories(&config)?;
         fb_core_gpu::device::single_thread_host_blas();

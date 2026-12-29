@@ -38,6 +38,10 @@ use crate::steps::nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 
 /// The step's `compute` (its doc).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the step's stages over one lease, with the arms a QD plan adds to each"
+)]
 pub(super) fn compute(
     out: &mut CasscfHessianResponseOutput,
     view: &View<'_, MainBus, CasscfHessianResponseStep>,

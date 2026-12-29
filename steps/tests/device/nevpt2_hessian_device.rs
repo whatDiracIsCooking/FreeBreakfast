@@ -233,6 +233,10 @@ fn the_hessian_matches(
 /// bar: twice it for `h2co_neardeg_sto3g` and the degenerate-pair cases
 /// (`docs/nevpt2_hessian.md`, "The bars": the 1/gap²
 /// cancellation spends digits).
+#[expect(
+    clippy::too_many_lines,
+    reason = "every check of one run against its golden, under bars built from the same case"
+)]
 // FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
@@ -1311,6 +1315,10 @@ const H3P: QdCase = QdCase {
 /// largest share it sums (each is symmetric to its solves' residuals,
 /// times what they multiply), ζ's the report's `zeta_shares`. Prints
 /// the run's seconds and the worst element over `block`'s Cartesians.
+#[expect(
+    clippy::too_many_lines,
+    reason = "every check of one run against its golden, under bars built from the same case"
+)]
 // FULL CHAIN: the cases without a `run`: `h4_631g_sa2`'s SCF and CASSCF
 // take 0.14 s a run (gfx1200, release), under its directory's guard of
 // about 0.6 s for its two push cases, and the skew formaldehyde at unequal
@@ -2013,6 +2021,10 @@ const ROUNDING: f64 = 1e-7;
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run, its frame and its rounding, then the ladder's bar that needs all three"
+)]
 fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -2369,6 +2381,10 @@ fn the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks() {
 /// (`H2NB_BARS`), the asymmetry under 1e-9 of max |H|, and
 /// `hessian.json`'s `coordinates` the key's rows; `cpp-final`'s
 /// `expect_a1b2_off_the_refused`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run and its frame, then each state's bar over the same rows"
+)]
 fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
     states: &[usize],
     only: &[&str],

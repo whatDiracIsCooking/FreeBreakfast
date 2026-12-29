@@ -1109,6 +1109,10 @@ where
     reason = "the class, the state, the batch, the shifts and the four tenants"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one class's S, solve and walk, which spend one another's tenants in this order"
+)]
 pub(crate) fn run<H, I>(
     gpu: &GpuResources,
     class: Class,
@@ -1711,6 +1715,10 @@ where
     reason = "the class's ± U, λ, T and amplitudes, returned whole as ClassEnergy's are; sized once"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one class pair's S and A, solve and walk, which spend one another's tenants in this order"
+)]
 pub(crate) fn paired_shifted<H, I>(
     gpu: &GpuResources,
     class: Class,

@@ -97,6 +97,10 @@ pub(super) type At<'a, 's> = (
 /// `[eri]` or no `[casscf]` space, or under the request with no
 /// coupling pairs kept by `nevpt2_eigenvector_response` or
 /// `DfHessian<Casscf>`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the state's parts and each pair's through the same tenants, in one record's order"
+)]
 pub(super) fn state_and_pairs(
     view: &View<'_, MainBus, Nevpt2HessianResponseStep>,
     held: &mut Held<'_>,

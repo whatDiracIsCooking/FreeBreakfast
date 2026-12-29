@@ -31,6 +31,10 @@ use crate::steps::scf::ScfStep;
 /// # Errors
 /// A copy's, a gemm's or a contraction's failure; `Unsupported` past the
 /// gemms' 32-bit extents; `InvalidConfig` with no device.
+#[expect(
+    clippy::too_many_lines,
+    reason = "what every root shares, then the one loop over the roots that reads it"
+)]
 pub(super) fn run(
     out: &mut EomTransitionOutput,
     view: &View<'_, MainBus, EomTransitionStep>,

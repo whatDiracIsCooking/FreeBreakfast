@@ -515,6 +515,10 @@ fn not_over_a_space(what: &str, alpha: &DeviceStringSet) -> Status {
     clippy::type_complexity,
     reason = "the transition's dm1 and dm2 beside the three n⁶ outputs"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the regions of one layout change owner through the build, so its order is its correctness"
+)]
 fn build(
     gpu: &GpuResources,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
@@ -818,6 +822,10 @@ pub fn trans_rdm3_f3(
         && eq!(dm2.len(), alpha.n_orbitals().pow(4))
         && eq!(dm3.len(), alpha.n_orbitals().pow(6)),
     "dm1, dm2 and dm3 are n², n⁴ and n⁶"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the regions of one layout, then dm1 to dm3 over the same Φ, a restricted space's arm in each"
 )]
 pub fn trans_rdm3(
     gpu: &GpuResources,
@@ -1991,6 +1999,10 @@ mod tests {
     /// over a tile that starts past the first column.
     #[test]
     #[ignore = "tier 4: needs a GPU"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dot-product test per gather, over the same strings, vectors and bar"
+    )]
     fn each_one_hop_transpose_is_its_forwards() {
         let ledger = ledger();
         let budget = ledger.budget("test");
@@ -2157,6 +2169,10 @@ mod tests {
     /// `⟨x_i, (Fᵀ y)_i⟩`.
     #[test]
     #[ignore = "tier 4: needs a GPU"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dot-product test per wedge transpose, over the same strings, vectors and bar"
+    )]
     fn each_wedge_transpose_is_its_forwards() {
         let ledger = ledger();
         let budget = ledger.budget("test");

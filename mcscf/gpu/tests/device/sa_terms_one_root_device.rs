@@ -393,6 +393,10 @@ impl Step<Run> for ProbeS {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's three terms in the order its buffers are written"
+    )]
     fn compute(
         out: &mut Probe,
         view: &View<'_, Run, Self>,

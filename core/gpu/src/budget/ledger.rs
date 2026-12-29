@@ -597,6 +597,10 @@ impl Ledger {
         "a claim granted a unit has every lower rank on its gpu granted whole"
     )]
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the grants in rank order over the same totals: each stage starts from what the last one left"
+    )]
     pub fn finish(&self, names: &[&'static str], preds: &[Vec<usize>]) -> Status {
         let mut reach = pack::closure(preds);
         // A lock's holders, a manager's or a GPU's, never run at once: the

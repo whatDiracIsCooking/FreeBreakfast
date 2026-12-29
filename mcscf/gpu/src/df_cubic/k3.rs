@@ -270,6 +270,10 @@ impl K3Spans {
     }
 
     /// [`Self::new`]'s layout, and with `average` [`Self::averaged`]'s.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one layout: every span's length is read off the same dimensions, in the order they lie"
+    )]
     fn lay(
         (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
@@ -1098,6 +1102,10 @@ fn body(
     reason = "K, the work along it and F′, together or not at all"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "F and its derivative F′ side by side, since each term of F′ reuses F's half-transform"
+)]
 fn generalized(
     gpu: &GpuResources,
     (q, m, o): (usize, usize, usize),

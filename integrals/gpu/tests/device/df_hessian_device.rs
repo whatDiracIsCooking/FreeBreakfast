@@ -459,6 +459,10 @@ impl Step<Run> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's calls in the order its buffers are written, each beside its reference"
+    )]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run, Self>,
@@ -2164,6 +2168,10 @@ fn rotation(o: usize) -> Vec<f64> {
 /// 10 s in the nightly's debug build.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the two pair spaces' runs at one point, then every comparison between them"
+)]
 fn localized_cross_terms_hold_to_the_canonical_ones() {
     if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

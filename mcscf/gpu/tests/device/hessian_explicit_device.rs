@@ -534,6 +534,10 @@ impl<const K: usize> Step<Run> for Probe<K> {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's stores, fits and passes in the order its buffers are written"
+    )]
     fn compute(
         out: &mut Got,
         view: &View<'_, Run, Self>,

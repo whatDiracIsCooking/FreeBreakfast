@@ -14,9 +14,8 @@
 //! `casscf_response`'s place: `𝔡_I + 𝔡_Z` at one root of weight 1, at a QD
 //! state `Σ_r ρ_r 𝔡_r + 𝔡_Z + 𝔡_ζ`, ρ the mix `df_hessian`'s F^\[x\] is at.
 //!
-//! **Its file**, off by default under `[df_cubic]`:
-//! `casscf_df_cubic_e3.npy`, the group, `(3 n_atom)³` in C order as held
-//! (`docs/step_files.md`, "Files").
+//! **Its file**, off by default under `[df_cubic]`: `casscf_df_cubic_e3.npy`,
+//! the group, `(3 n_atom)³` in C order as held (`docs/step_files.md`, "Files").
 
 use std::marker::PhantomData;
 
@@ -162,6 +161,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
     /// the root and β; `Unsupported` for two alike, naming the pair) and
     /// `Unsupported` where `df_hessian` walked the roots one at a time,
     /// keeping no root I's own F^\[x\].
+    #[expect(clippy::too_many_lines, reason = "its stages share one lease")]
     fn compute(
         out: &mut DfCubicOutput,
         view: &View<'_, MainBus, Self>,

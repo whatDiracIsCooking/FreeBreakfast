@@ -403,6 +403,10 @@ enum Walk {
 }
 
 /// `walk` at `p` onto `target`, its other bars into fresh buffers.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one call from its bars' buffers to their downloads, an arm a walk"
+)]
 fn walk(
     budget: &Budget<'_>,
     gpu: &GpuResources,

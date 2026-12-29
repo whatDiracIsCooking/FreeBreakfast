@@ -154,6 +154,10 @@ fn transition_dm3(
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one point and direction, the fold as a closure over them, then its stencil"
+)]
 fn the_uniform_pair_folds_tangent_is_the_five_point_stencil() {
     let books = ledger();
     let budget = books.budget("test");

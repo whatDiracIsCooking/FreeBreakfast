@@ -352,6 +352,10 @@ fn qd_outputs(budget: &Budget<'_>, stream: &Stream, o: &QdOutputs<'_>) -> Vec<Ve
 /// The value's outputs at `at` and each direction's second tangent's,
 /// the single state's (the first root alone) or, with `average`, the
 /// state average's at `at`'s weights; with no `along`, the value alone.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one call from its layout to its downloads, for one state or the average"
+)]
 fn evaluate(at: &Line, along: &[Line], average: bool) -> (Vec<Vec<f64>>, Vec<Vec<Vec<f64>>>) {
     let heap = ledger();
     let budget = heap.budget("test");

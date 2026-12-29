@@ -3266,6 +3266,10 @@ pub fn qd_phi_tangent_scratch(
     reason = "zc::adjoint's, the directions and the product"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the roots' tangents and the weights' term in one walk, over the same slots"
+)]
 pub fn qd_phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -3649,6 +3653,10 @@ fn product_set(f: &Functional, n_det: usize) -> usize {
     reason = "the integrals, the strings and sigma, the root, z, the batch, the directions, the partners, the product and the three scratches"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the refusals, the carve and the walk over the directions, which name the same slots"
+)]
 pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -4266,6 +4274,10 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
     reason = "the directions with their weight slot, as qd_adjoint_tangent takes them"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the refusals, the carve and the walk over the directions, which name the same slots"
+)]
 pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -5061,6 +5073,10 @@ struct PcQdWalks<'s, I> {
     reason = "the n² elements of eight classes, the forward's answer"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the ordered pairs' couplings backwards in one walk, onto bars every class shares"
+)]
 pub(super) fn pc_qd_walk_back<H, I>(
     gpu: &GpuResources,
     counts: &Counts,

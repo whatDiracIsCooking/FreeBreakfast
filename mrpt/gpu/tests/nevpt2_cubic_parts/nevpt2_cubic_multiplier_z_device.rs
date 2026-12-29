@@ -71,6 +71,10 @@ fn splits(blocks: &[Vec<f64>], run: Range<usize>, n: usize) -> Vec<f64> {
 /// Checks (a) and (b) (the module's doc), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "both checks over the one run, which is the case's whole cost"
+)]
 fn the_multiplier_z_terms_are_the_fixtures_share_and_the_hessians_z_terms_sc_and_pc() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

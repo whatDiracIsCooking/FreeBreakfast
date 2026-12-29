@@ -2466,6 +2466,10 @@ impl<'s, 'o> Finish<'s, 'o> {
     /// energies' bars (the module's "The walk backwards"). Of a transition
     /// entry, each packed norm in place of its amplitude and its seed's bar
     /// onto `p`, and nothing else.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one loop nest over a class's perturbers, whose bars and report accumulate together"
+    )]
     fn walk(
         &mut self,
         class: Class,

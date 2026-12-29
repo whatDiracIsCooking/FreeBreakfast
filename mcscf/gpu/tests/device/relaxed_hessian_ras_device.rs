@@ -107,6 +107,10 @@ fn reference() -> Reference {
 }
 
 /// The cases `names` of the fixture at `at`, over the first's space.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture's fields read into one record, in the file's order"
+)]
 fn reference_at(names: &[&str], at: At) -> Reference {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("rasscf_df.json")).expect("the fixture"),

@@ -138,6 +138,10 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's solves in the order its buffers are written, each beside its tolerance"
+    )]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, ()>, Self>,

@@ -163,6 +163,10 @@ const ARRAYS: [&str; 6] = [
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the joint run against each single one, over the same records and bars"
+)]
 fn two_states_and_the_coupling_are_each_one_states() {
     if fb_core::testing::fast_tests() {
         return;

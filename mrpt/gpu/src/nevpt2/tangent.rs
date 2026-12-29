@@ -1270,6 +1270,10 @@ fn f_value(
     reason = "builders' arguments, the directions and the two outputs"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the value once, then each direction's tangent from the value's own tenants"
+)]
 pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,

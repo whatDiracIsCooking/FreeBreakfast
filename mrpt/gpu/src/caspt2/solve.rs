@@ -404,6 +404,10 @@ impl Operator<'_, '_> {
         clippy::disallowed_methods,
         reason = "the T wrap's host coordinates, as Paired's"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the operator's one product: every class's coordinates in, the couplings, then every σ back"
+    )]
     fn apply<H>(
         &self,
         p: &impl DeviceSlice<f64>,

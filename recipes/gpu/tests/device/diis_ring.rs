@@ -63,6 +63,10 @@ fn trace(f: &[f64], d: &[f64]) -> f64 {
 /// slow case; and a failed trace dropped by the energy half.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ring filed turn by turn, then every trace of what it holds"
+)]
 fn an_open_shells_traces_sum_both_spins() {
     fb_recipes::check_library().unwrap();
     let n2 = N * N;

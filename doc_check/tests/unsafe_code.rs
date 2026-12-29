@@ -72,6 +72,10 @@ fn top_module(path: &Path) -> Option<(String, bool)> {
 /// that is no member or no module of one, and in a crate with a listed
 /// module, a sibling module without the forbid or `unsafe` outside the
 /// listed modules.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one list of failures, each rule a loop over the same crates and allowed names"
+)]
 fn check(crates: &[Crate], allowed: &[String]) -> Vec<String> {
     let mut failures = Vec::new();
     if allowed.is_empty() {

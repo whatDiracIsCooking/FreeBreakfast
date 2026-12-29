@@ -173,6 +173,10 @@ impl Context<'_> {
     /// Λ1's shares. The host's g1 and gpu0's
     /// `g = t̄^lad + Ŝ^Λ + P Ŝ^Λ` are the turn's last stage, [`sum`](Context::sum),
     /// which `iterate` runs after this.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one turn's order of uploads, phases and downloads, which the overlaps between them rest on"
+    )]
     pub(crate) fn turn(
         &self,
         (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),

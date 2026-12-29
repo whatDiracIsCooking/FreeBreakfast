@@ -999,6 +999,10 @@ fn a_step_test_calls_no_crate_and_runs_the_chain_once_a_target() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a list of planted files and what each must report, over the same builders"
+)]
 fn a_planted_offender_fails() {
     let plan = "let r = plan.execute(Backing::Real);\n";
     let config = |table: &str| format!("    let c = \"[scf]\\n[{table}]\\nx = 1\\n\";\n");

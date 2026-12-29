@@ -412,6 +412,10 @@ impl Step<Run> for ProbeS {
         on.bytes(EriS, most.0, most.1);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one layout: each span's length is read off the same dimensions, in the order they lie"
+    )]
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Probe> {
         let n = s.dims.n_ao;
         let (m, nc, a) = s.orbitals;

@@ -290,6 +290,10 @@ impl Step<Run> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the warm calls and the alternating timed ones, over the same operator and tenants"
+    )]
     fn compute(
         out: &mut Timing,
         view: &View<'_, Run, Self>,

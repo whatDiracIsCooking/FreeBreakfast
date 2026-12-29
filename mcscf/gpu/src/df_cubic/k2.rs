@@ -354,6 +354,10 @@ impl K2Spans {
 
     /// The constructors' layout past `device` and `pinned`, the
     /// average's tenants when `averaged`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one layout: every span's length is read off the same dimensions, in the order they lie"
+    )]
     fn lay(
         (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),

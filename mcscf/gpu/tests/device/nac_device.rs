@@ -821,6 +821,10 @@ impl Step<Run> for Probe {
         on.bytes(EriS, device, pinned);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one layout: the tables follow the step's other tenants, whose lengths they need"
+    )]
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let r = &s.reference;

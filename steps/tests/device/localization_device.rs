@@ -63,6 +63,10 @@ fn transpose(a: &[f64], r: usize, c: usize) -> Vec<f64> {
 /// Water localized at `exponent` in `mode`, with the LIVVOs where
 /// `livvo`, written into a directory of its own, and its products checked
 /// against the module's bars.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run's products, each checked against the one before it"
+)]
 fn water_at(exponent: i32, mode: &str, livvo: bool) {
     // FULL CHAIN: the family's representative, the localization on the
     // chain from the SAD guess.

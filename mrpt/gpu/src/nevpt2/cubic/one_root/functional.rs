@@ -162,6 +162,10 @@ pub struct Tenants<'a> {
     reason = "the stacks and the parts, spelled out once"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "four parts over one walk of the coordinates, whose tangents they share"
+)]
 pub fn functional<P, H, G>(
     tenants: &mut Tenants<'_>,
     f: &Functional,

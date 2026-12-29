@@ -244,6 +244,10 @@ impl Step<Run> for Jk {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's densities, then its calls in both precisions over the same buffers"
+    )]
     fn compute(
         out: &mut Products,
         view: &View<'_, Run, Self>,
@@ -932,6 +936,10 @@ fn magnitudes(
 /// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every plan of the sweep against the one reference and the one bound"
+)]
 fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
     if fast_tests() {
         return;
@@ -1089,6 +1097,10 @@ fn the_fp32_copies_are_the_casts_and_their_products_are_within_the_bound() {
 /// matrix elements.
 #[test]
 #[ignore = "tier 5: needs two GPUs"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every plan of the sweep on two devices against the one-GPU run of the same case"
+)]
 fn tier5_two_devices_build_and_pass_as_one_gpu() {
     let count = fb_core_gpu::device::device_count().unwrap();
     assert!(count >= 2, "{count} device(s) visible");

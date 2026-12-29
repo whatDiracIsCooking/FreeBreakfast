@@ -240,6 +240,10 @@ fn inverse(a: &[f64], n: usize) -> Vec<f64> {
 /// The state at (P, P), the pairs and the files of `plan`'s
 /// `nevpt2_eigenvector_response` under `contraction`, its files in
 /// `output` (the module's doc).
+#[expect(
+    clippy::too_many_lines,
+    reason = "every check of one run's files, the pairs' reading the state's"
+)]
 fn check(contraction: &str, plan: &Plan<MainBus>, output: &Path) {
     let casscf = plan.output(CasscfStep);
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(POINT)).unwrap();

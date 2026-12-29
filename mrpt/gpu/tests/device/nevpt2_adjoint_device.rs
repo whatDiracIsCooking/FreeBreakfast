@@ -1476,6 +1476,10 @@ fn close(what: &str, got: &[f64], want: &[f64]) {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one plan's builders and energies against the one host reference"
+)]
 fn the_builders_are_the_hosts_and_sc_energy_is_class_energies_with_and_without_a_frozen_core() {
     let plan = run(None);
     let s = &plan.bus().shared;
@@ -1972,6 +1976,10 @@ pub(crate) const SPLIT: f64 = 1e-13;
 /// in runs, as `nevpt2_builders_streamed_device.rs`' streamed case runs.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one card, tables and reference, then each split against them"
+)]
 fn the_streamed_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits() {
     use fb_core_gpu::budget::Kind;
     use fb_mrpt::integrals::{LambdaRows, streamed_scratch};

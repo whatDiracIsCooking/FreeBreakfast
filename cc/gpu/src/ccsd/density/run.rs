@@ -50,6 +50,10 @@ const GPU0: usize = 0;
     clippy::too_many_arguments,
     reason = "the densities' GPUs, buffers, store, h's operands, amplitudes, multipliers and results"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "four passes over the same buffers, each reading what the pass before left on the devices"
+)]
 pub fn densities(
     (cut, p): (&Cut, &Phases),
     (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),

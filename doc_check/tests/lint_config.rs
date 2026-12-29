@@ -30,6 +30,10 @@
 //!   `clippy.toml`'s `disallowed-*` lists is found in its crate's sources,
 //!   a workspace member's or a path dependency's ([`resolves`]), or is a
 //!   std item `rustc` resolves ([`std_item`]).
+//! - **The shape thresholds are stated, and one set of them**
+//!   (`docs/style.md`, "A function's shape"): every `clippy.toml` sets the
+//!   three of [`SHAPE_THRESHOLDS`], since a member's own is read in place of
+//!   the root's and a key it left out would be clippy's default.
 //! - **The format is stated, not rustfmt's by omission**: `rustfmt.toml`
 //!   sets `max_width`, and `style_edition` to the workspace's edition.
 //!
@@ -156,6 +160,30 @@ fn the_workspace_bans_the_raw_allocators_and_the_v004_syncs() {
         .filter(|m| !methods.contains(**m))
         .collect();
     assert!(missing.is_empty(), "clippy.toml does not ban {missing:?}");
+}
+
+/// The keys of clippy's three shape lints, and the value each has in every
+/// `clippy.toml`.
+const SHAPE_THRESHOLDS: [(&str, i64); 3] = [
+    ("too-many-lines-threshold", 100),
+    ("too-many-arguments-threshold", 7),
+    ("type-complexity-threshold", 250),
+];
+
+#[test]
+fn every_clippy_toml_states_the_same_shape_thresholds() {
+    let files = clippy_tomls();
+    assert!(files.len() > STEP_CRATES.len(), "clippy.tomls: {files:?}");
+    for file in files {
+        let config = toml_at(&file);
+        for (key, value) in SHAPE_THRESHOLDS {
+            let stated = config.get(key).and_then(toml::Value::as_integer);
+            assert_eq!(stated, Some(value), "{file}'s {key}");
+        }
+    }
+    let manifest = toml_at("Cargo.toml");
+    let level = &manifest["workspace"]["lints"]["clippy"]["too_many_lines"];
+    assert_eq!(level.as_str(), Some("deny"), "clippy::too_many_lines");
 }
 
 #[test]

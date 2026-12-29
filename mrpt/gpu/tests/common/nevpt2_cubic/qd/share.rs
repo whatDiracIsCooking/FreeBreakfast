@@ -387,6 +387,10 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the share at ρ, from the root's energies to its response, over one set of tenants"
+    )]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Job>, Self>,

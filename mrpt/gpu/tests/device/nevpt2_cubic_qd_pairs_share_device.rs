@@ -109,6 +109,10 @@ pub(crate) fn pairs_share_at(p: &Point, qd: &Qd, coefficient: &[f64]) -> QdPairs
 /// module's "Linear in p").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one seeded state and its tenants, then the three shares the check adds"
+)]
 fn qd_pairs_share_is_linear_in_p() {
     let counts = Counts {
         aux: 3,

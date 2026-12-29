@@ -326,6 +326,10 @@ pub fn revision() -> String {
 
 /// The SHA-256 of `bytes` (FIPS 180-4), lower-case hex: a committed
 /// input's digest, which a reference's manifest records.
+#[expect(
+    clippy::too_many_lines,
+    reason = "FIPS 180-4's constants, padding and rounds, as the standard lists them"
+)]
 pub fn sha256(bytes: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a_2f98,

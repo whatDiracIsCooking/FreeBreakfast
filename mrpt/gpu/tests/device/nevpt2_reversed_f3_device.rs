@@ -56,6 +56,10 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one card and its fields, then both checks over the same forward"
+)]
 fn the_tangent_is_the_central_difference_and_the_adjoint_its_transpose() {
     let books = ledger();
     let budget = books.budget("test");

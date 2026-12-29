@@ -66,6 +66,10 @@ fn rows_of(seed: u64, (count, m, nbra): (usize, usize, usize), dead: bool) -> Ve
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the device's walk and the host's loops over one set of seeded inputs, then their bars"
+)]
 fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
     fb_core_gpu::check_library().unwrap();
     fb_ci::check_library().unwrap();

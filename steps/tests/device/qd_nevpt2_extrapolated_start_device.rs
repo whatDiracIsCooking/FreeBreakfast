@@ -67,6 +67,10 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
 
 /// `case`'s path: x₀ and x₁ written, then x₂ carried and extrapolated;
 /// the bars (the module's).
+#[expect(
+    clippy::too_many_lines,
+    reason = "three runs, each started from the files of the one before, then their bars"
+)]
 // FULL CHAIN: x₀ runs from its SCF; each later CASSCF starts from the
 // point before's files.
 fn extrapolates(case: &Case<'_>) {

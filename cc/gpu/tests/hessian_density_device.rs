@@ -459,6 +459,10 @@ fn the_ladders_first_order_rows_are_the_plain_ladders_product_rule() {
 /// rows recomputed at each point. The widest runs on one GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one point's tangent and its displaced runs, compared where every operand is in scope"
+)]
 fn the_tangent_is_richardsons_central_difference_of_the_densities() {
     let dims = DIMS;
     let (q, f, o, v) = (dims.q, dims.f, dims.o, dims.v);

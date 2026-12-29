@@ -130,6 +130,10 @@ fn config(case: &Value, mode: &str, exponent: i32) -> Config {
 
 /// The case `name` in `mode` (`"pipek_mezey"` or `"ibo"`, the reference's
 /// and the bars' key too) at `exponent` on the card, held to the bars.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run's orbitals and every property they are held to, over the same S and C"
+)]
 fn localizes_like_pyscf(name: &str, mode: &str, exponent: i32) {
     let reference = data("localization_rohf.json");
     let case = named(&reference["cases"], name);
