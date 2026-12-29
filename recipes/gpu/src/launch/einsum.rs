@@ -43,16 +43,22 @@ pub fn permute(
     }
     let _current = ScopedDevice::new(gpu.physical());
     let target = write_address(target);
-    // Each extent and stride is at most a reach, so at most a slice's
-    // length, which is under isize::MAX.
     const RANK: usize = FB_RECIPES_PERMUTE_MAX_RANK as usize;
     let (mut dims, mut in_strides, mut out_strides) = ([0i64; RANK], [0i64; RANK], [0i64; RANK]);
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "permute's contracts: each is at most its slice's length"
+    )]
     for (k, &d) in to.dims().iter().enumerate() {
         dims[k] = d as i64;
         in_strides[k] = from.strides()[k] as i64;
         out_strides[k] = to.strides()[k] as i64;
     }
-    // Rank at most FB_RECIPES_PERMUTE_MAX_RANK, a block's.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "Block::of's contract: at most FB_RECIPES_PERMUTE_MAX_RANK"
+    )]
     let rank = to.dims().len() as i32;
     // SAFETY: each block's every element, from its offset, lies inside its
     // slice (the contracts), and the two have one shape, so the kernel's

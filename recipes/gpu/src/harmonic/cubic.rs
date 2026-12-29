@@ -14,7 +14,9 @@
 //! leaves, by three gemms on gpu0 in [`ModeSpans`]' scratch. `fb-steps`'
 //! `cubic` step calls them after its sum of the four groups.
 
+use contracts::requires;
 use fb_core::error_handling::Status;
+use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_core_gpu::device::{OP_N, OP_T};
@@ -127,11 +129,14 @@ impl ModeSpans {
 /// column-major staged in the caller's pinned `h_l`, by three gemms on
 /// gpu0: `T1 = Lᵀ E` over the last index, `T2 = T1 L` over the first, and
 /// per mode j of the first index `Φ_j = T2_j L` over the middle one; one
-/// read of Φ. The caller carved `spans` in `scratch` and held `x³` to an
-/// i32.
+/// read of Φ. The caller carved `spans` in `scratch`.
 ///
 /// # Errors
 /// An enqueue's or the read's.
+#[requires(
+    le!(m, x) && fits_i32!(x.checked_mul(x).and_then(|x2| x2.checked_mul(x))),
+    "at most x modes, and the x³ tensor fits a 32-bit index"
+)]
 pub fn to_modes(
     gpu: &GpuResources,
     (scratch, spans): (&Lease<'_>, ModeSpans),
@@ -151,7 +156,11 @@ pub fn to_modes(
     // step-end sync, and nothing rewrites it.
     drop(gpu.stream().upload(&mut e, h_e)?);
     drop(gpu.stream().upload(&mut l, h_l)?);
-    // In range: the caller refused an x³ past i32, and m is at most x.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "to_modes' contract"
+    )]
     let (xi, mi) = (x as i32, m as i32);
     let l_xm = &part(&l, 0, x * m);
     // T1[i + m (a x + b)] = Σ_z L_zi E_abz.

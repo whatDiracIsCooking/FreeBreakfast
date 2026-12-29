@@ -18,7 +18,7 @@
 
 #![forbid(unsafe_code)]
 
-use contracts::debug_requires;
+use contracts::requires;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::DeviceScratch;
@@ -52,7 +52,7 @@ pub struct DiisTurn {
 
 impl Diis {
     /// An empty ring of `cap` pairs at unit scale.
-    #[debug_requires(
+    #[requires(
         le!(1, cap) && le!(cap, FB_DIIS_SOLVE_MAX_DIM as usize - 1),
         "the ring is under the solve's largest order"
     )]
@@ -181,7 +181,7 @@ impl DiisRing<'_> {
     /// # Errors
     /// A copy's, a BLAS call's or a solve's failure; with the energy half,
     /// [`Spins::Open`] at a half with no `spin_focks`.
-    #[debug_requires(
+    #[requires(
         fits_i32!(len.checked_mul(spins.count())),
         "each spin's column, stacked, is an i32"
     )]
@@ -194,16 +194,19 @@ impl DiisRing<'_> {
         (spins, energy): (Spins<'_, D>, &impl DeviceSlice<f64>),
         f_star: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        // In range: the contract; a step's mem_budget refuses a column past
-        // i32.
         let n2 = len;
-        let n2i = n2 as i32;
         let DiisTurn {
             slot,
             held_pairs,
             cap,
             scale,
         } = t;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "extrapolate's contract, and Diis::new's on the ring the turn is of"
+        )]
+        let (n2i, m, ld) = (n2 as i32, held_pairs as i32, cap as i32);
         gpu.stream()
             .copy_device(&mut part_mut(&mut self.iterates, slot * n2, n2), f)?;
         gpu.geam(
@@ -224,8 +227,6 @@ impl DiisRing<'_> {
             e.file(gpu, len, t, &self.iterates, spins, energy)?;
         }
         if held_pairs >= 2 {
-            // In range: held_pairs and cap are under the solve's 65.
-            let (m, ld) = (held_pairs as i32, cap as i32);
             gpu.gemm(
                 OP_T,
                 OP_N,
@@ -343,8 +344,11 @@ fn traces(
     densities: &impl DeviceSlice<f64>,
     traces: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: extrapolate's contract; held_pairs and cap are under the
-    // EDIIS solve's 16.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "extrapolate's contract, and Diis::new's on the ring the turn is of"
+    )]
     let (wi, m, ld) = (w as i32, t.held_pairs as i32, t.cap as i32);
     let (slot, held, cap) = (t.slot, t.held_pairs, t.cap);
     gpu.gemm(

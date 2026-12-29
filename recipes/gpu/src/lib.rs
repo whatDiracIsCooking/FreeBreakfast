@@ -70,10 +70,11 @@ mod transpose;
 
 pub use bindings::*;
 pub use congruence::{congruence, congruence_strided};
+pub use launch::denominators::{divide_t1, divide_t2};
 pub use launch::{
-    Axpby, CHOLESKY_TILE, Cast, JACOBI_MAX_ORDER, axpby, axpy, cast, cholesky, column_dots,
-    divide_t1, divide_t2, dot, hessenberg_qr, hessenberg_qr_workspace_bytes, identity,
-    inverse_sqrt, jacobi, mirror_triangle, orient_columns, trsm,
+    Axpby, CHOLESKY_TILE, Cast, JACOBI_MAX_ORDER, axpby, axpy, cast, cholesky, column_dots, dot,
+    hessenberg_qr, hessenberg_qr_workspace_bytes, identity, inverse_sqrt, jacobi, mirror_triangle,
+    orient_columns, trsm,
 };
 pub use operator::LinearOperator;
 pub use transpose::{Parity, symmetrize, symmetrize_in_place, transpose};

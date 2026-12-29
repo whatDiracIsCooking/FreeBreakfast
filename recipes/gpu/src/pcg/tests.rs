@@ -9,6 +9,13 @@
 //! stopping `‖r‖ ≤ TOL` plus its drift, at most `n ε κ ‖b‖`; the host
 //! Cholesky reference is backward stable, so its own error is at most
 //! `n ε κ ‖x‖`. Each column is held within `TOL / λ_min` plus those two.
+
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
 #![expect(
     clippy::disallowed_methods,
     reason = "a test reads its results back, outside any step's body"
