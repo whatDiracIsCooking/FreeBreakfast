@@ -25,6 +25,7 @@ division) are [`core.md`](core.md)'s, "The GPU layer".
 
 | Rule | Stated | Checked by |
 |---|---|---|
+| A hand-written kernel source's names follow the naming table: `lower_case` namespaces, functions, variables and parameters, `CamelCase` types and enumerators, `kCamelCase` constants, `FBF_` macros, and `fb_` and `FB_` for the C ABI's | [`style.md`](../style.md), "Naming" | `devtools/kernel-tidy.sh`; `tests/pytest/test_kernel_tidy.py::test_each_row_of_the_naming_table_is_held` |
 
 ## Python
 

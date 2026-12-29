@@ -403,7 +403,7 @@ constexpr int32_t kMaxOneHopOrbitals = 16;
 
 // What a one-hop gather writes a column: R alone (n² rows, <K| E_tu |c>),
 // B = [R | W_ca | W_ac] (3 n²), or Φ (n², <c| E_pq |K>, R's row transposed).
-enum class OneHop : uint8_t { kR, kB, kPhi };
+enum class OneHop : uint8_t { R, B, Phi };
 
 // The strings (ka, kb) of column element e and the column's weight: the
 // determinant e over n_beta beta strings, or folded, over one set for both
@@ -470,13 +470,13 @@ __global__ void __launch_bounds__(kFourWarps)
   // dynamic-smem-ok: a runtime size where the bound would cost occupancy
   extern __shared__ double rows[];
   const int64_t nn = static_cast<int64_t>(n) * n;
-  const int64_t row_len = Rows == OneHop::kB ? 3 * nn : nn;
+  const int64_t row_len = Rows == OneHop::B ? 3 * nn : nn;
   const auto lane = static_cast<int32_t>(threadIdx.x % kWarpSize);
   const auto warp = static_cast<int64_t>(threadIdx.x / kWarpSize);
   constexpr int64_t kWarps = kFourWarps / kWarpSize;
   double *const row = rows + (warp * row_len);
   // R's (or Φ's) term is the last of 2 n + 1 with W, the only one without.
-  const int32_t first = Rows == OneHop::kB ? 0 : 2 * n;
+  const int32_t first = Rows == OneHop::B ? 0 : 2 * n;
   const int32_t terms = (2 * n) + 1;
   for (int64_t base = static_cast<int64_t>(blockIdx.x) * kWarps; base < width;
        base += static_cast<int64_t>(gridDim.x) * kWarps) {
@@ -496,7 +496,7 @@ __global__ void __launch_bounds__(kFourWarps)
                                  begin + static_cast<int32_t>(k), n_alpha, n_beta, ka, kb);
       } else {
         scale = column_strings<Folded>(begin + static_cast<int32_t>(k), n_beta, ka, kb);
-        if constexpr (Rows == OneHop::kPhi) {
+        if constexpr (Rows == OneHop::Phi) {
           scale = 1.0;
         }
       }
@@ -517,11 +517,11 @@ __global__ void __launch_bounds__(kFourWarps)
         }
         double st = s;
         const double *tilde = phi_tilde;
-        if constexpr (Rows == OneHop::kB) {
+        if constexpr (Rows == OneHop::B) {
           tilde = phi_tilde + (phi_row<Folded>(ja, jb, n_beta, sigma, st) * nn);
         }
         for (int32_t i = first + lane; i < terms; i += static_cast<int32_t>(kWarpSize)) {
-          if constexpr (Rows == OneHop::kB) {
+          if constexpr (Rows == OneHop::B) {
             if (i < n) {
               row[nn + (q * n) + i] += st * tilde[(p * n) + i];
               continue;
@@ -532,7 +532,7 @@ __global__ void __launch_bounds__(kFourWarps)
               continue;
             }
           }
-          if constexpr (Rows == OneHop::kPhi) {
+          if constexpr (Rows == OneHop::Phi) {
             row[(p * n) + q] += s * c[target];
           } else {
             row[(q * n) + p] += s * c[target];
@@ -1099,7 +1099,7 @@ __global__ void __launch_bounds__(kFourWarps)
   y[ba] = sigma * v;
 }
 
-// The transpose of the one-hop gather of Φ (OneHop::kPhi) over rows
+// The transpose of the one-hop gather of Φ (OneHop::Phi) over rows
 // [0, rows): a link a+_p a_q |J> = s |I> of row J took s c_I into Φ[J, pq],
 // so it adds s Φ̄[J, pq] onto c̄_I, I in the full layout. One thread a link
 // of a row's own, its alpha links then its beta links, every add an fp64
@@ -1135,7 +1135,7 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
-// The transpose of the one-hop gather of B (OneHop::kB with WithW, kR
+// The transpose of the one-hop gather of B (OneHop::B with WithW, R
 // without) over columns [begin, begin + width): a link a+_p a_q |K> = s |J>
 // of column K took s c_J into R[K, qp], s Φ̃[J, p n + a] into W_ca[K, q, a]
 // and s Φ̃[J, q n + a] into W_ac[K, a, p], the row times its weight, so it
@@ -1531,7 +1531,7 @@ fb_launch_status one_hop(const wwr_stream stream, const int32_t n, const int32_t
                          const int32_t width, const double sigma, const double *const c,
                          const double *const phi_tilde, double *const out) {
   constexpr int64_t kWarps = kFourWarps / kWarpSize;
-  const int64_t row = (Rows == OneHop::kB ? 3 : 1) * int64_t{n} * n;
+  const int64_t row = (Rows == OneHop::B ? 3 : 1) * int64_t{n} * n;
   const auto shared = static_cast<size_t>(kWarps * row) * sizeof(double);
   rdm3_one_hop_kernel<Rows, Folded, Restricted>
       <<<strided_blocks(int64_t{width} * kWarpSize), kFourWarps, shared,
@@ -1553,7 +1553,7 @@ fb_launch_status one_hop_of(const wwr_stream stream, const bool folded,
   // The plain layouts read no table: a zero space.
   const fb_ci_space tables = space != nullptr ? *space : fb_ci_space{};
   // B's W is not built over a space: its wrapper refuses one.
-  if constexpr (Rows != OneHop::kB) {
+  if constexpr (Rows != OneHop::B) {
     if (space != nullptr) {
       return one_hop<Rows, false, true>(stream, n, n_alpha, n_beta, alpha_links, alpha_per,
                                         beta_links, beta_per, tables, begin, width, sigma, c,
@@ -1595,8 +1595,8 @@ fb_ci_rdm3_gather_phi(const wwr_stream stream, const bool folded, const int32_t 
   if (rows == 0) {
     return FB_LAUNCH_SUCCESS;
   }
-  return one_hop_of<OneHop::kPhi>(stream, folded, space, n, n_alpha, n_beta, alpha_links, alpha_per,
-                                  beta_links, beta_per, 0, rows, 1.0, c, nullptr, phi);
+  return one_hop_of<OneHop::Phi>(stream, folded, space, n, n_alpha, n_beta, alpha_links, alpha_per,
+                                 beta_links, beta_per, 0, rows, 1.0, c, nullptr, phi);
 }
 
 extern "C" fb_launch_status fb_ci_rdm3_pair_index(const wwr_stream stream, const int32_t n,
@@ -1635,12 +1635,12 @@ fb_ci_rdm3_gather_b(const wwr_stream stream, const int32_t parity, const bool wi
     return FB_LAUNCH_SUCCESS;
   }
   if (with_w) {
-    return one_hop_of<OneHop::kB>(stream, folded, nullptr, n, n_alpha, n_beta, alpha_links,
-                                  alpha_per, beta_links, beta_per, begin, width, sigma, c,
-                                  phi_tilde, b);
+    return one_hop_of<OneHop::B>(stream, folded, nullptr, n, n_alpha, n_beta, alpha_links,
+                                 alpha_per, beta_links, beta_per, begin, width, sigma, c, phi_tilde,
+                                 b);
   }
-  return one_hop_of<OneHop::kR>(stream, folded, space, n, n_alpha, n_beta, alpha_links, alpha_per,
-                                beta_links, beta_per, begin, width, sigma, c, nullptr, b);
+  return one_hop_of<OneHop::R>(stream, folded, space, n, n_alpha, n_beta, alpha_links, alpha_per,
+                               beta_links, beta_per, begin, width, sigma, c, nullptr, b);
 }
 
 extern "C" fb_launch_status

@@ -66,7 +66,8 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   FREE_BREAKFAST_FAST_TESTS; tier 4 under the card lock), and a `nightly`
   record appended to `metrics`; then devtools/cross-backend-check.sh for
   the other backend (exit 2, could not run, a named skip; a failure fails
-  the night), its verdict on the summary line and in the record; then
+  the night), its verdict on the summary line and in the record, and
+  devtools/kernel-tidy.sh over the HIP tree it leaves (the same); then
   the coverage run (below), its table
   held to devtools/coverage_floor.toml's floors (a number under 95 % fails
   the night, one under its floor, its high-water mark, warns) and
@@ -3498,7 +3499,9 @@ def nightly_cross_backend(
     when the other backend does not compile, 0 when it does or could not
     run), its summary-line field (`cross-backend=HIP:pass`, `:FAIL` or
     `:skip`) and its record case. Exit 2, the check could not run, is a
-    skip named with its reason, never a pass."""
+    skip named with its reason, never a pass. On the CUDA night the HIP
+    tree it leaves is then read by nightly_kernel_tidy, whose status and
+    field join these."""
     other = "HIP" if backend.upper() == "CUDA" else "CUDA"
     cmd = [str(CROSS_BACKEND), "-j", jobs]
     say(f"{tag}: cross-backend: compiling the kernel libraries for {other}", log=log)
@@ -3527,7 +3530,50 @@ def nightly_cross_backend(
         "seconds": seconds if status != "skip" else None,
     }
     field = f"  cross-backend={other}:{'FAIL' if status == 'fail' else status}"
+    if other == "HIP":
+        tidy_rc, tidy_field = nightly_kernel_tidy(tag, status == "pass", jobs, log)
+        rc_night, field = rc_night or tidy_rc, field + tidy_field
     return rc_night, field, case
+
+
+KERNEL_TIDY = REPO_ROOT / "devtools" / "kernel-tidy.sh"
+
+
+def nightly_kernel_tidy(
+    tag: str, compiled: bool, jobs: str, log: Path
+) -> tuple[int, str]:
+    """The night's naming check of the hand-written kernel sources
+    (docs/style.md, "Naming"): devtools/kernel-tidy.sh over the HIP tree the
+    cross-backend compile configured, CROSS_CHECK_BUILD_DIR, when it
+    `compiled`. Its status for the night (1 on a finding, 0 when there is
+    none or it could not run) and its summary-line field (`kernel-tidy=pass`,
+    `:FAIL` or `:skip`). Exit 2, and a tree that did not compile, is a skip
+    named with its reason, never a pass."""
+    if not compiled:
+        why = "the cross-backend compile did not pass, so its tree is not read"
+        say(f"{tag}: kernel-tidy: SKIPPED, could not run: {why}", log=log)
+        return 0, "  kernel-tidy=skip"
+    tree = REPO_ROOT / lib('printf %s "$CROSS_CHECK_BUILD_DIR"').stdout
+    say(f"{tag}: kernel-tidy: the hand-written kernels' names, from {tree}", log=log)
+    began = time.monotonic()
+    rc, lines = run_captured(
+        [str(KERNEL_TIDY), "--build-dir", str(tree), "-j", jobs], None, log
+    )
+    seconds = round(time.monotonic() - began, 1)
+    if rc == 0:
+        say(f"{tag}: kernel-tidy: pass ({seconds} s)", log=log)
+        return 0, "  kernel-tidy=pass"
+    if rc == 2:
+        why = next(
+            (x for x in reversed(lines) if x.startswith("kernel-tidy:")),
+            "no reason printed",
+        )
+        say(f"{tag}: kernel-tidy: SKIPPED, could not run: {why}", log=log)
+        return 0, "  kernel-tidy=skip"
+    say(f"{tag}: kernel-tidy: FAILED (rc={rc}); its tail:", log=log)
+    for line in lines[-20:]:
+        say(f"{tag}:   {line}", log=log)
+    return 1, "  kernel-tidy=FAIL"
 
 
 def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
@@ -3591,7 +3637,8 @@ def night_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f"3. cross-backend: devtools/cross-backend-check.sh for"
         f" {'HIP' if backend.upper() == 'CUDA' else 'CUDA'}, the kernel libraries"
         " compiled for the backend the card is not; exit 2 (could not run) a"
-        " named skip",
+        " named skip; then devtools/kernel-tidy.sh, the hand-written kernels'"
+        " names by clang-tidy from that HIP tree's compile commands",
         "4. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
         f" under the {backend} card lock, every case unskipped, merged; the"
         " per-crate table held to devtools/coverage_floor.toml and appended to metrics"

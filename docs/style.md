@@ -137,6 +137,7 @@ scratch) is [`gpu_layer.md`](gpu_layer.md)'s.
 | Fixed-width integer types only (see [Integer types](#integer-types)) | `devtools/check-int-types.py` | the script's `EXEMPT_FILES` | commit hook, CI `lint` |
 | Statically sized shared memory (see [Shared memory](#shared-memory)) | `devtools/check-shared-mem.py` | the `dynamic-smem-ok:` marker | commit hook, CI `lint` |
 | No hand-written ceiling division (see [Launch shape and integer rounding](#launch-shape-and-integer-rounding)) | `devtools/check-ceil-div.py` | the script's `EXEMPT_FILES` | commit hook, CI `lint` |
+| Names (see [Naming](#naming)) | clang-tidy, the image's, `readability-identifier-naming` | [`.clang-tidy`](../.clang-tidy) | the nightly, `devtools/kernel-tidy.sh` |
 | Whitespace, line endings, final newline | editor + pre-commit | [`.editorconfig`](../.editorconfig) | commit hook |
 
 The two formatters only ever run in check mode from a hook or in CI, and fail
@@ -165,8 +166,17 @@ versions come from `uv.lock`, so the host and the image produce identical
 output. Bumping clang-format can reformat the whole tree, so do it as a commit
 of its own.
 
-No hook runs clang-tidy. [`.clang-tidy`](../.clang-tidy) is kept because its
-naming rules are still the naming rules (see below).
+No hook runs clang-tidy, and CI does not: it replays a compile command, and
+no server configures the CMake project. [`.clang-tidy`](../.clang-tidy) is
+the naming table below and nothing else, one option per row, and
+`devtools/kernel-tidy.sh` runs it over every hand-written translation unit
+of a HIP build tree, where a `.cu` is clang's to parse (`-x hip`; nvcc's
+command lines are not clang's), with the headers each includes. The
+nightly's CUDA leg calls it after the cross-backend compile
+([`testing.md`](testing.md), "The nightly"), so a breach is found the night
+after it merges; run it by hand after `cmake --preset hip` when a change
+adds names. It exits 2, never 0, when it cannot run. A generated kernel's
+names are its generator's and are not checked.
 
 #### Escaping the formatter
 
@@ -188,8 +198,8 @@ hand-wrapped line you happen to prefer.
 
 **Constants** means every `constexpr` variable (at namespace scope, as a class
 static, as a local, or as a variable template) plus every `const` variable at
-namespace scope. If it is fixed at compile time, it gets the `k` prefix. The
-rule is in `.clang-tidy` as `ConstexprVariable*` and `GlobalConstant*`.
+namespace scope. If it is fixed at compile time, it gets the `k` prefix
+(`.clang-tidy`'s `ConstexprVariable*` and `GlobalConstant*`).
 
 **Macros** all start with `FBF_`. The prefix keeps a macro clear of any name
 that an including file, or a third-party header it pulls in, might also
@@ -201,7 +211,8 @@ other project.
 **The C ABI's names are the exception to all of the above**: a header the
 bindings script reads is plain C, so its names carry the prefix no namespace
 can (`fb_`, `FB_`), as `device_headers/fb_launch.h`'s do
-([`gpu_layer.md`](gpu_layer.md), "From bridge to C ABI").
+([`gpu_layer.md`](gpu_layer.md), "From bridge to C ABI"). `.clang-tidy`
+exempts them by that spelling.
 
 #### Namespaces
 
