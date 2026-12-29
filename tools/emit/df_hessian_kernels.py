@@ -85,6 +85,10 @@ compile time. The device Boys
 routine the units include is shared/eval_boys.h, written by the
 one-electron and Coulomb tools; this one writes nothing there.
 
+`--jobs N` emits the classes in N worker processes (default: the CPUs this
+process may run on) and writes the same bytes as `--jobs 1`
+(tools/emit/jobs.py; tests/pytest/test_emit_jobs.py).
+
 FelizJueves needs only the standard library to import, so this needs no
 virtualenv.
 """
@@ -100,7 +104,6 @@ sys.path.insert(0, str(ROOT / "deps/FelizJueves/src"))
 sys.path.insert(0, str(ROOT / "tools/emit"))
 
 from df_gradient_kernels import (  # noqa: E402
-    ARCH,
     AUX_AXES,
     BRA_AXES,
     CLASSES,
@@ -109,21 +112,20 @@ from df_gradient_kernels import (  # noqa: E402
     DF,
     MAX_DENS,
     check_limits,
+    emit_family,
     workspace_kernels,
-    write,
 )
-from felizjueves.emit import gpu  # noqa: E402
 from felizjueves.emit.__main__ import (  # noqa: E402
     hess_eri3_classes,
     hess_metric_classes,
 )
-from felizjueves.emit.gpu import WAVEFRONT, Specialization  # noqa: E402
+from felizjueves.emit.gpu import WAVEFRONT  # noqa: E402
 from felizjueves.hessian.kernel_d2eri3 import build_d2eri3_kernel  # noqa: E402
 from felizjueves.hessian.kernel_d2metric import (  # noqa: E402
     build_d2metric_kernel,
 )
 from felizjueves.ir.passes import split_axes  # noqa: E402
-from felizjueves.performance.device import by_name  # noqa: E402
+from jobs import add_jobs_argument  # noqa: E402
 from lowstack import forced  # noqa: E402
 
 OUT = DF / "hessian/kernels"
@@ -186,13 +188,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="--workspace-root <checkout>/.kernels, which git ignores: the "
         "units to read by hand",
     )
+    add_jobs_argument(parser)
     return parser.parse_args(argv)
 
 
 def main() -> int:
     args = parse_args()
     out_root = args.out_root
-    arch = by_name(ARCH)
     if out_root is None:
         out = workspace_kernels(args.workspace_root) / OUT
         families = (
@@ -207,16 +209,8 @@ def main() -> int:
             ("d2metric", hess_metric_classes(CPP_AUX_MAX_L), d2metric, {}),
             ("d2eri3", hess_eri3_classes(CPP_MAX_L, CPP_AUX_MAX_L), d2eri3, WARP_CELL),
         )
-    out.mkdir(parents=True, exist_ok=True)
     for family, classes, build, options in families:
-        for cls in classes:
-            kernel = build(cls)
-            spec = Specialization(family, cls)
-            write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec, **options))
-        # Any class's kernel spells the primary: one family, one parameter block.
-        write(
-            out / spec.header, gpu.emit_template(kernel, arch, spec, classes, **options)
-        )
+        emit_family(out, family, classes, build, args.jobs, **options)
     return 0
 
 

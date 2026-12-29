@@ -43,6 +43,10 @@ them. The device Boys routine the units include is shared/eval_boys.h,
 written by the one-electron and Coulomb tools; this one writes nothing
 there.
 
+`--jobs N` emits the classes in N worker processes (default: the CPUs this
+process may run on) and writes the same bytes as `--jobs 1`
+(tools/emit/jobs.py; tests/pytest/test_emit_jobs.py).
+
 FelizJueves needs only the standard library to import, so this needs no
 virtualenv.
 """
@@ -58,24 +62,21 @@ sys.path.insert(0, str(ROOT / "deps/FelizJueves/src"))
 sys.path.insert(0, str(ROOT / "tools/emit"))
 
 from df_gradient_kernels import (  # noqa: E402
-    ARCH,
     AUX_AXES,
     BRA_AXES,
     DF,
+    emit_family,
     workspace_kernels,
-    write,
 )
 from df_hessian_kernels import WARP_CELL  # noqa: E402
-from felizjueves.emit import gpu  # noqa: E402
 from felizjueves.emit.__main__ import (  # noqa: E402
     DN_ERI3_AUX_L_MAX,
     DN_ERI3_L_MAX,
     dn_eri3_classes,
 )
-from felizjueves.emit.gpu import Specialization  # noqa: E402
 from felizjueves.hessian.kernel_dneri3 import build_dneri3_kernel  # noqa: E402
 from felizjueves.ir.passes import split_axes  # noqa: E402
-from felizjueves.performance.device import by_name  # noqa: E402
+from jobs import add_jobs_argument  # noqa: E402
 from lowstack import forced  # noqa: E402
 
 # The orbital limit, g: FB_THREE_CENTER_CUBIC_MAX_MOMENTUM.
@@ -115,6 +116,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="--workspace-root <checkout>/.kernels, which git ignores: the "
         "units to read by hand",
     )
+    add_jobs_argument(parser)
     return parser.parse_args(argv)
 
 
@@ -126,18 +128,9 @@ def main() -> int:
             f"{DN_ERI3_AUX_L_MAX}), this tool writes ({MAX_L}, {AUX_MAX_L}): "
             "raise both, and cubic/cubic.h's limits with them"
         )
-    arch = by_name(ARCH)
     out = workspace_kernels(args.workspace_root) / OUT
-    out.mkdir(parents=True, exist_ok=True)
     classes = dn_eri3_classes(MAX_L, AUX_MAX_L, ORDER)
-    for cls in classes:
-        kernel = ssd3eri3(cls)
-        spec = Specialization("ssd3eri3", cls)
-        write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec, **WARP_CELL))
-    # Any class's kernel spells the primary: one family, one parameter block.
-    write(
-        out / spec.header, gpu.emit_template(kernel, arch, spec, classes, **WARP_CELL)
-    )
+    emit_family(out, "ssd3eri3", classes, ssd3eri3, args.jobs, **WARP_CELL)
     return 0
 
 

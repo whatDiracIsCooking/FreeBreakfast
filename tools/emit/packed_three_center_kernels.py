@@ -44,6 +44,10 @@ class's record rows as they are. The units include the device Boys routine
 by bare name, the `eval_boys.h` integrals/kernels/shared/ carries;
 this tool writes nothing there.
 
+`--jobs N` emits the classes in N worker processes (default: the CPUs this
+process may run on) and writes the same bytes as `--jobs 1`
+(tools/emit/jobs.py; tests/pytest/test_emit_jobs.py).
+
 FelizJueves needs only the standard library to import, so this needs no
 virtualenv.
 """
@@ -52,17 +56,16 @@ from __future__ import annotations
 
 import argparse
 import sys
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deps/FelizJueves/src"))
 
 from df_kernels import AUX_AXES, BRA_AXES  # noqa: E402
-from felizjueves.emit import gpu  # noqa: E402
-from felizjueves.emit.gpu import Specialization  # noqa: E402
 from felizjueves.eri.density_fit.kernel_eri3 import build_eri3_kernel  # noqa: E402
 from felizjueves.ir.passes import split_axes  # noqa: E402
-from felizjueves.performance.device import by_name  # noqa: E402
+from jobs import add_jobs_argument, family_units  # noqa: E402
 
 # With no shuffle the arch fixes nothing in the text; the gpu backend still
 # takes one.
@@ -127,6 +130,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="--workspace-root <checkout>/.kernels, which git ignores: the "
         "units to read by hand",
     )
+    add_jobs_argument(parser)
     return parser.parse_args(argv)
 
 
@@ -144,18 +148,13 @@ def main() -> int:
         root = workspace_kernels(args.workspace_root)
     else:
         root = args.out_root.resolve()
-    arch = by_name(ARCH)
     classes = eri3_classes()
     for name, rel, spherical_bra in FAMILIES:
         out = root / rel
         out.mkdir(parents=True, exist_ok=True)
-        for cls in classes:
-            kernel = build(cls, spherical_bra)
-            spec = Specialization(name, cls)
-            write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
-        # Any class's kernel spells the primary: one family, one parameter
-        # block.
-        write(out / spec.header, gpu.emit_template(kernel, arch, spec, classes))
+        family = partial(build, spherical_bra=spherical_bra)
+        for unit, text in family_units(name, classes, family, ARCH, args.jobs):
+            write(out / unit, text)
     return 0
 
 
