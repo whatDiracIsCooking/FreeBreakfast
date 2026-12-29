@@ -25,9 +25,8 @@
 //! lines are slow: the push gate's are `nevpt2_qd_pc_cubic_product_device`'s
 //! CI line, with no weight slot, and `nevpt2_qd_sc_cubic_weight_device`'s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap: the harness allocates, not a step's body"
 )]
 

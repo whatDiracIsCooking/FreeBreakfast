@@ -4,7 +4,7 @@
 //! them on a stream; and tenants of an `Output`'s own buffers in a ring of
 //! two, and one leaked with its copy's `Pending`.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

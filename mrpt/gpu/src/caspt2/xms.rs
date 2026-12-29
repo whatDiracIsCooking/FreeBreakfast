@@ -94,7 +94,7 @@ pub fn model_dm1_len(roots: usize, n_act: usize) -> usize {
         && le!(model_dm1_len(roots, sets.0.n_orbitals()), host.len()),
     "dm1 and the host end hold every pair's γ"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "trans_rdm1's operands, the pairs' γ and their host end"
 )]
@@ -271,10 +271,6 @@ pub fn rotation(model_fock: &[f64], roots: usize) -> Result<(Vec<f64>, Vec<f64>)
     "roots vectors of rows, in and out"
 )]
 #[debug_requires(fits_i32!(roots.checked_mul(rows)), "the vectors within the BLAS's i32")]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "U, its two ends, and the vectors in and out"
-)]
 pub fn rotate<'g, H>(
     gpu: &'g GpuResources,
     (roots, rows): (usize, usize),
@@ -377,7 +373,7 @@ fn unread(c: &Counts) -> usize {
     "two vectors of one length, the solve every class's"
 )]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the ket's frame, the pair's vectors, the ket's solve and the four tenants"
 )]
@@ -511,7 +507,7 @@ where
 /// PC's walk holds it; a class with no mode kept one zero mode, whose
 /// coupling is 0; Sijrs's nothing, its coupling ⟨I|J⟩ = 0 times its
 /// energy.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "a class's ket, sized once, as ClassEnergy's g is"
 )]

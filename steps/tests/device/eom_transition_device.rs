@@ -22,11 +22,6 @@
 //!   the four residuals, the amplitudes', Λ's and the two vectors', each
 //!   at most 1e-9 times a condition under 100.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's own configs and host reads, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core_gpu::budget::Backing;

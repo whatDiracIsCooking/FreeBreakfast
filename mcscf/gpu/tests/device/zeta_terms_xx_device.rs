@@ -45,7 +45,7 @@
 //! 1.1e-11 of 2.3e-3 and 1.3e-11 of 6.0e-3, the whole share within 1.2e-11
 //! of 8.4e-2 and 1.4e-11 of 5.5e-2, the lines under 5e-15; 0.4 s for both.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

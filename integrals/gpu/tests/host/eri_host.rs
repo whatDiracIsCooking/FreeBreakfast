@@ -9,7 +9,7 @@
 //! build's peak either way. The `eri` step's own budget, its refusals and
 //! its files are fb-steps' (`tests/host/eri_host.rs`).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own ledger, outside any step's body"
 )]

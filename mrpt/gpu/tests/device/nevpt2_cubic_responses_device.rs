@@ -34,7 +34,7 @@
 //! Slow: `the_committed_responses_hold_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -371,7 +371,7 @@ pub(crate) mod generator {
     ///
     /// # Panics
     /// If a check fails or a file cannot be written.
-    #[allow(clippy::too_many_lines, reason = "the checks, then the files")]
+    #[expect(clippy::too_many_lines, reason = "the checks, then the files")]
     pub(crate) fn writes_the_difference_references(prefix: &str, case: &'static Case) {
         let mut files: Vec<_> = ["point.json", "b.json", "zc.json"]
             .map(|f| nevpt2_cubic::path(&format!("{prefix}{f}")))

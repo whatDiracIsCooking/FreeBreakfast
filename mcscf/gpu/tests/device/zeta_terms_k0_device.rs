@@ -25,7 +25,7 @@
 //! the operator's doc asks of its roots. So this check is also what holds
 //! that the operator's sum uses no eigenvalue property of H.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -280,7 +280,7 @@ struct Fixture {
 /// scaled by its square root.
 fn draws(seed: u64, len: usize) -> Vec<f64> {
     let v = fd::direction(seed, len + 1);
-    #[allow(clippy::cast_precision_loss, reason = "a short length")]
+    #[expect(clippy::cast_precision_loss, reason = "a short length")]
     let scale = ((len + 1) as f64).sqrt();
     v[..len].iter().map(|x| x * scale).collect()
 }
@@ -545,7 +545,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the share, the columns' K, then T at every line's points"
     )]

@@ -93,8 +93,7 @@
 //!   own bar: the coupling the oracle differenced is the one at its
 //!   reference.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test reads its references and holds its results on the plain heap; the harness allocates and waits, not a step's body"
 )]

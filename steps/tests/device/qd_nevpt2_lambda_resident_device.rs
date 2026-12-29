@@ -49,11 +49,6 @@
 //! - **The budget table** of the whole run holds both claims, each granted
 //!   all its units, and the core run's `LambdaRest` none.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

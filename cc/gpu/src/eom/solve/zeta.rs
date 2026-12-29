@@ -304,11 +304,11 @@ impl Sigma<'_, '_> {
             && eq!(zeta.len(), self.cut.column()),
         "λ1 is o v, λ2 o² v², tˣ and ζ o² v² + o v"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the GPUs, ζ's cut and buffers, and the point's inputs"
     )]
-    #[allow(clippy::too_many_lines, reason = "ζ's five stages, in order")]
+    #[expect(clippy::too_many_lines, reason = "ζ's five stages, in order")]
     pub fn zeta(
         &mut self,
         held: &mut Held<'_>,

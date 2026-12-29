@@ -13,7 +13,7 @@
 //! tangent), and its sum over the roots at 1e-12 ("The bars": q, u and ẇ).
 //! The guard is w(E), the same closed form at the same energies, at 1e-14.
 
-#![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use std::collections::BTreeMap;
 

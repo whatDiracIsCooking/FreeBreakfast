@@ -227,7 +227,7 @@ pub(crate) fn differences(cut: &Cut, eps: &[f64], d: &mut [f64]) {
         && eq!(r2.len(), omega.len() * ctx.cut.l2()),
     "d is a vector's, R1 and R2 a root's each"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the solve's GPUs, tenants, host buffers, results and stopping rule"
 )]

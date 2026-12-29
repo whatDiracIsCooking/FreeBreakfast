@@ -11,11 +11,6 @@
 //! of its largest element, not bitwise: the loading run makes the SCF, the
 //! gradient, the explicit pass and the CPHF again on the card.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 use std::marker::PhantomData;
 

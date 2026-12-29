@@ -4,7 +4,7 @@
 //! GDM's, TRAH's and the instability follow's state budgeted only with
 //! their options; and the run as the layer's one maker of an executor.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's file lists, outside any step's body"
 )]

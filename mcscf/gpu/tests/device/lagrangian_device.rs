@@ -44,7 +44,7 @@
 //! Not gated (implied by the unequal-weight fixture): Θ's fold alone. Each
 //! test runs in a few seconds in debug.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -664,7 +664,7 @@ impl Step<Run> for Probe {
         on.bytes(EriS, device, pinned);
     }
 
-    #[allow(clippy::too_many_lines, reason = "every buffer of the probe")]
+    #[expect(clippy::too_many_lines, reason = "every buffer of the probe")]
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let r = &s.reference;
@@ -788,7 +788,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run, Self>,

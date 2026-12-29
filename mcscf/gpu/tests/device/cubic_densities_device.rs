@@ -28,7 +28,7 @@
 //! (path agreement, `docs/testing.md`, "Acceptance criteria"). The trace
 //! conditions of the first-order RDMs are implied and not gated.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -448,7 +448,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the values, then each polarization's terms"
     )]

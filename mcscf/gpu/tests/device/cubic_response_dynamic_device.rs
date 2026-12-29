@@ -34,7 +34,7 @@
 //! at e_I) b^x is the fixed-weight b^x over the same stacks, λ^x and z,
 //! to [`PATH`] of its largest element.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

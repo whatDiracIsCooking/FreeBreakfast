@@ -46,10 +46,6 @@ pub(super) fn spans(shared: &Shared) -> bool {
 /// # Errors
 /// The f3s', the model space's and the walk's: a PC refusal naming the
 /// class among them.
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's operands, as the Lagrangian hands them"
-)]
 pub(super) fn forward<H, I>(
     (gpu, f, built, blocks): (&GpuResources, &Functional, &QdBuilt<'_>, &impl BlockSource),
     (strings, (vectors, parity)): (
@@ -114,10 +110,6 @@ where
 ///
 /// # Errors
 /// [`forward`]'s and the densities'.
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's operands, as the Lagrangian hands them"
-)]
 pub(super) fn density<H, I>(
     (gpu, (counts, uniform), built, blocks): (
         &GpuResources,
@@ -196,7 +188,7 @@ where
 /// `InvalidConfig` under the uniform space for Λ or B not on its host end,
 /// or a `walked` seed, whose walk is the state-specific one; the calls',
 /// among them a W neither a state's nor a coupling's.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::type_complexity,
     reason = "the Lagrangian's call, the point, W, the walk, the solve and the outputs, as it takes them"

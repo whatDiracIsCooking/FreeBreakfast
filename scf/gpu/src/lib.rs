@@ -254,7 +254,7 @@
 /// the sync's failure.
 macro_rules! solver_flag {
     ($e:expr) => {{
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]

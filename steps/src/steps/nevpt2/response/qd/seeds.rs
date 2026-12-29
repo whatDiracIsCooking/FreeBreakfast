@@ -78,7 +78,7 @@ impl<'x> From<LambdaRows<'x>> for LambdaEnd<'x, '_> {
 ///
 /// # Errors
 /// The calls', and `InvalidConfig` for a `walked` with Λ on gpu0.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::type_complexity,
     reason = "the Lagrangian's call, the point, W, the walk, the solve and the outputs, as it takes them"
@@ -245,7 +245,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
 /// # Errors
 /// `InvalidConfig` for an `out` without the coupling's part or B on gpu0;
 /// [`pair`]'s and [`Tenants::qd_backwards_rows`]'.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]

@@ -28,11 +28,6 @@
 //!   processes do (2.3e-11); the bar sits about 4.5 times over that floor. A slow case, the nightly's
 //!   (`docs/testing.md`, "Slow cases"), the ring its representative.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::Path;

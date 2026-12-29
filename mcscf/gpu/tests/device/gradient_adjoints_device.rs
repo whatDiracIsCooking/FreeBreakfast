@@ -32,7 +32,7 @@
 //! W_PQ within [`W_PQ_BAR`] of its Frobenius norm: the same products with
 //! the S⁰ terms' and the fit's sums reordered.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

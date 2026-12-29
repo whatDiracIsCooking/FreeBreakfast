@@ -124,7 +124,7 @@ impl Spans {
     /// `Unsupported` past a 32-bit extent, or where not one coordinate's
     /// product or not one line of the parts' body fits `room`;
     /// [`Pairs::new`]'s, [`SigmaSpans::new`]'s and the scratch queries'.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the tenants in the region's order, the widths first"
     )]
@@ -155,10 +155,6 @@ impl Spans {
             None => sc_hessian_product_scratch(f, &sigma, w, BATCH),
             Some(pc) => pc_hessian_product_scratch(f, &sigma, w, (BATCH, pc.lwork)),
         };
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a few widths, at most k, on the host"
-        )]
         let widths: Vec<usize> = (1..=k.max(1)).collect();
         let width = widest(&widths, (room, room), |w| {
             let len = w * product_len(f, dim);
@@ -216,7 +212,6 @@ impl Spans {
         // The parts' product's lines, the most whose body fits the room,
         // every line in one chunk where it can.
         let all = x * x;
-        #[allow(clippy::disallowed_methods, reason = "a few line counts on the host")]
         let counts: Vec<usize> = (0..usize::BITS)
             .map(|b| 1_usize << b)
             .take_while(|&l| l < all)

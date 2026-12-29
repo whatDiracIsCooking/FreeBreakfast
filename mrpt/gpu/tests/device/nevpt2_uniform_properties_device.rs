@@ -17,12 +17,6 @@
 //!   kept count, n d less its dropped count, at least each root's own, d less its block solve's,
 //!   each the generator's count from the spectra exactly.
 
-#![allow(
-    clippy::disallowed_methods,
-    clippy::disallowed_macros,
-    reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
-)]
-
 use std::path::{Path, PathBuf};
 
 use fb_mrpt::class::{Batch, Class};

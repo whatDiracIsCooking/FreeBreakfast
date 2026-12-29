@@ -20,12 +20,6 @@
 //! returns at once under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`,
 //! "Slow cases").
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own fixture reads; the harness waits"
-)]
-
 use fb_mcscf::dynamic_weights::DynamicWeights;
 
 use crate::solve_device::{check_case, data, fast_tests, floats};

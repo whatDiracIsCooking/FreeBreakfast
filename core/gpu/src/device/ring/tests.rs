@@ -2,7 +2,7 @@
 //! ends round trips in three pieces, one wait each, and one shorter than
 //! the end in a single piece, into and out of a longer device slice's head.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

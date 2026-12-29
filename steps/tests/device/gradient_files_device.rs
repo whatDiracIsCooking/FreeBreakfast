@@ -18,11 +18,6 @@
 //! the card. Nothing reads the gradient, so its round trip is its whole
 //! test.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core::error_handling::ErrorKind;

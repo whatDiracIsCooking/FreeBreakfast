@@ -23,7 +23,6 @@
 //! Every launcher here has a safe call; `tests/host/mmd.rs` also holds the mmd
 //! launchers' refusals raw.
 
-#![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 
 #[rustfmt::skip]
 mod bindings;

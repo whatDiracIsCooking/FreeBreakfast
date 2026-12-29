@@ -24,11 +24,6 @@
 //! moves it by ~1e-10, beside the oracle's own SCF's. Its bar is the
 //! crate's, from the oracle's committed orbitals.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::Path;

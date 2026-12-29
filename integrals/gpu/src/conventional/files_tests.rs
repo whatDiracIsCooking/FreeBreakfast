@@ -27,11 +27,11 @@
 //!   bitwise (`docs/conventional_eri.md`, "The pass"), so it is held to
 //!   1e-14 of the largest element, a few roundings of each element's sum.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's small host arrays, outside any step's body"
 )]

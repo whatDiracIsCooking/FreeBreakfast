@@ -38,11 +38,6 @@
 //! representatives, so they are no slow cases (`docs/testing.md`, "Slow
 //! cases").
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core_gpu::budget::Backing;

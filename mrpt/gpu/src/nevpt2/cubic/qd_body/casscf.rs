@@ -479,11 +479,11 @@ impl Tenants<'_> {
     into.iter().all(|t| t.len() == tenants.shape.n.pow(3)),
     "each part is (3 n_atom)³"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mixture's, groups' and the Z terms': the manager's, the tenants and the operator, the points, W and the multipliers, the stacks and the parts"
 )]
-#[allow(clippy::type_complexity, reason = "the host stacks, spelled out once")]
+#[expect(clippy::type_complexity, reason = "the host stacks, spelled out once")]
 #[track_caller]
 pub fn casscf(
     manager: &EriManager,
@@ -519,9 +519,9 @@ pub fn casscf(
     eq!(average.point.weights, &tenants.shape.weights[..]),
     "the average is the layout's, whose tenants keep its weights"
 )]
-#[allow(clippy::too_many_arguments, reason = "casscf's, and λ̃^C")]
-#[allow(clippy::type_complexity, reason = "casscf's")]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "casscf's, and λ̃^C")]
+#[expect(clippy::type_complexity, reason = "casscf's")]
+#[expect(
     clippy::too_many_lines,
     reason = "E_ρ, the Z terms, the operator rows and the multiplier term, in order"
 )]
@@ -578,7 +578,6 @@ pub(in crate::nevpt2::cubic) fn casscf_turned(
     let [e2, e1, e0, z_terms, koo, mz, zeta_hessian] = into;
 
     // E_ρ's places at ρ = diag W.
-    #[allow(clippy::disallowed_macros, reason = "ρ, a weight a root")]
     let rho: Vec<f64> = (0..r).map(|s| w[s + r * s]).collect();
     mixture(
         manager,
@@ -592,7 +591,7 @@ pub(in crate::nevpt2::cubic) fn casscf_turned(
 
     // The Z terms; at a state average groups takes no `cas`, so e2 is
     // its first slot only in name.
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the null z^x groups takes, λ^x's shape"
     )]
@@ -617,7 +616,7 @@ pub(in crate::nevpt2::cubic) fn casscf_turned(
     *host = Some(end);
 
     // W^A's operator rows at λ^A, the coupled product's orbital rows.
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "a packed-pairs column a coordinate, and Θ's rows"
     )]
@@ -659,12 +658,12 @@ pub(in crate::nevpt2::cubic) fn casscf_turned(
     let point = average.point;
     let bases = (dims, average.basis);
     let (s_x, h_x) = average.first;
-    #[allow(clippy::disallowed_macros, reason = "one coordinate's n² block")]
+    #[expect(clippy::disallowed_macros, reason = "one coordinate's n² block")]
     let mut block = vec![0.0; n * n];
     // The CP columns with the equal pairs' θ^A, for an average with any.
     let wide = shape.every;
     let mut stacks: [Vec<f64>; 3] = Default::default();
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "the CP columns' three stacks, a column a coordinate"
     )]
@@ -806,13 +805,13 @@ pub(in crate::nevpt2::cubic) fn casscf_turned(
     let mut pair_blocks = Vec::new();
     let mut pair_rdms = Vec::new();
     // ζ^C's ∇_K T, W^A's rows beside the operator's.
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "a packed-pairs column a coordinate"
     )]
     let mut zeta_rows = vec![0.0; n * count];
     for &p in &live {
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "the pair's two shares on the host"
         )]
@@ -941,7 +940,7 @@ pub(in crate::nevpt2::cubic) fn casscf_turned(
     let rows = cas_parts::rows(&pairs, m, x_n, kappa, (shares, &gamma));
     koo.iter_mut().zip(rows).for_each(|(k, r)| *k += r);
     let dot = |u: &[f64], v: &[f64]| u.iter().zip(v).map(|(s, t)| s * t).sum::<f64>();
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the xx share's blocks on the host"
     )]
@@ -990,7 +989,7 @@ pub(in crate::nevpt2::cubic) fn casscf_turned(
             .collect();
         folded_blocks.push(block);
     }
-    #[allow(clippy::disallowed_macros, reason = "one coordinate's n² block")]
+    #[expect(clippy::disallowed_macros, reason = "one coordinate's n² block")]
     let mut block = vec![0.0; n * n];
     multiplier_z(
         0..n,
@@ -1092,7 +1091,7 @@ pub fn zeta_third(
     let (cross_exchange, rest) = rest.split_at_mut(nn);
     let (cross_active, w_pq) = rest.split_at_mut(nn);
     let (s_x, h_x) = average.first;
-    #[allow(clippy::disallowed_macros, reason = "∂²T/∂R∂R, which the share leaves")]
+    #[expect(clippy::disallowed_macros, reason = "∂²T/∂R∂R, which the share leaves")]
     let mut skeleton = vec![0.0; nn];
     share.lxy(
         manager,

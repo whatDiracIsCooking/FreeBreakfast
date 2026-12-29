@@ -24,9 +24,8 @@
 //! the carbon's z and the oxygen's y, and the `2³` entries over them, and
 //! both roots' whole tensors at β = 3 and 10.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

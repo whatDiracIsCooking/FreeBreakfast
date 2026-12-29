@@ -40,7 +40,7 @@ fn stored(op: wwr_blas_operation, rows: usize, cols: usize) -> i32 {
 /// # Panics
 /// If a slice is shorter than its operand, as [`GpuResources::gemm`]'s;
 /// before anything is enqueued for that gemm.
-#[allow(clippy::too_many_arguments, reason = "the triple product's operands")]
+#[expect(clippy::too_many_arguments, reason = "the triple product's operands")]
 #[requires(
     fits_i32!(m) && fits_i32!(p) && fits_i32!(q) && fits_i32!(n),
     "each extent fits a 32-bit index"
@@ -77,7 +77,7 @@ pub fn congruence(
 /// # Panics
 /// If a slice is shorter than its operand's stack, as
 /// [`GpuResources::gemm_strided_batched`]'s and [`GpuResources::gemm`]'s.
-#[allow(clippy::too_many_arguments, reason = "the triple product's operands")]
+#[expect(clippy::too_many_arguments, reason = "the triple product's operands")]
 #[requires(
     fits_i32!(m) && fits_i32!(p) && fits_i32!(q) && fits_i32!(n),
     "each extent fits a 32-bit index"

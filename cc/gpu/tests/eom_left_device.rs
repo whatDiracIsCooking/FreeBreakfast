@@ -40,7 +40,7 @@
 //! of the products' scale; the scale and not the pairing itself, since
 //! the probes' pairing cancels to some 1e-3 of it.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own fixture and host arrays; it reads its results back, the harness waits"
@@ -75,7 +75,7 @@ const BAR: f64 = 1e-10;
 /// pair against the JSON's `left` `sigma1` and `sigma2` at [`BAR`].
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(clippy::too_many_lines, reason = "one fixture's inputs, in order")]
+#[expect(clippy::too_many_lines, reason = "one fixture's inputs, in order")]
 fn the_left_sigma_matches_the_dense_scripts() {
     let case = case();
     let (f, o, v, q) = dims(&case);

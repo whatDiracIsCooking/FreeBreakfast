@@ -69,7 +69,7 @@
 //! probe makes one kind of manager's call: the derivative J/K, a call or a
 //! call a batch of atoms, or the gradient pass.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

@@ -56,7 +56,7 @@
 //! and orbital signs are a backend's eigensolver's; the Hessian is
 //! invariant to both, and the reference is no function of them.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's reference and host checks, outside any step's body"
 )]

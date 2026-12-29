@@ -34,11 +34,6 @@
 //! so it is held key by key, not byte for byte. Nothing reads the cubic,
 //! so its round trip is its whole test.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 use std::marker::PhantomData;
 

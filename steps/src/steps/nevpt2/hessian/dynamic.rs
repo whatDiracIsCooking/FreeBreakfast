@@ -104,7 +104,7 @@ impl Weights {
         let weights = dw.filter(|_| !corrections_off());
         let n = energies.len();
         let total: Vec<f64> = (0..n * x).map(|at| energy_x[at] + g_lambda[at]).collect();
-        #[allow(clippy::disallowed_macros, reason = "ẇ, n × x on the host")]
+        #[expect(clippy::disallowed_macros, reason = "ẇ, n × x on the host")]
         let mut w_dot = vec![0.0; n * x];
         weight_tangents(weights, energies, &total, &mut w_dot)?;
         Ok(Weights {
@@ -171,7 +171,7 @@ impl Weights {
         );
         let (w_dot, d_a) = (self.w_dot_along(rows), along(rows, &d_a[..n * x], n));
         let k = w_dot.len() / n.max(1);
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "the two k × k corrections on the host"
         )]

@@ -143,7 +143,7 @@ use fb_integrals_sys::{FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_PACKED_CELL_F
 /// The reason every host wait in the rings carries.
 macro_rules! ring_wait {
     ($e:expr) => {{
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "a manager's ring waits on one ring buffer's copy before it reads or rewrites that ring buffer's host end (docs/gpu_layer.md, \"The runtime\")"
         )]

@@ -24,7 +24,7 @@
 //!   the term is of E_xy's own size, 0.92 here, so the control loses by
 //!   construction.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -452,7 +452,7 @@ impl Step<Run> for FirstS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, case by case")]
+    #[expect(clippy::too_many_lines, reason = "the probe, case by case")]
     fn compute(
         out: &mut First,
         view: &View<'_, Run, Self>,

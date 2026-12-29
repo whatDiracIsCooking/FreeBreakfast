@@ -16,12 +16,6 @@
 //! `at_dynamic_weights_alone_cubic_reads_each_roots_third` is its fast
 //! representative.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own config, run and host sums, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

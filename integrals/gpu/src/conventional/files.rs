@@ -145,10 +145,6 @@ fn cast(from: &[f64], to: &mut [f32]) {
 /// Each GPU's resident rows of each of `homes` (a slab's packed rows on
 /// the host and its resident rows on every GPU, in one precision) beside
 /// their packed rows on the host: the first of its run, the runs in order.
-#[allow(
-    clippy::type_complexity,
-    reason = "a GPU's resident rows and their host places, a slab each"
-)]
 fn resident_parts<'a, T: Plain>(
     rows: &[GpuRows],
     homes: impl Iterator<

@@ -16,11 +16,6 @@
 //! This is its family's representative, the case of a loaded H, so it is
 //! no slow case (`docs/testing.md`, "Slow cases").
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host data, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core_gpu::budget::Backing;

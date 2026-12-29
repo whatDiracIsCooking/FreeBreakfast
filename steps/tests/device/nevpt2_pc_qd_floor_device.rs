@@ -18,11 +18,6 @@
 //! Each part and the total within 1e-9 of the total's largest element,
 //! that rounding's bar, and its worst printed.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core_gpu::budget::Backing;

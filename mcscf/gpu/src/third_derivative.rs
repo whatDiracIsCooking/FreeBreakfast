@@ -433,17 +433,9 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             && fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
         "n_aux n_mo², n_occ⁴, L R and n_ao² are 32-bit extents"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's transform, the point, the CI's sets and roots, z and the tenants"
-    )]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the point's quantities, step by step"
-    )]
-    #[allow(
-        clippy::similar_names,
-        reason = "the C++ tree's names, z's beside the point's"
     )]
     #[track_caller]
     pub fn new(
@@ -517,17 +509,13 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             && fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
         "n_aux n_mo², n_occ⁴, L R and n_ao² are 32-bit extents"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's transform, the point, the CI's sets and roots, z and the tenants"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point's quantities, step by step"
-    )]
-    #[allow(
-        clippy::similar_names,
-        reason = "the C++ tree's names, z's beside the point's"
     )]
     #[track_caller]
     pub fn with_rotations(
@@ -657,14 +645,6 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
     /// Everything the columns share that moves with the integrals, at L
     /// and h, the point's or, `shifted`, `wx` and `hw`: P_0, H, h K_z,
     /// L K_z, P(K_z), Y_0, Y_b, M_1, M_z, H′[K_z], c_1 and c_z.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the point's quantities, step by step"
-    )]
-    #[allow(
-        clippy::similar_names,
-        reason = "the C++ tree's names, z's beside the point's"
-    )]
     fn integrals(&mut self, held: &mut Held<'_>, shifted: bool) -> Status {
         let s = self.t.shape;
         let (m, q, o, l, r) = (s.m, s.q, s.o(), s.l, s.r);
@@ -812,11 +792,10 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
 
     /// [`Self::apply`] at L and h, the point's or, `shifted`, `wx` and
     /// `hw`, into `y`'s columns or, with none, the one column into `minus`.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one column's covectors, step by step"
     )]
-    #[allow(clippy::similar_names, reason = "the C++ tree's names")]
     fn columns(
         &mut self,
         held: &mut Held<'_>,
@@ -1177,11 +1156,10 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             && le!(k * self.size(), y.len()),
         "h, τ, W and y hold k coordinates"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one coordinate's covector, step by step"
     )]
-    #[allow(clippy::similar_names, reason = "the C++ tree's names")]
     pub fn apply_integrals(
         &mut self,
         held: &mut Held<'_>,
@@ -1682,7 +1660,7 @@ fn rotate(
 
 /// A column's parameters: κ (`n_mo²`), d off every root, Θ (`R²`, Θ_sr at
 /// `s + R r`, the rotating pairs' alone) and A c.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the column, its four parts and the scratch"
 )]
@@ -1754,11 +1732,10 @@ fn unpack<'h>(
 /// pairs, core weighted by `scale Σ 2 w_r a_r·b_r`, up into `into`: each
 /// root's symmetric transition RDMs by [`rdm::trans_rdm12`], read back and
 /// summed on the host, then [`occupied_rdms`].
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the sets, the vectors and their weights, the device and host scratch and where it goes"
 )]
-#[allow(clippy::type_complexity, reason = "the scratch, grouped")]
 fn densities<'h>(
     gpu: &GpuResources,
     sets: (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
@@ -1825,7 +1802,7 @@ fn densities<'h>(
 /// `h_oo` (`n_occ²`) and the two-electron integrals `Σ_(P₁, P₂) Σ_Q P₁ P₂ᵀ`
 /// over the occupied pairs: G formed in `ints`, read back, and folded into
 /// E_core, h_eff and (tu|vw) on the host in `ham`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the integrals' two parts, the scratch on each side and the sigma"
 )]

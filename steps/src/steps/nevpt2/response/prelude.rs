@@ -106,11 +106,10 @@ pub(super) fn parity(shared: &Shared, sets: &(StringSet, StringSet)) -> Parity {
 /// # Errors
 /// [`Pairs::new`]'s, a gemm's, a copy's or a read's failure, the manager
 /// calls', the RDMs', the Fock's, H's and H̃'s; then `body`'s.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the orbitals and their counts, then the roots, as compute holds them"
 )]
-#[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
 pub(in crate::steps) fn prelude<'l, R>(
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,

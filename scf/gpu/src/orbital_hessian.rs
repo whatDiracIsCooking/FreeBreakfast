@@ -274,10 +274,6 @@ impl<'a> OrbitalHessian<'a> {
         let (n, o, w) = (self.n, self.o, sums.len());
         let no = n * o;
         let (eye, minus_half) = self.weights.split_at(w * w);
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a pass's densities and sums, at most the sums lent"
-        )]
         let densities: Vec<Density<'_>> = (0..m)
             .map(|c| Density::Shared(part(left, c * no, no), self.c_o, o))
             .collect();

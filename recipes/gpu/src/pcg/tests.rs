@@ -9,13 +9,9 @@
 //! stopping `‖r‖ ≤ TOL` plus its drift, at most `n ε κ ‖b‖`; the host
 //! Cholesky reference is backward stable, so its own error is at most
 //! `n ε κ ‖x‖`. Each column is held within `TOL / λ_min` plus those two.
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its results back, outside any step's body"
-)]
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host data, outside any step's body"
 )]
 
 use super::*;

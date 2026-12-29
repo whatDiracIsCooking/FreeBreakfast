@@ -27,7 +27,7 @@
 //!   1.5 σ / h² (R's weights 4/3 on D(h)'s σ/h² and 1/3 on D(2h)'s σ/4h²),
 //!   plus the propagated bars.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

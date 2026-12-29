@@ -31,7 +31,7 @@
 //! 2.2e-9), (0.4, 0.4, 0.2) within 2.0e-10 of 0.054 (bar 7.3e-9), 0.2 s
 //! a run of `coupling`.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -370,7 +370,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the point, then the term")]
+    #[expect(clippy::too_many_lines, reason = "the point, then the term")]
     fn compute(
         out: &mut Probe,
         view: &View<'_, Run, Self>,
@@ -551,7 +551,7 @@ fn cases(name: &str) -> (serde_json::Value, serde_json::Value) {
 }
 
 /// The plan on gpu0, budgeted and run.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the point, the columns, then the plan"
 )]

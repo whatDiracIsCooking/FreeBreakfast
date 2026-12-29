@@ -12,8 +12,7 @@
 //!   five rows. The fixed walks report U and V empty, and every slab is
 //!   back in the pool once the reports drop.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -99,7 +98,7 @@ fn fields<B: Deref<Target = [f64]>>(h: &Held<B>) -> Vec<(&'static str, Vec<u64>)
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "per class the own walks, then the fixed walks, each two ways"
 )]

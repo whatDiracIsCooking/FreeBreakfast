@@ -33,7 +33,7 @@
 //! Measured on the RTX A6000 (CUDA): Z·∂²g/∂R∂λ Λ within 8.1e-11 of a
 //! largest 1.6e-2, Λᵀ (Z·∂²g/∂λ∂λ) Λ within 6.2e-11 of 0.19; 0.6 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

@@ -114,7 +114,7 @@
 //! the vir-occ block against the CPHF's residual and every block's
 //! translational sum, at the bars the case derives.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's reference and host checks, outside any step's body"
 )]

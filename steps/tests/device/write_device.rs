@@ -25,11 +25,6 @@
 //! family's representative, the one case of the chain, so it is no slow
 //! case (`docs/testing.md`, "Slow cases").
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

@@ -237,7 +237,7 @@ const GPU0: usize = 0;
 fn log_zvector(what: &str, products: usize, before: ResponseCounts, after: ResponseCounts) {
     let solves = after.solves - before.solves;
     let sweeps = after.sweeps - before.sweeps;
-    #[allow(clippy::cast_precision_loss, reason = "counts")]
+    #[expect(clippy::cast_precision_loss, reason = "counts")]
     let mean = sweeps as f64 / solves.max(1) as f64;
     log::info!(
         "{what}: the Z-vector: {products} products, {} columns of H̃; CI response: solves {solves}  \
@@ -583,7 +583,7 @@ impl Spans {
     /// # Errors
     /// [`Self::new`]'s.
     #[debug_requires(seeds == 1 || seeds == 2, "one seed or two, a state's and a coupling's")]
-    #[allow(clippy::too_many_arguments, reason = "new's, the seeds and the solve")]
+    #[expect(clippy::too_many_arguments, reason = "new's, the seeds and the solve")]
     pub fn streamed(
         device: &mut Layout,
         pinned: &mut Layout,
@@ -610,7 +610,7 @@ impl Spans {
     /// QD tenants with `qd`, the streamed builders' with `streamed` at the
     /// roots' declared `parity`, a set of bars and a ȳ a seed of `seeds`,
     /// the gate's with `gate`, the coupled solve's with `coupled` and `qd`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "new's, the four switches and the solve"
     )]
@@ -896,7 +896,7 @@ impl<'a> Tenants<'a> {
         "the root and z are the CI dimension long, Z over the pairs"
     )]
     #[debug_requires(eq!(a.len(), self.f.n_mo() * self.f.n_mo()), "A is n_mo²")]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, A and the multipliers"
     )]
@@ -984,10 +984,6 @@ impl<'a> Tenants<'a> {
             && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
         "the roots a CI vector each, h n_mo² and B n_aux n_mo²"
     )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the walk's closure, its arguments spelled out once"
-    )]
     #[track_caller]
     pub fn qd_forward<'b, T>(
         &mut self,
@@ -1065,10 +1061,6 @@ impl<'a> Tenants<'a> {
         eq!(roots.len(), self.roots * self.dim)
             && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
         "the roots a CI vector each and h n_mo²"
-    )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
     pub fn qd_forward_rows<'r, 'b, T>(
@@ -1214,11 +1206,11 @@ impl<'a> Tenants<'a> {
             && eq!(zeta.len(), self.roots * (self.roots - 1) / 2),
         "z^c n_mo², Z over the pairs, z every root's, Θ a rotating pair and ζ a pair each"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the walk, the solve and the outputs"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the walk's closure, its arguments spelled out once"
     )]
@@ -1339,11 +1331,11 @@ impl<'a> Tenants<'a> {
             && eq!(zeta.len(), self.roots * (self.roots - 1) / 2),
         "z^c n_mo², Z over the pairs, z every root's, Θ a rotating pair and ζ a pair each"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the walk, the solve and the outputs"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the walk's closure, its arguments spelled out once"
     )]
@@ -1480,11 +1472,11 @@ impl<'a> Tenants<'a> {
             && d.gradients.len() == self.count * self.roots),
         "W′ at the roots' energies, and G a gradient over the pairs a root"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the walk, the solve, the outputs and the weights"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the walk's closure, its arguments spelled out once"
     )]
@@ -1636,11 +1628,11 @@ impl<'a> Tenants<'a> {
         extra.is_none_or(|(e, _)| e.len() == self.count),
         "the extra right-hand side is over the packed pairs"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the walk, the solve, the outputs and the weights"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the walk's closure, its arguments spelled out once"
     )]
@@ -1773,10 +1765,6 @@ impl<'a> Tenants<'a> {
     #[debug_requires(
         h_bar.len() == self.f.n_mo() * self.f.n_mo() && lambdas.iter().all(|l| l.len() == self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
         "h̄ is n_mo² and each seed's Λ n_aux n_mo²"
-    )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
     pub fn qd_backwards_rows<'r, 'b, T: Clone>(
@@ -1919,11 +1907,11 @@ impl<'a> Tenants<'a> {
             && d.gradients.len() == self.count * self.roots),
         "W′ at the roots' energies, and G a gradient over the pairs a root"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the seed, the solve, the outputs and the weights"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the point's fields, as the Lagrangian takes them"
     )]
@@ -1996,11 +1984,11 @@ impl<'a> Tenants<'a> {
     /// [`Self::qd_lagrangian`]'s and [`Self::qd_lagrangian_dynamic`]'s
     /// body, the dynamic weights' steps with `dynamic`: E\[W\] backwards at
     /// one seed, then its rest.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the walk, the solve, the outputs and the weights"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the walk's closure, its arguments spelled out once"
     )]
@@ -2088,10 +2076,6 @@ impl<'a> Tenants<'a> {
     /// every root's ȳ (into the seed's run of the tenants' ȳ) and ε_SA,
     /// over the forward's arrays where they are this point's
     /// ([`qd_adjoint::adjoint_in_seeds`]).
-    #[allow(
-        clippy::type_complexity,
-        reason = "the walk's closure, its arguments spelled out once"
-    )]
     fn backwards<T>(
         &mut self,
         held: &mut Held<'_>,
@@ -2195,15 +2179,15 @@ impl<'a> Tenants<'a> {
     /// (e, s) the folded solve, s e added to b_o and no gate; from `start`,
     /// (Z, z, Θ), the solve's own layout; with `uniform` the uniform
     /// perturber space's pairs.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, W, the seed, the solve, the outputs and the weights"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the point's fields, as the Lagrangian takes them"
     )]
-    #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
+    #[expect(clippy::too_many_lines, reason = "the module's steps, in order")]
     #[track_caller]
     fn rest<T>(
         &mut self,
@@ -2699,15 +2683,10 @@ impl<'a> Tenants<'a> {
             && eq!(z_c.len(), self.dim),
         "z^c is n_mo², Z over the pairs and z the CI dimension"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, the walk, the solve and the sums"
     )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the walk's closure, its arguments spelled out once"
-    )]
-    #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
     #[track_caller]
     pub fn lagrangian<'b>(
         &mut self,
@@ -2812,13 +2791,9 @@ impl<'a> Tenants<'a> {
             && eq!(z_c.len(), self.dim),
         "z^c is n_mo², Z over the pairs and z the CI dimension"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, the walk, the solve and the sums"
-    )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
     pub fn lagrangian_rows<'r, 'b>(
@@ -2883,15 +2858,11 @@ impl<'a> Tenants<'a> {
     }
 
     /// [`Self::lagrangian`]'s and [`Self::lagrangian_rows`]' body.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, the walk, the solve and the sums"
     )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the walk's closure, its arguments spelled out once"
-    )]
-    #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
+    #[expect(clippy::too_many_lines, reason = "the module's steps, in order")]
     #[track_caller]
     fn single(
         &mut self,
@@ -3216,7 +3187,7 @@ impl FockAt<'_> {
     /// [`fock::build`] over it, its integrals and the build's scratch in
     /// the front of `room`, the Lagrangian's one scratch, idle while the
     /// gate runs ([`fock_at_len`]).
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the orbitals, the RDMs, the output and the room"
     )]
@@ -3320,10 +3291,6 @@ type RdmTenants<'x, 'a> = (
 
 /// `scale` times the RDMs of the vector `set` writes into the tenants'
 /// vector, added onto `gamma_l` and `gamma2_l`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the strings, the tenants, the sums and the vector"
-)]
 fn add_rdms(
     gpu: &GpuResources,
     strings: (&DeviceStringSet, &DeviceStringSet),
@@ -3421,11 +3388,11 @@ impl Gate<'_> {
     /// ζ's RDMs plus z's transition RDMs at the weights, Θ folded into z,
     /// its core ω times; F′ at the weighted RDMs. Each Fock in `room`
     /// ([`FockAt::run`]'s).
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, the Lagrangian, A, the multipliers and the room"
     )]
-    #[allow(clippy::too_many_lines, reason = "the gate, term by term")]
+    #[expect(clippy::too_many_lines, reason = "the gate, term by term")]
     fn residues(
         &mut self,
         manager: &EriManager,
@@ -3655,7 +3622,7 @@ impl Gate<'_> {
     /// pairs (the module's "The QD Lagrangian in the W form", step 5): one
     /// [`FockAt::run`] at γ_ρ + Σ ζ_sr γ^(sr) and Γ alike, less (1 − ω)
     /// times one at zero RDMs, each in `room` ([`FockAt::run`]'s).
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, the Lagrangian, the output and the room"
     )]

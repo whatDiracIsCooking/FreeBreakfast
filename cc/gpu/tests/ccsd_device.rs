@@ -20,7 +20,7 @@
 //! those orbitals, written to the file by the binary as the MO store step
 //! holds it, so nothing of the bar is the fixture's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its amplitudes on the plain heap: the harness allocates, not a step's body"
 )]

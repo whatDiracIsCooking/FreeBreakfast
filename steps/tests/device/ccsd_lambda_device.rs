@@ -33,7 +33,7 @@
 //! on one GPU its host waits, counted exactly: none in a turn past its
 //! phases' rings and one an update.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own configs and host reads, outside any step's body"

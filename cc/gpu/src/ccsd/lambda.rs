@@ -714,13 +714,9 @@ impl LambdaPhase {
             && le!(self.out_len(), out.len()),
         "the scratch, the staging and the result hold what the phase declared"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the phase's operands and buffers"
-    )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the operands grouped as the residual phase groups them"
     )]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
@@ -771,15 +767,11 @@ impl LambdaPhase {
     /// term holding no t2 is off and no slab is read, the rows being affine
     /// in t2. Along [`Along::Rows`] every sum is the residual's, in its
     /// order.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the phase's operands and buffers"
     )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the operands grouped as the residual phase groups them"
-    )]
-    #[allow(clippy::too_many_lines, reason = "every term of the page, in order")]
+    #[expect(clippy::too_many_lines, reason = "every term of the page, in order")]
     pub(crate) fn run<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         (share, gpu, ring): ((usize, usize), &GpuResources, &ForkStream),

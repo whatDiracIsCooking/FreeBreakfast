@@ -59,11 +59,11 @@ impl Solves {
     /// The probe's `Divergence` for a saddle H̃, naming `p·Ap`;
     /// [`zvector::Tenants::solve`]'s, [`coupled::Spans::solve`]'s or
     /// [`Spans::solve`]'s.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, the weights, the root and the two results"
     )]
-    #[allow(clippy::type_complexity, reason = "the CI the coupled solve reads")]
+    #[expect(clippy::type_complexity, reason = "the CI the coupled solve reads")]
     pub(super) fn solve(
         self,
         scratch: &Lease<'_>,
@@ -192,7 +192,7 @@ impl Spans {
     /// [`dynamic_response::Tenants::solve`]'s, `correction`'s (`Numerical`
     /// naming β for a singular system), the reads' and `mix`'s; of a
     /// coupling an enqueue's or the upload's failure, and the last solve's.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, the weights, the root and the three results"
     )]
@@ -288,7 +288,7 @@ impl Coupling {
     /// # Errors
     /// An enqueue's or the upload's failure, and
     /// [`zvector::Tenants::solve`]'s.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, the correction and the two results"
     )]

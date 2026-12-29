@@ -335,11 +335,11 @@ impl Tenants<'_> {
             ),
         "γ^ζ is n_act², Γ^ζ n_act⁴ and the stacks every coordinate's, with no Θ rows"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the walk and the CI, the integrals, the point, the active space, ζ and where the halves go"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "C S, then each sign's RDMs, Fock and walk"
     )]
@@ -552,7 +552,7 @@ impl Tenants<'_> {
             && eq!(out.len(), 9 * self.shape.n_atom * self.shape.n_atom),
         "a charge an atom, and out 3 n_atom × 3 n_atom"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the walk and the CI, the two parts, the integrals, the fit, the point, the active space, ζ, where the pieces go and out"
     )]
@@ -706,7 +706,7 @@ impl Tenants<'_> {
         ),
         "out is a column a coordinate in the layout at every pair's rotation"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's walk and the CI, the integrals, the point, ζ, the polarized halves and out"
     )]

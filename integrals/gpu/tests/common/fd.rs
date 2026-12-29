@@ -6,11 +6,6 @@
 //! to, so a change to the code the differences were taken from fails the
 //! check naming the command.
 
-#![allow(
-    dead_code,
-    reason = "each test binary uses its own part of the references' helper"
-)]
-
 use fb_core::testing::{Seeded, max_abs_diff};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

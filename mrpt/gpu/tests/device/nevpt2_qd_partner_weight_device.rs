@@ -43,9 +43,8 @@
 //! Slow: the SA solve and a partnered product, each direction's walk
 //! with its partner's twelve shifted passes a class.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -212,7 +211,7 @@ impl Step<Run<Output, bool>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut Output,
         view: &View<'_, Run<Output, bool>, Self>,
@@ -380,10 +379,6 @@ impl Step<Run<Output, bool>> for Probe {
 /// difference along ẇ.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the checks, in the module doc's order"
-)]
 fn at_the_symmetric_point_the_weight_slot_is_the_difference_with_partners_in_play() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

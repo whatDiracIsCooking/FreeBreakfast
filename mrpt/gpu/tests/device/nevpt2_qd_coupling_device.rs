@@ -72,9 +72,8 @@
 //! Both cases are the nightly's (`docs/testing.md`, "Slow cases"): PC's
 //! (`_pc`), and `_sc_and_pc`, SC beside it, the point's SA solve again.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -315,7 +314,7 @@ const SOLVED: [usize; 2] = [1, 2];
 /// The QD Lagrangian at `w` over the point, `Tenants::qd_lagrangian` at
 /// `pair`'s [`Pair::tolerance`] when it is given (its W in `w`), else at
 /// [`TOLERANCE`]; its outputs and its Z-vector's unreduced residual.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, W or the pair, the walk and the buffers"
 )]
@@ -504,7 +503,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Step_>, Self>,

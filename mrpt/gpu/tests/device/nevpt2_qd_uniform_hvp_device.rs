@@ -37,9 +37,8 @@
 //! less the RDMs' share: along it h's off-diagonal moves at second order
 //! alone, which h̄'s pass through the direction's fields and RDMs carries.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 

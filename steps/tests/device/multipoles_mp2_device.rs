@@ -29,11 +29,6 @@
 //! The round trip is bitwise: a load reads the bytes serde_json wrote in
 //! their shortest round-trip form.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use std::marker::PhantomData;
 
 use crate::common;

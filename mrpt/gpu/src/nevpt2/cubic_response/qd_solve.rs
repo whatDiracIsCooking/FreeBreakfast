@@ -209,19 +209,19 @@ fn divisions(equal: &[((usize, usize), usize)], energies: &[f64], theta: &[f64])
     "θ^A is an equal pair a coordinate"
 )]
 #[debug_requires(tolerance > 0.0, "a positive tolerance")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the solve and its stop, b^A and the gaps, the point and its sigma, and the scratches"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "z^c,A and ζ^A, the pairs' gradients, Φ's rows a coordinate, then the solve"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's integrals on gpu0 and on the host, and its roots"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "the responses are held on the host, as the Hessian's λ^x"

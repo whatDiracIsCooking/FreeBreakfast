@@ -127,10 +127,6 @@ const GPU0: usize = 0;
     eq!(into.len(), (3 * molecule.natoms() as usize).pow(3)) && eq!(term.len(), into.len()),
     "the tensor and the work are (3 n_atom)³"
 )]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the manager's pass, the density's three parts and where the tensor goes"
-)]
 #[track_caller]
 pub fn build(
     manager: &EriManager,
@@ -596,10 +592,6 @@ fn symmetrized(x: &mut [f64], (q, o): (usize, usize)) {
 /// coordinates' blocks of `out`, `derivative` the transform's B^[x] of
 /// the run and `p` the fitted pairs: M^x p from M¹'s rows on the
 /// coordinate's atom by two gemms, into `term` (the module's).
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the run, its slab, the metric's rows and factor, the pairs and where it goes"
-)]
 fn gauge(
     gpu: &GpuResources,
     run: &Range<usize>,
@@ -796,11 +788,11 @@ impl Tenants<'_> {
         eq!(into.len(), (3 * self.shape.atoms).pow(3)),
         "the tensor is (3 n_atom)³"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the orbitals, the functional, the fit and the tensor"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, term by term")]
+    #[expect(clippy::too_many_lines, reason = "the call, term by term")]
     #[track_caller]
     pub fn fit(
         &mut self,
@@ -1037,11 +1029,11 @@ impl Tenants<'_> {
         eq!(pass.len(), (3 * self.shape.atoms).pow(3)) && eq!(fit.len(), pass.len()),
         "each tensor is (3 n_atom)³"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the orbitals, the RDMs, the fit, the rotation and the tensors"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, term by term")]
+    #[expect(clippy::too_many_lines, reason = "the call, term by term")]
     #[track_caller]
     pub fn rotated(
         &mut self,

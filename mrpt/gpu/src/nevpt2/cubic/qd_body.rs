@@ -165,11 +165,11 @@ pub struct Tenants<'a> {
     eq!(average.0.point.weights, point.1.0),
     "the two sides are at one state average"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sides' arguments, each once, then k = 3 and the sums"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the sides' stacks, spelled out as they take them"
 )]
@@ -312,10 +312,6 @@ where
         mzc,
     ];
     let n = stacks.0.len() / (f.n_mo() * f.n_mo());
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the parts' slices, a handful of pointers"
-    )]
     let all: Vec<&[f64]> = k3.iter().copied().chain(own).collect();
     let (sum_asymmetry, sum_rule) = accumulate(&all, total, n);
     Ok((asymmetry, sum_asymmetry, sum_rule))

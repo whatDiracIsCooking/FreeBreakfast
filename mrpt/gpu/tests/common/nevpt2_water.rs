@@ -187,11 +187,11 @@ impl Moved {
     ///
     /// # Panics
     /// If the host end is out, left so by a read that failed.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the point, its walk and the multipliers"
     )]
-    #[allow(clippy::too_many_lines, reason = "L, term by term")]
+    #[expect(clippy::too_many_lines, reason = "L, term by term")]
     pub fn lagrangian<E>(
         &mut self,
         s: &Shared<E>,
@@ -364,7 +364,7 @@ impl Moved {
 /// `contraction`'s class walk backwards over the builders' `built`, as
 /// `lagrangian::Tenants::lagrangian` takes it, PC's at [`PC_FLOOR`]:
 /// [`walk_at`]'s.
-#[allow(clippy::too_many_arguments, reason = "sc_adjoint's walk and PC's ends")]
+#[expect(clippy::too_many_arguments, reason = "sc_adjoint's walk and PC's ends")]
 pub fn walk<H>(
     contraction: Contraction,
     gpu: &GpuResources,
@@ -387,7 +387,7 @@ where
 /// `lagrangian::Tenants::lagrangian` takes it, PC's at `floor` (0 is the
 /// energy's, the `[nevpt2]` step's); PC's class energies as SC's, the
 /// norms and amplitudes empty.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the walk's operands, as the Lagrangian hands them"
 )]
@@ -457,7 +457,7 @@ pub fn walks_scratch<E>(s: &Shared<E>) -> Result<(usize, usize)> {
 /// `contraction`'s QD walk backwards at W over `qd`'s pair inputs, as
 /// `lagrangian::Tenants::qd_lagrangian` takes it (`qd_adjoint`'s walk):
 /// SC-QD's couplings at H̄ = W, or PC-QD's at [`PC_FLOOR`].
-#[allow(clippy::too_many_arguments, reason = "qd_adjoint's walk and PC's ends")]
+#[expect(clippy::too_many_arguments, reason = "qd_adjoint's walk and PC's ends")]
 pub fn qd_walk<H>(
     contraction: Contraction,
     gpu: &GpuResources,
@@ -526,7 +526,7 @@ pub fn qd_walks_scratch<E>(s: &Shared<E>, roots: usize) -> Result<(usize, usize)
 
 /// [`qd_walk`] returning the couplings' totals C_MN, `n²` row-major as the
 /// walk's pair inputs (`C_MN` at `M n + N`): H_eff = E δ + ½ (C + Cᵀ).
-#[allow(clippy::too_many_arguments, reason = "qd_adjoint's walk and PC's ends")]
+#[expect(clippy::too_many_arguments, reason = "qd_adjoint's walk and PC's ends")]
 pub fn qd_walk_totals<H>(
     contraction: Contraction,
     gpu: &GpuResources,
@@ -759,7 +759,7 @@ impl QdMoved {
     /// The active space at the uploaded C′ into `self.integrals`, and the
     /// Fock there at `self.gamma` and `self.gamma2`: E_core, the energy and
     /// the orbital gradient, F^I and F^A on the host.
-    #[allow(clippy::type_complexity, reason = "the Fock's three host reads")]
+    #[expect(clippy::type_complexity, reason = "the Fock's three host reads")]
     fn fock<E>(
         &mut self,
         s: &Shared<E>,
@@ -822,7 +822,7 @@ impl QdMoved {
     ///
     /// # Panics
     /// If the host end is out, left so by a read that failed.
-    #[allow(clippy::too_many_arguments, reason = "the point, the mix and ζ")]
+    #[expect(clippy::too_many_arguments, reason = "the point, the mix and ζ")]
     pub fn cas_gradient<E>(
         &mut self,
         s: &Shared<E>,
@@ -899,7 +899,7 @@ impl QdMoved {
     /// scratch, `b_rows` the manager's B read back whole; and, for PC, the
     /// cut's dropped modes of each root's eight classes, root after root
     /// (empty for SC).
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the point, its walk, W and the multipliers"
     )]
@@ -988,7 +988,7 @@ impl QdMoved {
     /// that reads a weight at it (ε and γ_SA in the builders, g_SA and
     /// f^SA, the CI and pair terms); which pairs rotate, Θ's order, is the
     /// point's.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the point, its walk, W, the multipliers and the weights' function"
     )]
@@ -1021,11 +1021,11 @@ impl QdMoved {
 
     /// L_QD's terms at `p`'s weights, or at w(E) of the roots' energies at
     /// C′ under `dynamic`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the point, its walk, W, the multipliers and the weights' function"
     )]
-    #[allow(clippy::too_many_lines, reason = "L, term by term")]
+    #[expect(clippy::too_many_lines, reason = "L, term by term")]
     fn lagrangian_at<E>(
         &mut self,
         s: &Shared<E>,
@@ -1236,7 +1236,7 @@ impl QdMoved {
 pub const SA_PC_FLOOR: f64 = 2e-2;
 
 /// [`qd_walk`] at PC's `floor` in place of [`PC_FLOOR`].
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_adjoint's walk, PC's ends and the floor"
 )]

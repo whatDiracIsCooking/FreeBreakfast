@@ -103,7 +103,7 @@ pub fn diis_solve(
 /// history, a `scale` that is not positive, thresholds not ordered
 /// `0 < cdiis_below ≤ ediis_above`) as an error, before anything is read.
 /// A fault inside the kernel surfaces at the next sync.
-#[allow(clippy::too_many_arguments, reason = "the C ABI's signature")]
+#[expect(clippy::too_many_arguments, reason = "the C ABI's signature")]
 #[requires(le!(m, energies.len()), "energies holds the m energies")]
 #[requires(le!(gram_extent(m, ld), traces.len()), "traces holds the m × m traces at ld")]
 #[requires(le!(gram_extent(m, ld), gram.len()), "gram holds the m × m Gram at ld")]

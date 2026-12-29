@@ -95,9 +95,8 @@
 //!   under PC every Q ≠ P element, under SC Q = 0's (SC's Q = 1 are 1 to
 //!   4 bars from the control, and unresolved).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's reference and host checks, outside any step's body"
 )]
 

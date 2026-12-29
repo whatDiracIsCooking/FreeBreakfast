@@ -43,7 +43,7 @@ impl HostPool {
     ///
     /// # Errors
     /// The operating system's refusal to start a thread.
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "the one place the host integrals' threads are started, once per run in setup (docs/programming_model.md, \"CPU workers\")"
     )]

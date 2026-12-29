@@ -37,11 +37,11 @@ use crate::steps::GPU0;
 ///
 /// # Errors
 /// [`degenerate_pairs`]' and [`degenerate_terms`]'.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "degenerate_terms', with the records and the coordinates"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
 )]
@@ -73,7 +73,7 @@ pub(super) fn degenerate<'h, D: DeviceSliceMut<f64>>(
     // each, Q's row i at `i n_x`.
     let (k, np) = (q.k(), pairs.len());
     let n_x = q.rows().len() / k.max(1);
-    #[allow(clippy::disallowed_macros, reason = "two np k doubles on the host")]
+    #[expect(clippy::disallowed_macros, reason = "two np k doubles on the host")]
     let (mut phi, mut split) = (vec![0.0; np * k], vec![0.0; np * k]);
     for d in records {
         let at = (pairs.iter()).position(|p| *p == [d.p, d.q]);

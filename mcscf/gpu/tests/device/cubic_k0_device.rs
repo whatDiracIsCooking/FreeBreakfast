@@ -18,7 +18,7 @@
 //!   three columns, within 1e-10 of the largest element (`docs/testing.md`,
 //!   "Acceptance criteria"). That is the symmetry under the orderings.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -435,7 +435,7 @@ impl Step<Run> for ProbeS {
 }
 
 /// The plan on gpu0, budgeted and run.
-#[allow(clippy::too_many_lines, reason = "the fixture's point, then the plan")]
+#[expect(clippy::too_many_lines, reason = "the fixture's point, then the plan")]
 fn run() -> Plan<Run> {
     let harness = json("casscf_cubic.json");
     let points = json("casscf_hessian.json");

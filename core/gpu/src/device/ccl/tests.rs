@@ -1,7 +1,7 @@
 //! The collectives' tests: a clique of the run's GPUs, and a sum over it
 //! against the pieces' sum in rank order.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

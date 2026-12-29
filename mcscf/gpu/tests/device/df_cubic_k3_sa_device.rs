@@ -11,7 +11,7 @@
 //! One plan of five steps on GPU 0: the manager's B, the CASSCF's
 //! `df_hessian` body at the root, the root's γ and Γ, then each body.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

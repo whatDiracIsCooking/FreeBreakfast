@@ -10,12 +10,12 @@
 //! ([`qd_point`]), and the NEVPT2 cubic's physical-point harness
 //! ([`nevpt2_cubic`]).
 
-#![allow(
+#![expect(
     dead_code,
     unused_imports,
     reason = "each test binary uses its own part of the shared helpers"
 )]
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

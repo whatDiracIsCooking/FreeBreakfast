@@ -24,8 +24,7 @@
 //!   gate) within 1e-8 / |E_1 − E_0|**, the numerator's error over the gap,
 //!   and each of its solves under t.
 
-#![allow(
-    clippy::disallowed_macros,
+#![expect(
     clippy::disallowed_methods,
     reason = "a test's reference and host checks, outside any step's body"
 )]

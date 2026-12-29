@@ -222,7 +222,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the tensor, then check (b)'s parts, in order"
     )]

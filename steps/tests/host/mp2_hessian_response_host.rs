@@ -11,11 +11,6 @@
 //!   `hessian_response` keeps no whole stacks: `InvalidConfig` naming
 //!   `"mp2_hessian"`.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's own configs, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core::error_handling::{Error, Result};

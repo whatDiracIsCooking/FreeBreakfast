@@ -382,7 +382,7 @@ impl ResponsePhase {
         "shares holds every perturbation's blocks' two shares"
     )]
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "a task's host ends, as run_share takes them"
     )]
@@ -480,12 +480,8 @@ impl ResponsePhase {
         eq!(tasks.len(), (self.tasks() + share.1 - 1 - share.0) / share.1),
         "tasks holds the share's tasks, as deal cut them"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
-    #[allow(clippy::too_many_lines, reason = "one task's walk, in its order")]
-    #[allow(
-        clippy::type_complexity,
-        reason = "a task's host ends, as deal cuts them"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_lines, reason = "one task's walk, in its order")]
     pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),

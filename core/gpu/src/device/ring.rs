@@ -64,7 +64,7 @@ impl<'s, H, const UPLOAD: bool> Ring<'s, H, UPLOAD> {
     pub fn home(self) -> Result<H> {
         match self {
             Ring::Home(host) => Ok(host),
-            #[allow(
+            #[expect(
                 clippy::disallowed_methods,
                 reason = "a ring waits on one ring buffer's copy before it reads or rewrites that ring buffer's host end, on the buffer's own stream (docs/gpu_layer.md, \"The runtime\")"
             )]

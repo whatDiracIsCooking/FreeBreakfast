@@ -23,12 +23,6 @@
 //! y, and the `2³` entries over them, and the whole tensors at β = 3 and
 //! 10.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use std::time::Instant;
 
 use fb_core::primitives::max_abs;

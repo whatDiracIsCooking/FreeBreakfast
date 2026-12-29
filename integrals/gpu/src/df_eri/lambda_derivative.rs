@@ -258,11 +258,11 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, step for step")]
+    #[expect(clippy::too_many_lines, reason = "the call, step for step")]
     #[requires(
         fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
         "n_ao² is a 32-bit extent"

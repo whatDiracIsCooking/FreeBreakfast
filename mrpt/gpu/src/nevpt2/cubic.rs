@@ -239,11 +239,11 @@ pub fn phi_parts_scratch(f: &Functional, sigma: &SigmaSpans, n: usize) -> (usize
     eq!(product.0.len(), tangents.1.len()) && eq!(product.1.len(), tangents.2.len()),
     "Λ̇ and ẏ a coordinate each"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "zc::adjoint's, the tangents, the adjoint, the product and the block"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the five tangents and the adjoint's four, spelled out once"
 )]

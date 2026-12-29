@@ -44,9 +44,8 @@
 //! 1e-7 ‖b‖ ≈ 1.5e-8. Each term's difference is stored beside L's for a
 //! reader to see which one moved.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -210,7 +209,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Step_>, Self>,

@@ -9,7 +9,7 @@
 //! point ([`pass`]). Nothing here names the crate's NEVPT2 or CASPT2: what
 //! their tests add to these is their own, under `tests/common`.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

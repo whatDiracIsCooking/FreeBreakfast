@@ -319,7 +319,7 @@ impl Solving<'_> {
         !self.shape.restricted || alpha.dimensions().is_some_and(|d| d[0] == self.shape.dim),
         "over a restricted space, alpha carries its tables"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the diagonal, the Davidson and the roots, turn for turn"
     )]
@@ -410,7 +410,7 @@ impl Solving<'_> {
             sigma.apply(gpu, alpha, beta, shape.layout, input, output, scratch)?;
             penalize(gpu, sigma, (alpha, beta), shape.layout, input, output)
         };
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "the roots' values and residuals, 2 nroots doubles"
         )]

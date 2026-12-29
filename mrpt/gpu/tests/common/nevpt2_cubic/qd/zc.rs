@@ -20,7 +20,7 @@
 //!   first-order path, eq. dw3), so ε_SA, γ_SA and f^SA are taken at ω
 //!   ([`evaluate_weighted`]).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own buffers and host arrays; it reads its results back"
@@ -107,11 +107,11 @@ pub fn evaluate(p: &Point, qd: &Qd, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<
 ///
 /// # Panics
 /// [`evaluate`]'s.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the buffers, then the evaluation, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "an input's four host arrays, as `evaluate`'s three"
 )]

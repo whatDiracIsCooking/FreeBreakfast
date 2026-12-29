@@ -18,12 +18,6 @@
 //! The point is the converged one: the Lagrangian relies on its
 //! stationarity, and no input is random.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;

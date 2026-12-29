@@ -119,7 +119,7 @@ impl ProductSpans {
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
     /// is carved twice in one run.
-    #[allow(clippy::too_many_lines, reason = "the two batch loops and the sum")]
+    #[expect(clippy::too_many_lines, reason = "the two batch loops and the sum")]
     #[debug_requires(le!(self.o, eps.len()), "an energy an occupied orbital")]
     pub fn run(
         self,

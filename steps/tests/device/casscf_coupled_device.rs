@@ -19,7 +19,7 @@
 //!   1e-8 of the total's largest, up to the sign s_I s_J h_IJ's overlap
 //!   gives; the residual under 1e-10 times the gap.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's reference and host checks, outside any step's body"
 )]

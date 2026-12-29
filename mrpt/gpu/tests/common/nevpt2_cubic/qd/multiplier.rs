@@ -31,7 +31,7 @@
 //!   the pairs' rows in `ci`, its multiplier μ after the pairs' in [`own`],
 //!   so ⟨λ, g⟩'s first share takes L's weights' term too.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

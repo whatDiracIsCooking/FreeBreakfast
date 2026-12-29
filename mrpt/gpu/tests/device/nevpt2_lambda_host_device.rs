@@ -33,7 +33,7 @@
 //! Measured on the gfx1200 (HIP): Λ within 1.6e-16 of its largest element,
 //! h̄ and y bit for bit; 4 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"

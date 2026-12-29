@@ -550,7 +550,7 @@ impl Sigma<'_> {
         eq!(x.len() % self.dim(layout), 0) && eq!(y.len(), x.len()),
         "x and y are blocks of whole vectors"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the two sets, the blocks and the scratch"
     )]
@@ -605,7 +605,7 @@ impl Sigma<'_> {
         eq!(shifts.len() * self.dim(layout), x.len()),
         "a shift a vector"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the two sets, the blocks, the scratch and the shifts"
     )]
@@ -869,7 +869,7 @@ impl Sigma<'_> {
         "the symmetric layout is not over a space of more than one block"
     )]
     #[debug_requires(eq!(c.len(), self.dim(layout)), "c is one vector")]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the two sets, the vector and the scratch"
     )]

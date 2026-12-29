@@ -237,7 +237,7 @@ fn shell_pairs(centers: &[Center], ca: usize, cb: usize) -> impl Iterator<Item =
 /// distinct primitive pairs the kept shell pairs ask for, each to the
 /// highest order one asks, and each one's `W` (the module's "Every
 /// primitive pair once").
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn center_pair(
     data: &[ShellData],
     centers: &[Center],

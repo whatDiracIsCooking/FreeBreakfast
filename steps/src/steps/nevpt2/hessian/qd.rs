@@ -87,7 +87,7 @@ pub(super) fn layout(
 /// ζ's xx share's and E_ρ's places', the root count and the rotations the
 /// operator makes parameters (every pair's of a QD state, the unequal
 /// ones' otherwise).
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the weights, the three QD spans' sets, the count and the rotations, taken apart at once"
 )]
@@ -154,11 +154,10 @@ impl<'l> Zeta<'l> {
     ///
     /// # Errors
     /// An enqueue's, a copy's, a read's or the share's failure.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager, the CI, the point, the active space, ζ and the columns"
     )]
-    #[allow(clippy::similar_names, reason = "γ and Γ, plus and minus")]
     pub(super) fn xx(
         &mut self,
         (manager, shared): (&EriManager, &Shared),
@@ -178,7 +177,7 @@ impl<'l> Zeta<'l> {
             .flat_map(|r| (r + 1..n).map(move |s| (r, s)))
             .map(|(r, s)| pairs[r + n * s])
             .collect();
-        #[allow(clippy::cast_precision_loss, reason = "a root count")]
+        #[expect(clippy::cast_precision_loss, reason = "a root count")]
         let scale = n as f64 / 4.0;
         let s_of = |r: usize, s: usize| match r.cmp(&s) {
             std::cmp::Ordering::Less => scale * pairs[r + n * s],
@@ -189,8 +188,8 @@ impl<'l> Zeta<'l> {
         let h_roots = self.h_roots.take().expect("the roots' host end is home");
         let h_roots = down(held, h_roots, &roots, rd)?;
         let c0: Vec<f64> = h_roots[..rd].to_vec();
-        #[allow(clippy::cast_precision_loss, reason = "a root count")]
-        #[allow(clippy::disallowed_macros, reason = "the n roots' weights on the host")]
+        #[expect(clippy::cast_precision_loss, reason = "a root count")]
+        #[expect(clippy::disallowed_macros, reason = "the n roots' weights on the host")]
         let average = vec![1.0 / n as f64; n];
         let mut end = Some(h_roots);
         let mut halves: Vec<Vec<f64>> = Vec::new();

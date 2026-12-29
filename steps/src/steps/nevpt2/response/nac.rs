@@ -133,15 +133,15 @@ impl Spans {
 /// # Errors
 /// [`numerator`]'s, the walk's, the root gap's, the
 /// combinations' and the dynamic weights'; a copy's or a read's failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the Lagrangian's call, the point, the walk and its ends"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
-#[allow(clippy::too_many_lines, reason = "the solves, in order")]
+#[expect(clippy::too_many_lines, reason = "the solves, in order")]
 pub(super) fn solve<'a: 'r, 'r>(
     out: &mut Nevpt2ResponseOutput,
     (lagrange, (spans, scratch)): (&mut Tenants<'a>, (Spans, &Lease<'_>)),

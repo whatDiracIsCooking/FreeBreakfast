@@ -29,7 +29,7 @@
 //! - **Every solve's true residual under t**, each state's and the
 //!   coupling's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's reference and host checks, outside any step's body"
 )]

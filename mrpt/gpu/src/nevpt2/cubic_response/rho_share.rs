@@ -139,19 +139,19 @@ struct Rows {
     le!(f.counts.core + f.counts.act, f.n_mo()) && eq!(f.counts.act, sets.0.n_orbitals()),
     "the strings over the active orbitals"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the integrals, the roots and ρ, the directions, the CI, the scratch, the line's B and the host end"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "b^A and the Fock matrices are held on the host"
 )]
-#[allow(
+#[expect(
     clippy::needless_range_loop,
     reason = "the Fock sums index B and the fitted vectors by one auxiliary index"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the Fock matrices, the RDMs and the sigmas at a point, then the stencil"
 )]

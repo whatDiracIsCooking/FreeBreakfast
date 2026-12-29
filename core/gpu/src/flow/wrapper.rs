@@ -266,7 +266,7 @@ fn fill(lease: &mut Lease<'_>, streams: &StepStreams, held: &Held<'_>) -> Status
 /// locks. A stream whose join fails is synchronized itself. The first
 /// failure, after every join and sync was tried, and the moment the
 /// release began.
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "the step wrapper's sync after `compute`, one per GPU, the step layer's edge (docs/programming_model.md, \"Steps on rustflow\")"
 )]
@@ -411,7 +411,7 @@ pub mod controls {
         /// # Errors
         /// The first launch's or wait's failure, after every capture was
         /// launched and waited for.
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the step-end sync's negative control: its held work waited for before the step's node ends, a test-only host wait"
         )]

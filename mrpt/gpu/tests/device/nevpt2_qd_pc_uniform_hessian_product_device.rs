@@ -47,7 +47,7 @@
 //! a STO-3G cation, seconds: nothing is displaced but the functional's
 //! parameters.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
@@ -332,7 +332,7 @@ fn dot(x: &[f64], y: &[f64]) -> f64 {
 /// Slow: `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the point, its directions, the product, the gradient along each and the checks, in order"
 )]

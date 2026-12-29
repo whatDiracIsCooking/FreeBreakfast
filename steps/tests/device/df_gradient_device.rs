@@ -4,12 +4,6 @@
 //! `fb-integrals`' `tests/device/df_gradient_device.rs`; these are what the step
 //! does with it.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use fb_core_gpu::budget::Backing;
 
 /// `df_gradient` says where its pass went (`docs/diagnostics.md`,

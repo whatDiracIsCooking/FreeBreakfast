@@ -22,9 +22,8 @@
 //! and PC over (a, b, c), nine lines each. Each line's seconds are printed:
 //! n² lines at n = 3 n_atom is the whole cubic's cost.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

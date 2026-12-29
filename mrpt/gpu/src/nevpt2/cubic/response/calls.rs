@@ -155,7 +155,7 @@ pub(super) fn walk(
 ///
 /// # Errors
 /// The product's.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the closure's arguments, spelled out as one_root hands them"
 )]
@@ -214,10 +214,6 @@ pub(in crate::nevpt2::cubic) fn coordinate_records(
     n_x: usize,
 ) -> Vec<Degenerate> {
     let k = rows.len() / n_x.max(1);
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a few pair records on the host, the Hessian's own Vec's size"
-    )]
     let mut out: Vec<Degenerate> = Vec::new();
     for d in records {
         for i in 0..k {

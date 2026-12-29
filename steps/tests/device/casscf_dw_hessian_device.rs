@@ -80,12 +80,6 @@
 //! Each β, the walk and the QD case are slow cases, which return at once
 //! under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own configs, plans and host sums, outside any step's body; the harness waits"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

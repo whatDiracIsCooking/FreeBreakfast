@@ -3,7 +3,7 @@
 //! perturbed `Ã = A + δ S`, against a host Cholesky solve of A; and the
 //! counts of a diagonal case by hand.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

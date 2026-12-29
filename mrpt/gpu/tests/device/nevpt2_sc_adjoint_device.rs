@@ -47,7 +47,7 @@
 //!   1e-10 (the forward's batched bars, `nevpt2_sc_device.rs`). CAS(4,4)'s Si
 //!   has no perturber past the guard, and so no bar.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"

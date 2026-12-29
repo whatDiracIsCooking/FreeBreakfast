@@ -463,13 +463,9 @@ impl ResidualPhase {
             && le!(self.out_len(), out.len()),
         "the scratch, the staging and the result hold what the phase declared"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the phase's operands and buffers"
-    )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the operands grouped as the page groups them"
     )]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
@@ -908,7 +904,7 @@ impl ResidualPhase {
             && le!(self.device_len(), scratch.len()),
         "the amplitudes and (ia|jb) are whole, the scratch the phase's"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the start's operands and buffers"
     )]

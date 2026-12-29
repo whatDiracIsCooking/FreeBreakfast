@@ -563,7 +563,7 @@ fn fit(
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the blocks, the state, the floor and the four tenants"
 )]
@@ -595,7 +595,7 @@ where
 /// walk forms, `min |λ_k + Δ_t|` over every tuple and kept mode (the
 /// poles' nearest), Sijrs's SC's ([`sc::sijrs_nearest`]); infinite with
 /// no tuple, NaN where one is NaN.
-#[allow(clippy::too_many_arguments, reason = "class_energy's")]
+#[expect(clippy::too_many_arguments, reason = "class_energy's")]
 #[track_caller]
 fn own_class<H, I>(
     gpu: &GpuResources,
@@ -704,7 +704,7 @@ fn step<H: HostSliceMut<f64>>(
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy's, the ket for the floor"
 )]
@@ -778,7 +778,7 @@ where
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[allow(clippy::too_many_arguments, reason = "class_energy's but the class")]
+#[expect(clippy::too_many_arguments, reason = "class_energy's but the class")]
 #[track_caller]
 pub fn class_energies<H, I>(
     gpu: &GpuResources,
@@ -833,7 +833,7 @@ where
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy's but the class, and the bras"
 )]
@@ -929,7 +929,7 @@ where
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::type_complexity,
     reason = "class_energy's, and the hand-over, U and one amplitude"
@@ -981,7 +981,7 @@ pub(super) enum Amplitudes<'e> {
     /// Dropped with their batch.
     Dropped,
     /// Handed over, `(U, t, k, g_tk)`, and dropped.
-    #[allow(clippy::type_complexity, reason = "U and one amplitude")]
+    #[expect(clippy::type_complexity, reason = "U and one amplitude")]
     Each(&'e mut dyn FnMut(&[f64], usize, usize, f64)),
 }
 
@@ -1249,7 +1249,7 @@ where
     /// energy, poles and amplitudes are the first pass's. A state's own U
     /// is read into the head of `span` when one is given (its `u` then
     /// empty), else onto the heap.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the class, its walk, its floor or its ket, its bras, and its tenants"
     )]
@@ -1339,7 +1339,7 @@ where
         // The ket's amplitudes held whole only where asked, reserved at
         // their exact length: grown push by push, the capacity doubles up
         // to twice it (#4349).
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "a ket's amplitudes, held whole only by a lone state's walk whose caller reads them; sized once, not doubled"
         )]
@@ -1527,7 +1527,7 @@ where
     /// d·m doubles a host copy would put on the plain heap. A metric of
     /// exactly zero, which [`Self::solve_class_dressed`] keeps as an empty
     /// range, is refused here.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the class, its matrices, its floor and its tenants"
     )]
@@ -1574,7 +1574,7 @@ where
         },
         "the multiplicities, or the projection's marks, hold d"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the class, its matrices, its cut, K's diagonal and its tenants"
     )]
@@ -1779,10 +1779,6 @@ where
     /// row-major `d × n1`, into `s1`, from its intermediates `get` and the
     /// inputs (the module's table), unsymmetrized; `tmp` holds `d²`
     /// doubles, `work` the einsums' scratch.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the class, its matrices and its tenants"
-    )]
     #[track_caller]
     pub(crate) fn regroup<'m>(
         &self,
@@ -1972,7 +1968,7 @@ where
 /// `−c Σ_k y_tk² / (λ_k + Δ_t)` (Sijr's and Srsi's `2 y_t² − y_t y_t′`)
 /// added into `energy`, each amplitude appended to `g` where one is given
 /// (a walk backwards keeps none) and each mode added to `poles`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, its read and what it sums into"
 )]
@@ -2014,7 +2010,7 @@ pub(super) fn finish(
 /// own row and the tuple's Δ, which it shares) added into `bra.1`. A
 /// mode `poles` holds dead ([`Poles::uniform`]) adds nothing, its
 /// amplitude 0.
-#[allow(clippy::too_many_arguments, reason = "finish's, and the bra")]
+#[expect(clippy::too_many_arguments, reason = "finish's, and the bra")]
 pub(crate) fn finish_over(
     counts: &Counts,
     energies: (&[f64], &[f64]),
@@ -2037,7 +2033,7 @@ pub(crate) fn finish_over(
 /// shifts"): the energy, the amplitudes, the bra's coupling and `poles`
 /// read `D + σ(D)`, and `c σ(D) g_tk²` (Sijr's and Srsi's
 /// `σ(D) (2 g_tk² − g_tk g_t′k)`) is added into the shift's sum.
-#[allow(clippy::too_many_arguments, reason = "finish_over's, and the shift")]
+#[expect(clippy::too_many_arguments, reason = "finish_over's, and the shift")]
 pub(crate) fn finish_shifted(
     counts: &Counts,
     (ec, ev): (&[f64], &[f64]),
@@ -2387,7 +2383,7 @@ pub(super) fn make_pair(
 /// M of `Σ_M′ V_M′N S₁^(M,M′)`; `h` is h′ and `v` its eigenvectors
 /// ([`frame`]'s), `region` a pair's build, its regrouping and a `d²`
 /// temporary. Enqueue-only.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the pairs, h′ and V, the four stacked matrices, the region and the host ends"
 )]
@@ -2567,7 +2563,7 @@ pub(super) fn frame(h: &[f64], n: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy's over every pair, h and the switch"
 )]
@@ -2620,7 +2616,7 @@ where
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     clippy::type_complexity,
@@ -2726,7 +2722,7 @@ where
         // a host end's length at a time, as a lone state's walk holds its
         // U (`Solved::u`).
         let len = if each.is_some() { dim * m } else { 0 };
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the span's U, held through the walk only for a caller's hand-over, as a lone state's walk holds its U; sized once, not doubled"
         )]
@@ -2734,7 +2730,7 @@ where
         let chunk = walk.host.as_ref().map_or(1, |e| e.len().max(1));
         for run in chunk_ranges(0..len, chunk) {
             let piece = part(&region, run.start, run.len());
-            #[allow(
+            #[expect(
                 clippy::disallowed_methods,
                 reason = "into u_host's reserved capacity, never past it"
             )]

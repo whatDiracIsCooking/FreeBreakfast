@@ -26,8 +26,7 @@
 //! spread of each and the ratio of the medians, and checks no time: the
 //! number is the deliverable, read by hand.
 
-#![allow(
-    clippy::disallowed_macros,
+#![expect(
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it times its products, the harness waits"
 )]

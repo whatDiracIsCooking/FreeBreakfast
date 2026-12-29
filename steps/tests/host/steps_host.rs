@@ -1082,7 +1082,7 @@ impl<const BYTES: usize> Step<HeapBus> for Heap<BYTES> {
     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<usize> {
         Ok(0)
     }
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the record's own test: a run that allocates on the plain heap"
     )]
@@ -1117,7 +1117,7 @@ impl<const BYTES: usize> Step<HeapBus> for Heap<BYTES> {
 }
 
 /// `Heap<BYTES>` budgeted and executed once on a host-backed plan.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "a test's ledger, one cap and one device, outside any step's body"
 )]
@@ -1190,7 +1190,7 @@ fn a_step_allocating_2_mib_on_the_heap_in_run_fails_named() {
 /// integral is then run again in the pool into a buffer of the test's own,
 /// watched on the thread that `install` runs it on, where its unshared
 /// work is: none past the threshold either.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "a test's buffer for the host integrals, outside any step's body"
 )]

@@ -55,7 +55,7 @@ pub fn finish_workspace_len((nc, nv): (usize, usize), nb: usize) -> usize {
     le!(finish_workspace_len((nc, nv), b1 - b0), partials.len()) && le!(FINISH_FIELDS, out.len()),
     "partials hold the query's doubles and out the fields"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub fn finish(
     gpu: &GpuResources,
@@ -131,7 +131,7 @@ pub fn finish(
         && le!(sums_len((nc, nv), nbra), sums.len()),
     "dots and sums hold theirs"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub fn terms(
     gpu: &GpuResources,

@@ -237,7 +237,7 @@ impl Element for f32 {
     const ZERO: f32 = 0.0;
     const ONE: f32 = 1.0;
 
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "an fp32 pass rounds an f64 slab's rows to f32"
     )]

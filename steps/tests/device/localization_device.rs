@@ -36,7 +36,7 @@
 //!   on O and one H each, a different H each, the C++ step's check. Their
 //!   numbers against PySCF are the fixture case's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's paths and host reads, outside any step's body"
 )]

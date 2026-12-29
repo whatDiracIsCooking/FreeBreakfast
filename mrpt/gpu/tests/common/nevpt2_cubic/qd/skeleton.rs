@@ -36,9 +36,8 @@
 //! adjoint alone at a step chosen by its own truncation and measured
 //! rounding ([`Grid::balanced`], [`Grid::adjoint_noise`]).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

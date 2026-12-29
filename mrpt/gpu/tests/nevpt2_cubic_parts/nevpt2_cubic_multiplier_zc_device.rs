@@ -26,12 +26,6 @@
 //!
 //! Slow: `nevpt2_cubic_multiplier_device`'s fast case is the harness's.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use crate::common;
 
 use common::nevpt2_cubic::assembly::zc_probe::probe_at;

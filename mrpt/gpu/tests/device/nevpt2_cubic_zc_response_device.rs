@@ -19,9 +19,8 @@
 //! Slow: `a_planted_degenerate_pair_is_refused_under_each_contraction` is
 //! its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own host arrays; it reads its results back, the harness waits"
 )]
 

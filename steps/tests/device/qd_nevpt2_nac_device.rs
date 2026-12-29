@@ -41,11 +41,6 @@
 //! The CASSCF is converged once, by the first pair's run, held to the
 //! reference's roots at 1e-7 hartree, and loaded by every other.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

@@ -36,7 +36,7 @@
 //! Measured on the gfx1200 (HIP): every output within 5.8e-16 of its
 //! largest element, h1e bit for bit; 1 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
@@ -106,7 +106,7 @@ fn same(case: &str, what: &str, want: &[f64], got: &[f64]) {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the inputs, then the forward and the reverse of both paths, in order"
 )]

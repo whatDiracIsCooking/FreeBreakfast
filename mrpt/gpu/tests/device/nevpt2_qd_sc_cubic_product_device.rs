@@ -28,7 +28,7 @@
 //! line is a perturber empty. Both lines are slow: the push gate's is
 //! `nevpt2_qd_sc_cubic_weight_device`'s CI line, the weights moving too.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
@@ -144,7 +144,7 @@ struct Eval {
 }
 
 /// `ask` at `at` along `d`.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the harness, then one of two products"
 )]

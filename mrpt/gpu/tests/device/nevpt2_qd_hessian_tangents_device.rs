@@ -75,7 +75,7 @@
 //! coordinate. The C++ file's `DegeneratePairRule` is the chain's
 //! (SC's refusal, PC's records).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -607,10 +607,6 @@ fn set_sigma(
 }
 
 /// `sigma`'s H on the `len` doubles of `x`, read back through `y`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the sigma, its sets, the vectors and the ends"
-)]
 fn sigma_of(
     held: &mut Held<'_>,
     sigma: &Sigma<'_>,
@@ -749,7 +745,7 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the inputs, the call, then each condition in order"
     )]

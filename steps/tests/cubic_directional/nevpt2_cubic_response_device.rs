@@ -50,9 +50,8 @@
 //! The plan's budget holds at its peak: the ledger's own check, on every
 //! run.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own configs, plans and host checks, outside any step's body; the harness waits"
 )]
 

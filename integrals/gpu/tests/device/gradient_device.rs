@@ -40,7 +40,7 @@
 //! times about `‖C⁻¹‖ < 1e2`. A tree whose integrals, normalization or AO
 //! order moved fails it, naming the command that writes the arrays again.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plan and host arrays; it reads its results back, the harness waits"

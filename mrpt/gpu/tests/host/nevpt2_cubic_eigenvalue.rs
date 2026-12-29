@@ -11,11 +11,7 @@
 //! The pytest's H1 is scaled from 0.3 to 0.08 and H0's levels spread, so
 //! every mixing rate is under the function's 0.5 per bohr. No device.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own small host arrays"
-)]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::testing;
 use fb_core::testing::fd::extrapolated;

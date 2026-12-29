@@ -17,7 +17,7 @@
 //! along t with its weight slot, E_ρ's places at v, the Z terms, zero for a
 //! quadratic E) plus the two corrections.
 
-#![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::dense;
 use fb_core::error_handling::ErrorKind;

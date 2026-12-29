@@ -30,7 +30,7 @@
 //! entries `(x, y, 0)` over their splits. D's own antisymmetry, the
 //! rotation's share, and e^xy's asymmetry are printed and not gated.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -461,7 +461,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point, the polarized halves, then the share or its difference's term"
     )]
@@ -650,7 +650,7 @@ struct Fixture {
 /// scaled by its square root.
 fn draws(seed: u64, len: usize) -> Vec<f64> {
     let v = fd::direction(seed, len + 1);
-    #[allow(clippy::cast_precision_loss, reason = "a short length")]
+    #[expect(clippy::cast_precision_loss, reason = "a short length")]
     let scale = ((len + 1) as f64).sqrt();
     v[..len].iter().map(|x| x * scale).collect()
 }
@@ -832,7 +832,7 @@ fn lxxl_is_the_symmetrized_five_point_difference_of_lxl_on_the_lowdin_path() {
         .map(|i| {
             let (x, y) = (i / n3, i % n3);
             let splits = 1 + usize::from(x == 0) + usize::from(y == 0);
-            #[allow(clippy::cast_precision_loss, reason = "at most three")]
+            #[expect(clippy::cast_precision_loss, reason = "at most three")]
             let splits = splits as f64;
             t[i * n3] / splits
         })

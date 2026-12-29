@@ -29,9 +29,8 @@
 //! β = 10 in the plan the family shares ([`one_coordinate`]: the paths do
 //! not depend on its coordinate) and from a plan of its own, and β = 3.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

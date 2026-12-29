@@ -39,11 +39,6 @@
 //!   orbital row, the cut run's the rows it asks for, and the host run's
 //!   none.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

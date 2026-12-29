@@ -69,7 +69,7 @@ impl EriDims {
         for shell in aux.iter().flat_map(|a| a.shells()) {
             let l = shell.angular_momentum().unsigned_abs() as usize;
             if aux_shells_of_l.len() <= l {
-                #[allow(
+                #[expect(
                     clippy::disallowed_methods,
                     reason = "setup, the unbudgeted host phase: one count per angular momentum"
                 )]

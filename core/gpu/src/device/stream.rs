@@ -329,7 +329,7 @@ impl<'s, H, const UPLOAD: bool> Pending<'s, H, UPLOAD> {
     #[track_caller]
     pub fn sync(self) -> Result<H> {
         let Pending { done, host, .. } = self;
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the wrapper the lint names: a `Pending`'s wait is its event's, and its callers carry the allow"
         )]
@@ -406,7 +406,7 @@ impl Stream {
     pub fn sync(&self) -> Status {
         let _current = ScopedDevice::new(self.physical);
         let start = Instant::now();
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the step wrapper's sync after the body and `write`, the step layer's edge (docs/gpu_layer.md, \"The runtime\")"
         )]
@@ -815,7 +815,7 @@ impl Event {
     pub fn sync(&self) -> Status {
         let _current = ScopedDevice::new(self.physical);
         let start = Instant::now();
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the host's wait on one point of a stream, not all of it (docs/gpu_layer.md, \"The runtime\")"
         )]
@@ -981,7 +981,7 @@ impl Drop for Capture<'_> {
 impl Drop for Launched {
     fn drop(&mut self) {
         let location = Location::caller();
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "a test-only graph's executable freed after its work, when a test turns its hold off, between runs"
         )]

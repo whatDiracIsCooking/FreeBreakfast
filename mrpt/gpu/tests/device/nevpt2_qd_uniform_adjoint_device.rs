@@ -48,7 +48,7 @@
 //!   H_eff turns and its eigenvalues are exact; the bar is the forward's
 //!   rounding, ε |E| times the pencil's conditioning, well under it.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
@@ -313,7 +313,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// The module's checks at [`CASES`]' `at`.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "each case's point, its adjoint, its forward and the stencil, in order"
 )]

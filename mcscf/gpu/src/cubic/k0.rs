@@ -158,7 +158,7 @@ impl Tenants<'_> {
         coordinates.clone().is_sorted_by(|a, b| a < b) && coordinates.clone().all(|x| x < self.n),
         "the coordinates are increasing columns"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the operator's point, the columns, their set and the tensor"
     )]
@@ -235,7 +235,7 @@ impl Tenants<'_> {
         coordinates.clone().is_sorted_by(|a, b| a < b) && coordinates.clone().all(|x| x < self.n),
         "the coordinates are increasing columns"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the operator's point, the columns, their set and the tensor"
     )]
@@ -292,7 +292,7 @@ impl Tenants<'_> {
         columns.clone().all(|k| k < slot.len() / self.size),
         "the columns are the slot's"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the operator's point, the columns and the taker"
     )]

@@ -66,7 +66,7 @@ pub(super) struct Coordinate<'a> {
 ///
 /// # Errors
 /// The manager's failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "a coordinate's manager, scratch, constants, densities and results"
 )]

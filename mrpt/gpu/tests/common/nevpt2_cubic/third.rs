@@ -26,9 +26,8 @@
 //!   scale, |E_cas| and |E_corr| for the energies, |E_cas| (the Fock's and
 //!   H₀'s) times the multiplier's 1-norm for the contractions, L's the sum.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

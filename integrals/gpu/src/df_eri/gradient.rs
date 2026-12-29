@@ -114,7 +114,7 @@ impl<'a, S> Store<'a, S> {
 
 /// Each exchange factor's store: the factor on both sides, `k × k`, its
 /// slab its fitted occupied pairs' run of `pairs` at its column `at`.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "a store of two parts, as the pass takes it"
 )]
@@ -584,7 +584,7 @@ impl<'s> StoreOnGpu<'s> {
 /// spans of the caller's `scratch`, the screen at `threshold` with them:
 /// the bra records, then the aux records with each aux shell's record
 /// prefix and first function.
-#[allow(clippy::type_complexity, reason = "the records and the aux's three")]
+#[expect(clippy::type_complexity, reason = "the records and the aux's three")]
 pub(super) fn records<'s>(
     d: &EriDims,
     (basis, aux): (&BasisSet, &BasisSet),
@@ -1209,11 +1209,11 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
+    #[expect(clippy::too_many_lines, reason = "the pass, step for step")]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -1649,7 +1649,7 @@ impl EriManager {
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`, or a
     /// pass at another count of Coulomb pairs.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
@@ -1900,7 +1900,7 @@ impl EriManager {
         "the term is n_atom × 3 a density"
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "each density's store of two parts and its pairs"
     )]
@@ -2133,7 +2133,7 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
@@ -2348,7 +2348,7 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
@@ -2490,7 +2490,7 @@ impl EriManager {
 /// rows where they lie and the rest up first, then u into `on.fitted` at
 /// its rows and each factor's A, down into `pairs` at its rows;
 /// `on.fitted` down into `on.h_d` at the end.
-#[allow(clippy::too_many_lines, reason = "the pass, step for step")]
+#[expect(clippy::too_many_lines, reason = "the pass, step for step")]
 fn pass_one(
     p: &Plan<'_>,
     (b, share, on_card): (&[f64], Range<usize>, usize),
@@ -3162,7 +3162,7 @@ fn pass_two(
 /// `mine`, the GPU's densities, one a pair, then its left and right
 /// factors, of `shape` columns at `scale`; at the end the accumulators
 /// down into their host end.
-#[allow(clippy::too_many_arguments, reason = "a GPU's share of the call")]
+#[expect(clippy::too_many_arguments, reason = "a GPU's share of the call")]
 fn store_pass(
     p: &Plan<'_>,
     run: Range<usize>,
@@ -3236,8 +3236,8 @@ fn store_pass(
 /// factors. A slab's device part is on gpu0, which `from0` is on another
 /// GPU ([`three_center`]). At the end the accumulators down into their
 /// host end.
-#[allow(clippy::too_many_arguments, reason = "a GPU's share of the call")]
-#[allow(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
+#[expect(clippy::too_many_arguments, reason = "a GPU's share of the call")]
+#[expect(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
 fn run_pass(
     p: &Plan<'_>,
     (run, from0): (Range<usize>, Option<(&GpuResources, &mut GpuState)>),
@@ -3361,8 +3361,8 @@ impl Kernel {
 /// host columns' upload; on another GPU, which `from0` is then, gpu0
 /// copies them by the same 2-D copy into its own slot, down through its
 /// pinned end, and they go up with the host columns, gpu0 idle.
-#[allow(clippy::too_many_lines, reason = "the pass, step for step")]
-#[allow(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
+#[expect(clippy::too_many_lines, reason = "the pass, step for step")]
+#[expect(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
 pub(super) fn three_center(
     p: &Plan<'_>,
     (run, from0): (Range<usize>, Option<(&GpuResources, &mut GpuState)>),
@@ -3703,7 +3703,7 @@ type Records<'r, 'a> = (
 /// `h_cells`) once the one before it has gone up, and uploaded by the
 /// binding into `cells`. The kernels add, so a cell's sub-cells, in any
 /// launches, sum to it. Returns the upload still in flight.
-#[allow(clippy::type_complexity, reason = "a private helper's inputs, grouped")]
+#[expect(clippy::type_complexity, reason = "a private helper's inputs, grouped")]
 fn launch_batch<'s>(
     kernel: Kernel,
     (d, (basis, aux), bra, (aux_dev, aux_rec, aux_sph, aux_atom)): Records<'_, '_>,

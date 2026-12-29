@@ -324,7 +324,6 @@ fn lay(
 ///
 /// # Errors
 /// A gemm's, the transform's, an upload's or a read's failure.
-#[allow(clippy::type_complexity, reason = "the four tenants it fills")]
 pub(in crate::steps) fn integrals<'s, 'b, 'd: 'b>(
     manager: &EriManager,
     (dims, basis): (&fb_integrals::df_eri::EriDims, &fb_basis::BasisSet),

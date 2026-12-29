@@ -35,7 +35,7 @@
 //!   1e-8 hartree/bohr², `exy_device.rs`'s bar for the same quantity
 //!   (`docs/casscf_hessian.md`, "The bars").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -621,7 +621,7 @@ impl Step<Run> for WorkS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "each job, piece by piece")]
+    #[expect(clippy::too_many_lines, reason = "each job, piece by piece")]
     fn compute(
         out: &mut Work,
         view: &View<'_, Run, Self>,

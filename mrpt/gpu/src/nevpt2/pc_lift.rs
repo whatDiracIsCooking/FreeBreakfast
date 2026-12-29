@@ -214,11 +214,11 @@ pub fn lift_scratch(class: Class, counts: &Counts, lwork: usize) -> Result<(usiz
 )]
 #[debug_requires(eq!(inputs.e_core.len(), counts.core), "e_core is n_core long")]
 #[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, its point and path, the base walk and the tenants"
 )]
-#[allow(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
+#[expect(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
 #[track_caller]
 pub fn class_lift<B, H, I>(
     gpu: &GpuResources,
@@ -289,11 +289,11 @@ where
 )]
 #[debug_requires(eq!(inputs.e_core.len(), counts.core), "e_core is n_core long")]
 #[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_lift's, the bras and the state"
 )]
-#[allow(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
+#[expect(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
 #[track_caller]
 pub fn class_couplings_lift<B, H, I>(
     gpu: &GpuResources,
@@ -409,15 +409,10 @@ pub fn uniform_lift_scratch(
     }),
     "each pair's path RDMs are its lengths"
 )]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the class, the pairs and their path, the floor and the tenants"
-)]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the stack, then its eigensolve and cut, then L, in order"
 )]
-#[allow(clippy::type_complexity, reason = "each pair's two derivatives")]
 #[track_caller]
 pub fn class_uniform_lift<H, I>(
     gpu: &GpuResources,
@@ -621,7 +616,7 @@ where
     bra.iter().all(|(a, t)| a.len() == t.len()),
     "each part's A and A′ are one size"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the matrices, the bra, the spectrum's scale and the tenants"
 )]
@@ -826,7 +821,6 @@ where
     /// W = V_nᵀ S′ U into `w` and L = V_nᵀ S″ V_n − 2 W Wᵀ into `l`, then
     /// L's eigenvectors E in `l` and its eigenvalues, ascending, returned
     /// and in `eig`; `region` holds [`products_len`]'s doubles.
-    #[allow(clippy::type_complexity, reason = "the three outputs")]
     #[track_caller]
     fn lifts(
         &mut self,
@@ -902,8 +896,7 @@ where
     /// with a bra"), from [`Self::lifts`]' W and E and `relative`, L's
     /// eigenvalues over S's largest, at `kept` and `cut`; `region` holds
     /// [`products_len`]'s doubles.
-    #[allow(clippy::type_complexity, reason = "the four operands")]
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "small scratch: a norm per null mode"
     )]
@@ -979,16 +972,16 @@ where
 /// [`class_lift`]'s and [`class_couplings_lift`]'s body: the lift, then
 /// per bra its pair's A and A′ built where the path's builds were and its
 /// overlap. `state` names the ket in the kept refusal.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, its point and path, its bras, the base walk and the tenants"
 )]
-#[allow(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
-#[allow(
+#[expect(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
+#[expect(
     clippy::too_many_lines,
     reason = "the builds, then L, then the bras, in order"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "small scratch: an overlap per bra and a bra's two parts"
 )]

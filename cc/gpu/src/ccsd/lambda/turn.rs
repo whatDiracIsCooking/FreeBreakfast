@@ -87,7 +87,7 @@ pub struct Converged {
 #[debug_requires(!gpus.is_empty(), "the iteration runs on a device")]
 #[debug_requires(eq!(rings.len(), gpus.len()), "a ring stream a GPU")]
 #[debug_requires(eq!(on.len(), gpus.len()), "a GPU's tenants a GPU")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the iteration's GPUs, buffers, amplitudes, h's operands and multipliers"
 )]

@@ -109,13 +109,9 @@ use crate::ccsd::lambda::{Along, LambdaPhase, Partners};
         && le!(phase.out_len(), out.len()),
     "the scratch, the staging and the result hold what the phase declared"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the phase's operands and buffers"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the operands grouped as the page groups them"
 )]
 pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     phase: &LambdaPhase,
@@ -208,7 +204,7 @@ pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         && le!(phase.out_len(), out.len()),
     "the scratch, the staging and the result hold what the phase declared"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the phase's operands and buffers"
 )]
@@ -290,13 +286,9 @@ pub fn run_t2_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         && le!(phase.out_len(), out.len()),
     "the scratch, the staging and both results hold what the phase declared"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the phase's operands and buffers"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the operands grouped as the page groups them"
 )]
 pub fn run_zeta_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     phase: &LambdaPhase,

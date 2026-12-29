@@ -142,11 +142,10 @@ pub fn scratch_len(n_ao: usize, n_mo: usize, n_act: usize) -> usize {
         && eq!(into.generalized.len(), n_mo * n_mo),
     "F^I, F^A and F are n_mo × n_mo"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager's pass, the orbitals, the integrals, the RDMs and their scratch"
 )]
-#[allow(clippy::too_many_lines, reason = "the call, quantity by quantity")]
 #[track_caller]
 pub fn build<H>(
     manager: &EriManager,
@@ -221,11 +220,11 @@ where
         && eq!(into.generalized.len(), n_mo * n_mo),
     "F^I, F^A and F are n_mo × n_mo"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager's pass, the orbitals, the integrals, the RDMs and their scratch"
 )]
-#[allow(clippy::too_many_lines, reason = "the call, quantity by quantity")]
+#[expect(clippy::too_many_lines, reason = "the call, quantity by quantity")]
 #[track_caller]
 pub fn build_with_subspaces<H>(
     manager: &EriManager,

@@ -24,9 +24,8 @@
 //! energy with it, and each root's ⟨S²⟩ is the sector's (`solve_device.rs`'
 //! checks). The iteration count is printed, not gated.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own fixture reads; the harness waits"
 )]
 

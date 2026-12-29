@@ -57,10 +57,6 @@ pub fn shares_len(phase: &ResponsePhase, n_pert: usize) -> usize {
 /// `hessian_response`'s stacks at coordinate `x` (the module's
 /// `docs/mp2_hessian.md`, "The first-order response"): `n_occ` occupied
 /// orbitals, `nf` of them frozen.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the response's arrays spelled out"
-)]
 pub fn orbital_response(
     (n, o, nf): (usize, usize, usize),
     x: usize,
@@ -119,7 +115,7 @@ pub fn fock_block(
 ///
 /// # Errors
 /// The manager's failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two back-transforms' inputs spelled out"
 )]
@@ -216,7 +212,7 @@ pub fn dot_rows(n: usize, eps: &[f64], a: &[f64], b: &[f64]) -> f64 {
 /// # Panics
 /// If a host end is held by a copy: every one is home between the calls
 /// that take it.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the fit's device rooms and host ends spelled out"
 )]
@@ -349,7 +345,7 @@ pub struct OnGpu<'a> {
 /// # Panics
 /// If a host end is held by a copy: every one is home between the calls
 /// that take it.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the phase's inputs and results spelled out"
 )]
@@ -500,11 +496,11 @@ pub struct Buffers {
 /// # Panics
 /// If a pinned host end is held by a copy, which the loop's sequence
 /// never leaves, or with no gpu0 among the tenants.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the part's manager, GPUs, lease and arrays"
 )]
-#[allow(clippy::too_many_lines, reason = "the loop, in its order")]
+#[expect(clippy::too_many_lines, reason = "the loop, in its order")]
 pub fn amplitudes_part(
     manager: &EriManager,
     (eri, basis, aux): (&EriDims, &BasisSet, &BasisSet),

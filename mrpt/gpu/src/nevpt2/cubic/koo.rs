@@ -52,13 +52,12 @@ pub fn koo_rows(n_mo: usize, x_n: &[f64], kappa: (&[f64], &[f64]), w: &[f64]) ->
     let (m, m2) = (n_mo, n_mo * n_mo);
     let k = w.len().checked_div(m2).unwrap_or(0);
     let (nr, oo) = kappa;
-    #[allow(clippy::disallowed_methods, reason = "G and the work on the host")]
     let g: Vec<f64> = (0..m2)
         .map(|e| -0.5 * (x_n[e] - x_n[e / m + m * (e % m)]))
         .collect();
-    #[allow(clippy::disallowed_macros, reason = "two n_mo² works on the host")]
+    #[expect(clippy::disallowed_macros, reason = "two n_mo² works on the host")]
     let (mut p, mut q) = (vec![0.0; m2], vec![0.0; m2]);
-    #[allow(clippy::disallowed_macros, reason = "the k³ ordered terms on the host")]
+    #[expect(clippy::disallowed_macros, reason = "the k³ ordered terms on the host")]
     let mut o = vec![0.0; k * k * k];
     for a in 0..k {
         for (pe, we) in p.iter_mut().zip(&w[a * m2..(a + 1) * m2]) {
@@ -80,7 +79,6 @@ pub fn koo_rows(n_mo: usize, x_n: &[f64], kappa: (&[f64], &[f64]), w: &[f64]) ->
         }
     }
     let at3 = |(a, b, c): (usize, usize, usize)| (a * k + b) * k + c;
-    #[allow(clippy::disallowed_methods, reason = "the k³ result on the host")]
     let out = (0..k * k * k)
         .map(|e| {
             let (a, b, c) = (e / (k * k), (e / k) % k, e % k);

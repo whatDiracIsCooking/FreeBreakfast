@@ -148,17 +148,16 @@ use crate::integrals::{Counts, ExtBlock, MoBlocks, slab, slab_adjoint};
     shaped(blocks, inputs, line.0) && shaped(blocks, inputs, line.1),
     "each tangent's fields and blocks are their inputs' lengths"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_hvp's, the line in the direction's place"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the line's two tangents, each as class_energy_hvp's direction"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "the reads and the multipliers, a double a perturber, as the reverse's own finish"
 )]
 #[track_caller]
@@ -462,7 +461,7 @@ pub(super) fn row(r: &Report, k: usize) -> &[f64] {
 /// The finish's multipliers at the reads `base` and their first and second
 /// tangents, the reads' being `dot` and `ddot` (the module's "The three
 /// terms"): zero on a guarded perturber.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the multipliers, a double a perturber, as the reverse's own finish"
 )]
@@ -512,7 +511,7 @@ fn multipliers(base: &Report, dot: &Report, ddot: &Report) -> [Multipliers; 3] {
 
 /// The class's norm, energy and amplitudes at the reads `base`, as the
 /// forward's finish.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the amplitudes, a double a perturber, as the forward's"
 )]
@@ -544,11 +543,11 @@ fn energy(base: &Report) -> ClassEnergy {
 /// rung's `stencil` coefficient times `m`'s P, Q and (a, b), R left out
 /// (the module's "Exact by degree"); each rung's reads, in [`LINE`]'s order,
 /// + then −.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the reverse's, the line and the multipliers"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "six reads and the rung's multipliers, a double a perturber, as the reverse's own finish"
@@ -733,11 +732,11 @@ pub fn second_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(us
 /// stencil's twice; along ẍ six by the odd stencil; then the curve along
 /// the orbital energies, analytic, which gives the class's norm and
 /// energy.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_second's, the two steps in the scratch's place"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the line's two tangents, as class_energy_second's"
 )]
@@ -918,21 +917,20 @@ fn sijrs_plan(counts: &Counts, width: usize) -> Result<Plan> {
 ///
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "sijrs_along's, both tangents in the direction's place"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "one slab's forward, its two tangents, its bar and the orbital energies' sums, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the curve's two tangents of the core and the virtual orbital energies"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "the orbital energies' rows and bars on the host, as the reverse's own Sijrs"
 )]
 #[track_caller]

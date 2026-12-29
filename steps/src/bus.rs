@@ -453,7 +453,7 @@ pub struct ResourcesTable {
 }
 
 impl Default for ResourcesTable {
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the config's default device list, one entry, made before any step"
     )]
@@ -1246,7 +1246,7 @@ impl MainBus {
             );
         }
         let written = res.device_cap_mib.map(|mib| mib << 20);
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "setup, the unbudgeted host phase: one written cap per GPU"
         )]

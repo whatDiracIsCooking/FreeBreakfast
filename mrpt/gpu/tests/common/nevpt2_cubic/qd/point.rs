@@ -61,7 +61,7 @@
 //!   part in the full layout), its orbital rows then every root's CI rows,
 //!   unweighted, solving nothing: what a minimum's gate reads.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -701,7 +701,7 @@ impl Step<Run<ProbeOutput, Weighting>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point, then each contraction's state, step by step"
     )]

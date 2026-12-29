@@ -15,7 +15,7 @@
 /// The reason every host wait in the rings carries, as `df_eri`'s.
 macro_rules! ring_wait {
     ($e:expr) => {{
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "a manager's ring waits on one ring buffer's copy before it reads or rewrites that ring buffer's host end (docs/gpu_layer.md, \"The runtime\")"
         )]

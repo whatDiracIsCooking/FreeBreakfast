@@ -4,11 +4,6 @@
 //! with its recorded bar, against the cases' table in `tests/data/README.md`.
 //! The host alone; the bytes are `tests/pytest/test_nevpt2_gradient_reference.py`'s.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host arrays: the shared helpers' and the cases' expectations"
-)]
-
 use crate::common;
 
 use common::nevpt2_hessian::{CASES, Quantity, Scheme, read};

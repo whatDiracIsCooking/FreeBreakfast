@@ -307,12 +307,10 @@ impl<'a> Hessian<'a> {
             && le!(host_len(n_mo, n_core, n_act), host.len()),
         "the store holds store_len and host host_len"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's pass, the orbitals, the integrals, the RDMs, the Fock and the store"
     )]
-    #[allow(clippy::too_many_lines, reason = "the build, piece by piece")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     #[track_caller]
     pub fn new<H>(
         manager: &'a EriManager,
@@ -389,12 +387,11 @@ impl<'a> Hessian<'a> {
             && le!(host_len_with_subspaces(pairs), host.len()),
         "the store holds store_len and host host_len_with_subspaces"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's pass, the orbitals, the integrals, the RDMs, the Fock and the store"
     )]
-    #[allow(clippy::too_many_lines, reason = "the build, piece by piece")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[expect(clippy::too_many_lines, reason = "the build, piece by piece")]
     #[track_caller]
     pub fn with_subspaces<H>(
         manager: &'a EriManager,
@@ -916,7 +913,7 @@ impl<'p> Point<'p> {
     /// term of X₂ the pass does not take into `x2`, and with a core the
     /// pass's left factors L₃ and L′ into `l3` and `lp`; `w` and `t` the
     /// gemms' scratch, T left in `t`.
-    #[allow(clippy::too_many_lines, reason = "the product, term by term")]
+    #[expect(clippy::too_many_lines, reason = "the product, term by term")]
     fn before(
         &self,
         gpu: &GpuResources,
@@ -1053,7 +1050,6 @@ impl<'p> Point<'p> {
     /// A column's product past its J/K calls: with a core, the calls'
     /// terms of G₃ and G₄ added to `x2`, `t` and `y` the gemms' scratch;
     /// then `H x = 2 (X₂ − X₂ᵀ)` packed into `out` through `kappa`'s place.
-    #[allow(clippy::too_many_lines, reason = "the product, term by term")]
     fn after(
         &self,
         gpu: &GpuResources,

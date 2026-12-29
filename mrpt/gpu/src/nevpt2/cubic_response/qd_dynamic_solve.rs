@@ -111,19 +111,19 @@ pub fn qd_dynamic_solve_scratch(
     "G is the pairs a root"
 )]
 #[debug_requires(le!(1, energies.len()), "a root")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_solve's, the weights' rows, G and the weights' function"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "z₀^A, p^Φ a coordinate, Y, then the Woodbury step and μ^A"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "qd_solve's point, b^A's three parts and the weights"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "the responses are held on the host, as qd_solve's"
@@ -367,7 +367,7 @@ fn woodbury_step(
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own host arrays, a few dozen doubles"
@@ -377,7 +377,7 @@ mod tests {
 
     /// A seeded SPD A over `n` rows, G over its first `count` rows, W′ᵀ,
     /// the right-hand side and v: the dense system's pieces.
-    #[allow(clippy::type_complexity, reason = "the system's five pieces")]
+    #[expect(clippy::type_complexity, reason = "the system's five pieces")]
     fn system(
         n: usize,
         count: usize,

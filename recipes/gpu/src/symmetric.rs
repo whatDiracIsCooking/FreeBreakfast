@@ -351,7 +351,7 @@ impl Eigensolver<'_> {
             ));
         };
         let read = gpu.stream().download(flag, &self.info)?;
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "a recipe reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]
@@ -370,7 +370,7 @@ impl Eigensolver<'_> {
         let read = stream
             .download(kept, &self.values)?
             .join(stream.download(flag, &self.info)?)?;
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "a recipe reading the spectrum its column count depends on (docs/gpu_layer.md, \"The runtime\")"
         )]

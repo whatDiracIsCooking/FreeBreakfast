@@ -41,11 +41,6 @@
 //! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases"). Not
 //! gated: the β → 0 limit equal to the equal-weight gradient.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

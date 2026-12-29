@@ -24,7 +24,7 @@
 //! ~1e-12, and the coupled solve's 1e-8 residual moves the Hylleraas
 //! value by its square over the kept range's conditioning, far under.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's reference and host checks, outside any step's body"
 )]

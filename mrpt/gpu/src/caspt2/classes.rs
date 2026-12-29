@@ -763,7 +763,7 @@ fn made_part<'m>(
 /// `a`, and the metric's intermediates of the state into `made`, from
 /// `of` (the state's) and `connected`, the functions `out` marks zero in
 /// both; `work` the builds' scratch ([`build_len`]).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, its two sources, its struck functions and its four tenants"
 )]
@@ -1018,7 +1018,7 @@ where
     "F^I is n_mo², where the class reads it"
 )]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, the state, the batch and the four tenants"
 )]
@@ -1074,7 +1074,7 @@ where
     "F^I is n_mo², where the class reads it"
 )]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, the state, the batch, the shifts and the four tenants"
 )]
@@ -1104,7 +1104,7 @@ where
 /// [`shifted_class_energy`]'s body, and beside its answer the class's λ
 /// (empty for Sijrs and a class with no perturber); its scratch is laid
 /// as [`class_scratch`] says, which [`paired`] reads after it.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, the state, the batch, the shifts and the four tenants"
 )]
@@ -1273,7 +1273,7 @@ where
     let mut correction = 0.0;
     let sigma = |d: f64| shift.sigma(d);
     let mut poles = Poles::new();
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "the class's amplitudes, returned whole; sized once"
     )]
@@ -1543,7 +1543,7 @@ impl Paired {
         (0..2).all(|b| z[b].len() == self.pairs(b) * self.lambda[b].len()),
         "each block holds m_± a pair"
     )]
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the coordinates it returns, sized once, as ClassEnergy's g is"
     )]
@@ -1571,7 +1571,7 @@ impl Paired {
     /// the ± blocks' covariant, which in their orthonormal bases is their
     /// coordinates: a per-tuple σ wraps as `σ_± = Tᵀ σ T`.
     #[debug_requires(s.len() == self.tuples() * self.m, "s holds m a tuple")]
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the coordinates it returns, sized once, as ClassEnergy's g is"
     )]
@@ -1668,14 +1668,9 @@ pub(crate) fn tuple_delta(class: Class, (ec, ev): (&[f64], &[f64]), t: usize) ->
     "dm1 is n_act², dm2 n_act⁴, and dm3, where the class reads it, n_act⁶"
 )]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, the state, the batch, the IPEA and the four tenants"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "the class's ± U, λ, T and amplitudes, returned whole as ClassEnergy's are; sized once"
 )]
 #[track_caller]
 pub fn paired<H, I>(
@@ -1706,11 +1701,11 @@ where
 /// ones, as [`paired`]'s (the coupled solve's right-hand side). Srs's
 /// and Sij's energy at an IPEA ε ≠ 0 is the ± blocks', and so is its E2
 /// unshifted: their per-tuple walk keeps PC's cut (the module's "IPEA").
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, the state, the batch, the shifts and the four tenants"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "the class's ± U, λ, T and amplitudes, returned whole as ClassEnergy's are; sized once"

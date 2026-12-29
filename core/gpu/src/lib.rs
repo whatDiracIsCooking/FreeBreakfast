@@ -39,8 +39,7 @@
 //! is not clean, and Miri never links, so it runs the budget's host-only
 //! cases in this crate (`docs/testing.md`, "Sanitizers").
 
-#[allow(non_camel_case_types, reason = "the C header's names, kept as written")]
-#[allow(
+#[expect(
     unused_imports,
     reason = "the generated file re-exports the whole shared launch vocabulary, of which \
               the runtime's launches use a part"

@@ -52,7 +52,7 @@
 //!
 //! [`fock::build`]: fb_mcscf::fock::build
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -482,7 +482,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, check by check")]
+    #[expect(clippy::too_many_lines, reason = "the probe, check by check")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run, Self>,

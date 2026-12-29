@@ -74,7 +74,7 @@
 //!   f3ca and f3ac, the value's and along the first two directions, within
 //!   1e-12 of the largest element (the same calls, so bitwise in fact).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -842,7 +842,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run, Self>,

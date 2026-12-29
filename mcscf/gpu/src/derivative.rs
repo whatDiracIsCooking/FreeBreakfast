@@ -693,7 +693,7 @@ struct Rows<'r> {
 /// Θ and H̃ rows from it. `roots` is the roots' host copy; `h_eff`
 /// `n_act²` of host work. [`Tenants::run`]'s coordinates and
 /// [`Tenants::field`]'s components alike.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the sigma and its tenants, the point, the perturbation's integrals and its rows"
 )]
@@ -818,7 +818,7 @@ impl Tenants<'_> {
             && eq!(w.len(), dims.n_aux * h.len()),
         "C is n_ao × n_mo, h and τ 3 s n_mo² and w 3 s n_aux n_mo²"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's pass, the run, its integrals and the three outputs"
     )]
@@ -954,12 +954,12 @@ impl Tenants<'_> {
             && fits_i32!((self.shape.m * self.shape.a).checked_mul(self.shape.a * self.shape.a)),
         "n_aux n_act n_mo, 3 s n_mo² and n_mo n_act³ are 32-bit extents"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the run, its integrals and the point"
     )]
-    #[allow(clippy::too_many_lines, reason = "the run, piece by piece")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[expect(clippy::too_many_lines, reason = "the run, piece by piece")]
+    #[expect(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     #[track_caller]
     pub fn run(
         &mut self,
@@ -1712,11 +1712,11 @@ impl Tenants<'_> {
             && fits_i32!((3 * self.shape.atoms * self.shape.m).checked_mul(self.shape.m)),
         "n_aux n_act n_mo and 3 s n_mo² are 32-bit extents"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the run, its integrals, the point and the rotation"
     )]
-    #[allow(clippy::too_many_lines, reason = "the rotation, piece by piece")]
+    #[expect(clippy::too_many_lines, reason = "the rotation, piece by piece")]
     #[track_caller]
     pub fn fock_rotated(
         &mut self,

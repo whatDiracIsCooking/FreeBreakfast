@@ -111,10 +111,6 @@ pub(super) fn directions(
         (Some(_), None) => k.max(first),
         _ => k.max(4),
     };
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a few widths, at most k, on the host"
-    )]
     let widths: Vec<usize> = (first..=last).collect();
     widest(&widths, (room, room), |w| {
         bytes(w).unwrap_or((usize::MAX, usize::MAX))
@@ -181,11 +177,11 @@ impl Product<'_> {
 /// [`sc_product_terms`]' (`Numerical` naming every refused pair), then
 /// SC's conditioning refusal ([`rounding`]), or
 /// [`pc_terms`]'; [`degenerate_pairs`]' and [`degenerate_terms`]'.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the product's operands, as the two contractions take them"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
 )]
@@ -278,13 +274,9 @@ pub(super) struct PcTerms<'l> {
 /// [`pc_hessian_product`]'s, as they stand (a pole among them, its kind
 /// and message unchanged); [`lift_refusal`]'s; a gemm's or a read's
 /// failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc_hessian_product's, the stacks in place of the directions"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the product's operands, as it takes them"
 )]
 fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
@@ -349,7 +341,7 @@ fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
         let least = (got.lifts.iter()).fold(f64::INFINITY, |l, lifts| l.min(lifts[c].step));
         lift_step[c] = least.is_finite().then_some(least);
     }
-    #[allow(clippy::disallowed_macros, reason = "the pairs' part, k² on the host")]
+    #[expect(clippy::disallowed_macros, reason = "the pairs' part, k² on the host")]
     let degenerate = vec![0.0; k * k];
     Ok(PcTerms {
         hvp,

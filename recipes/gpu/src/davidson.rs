@@ -520,10 +520,6 @@ impl Davidson {
             h_info,
             h_one: Some(scratch.pinned(GPU0, self.h_one)),
             projected: {
-                #[allow(
-                    clippy::disallowed_macros,
-                    reason = "the projected problem's host copy, subspace² + subspace doubles"
-                )]
                 let projected = vec![0.0; self.subspace * (self.subspace + 1)];
                 projected
             },
@@ -586,11 +582,11 @@ impl Eigensolver<'_> {
          caller's column"
     )]
     #[debug_requires(self.hessenberg.is_none(), "the layout is Davidson::new's")]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the problem, its start, its stop, its results and its operator"
     )]
-    #[allow(clippy::too_many_lines, reason = "the iteration, turn for turn")]
+    #[expect(clippy::too_many_lines, reason = "the iteration, turn for turn")]
     pub fn solve<'p>(
         &mut self,
         held: &mut Held<'_>,
@@ -648,10 +644,6 @@ impl Eigensolver<'_> {
         // In range: `new` refused an n × subspace past i32, and k, m and the
         // new block are at most the subspace.
         let ni = n as i32;
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "the corrections' Gram matrix and its transform, at most k² doubles each"
-        )]
         let (mut gram, mut basis) = (vec![0.0; lk * lk], vec![0.0; lk * lk]);
 
         // The 1.0 goes up at the run's first solve from a tenant nothing
@@ -709,10 +701,6 @@ impl Eigensolver<'_> {
                 h = turn_read!(read)?;
                 gram[..k0 * k0].copy_from_slice(&h[at_s..at_s + k0 * k0]);
                 let diagonal: Vec<f64> = (0..k0).map(|j| gram[j + k0 * j]).collect();
-                #[allow(
-                    clippy::disallowed_macros,
-                    reason = "the start's open residuals, k doubles"
-                )]
                 let open = vec![f64::INFINITY; k0];
                 let (candidates, kept) = new_block(
                     (&gram[..k0 * k0], &diagonal, &open),
@@ -744,10 +732,6 @@ impl Eigensolver<'_> {
             }
         };
         let (ki, nk) = (k as i32, n * k);
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "per pair, its λ, ‖r‖² and ‖t‖²: 3 k doubles"
-        )]
         let (mut lambda, mut r2, mut t2, mut norms) =
             (vec![0.0; k], vec![0.0; k], vec![0.0; k], vec![0.0; k]);
 
@@ -1226,10 +1210,6 @@ fn new_block(
     if c == 0 {
         return (candidates, 0);
     }
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "the candidates' Gram matrix, at most k²"
-    )]
     let mut normalized = vec![0.0; c * c];
     for (q, &jq) in candidates.iter().enumerate() {
         for (p, &jp) in candidates.iter().enumerate() {

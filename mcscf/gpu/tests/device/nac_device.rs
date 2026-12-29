@@ -74,7 +74,7 @@
 //! about a seeded (T, D^X). Both are linear in (T, D^X), so the stencil is
 //! exact and the bar, 1e-12 of the tangent's largest element, is rounding.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -936,7 +936,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run, Self>,
@@ -1621,7 +1621,7 @@ fn total(s: &Shared, got: &Evaluated) -> Vec<f64> {
 }
 
 /// Every check of the module's list.
-#[allow(clippy::too_many_lines, reason = "the module's list, check by check")]
+#[expect(clippy::too_many_lines, reason = "the module's list, check by check")]
 fn check(plan: &Plan<Run>) {
     let s = &plan.bus().shared;
     let r = &s.reference;

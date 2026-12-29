@@ -38,11 +38,6 @@
 //! before writing it, or allocates on the plain heap, fails here. Well
 //! under a second of the step on an RTX A6000.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

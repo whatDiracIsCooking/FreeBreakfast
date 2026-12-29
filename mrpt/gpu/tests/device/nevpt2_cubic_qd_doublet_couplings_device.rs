@@ -10,11 +10,6 @@
 //! Slow: `the_qd_doublet_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point`
 //! is its fast representative.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use crate::common;
 use crate::common::nevpt2_cubic::straight::SEEDS;
 use crate::nevpt2_cubic_qd_unequal_couplings_device::{

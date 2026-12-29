@@ -52,7 +52,7 @@
 //! (`docs/measured/hessian.md`, "Deep contractions"); the water's, 0.6 s, is its
 //! family's representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own ledger and host arrays, outside any step's body; it reads its result back, the harness waits"

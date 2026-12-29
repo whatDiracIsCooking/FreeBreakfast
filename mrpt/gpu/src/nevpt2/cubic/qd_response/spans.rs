@@ -103,7 +103,7 @@ impl Spans {
     /// `Unsupported` past a 32-bit extent, or where not one
     /// coordinate's product or not one line of the body fits `room`; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, the
     /// scratch queries' and [`qd_body::Spans::new`]'s.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the tenants in the region's order, the widths first"
     )]
@@ -136,10 +136,6 @@ impl Spans {
             None => qd_sc_hessian_product_scratch(f, &sigma, r, w, BATCH),
             Some(pc) => qd_pc_hessian_product_scratch(f, &sigma, r, w, (BATCH, pc.lwork)),
         };
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a few widths, at most k, on the host"
-        )]
         let widths: Vec<usize> = (1..=k.max(1)).collect();
         let width = widest(&widths, (room, room), |w| {
             product(w).map_or((usize::MAX, usize::MAX), |(d, p, _)| {
@@ -203,7 +199,6 @@ impl Spans {
         let adjoint = [m2, qm2, ny, a * a].map(|l| device.span(l));
         let (arrays, bars) = qd_adjoint::arrays_len(f, r);
         let arrays = [arrays, bars].map(|l| device.span(l));
-        #[allow(clippy::disallowed_methods, reason = "a root's spans, a few of them")]
         let roots = (0..r)
             .map(|_| {
                 (
@@ -222,7 +217,6 @@ impl Spans {
         // The body's product's lines, the most whose body fits the room,
         // every line in one chunk where it can.
         let all = x * x;
-        #[allow(clippy::disallowed_methods, reason = "a few line counts on the host")]
         let counts: Vec<usize> = (0..usize::BITS)
             .map(|b| 1_usize << b)
             .take_while(|&l| l < all)

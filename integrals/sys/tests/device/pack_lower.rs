@@ -5,7 +5,7 @@
 //! device; and the safe call's length contracts, refused before anything
 //! is enqueued. Its unpack's cases are `fb-core-gpu`'s, beside the kernel.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

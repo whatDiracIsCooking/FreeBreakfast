@@ -544,7 +544,7 @@ pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize
     "every given entry's dm1 and δ are n_act², its dm2 n_act⁴ and its h1e_v_sr and h1e_v_si \
      n_virt n_act and n_act n_core"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the blocks, the pairs and kets, T, the batch, the two tenants and the result"
 )]
@@ -669,7 +669,7 @@ fn n_mo(c: &Counts) -> usize {
 /// An SC class's every live state's W into the head of `region`, `ns`
 /// blocks: the one-body term over the whole `h1e_v`, then the class's
 /// slabs `step` rows at a time against ρ. Enqueue-only.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, its blocks, the shared entry, the states and the region"
 )]
@@ -887,7 +887,7 @@ fn s1_len(class: Class, c: &Counts) -> Result<usize> {
     "every given entry's dm1 and δ are n_act² and its dm2 n_act⁴"
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the blocks, the pairs, T, the batch and floor, the four tenants and the result"
 )]
@@ -938,7 +938,7 @@ where
     "every given entry's dm1 and δ are n_act² and its dm2 n_act⁴"
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc_pt2_transition_density's and the span"
 )]
@@ -979,11 +979,10 @@ where
 
 /// [`pc_pt2_transition_density`]'s body, each class's U in `span` when it
 /// is given ([`pc_pt2_transition_density_into`]).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc_pt2_transition_density's, the span and its tenants"
 )]
-#[allow(clippy::type_complexity, reason = "the walks' four tenants")]
 #[track_caller]
 fn pc_density<H, I, S, F>(
     gpu: &GpuResources,
@@ -1203,7 +1202,7 @@ fn s1_of(
     "every given entry's dm1 and δ are n_act² and its dm2 n_act⁴"
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "the blocks, the pairs, h, T, the batch and floor, the four tenants and the result"
@@ -1548,7 +1547,7 @@ pub fn pair(
         && eq!(motion.0.len(), motion.1.len()),
     "the numerator, the CSF terms and the total n_atom × 3, a matrix a piece"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "each pass's four arrays, as the CASSCF's df_gradient's output hands them"
 )]
@@ -1600,7 +1599,7 @@ pub fn coupling(
         && eq!(summed.1.2.len(), into.1.2.len()),
     "the summed piece holds h_PQ's Z, z, Θ, pair matrix and mix"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the summed piece's five multipliers, and h_PQ's, as the pass takes them"
 )]

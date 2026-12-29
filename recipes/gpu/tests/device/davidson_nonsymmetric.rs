@@ -27,9 +27,8 @@
 //! `i ≠ j`, zero for the exact pairs, is at most about `2e-8` of unit
 //! vectors: the bar 1e-7.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
-    clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 

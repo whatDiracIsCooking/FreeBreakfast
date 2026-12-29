@@ -18,9 +18,8 @@
 //! Slow: `the_qd_dynamic_straight_guard_fails_on_a_changed_point` is its
 //! fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

@@ -39,7 +39,7 @@ use crate::{fb_ci_precondition, fb_ci_spin_diagonal, fb_ci_spin_square};
         && le!(rows_over(symmetric, alpha, beta, restricted.then_some(0)) * k, y.len()),
     "x and y hold the k vectors"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn spin_square(
     gpu: &GpuResources,

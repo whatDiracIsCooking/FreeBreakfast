@@ -235,7 +235,7 @@ impl Eigen<'_> {
 
     /// `x ← x (xᵀ S x)^-1/2`, Löwdin's, over the `n × r` `x`, `sx` and
     /// `out` `n × r` scratch.
-    #[allow(clippy::too_many_arguments, reason = "the operands and their scratch")]
+    #[expect(clippy::too_many_arguments, reason = "the operands and their scratch")]
     fn lowdin(
         &mut self,
         (gpu, inverse_sqrt): (&GpuResources, InverseSqrt<'_>),
@@ -268,8 +268,8 @@ impl Eigen<'_> {
 /// # Errors
 /// An enqueue's or a copy's failure; `Numerical` for a MINAO function of
 /// no norm, or an eigensolve that did not converge.
-#[allow(clippy::too_many_arguments, reason = "the construction's operands")]
-#[allow(clippy::too_many_lines, reason = "one construction, gemm by gemm")]
+#[expect(clippy::too_many_arguments, reason = "the construction's operands")]
+#[expect(clippy::too_many_lines, reason = "one construction, gemm by gemm")]
 pub fn intrinsic_atomic_orbitals<'l>(
     (gpu, inverse_sqrt): (&GpuResources, InverseSqrt<'_>),
     pool: &HostPool,

@@ -1,7 +1,7 @@
 //! `diis_solve`, the bordered DIIS solve on GPU 0: the coefficients of two
 //! orthogonal residuals, and a singular subspace's unit selector.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

@@ -25,7 +25,7 @@
 //! Slow: `the_qd_unequal_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`
 //! is its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -147,7 +147,7 @@ fn the_qd_unequal_closed_form_at_the_point_is_the_lagrangians() {
 /// `qd_unequal_zc.json`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the widths, the ladder, its checks, then the files, in order"
 )]

@@ -22,7 +22,7 @@
 //! against the host's dense sum and twice the unmixed walk, are this crate's
 //! `tests/ladder_device.rs`'.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own fixture and host arrays; it reads its results back, the harness waits"

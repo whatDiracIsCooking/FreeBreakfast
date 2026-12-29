@@ -37,7 +37,7 @@ const ROUNDING: f64 = 1e-7;
 /// `Numerical` where a root's ρ is past 1e-7, naming the worst root, its
 /// class, perturber, N and ρ, every reported root's ρ beside it, and
 /// saying to use PC.
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "a bound a root, a few doubles on the host"
 )]

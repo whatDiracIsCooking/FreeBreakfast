@@ -39,7 +39,7 @@
 //! The outputs start as NaN, so an element the call did not write fails
 //! every case.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

@@ -43,11 +43,11 @@ use crate::steps::GPU0;
 /// # Errors
 /// [`qd_pc_uniform_hessian_product`]'s, [`pairing`]'s, and
 /// [`lift_refusal`]'s `Numerical`, naming the QD state.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the product's, the stacks in place of the directions, and the pairing's"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
 )]
@@ -108,10 +108,6 @@ pub(super) fn qd_pc_uniform_product<'h, D: DeviceSliceMut<f64>>(
 /// # Errors
 /// `Unsupported` for an extent past the BLAS's 32-bit dispatch; a gemm's
 /// or a read's failure.
-#[allow(
-    clippy::type_complexity,
-    reason = "the stacks and the two tenants, as the product left them"
-)]
 pub(super) fn pairing(
     held: &mut Held<'_>,
     (products, paired): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
@@ -172,7 +168,7 @@ pub(super) fn terms(
         .collect();
     let energy = (w.iter().zip(walked)).map(|(w, e)| w * e.total).sum();
     let k = hvp.len().isqrt();
-    #[allow(clippy::disallowed_macros, reason = "the pairs' part, k² on the host")]
+    #[expect(clippy::disallowed_macros, reason = "the pairs' part, k² on the host")]
     let degenerate = vec![0.0; k * k];
     let terms = QdTerms {
         hvp,

@@ -189,7 +189,7 @@ pub fn taken_pairs(eps: &[f64]) -> Vec<[usize; 2]> {
     let mut order: Vec<usize> = (0..eps.len()).collect();
     order.sort_by(|&a, &b| eps[a].total_cmp(&eps[b]));
     let mut close: Vec<(f64, usize, usize)> = Vec::new();
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "two flags an orbital of one block"
     )]
@@ -491,7 +491,7 @@ fn one_index(
     "the stacks are the run's"
 )]
 #[debug_requires(le!(1, f.counts.act), "an active space")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the run's integrals and columns, and the three stacks"
 )]
@@ -646,7 +646,7 @@ fn nonredundant(
 /// [`kappa_oo`] from f's blocks `value_f` at the point and their changes
 /// `along_f`, up in one copy into `koo` (`n_mo²` a coordinate), its
 /// transform onto `h_dot` and `b_dot`, and `kappa` the total, through `t`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, f's blocks, the rule, the three stacks and the two scratches"
 )]
@@ -982,15 +982,15 @@ fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     "the stacks are the run's"
 )]
 #[debug_requires(le!(1, f.counts.act), "an active space")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the roots, the run's integrals and columns, and the four stacks"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the checks, then the three steps in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "λ^x's three parts and the weight slot, as the builders' tangent takes the slot"
 )]

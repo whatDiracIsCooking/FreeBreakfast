@@ -93,7 +93,7 @@ pub(in crate::steps) struct Prelude<'l> {
 ///
 /// # Errors
 /// [`Pairs::new`]'s, the active space's, the RDMs' and the Fock's.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the orbitals and their counts, as the step's first pass takes them"
 )]
@@ -207,7 +207,7 @@ pub(in crate::steps) fn download<'s>(
 ///
 /// # Errors
 /// The combination's, [`download`]'s.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the solution and the Fock's, as the step's first pass takes them"
 )]
@@ -276,7 +276,7 @@ pub(super) fn pieces<'s>(
 ///
 /// # Errors
 /// The matrix's, a copy's or a read's failure.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the roots and the orbitals with their counts, spelled out once"
 )]

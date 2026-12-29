@@ -30,9 +30,8 @@
 //!   with it; [`third_dynamic`] and [`rounding_dynamic`] over them, the
 //!   weights' term's rounding 64 ε Σ_r |μ_r| (1 + Σ_s |W′_rs| |E_s|).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

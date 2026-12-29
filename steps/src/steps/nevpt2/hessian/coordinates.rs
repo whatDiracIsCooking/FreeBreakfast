@@ -77,7 +77,7 @@ pub(in crate::steps::nevpt2) fn projector(shared: &Shared) -> Option<Vec<f64>> {
 /// in place: either order, as Π is symmetric.
 pub(super) fn project(pi: &[f64], p: &mut [f64]) {
     let x = pi.len().isqrt();
-    #[allow(clippy::disallowed_macros, reason = "Π P, x × x on the host")]
+    #[expect(clippy::disallowed_macros, reason = "Π P, x × x on the host")]
     let mut pp = vec![0.0; x * x];
     for i in 0..x {
         for j in 0..x {
@@ -154,7 +154,7 @@ pub(super) struct Cartesian<'a> {
 /// pair SC refuses, naming the Cartesian), in a QD cubic's run
 /// [`rotations`]' (`Numerical` for a θ past 1 per bohr), the gemms', the
 /// zeros' and the unpacks' failures.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager's pass, the point, the Cartesians, Q, the run's spans and the stacks"
 )]

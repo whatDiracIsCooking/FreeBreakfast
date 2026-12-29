@@ -51,7 +51,7 @@
 //! gate. The generator, `writes_the_difference_references`, is seven
 //! energy chains, the centre and ±h, ±2h, ±4h, about 2 s in release.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's reference and host checks, outside any step's body"
 )]

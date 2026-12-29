@@ -13,7 +13,7 @@
 //! integrals and sums through PySCF's own `absorb_h1e`, roundoff of the
 //! two codes' different intermediates on numbers of order ten.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"

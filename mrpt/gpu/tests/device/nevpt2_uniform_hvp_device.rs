@@ -46,9 +46,8 @@
 //!   1 product against `class_energy_hvp_at` is printed, not gated, at
 //!   floor 0 without the rotation and at the raised floor with it.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
@@ -320,10 +319,6 @@ fn base_walk(
 
 /// The product's call of `class` at `p` along `(d, dh)` from `base`: its
 /// result, and the bars and h̄ it gave.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the point, the model space, the direction and the switches"
-)]
 fn product(
     budget: &Budget<'_>,
     gpu: &GpuResources,
@@ -422,7 +417,7 @@ fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_at_a_raised_fl
 /// ⟨b, H a⟩, and ⟨a, H a⟩ against the second difference of ⟨W̄, C⟩ at
 /// `step`, Sir's at `sir_step`, each class's kept count against `n d`
 /// stated.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the lines, then per class its base walk, its stencil, its two products and the checks"
 )]

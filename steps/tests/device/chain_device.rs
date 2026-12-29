@@ -17,7 +17,7 @@
 //! One run each. A slow case (`docs/testing.md`, "Slow cases") says so in
 //! its own comment and returns at once under `FREE_BREAKFAST_FAST_TESTS`.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's case lists and host reference, outside any step's body"
 )]

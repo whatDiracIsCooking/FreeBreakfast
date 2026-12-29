@@ -44,7 +44,7 @@
 //!   five-point stencil at max |ε K(Z)| = 0.1, exact for F and H, of
 //!   degree four in C, to rounding.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -567,7 +567,7 @@ impl Bufs {
 
     /// L_x at the job's point (the module's doc), or with `only` one of
     /// L's terms' share (`QdTerms::all`'s order less L).
-    #[allow(clippy::too_many_lines, reason = "L_x, term by term")]
+    #[expect(clippy::too_many_lines, reason = "L_x, term by term")]
     fn gradient(
         &mut self,
         s: &Shared<Job>,

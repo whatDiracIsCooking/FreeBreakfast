@@ -26,9 +26,8 @@
 //! take them ([`Pass::new`] first), and the manager is made at
 //! [`Pass::demands`]' least, the widened store's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -240,11 +239,10 @@ impl Pass {
     /// `functional`'s nuclear gradient at the multipliers `(z_o, z_c,
     /// theta)` on the host (Θ every pair r < s), plus ½ G\[`motion`\] for a
     /// basis-motion matrix (`n_ao²`, column-major): `n_atom × 3`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the pass's tenants, the point, the functional and its multipliers"
     )]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     pub fn gradient<E>(
         &mut self,
         tenants: &mut gradient::Tenants<'_>,
@@ -367,11 +365,11 @@ impl Pass {
     /// the rest of [`Pass::host`]'s: an adjoint is its mix, ζ's pair
     /// matrix, its extra MO adjoint and its `(z_o, z_c, Θ)` on the host;
     /// F^I, ppaa and papa the point's own.
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "an adjoint's with_adjoint arguments"
     )]
-    #[allow(clippy::too_many_lines, reason = "the two ways, side by side")]
+    #[expect(clippy::too_many_lines, reason = "the two ways, side by side")]
     pub fn raw<E>(
         &mut self,
         tenants: &mut gradient::Tenants<'_>,

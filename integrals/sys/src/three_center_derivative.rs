@@ -82,7 +82,7 @@ const KERNEL: &str = "fb_three_center_derivative_class";
 /// range not inside `[0, n_aux_rec]`, or a shell's spherical block not
 /// inside `x`'s `n_ao` or `n_blk`, or cut by the window `rows`, naming the
 /// kernel and the cell, before anything is enqueued.
-#[allow(clippy::too_many_arguments, reason = "the kernel's arguments")]
+#[expect(clippy::too_many_arguments, reason = "the kernel's arguments")]
 #[requires(
     le!(1, n_rec) && fits_i32!(n_rec),
     "fb_three_center_derivative_class: n_rec is a positive i32"

@@ -104,7 +104,7 @@
 //! representative; the cc-pVTZ water and the ZnH2 are slow cases
 //! (`docs/testing.md`, "Slow cases").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own ledger and host arrays, outside any step's body; it reads its result back, the harness waits"

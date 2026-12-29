@@ -2,11 +2,10 @@
 //! checks, a real ledger for the buffers, a copy each way, and the cases'
 //! random numbers.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
-#![allow(dead_code, reason = "each test binary uses its own part")]
 
 use std::sync::Mutex;
 

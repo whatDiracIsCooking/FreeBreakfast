@@ -279,11 +279,11 @@ use fb_core_gpu::device::{OP_N, OP_T};
     }),
     "each tangent's fields and blocks are their inputs' lengths"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_hvp_at's, the line in the direction's place"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the line's two tangents, each as class_energy_hvp's direction"
 )]
@@ -396,19 +396,19 @@ where
     }),
     "each bra's tangents' RDMs are its entry's lengths"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_couplings_hvp_at's, the line in the direction's place"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the ket and its bras, and the line's two tangents of each"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the rows the walks carry when the held set has no pool, as pc_hvp's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the one body: the rungs, the builds, the solve and the multipliers' walks"
 )]
@@ -1622,17 +1622,13 @@ impl<H> Rows<H> for Multiplied<'_> {
 /// into `held`, [`shift`]'s layout over `lens`, the ket's whole and each
 /// bra's first [`ENTRY`] fields after it: the walk's bars onto `bars`,
 /// `pair_bars` and Λ.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "couplings_walk's, the tangent and the shifted entries in the inputs' place"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the ket and its bras, and the tangent of each"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "each bra's moved orbital energies and its entry, n_core and n_virt long a bra"
 )]
 #[track_caller]
 fn walk_at<B, D, H, I>(
@@ -1736,11 +1732,7 @@ where
 /// m`), V̈'s blocks `Q̈ = Vᵀ V̈` into `q_ddot` (`d × d`), through the tiles
 /// `t0` and `t1` of `d²`; it returns σ̈.
 #[debug_requires(le!(1, sp.nd), "the cut drops a mode")]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the divided differences and σ̈ on the host, nd × m and d"
-)]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "span_turn's, the span and its first order in its place"
 )]
@@ -1878,15 +1870,11 @@ fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// `d²`.
 #[debug_requires(le!(1, sp.nd), "the cut drops a mode")]
 #[debug_requires(le!(sp.nd, sp.gap.len()), "the cut keeps a mode")]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "Ψ, Ψ̇, X and Ẋ's divided differences on the host, nd × m each"
-)]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "span_bar_dot's, the line's second tangent and Q̈ beside it"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the one body: R′, Ġ, the four divided differences and Ÿ's blocks"
 )]

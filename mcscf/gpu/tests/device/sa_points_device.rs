@@ -17,8 +17,7 @@
 //! energies agree to [`ENERGY_BAR`]. Every case over a committed point
 //! keeps the solve's assert, so the gate holds the files too.
 
-#![allow(
-    clippy::disallowed_macros,
+#![expect(
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]

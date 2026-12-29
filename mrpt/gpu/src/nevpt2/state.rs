@@ -236,7 +236,7 @@ impl Spans {
         le!(n_frozen, n_core) && le!(n_core + n_act, dims.n_ao),
         "the frozen core is the core's, the spaces the orbitals'"
     )]
-    #[allow(clippy::too_many_lines, reason = "one span a tenant")]
+    #[expect(clippy::too_many_lines, reason = "one span a tenant")]
     pub fn new(
         device: &mut Layout,
         pinned: &mut Layout,
@@ -612,8 +612,6 @@ impl Tenants<'_> {
     ///
     /// # Panics
     /// If an earlier read failed, which took a host end with it.
-    #[allow(clippy::too_many_lines, reason = "the module's stages, in order")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     #[debug_requires(
         eq!(results.correlation.len(), self.spans.shape.roots)
             && eq!(results.classes.len(), 8 * self.spans.shape.roots)
@@ -692,8 +690,8 @@ impl Tenants<'_> {
 
     /// [`Self::roots`]' and [`Self::quasi_degenerate`]'s body: QD's where
     /// `qd` holds its weights, energies and results.
-    #[allow(clippy::too_many_lines, reason = "the module's stages, in order")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[expect(clippy::too_many_lines, reason = "the module's stages, in order")]
+    #[expect(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     fn run(
         self,
         reference: &Reference<'_>,
@@ -1332,7 +1330,6 @@ impl Coupled {
     /// [`super::qd::pc_effective_hamiltonian`] (where `pc`) of `pairs`, at
     /// the walks' widest batch and PC's floor 0, with `kets` passed back
     /// off the diagonal.
-    #[allow(clippy::type_complexity, reason = "the calls' own operands")]
     fn of<H, I>(
         pc: bool,
         gpu: &fb_core_gpu::device::GpuResources,

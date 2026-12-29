@@ -17,9 +17,8 @@
 //!   the step and the CASSCF from it, and the loaded group is the
 //!   writer's bitwise.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own configs, plans and host checks, outside any step's body; the harness waits"
 )]
 

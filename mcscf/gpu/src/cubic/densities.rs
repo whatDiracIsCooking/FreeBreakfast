@@ -141,7 +141,7 @@ impl<'a> FirstOrder<'a> {
     ///
     /// # Panics
     /// As `rotated`'s and `build`'s.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the spaces, the fit, the store and where each piece goes"
     )]

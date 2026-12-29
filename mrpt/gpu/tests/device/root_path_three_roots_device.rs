@@ -33,9 +33,8 @@
 //! A slow case, which returns at once under `FREE_BREAKFAST_FAST_TESTS`
 //! (`docs/testing.md`, "Slow cases").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

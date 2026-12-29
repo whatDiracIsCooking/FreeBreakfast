@@ -384,7 +384,7 @@ impl Step<MainBus> for Mp2ResponseStep {
             .join(stream.download(scratch.pinned(GPU0, t.h_p_ao), &p_ao)?)?
             .join(stream.download(scratch.pinned(GPU0, t.h_w_ao), &w_ao)?)?
             .join(stream.download(scratch.pinned(GPU0, t.h_g_z), &system.sums[0])?)?;
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the mp2_response step reads z, the relaxed density and W on the host, its Output, after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]

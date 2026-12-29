@@ -65,9 +65,8 @@
 //!
 //! Slow: the point's plan and this one.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -130,7 +129,7 @@ const GROUP_FLOOR: f64 = 4e-6;
 /// Check (a) (the module's doc), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the fixtures, then each triple's sum"
 )]
@@ -356,7 +355,7 @@ fn the_qd_casscf_side_is_the_whole_paths_at_equal_weights_pc() {
 /// Check (a) of the whole side and of the Lagrangian's group at equal
 /// weights, with their controls (the module's doc), under
 /// [`CONTRACTIONS`]' `k`.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the fixtures, then each triple's sum, its group and the controls"
 )]

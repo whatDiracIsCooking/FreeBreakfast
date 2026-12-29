@@ -334,7 +334,7 @@ impl Solver<'_> {
             && le!(self.n * residuals.len(), x.len()),
         "a column and at most k, b and x hold them, diagonal one"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, its stop, its result and its operator"
     )]
@@ -417,7 +417,7 @@ impl Solver<'_> {
         "a deflation takes the layout's, its spaces hold every group's, a harvest's counts every \
          group's, and each column's group is one"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, its stop, its result and its operator"
     )]
@@ -455,11 +455,11 @@ impl Solver<'_> {
     /// made after the last sweep, and `residuals` take the recurrence's
     /// `‖r‖` (the flexible solve's preconditioner, the module's
     /// "Flexible").
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, its stop, its result and its operator"
     )]
-    #[allow(clippy::too_many_lines, reason = "the recurrence, turn for turn")]
+    #[expect(clippy::too_many_lines, reason = "the recurrence, turn for turn")]
     fn recurrence(
         &mut self,
         held: &mut Held<'_>,
@@ -502,25 +502,13 @@ impl Solver<'_> {
             .expect("the 1.0's host end is home: no earlier read failed");
         // In range: `new` refused an n k past i32, and k is at most its.
         let (ni, ki, nk) = (n as i32, k as i32, n * k);
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "per column of the batch, ‖r‖ and r·s: 2 k doubles"
-        )]
         let (mut norm, mut rs) = (vec![0.0; k], vec![0.0; k]);
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the batch's column indices, k of them"
-        )]
         let mut active = Vec::with_capacity(k);
         active.extend(0..k);
         let m_of = (diagonal, of);
         // Each column's α and β, host scalars the recurrence already
         // reads, kept for its Ritz values when they are said.
         let ritz = ritz && log::log_enabled!(log::Level::Debug);
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "debug only: per column, its α and β, two per sweep"
-        )]
         let mut lanczos: Vec<(Vec<f64>, Vec<f64>)> =
             vec![(Vec::new(), Vec::new()); if ritz { k } else { 0 }];
 
@@ -601,10 +589,6 @@ impl Solver<'_> {
         }
 
         // ‖b‖ of each column, which the fp32 phase's bound ρ scales.
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "per column of the batch, ‖b‖: k doubles"
-        )]
         let b_norm = norm.clone();
         let mut fp32 = fp32_until.is_some();
         let rho = fp32_until.unwrap_or(0.0);
@@ -909,10 +893,6 @@ struct Window {
 impl Window {
     fn new(column: usize, m: usize) -> Window {
         let size = WINDOW * m;
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "a harvest's projected A, (3m)² doubles a group"
-        )]
         let t = vec![0.0; size * size];
         Window {
             column,
@@ -1004,10 +984,6 @@ impl Harvest<'_, '_, '_> {
         // the window without its newest vector, orthonormal, as its basis.
         let (whole, _) = smallest(&window.t, order, order, m);
         let (before, _) = smallest(&window.t, order, order - 1, m);
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a restart's 2m coefficient columns of order 3m"
-        )]
         let mut q: Vec<Vec<f64>> = Vec::with_capacity(2 * m);
         for mut v in whole.into_iter().chain(before) {
             v.resize(order, 0.0);
@@ -1022,10 +998,6 @@ impl Harvest<'_, '_, '_> {
             }
         }
         let kept = q.len();
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "a restart's coefficients and projected A, of order 3m"
-        )]
         let (mut coefficients, mut t) = (vec![0.0; order * kept], vec![0.0; order * order]);
         for (c, v) in q.iter().enumerate() {
             coefficients[c * order..][..order].copy_from_slice(v);
@@ -1095,10 +1067,6 @@ impl Harvest<'_, '_, '_> {
                     .collect::<Vec<_>>()
                     .join(", ")
             );
-            #[allow(
-                clippy::disallowed_macros,
-                reason = "the harvest's m coefficient columns of order 3m"
-            )]
             let mut y = vec![0.0; window.size * m];
             for (c, v) in vectors.iter().enumerate() {
                 y[c * window.size..][..window.size].copy_from_slice(&v[..window.size]);
@@ -1149,10 +1117,6 @@ fn combine(
 /// the `order`-square column-major `t`: each vector `size` long, and the
 /// values ascending.
 fn smallest(t: &[f64], order: usize, size: usize, count: usize) -> (Vec<Vec<f64>>, Vec<f64>) {
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "a window's block and its rotations, of order 3m"
-    )]
     let (mut a, mut vectors) = (vec![0.0; size * size], vec![0.0; size * size]);
     for c in 0..size {
         a[c * size..][..size].copy_from_slice(&t[c * order..][..size]);
@@ -1298,10 +1262,6 @@ fn deflate(
 /// under 1e-14 of the largest diagonal: not positive definite to
 /// rounding.
 fn spd_inverse(e: &mut [f64], m: usize) -> bool {
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "the m × m factor and inverse, m a deflation's few vectors"
-    )]
     let (mut l, mut inverse) = (vec![0.0; m * m], vec![0.0; m * m]);
     let largest = (0..m).fold(0.0_f64, |a, i| a.max(e[i + m * i]));
     for j in 0..m {
@@ -1344,10 +1304,6 @@ fn spd_inverse(e: &mut [f64], m: usize) -> bool {
 /// convergence rests on. Host scalars alone: no product.
 fn ritz_values(alphas: &[f64], betas: &[f64]) -> Vec<f64> {
     let s = alphas.len().min(betas.len() + 1);
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "debug only: the s × s tridiagonal and its rotations"
-    )]
     let (mut t, mut vectors) = (vec![0.0; s * s], vec![0.0; s * s]);
     for i in 0..s {
         t[i + s * i] = 1.0 / alphas[i];

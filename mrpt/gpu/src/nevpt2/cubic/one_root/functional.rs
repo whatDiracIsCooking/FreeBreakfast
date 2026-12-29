@@ -153,11 +153,11 @@ pub struct Tenants<'a> {
         && eq!(into.3.len(), into.1.len()),
     "the parts are one size"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "n_parts' arguments, then the root's tables, z^c and the ends, each once"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the stacks and the parts, spelled out once"
 )]
@@ -254,7 +254,7 @@ where
         (l, y)
     };
     let (ml, mb) = (h_bar.len(), lambda.len());
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "one coordinate's n² block on the host"
     )]

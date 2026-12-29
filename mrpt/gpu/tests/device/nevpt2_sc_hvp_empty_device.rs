@@ -34,8 +34,7 @@
 //!   every perturber is populated, the walk with a partner and without one
 //!   give the same bars to the last bit, and an empty report.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -134,7 +133,7 @@ fn walk(
 
 /// `sc_effective_hamiltonian_hvp_partnered` at `p` as one state at W = 1
 /// along `d` with `partner`, and its bars.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the partnered call's result beside the bars"
 )]

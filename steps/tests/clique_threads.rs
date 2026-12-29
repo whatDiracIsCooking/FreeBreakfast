@@ -12,7 +12,7 @@
 //! clique and after it. The baseline is taken after a run on each device
 //! alone, which makes every context and no clique.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's device lists, outside any step's body"
 )]

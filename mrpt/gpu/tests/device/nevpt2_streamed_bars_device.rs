@@ -37,8 +37,7 @@
 //! element, three runs or more within 1.0e-16, h2e's adjoint bit for bit;
 //! 5 s.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]

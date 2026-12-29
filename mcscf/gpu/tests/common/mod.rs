@@ -4,15 +4,10 @@
 //! manager's locks ([`lock_eri_and_every_gpu`]), and the NEVPT2 Hessian's
 //! carried references, files alone ([`nevpt2_hessian`]).
 
-#![allow(
+#![expect(
     dead_code,
     unused_imports,
     reason = "each test binary uses its own part of the shared helpers"
-)]
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
 use fb_core_gpu::budget::{Budget, LockId, ManagerId};

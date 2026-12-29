@@ -23,7 +23,7 @@
 //!   1e-10: each under the bar, 1e-7 of S's largest element
 //!   (`docs/nevpt2_hessian.md`, "The bars", first row).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
@@ -305,7 +305,7 @@ impl Step<Run<Probed, Runs>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the inputs, the device's S, then each check's reference"
     )]

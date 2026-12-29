@@ -295,7 +295,7 @@ fn sum_parts(out: &mut HessianOutput, view: &View<'_, MainBus, Hessian<Casscf>>)
         view.read(CasscfHessianResponseStep),
     );
     let stage = scope!("one-electron terms");
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the five host terms, 3 n_atom × 3 n_atom each: the four arrays the integral \
                   functions returned here before, as the DF-RHF Hessian's terms; budgeting them \

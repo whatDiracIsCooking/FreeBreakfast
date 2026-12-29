@@ -34,7 +34,7 @@
 //! plus `ε κ(M) max|term|`, κ(M) = [`KAPPA`] (`df_cubic_k3_device.rs`),
 //! and the rotated share must have an element over ten times that bar.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -373,7 +373,7 @@ fn densities(c: &[f64], n: usize, (nc, a): (usize, usize), gamma: &[f64]) -> [Ve
 impl Probe {
     /// `build`'s and `fit`'s tensors at the orbitals `c` (host) and RDMs,
     /// ω = 1, their store, partner and W from the Hessian's explicit pass.
-    #[allow(clippy::too_many_arguments, reason = "the probe's whole state")]
+    #[expect(clippy::too_many_arguments, reason = "the probe's whole state")]
     fn plain(
         out: &mut ProbeOutput,
         s: &Shared,
@@ -460,7 +460,7 @@ impl Probe {
     }
 
     /// The rotated tensors at the plan's C and `kappa` (host), on the RDMs.
-    #[allow(clippy::too_many_arguments, reason = "the probe's whole state")]
+    #[expect(clippy::too_many_arguments, reason = "the probe's whole state")]
     fn rotated(
         out: &mut ProbeOutput,
         s: &Shared,

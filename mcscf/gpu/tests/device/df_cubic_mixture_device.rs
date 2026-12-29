@@ -24,12 +24,6 @@
 //! coordinates 2 and 4, the carbon's z and the oxygen's y, and the `2³`
 //! entries over them, and the whole tensor at β = 10.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use std::time::Instant;
 
 use fb_core::primitives::max_abs;

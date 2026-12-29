@@ -51,9 +51,8 @@
 //! Slow: `the_qd_dynamic_scalars_guard_fails_on_a_changed_point` is its
 //! fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -298,7 +297,7 @@ impl Ladder {
 /// the pairs, check (a), and the manifest into `qd_dynamic_scalars.json`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the first array, the second, check (a), then the files, in order"
 )]

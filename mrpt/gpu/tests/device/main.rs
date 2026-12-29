@@ -6,7 +6,7 @@ mod caspt2_fixture;
 // `fb-mcscf`'s dynamic-weights plan, the one source file of its device
 // binary that two cases here are built on too: no crate holds it, so both
 // binaries compile it, each over its own `common`.
-#[allow(
+#[expect(
     dead_code,
     reason = "each of the two binaries uses its own part of the plan"
 )]

@@ -39,12 +39,6 @@
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"): the chain holds
 //! k = 2 at a nonzero z over every coordinate.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own configs, runs and host sums, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

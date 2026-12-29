@@ -59,7 +59,7 @@
 //! (the tree's h^F off the generator's by 8.8e-11); linearity within
 //! 1.3e-14 of the largest element; 3.3 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -543,7 +543,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the cases: the stacks at each weights, then each root's L_xλ"
     )]
@@ -1219,7 +1219,6 @@ impl Step<Run> for EveryS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the two checks, op by op")]
     fn compute(
         out: &mut Every,
         view: &View<'_, Run, Self>,

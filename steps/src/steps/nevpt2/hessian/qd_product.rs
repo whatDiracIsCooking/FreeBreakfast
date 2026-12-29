@@ -77,15 +77,15 @@ pub(super) struct QdTerms {
 /// collected: `Numerical` naming every refused pair with its message;
 /// SC's conditioning refusal after the whole product, before the pairs,
 /// [`rounding`]'s; a gemm's, a copy's or a read's failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_sc_hessian_product's, the stacks in place of the directions, and the pairing's"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the products, their pairing, and the pairs, in order"
 )]

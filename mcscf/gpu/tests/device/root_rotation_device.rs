@@ -29,7 +29,7 @@
 //!   1e-9 hartree apart, and at (0.5, 0.5) 1e-3 apart (ℋ up to 0.055, so
 //!   |θ| ≈ 55 per bohr, past 10), each `Numerical`.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -486,7 +486,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, case by case")]
+    #[expect(clippy::too_many_lines, reason = "the probe, case by case")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run, Self>,

@@ -103,7 +103,7 @@ fn jobs_for(spec: &str) -> Result<(String, Vec<Job>)> {
 /// Run every job's SCF on the process's threads: the elements are
 /// independent, and the heaviest of them take minutes. Each SCF keeps its
 /// result in its job, so one failure stops nothing else.
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "the stamp generator's own threads, joined before it returns: a host-only tool with no orchestrator (docs/programming_model.md, \"CPU workers\")"
 )]

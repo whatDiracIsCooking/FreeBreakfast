@@ -24,11 +24,6 @@
 //! "Files"), whose derivative J/K adds its split cells in
 //! the card's order.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

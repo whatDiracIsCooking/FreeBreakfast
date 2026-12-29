@@ -100,7 +100,7 @@ impl Precision for f64 {
 impl Precision for f32 {
     const FP32: bool = true;
 
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "the fp32 form rounds the store to f32"
     )]
@@ -329,10 +329,6 @@ impl EriManager {
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
-    )]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the store, the columns and the product"
     )]
     #[debug_requires(
         le!(Self::mo_product_least((o, v)).0, self.least.0)
@@ -597,8 +593,8 @@ fn stage<T: Precision>(
 ///
 /// # Errors
 /// A copy's, a launch's or the library's failure.
-#[allow(clippy::too_many_arguments, reason = "a manager's inner task")]
-#[allow(clippy::too_many_lines, reason = "the product, step for step")]
+#[expect(clippy::too_many_arguments, reason = "a manager's inner task")]
+#[expect(clippy::too_many_lines, reason = "the product, step for step")]
 fn gpu_product<T: Precision>(
     gpu: &GpuResources,
     st: &mut GpuState,
@@ -893,7 +889,7 @@ fn gpu_product<T: Precision>(
 #[cfg(test)]
 mod tests {
     //! The widths, the least and the staging (host arithmetic, no device).
-    #![allow(
+    #![expect(
         clippy::disallowed_macros,
         reason = "a test's small host arrays, outside any step's body"
     )]

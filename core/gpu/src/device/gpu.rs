@@ -394,7 +394,7 @@ impl Drop for GpuResources {
     /// stopping the rest.
     fn drop(&mut self) {
         let location = Location::caller();
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "a destroy drains its stream before its handles go: a drop, not a task"
         )]

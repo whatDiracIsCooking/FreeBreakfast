@@ -29,7 +29,7 @@ pub fn staging(len: usize) -> (Layout, Span<f64>) {
 /// # Errors
 /// `InvalidConfig` for a GPU the step has no stream on whose buffer is not
 /// host-backed, or one with no stream after one with a stream.
-#[allow(clippy::type_complexity, reason = "one split, named by its doc")]
+#[expect(clippy::type_complexity, reason = "one split, named by its doc")]
 fn by_stream<'s, 'd>(
     streams: &'s StepStreams,
     dsts: &'d mut [DeviceBuf<f64>],

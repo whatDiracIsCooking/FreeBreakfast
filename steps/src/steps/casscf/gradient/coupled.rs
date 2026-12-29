@@ -56,11 +56,11 @@ impl Spans {
     /// # Errors
     /// The diagonal's launch, a copy's or a read's failure, and
     /// [`coupled::Tenants::solve`]'s.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, the roots and the two results"
     )]
-    #[allow(clippy::type_complexity, reason = "the CI the coupled solve reads")]
+    #[expect(clippy::type_complexity, reason = "the CI the coupled solve reads")]
     pub(super) fn solve(
         self,
         scratch: &Lease<'_>,

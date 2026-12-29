@@ -4,11 +4,6 @@
 //! block ends inside a thread block, and past the grid's cap; an empty
 //! extent enqueues nothing.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
-)]
-
 use crate::common;
 
 use common::{device, filled, read};

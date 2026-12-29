@@ -21,12 +21,6 @@
 //! Slow: `the_doublets_guard_fails_on_a_changed_point` is its fast
 //! representative.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use fb_ci::strings::StringSet;
 
 use crate::common;

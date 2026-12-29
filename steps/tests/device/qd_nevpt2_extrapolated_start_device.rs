@@ -25,11 +25,6 @@
 //!   own: its error is second order in the step, the carried one's first
 //!   (`experimental/zvector_solves/extrapolated.md`).
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

@@ -44,11 +44,11 @@ use crate::steps::nevpt2::tenants::space;
 use crate::steps::{GPU0, aux_basis};
 
 /// The step's `compute` (its doc).
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the point, the tangents, the product, the rotation terms and the Z terms, in order"
 )]
-#[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+#[expect(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
 pub(super) fn compute(
     out: &mut Nevpt2HessianResponseOutput,
     view: &View<'_, MainBus, Nevpt2HessianResponseStep>,

@@ -308,10 +308,6 @@ impl Slot {
 }
 
 /// `src` read back through `host`.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the T wrap's host coordinates, as Paired's"
-)]
 fn down<H>(
     gpu: &GpuResources,
     host: &mut Option<H>,
@@ -404,7 +400,7 @@ impl Operator<'_, '_> {
     /// `q = (D + Σ + C) p` (the module's equation), `tin` and `tout` the
     /// paired classes' per-tuple coordinates and σ, `work` the couplings'
     /// scratch.
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "the T wrap's host coordinates, as Paired's"
     )]
@@ -578,16 +574,16 @@ impl Operator<'_, '_> {
     inputs.ras.is_none_or(|s| s.min_holes() == 0 || s.min_holes() == s.max_holes()),
     "a core-excited reference has one number of holes in RAS1"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the state, its shifts, the stop and the four tenants"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "the classes' bases and the amplitudes, returned whole as ClassEnergy's are; sized once"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the classes, then the recurrence, turn for turn"
 )]

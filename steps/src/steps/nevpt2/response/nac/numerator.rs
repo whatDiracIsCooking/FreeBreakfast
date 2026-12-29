@@ -47,11 +47,11 @@ pub(in crate::steps::nevpt2) struct Numerator {
 ///
 /// # Errors
 /// The walks', [`pair`]'s and the Lagrangian's.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the Lagrangian's call, the point, the walk and its ends"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
@@ -120,11 +120,11 @@ pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
 ///
 /// # Errors
 /// [`numerator`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the Lagrangian's call, the point, the walk and its ends"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]

@@ -28,7 +28,7 @@
 //! "Acceptance criteria: one run, a bar from analysis"). The cases and
 //! their inputs are `caspt2_fixture.rs`'s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
@@ -334,7 +334,7 @@ fn factors(
 }
 
 /// `σ_to(y_from)` on GPU 0 from zero, read back.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the pair, its state, factors and vectors"
 )]

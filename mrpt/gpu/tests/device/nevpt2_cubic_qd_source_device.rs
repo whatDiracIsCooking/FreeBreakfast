@@ -22,7 +22,7 @@
 //! Slow: no fast representative; `nevpt2_cubic_qd_unequal_b_shares_device`'s
 //! fast case is the harness's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own host arrays; it reads its results back"
 )]
@@ -77,7 +77,7 @@ pub(crate) fn z_shares_at(p: &Point) -> Vec<ZShare> {
 /// arrays, read by `read`, within twice their bar, each share dropped
 /// missing by ten bars; at equal weights also each share against
 /// `shares_set`'s part and the θ rows seen.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the shares' probes, then each contraction's rows"
 )]

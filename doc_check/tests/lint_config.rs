@@ -266,7 +266,7 @@ fn a_banned_path_naming_nothing_is_found() {
 /// at a toolchain bump for reasons of std's own layout.
 macro_rules! std_items {
     ($(fn $($f:ident)::+ : $t:ty;)* $(macro $($m:ident)::+ : $mt:ty;)*) => {{
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             clippy::type_complexity,
             reason = "named to be resolved, never called, each at its own signature"

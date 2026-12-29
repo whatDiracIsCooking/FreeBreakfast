@@ -173,7 +173,7 @@ impl Spans {
     !density.explicit_only && density.transition.is_some(),
     "the density has connection terms: a rotation's, with its transition"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager's transform, the spaces, the integrals, the density and where its pieces go"
 )]
@@ -308,13 +308,9 @@ impl Tenants<'_> {
             && fits_i32!(dims.n_ao.checked_mul(self.shape.m)),
         "n_ao² and n_ao n_mo are 32-bit extents"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the two parts, the integrals, the fit, the store, the run and where e^xy goes"
-    )]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "each value's two passes, then the host's terms"
     )]
     #[track_caller]
     pub fn build(

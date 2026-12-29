@@ -32,7 +32,7 @@
 //! Beside them, the step's placement (`docs/cubic.md`, "Steps"): it took
 //! no lock. NaN-filled, under the allocation record (`tests/common`).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's reference and host checks, outside any step's body"
 )]

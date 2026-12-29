@@ -17,7 +17,7 @@
 //! These are their family's representatives, the cases of a loaded X and
 //! (P|Q), so they are no slow cases (`docs/testing.md`, "Slow cases").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's host data, outside any step's body"
 )]

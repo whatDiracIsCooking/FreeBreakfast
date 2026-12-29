@@ -26,11 +26,6 @@
 //!   are PySCF's. So a component is held by its magnitude, which no root's
 //!   phase moves.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

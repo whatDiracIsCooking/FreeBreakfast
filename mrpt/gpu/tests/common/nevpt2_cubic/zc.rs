@@ -21,7 +21,7 @@
 //!   its error bar |R(h) − R(2h)| + 1.5 σ / h, σ one evaluation's rounding
 //!   bound (R's weights 4/3 and 1/3 on D(h)'s σ/h and D(2h)'s σ/2h).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own buffers and host arrays; it reads its results back"
@@ -81,7 +81,7 @@ pub fn off_diagonal(f_core: &[f64], f_virt: &[f64], (nc, nv): (usize, usize)) ->
 ///
 /// # Panics
 /// If a library call fails.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the buffers, then the evaluation, in order"
 )]

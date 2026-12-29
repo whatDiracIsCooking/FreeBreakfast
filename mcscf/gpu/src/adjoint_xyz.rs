@@ -652,11 +652,11 @@ impl Tenants<'_> {
             && eq!(work.len(), self.shape.host().iter().sum::<usize>()),
         "Φ is (3 n_atom)³ and the host work Spans::host's"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the orbitals, the integrals, the fit, the adjoint and where Φ goes"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, term by term")]
+    #[expect(clippy::too_many_lines, reason = "the call, term by term")]
     #[track_caller]
     pub fn build(
         &mut self,

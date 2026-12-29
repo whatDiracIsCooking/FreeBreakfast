@@ -19,7 +19,7 @@
 //! the same runs: the manager holds `X` exactly when the plan has an open
 //! shell, and the metric holds nothing.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's reference and host checks, outside any step's body"
 )]

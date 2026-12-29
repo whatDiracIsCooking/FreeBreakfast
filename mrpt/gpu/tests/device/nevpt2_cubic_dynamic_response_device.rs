@@ -24,7 +24,7 @@
 //! `nevpt2_cubic_qd_dynamic_responses_device`'s fast cases are the
 //! harness's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

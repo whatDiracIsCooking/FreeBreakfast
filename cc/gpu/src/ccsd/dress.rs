@@ -326,7 +326,7 @@ impl DressPhase {
         vv.as_ref().is_none_or(|vv| vv.len() == self.host_lens()[3]),
         "a device B_vv is n_aux × n_vir × n_vir"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),
@@ -406,7 +406,7 @@ impl DressPhase {
         vv.as_ref().is_none_or(|vv| vv.len() == self.host_lens()[3]),
         "a device B_vv is n_aux × n_vir × n_vir"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_first_order_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),
@@ -437,8 +437,8 @@ impl DressPhase {
     /// along a first-order store `first`, with or without `r1`, of
     /// [`FirstOrderDress::run_share`](super::hessian::dress::FirstOrderDress::run_share),
     /// whose phase holds three stacks.
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
-    #[allow(clippy::too_many_lines, reason = "one batch's walk, three ends")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_lines, reason = "one batch's walk, three ends")]
     pub(crate) fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),
@@ -1087,10 +1087,6 @@ impl DressPhase {
 
 /// `G = Σ_Q [2 B_Q J_Q − B_Q,po′ B_Q,o′q]` over the batch's `m` rows of
 /// `rows` into `out`, `J_Q = Σ_o′ B_Q,o′o′` by the occupied projector.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the batch, its sums and their scratch"
-)]
 fn fock_part(
     gpu: &GpuResources,
     phase: &DressPhase,

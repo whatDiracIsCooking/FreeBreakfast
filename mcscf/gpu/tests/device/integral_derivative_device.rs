@@ -32,7 +32,7 @@
 //! Not gated (implied by `lxl_lambda`): the runs of one atom leaving the
 //! covectors as one run of every atom would; the sum over atoms, printed.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -530,10 +530,6 @@ impl Step<Run> for IxS {
         })
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the cases, root by root, atom by atom"
-    )]
     fn compute(
         out: &mut Ix,
         view: &View<'_, Run, Self>,

@@ -22,12 +22,6 @@
 //! Slow: `the_doublets_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`
 //! is its fast representative.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use crate::common;
 use crate::nevpt2_cubic_zc_device::{
     generator, the_closed_form_is_the_lagrangians_at, the_committed_ladders_hold,

@@ -676,7 +676,7 @@ impl<'a, 't> ParameterDerivative<'a, 't> {
         columns.iter().all(|v| v.len() == self.size()),
         "each column is one column of the parameters"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the columns, their jets, the sixteen densities and the partitions"
     )]

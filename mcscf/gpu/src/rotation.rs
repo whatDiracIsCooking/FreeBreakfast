@@ -80,7 +80,7 @@ pub fn scratch_len(n: usize, lwork: impl FnOnce(usize) -> Result<usize>) -> Resu
 )]
 #[debug_requires(le!(2 * n, host.len()), "host holds the two diagonals")]
 #[debug_requires(le!(1, host_info.len()), "host_info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the rotation's operands, each its own"
 )]

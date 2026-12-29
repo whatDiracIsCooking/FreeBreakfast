@@ -73,11 +73,11 @@ pub(super) struct Tenants<'l> {
 /// # Errors
 /// An upload's, a download's or a read's failure, the RDMs',
 /// [`fock::build`]'s and [`qd_body`]'s.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the host stacks, each root's matrices, the body's inputs and the call, in order"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the run's inputs, the point's, the tenants, the operators, the ends, PC's, the parts and the host arrays"
 )]
@@ -108,7 +108,6 @@ pub(super) fn parts<'l>(
     // and the CP columns' Θ the rotating ones' alone.
     let of = |kind: bool| {
         let every = rotating_pairs(weights).enumerate();
-        #[allow(clippy::disallowed_methods, reason = "a place a pair")]
         let places: Vec<usize> = (every.filter(|(_, r)| *r == kind).map(|(at, _)| at)).collect();
         places
     };
@@ -184,10 +183,6 @@ pub(super) fn parts<'l>(
     let (a2, a4) = (a * a, a.pow(4));
     let (average_rdms, root_rdms) = h.rdms.split_at_mut(a2 + a4);
     io = down(held, io, i.rdms, average_rdms)?;
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a root's tenants and inputs, a few of them on the host"
-    )]
     let (one_hot, mut carved): (Vec<Vec<f64>>, Vec<_>) = (
         (0..r)
             .map(|root| (0..r).map(|s| f64::from(u8::from(s == root))).collect())
@@ -199,7 +194,7 @@ pub(super) fn parts<'l>(
             })
             .collect(),
     );
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "a root's matrices, a few of them"
     )]
@@ -255,7 +250,6 @@ pub(super) fn parts<'l>(
         weights,
     };
     let packed = &h.packed[..x * per];
-    #[allow(clippy::disallowed_methods, reason = "a root's inputs, a few of them")]
     let points: Vec<DerivativePoint<'_>> = (built.iter().zip(&one_hot))
         .map(|((fock, rdms), weights)| derivative_point(fock, *rdms, weights))
         .collect();
@@ -266,7 +260,6 @@ pub(super) fn parts<'l>(
         lambda: packed,
         a2,
     };
-    #[allow(clippy::disallowed_methods, reason = "a root's inputs, a few of them")]
     let each: Vec<K2Inputs<'_>> = (points.iter().zip(root_rdms.chunks(a2 + a4)))
         .map(|(point, rdms)| k2_inputs.at(point, rdms))
         .collect();
@@ -289,7 +282,7 @@ pub(super) fn parts<'l>(
     let [h_bar, bar, y, _] = &adjoint;
     let n_adjoint = (part(h_bar, 0, m2), part(bar, 0, qm2), part(y, 0, ny));
     let (h_mo, b_mo, _) = i.point;
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the bodies' closures' own arguments"
     )]

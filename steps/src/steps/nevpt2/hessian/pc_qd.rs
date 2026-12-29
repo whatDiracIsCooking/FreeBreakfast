@@ -48,11 +48,11 @@ const BLOCKS: &str = "Eq. qd-pcfail";
 ///
 /// # Errors
 /// [`qd_product`]'s, [`qd_pc_product`]'s or [`degenerate`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_product's, with PC's floor and its spans"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
 )]
@@ -161,17 +161,13 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
 /// [`qd_pc_hessian_product`]'s, but a direction's refused blocks, which
 /// are collected: `Numerical` naming every refused pair of coordinates
 /// with its blocks; [`lift_refusal`]'s; a gemm's or a read's failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_pc_hessian_product's, the stacks in place of the directions, and the pairing's"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
-)]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the products, the refused chunk taken again, their pairing and the report"
 )]
 fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,

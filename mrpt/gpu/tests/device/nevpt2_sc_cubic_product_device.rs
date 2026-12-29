@@ -36,7 +36,7 @@
 //! empty list is empty. The whole line is slow, the CI line its
 //! representative on the push gate.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"

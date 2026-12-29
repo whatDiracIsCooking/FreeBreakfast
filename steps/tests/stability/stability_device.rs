@@ -527,7 +527,7 @@ struct WaitsProbe;
 /// 0.05 off it, so its lowest pairs lie near the first unit vectors and
 /// the Davidson takes several iterations to them.
 fn operator() -> Vec<f64> {
-    #[allow(clippy::disallowed_macros, reason = "the probe's host operator")]
+    #[expect(clippy::disallowed_macros, reason = "the probe's host operator")]
     let mut a = vec![0.0; N * N];
     for j in 0..N {
         for i in 0..N {
@@ -582,7 +582,7 @@ impl Step<Waits> for WaitsProbe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         clippy::disallowed_methods,
         reason = "a probe's own host arrays and its operator's upload, before what it counts"

@@ -48,7 +48,7 @@
 //! (k + 1)! (the series conjugated by e^Ω). At K = 0 both are the own
 //! frame's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -600,7 +600,7 @@ impl Bufs {
 
     /// L_x at `e` (the module's doc), its parts and L's terms from the
     /// same pieces, no moves' values.
-    #[allow(clippy::too_many_lines, reason = "L_x, term by term")]
+    #[expect(clippy::too_many_lines, reason = "L_x, term by term")]
     fn gradient<E>(
         &mut self,
         s: &Shared<E>,

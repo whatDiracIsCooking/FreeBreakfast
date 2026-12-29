@@ -65,7 +65,7 @@ pub struct HessianInto<'a> {
     /// laid out as `three_center`. Two pairs are two Gram contractions over
     /// the one walk's derivative integrals: the sum of two one-pair passes
     /// in a single pass.
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "M¹, the pairs of sides and the two terms, spelled out"
     )]
@@ -549,11 +549,11 @@ impl EriManager {
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`, or a
     /// pass at another count of Coulomb pairs.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
+    #[expect(clippy::too_many_lines, reason = "the pass, step for step")]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -792,7 +792,7 @@ impl EriManager {
 /// group is one Γ over its store and pairs; several are
 /// [`EriManager::hessian_run`]'s densities, each its own store and pairs,
 /// `p.dens` a launch.
-#[allow(clippy::too_many_arguments, reason = "a GPU's share of the call")]
+#[expect(clippy::too_many_arguments, reason = "a GPU's share of the call")]
 fn explicit(
     p: &Plan<'_>,
     run: Range<usize>,
@@ -1045,8 +1045,7 @@ fn cross_batches(
 /// the Gram matrix and both t summed onto gpu0, Coulomb's Gram matrix
 /// there, and both down. Localized, `(U, τ)` ([`Localized`]); it returns
 /// the pairs exchange was built over and the store columns a batch.
-#[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
-#[allow(clippy::too_many_lines, reason = "the cross terms, step for step")]
+#[expect(clippy::too_many_lines, reason = "the cross terms, step for step")]
 fn cross_terms(
     d: &EriDims,
     (basis, aux): (&BasisSet, &BasisSet),
@@ -1262,8 +1261,8 @@ struct CrossPlan<'p> {
 /// Localized, each batch's columns are rotated and its rows gathered first
 /// ([`gather`]), and everything after the walk's X and `X C` runs over
 /// them. It returns the pairs `(a, b)` its batches kept.
-#[allow(clippy::too_many_arguments, reason = "the cross terms' inputs")]
-#[allow(clippy::too_many_lines, reason = "the walk, step for step")]
+#[expect(clippy::too_many_arguments, reason = "the cross terms' inputs")]
+#[expect(clippy::too_many_lines, reason = "the walk, step for step")]
 fn cross_columns(
     d: &EriDims,
     (basis, aux): (&BasisSet, &BasisSet),
@@ -1410,7 +1409,7 @@ fn cross_columns(
         // The batch's rows, runs (g, a, len) of rows a..a + len at gathered
         // rows g..g + len, and their count ob; localized, the factor's
         // columns gathered by the same runs into the free side's region.
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "small scratch: a batch's runs of rows, at most n_occ triples"
         )]
@@ -1858,9 +1857,9 @@ fn cross_columns(
 ///    keeps the metric's upper triangle), and `‖N_ab‖²` at its first;
 /// 3. those down, the rows on the host, and `cf` packed from `S′` a run
 ///    at a time.
-#[allow(clippy::too_many_arguments, reason = "a localized batch's inputs")]
-#[allow(clippy::too_many_lines, reason = "the gathered rows, step for step")]
-#[allow(clippy::type_complexity, reason = "the runs and their count, as above")]
+#[expect(clippy::too_many_arguments, reason = "a localized batch's inputs")]
+#[expect(clippy::too_many_lines, reason = "the gathered rows, step for step")]
+#[expect(clippy::type_complexity, reason = "the runs and their count, as above")]
 fn gather(
     gpu: &GpuResources,
     ring: &ForkStream,
@@ -2076,10 +2075,6 @@ impl EriManager {
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`, or a
     /// pass at another count of Coulomb pairs.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
-    )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -2458,12 +2453,12 @@ impl EriManager {
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved either scratch,
     /// or the Hessian's at another count of Coulomb pairs.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, step for step")]
-    #[allow(
+    #[expect(clippy::too_many_lines, reason = "the call, step for step")]
+    #[expect(
         clippy::type_complexity,
         reason = "a manager call's inputs spelled out, as the Hessian's store"
     )]
@@ -2788,7 +2783,6 @@ impl EriManager {
     /// from `M¹[k]`'s rows on z's atom's aux functions `pa` and their
     /// transpose, `t = L⁻¹ t`, then `w = B^[z] − ½ t` beside `y = X`, and
     /// `L⁻ᵀ` over both; `[y, w]` down into `out`, `2 n_aux n_occ²`.
-    #[allow(clippy::too_many_lines, reason = "the store, step for step")]
     fn first_order_store(
         &self,
         d: &EriDims,

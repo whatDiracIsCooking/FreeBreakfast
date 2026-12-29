@@ -36,7 +36,7 @@
 //! - **Eq. zcx's first line** ([`zcx_from_b`]): z^c,A_pq =
 //!   −b^A_pq / (2 (ε_p − ε_q)) over b^A's κ_oo rows, ε f^SA's diagonal.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own buffers and host arrays; it reads its results back"
@@ -246,7 +246,7 @@ fn lu_solve(a: &[f64], n: usize, rhs: &[f64]) -> Vec<f64> {
 ///
 /// # Panics
 /// If a library call fails.
-#[allow(clippy::too_many_lines, reason = "the buffers, then the evaluation")]
+#[expect(clippy::too_many_lines, reason = "the buffers, then the evaluation")]
 pub fn phi_gradient(point: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
     let w = &point.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);

@@ -90,7 +90,7 @@ pub fn scratch_len(
     "info and host_info hold the two flags, host the energies"
 )]
 #[debug_requires(eq!(energies.len(), n_mo), "an energy an orbital")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the canonicalization's operands, each its own"
 )]

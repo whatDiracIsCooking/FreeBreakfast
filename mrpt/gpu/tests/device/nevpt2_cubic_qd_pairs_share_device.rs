@@ -15,7 +15,7 @@
 //!
 //! Slow: `qd_pairs_share_is_linear_in_p` is its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own buffers and host arrays; it reads its results back"

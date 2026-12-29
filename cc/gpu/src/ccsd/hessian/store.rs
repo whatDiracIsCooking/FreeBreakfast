@@ -373,11 +373,11 @@ pub fn start(
     },
     "D^(x) is n_mo × n_mo, Γ3^(x) and Γ3_rel[X] n_aux × n_mo × n_mo"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "a coordinate's GPUs, buffers, stores, amplitudes, relaxation and results"
 )]
-#[allow(clippy::too_many_lines, reason = "the six families, in order")]
+#[expect(clippy::too_many_lines, reason = "the six families, in order")]
 pub fn coordinate(
     (cut, p): (&Cut, &Phases),
     (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),

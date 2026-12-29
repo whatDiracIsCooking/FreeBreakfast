@@ -15,7 +15,7 @@
 //! Slow: `nevpt2_cubic_qd_dynamic_b_shares_device`'s fast case is the
 //! harness's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own buffers and host arrays; it reads its results back"
 )]

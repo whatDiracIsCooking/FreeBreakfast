@@ -29,11 +29,7 @@
 //!
 //! [`EriManager::kept_exchange_least`]: super::EriManager::kept_exchange_least
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
-)]
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's small host arrays, outside any step's body"
 )]
@@ -82,7 +78,7 @@ fn rotation() -> Vec<f64> {
 /// The build and product of the seeded blocks on `n_gpus` logical GPUs of
 /// device 0 at `room` bytes of ERI buffer and staging a GPU, against the
 /// host, at τ = 0 and at a τ between two norms.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "a build, two products and their checks"
 )]

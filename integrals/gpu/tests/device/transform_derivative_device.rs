@@ -49,7 +49,7 @@
 //!   half gauge is the transform alone's, with a joined aux block wider
 //!   than W's scratch takes, so W runs over its functions a run at a time.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

@@ -26,7 +26,7 @@
 //! 5.9e-9), path agreement within 1.1e-13 of 0.062; 0.5 s a call, 2.8 s
 //! the two cases.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -362,7 +362,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the two points, then the calls")]
+    #[expect(clippy::too_many_lines, reason = "the two points, then the calls")]
     fn compute(
         out: &mut Probe,
         view: &View<'_, Run, Self>,
@@ -583,10 +583,6 @@ fn pack(
 
 /// The case's point, its vectors by `calls` (from the case and the point's
 /// sizes), on gpu0, budgeted and run with spans `averaged`.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the point, its integrals and the plan"
-)]
 fn run(
     (case, point): (&serde_json::Value, &serde_json::Value),
     averaged: bool,

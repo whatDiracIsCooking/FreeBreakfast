@@ -543,7 +543,7 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_ladder_share<S, L>(
         &self,
         share: (usize, usize),
@@ -617,7 +617,7 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_ladder_x_share<S, L>(
         &self,
         share: (usize, usize),
@@ -652,7 +652,7 @@ impl DensityPhase {
     /// `t2` its M contracts: each row block's sum of every term's products
     /// in order. `B̃_vv` is held whole only for one term in the resident
     /// regime, and streamed a block at a time otherwise.
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     fn ladder_terms<S, L>(
         &self,
         (k, n_gpus): (usize, usize),
@@ -1409,7 +1409,7 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_share<S, L>(
         &self,
         share: (usize, usize),
@@ -1457,7 +1457,7 @@ impl DensityPhase {
     /// [`run_lambda_share`](DensityPhase::run_lambda_share)'s and
     /// [`run_lambda_x_share`](DensityPhase::run_lambda_x_share)'s: each
     /// batch's g1 share, or its tangent's, in place of its rows of Γ3.
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     fn densities<S, L>(
         &self,
         share: (usize, usize),
@@ -1678,7 +1678,7 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_lambda_share<S, L>(
         &self,
         share: (usize, usize),
@@ -1780,7 +1780,7 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_lambda_x_share<S, L>(
         &self,
         share: (usize, usize),
@@ -1877,7 +1877,7 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_lambda_t_share<S, L>(
         &self,
         share: (usize, usize),
@@ -2052,7 +2052,7 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_fock_share<S, L>(
         &self,
         share: (usize, usize),

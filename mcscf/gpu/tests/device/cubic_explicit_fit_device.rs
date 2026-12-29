@@ -50,7 +50,7 @@
 //! evaluations' roundings. Each of the fit's three terms apart is implied
 //! by the whole's difference and is not gated.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

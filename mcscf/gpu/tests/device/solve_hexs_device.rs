@@ -28,9 +28,8 @@
 //! rows are taken to the tree's order and normalization, and each start is
 //! held orthonormal in the tree's S at 1e-9.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own fixture reads; the harness waits"
 )]
 

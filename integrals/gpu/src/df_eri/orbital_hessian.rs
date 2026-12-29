@@ -435,7 +435,7 @@ pub(super) fn product(
 ///
 /// # Errors
 /// A copy's or the library's failure.
-#[allow(clippy::too_many_lines, reason = "the build, step for step")]
+#[expect(clippy::too_many_lines, reason = "the build, step for step")]
 fn gpu_build(
     gpu: &GpuResources,
     st: &mut GpuState,

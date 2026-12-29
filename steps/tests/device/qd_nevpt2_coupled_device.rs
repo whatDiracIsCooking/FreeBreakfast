@@ -23,11 +23,6 @@
 //!   s_P s_Q read off the values; each solve's residual under its
 //!   tolerance.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

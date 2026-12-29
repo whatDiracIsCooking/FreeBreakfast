@@ -1453,10 +1453,6 @@ pub(super) fn frame_streamed<'r, H: HostSliceMut<f64> + DerefMut<Target = [f64]>
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under one row of Λ,
 /// `n_mo n_aux`; a permute's, a zero's or a read's failure.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the bars, Λ, the host end, the scratch and the layout"
-)]
 pub(super) fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -2033,7 +2029,6 @@ pub(super) fn runs_forward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// onto B_ca's and d's bars there and onto the run's B_cv and B_cc bars,
 /// which are added onto Λ's rows, the run's ([`LambdaRows::add_rows`]'s
 /// device add or the host's).
-#[allow(clippy::too_many_arguments, reason = "the forward's, the bars and Λ")]
 #[track_caller]
 pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -2184,7 +2179,7 @@ pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     "b_mo is n_mo² n_aux"
 )]
 #[debug_requires(le!(f.arrays_len(), arrays.len()), "arrays holds every array")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the integrals, the vector over its strings, the arrays, the host end and the scratch"
 )]
@@ -2252,7 +2247,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     le!(f.streamed_lens().0, arrays.len()),
     "arrays holds every streamed array"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the integrals, the vector over its strings, the arrays, the host end and the scratch"
 )]
@@ -2286,11 +2281,11 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// those of no state: the QD builders' shared arrays, whose RDMs no QD
 /// reader takes and whose g and ε are built again over γ_SA
 /// (`super::qd_adjoint`'s "The functional").
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders' arguments and the layout"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the blocks, h2e, the RDMs, the table, the core's runs and the frame's copies, in order"
 )]
@@ -2590,7 +2585,7 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ///
 /// # Panics
 /// [`builders`]' and [`class_energies`]'.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders' arguments and the batch"
 )]
@@ -2768,17 +2763,9 @@ pub(super) fn symmetrize(
 )]
 #[debug_requires(eq!(y.len(), vector.len()), "y is the vector's length")]
 #[debug_requires(le!(f.arrays_len(), bars.len()), "bars holds every array's bar")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the three adjoints"
-)]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the forward, the walk, the frame, the table, the RDMs, the blocks and the symmetrization, in order"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub fn sc_adjoint<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -2849,13 +2836,9 @@ pub fn sc_adjoint<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 )]
 #[debug_requires(eq!(y.len(), vector.len()), "y is the vector's length")]
 #[debug_requires(le!(f.arrays_len(), bars.len()), "bars holds every array's bar")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the three adjoints"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -2946,13 +2929,9 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars, the three adjoints and the stage"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub fn sc_adjoint_streamed<'r, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]> + 'r>(
@@ -3042,13 +3021,9 @@ pub(super) fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
 /// [`sc_adjoint`]'s and [`sc_adjoint_rows`]' body: the walk onto the whole
 /// Λ where Λ is on gpu0, else onto the block bars.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the three adjoints"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub(super) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -3101,11 +3076,11 @@ pub(super) fn lent<H: DerefMut<Target = [f64]>>(b: &Option<H>, len: usize) -> Re
 /// [`reverse`], or, with a `stage` and B's host end beside it,
 /// [`sc_adjoint_streamed`]'s: the walk handed the streamed source over
 /// the stage.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the three adjoints"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the walk's closure, its arguments spelled out once"
 )]
@@ -3198,7 +3173,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         host,
         scratch,
     )?;
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the orbital energies' bars, a double an orbital"
     )]
@@ -3346,11 +3321,11 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// RDMs' bars onto (tu|vw)'s, then that onto h2e's and h2e's onto Λ, the
 /// blocks onto Λ over the whole core, and h̄ and Λ symmetrized. It returns
 /// what `rdms` does.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the builders, their bars, the walk's, the RDMs' step, the adjoints and the scratch"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the frame, the table, B_cc's diagonal, the RDMs, h2e, the blocks and the symmetrization, in order"
 )]
@@ -3625,7 +3600,7 @@ where
     eq!(x.len(), f.n_mo() * f.n_mo()) && eq!(a.len(), f.n_mo() * f.n_mo()),
     "X and A are n_mo²"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager's call, the functional, its adjoints and the two outputs"
 )]

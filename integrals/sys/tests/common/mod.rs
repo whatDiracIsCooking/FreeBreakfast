@@ -2,8 +2,8 @@
 //! buffers, a refused call's message, and a class view over host-chosen
 //! field pointers. Each binary uses a subset.
 
-#![allow(dead_code, reason = "each test binary uses a subset of these")]
-#![allow(
+#![expect(dead_code, reason = "each test binary uses a subset of these")]
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

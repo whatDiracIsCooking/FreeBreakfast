@@ -9,11 +9,6 @@
 //! (`docs/step_files.md`, "Config", "What is written"; `docs/step.md`,
 //! "The four rules").
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's configs, outside any step's body"
-)]
-
 use crate::common;
 use fb_steps::Mp2;
 

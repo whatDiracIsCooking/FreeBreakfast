@@ -21,9 +21,8 @@
 //! One run, the bars by that analysis (`docs/testing.md`, "Acceptance
 //! criteria: one run, a bar from analysis").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
               not a task"
 )]

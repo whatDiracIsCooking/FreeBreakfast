@@ -132,7 +132,7 @@ pub(super) fn plan_split(
     // Each table's pairs a task names, then each pair's first row.
     for (side, n) in [(0, nx), (1, ny)] {
         split.first[side].clear();
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "small scratch: a pair class's pairs and one, reused by every launch"
         )]
@@ -392,7 +392,7 @@ type Flight<'s> = (
 /// for each slab and each of its passes, the tasks the screen dropped and
 /// their bound: each dropped task's bound product times its block's
 /// elements times the pass's scale's magnitude, summed.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "a step's inner task, spelled out"
 )]

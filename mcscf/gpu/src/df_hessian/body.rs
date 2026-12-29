@@ -127,7 +127,6 @@ impl BodySpans {
     /// # Errors
     /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
     /// [`SigmaSpans::new`]'s.
-    #[allow(clippy::too_many_lines, reason = "one tenant a line")]
     pub fn new(
         layouts: (&mut Layout, &mut Layout),
         (eri, n_atom): (&EriDims, usize),
@@ -396,11 +395,6 @@ pub struct BodyOut<'a> {
 ///
 /// # Errors
 /// [`root_rotation::gaps`]', the calls' failures.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
-              the inputs and the outputs"
-)]
 pub fn body(
     manager: &EriManager,
     (eri, n_atom): (&EriDims, usize),
@@ -434,11 +428,6 @@ pub fn body(
 ///
 /// # Errors
 /// [`body`]'s, and the shares'.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
-              the inputs and the outputs"
-)]
 pub fn body_with_zeta(
     manager: &EriManager,
     (eri, n_atom): (&EriDims, usize),
@@ -578,11 +567,11 @@ impl BodyTenants<'_> {
         eq!(self.counts, (input.sets.0.count(), input.sets.1.count())),
         "the run's strings are the carve's"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the solution's pieces, then the walk and the passes, one root or a state average's, then ζ's"
     )]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[expect(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     pub fn run(
         &mut self,
         manager: &EriManager,

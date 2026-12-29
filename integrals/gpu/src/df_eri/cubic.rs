@@ -293,7 +293,7 @@ impl EriManager {
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`, or a
     /// pass at another count of Coulomb pairs.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
@@ -465,7 +465,7 @@ impl EriManager {
 /// `on.h`, at `mine`, the GPU's densities, one a pair, then its left and
 /// right factors, at `scale`; at the end the
 /// accumulators down into their host ends.
-#[allow(clippy::too_many_arguments, reason = "a GPU's share of the call")]
+#[expect(clippy::too_many_arguments, reason = "a GPU's share of the call")]
 fn explicit(
     p: &Plan<'_>,
     run: Range<usize>,

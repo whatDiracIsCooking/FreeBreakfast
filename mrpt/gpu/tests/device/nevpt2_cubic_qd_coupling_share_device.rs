@@ -18,9 +18,8 @@
 //!
 //! Slow: the point's plan and nine shares'.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

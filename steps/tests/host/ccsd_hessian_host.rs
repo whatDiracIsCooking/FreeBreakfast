@@ -11,11 +11,6 @@
 //! - Setup refuses the folded `[ccsd_hessian]` naming `[hessian]`, and a
 //!   `[scf.response] moment_derivatives` other than 1, `Unsupported`.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's own configs, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};

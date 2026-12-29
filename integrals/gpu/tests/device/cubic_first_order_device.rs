@@ -71,7 +71,7 @@
 //! another order than the one-density kernel (FelizJueves's
 //! `kernel_d2eri3`, SEVERAL DENSITIES), so the two differ by rounding.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -651,7 +651,7 @@ impl Step<Run> for Probe {
 
 /// The plan at `m` and `orbitals`: the probe's output. With no
 /// reference, the fitted pairs alone.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the reference's inputs and the probe's outputs, spelled out"
 )]

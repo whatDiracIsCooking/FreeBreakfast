@@ -574,13 +574,9 @@ impl Functional {
         && eq!(product.2.len(), directions.2.len()),
     "the product is ḣ̄, Λ̇ and ẏ a direction"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "sc_adjoint's, the directions, the second walk and the product"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the two walks' closures, their arguments spelled out once"
 )]
 #[track_caller]
 pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
@@ -659,7 +655,7 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     let (eri1, mut norm) = split_at_mut(&mut rest, s.a.pow(4));
 
     // Each ċ's polarization step, 1 / ‖ċ‖, none where ċ is zero.
-    #[allow(clippy::disallowed_methods, reason = "a step a direction")]
+    #[expect(clippy::disallowed_methods, reason = "a step a direction")]
     let mut steps = Vec::with_capacity(count);
     for k in 0..count {
         let cd = part(&c_dot, k * n_det, n_det);
@@ -710,7 +706,7 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     };
     gpu.stream().zero(&mut spares.zero_dm3)?;
 
-    #[allow(clippy::disallowed_methods, reason = "a report a direction")]
+    #[expect(clippy::disallowed_methods, reason = "a report a direction")]
     let mut reports = Vec::with_capacity(count);
     for (k, dot) in dots.iter().enumerate() {
         let mut h_k = part_mut(h_t, k * m2, m2);
@@ -736,7 +732,7 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
 /// `to += scale ∂/∂A_k ⟨out_bar, t(A)⟩` for the table term `t` over
 /// `operands`: [`term_adjoint`] for a batched dot, [`einsum_adjoint`]
 /// otherwise.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the term, its operands and slot, the bar, the output's bar, δ, the scale and the work"
 )]
@@ -770,17 +766,13 @@ fn term_back(
 /// One direction's sweep (the module's "Forward over reverse"): the walk's
 /// second order onto Ė in `bar_dot` and Λ̇, then the reverse pass at Ė
 /// with the one-slot terms at Ē (`fixed`), into `(h_k, lambda_k, y_k)`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the strings and the vector, the three arrays, the walk, Ė, the product, the held spares, the host end and the work"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the walk, the frame and the table, the RDMs, then the integrals, in order"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the second walk's closure, as adjoint_tangent takes it"
 )]
 fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     gpu: &GpuResources,
@@ -823,7 +815,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     ];
 
     // The walk's second order onto Ė, the frame's bars, and onto Λ̇.
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the orbital energies' bars' tangents, a double an orbital"
     )]
@@ -962,7 +954,7 @@ fn sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
 /// module's "The CI slot"): y's and (tu|vw)'s bars at `c ± step u`, their
 /// difference over `2 step` onto `y_k` and `eri_b`, the spares' two bars
 /// of each and the moved vector its room.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point and the line, the bars, the spares and the two outputs"
 )]
@@ -1016,7 +1008,7 @@ fn polarized(
 /// one other operand at its tangent, at Ē's), the traces among them where
 /// `traces` (a QD sweep takes them each root's own), its h blocks onto
 /// `h_k`, and B_cc's diagonal's bar onto B_cc's.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the three arrays, the bars, ε's, the traces, ḣ̄, the host end and the work"
 )]
@@ -1416,15 +1408,15 @@ pub fn qd_adjoint_tangent_scratch(
     eq!(product.0.len(), directions.0.len()) && eq!(product.1.len(), directions.1.len()),
     "the product's ḣ̄ and Λ̇ are a direction's ḣ and Ḃ"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_adjoint's, the directions, the second walk and the product"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the checks, the held head, the base adjoint with its pairs kept, the tangent and the sweeps, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the two walks' closures, their arguments spelled out once"
 )]
@@ -1524,7 +1516,7 @@ where
     let (eri1, mut norm) = split_at_mut(&mut rest, a.pow(4));
 
     // Each ċ_r's polarization step, 1 / ‖ċ_r‖, none where ċ_r is zero.
-    #[allow(clippy::disallowed_methods, reason = "a step a root and direction")]
+    #[expect(clippy::disallowed_methods, reason = "a step a root and direction")]
     let mut steps = Vec::with_capacity(count * n);
     for k in 0..count * n {
         let cd = part(&c_dot, k * n_det, n_det);
@@ -1611,9 +1603,9 @@ where
     let fixed_own = part(&*bars, total, n * own_len(a));
     gpu.stream().zero(&mut spares.zero_dm3)?;
 
-    #[allow(clippy::disallowed_methods, reason = "a report a direction")]
+    #[expect(clippy::disallowed_methods, reason = "a report a direction")]
     let mut reports = Vec::with_capacity(count);
-    #[allow(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
+    #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
     let mut p_dot = Vec::with_capacity(count * n);
     for (k, dot) in dots.iter().enumerate() {
         let mut h_k = part_mut(h_t, k * m2, m2);
@@ -1737,15 +1729,15 @@ fn add_onto(
         && eq!(onto.2.len(), f.counts.act.pow(4)),
     "the vectors' tangents and bars are theirs and (tu|vw)'s n_act⁴"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the fold's arguments beside the point's and the bars' tangents"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the fold's, (J, I)'s consumed dm3 bar beside its two read f3 bars"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the point's folded bars, then Jᵀ Ė, then J̇ᵀ Ē's three products, in order"
 )]
@@ -1927,17 +1919,13 @@ pub fn uniform_pair_fold_tangent(
 /// frame and the table but the traces backwards; each root's own RDM
 /// step, as [`sweep`]'s at its root with w_r γ̄_SA's tangent onto its dm1
 /// bar first; then the integrals, into `(h_k, lambda_k, y_k)`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the weights, the strings and the roots, the arrays, Ē, the walk, Ė, the product, the spares, the host end and the work"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the walk, the pairs, the frame and the table, the roots' own, then the integrals, in order"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the second walk's closure, as qd_adjoint_tangent takes it"
 )]
 fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     gpu: &GpuResources,
@@ -1998,7 +1986,7 @@ fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
             // The pair walk's second order onto Ė, each root's own RDMs' on
             // its set and the shared fields' on root 0's, onto Λ̇, and each
             // pair's transition bars' tangent kept.
-            #[allow(
+            #[expect(
                 clippy::disallowed_macros,
                 reason = "the orbital energies' bars' tangents, a double an orbital"
             )]
@@ -2173,7 +2161,7 @@ fn uniform_sets<'s>(
     let mut chunks = pairs.chunks_mut(10);
     let mut extras = extra.chunks_mut(2);
     let mut own = own.iter_mut();
-    #[allow(clippy::disallowed_methods, reason = "a bar set a pair, n² of them")]
+    #[expect(clippy::disallowed_methods, reason = "a bar set a pair, n² of them")]
     let mut sets = Vec::with_capacity(n * n);
     for at in 0..n * n {
         if at % (n + 1) == 0 {
@@ -2266,7 +2254,7 @@ fn uniform_gathered(
 /// The ordered pairs' runs (dm3, f3ca, f3ac) of the unordered pair
 /// (bra, ket), bra < ket, of `n` roots in `runs`: (bra, ket)'s then
 /// (ket, bra)'s.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "both orders' three runs, the first's and the second's dm3 written"
 )]
@@ -2414,12 +2402,12 @@ pub fn qd_uniform_adjoint_tangent_scratch(
     eq!(product.0.len(), directions.0.len()) && eq!(product.1.len(), directions.1.len()),
     "the product's ḣ̄ and Λ̇ are a direction's ḣ and Ḃ"
 )]
-#[allow(clippy::too_many_arguments, reason = "qd_adjoint_tangent's")]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "qd_adjoint_tangent's")]
+#[expect(
     clippy::too_many_lines,
     reason = "the checks, the held head, the base adjoint with its pairs folded, the tangent and the sweeps, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the two walks' closures, their arguments spelled out once"
 )]
@@ -2524,7 +2512,7 @@ where
     let (eri1, mut norm) = split_at_mut(&mut rest, a4);
 
     // Each ċ_r's polarization step, 1 / ‖ċ_r‖, none where ċ_r is zero.
-    #[allow(clippy::disallowed_methods, reason = "a step a root and direction")]
+    #[expect(clippy::disallowed_methods, reason = "a step a root and direction")]
     let mut steps = Vec::with_capacity(count * n);
     for k in 0..count * n {
         let cd = part(&c_dot, k * n_det, n_det);
@@ -2679,9 +2667,9 @@ where
     let fixed_own = part(&*bars, total, n * own_len(a));
     gpu.stream().zero(&mut spares.zero_dm3)?;
 
-    #[allow(clippy::disallowed_methods, reason = "a report a direction")]
+    #[expect(clippy::disallowed_methods, reason = "a report a direction")]
     let mut reports = Vec::with_capacity(count);
-    #[allow(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
+    #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
     let mut p_dot = Vec::with_capacity(count * n);
     for (k, dot) in dots.iter().enumerate() {
         let dot_f3s = dot.f3s.ok_or_else(no_f3s)?;
@@ -2721,15 +2709,15 @@ where
 /// Ė onto the shared ones and each pair's traces folded; each unordered
 /// pair's Ė and Ē through [`uniform_pair_fold_tangent`] onto ẏ and
 /// (tu|vw)'s bar; then [`qd_roots_back`].
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_sweep's, the pairs' inputs beside the arrays"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the walk, the pairs' gather and folds, then the roots, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the second walk's closure, as qd_uniform_adjoint_tangent takes it"
 )]
@@ -2797,7 +2785,7 @@ fn qd_uniform_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
         Vec::new(),
         |runs: &mut [PartMut<'_, f64>]| {
             let (shared, owns) = runs.split_at_mut(Field::ALL.len());
-            #[allow(
+            #[expect(
                 clippy::disallowed_macros,
                 reason = "the orbital energies' bars' tangents, a double an orbital"
             )]
@@ -2957,17 +2945,9 @@ fn qd_uniform_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
 /// shared bars `shared`, ṗ, each root's own RDM step over `owns` and the
 /// integrals, into `(h_k, lambda_k, y_k)`; it returns ṗ. [`qd_sweep`]'s and
 /// [`qd_uniform_sweep`]'s, whose pairs differ.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the weights, γ, the roots, the arrays, the bars, ε's bars, the product, the spares, the host end and the work"
-)]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the table, ṗ, each root's own, then the integrals, in order"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the strings, the roots and their directions, as the sweep holds them"
 )]
 fn qd_roots_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -3174,7 +3154,7 @@ fn phi_held(f: &Functional, n_det: usize) -> usize {
     eq!(product.0.len(), directions.0.len()) && eq!(product.1.len(), directions.1.len()),
     "Λ̇ and ẏ are a direction's each"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "zc::adjoint's, the directions and the product"
 )]
@@ -3281,7 +3261,7 @@ pub fn qd_phi_tangent_scratch(
     ),
     "ẇ is one number a root and direction"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "zc::adjoint's, the directions and the product"
 )]
@@ -3348,7 +3328,7 @@ pub fn qd_phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         Ok(read(gpu, host, &dot)?[0].sqrt())
     };
     let (b_norm, c_norm) = (norm(&b_mo, bqi)?, norm(&vector, ni)?);
-    #[allow(clippy::disallowed_methods, reason = "a step a direction")]
+    #[expect(clippy::disallowed_methods, reason = "a step a direction")]
     let mut steps = Vec::with_capacity(count);
     for k in 0..count {
         let r = (norm(&part(&b_dot, k * bq, bq), bqi)? / b_norm)
@@ -3358,7 +3338,7 @@ pub fn qd_phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     }
 
     let (whole_b, whole_c) = (Block::whole(&[bq]), Block::whole(&[n_det]));
-    #[allow(clippy::disallowed_macros, reason = "𝒲̇, n_act² a direction")]
+    #[expect(clippy::disallowed_macros, reason = "𝒲̇, n_act² a direction")]
     let mut w_dot_act = vec![0.0; count * a * a];
     for (k, step) in steps.into_iter().enumerate() {
         let Some(s) = step else { continue };
@@ -3664,7 +3644,7 @@ fn product_set(f: &Functional, n_det: usize) -> usize {
     ),
     "product holds every direction's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the integrals, the strings and sigma, the root, z, the batch, the directions, the partners, the product and the three scratches"
 )]
@@ -3732,7 +3712,7 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut yt, mut rest) = split_at_mut(&mut rest, count * n_det);
     let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
     let sizes = (m2, bq, n_det);
-    #[allow(clippy::disallowed_methods, reason = "a report a direction")]
+    #[expect(clippy::disallowed_methods, reason = "a report a direction")]
     let mut reports = Vec::with_capacity(count);
     let mut first = None;
     let mut k = 0;
@@ -3849,15 +3829,15 @@ const WHO: &str = "nevpt2::sc_hessian_product";
 /// beside the value's and the direction's [`Built`], the partner's and
 /// the direction's projected u. It returns the walk's energies, Φ and each
 /// direction's report; `who` names the product in its errors.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the products', the product's five fields apart, and the walks"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the projection, the partners' tangent, the adjoint's tangent, Φ's, X and A, and the sphere's terms, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the directions and partners, the product's five fields and the walks' closures"
 )]
@@ -3944,7 +3924,7 @@ fn chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     let one = Block::whole(&[n_det]);
     let mut project =
         |from: &Part<'_, f64>, to: &mut PartMut<'_, f64>, n: usize| -> Result<Vec<f64>> {
-            #[allow(clippy::disallowed_methods, reason = "a double a direction")]
+            #[expect(clippy::disallowed_methods, reason = "a double a direction")]
             let mut along = Vec::with_capacity(n);
             for k in 0..n {
                 let cd = part(from, k * n_det, n_det);
@@ -4277,11 +4257,11 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
     .contains(&product.len()),
     "product holds every direction's fields, and every raw ẏ or none"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the integrals, the strings and sigma, the roots, W and z, the batch, the directions, the partners, the product and the three scratches"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the directions with their weight slot, as qd_adjoint_tangent takes them"
 )]
@@ -4350,9 +4330,9 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut at, mut raw) = split_at_mut(&mut rest, count * m2);
     let raws = !raw.is_empty();
     let sizes = (m2, bq, ny);
-    #[allow(clippy::disallowed_methods, reason = "a report a direction")]
+    #[expect(clippy::disallowed_methods, reason = "a report a direction")]
     let mut reports = Vec::with_capacity(count);
-    #[allow(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
+    #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
     let mut p_dot = Vec::with_capacity(count * n);
     let mut first = None;
     let mut k = 0;
@@ -4483,7 +4463,7 @@ fn overlaps<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 }
 
 /// `a b` of two `n × n` column-major matrices.
-#[allow(clippy::disallowed_macros, reason = "an n × n on the host")]
+#[expect(clippy::disallowed_macros, reason = "an n × n on the host")]
 fn times(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
     let mut out = vec![0.0; n * n];
     for r in 0..n {
@@ -4537,15 +4517,15 @@ fn root_set_terms(n: usize, [s, gd, gy, gu, py]: [&[f64]; 5]) -> [Vec<f64>; 4] {
 /// holds it, the pair walk backwards and its second order `walks`: the
 /// second given, beside the value's and the direction's [`QdBuilt`], the partner's. It
 /// returns [`qd_adjoint()`]'s result, Φ^SA and each direction's report.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the products', the product's five fields apart, and the walks"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the overlaps, the projection, the partners' tangent, the adjoint's tangent, Φ^SA's, X and A, and the root set's terms, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the directions and partners, the product's five fields and the walks' closures"
 )]
@@ -4803,11 +4783,11 @@ fn qd_generators<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ///
 /// # Panics
 /// If the host end is not home: an earlier read failed and took it.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_chunk's ends past the adjoint's tangent"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the directions, the held head's runs and the product's five fields"
 )]
@@ -5068,15 +5048,15 @@ struct PcQdWalks<'s, I> {
 /// walk at that held set and `store`'s matrices, and no base walk is
 /// returned: every chunk of directions reads one set of matrices
 /// (`docs/nevpt2_hessian.md`, "PC"). Sijrs is SC's at tr W.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the QD walk's, the floor, the held walks and store, and PC's ends"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the held walks beside the store, the scratch and the flag they read"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the n² elements of eight classes, the forward's answer"
 )]
@@ -5364,15 +5344,15 @@ where
     .contains(&product.len()),
     "product holds every direction's fields, and every raw ẏ or none"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_sc_hessian_product's, with the floor, lwork and PC's ends"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the directions with their weight slot, as qd_adjoint_tangent takes them"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the sizes, then each chunk's walk backwards, its lifts and its second order"
 )]
@@ -5454,9 +5434,9 @@ where
     let (mut at, mut raw) = split_at_mut(&mut rest, count * m2);
     let raws = !raw.is_empty();
     let sizes = (m2, bq, ny);
-    #[allow(clippy::disallowed_methods, reason = "a direction's lifts")]
+    #[expect(clippy::disallowed_methods, reason = "a direction's lifts")]
     let mut lifts = Vec::with_capacity(count);
-    #[allow(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
+    #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
     let mut p_dot = Vec::with_capacity(count * n);
     let mut first = None;
     let counts = f.counts;
@@ -5804,15 +5784,15 @@ struct UniformWalks<'s, I> {
 /// call's base walks, each class is the fixed walk at them, so every
 /// chunk of directions reads one set of matrices (`docs/nevpt2_hessian.md`,
 /// "PC").
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the uniform walk's, the held walks and PC's ends"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the elements, the pooled base walks and h̄"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "h, h̄ and the n² elements of eight classes on the host"
 )]
@@ -5912,7 +5892,7 @@ where
 ///
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "K and Σ h̄ dm1, n_act² doubles on the host"
 )]
@@ -6071,15 +6051,15 @@ fn uniform_through_h<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     ),
     "product holds every direction's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_pc_hessian_product's but the partners"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the directions with their weight slot, as qd_uniform_adjoint_tangent takes them"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the sizes, then each chunk's walk backwards, its lifts and its second order"
 )]
@@ -6144,9 +6124,9 @@ where
     let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
     let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
     let sizes = (m2, bq, ny);
-    #[allow(clippy::disallowed_methods, reason = "a direction's lifts")]
+    #[expect(clippy::disallowed_methods, reason = "a direction's lifts")]
     let mut lifts = Vec::with_capacity(count);
-    #[allow(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
+    #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
     let mut p_dot = Vec::with_capacity(count * n);
     let mut first = None;
     let counts = f.counts;
@@ -6280,8 +6260,8 @@ where
 /// [`qd_uniform_adjoint_tangent`] takes them: [`qd_chunk`] with that body
 /// and no partners. It returns [`qd_adjoint()`]'s result, Φ^SA and each
 /// direction's walk result.
-#[allow(clippy::too_many_arguments, reason = "qd_chunk's but the partners")]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "qd_chunk's but the partners")]
+#[expect(
     clippy::type_complexity,
     reason = "the directions, the product's five fields and the walks' closures"
 )]
@@ -6673,11 +6653,11 @@ struct PcWalks<'s, I> {
     ),
     "product holds every direction's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "sc_hessian_product's but the partners, with the floor and the solver's flag"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the sizes, then each chunk's walks backwards and their second order"
 )]
@@ -6739,7 +6719,7 @@ where
     let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
     let sizes = (m2, bq, n_det);
     let none = (part(&h_mo, 0, 0), part(&h_mo, 0, 0), part(&h_mo, 0, 0));
-    #[allow(clippy::disallowed_methods, reason = "a direction's lifts")]
+    #[expect(clippy::disallowed_methods, reason = "a direction's lifts")]
     let mut lifts = Vec::with_capacity(count);
     let mut phi = None;
     let counts = f.counts;
@@ -6780,7 +6760,7 @@ where
                     // The first chunk's base walks fill the store; every
                     // later chunk's are the fixed walks at them.
                     let own = bases.is_empty();
-                    #[allow(clippy::disallowed_methods, reason = "eight class energies")]
+                    #[expect(clippy::disallowed_methods, reason = "eight class energies")]
                     let mut classes = Vec::with_capacity(Class::ALL.len());
                     let mut at = 0;
                     for (c, &class) in Class::ALL.iter().enumerate() {
@@ -6950,10 +6930,6 @@ where
 /// first derivatives are the direction's tangent `dot`'s, Γ(c, u) +
 /// Γ(u, c), and second 2 Γ(u, u) − 2 |u|² Γ(c, c), over each class's base
 /// walk at `floor`. The scratch holds |u|² and Γ(u, u) before the lifts'.
-#[allow(
-    clippy::type_complexity,
-    reason = "the point, the direction and u; the base walks; the host ends"
-)]
 #[track_caller]
 pub(super) fn class_lifts<H, I>(
     gpu: &GpuResources,

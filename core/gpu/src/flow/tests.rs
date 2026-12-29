@@ -213,7 +213,7 @@ fn scoped_work() -> Status {
         let _alone = crate::scope!("alone");
         Ok(())
     })?;
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "a thread the step layer does not own, as the host integrals' pool's are"
     )]

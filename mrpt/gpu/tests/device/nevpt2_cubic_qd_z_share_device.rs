@@ -17,7 +17,7 @@
 //! Slow: no fast representative; `nevpt2_cubic_qd_unequal_b_shares_device`'s
 //! fast case is the harness's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -230,7 +230,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 /// is not.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the probe's run, then each contraction's rows"
 )]

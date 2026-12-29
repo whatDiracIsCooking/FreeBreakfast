@@ -22,12 +22,6 @@
 //!   the same tolerance), and a record written at the request is refused
 //!   by a load without it.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::Path;

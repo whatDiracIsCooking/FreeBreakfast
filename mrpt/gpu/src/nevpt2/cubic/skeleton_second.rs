@@ -111,17 +111,13 @@ pub fn skeleton_second_scratch(f: &Functional) -> (usize, usize) {
     eq!(into.len(), (3 * eri.1.0.natoms() as usize).pow(3)),
     "the sum is (3 n_atom)³"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the build's arguments, then the point, the two adjoints, κ and the ends, each once"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the one-index terms, the build and the sum, in order"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the build's pairs, spelled out once"
 )]
 #[track_caller]
 pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(

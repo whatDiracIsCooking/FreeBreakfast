@@ -945,7 +945,7 @@ impl ConventionalManager {
 
     /// [`Self::whole`]'s rows in one precision.
     #[cfg(test)]
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "a test reads the slab back on the host: the harness waits, not a task"
     )]

@@ -49,7 +49,7 @@
 //! state-averaged Lagrangian"); the default active orbitals reach a
 //! minimum, which `examples.rs`' `casscf_sa_gradient_example` runs.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's reference and host checks, outside any step's body"
 )]

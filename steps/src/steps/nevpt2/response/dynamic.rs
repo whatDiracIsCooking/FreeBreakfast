@@ -145,11 +145,7 @@ impl Roots<'_> {
     /// # Panics
     /// If an earlier call failed partway, which took the energy's host end
     /// with it.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the manager's call, the point, the roots and the solve"
-    )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the point's fields, as the calls take them"
     )]

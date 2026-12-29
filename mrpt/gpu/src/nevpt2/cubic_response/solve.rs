@@ -121,15 +121,15 @@ fn lens(f: &Functional, (l, work, staging): (usize, usize, usize)) -> (usize, us
     "b^A is whole coordinates over the pairs and the root's rows"
 )]
 #[debug_requires(tolerance > 0.0, "a positive tolerance")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the solve and its stop, b^A and the gaps, Φ's point and sigma, and the scratches"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "z^c,A, Φ's rows a coordinate, then the solve"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the responses are held on the host, as the Hessian's λ^x"
 )]

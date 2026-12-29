@@ -44,7 +44,7 @@
 //!   at root 0's z the same to 1e-12 absolute, the one code path over the
 //!   one layout.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -153,7 +153,6 @@ struct Reference {
 /// The fixture's (orb, ci, theta) of `columns` vectors in the operator's
 /// layout: the packed pairs, each root's d, then Θ_sr for each rotating
 /// pair r < s, or with `every` each pair.
-#[allow(clippy::too_many_arguments, reason = "the three parts and the shape")]
 fn pack(
     (orb, ci, theta): (&[f64], &[f64], &[f64]),
     (m, nc, a): (usize, usize, usize),
@@ -571,7 +570,6 @@ impl Step<Run> for ThirdS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the cases, root by root")]
     fn compute(
         out: &mut Third,
         view: &View<'_, Run, Self>,
@@ -872,7 +870,6 @@ impl Step<Run> for EveryS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the two checks, op by op")]
     fn compute(
         out: &mut Every,
         view: &View<'_, Run, Self>,

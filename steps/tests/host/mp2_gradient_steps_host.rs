@@ -19,11 +19,6 @@
 //!   calls, naming the key (on water setup's J/K least is the largest), and gly10's store and partner past a 9 GiB host
 //!   cap that holds B_ia, Γ_ia and its transposed copy, naming the bytes.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's own configs, outside any step's body"
-)]
-
 use crate::common;
 use std::marker::PhantomData;
 

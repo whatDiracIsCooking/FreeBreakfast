@@ -20,7 +20,7 @@
 //! the card, and `response_hessian` forms H_resp from the loaded stacks
 //! and `B̃`.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's host checks, outside any step's body"
 )]

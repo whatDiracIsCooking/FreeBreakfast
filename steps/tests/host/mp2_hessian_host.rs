@@ -28,11 +28,6 @@
 //!   stood in for this calculation: `[mp2_hessian_amplitudes]` beside it is
 //!   refused at parsing, and so is `[df_hessian]`.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's own configs, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};

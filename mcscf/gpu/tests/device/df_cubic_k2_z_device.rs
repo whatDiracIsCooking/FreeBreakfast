@@ -32,7 +32,7 @@
 //! at (2, 2, 2) within 5.5e-11 (bar 1.3e-7), the z terms 8.0e-3 of 0.52,
 //! 2.1 s the case; over z = 2 and 4, 4.0 s; the whole tensor 14.6 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -364,7 +364,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the two points, then the calls")]
+    #[expect(clippy::too_many_lines, reason = "the two points, then the calls")]
     fn compute(
         out: &mut Probe,
         view: &View<'_, Run, Self>,
@@ -583,10 +583,6 @@ fn pack(
 
 /// The case's point, its vectors by `calls` (from the case and the point's
 /// sizes), on gpu0, budgeted and run.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the point, its integrals and the plan"
-)]
 fn run(
     (case, point): (&serde_json::Value, &serde_json::Value),
     calls: impl FnOnce(Packed<'_>, usize) -> Vec<Call>,

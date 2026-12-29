@@ -2,7 +2,7 @@
 //! hand-written type, each applied through `&mut impl LinearOperator`, give
 //! the same product of a seeded matrix.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

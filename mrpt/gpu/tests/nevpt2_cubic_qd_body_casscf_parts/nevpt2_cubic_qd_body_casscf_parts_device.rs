@@ -47,9 +47,8 @@
 //!
 //! Slow: the point's plan and this one.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -244,7 +243,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point, each root's, then the calls"
     )]
@@ -544,7 +543,7 @@ fn along(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
 /// The three groups (the module's doc), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the fixtures, then each triple's three groups"
 )]

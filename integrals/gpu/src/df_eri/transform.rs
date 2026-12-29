@@ -426,11 +426,7 @@ enum Rows<'s> {
 /// `source`, brings its batch down whole and sends those rows up into
 /// gpu0's block, which gpu0 writes. gpu0 reads the caller's blocks, every
 /// other GPU its copies in `l`.
-#[allow(clippy::too_many_lines, reason = "the pass, step for step")]
-#[allow(
-    clippy::type_complexity,
-    reason = "the two blocks, each with its columns"
-)]
+#[expect(clippy::too_many_lines, reason = "the pass, step for step")]
 fn gpu_transform(
     (d, basis): (&EriDims, &BasisSet),
     (l, rows_max): (&TransformLayout, usize),

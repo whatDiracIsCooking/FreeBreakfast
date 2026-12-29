@@ -10,12 +10,6 @@
 //! gate, which refuses edited energies, so each is at a converged point:
 //! H₃⁺ beside its equilateral triangle, where roots 1 and 2 meet.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own configs and host checks, outside any step's body"
-)]
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

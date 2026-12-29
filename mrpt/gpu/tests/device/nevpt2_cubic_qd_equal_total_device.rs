@@ -23,9 +23,8 @@
 //! Slow: `the_committed_qd_equal_total_meets_the_reference_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -390,10 +389,6 @@ struct Row {
 /// The triple `(x, y)` with v at `qd`: term (i) from its seconds D_xy g,
 /// D_yv g, D_xv g and λ^v, λ^x, λ^y, plus eq. qd3's terms `eigenvalue`
 /// at the pair bound `bound`, against the reference.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "a row's parts, each its own input"
-)]
 fn row(
     p: &Point,
     (qd, tag): (&Qd, &str),
@@ -520,7 +515,7 @@ fn agreement((x, xb): &(Vec<f64>, Vec<f64>), (y, yb): &(Vec<f64>, Vec<f64>)) -> 
 /// contraction, refused off a ratio or off check (a), and the manifest.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(clippy::too_many_lines, reason = "the set's parts, then its record")]
+#[expect(clippy::too_many_lines, reason = "the set's parts, then its record")]
 fn writes_the_difference_references() {
     if !fd::writing() {
         return;

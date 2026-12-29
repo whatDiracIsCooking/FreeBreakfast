@@ -104,7 +104,7 @@ where
 /// # Panics
 /// If `offsets` decrease or pass `ld`, naming the entry, before anything
 /// is enqueued.
-#[allow(clippy::too_many_arguments, reason = "the kernel's arguments")]
+#[expect(clippy::too_many_arguments, reason = "the kernel's arguments")]
 #[requires(
     le!(1, n_occ) && le!(n_occ, FB_PM_MAX_OCCUPIED as usize),
     "pm_populations: n_occ is within 1..=FB_PM_MAX_OCCUPIED"
@@ -198,7 +198,7 @@ pub struct Angles<'a, C, S, P> {
 ///
 /// # Errors
 /// A launch's failure, or a copy's.
-#[allow(clippy::too_many_arguments, reason = "the kernels' arguments")]
+#[expect(clippy::too_many_arguments, reason = "the kernels' arguments")]
 #[requires(le!(1, n_atoms), "pm_sweep: one atom or more")]
 #[requires(
     fits_i32!(n_atoms.checked_mul(schedule.n_occ * schedule.n_occ)),

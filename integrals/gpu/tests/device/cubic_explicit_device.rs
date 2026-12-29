@@ -117,7 +117,7 @@
 //! same slices; the guard moved 4.6e-3 of its bar on the water and 2.3e-4
 //! on ZnH2, and the other checks are each under 0.1 of their bars.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

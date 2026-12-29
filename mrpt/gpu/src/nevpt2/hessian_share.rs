@@ -218,7 +218,7 @@ pub fn every_pair(weights: &[f64], theta: &[f64], columns: usize) -> Vec<f64> {
     le!(1, k) && le!(k * (count + rows), v.len()) && le!(k * (count + rows), y.len()),
     "v and y hold k columns"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the operator, ρ, x, the right-hand side, the batch, the scratch and into"
 )]

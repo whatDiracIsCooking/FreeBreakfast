@@ -27,11 +27,6 @@
 //! guard, within 1e-9 hartree, two converged chains' bar
 //! (`common::ENERGY_BAR`).
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 use crate::common::fd;
 

@@ -40,8 +40,7 @@
 //!   partner; a partner count other than none or one a direction is
 //!   `InvalidConfig`.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -259,7 +258,7 @@ fn hvp(
 
 /// The product at `p` and `w` along `dirs` by `call`: the elements, each
 /// direction's bars and, from the partnered call, each direction's report.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the inputs on the card, the three calls and the bars read back"
 )]

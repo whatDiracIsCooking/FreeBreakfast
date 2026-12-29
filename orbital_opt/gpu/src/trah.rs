@@ -181,7 +181,7 @@ impl TrahSpans {
             h_values: scratch.pinned(GPU0, self.h_values),
             h_one: Some(scratch.pinned(GPU0, self.h_one)),
             diagonal: {
-                #[allow(
+                #[expect(
                     clippy::disallowed_macros,
                     reason = "the augmented Hessian's diagonal's host copy, variables + 1 doubles"
                 )]

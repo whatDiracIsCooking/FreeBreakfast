@@ -414,11 +414,11 @@ pub fn sc_cubic_product_scratch(
     eq!(product.len(), product_len(f, vector.len())),
     "product is one direction's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the integrals, the strings and sigma, the root, z, the batch, the line, the product and the three scratches"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the class's empty perturbers, a row each"
 )]
@@ -642,15 +642,15 @@ pub fn pc_cubic_product_pool(counts: &Counts) -> impl Iterator<Item = usize> {
     eq!(product.len(), product_len(f, vector.len())),
     "product is one direction's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "sc_cubic_product's, with the floor, the pool and the solver's flag"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the three walks' closures: the walk backwards, its second order and the bars' second tangent"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "eight class energies and their base walks"
 )]
@@ -897,19 +897,15 @@ type At<'b, 'i> = (&'b MoBlocks<Part<'b, f64>>, &'b EnergyInputs<'i>);
 /// first and second tangents, onto the bars and Λ̈. It returns the walk's
 /// energies, Φ and the second order's along the line; `who` names the
 /// product in its errors.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the public products', and the walks"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the curve, the first tangents, the bars' second tangent, the passes, Φ's, X and A, and the sphere's terms, in order"
 )]
-#[allow(
-    clippy::type_complexity,
-    reason = "the three walks' closures, their arguments spelled out once"
-)]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the orbital energies' bars, a double an orbital"
 )]
@@ -1623,17 +1619,13 @@ pub fn qd_sc_cubic_product_scratch(
     eq!(product.len(), product_len(f, vectors.len())),
     "product is one direction's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_sc_hessian_product's, one line in the directions' place"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the line's four entries, as qd_sc_hessian_product's directions"
-)]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the three pair walks' closures: the walk backwards, its second order and the bars' second tangent"
 )]
 #[track_caller]
 pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -1909,15 +1901,15 @@ pub fn qd_pc_cubic_product_pool(counts: &Counts, roots: usize) -> impl Iterator<
     eq!(product.len(), product_len(f, vectors.len())),
     "product is one direction's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_sc_cubic_product's, with the floor, the pool and the solver's flag"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the line's four entries, as qd_sc_hessian_product's directions"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the three pair walks' closures: the walk backwards, the lifts and its second order, and the bars' second tangent"
 )]
@@ -2102,21 +2094,20 @@ where
 /// [`qd_adjoint()`](super::qd_adjoint::qd_adjoint)'s result, Φ^SA, the
 /// second order's along the line and the bars' second tangent's; `who`
 /// names the product in its errors.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the public products', and the walks"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the first tangents with the bars kept, Φ^SA's, the bars' second tangent, the passes, and X and A, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the three walks' closures, their arguments spelled out once"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "the bars' sets' lengths and orbital energies' bars, a few doubles a set and orbital"
 )]
 #[track_caller]
@@ -2649,9 +2640,8 @@ fn keep_sets(
 ) -> Result<Vec<[usize; 12]>> {
     host.clear();
     let mut at = 0;
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
-        clippy::disallowed_macros,
         reason = "twelve lengths and the orbital energies' bars a set"
     )]
     let mut lens = Vec::with_capacity(sets.len());

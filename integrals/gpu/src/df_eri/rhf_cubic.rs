@@ -432,11 +432,11 @@ impl EriManager {
     ///
     /// # Errors
     /// The manager's calls', a copy's or a gemm's failure.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the pass's guards, bases, orbitals, pairs, first orders and terms"
     )]
-    #[allow(clippy::too_many_lines, reason = "the groups, in order")]
+    #[expect(clippy::too_many_lines, reason = "the groups, in order")]
     pub fn rhf_cubic_fit(
         &self,
         dims: &EriDims,

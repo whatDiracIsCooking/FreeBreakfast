@@ -369,21 +369,20 @@ fn gram(
         && eq!(into.3.len(), into.1.len()),
     "the parts are one size"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the build's arguments, then the point, the adjoints, the stacks, z^c and the ends, each once"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the stacks and the parts, spelled out once"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "N's three parts, then Φ^SA's parts a coordinate at a time, in order"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "the Grams and a coordinate's n² block on the host"
 )]
 #[track_caller]
@@ -695,7 +694,7 @@ where
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_macros, reason = "a test's small host arrays")]
+#[expect(clippy::disallowed_macros, reason = "a test's small host arrays")]
 mod tests {
     use super::*;
 

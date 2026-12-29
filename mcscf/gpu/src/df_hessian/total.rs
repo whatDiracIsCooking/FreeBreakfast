@@ -144,7 +144,7 @@ pub fn dipole_derivative(
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "a test's host data, outside any step's body"
 )]

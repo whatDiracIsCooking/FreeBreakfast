@@ -17,7 +17,7 @@
 //! case of `eom_ccsd.json`; and the CCSD Hessian's pieces': a row's
 //! first-order harness (`harness`, `ccsd_hessian_harness_reference.py`).
 
-#![allow(
+#![expect(
     dead_code,
     reason = "each test binary uses its own part of the fixture"
 )]

@@ -7,7 +7,7 @@
 //! the first-order `vv` block written into a device copy, against the
 //! widest one-GPU run.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
@@ -157,7 +157,7 @@ struct Ends {
 /// share on its own thread, the `vv` block into a device copy on each GPU
 /// when `on_device` and read back from GPU 0's. Every buffer starts as
 /// NaN, so an element no task writes reads NaN.
-#[allow(clippy::too_many_lines, reason = "one harness, three dresses")]
+#[expect(clippy::too_many_lines, reason = "one harness, three dresses")]
 fn run(grant: usize, n_gpus: usize, kind: Kind<'_>, on_device: bool) -> Ends {
     let (phase, hessian) = match kind {
         Kind::Hessian(..) => {

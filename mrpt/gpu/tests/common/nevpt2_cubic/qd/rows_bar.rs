@@ -2,7 +2,7 @@
 //! rows at third order", "The bars"): b^A's shares' bars carried through
 //! `fb_mrpt::nevpt2::cubic::cas_parts::rows`, which is linear in them.
 
-#![allow(clippy::disallowed_macros, reason = "a test's host arrays")]
+#![expect(clippy::disallowed_macros, reason = "a test's host arrays")]
 
 use std::ops::Range;
 

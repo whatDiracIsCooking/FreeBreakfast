@@ -238,7 +238,7 @@ impl Tenants<'_> {
             && eq!(into.len(), self.shape.k.pow(3)),
         "a column a coordinate at every pair's rotation, and into (3 n_atom)³"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the four groups' tenants and inputs, the columns and the share"
     )]
@@ -323,7 +323,7 @@ impl Tenants<'_> {
             && eq!(into.len(), self.shape.k.pow(3)),
         "a column a coordinate at every pair's rotation, and into (3 n_atom)³"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the groups' tenants and inputs, the columns and the share"
     )]
@@ -450,11 +450,11 @@ impl Tenants<'_> {
             && fits_i32!(dims.n_ao.checked_mul(self.shape.m)),
         "n_ao² and n_ao n_mo are 32-bit extents"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's transform, the operator, the point, the CI's sets and roots, ζ, the columns and the covectors"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "𝒵's eigenbasis, the roots, columns and integrals turned into it, the two averages, then the pullback"
     )]

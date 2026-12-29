@@ -30,9 +30,8 @@
 //!
 //! Slow: `nevpt2_cubic_third_nr_device`'s fast case is the harness's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -233,7 +232,7 @@ fn the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc() {
 /// The whole sum (the module's doc), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(clippy::too_many_lines, reason = "the parts, then each triple's sum")]
+#[expect(clippy::too_many_lines, reason = "the parts, then each triple's sum")]
 fn the_whole_koo3_sum_is_the_whole_paths_sc_and_pc() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

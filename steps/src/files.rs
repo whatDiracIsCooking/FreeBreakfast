@@ -443,7 +443,7 @@ pub(crate) fn load<S: Entry>(
                 for (j, column) in get_mut(out).iter_mut().enumerate() {
                     let len = column.len();
                     staged.copy_within(j * len..(j + 1) * len, 0);
-                    #[allow(
+                    #[expect(
                         clippy::disallowed_methods,
                         reason = "a step's load waits for each column's upload before the staging's front is reused (docs/programming_model.md, \"Granularity\")"
                     )]
@@ -488,7 +488,7 @@ pub(crate) fn load<S: Entry>(
                                 take(&mut r, &mut staged[..len]).map_err(io)?;
                                 let up =
                                     end.upload(&mut part_mut(&mut piece, from, len), staged)?;
-                                #[allow(
+                                #[expect(
                                     clippy::disallowed_methods,
                                     reason = "a step's load waits for each row's upload before the staging is reused (docs/programming_model.md, \"Granularity\")"
                                 )]
@@ -575,7 +575,7 @@ pub(crate) fn write<S: Entry>(
                 // front then moved to its place.
                 for (j, column) in get(out).iter().enumerate().rev() {
                     let len = column.len();
-                    #[allow(
+                    #[expect(
                         clippy::disallowed_methods,
                         reason = "a step's write reads a device array for its file after the step's last enqueue (docs/programming_model.md, \"Granularity\")"
                     )]
@@ -595,7 +595,7 @@ pub(crate) fn write<S: Entry>(
                 };
                 let end = end_stream::<S>(held, streams)?;
                 let read = end.download(scratch.pinned(GPU0, span), gpu0)?;
-                #[allow(
+                #[expect(
                     clippy::disallowed_methods,
                     reason = "a step's write reads a device array for its file after the step's last enqueue (docs/programming_model.md, \"Granularity\")"
                 )]
@@ -621,7 +621,7 @@ pub(crate) fn write<S: Entry>(
                         for at in (0..piece.len()).step_by(staged.len().max(1)) {
                             let len = staged.len().min(piece.len() - at);
                             let read = end.download(staged, &part(&piece, at, len))?;
-                            #[allow(
+                            #[expect(
                                 clippy::disallowed_methods,
                                 reason = "a step's write reads a device array for its file after the step's last enqueue (docs/programming_model.md, \"Granularity\")"
                             )]

@@ -35,17 +35,13 @@ use crate::steps::GPU0;
 ///
 /// # Panics
 /// If a host end is not home: an earlier copy failed and took it.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the adjoint and its buffers, the stacks and the scratch"
 )]
 #[debug_requires(
     adjoint.lambda.0.iter().all(Option::is_none),
     "Λ is on the host, no row of it on a device"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the four stacks, as rotation_terms takes them"
 )]
 pub(super) fn rotation<'h, D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
@@ -103,11 +99,11 @@ pub(super) fn mix(
 ///
 /// # Errors
 /// [`sa_terms::Tenants::lxy`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "lxy's: the manager's passes, the walk and the CI, the spans, the point, the integrals, z and out"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point and the integrals, as lxy takes them"
 )]

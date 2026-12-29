@@ -87,11 +87,11 @@ pub fn n_parts_scratch(f: &Functional, n: usize) -> (usize, usize) {
     eq!(into.0.len(), into.1.len()) && eq!(into.2.len(), into.1.len()),
     "the parts are one size"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the build's arguments, then the point, the adjoints, the stacks and the ends, each once"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the stacks and the parts, spelled out once"
 )]

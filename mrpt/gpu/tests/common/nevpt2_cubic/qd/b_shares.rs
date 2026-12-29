@@ -17,11 +17,6 @@
 //!
 //! Every row is kept: the skew H₂CO is C₁.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test's host arrays; it reads its references back"
-)]
-
 use fb_io::npy;
 
 use super::super::super::nevpt2_water::Contraction;

@@ -79,7 +79,7 @@ const CI_ITERATIONS: usize = 100;
     ras.is_none_or(|r| r.ras().iter().sum::<usize>() == n_act && r.nelec() == nelec),
     "the spec is over these orbitals and electrons"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the two sets and the two spaces, as fb-ci's sigma and uploads take them"
 )]
@@ -309,7 +309,7 @@ impl Tenants<'_> {
             && eq!(occupations.len(), self.shape.roots * self.shape.n_act),
         "a γ and an occupation vector a root"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager, the orbitals, the CI's sigma and sets, and the outputs"
     )]

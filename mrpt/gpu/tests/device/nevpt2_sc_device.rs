@@ -27,7 +27,7 @@
 //!   budget at the midpoint of the two, and all eight from the budget at
 //!   their least, give the whole run's norms and energies within 1e-13.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"

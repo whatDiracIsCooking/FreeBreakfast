@@ -104,10 +104,6 @@ impl RootSpans {
     ///
     /// # Errors
     /// [`sa_terms::Spans::new`]'s.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the layouts, the fit, the orbitals, the CI space, the runs and the weights"
-    )]
     pub fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         dims: &EriDims,
@@ -217,7 +213,7 @@ impl Root<'_> {
     /// # Panics
     /// If an earlier call's read failed, which took the gradients' host
     /// end with it.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager, the point's pieces, the weights, the scratch and where the sets go"
     )]
@@ -305,12 +301,12 @@ impl Root<'_> {
     ///
     /// # Panics
     /// If an earlier call failed partway, spending the tenants.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         clippy::type_complexity,
         reason = "the manager's passes, the walk, the integrals, the point, z, the root's densities, the two parts and where the pieces go"
     )]
-    #[allow(clippy::too_many_lines, reason = "z, then the three calls")]
+    #[expect(clippy::too_many_lines, reason = "z, then the three calls")]
     pub fn passes(
         &mut self,
         manager: &EriManager,

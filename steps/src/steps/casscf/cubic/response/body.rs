@@ -209,7 +209,7 @@ pub(crate) struct At<'a, 'l> {
 /// # Errors
 /// An enqueue's, a copy's or a read's failure, the manager calls' and the
 /// body's.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the strings, the RDMs, the active space and the Fock at two points, then the body"
 )]

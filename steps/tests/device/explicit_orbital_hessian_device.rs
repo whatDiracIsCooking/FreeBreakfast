@@ -48,11 +48,6 @@
 //!   [`mo_store_bar`]'s bar from the SCFs' convergence and the transforms'
 //!   rounding.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 use std::marker::PhantomData;
 

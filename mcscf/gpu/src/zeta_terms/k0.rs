@@ -178,13 +178,9 @@ impl Tenants<'_> {
         eq!(lambda.len(), self.shape.n * self.shape.size) && eq!(into.len(), self.shape.n.pow(3)),
         "n columns at every pair's rotation, and into n³"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's transform, the point, the CI's sets and roots, ζ, the columns and the tensor"
-    )]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "𝒵's eigenbasis, the roots and columns turned into it, then the two averages"
     )]
     #[track_caller]
     pub fn lll(

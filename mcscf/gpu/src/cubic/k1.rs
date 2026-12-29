@@ -235,7 +235,7 @@ impl Tenants<'_> {
         ),
         "into is every coordinate's n_a × n_b"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the walk and the operator, the point, the integrals, the columns and out"
     )]

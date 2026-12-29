@@ -35,7 +35,7 @@
 //! (`df_cubic_k3_device.rs`). The first check with K ≠ 0 through `exyz`'s
 //! rotation, so one rotated share must be over ten times its bar.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -625,7 +625,7 @@ impl Step<Run> for InputsS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point, its two RDMs and the walk, then F′"
     )]
@@ -1118,7 +1118,7 @@ impl Step<Run> for PiecesS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the skeleton's two shares, then the connection's"
     )]

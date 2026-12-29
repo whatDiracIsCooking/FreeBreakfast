@@ -32,11 +32,6 @@
 //! that reads scratch before writing it, or allocates on the plain heap,
 //! fails here. One run each, well under a second on an RTX 3080.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core_gpu::budget::Backing;

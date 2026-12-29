@@ -54,7 +54,6 @@
 //! `launch::einsum`'s permute-add, hoisted from `fb-cc` so the
 //! coupled-cluster methods and NEVPT2 share one.
 
-#![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 
 #[rustfmt::skip]
 mod bindings;

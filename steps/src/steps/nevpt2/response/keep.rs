@@ -17,10 +17,6 @@ use super::Nevpt2ResponseOutput;
 ///
 /// # Errors
 /// A copy's or a read's failure.
-#[allow(
-    clippy::type_complexity,
-    reason = "the three host ends, handed back as taken"
-)]
 pub(super) fn keep<'s>(
     (out, at): (&mut Nevpt2ResponseOutput, usize),
     coupling: bool,

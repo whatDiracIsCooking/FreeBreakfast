@@ -51,7 +51,7 @@ pub fn fan_out<C: Send, R: Send>(
     // The caller's watch, carried to each thread: what a thread made is
     // folded into it once that thread is joined.
     let watch = watched();
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "an all-GPU step's fan-out: one scoped thread per GPU, joined before it returns (docs/programming_model.md, \"CPU workers\")"
     )]

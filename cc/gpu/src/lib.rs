@@ -35,7 +35,6 @@
 //! and denominators, and its `Gpu::einsum` and `Gpu::add_permuted`
 //! (`experimental/ccsd/src/gpu.rs`), are `fb-recipes`' now.
 
-#![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 
 #[rustfmt::skip]
 mod bindings;

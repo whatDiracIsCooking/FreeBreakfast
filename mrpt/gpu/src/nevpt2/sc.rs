@@ -596,7 +596,7 @@ pub(super) fn fit(
         && inputs.h1e_v_sir.len() == counts.virt * counts.core,
     "the h1e_v are n_virt n_act, n_act n_core and n_virt n_core"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the blocks, the state and the two tenants"
 )]
@@ -626,7 +626,7 @@ pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// [`class_energy`]'s.
 #[debug_requires(eq!(inputs.e_core.len(), counts.core), "e_core is n_core long")]
 #[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy's and the amplitudes"
 )]
@@ -654,7 +654,7 @@ pub fn class_energy_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[allow(clippy::too_many_arguments, reason = "class_energy's")]
+#[expect(clippy::too_many_arguments, reason = "class_energy's")]
 #[track_caller]
 pub fn transition_norms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -679,8 +679,8 @@ pub fn transition_norms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// caller's `into` when given and else into its own; beside it the
 /// smallest of the denominators it forms ([`class_energies_nearest`]),
 /// infinite of a transition's.
-#[allow(clippy::too_many_arguments, reason = "class_energy's and the entry")]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "class_energy's and the entry")]
+#[expect(
     clippy::disallowed_macros,
     reason = "the amplitudes the caller did not give a home, a double a perturber"
 )]
@@ -759,7 +759,6 @@ fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[allow(clippy::too_many_arguments, reason = "class_energy's but the class")]
 #[track_caller]
 pub fn class_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -796,7 +795,7 @@ pub fn class_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[allow(clippy::too_many_arguments, reason = "class_energy's but the class")]
+#[expect(clippy::too_many_arguments, reason = "class_energy's but the class")]
 #[track_caller]
 pub(super) fn class_energies_nearest<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -1300,7 +1299,7 @@ pub(super) fn without_overlap(
 /// `|Δ + H / N|` (a one-function class's `|Δ + η|`) taken into `nearest`,
 /// the smallest, a NaN kept; of a transition entry (not `own`), each
 /// packed norm appended and summed alone.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, its read and what it sums into"
 )]

@@ -29,11 +29,6 @@
 //! run within 1e-8 of the converged gradient, the two within 2e-8 of one
 //! another.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's configs and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

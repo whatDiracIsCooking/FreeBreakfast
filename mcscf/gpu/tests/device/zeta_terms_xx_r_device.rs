@@ -26,7 +26,7 @@
 //! a largest 0.83, the CI block 6.7e-11 of 2.1, the orbital–CI block
 //! 6.5e-11 of 2.1, their sum 4.5e-10 of 3.2 (bar 3.2e-7); 1.0 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -450,7 +450,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the folded RDMs, the active space, xx's blocks, then at the center xx_r's"
     )]
@@ -589,7 +589,7 @@ struct Fixture {
 /// scaled by its square root.
 fn draws(seed: u64, len: usize) -> Vec<f64> {
     let v = fd::direction(seed, len + 1);
-    #[allow(clippy::cast_precision_loss, reason = "a short length")]
+    #[expect(clippy::cast_precision_loss, reason = "a short length")]
     let scale = ((len + 1) as f64).sqrt();
     v[..len].iter().map(|x| x * scale).collect()
 }

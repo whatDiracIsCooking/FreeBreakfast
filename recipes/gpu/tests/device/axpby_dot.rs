@@ -3,11 +3,6 @@
 //! for bit, since each element is the same one or two roundings on both
 //! sides, and the dots within their rounding bound.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
-)]
-
 use crate::common;
 
 use common::{device, gpu0, host, ledger};

@@ -59,9 +59,8 @@
 //! cases"): PC's, and the `_sc_and_pc` ones, which add SC's plan, a
 //! second SA solve and every pair again.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -302,7 +301,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Contraction>, Self>,

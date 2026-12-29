@@ -24,11 +24,6 @@
 //!   loaded by a second run with no iteration, its ω the first's bit for
 //!   bit, since `eom.json` writes each ω in its shortest round-trip form.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's own configs and host reads, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core::testing::bits;

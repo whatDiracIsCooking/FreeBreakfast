@@ -53,7 +53,6 @@ impl Dynamic<'_> {
     }
 
     /// [`Kept`] along Q's `rows`, `k × x`.
-    #[allow(clippy::disallowed_methods, reason = "a number a root and coordinate")]
     pub(super) fn kept(&self, energies: &[f64], rows: &[f64], x: usize) -> Kept {
         let r = energies.len();
         let w1 = self.weights.jacobian(energies);
@@ -80,11 +79,11 @@ impl Dynamic<'_> {
     /// `directions` = (ḣ, Ḃ, ċ) along Q's `rows`; each root's D_A g_r onto
     /// the projected Cartesians in `host`, whose point and Lagrangian this
     /// reads.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "rho_share's, the coordinates and the host arrays"
     )]
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         reason = "each root's share, the library's host vectors"
@@ -152,7 +151,7 @@ impl Dynamic<'_> {
     /// −μ^A onto the projected Cartesians at `r + R x`, from the solve's
     /// `mu` along Q's `rows`, and as many zeros: [`Roots`]' `p_dot` and
     /// `a_dot`, read as their sum alone.
-    #[allow(clippy::disallowed_macros, reason = "two numbers a root and Cartesian")]
+    #[expect(clippy::disallowed_macros, reason = "two numbers a root and Cartesian")]
     pub(super) fn back(&self, mu: &[f64], (rows, x): (&[f64], usize)) -> [Vec<f64>; 2] {
         let r = self.b.len();
         let mut back = vec![0.0; r * x];

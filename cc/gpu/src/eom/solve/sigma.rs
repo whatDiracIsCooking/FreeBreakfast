@@ -211,7 +211,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
         eq!(r.len(), self.cut.column()) && eq!(sigma.len(), self.cut.column()),
         "R and σ are o² v² + o v"
     )]
-    #[allow(clippy::too_many_lines, reason = "the turn's four stages, in order")]
+    #[expect(clippy::too_many_lines, reason = "the turn's four stages, in order")]
     pub fn apply(
         &mut self,
         held: &mut Held<'_>,
@@ -504,7 +504,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
             && eq!(xi.len(), self.cut.column()),
         "h_x is n_mo × n_mo and ξ o² v² + o v"
     )]
-    #[allow(clippy::too_many_lines, reason = "the turn's five stages, in order")]
+    #[expect(clippy::too_many_lines, reason = "the turn's five stages, in order")]
     pub fn xi(
         &mut self,
         held: &mut Held<'_>,

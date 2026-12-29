@@ -31,7 +31,7 @@
 //! `fock_rotated`'s largest 2.6e-3 (bar 6.6e-11), path agreement within
 //! 5.6e-16 of F^\[x\]_T's largest 5.9e-3, the RDMs to the bit; 3.6 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -404,7 +404,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point, then the stencil and the path"
     )]
@@ -696,7 +696,7 @@ fn cases(name: &str) -> (serde_json::Value, serde_json::Value) {
 }
 
 /// The plan on gpu0, budgeted and run.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the point, the inputs, then the plan"
 )]
