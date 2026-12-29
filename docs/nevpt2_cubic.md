@@ -107,6 +107,19 @@ E_cas's E_xλ before it is contracted (G^A + 𝒜 λ^A), the Z terms' L_Ax and
 L_xx (A^A Z + 𝒯(Z, λ^A, ·)), the product's tangents of N's orbital and CI
 gradients along t_A, τκ's and κκ's x^B rows, and the κ_oo rows'.
 
+**Z's share is taken in the own frame**, L_x's rows along C′ e^δ and
+e^𝒦 c′ at the moved point, in two parts (`cubic_response::z_share`). The
+joint part is the derivative over one exponential, I^A λ + 𝒯(·, x^A, λ).
+The frame part is what the own frame adds, for a parameter row δ
+
+```text
+⟨Ĝ_Z, [M_A, δ]⟩ + E″_cas(δ, [M_A, K(Z)]),    M_A = κ_oo^A + ½ κ_nr^A
+```
+
+Ĝ_Z = E″_cas(λ, ·) as an antisymmetric matrix, both terms on the orbital
+rows; on the CI rows the first is the moving projector's −(c^A·ĝ_c) c,
+ĝ_c the same product's CI rows. Both parts' κ_oo rows are zero.
+
 **The order of the solve.** g_x is block lower triangular over
 (κ_nr, c | κ_oo): the CASSCF gradient is covariant under an inactive
 rotation and zero at the point, and f_oo's κ_oo block is the diagonal
@@ -223,14 +236,20 @@ n (n − 1) lines t_A ± t_B, each paired with every t_C by three dots
 (Λ̈'s, h̄'s and ÿ's against Ḃ_C, ḣ_C and ċ_C), as the Hessian's `hvp`
 pairs.
 
-- **J̈ᵀ Ē** is a polynomial along the line at the fixed bars, degree at
-  most five, so the even stencil over the Hessian's three rungs is exact:
-  `Σ_k w_k [f(kh) + f(−kh) − 2 f(0)] / (kh)²` with the first-derivative
-  weights w = (3/2, −3/5, 1/10), exact through degree seven.
-- **2 J̇ᵀ Ė**: the Hessian's first-derivative stencil at the bars' first
-  tangent Ė, the builders' second tangent supplying J̇'s operand.
-- **Jᵀ Ë**: the reverse pass at the bars' second tangent, the class
-  multipliers differentiated twice analytically. SC's finish to third
+- **One stencil takes all three.** They are the second derivative at 0
+  of one function, `g(t) = J(I + t d)ᵀ (Ē + t Ė + ½ t² Ë)`: the class
+  adjoint's reverse pass at the shifted inputs, seeded with the bars'
+  Taylor line in the walk's place. At fixed bars J is of degree at most
+  four along the line, so g is of degree six, and the even stencil
+  `Σ_k w_k [g(kt) + g(−kt) − 2 g(0)] / (kt)²` over k = 1, 2, 3 with
+  w = (3/2, −3/5, 1/10), exact through degree seven, is g″(0) with no
+  truncation: seven reverse passes a line, the centre's at Ē, where a
+  stencil a term would take fourteen. The step is chosen for rounding
+  alone, the power of two nearest an eighth of the smallest ‖x‖ / ‖ẋ‖
+  over the line's inputs.
+- **Ė** is the Hessian's walk at second order along the builders' first
+  tangent, and **Ë** the bars' second tangent along their first and
+  second, the class multipliers differentiated twice analytically. SC's finish to third
   order in its (N, d) form with no removable 1/N (`nevpt2.tex`
   eq. `finish`); PC's class solve M x = b at the fixed kept span,
   ẍ = M⁺ (b̈ − M̈ x − 2 Ṁ ẋ) through the base factors, plus the kept span's
@@ -725,7 +744,10 @@ holds"), from `fb_mcscf::nevpt2::cubic`'s layouts, beside the Hessian's
 
 **The same departure as the energy's from [`memory.md`](memory.md),
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
-gpu0; the slabs are never held whole.
+gpu0; the slabs are never held whole. Each example's charge, its steps'
+scratch and the process's peak on one card are in
+[`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md), "Every example on
+one card".
 
 ## The bars
 
@@ -767,6 +789,12 @@ record.
 | A refusal | its message, at a planted point, running no CP solve where the plan orders it before them | the plan's order | #5218, #5226, #5231, #5250, #5253, #5257 |
 | L[W^P]_x at a moved QD point, term by term, each share against its term's five-point difference | 1e-7 of the term's largest share; under SC at 2t under the point's least w | the truncation (below) and the rounding of the term alone | #5986 |
 
+**The skew water point is Cs**, its plane a symmetry. SC is not
+differentiable along a coordinate out of it ("Where there is no cubic"),
+so the SC harness takes symmetry-preserving directions alone, a seeded
+direction's in-plane part, and one root's SC totals are compared
+projected on every index.
+
 **SC's near-null perturbers.** A perturber whose function nearly
 vanishes, Y₀ + s Y₁ along a line, has N_k ≈ |Y₀ + s Y₁|², and H_k/N_k in
 c_k turns over w = √(2 N_k / N_k″), read off the point's norms. N_k c_k
@@ -804,4 +832,5 @@ Uniform PC-QD; `[rasscf]`; the conventional ERI; the frozen core;
 anharmonic properties built on the cubic (vibrational corrections,
 anharmonic frequencies); a semi-numerical cubic; the crossing and seam
 forms; and throughput past the first measured table
-(`docs/measured/cubic.md`, #5259).
+([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md), "Every example
+on one card").

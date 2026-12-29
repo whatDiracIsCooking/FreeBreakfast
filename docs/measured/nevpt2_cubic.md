@@ -280,3 +280,117 @@ each.
   leaves 2.1e-9 and every other term under 5e-10, `dynamic_cross` and
   `dynamic_third` 1.2e-11 at most. Why the two terms' round-off is the
   larger under PC is not shown.
+
+## Every example on one card
+
+2026-12-29 (#5259), one run of each NEVPT2 cubic example with the CUDA
+release `free-breakfast` binary on one RTX 3080 (sm_86, 10 GB), each
+under the card's lock with no other process on the card, other builds
+on the box during some. The binary is 8de869ffb's but for the last column, the
+dynamically weighted PC-QD example, which is 9927e55ca's, the commit that
+built it. The examples ran as committed there, in a copy of `examples/`:
+`[resources]` and `[eri]` at their defaults (`devices = [0]`,
+`mem_per_gpu` unset), `sync_stages` off, `[cubic] terms = true`. The
+times are each step's `run` from `timing.json` and are held to no bar.
+The one-root columns are `nevpt2_cubic.toml` and `nevpt2_pc_cubic.toml`
+(skew water, 6-31G, CAS(4,4), 3 atoms); the QD ones the sections above's
+skew H₂CO (cc-pVDZ, CAS(4,3), three roots, state 2, 4 atoms):
+`qd_nevpt2_cubic.toml`, `qd_nevpt2_equal_cubic.toml`,
+`qd_nevpt2_dw_cubic.toml` and their `pc` twins. Every example fits the
+card.
+
+| Step, s | One root, SC | One root, PC | SC-QD, unequal | SC-QD, equal | SC-QD, dynamic | PC-QD, unequal | PC-QD, equal | PC-QD, dynamic |
+|---|---|---|---|---|---|---|---|---|
+| `nevpt2_cubic_response` | 80.1 | 91.1 | 616.0 | 653.9 | 604.4 | 1562.1 | 1598.9 | 1548.3 |
+| `casscf_cubic_roots` | — | — | — | — | 183.1 | — | — | 182.4 |
+| `nevpt2_hessian_response` | 1.4 | 1.7 | 33.7 | 35.1 | 41.5 | 124.4 | 124.7 | 155.8 |
+| `df_hessian` | 0.1 | 0.1 | 15.4 | 16.3 | 17.0 | 15.3 | 15.3 | 16.4 |
+| `df_cubic` | 1.4 | 1.4 | 6.8 | 7.0 | 6.3 | 6.7 | 7.0 | 6.4 |
+| `nevpt2_eigenvector_response` | — | — | 1.2 | 1.2 | 1.2 | 1.0 | 1.0 | 1.1 |
+| `nevpt2_cubic_skeleton` | 0.1 | 0.1 | 0.9 | 0.9 | 0.8 | 0.9 | 0.9 | 0.9 |
+| `nevpt2_hessian_skeleton` | 0.0 | 0.0 | 1.1 | 1.0 | 1.0 | 1.1 | 1.1 | 1.1 |
+| `casscf_hessian_response` | 0.4 | 0.4 | 0.4 | 0.4 | 0.4 | 0.4 | 0.4 | 0.4 |
+| The execute | 84.0 | 95.2 | 675.8 | 716.2 | 856.2 | 1712.4 | 1749.8 | 1913.2 |
+
+Every other step takes under 0.3 s. `nevpt2_cubic_response` by its
+scopes, the last four rows those under `parts`:
+
+| `nevpt2_cubic_response`, s | One root, SC | One root, PC | SC-QD, unequal | SC-QD, equal | SC-QD, dynamic | PC-QD, unequal | PC-QD, equal | PC-QD, dynamic |
+|---|---|---|---|---|---|---|---|---|
+| `product`, the Hessian's along each t_A | 1.0 | 1.3 | 8.0 | 8.4 | 8.0 | 24.4 | 24.2 | 24.5 |
+| `solve` | 0.3 | 0.3 | 0.5 | 0.5 | 0.5 | 0.5 | 0.5 | 0.5 |
+| `parts` | 78.6 | 89.5 | 607.0 | 644.4 | 595.1 | 1536.6 | 1573.7 | 1522.5 |
+| The class walks' scopes: the product's lines | 36.4 | 1.0 | 355.8 | 349.2 | 345.3 | 1287.1 | 1281.5 | 1271.1 |
+| Their share of the step | 45 % | 1 % | 58 % | 53 % | 57 % | 82 % | 80 % | 82 % |
+| The CASSCF side's and k = 2's scopes | 24.0 | 24.2 | 216.1 | 255.3 | 214.0 | 213.2 | 251.0 | 214.7 |
+| In no scope | 18.3 | 64.3 | 35.1 | 39.9 | 35.7 | 36.3 | 41.2 | 36.8 |
+
+- **The product's lines have no scope of their own.** Their row is the
+  sum of the scopes the class walks open under `parts`, which but for
+  one base pass only N‴'s lines run there, so it is a lower bound: the
+  lines' builders and pairings are in no scope. One root's PC walks open
+  none, so its 1 % is no measure; its lines are at most `parts` less the
+  CASSCF side's scopes, 65.3 s, 72 % of the step, where SC's are at most
+  54.6 s, 68 %.
+- **SC-QD's lines** at the unequal weights: `ket shifted` 115.4 s (864
+  calls), `pair second` 105.5 s (864), `ket second` 45.3 s (432), `pair
+  shifted` 38.1 s (864), `qd walk backwards` 13.9 s (1,152), the
+  reads 22.7 s. One root's
+  SC: `rung walk` 30.1 s (17,010).
+- **PC-QD's lines** are 3.6 times SC-QD's: `ket second` 892.0 s and `ket
+  product` 358.6 s at the unequal weights, the bars' second tangent and
+  their first; the passes, `qd walk backwards`, are 23.7 s.
+- **The CASSCF side** is the same under SC and PC: `jk derivative`
+  64.1 s (492 calls), `rotated jk derivative` 55.8 s (156), `cross terms`
+  23.6 s, `explicit pass` 19.0 s, `r gauge` 15.9 s at the unequal weights.
+  At equal weights these scopes take 39 s more.
+- **Dynamic weights** add `casscf_cubic_roots`, 183 s, 174 s of it the
+  three roots' `response`, and leave `nevpt2_cubic_response` where it was.
+- The debug binary's 815.9 s, 864.1 s and 1015.2 s of execute above
+  (SC-QD) are 675.8 s, 716.2 s and 856.2 s here, and PC-QD's 1898.8 s,
+  1947.3 s and 2095.3 s are 1712.4 s, 1749.8 s and 1913.2 s: the time is
+  the card's and its syncs' (`parts` is blocked 372 s of 607 s at the
+  SC-QD unequal weights), not the host's.
+
+The peak against each step's `mem_budget`. The charge is `budget.txt`'s
+`total` on device 0 and a step's scratch its line of `scratch device 0`;
+the peak is the process's `used_memory` from `nvidia-smi`, sampled every
+100 ms, and the host peak the child's `ru_maxrss`:
+
+| MiB | One root, SC | One root, PC | SC-QD, unequal | SC-QD, equal | SC-QD, dynamic | PC-QD, unequal | PC-QD, equal | PC-QD, dynamic |
+|---|---|---|---|---|---|---|---|---|
+| The budget's device charge, `total` | 189 | 195 | 1188 | 1219 | 1188 | 1188 | 1219 | 1188 |
+| `nevpt2_cubic_response`'s scratch, the packed peak | 60 | 65 | 1055 | 1075 | 1055 | 1055 | 1075 | 1055 |
+| `casscf_cubic_roots`'s scratch | — | — | — | — | 556 | — | — | 556 |
+| `nevpt2_hessian_response`'s scratch | 12 | 14 | 130 | 130 | 130 | 136 | 136 | 136 |
+| `df_cubic`'s scratch | 12 | 12 | 92 | 92 | 92 | 92 | 92 | 92 |
+| `nevpt2_cubic_skeleton`'s scratch | 5 | 5 | 45 | 45 | 45 | 45 | 45 | 45 |
+| `df_hessian`'s scratch | 3 | 3 | 18 | 18 | 18 | 18 | 18 | 18 |
+| The process's peak on the card | 1482 | 1488 | 2936 | 2962 | 2936 | 2938 | 2964 | 2940 |
+| Host charge, pinned + heap | 9 | 10 | 144 | 146 | 208 | 146 | 148 | 211 |
+| Host resident set, its peak | 529 | 533 | 686 | 687 | 752 | 687 | 689 | 754 |
+
+- `nevpt2_cubic_response`'s scratch is the packed scratch of every run,
+  and the charge is it plus the 128 MiB BLAS workspace and the outputs.
+- The peak is 1.3 GiB over the charge at one root and 1.7 GiB at a QD
+  state: the context, the handles and the derivative kernels' stack,
+  which [`memory.md`](../memory.md), "Caps and margins", leaves to the
+  device margin. The largest peak, 2964 MiB, is 29 % of the card.
+
+The sum over the atoms on each index, `cubic.json`'s `sum_rule`, in
+hartree/bohr³, each run at the product's step of an eighth (#7181):
+
+| | One root, SC | One root, PC | SC-QD, unequal | SC-QD, equal | SC-QD, dynamic | PC-QD, unequal | PC-QD, equal | PC-QD, dynamic |
+|---|---|---|---|---|---|---|---|---|
+| The sum | 1.1e-11 | 1.1e-11 | 4.6e-9 | 3.4e-7 | 4.5e-9 | 4.9e-8 | 1.3e-9 | 1.1e-7 |
+| The largest element | 0.144 | 0.144 | 3.75 | 3.40 | 4.00 | 2.54 | 3.36 | 2.67 |
+
+- **Three sums are a known residual with no derived bar**, printed and
+  not held: SC-QD's at equal weights, 3.4e-7 here and 5.5e-7 in the debug
+  binary above; PC-QD's at dynamic weights, 1.1e-7 here and 1.3e-7 in the
+  debug test binary; and PC-QD's at unequal weights, 1.8e-7 in the debug
+  binary at a 64th and 4.9e-8 here at an eighth, the first run of it at
+  that step. The first two are round-off of the stencilled terms (above),
+  which the build profile moves by as much as its size, so 4.9e-8 does
+  not show the unequal PC-QD sum held under 1e-7.
+- No QD cubic has run under HIP.
