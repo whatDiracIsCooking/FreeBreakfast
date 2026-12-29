@@ -1,5 +1,5 @@
 //! `nevpt2_hessian_response`'s kept tangents on a card (tier 4,
-//! `docs/nevpt2_cubic.md`, "Steps"), at `fb-mcscf`'s
+//! `docs/nevpt2_cubic.md`, "Steps"), at `fb-mrpt`'s
 //! cubic harness point: the skew water in cc-pVDZ / cc-pVDZ-JKFIT,
 //! CAS(4,4) over [2, 3, 5, 6], one root, the SCF and the CASSCF loaded
 //! from the `h2o_skew_ccpvdz` run directory, the chain to the step and a

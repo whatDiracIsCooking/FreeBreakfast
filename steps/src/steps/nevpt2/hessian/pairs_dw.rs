@@ -15,7 +15,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf};
 use fb_core_gpu::flow::{Read, Step, View};
-use fb_mcscf::nevpt2::hessian::Coordinates;
+use fb_mrpt::nevpt2::hessian::Coordinates;
 
 use super::coordinates::coordinates;
 use super::dynamic::Weights;

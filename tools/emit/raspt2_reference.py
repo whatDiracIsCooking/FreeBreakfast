@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write mcscf/gpu/tests/data/caspt2/raspt2/: the RASPT2 references the
-`fb_mcscf::caspt2` tests read over a RAS reference, by
+`fb_mrpt::caspt2` tests read over a RAS reference, by
 `caspt2_reference.py`'s determinant-space oracle.
 
 **H0** (docs/caspt2.md, "The zeroth-order Hamiltonian"): F', the

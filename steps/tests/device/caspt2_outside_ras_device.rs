@@ -10,7 +10,7 @@
 //! cation's [1, 1, 2] doublet, an open shell through the step; and the
 //! control, the same four orbitals as one CAS, which
 //! OpenMolcas ran as a RASSCF with RAS1 and RAS3 empty and the step takes
-//! as the `[casscf]` it is. The IPEA case is `fb-mcscf`'s
+//! as the `[casscf]` it is. The IPEA case is `fb-mrpt`'s
 //! `caspt2_outside_device.rs`, in OpenMolcas's frame, which no step makes.
 //!
 //! **The bar, by analysis, one run: 2e-4 hartree** on each E2 (the

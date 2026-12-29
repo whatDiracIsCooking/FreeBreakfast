@@ -7,7 +7,7 @@
 //! core orbital) against its directional Richardson values, the SCF and
 //! the CASSCF loaded from its run directory. `h6_631g_sa2`, `h2co_ccpvdz_sa2_weighted` and
 //! `h2co_skew_ccpvdz_sa3`, and this ring's numbers, are `fb-mcscf`'s
-//! (`tests/device/nevpt2_qd_device.rs`, from the crate's functions over
+//! (`mrpt/gpu/tests/device/nevpt2_qd_device.rs`, from the crate's functions over
 //! committed SCF orbitals).
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
@@ -28,12 +28,12 @@
 //!
 //! **With a frozen core**, `h2co_skew_ccpvdz_sa3` at `frozen_core =
 //! true` (its C and O 1s) against its generated difference is
-//! `fb-mcscf`'s (`tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
+//! `fb-mcscf`'s (`mrpt/gpu/tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
 //! `h2co_skew_ccpvdz`).
 //!
 //! **With dynamic weights**, `h2co_skew_ccpvdz_sa3_dw` at β = 3
 //! and β = 10 and the control that drops q and u are `fb-mcscf`'s
-//! (`tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
+//! (`mrpt/gpu/tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
 //! `h2co_skew_ccpvdz`).
 //!
 //! **What `nevpt2_response` keeps with dynamic weights**, every root's
@@ -43,7 +43,7 @@
 //!
 //! **Open shells** (`docs/nevpt2_gradient.md`, "Open shells"): the
 //! doublet's one root and SA3 are `fb-mcscf`'s
-//! (`tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
+//! (`mrpt/gpu/tests/device/nevpt2_qd_device.rs`, over `scf.json`'s
 //! `water_cation_skew_sto3g`).
 //!
 //! The CASSCF of a case is converged once, by the first run, and loaded

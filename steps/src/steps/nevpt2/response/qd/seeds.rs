@@ -12,13 +12,13 @@ use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::BRead;
-use fb_mcscf::nevpt2::integrals::{Counts, LambdaRows};
-use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
-use fb_mcscf::nevpt2::nac::pair;
-use fb_mcscf::nevpt2::qd_adjoint::{QdAdjoint, SeedHandoff};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Dynamic;
+use fb_mrpt::nevpt2::adjoint::BRead;
+use fb_mrpt::nevpt2::integrals::{Counts, LambdaRows};
+use fb_mrpt::nevpt2::lagrangian::{QdLagrangian, Tenants};
+use fb_mrpt::nevpt2::nac::pair;
+use fb_mrpt::nevpt2::qd_adjoint::{QdAdjoint, SeedHandoff};
 
 use super::super::output::Nevpt2ResponseOutput;
 use super::super::walks::backwards as backwards_walk;
@@ -236,7 +236,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
 /// states ([`pair`] over H_eff's `spectrum`, `[nac] mult_ediff`
 /// `mult_ediff`), by [`Tenants::qd_backwards_rows`] over the walk
 /// [`backwards_walk`] at both on the tenants
-/// [`Spans::streamed`](fb_mcscf::nevpt2::lagrangian::Spans::streamed)
+/// [`Spans::streamed`](fb_mrpt::nevpt2::lagrangian::Spans::streamed)
 /// lays at two seeds: the state's h̄ into `h_bar` and Λ into `out`'s
 /// `at`-th state's,
 /// h_PQ's h̄ into the tenants and Λ into the coupling's; each seed's

@@ -58,7 +58,15 @@ def _test_py():
 # tests"): every method crate and the integrals it wraps. fb-core-gpu and
 # fb-io are the wrapper's own, fb-basis and fb-integrals-host the host
 # references' builders, fb-recipes the shared solvers a test hands a probe.
-METHOD_CRATES = ("fb_scf", "fb_mp2", "fb_cc", "fb_mcscf", "fb_ci", "fb_integrals")
+METHOD_CRATES = (
+    "fb_scf",
+    "fb_mp2",
+    "fb_cc",
+    "fb_mcscf",
+    "fb_mrpt",
+    "fb_ci",
+    "fb_integrals",
+)
 # Each method crate's destination issue (#3604-#3608), by the crate the file
 # calls most, else by its target; anything else is #3608's.
 ISSUES = {

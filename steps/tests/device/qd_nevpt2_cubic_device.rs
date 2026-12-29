@@ -1,6 +1,6 @@
 //! `cubic` beside `[nevpt2] quasi_degenerate` on a card (tier 4,
 //! `docs/nevpt2_cubic.md`, "A QD state", "The bars"): the SC- and
-//! PC-QD-NEVPT2 cubic of one state through the binary, at `fb-mcscf`'s QD harness
+//! PC-QD-NEVPT2 cubic of one state through the binary, at `fb-mrpt`'s QD harness
 //! points (`tests/data/nevpt2_cubic_point/`'s `qd_unequal_*` and
 //! `qd_equal_*`), the skew H₂CO in cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,3), QD
 //! state 2: `examples/qd_nevpt2_cubic.toml` at (0.5, 0.3, 0.2), every pair

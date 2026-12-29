@@ -64,6 +64,9 @@ fb-localization = { floor = 95.0, reason = "#3837 moved LIVVO in, whose refusals
 fb-localization-sys = { floor = 98.4 }
 fb-mcscf = { floor = 97.4 }
 fb-mp2 = { floor = 99.0 }
+# Born at the least (#7199): NEVPT2 and CASPT2 moved out of fb-mcscf, whose
+# 97.4 was measured with them in it; neither crate has been measured apart.
+fb-mrpt = { floor = 95.0 }
 fb-orbital-opt = { floor = 98.0 }
 fb-recipes = { floor = 98.9 }
 fb-scf = { floor = 98.5 }

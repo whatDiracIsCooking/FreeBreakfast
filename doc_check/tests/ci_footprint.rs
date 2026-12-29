@@ -61,6 +61,7 @@ fn tree() -> Graph {
             ("fb-integrals", &["fb-core-gpu", "fb-basis"]),
             ("fb-ci", &["fb-core-gpu"]),
             ("fb-mcscf", &["fb-ci", "fb-integrals"]),
+            ("fb-mrpt", &["fb-mcscf"]),
         ],
         &["wwr-sys"],
     )

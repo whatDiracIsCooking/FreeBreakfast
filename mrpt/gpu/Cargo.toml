@@ -1,0 +1,48 @@
+[package]
+name = "fb-mrpt"
+description = "mrpt/gpu: the multireference perturbation theories over a CASSCF's or a CASCI's orbitals and roots, density fitted over the SCF's EriManager on gpu0: NEVPT2, strongly and partially contracted and quasi-degenerate, its energy, gradient, couplings, Hessian and cubic, and the internally contracted CASPT2 energy, state-specific and multistate, RASPT2 inside it"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The classes', the walks' and the solves' contracts.
+contracts.workspace = true
+# The orbital basis the derivative passes take.
+fb-basis.workspace = true
+# The reference's string sets, sigmas and RDMs.
+fb-ci.workspace = true
+# gpu0's guarded BLAS and eigensolve, the zero, the copies and their
+# `Pending`, and the device slices.
+fb-core-gpu.workspace = true
+# The error value, and the value checks of the contracts.
+fb-core.workspace = true
+# The manager whose fitted B the MO blocks are cut from.
+fb-integrals.workspace = true
+# The host terms of the gradient and the couplings.
+fb-integrals-host.workspace = true
+# The reference a PT2 is taken over: the CASCI, the canonical orbitals,
+# the Fock, the Z-vector and the CASSCF's derivatives.
+fb-mcscf.workspace = true
+# The pairwise einsum, the triangular solves and the coupled solve's PCG.
+fb-recipes.workspace = true
+# The bodies' log lines.
+log.workspace = true
+
+[dev-dependencies]
+# The gates' fast switch, `fast_tests`, read by the slow cases (fb_core::testing).
+fb-core = { workspace = true, features = ["test-support"] }
+# A real ledger and the device round trips of the tests (fb_core_gpu::testing).
+fb-core-gpu = { workspace = true, features = ["test-support"] }
+# B read back whole (`b_whole`) for the host's dense formulas.
+fb-integrals = { workspace = true, features = ["test-support"] }
+# The test helpers and the fixtures' directory, which stays `fb-mcscf`'s
+# (fb_mcscf::testing).
+fb-mcscf = { workspace = true, features = ["test-support"] }
+# The bases by name and the committed orbitals and RDMs.
+fb-io.workspace = true
+# The committed references.
+serde_json.workspace = true

@@ -38,7 +38,7 @@ fn half_a_splitmix64_draw_is_the_exyz_rotated_seeded() {
     assert_eq!(bits(&got), bits(&want));
 }
 
-/// `mcscf/gpu/src/nevpt2/pc_second/tests.rs`' `symmetric` and
+/// `mrpt/gpu/src/nevpt2/pc_second/tests.rs`' `symmetric` and
 /// `orthogonal` at seed 7, `n = 3`.
 #[test]
 fn symmetric_and_orthogonal_are_pc_seconds() {

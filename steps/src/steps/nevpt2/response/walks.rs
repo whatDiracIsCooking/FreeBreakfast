@@ -9,13 +9,13 @@ use std::ops::DerefMut;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
-use fb_mcscf::nevpt2::adjoint::Built;
-use fb_mcscf::nevpt2::integrals::{BlockSource, Counts, LambdaTarget};
-use fb_mcscf::nevpt2::pc_lift::KEPT;
-use fb_mcscf::nevpt2::qd_adjoint::{QdBuilt, SeedHandoff};
-use fb_mcscf::nevpt2::sc::{Batch, Class, ClassEnergies, ClassEnergy};
-use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
-use fb_mcscf::nevpt2::{pc, pc_adjoint, qd, sc_adjoint};
+use fb_mrpt::nevpt2::adjoint::Built;
+use fb_mrpt::nevpt2::integrals::{BlockSource, Counts, LambdaTarget};
+use fb_mrpt::nevpt2::pc_lift::KEPT;
+use fb_mrpt::nevpt2::qd_adjoint::{QdBuilt, SeedHandoff};
+use fb_mrpt::nevpt2::sc::{Batch, Class, ClassEnergies, ClassEnergy};
+use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
+use fb_mrpt::nevpt2::{pc, pc_adjoint, qd, sc_adjoint};
 
 /// The class walk backwards over `built`'s inputs and the blocks `blocks`
 /// (`built`'s own, or the streamed source over B's host end), SC's or
@@ -41,7 +41,7 @@ pub(super) fn walk_back<'a>(
     (pc, floor, hessian): (bool, f64, bool),
     (gpu, counts, (built, blocks), bars): (
         &fb_core_gpu::device::GpuResources,
-        &fb_mcscf::nevpt2::integrals::Counts,
+        &fb_mrpt::nevpt2::integrals::Counts,
         (&Built<'_>, &impl BlockSource),
         &mut EnergyBars<'_>,
     ),
@@ -135,7 +135,7 @@ macro_rules! qd_forward {
         $lagrange:expr, $gpu:expr, $integrals:expr, $roots:expr, $weights:expr,
         |$g:ident, $built:ident, $blocks:ident, $host:ident, $scratch:ident| $body:expr
     ) => {{
-        use fb_mcscf::nevpt2::adjoint::BRead;
+        use fb_mrpt::nevpt2::adjoint::BRead;
         let (h_mo, b) = $integrals;
         match Into::<BRead<'_, '_, _>>::into(b) {
             BRead::Owned(b) => $lagrange.qd_forward_rows(
@@ -164,7 +164,7 @@ pub(in crate::steps::nevpt2) use qd_forward;
 /// element's total C_MN, its eight classes' energies and PC's dropped
 /// counts (0 under SC); and the smallest perturber denominator over every
 /// state's kept perturbers, SC's `|Δ_t + H_t / N_t|`, PC's `|λ_k + Δ_t|`
-/// (`fb_mcscf::nevpt2::qd::sc_effective_hamiltonian_with_denominator`,
+/// (`fb_mrpt::nevpt2::qd::sc_effective_hamiltonian_with_denominator`,
 /// `pc_effective_hamiltonian_with_denominator_into`); none under the uniform space.
 pub(in crate::steps::nevpt2) struct Elements {
     pub(super) totals: Vec<f64>,
@@ -321,9 +321,9 @@ pub(super) fn backwards<'a, L: LambdaTarget>(
 /// source): SC's (`pc` `None`), the QD walk forward over the diagonal
 /// pairs alone, its kets and norms in the span `perturbers` as
 /// [`forward`]'s, whose first-order kets
-/// [`fb_mcscf::nevpt2::nac::sc_pt2_transition_density`] then takes over
+/// [`fb_mrpt::nevpt2::nac::sc_pt2_transition_density`] then takes over
 /// every pair; PC's at the floor `pc` holds,
-/// [`fb_mcscf::nevpt2::nac::pc_pt2_transition_density_into`] over every
+/// [`fb_mrpt::nevpt2::nac::pc_pt2_transition_density_into`] over every
 /// pair, which walks each state's own Sr, Si and Sir, each class's U in
 /// `perturbers`, and holds no amplitude past its batch.
 ///
@@ -349,7 +349,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    use fb_mcscf::nevpt2::nac::{pc_pt2_transition_density_into, sc_pt2_transition_density};
+    use fb_mrpt::nevpt2::nac::{pc_pt2_transition_density_into, sc_pt2_transition_density};
     let all = built.pairs();
     let n = t.len().isqrt();
     let every: Vec<_> = all.iter().copied().map(Some).collect();
@@ -367,7 +367,7 @@ where
             host,
             scratch,
         )?;
-        let per = |&c| fb_mcscf::nevpt2::sc::perturbers(c, counts);
+        let per = |&c| fb_mrpt::nevpt2::sc::perturbers(c, counts);
         let total: usize = Class::ALL.iter().map(per).sum();
         return sc_pt2_transition_density(
             gpu,

@@ -42,7 +42,7 @@ impl Tenants {
     /// Declares the layout on gpu0, the device and the pinned scratch, and
     /// says at `debug` what each group of tenants takes of it, the
     /// Lagrangian's largest by name and its one scratch by user
-    /// ([`fb_mcscf::nevpt2::lagrangian::Spans::parts`]), in GiB.
+    /// ([`fb_mrpt::nevpt2::lagrangian::Spans::parts`]), in GiB.
     pub(in crate::steps) fn declare(&self, budget: &Budget<'_>) {
         budget.scratch(GPU0, Kind::Device, self.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, self.pinned.bytes());

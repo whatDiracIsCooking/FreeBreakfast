@@ -9,7 +9,9 @@
 //! directory holding a module a former file, `--exact <module>::<case>`
 //! and `tests/<test>/<module>.rs`), which writes only under
 //! `FB_WRITE_FD_REFERENCES` (it calls `fd::writing()`), and reads the
-//! reference elsewhere (`fd::read(`), where the guard is.
+//! reference elsewhere (`fd::read(`), where the guard is. A crate whose
+//! references another's cases write and read is listed ([`WRITERS`]), and
+//! a test file its own `tests/` lacks is looked for there.
 //!
 //! And no source takes a difference outside a generator case: the tree's
 //! stencils, a parenthesised difference over `2.0 * h` or `12.0 * h`, the
@@ -31,6 +33,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use fb_doc_check::{code_only, fn_items, line_of, workspace_root};
+
+/// The crates whose references lie under another's `tests/data`: the
+/// references' crate, then the crate whose `tests/` holds their generator
+/// cases, each from the repository root. `fb-mrpt`'s cases read and write
+/// `fb-mcscf`'s fixtures, which did not move with them, and a reference
+/// written before the move records `-p fb-mcscf`.
+const WRITERS: &[(&str, &str)] = &[("mcscf/gpu", "mrpt/gpu")];
 
 /// The string value of `key` in `json`'s text, the first one.
 fn string_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
@@ -136,9 +145,17 @@ fn every_fd_reference_names_its_generator_and_is_guarded() {
         let json = std::fs::read_to_string(path).unwrap();
         let name = path.strip_prefix(&root).unwrap().display().to_string();
         let tests = path.parent().and_then(Path::parent).unwrap();
+        let writers = WRITERS
+            .iter()
+            .filter(|(of, _)| tests == root.join(of).join("tests"))
+            .map(|(_, writer)| root.join(writer).join("tests"));
         let source = string_value(&json, "command")
             .and_then(target)
-            .and_then(|(file, _)| std::fs::read_to_string(tests.join(file)).ok());
+            .and_then(|(file, _)| {
+                std::iter::once(tests.to_path_buf())
+                    .chain(writers)
+                    .find_map(|tests| std::fs::read_to_string(tests.join(&file)).ok())
+            });
         failures.extend(problems(&name, &json, source.as_deref()));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -508,53 +525,53 @@ const EXEMPT: &[(&str, &str, &str)] = &[
          water, seconds (#5381)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_cubic_skeleton_second_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_cubic_skeleton_second_device.rs",
         "against_the_builds_and_the_difference",
         "the skeleton at N's adjoint turned by e^{±hκ^C}, a linear functional of the adjoint, \
          two builds a coordinate on the skew water; a parameter difference at one point, \
          nothing displaced (#5215)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_qd_uniform_tangent_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_qd_uniform_tangent_device.rs",
         "the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint",
         "the uniform E[W]'s adjoint at eight points of two seeded lines of (h, B, c) on the \
          STO-3G cation SA-3, and h's off-diagonal at four points of seven lines, seconds; a \
          parameter difference at one point, nothing displaced (#4883)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_qd_pc_uniform_hessian_product_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_qd_pc_uniform_hessian_product_device.rs",
         "the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient",
         "the uniform E[W] + Φ^SA gradient at six points of three seeded lines of (h, B, c, w) \
          on the STO-3G cation SA-3, and h's off-diagonal at four points of nine lines, seconds; \
          a parameter difference at one point, nothing displaced (#5368)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",
         "at_one_root_make_and_make_transition_move_alike_along_h",
         "every intermediate of one root at h ± step along h1e and h2e, each affine in them, \
          milliseconds; a parameter difference at one point, nothing displaced (#5128)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_uniform_hvp_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_uniform_hvp_device.rs",
         "symmetric_and_the_second_difference",
         "the uniform couplings at ten points of two seeded lines on a three-root CAS(4,4), at \
          floor 0 and at a raised floor, seconds; a parameter difference at one point, nothing \
          displaced (#4877, #5136, #5147)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_pc_hvp_turning_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_pc_hvp_turning_device.rs",
         "the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_lines",
         "the class energies at ten points of a seeded line on one root of a CAS(4,4) golden, \
          under a second; a parameter difference at one point, nothing displaced (#5172)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_qd_uniform_adjoint_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_qd_uniform_adjoint_device.rs",
         "uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_the_roots",
         "the uniform E[W] at eight points of (h, B, c) on three three-root goldens, \
          seconds; a parameter difference at one point, nothing displaced (#4876, #5150, #5159)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",
         "every_classs_uniform_bars_are_the_five_point_difference_of_its_couplings",
         "the uniform couplings at eight points of an active rotation and raw inputs on a \
          three-root CAS(4,4), seconds; a parameter difference at one point, nothing \
@@ -628,46 +645,46 @@ const EXEMPT: &[(&str, &str, &str)] = &[
          (#4730)",
     ),
     (
-        "mcscf/gpu/tests/host/nevpt2_cubic_koo.rs",
+        "mrpt/gpu/tests/host/nevpt2_cubic_koo.rs",
         "richardson",
         "eq. koo3's six-orbital invariant model of the page, its third and second \
          differences along seeded lines in microseconds; no step's quantity is differenced \
          (#5214)",
     ),
     (
-        "mcscf/gpu/tests/host/nevpt2_cubic_koo.rs",
+        "mrpt/gpu/tests/host/nevpt2_cubic_koo.rs",
         "first_of",
         "the same model's gradients, CP directions and mixed tangents, the rows' inputs, \
          in microseconds; no step's quantity is differenced (#5214)",
     ),
     (
-        "mcscf/gpu/tests/host/nevpt2_cubic_eigenvalue.rs",
+        "mrpt/gpu/tests/host/nevpt2_cubic_eigenvalue.rs",
         "richardson",
         "eq. qd3's seeded 4 × 4 matrix cubic in three coordinates, a host Jacobi eigensolve \
          at four steps a direction in microseconds; no step's quantity is differenced (#5216)",
     ),
     (
-        "mcscf/gpu/src/nevpt2/pc_second/tests.rs",
+        "mrpt/gpu/src/nevpt2/pc_second/tests.rs",
         "second",
         "syevd of a seeded d = 12 metric at S(±h), S(±2h) along a seeded line, ten solves \
          in milliseconds; a parameter difference at one point, nothing displaced (#5356)",
     ),
     (
-        "mcscf/gpu/tests/host/nevpt2_cubic_dynamic.rs",
+        "mrpt/gpu/tests/host/nevpt2_cubic_dynamic.rs",
         "richardson",
         "eq. dw3's three-root weighted quartic model of the page, a Newton solve of its four \
          parameters at eight steps a direction in milliseconds; no step's quantity is \
          differenced (#5217)",
     ),
     (
-        "mcscf/gpu/src/nevpt2/pc_second/tests.rs",
+        "mrpt/gpu/src/nevpt2/pc_second/tests.rs",
         "first",
         "syevd and the first order's d × d gemms of a seeded d = 12 metric at S(±h), S(±2h) \
          along a seeded line in milliseconds; a parameter difference at one point, nothing \
          displaced (#5357)",
     ),
     (
-        "mcscf/gpu/tests/host/nevpt2_eigenvector_response.rs",
+        "mrpt/gpu/tests/host/nevpt2_eigenvector_response.rs",
         "five_point",
         "term (ii)'s model H(q) = H0 + Σ q_i A_i, a 3 × 3 host Jacobi eigensolve at four \
          steps in microseconds; no step's quantity is differenced (#3366)",
@@ -680,28 +697,28 @@ const EXEMPT: &[(&str, &str, &str)] = &[
          parameter difference at one point, nothing displaced (#5028)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_dyall_offroot_derivatives_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_dyall_offroot_derivatives_device.rs",
         "every_class_tangent_is_the_difference_and_its_adjoint_the_transpose",
         "make_transition's off-root chains at x ± s v on seeded active arrays over four \
          orbitals, milliseconds; each block is of degree two along a line, so the stencil is \
          exact; a parameter difference at one point, nothing displaced (#4869)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_qd_tangent_uniform_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_qd_tangent_uniform_device.rs",
         "the_uniform_tangent_is_the_central_difference",
         "the uniform QD builders at x ± s v on a seeded CAS(4,4) point, four calls in \
          seconds; every output is of degree two along either part of the direction, so the \
          stencil is exact; a parameter difference at one point, nothing displaced (#4873)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_reversed_f3_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_reversed_f3_device.rs",
         "the_tangent_is_the_central_difference_and_the_adjoint_its_transpose",
         "reversed_f3 at x ± h v on seeded n_act = 3 tensors, two calls in milliseconds; the \
          map is quadratic, so the stencil is exact; a parameter difference at one point, \
          nothing displaced (#4868)",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_uniform_pair_fold_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_uniform_pair_fold_device.rs",
         "the_uniform_pair_folds_tangent_is_the_five_point_stencil",
         "uniform_pair_fold at x ± h v, x ± 2h v on seeded n_act = 4 inputs, four calls in \
          milliseconds; the fold is cubic along the line, so the five-point stencil is exact; a \
@@ -756,7 +773,7 @@ const EXEMPT: &[(&str, &str, &str)] = &[
         "a Jacobi rotation's angle, cot 2θ = (a_qq − a_pp) / (2 a_pq), no difference",
     ),
     (
-        "mcscf/gpu/tests/device/nevpt2_cubic_frame_multipliers_device.rs",
+        "mrpt/gpu/tests/device/nevpt2_cubic_frame_multipliers_device.rs",
         "over_a_state_average_the_frame_is_the_difference_of_e_sa",
         "a difference at one point at seeded inputs: E_SA at seeded roots along two orbital \
          lines, eight evaluations in one plan at the unequal QD point, seconds (#6905)",

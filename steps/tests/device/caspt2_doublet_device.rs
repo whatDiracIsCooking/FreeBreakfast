@@ -6,7 +6,7 @@
 //! `caspt2/lih_cation_631g_cas12_sa2` (`caspt2_open_shell_multistate.json`,
 //! the LiH cation at 4 bohr in 6-31G, CAS(1,2) over a core of one,
 //! fitted in def2-universal-JKFIT; README "`caspt2/`" in
-//! `mcscf/gpu/tests/data/README.md`), whose H_eff `fb-mcscf`'s
+//! `mcscf/gpu/tests/data/README.md`), whose H_eff `fb-mrpt`'s
 //! `caspt2_heff_device.rs` reproduces from its committed `(h, B)` and CI.
 //! The step reads the manifest as committed: a step test computes nothing
 //! of the crate's.

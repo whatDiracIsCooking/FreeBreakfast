@@ -3,8 +3,8 @@
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::HeapBuf;
-use fb_mcscf::nevpt2::cubic::{qd_response, response};
-use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
+use fb_mrpt::nevpt2::cubic::{qd_response, response};
+use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use serde::{Deserialize, Serialize};
 
 use crate::files::HostArray;
@@ -48,7 +48,7 @@ pub(super) const PARTS: [&str; 8] = [
     "multiplier_zc",
 ];
 
-/// A QD state's, in [`qd_body`](fb_mcscf::nevpt2::cubic::qd_body::qd_body())'s
+/// A QD state's, in [`qd_body`](fb_mrpt::nevpt2::cubic::qd_body::qd_body())'s
 /// order: E_ρ's k = 2, 1 and 0 in E_cas's place, ζ's Hessian shares at ζ^C
 /// and its third share.
 pub(super) const QD_PARTS: [&str; 12] = [
@@ -79,7 +79,7 @@ const FILES: [&str; 8] = [
 ];
 
 /// A QD state's at dynamic weights, in
-/// [`qd_dynamic::body`](fb_mcscf::nevpt2::cubic::qd_dynamic::body())'s
+/// [`qd_dynamic::body`](fb_mrpt::nevpt2::cubic::qd_dynamic::body())'s
 /// order: E_ρ's at the mix, and in ζ's two places the products of ẇ with
 /// D g_r and eq. dw3's rank-`nroots` ones.
 pub(super) const QD_DYNAMIC_PARTS: [&str; 12] = [

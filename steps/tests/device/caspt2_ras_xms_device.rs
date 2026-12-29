@@ -8,7 +8,7 @@
 //! the stretched ammonia in 6-31G, [1, 2, 1] at one hole and one electron
 //! over a core of three, fitted in cc-pVDZ-JKFIT; README "`caspt2/`",
 //! "The RAS cases", in `mcscf/gpu/tests/data/README.md`), whose H_eff
-//! `fb-mcscf`'s `caspt2_ras_device.rs` reproduces from its committed
+//! `fb-mrpt`'s `caspt2_ras_device.rs` reproduces from its committed
 //! `(h, B)` and CI through the entry this step calls. The step reads the
 //! manifest as committed: a step test computes nothing of the crate's.
 //!

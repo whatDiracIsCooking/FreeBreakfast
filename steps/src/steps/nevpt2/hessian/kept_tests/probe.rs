@@ -15,12 +15,12 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_mcscf::nevpt2::hessian::Coordinates;
-use fb_mcscf::nevpt2::hessian_product::{
+use fb_mrpt::nevpt2::hessian::Coordinates;
+use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
     sc_hessian_product, sc_hessian_product_scratch,
 };
-use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
+use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use crate::bus::{MainBus, Shared};
 use crate::steps::casscf::CasscfStep;

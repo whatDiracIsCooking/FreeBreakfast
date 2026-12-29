@@ -48,7 +48,7 @@ pub(super) const KEPT: [&str; 11] = [
 /// every pair's coupling h_PQ = G(W^PQ) through the gradient's coupling
 /// path, R signed as the first pair's numerator signs it (each later
 /// pair's h_PQ multiplied by s_P s_Q, the signs of its R_P and R_Q
-/// against those), by [`fb_mcscf::nevpt2::hessian::eigenvector_response`].
+/// against those), by [`fb_mrpt::nevpt2::hessian::eigenvector_response`].
 /// Under [`PairRequest::every_pair`](super::PairRequest::every_pair) it
 /// holds the full h_A too: each state's gradient h_QQ = G(W^Q) beside the
 /// pairs; under

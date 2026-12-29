@@ -3,7 +3,7 @@
 //! with it.
 
 use fb_core::error_handling::{Error, Status};
-use fb_mcscf::nevpt2::sc_hvp::{EmptyReport, POPULATED};
+use fb_mrpt::nevpt2::sc_hvp::{EmptyReport, POPULATED};
 
 use super::Nevpt2CubicResponseStep;
 use crate::bus::MainBus;

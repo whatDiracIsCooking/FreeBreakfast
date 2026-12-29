@@ -21,13 +21,13 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::{device::Part, flow::Held, scope};
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::{BRead, Functional};
-use fb_mcscf::nevpt2::integrals::Counts;
-use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants, state};
-use fb_mcscf::nevpt2::qd::heff;
-use fb_mcscf::nevpt2::qd_adjoint::QdAdjoint;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
+use fb_mrpt::nevpt2::adjoint::{BRead, Functional};
+use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::nevpt2::lagrangian::{QdLagrangian, Tenants, state};
+use fb_mrpt::nevpt2::qd::heff;
+use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
 use fb_core_gpu::budget::HeapBuf;
 use serde::{Deserialize, Serialize};

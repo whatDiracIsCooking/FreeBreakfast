@@ -1,6 +1,6 @@
 //! `cubic` beside `[nevpt2]` on a card (tier 4, `docs/nevpt2_cubic.md`,
 //! "Steps", "The bars", "Where there is no cubic"): the SC- and
-//! PC-NEVPT2 cubics of one root, the chain from the config, at `fb-mcscf`'s
+//! PC-NEVPT2 cubics of one root, the chain from the config, at `fb-mrpt`'s
 //! cubic harness point (`tests/data/nevpt2_cubic_point/`), the skew water
 //! in cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over [2, 3, 5, 6], one root; the
 //! SCF and the CASSCF loaded from the `h2o_skew_ccpvdz` run directory,
@@ -47,7 +47,7 @@ use fb_steps::{Casscf, CasscfStep, Config, Cubic};
 /// The run directory the SCF and the CASSCF load from.
 const CASE: &str = "h2o_skew_ccpvdz";
 
-/// `fb-mcscf`'s harness point's file `file`.
+/// `fb-mrpt`'s harness point's file `file`.
 pub(crate) fn point(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mcscf/gpu/tests/data/nevpt2_cubic_point")

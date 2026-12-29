@@ -98,7 +98,7 @@ fn third_9_is_exact_through_degree_8() {
     holds(&THIRD_9, 8, 0x5309);
 }
 
-/// The accumulate is `mcscf/gpu/src/nevpt2/lagrangian.rs`' order: the
+/// The accumulate is `mrpt/gpu/src/nevpt2/lagrangian.rs`' order: the
 /// numerators times the values in ascending offset, then over `W h`.
 #[test]
 fn the_accumulate_sums_in_ascending_offset_then_divides() {

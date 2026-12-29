@@ -446,6 +446,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-mrpt"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "fb-basis",
+ "fb-ci",
+ "fb-core",
+ "fb-core-gpu",
+ "fb-integrals",
+ "fb-integrals-host",
+ "fb-io",
+ "fb-mcscf",
+ "fb-recipes",
+ "log",
+ "serde_json",
+]
+
+[[package]]
 name = "fb-orbital-opt"
 version = "0.1.0"
 dependencies = [
@@ -518,6 +536,7 @@ dependencies = [
  "fb-localization-sys",
  "fb-mcscf",
  "fb-mp2",
+ "fb-mrpt",
  "fb-orbital-opt",
  "fb-recipes",
  "fb-scf",

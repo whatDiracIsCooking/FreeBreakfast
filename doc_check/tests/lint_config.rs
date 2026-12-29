@@ -52,6 +52,7 @@ const STEP_CRATES: &[(&str, &str)] = &[
     ("ci/gpu", "fb-ci"),
     ("cc/gpu", "fb-cc"),
     ("mcscf/gpu", "fb-mcscf"),
+    ("mrpt/gpu", "fb-mrpt"),
 ];
 
 /// What a step crate's `clippy.toml` bans beyond the workspace's: macros,

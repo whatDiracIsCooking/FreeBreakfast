@@ -1,6 +1,6 @@
 //! The NEVPT2 cubic's k = 3 on a card (tier 4, `docs/nevpt2_cubic.md`,
 //! "Steps", "The bars"): `nevpt2_cubic_skeleton` and `DfCubic<Casscf>`
-//! beside `[nevpt2]` at `fb-mcscf`'s cubic harness point
+//! beside `[nevpt2]` at `fb-mrpt`'s cubic harness point
 //! (`tests/data/nevpt2_cubic_point/`), the skew water in cc-pVDZ /
 //! cc-pVDZ-JKFIT, CAS(4,4) over [2, 3, 5, 6], one root, SC. The SCF and
 //! the CASSCF are loaded from the `h2o_skew_ccpvdz` run directory, whose
@@ -52,7 +52,7 @@ const CASE: &str = "h2o_skew_ccpvdz";
 /// The two steps' files.
 const FILES: [&str; 2] = ["nevpt2_cubic_skeleton.npy", "casscf_df_cubic_e3.npy"];
 
-/// `fb-mcscf`'s harness point's file `file`.
+/// `fb-mrpt`'s harness point's file `file`.
 fn point(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mcscf/gpu/tests/data/nevpt2_cubic_point")

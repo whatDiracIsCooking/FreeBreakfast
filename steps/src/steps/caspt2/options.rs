@@ -2,7 +2,7 @@
 //! module of their own beside the step; its record is `record`'s.
 
 use fb_core::error_handling::{Error, Result};
-use fb_mcscf::caspt2::Shift;
+use fb_mrpt::caspt2::Shift;
 use serde::{Deserialize, Serialize};
 
 use super::Caspt2Step;

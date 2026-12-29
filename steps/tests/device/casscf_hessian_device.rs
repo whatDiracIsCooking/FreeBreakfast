@@ -22,7 +22,7 @@
 //!   atom, every piece and stack within 1e-10 of its largest element: the
 //!   J/K derivative's summation order is all that differs. Another tenant
 //!   may set the least above a run of one atom's, so the width is not
-//!   asserted to be one; `fb-mcscf`'s `casscf_hessian_roots_device` holds
+//!   asserted to be one; `fb-mrpt`'s `casscf_hessian_roots_device` holds
 //!   a run of one atom.
 //! - **`DfHessian<Casscf>`'s round trip** (`docs/step_files.md`, "The
 //!   round-trip tests"), by hand in that plan: the first run writes the
@@ -48,7 +48,7 @@
 //!   tolerance, the field block the sum of its five terms and the dipole
 //!   derivative against `casscf_dipole_derivative.json`'s
 //!   `h2o_631g_sa3_mixed`. Every average's roots, this one's among them
-//!   since its case carries z, are `fb-mcscf`'s
+//!   since its case carries z, are `fb-mrpt`'s
 //!   `casscf_hessian_roots_device`, composed from the three steps' crate
 //!   functions at the fixture's orbitals, roots and z.
 //! - **The dipole derivative of one root** (`docs/casscf_hessian.md`,
@@ -1076,7 +1076,7 @@ fn sa_total_matches_the_fixture(name: &str, root: usize) {
 /// (0.4, 0.4, 0.2)'s root 0 through the steps: the state-averaged
 /// Hessian's one chain run, `casscf_response` planned beside the three
 /// Hessian steps (the module's list). Every root's numbers are
-/// `fb-mcscf`'s `casscf_hessian_roots_device`.
+/// `fb-mrpt`'s `casscf_hessian_roots_device`.
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): the chain at three roots;
 /// `the_stretched_waters_hessian_matches_the_fixture` and

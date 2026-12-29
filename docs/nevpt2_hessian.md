@@ -31,7 +31,7 @@ NEVPT2 Hessian".
 
 | Question | Decision | Why |
 |---|---|---|
-| Which crate | Modules of `fb_mcscf::nevpt2` (`mcscf/gpu/src/nevpt2/`), safe Rust launching no kernel of its own; the CASSCF pieces it adds to (the z terms at a caller's multipliers, ζ's shares, the DF second derivative at an MO adjoint) are modules of `fb_mcscf` beside the CASSCF Hessian's | The energy's and the gradient's crate ([`nevpt2_gradient.md`](nevpt2_gradient.md), "The decisions"): the same link footprint, `unsafe` status and dependents, so no crate boundary has a reason |
+| Which crate | Modules of `fb_mrpt::nevpt2` (`mrpt/gpu/src/nevpt2/`), safe Rust launching no kernel of its own; the CASSCF pieces it adds to (the z terms at a caller's multipliers, ζ's shares, the DF second derivative at an MO adjoint) are modules of `fb_mcscf` beside the CASSCF Hessian's | The energy's and the gradient's crate ([`nevpt2_gradient.md`](nevpt2_gradient.md), "The decisions"): the same link footprint, `unsafe` status and dependents, so no crate boundary has a reason |
 | Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; no new kernel | The energy's and the gradient's; every second-derivative integral the skeleton needs is a contraction the manager's passes already make ("The skeleton and its gauge") |
 | The formulation | The 2n+1 form, `nevpt2.tex` eq. `hess`: the second derivative of the gradient's own Lagrangian along the 3 n_atom parameter responses x_A, at the gradient's multipliers. No multiplier response and no second-order parameter response is formed | The multipliers' responses multiply the first-order conditions, which vanish at x_A; SC's amplitudes are closed form and PC's solve is differentiated through its own factorization, so no amplitude response is either ("The 2n+1 form") |
 | The parametrization | **One for every part**: C(R) exp(K) along the Löwdin connection with its ⅜ second-order term, K = κ_nr + κ_oo, the CI vectors on the unit sphere (the root set's exponential at a state average), B's fitted index in the symmetric-square-root gauge whose first order is `transform_derivative`'s W^x | Each part is the second derivative of its term of L along one path, so their sum is eq. `hess`; a part in another parametrization leaves a term of second order unaccounted ("The one parametrization") |
@@ -44,7 +44,7 @@ NEVPT2 Hessian".
 
 ## The module and its edges
 
-`fb_mcscf::nevpt2` knows nothing of a step and allocates nothing, as the
+`fb_mrpt::nevpt2` knows nothing of a step and allocates nothing, as the
 energy's and the gradient's modules do. Its module doc lists
 the Hessian's modules, each with what it adds.
 
@@ -598,7 +598,7 @@ dynamic_second  H″_xy = Σ_rst W″_rst (a_r + p_r) dE_s/dx dE_t/dy
 the product's weight row ⟨ẇ^x, ṗ(t_y)⟩ taken once, never with (x ↔ y)
 added: the product along t_y, ẇ^y in its slot, gives ẇ^y's cross terms
 in its other rows, so H′ alone is not symmetric and the assembled
-Hessian is. They are `fb_mcscf::nevpt2::hessian`'s `dynamic_first`,
+Hessian is. They are `fb_mrpt::nevpt2::hessian`'s `dynamic_first`,
 which takes ẇ, D a and ṗ per coordinate, and `dynamic_second`, beside
 `hessian_tangents::weight_tangents`' ẇ^x = W′ dE/dx; with no β all three
 are zero.
@@ -753,14 +753,14 @@ six rungs, at an eighth of it, put fifteen times the rounding there; a
 6e-9 of its largest element against the 1e-9 below (#4218).
 
 **In QD** each ket's class product carries its bras in the one-root
-product's own body (`fb_mcscf::nevpt2::pc_hvp`'s "PC-QD", the port of
+product's own body (`fb_mrpt::nevpt2::pc_hvp`'s "PC-QD", the port of
 `pc_couplings_hvp`): each coupling's multipliers' tangent through the
 ket's one factorization, each bra's rows and transition bars at shifted
 inputs, and every bra's rows in the kept span's rotation. It **always
 takes the kept span's rotation**: left out, the one-root product misses
 by 4e-3 to 7e-2 wherever a real mode is dropped (#4040), so leaving it out
 beside a bra is refused `InvalidConfig`. The pair walk over it is
-`fb_mcscf::nevpt2::qd_hvp`'s `pc_effective_hamiltonian_hvp` (#3357): per
+`fb_mrpt::nevpt2::qd_hvp`'s `pc_effective_hamiltonian_hvp` (#3357): per
 direction and ket, each class with a solve with the ket's bras at W, every
 pair at the floor, each ket's row of transition bars handed over as the
 reverse hands them, and Sijrs SC-QD's at tr W. Each ket's base walks are
@@ -781,7 +781,7 @@ refusal, as `cpp-final`'s product stops at it, and the other classes'
 overlaps stay in the lifts (#4216; on `h2nb_sto3g_sa2` ket 1's Sijr, Srs
 and Sir each pass it, 5.6e12, 1.9e12 and 3.9e10 units along B2 1, and the
 block names Sijr).
-`fb_mcscf::nevpt2::hessian_product`'s `qd_pc_hessian_product` (#3362) is
+`fb_mrpt::nevpt2::hessian_product`'s `qd_pc_hessian_product` (#3362) is
 SC-QD's product with this pair walk in its place, every pair at the floor:
 per direction the lifts before the walk, a direction whose blocks refuse
 `Numerical` naming the block with its coupling, class and both t*, and
@@ -877,7 +877,7 @@ each turned basis against the canonical one are reported. SC keeps the
 1e-6 Eh rule and refuses: it is not invariant.
 
 **Where it is built.** The pairs are the tangents': under PC
-`fb_mcscf::nevpt2::hessian_tangents`' `kappa_oo` records, along every
+`fb_mrpt::nevpt2::hessian_tangents`' `kappa_oo` records, along every
 coordinate, every pair `taken_pairs` takes in each inactive block, every
 pair closer than `REACH`, 1e-4 Eh, and every pair of a cluster such pairs
 chain together, also those past the reach between its ends; within a
@@ -886,7 +886,7 @@ reach, the closest first, each orbital in one at most, the rest divided;
 and beside them every pair under the 1e-6 Eh floor, whatever the fallback
 leaves. Each constant's doc comment carries its reason ("Where a pair is
 taken" and "A near-degenerate cluster" of `cpp-final:src/hessian/README.md`,
-#1296 and #1314). At one root `fb_mcscf::nevpt2::hessian`'s
+#1296 and #1314). At one root `fb_mrpt::nevpt2::hessian`'s
 `degenerate_pairs` gathers the records, every coordinate's, each pair once,
 and refuses `Unsupported` a cluster (`clusters`, the orbitals its pairs
 join) past six orbitals, naming them, which only pairs under the floor can

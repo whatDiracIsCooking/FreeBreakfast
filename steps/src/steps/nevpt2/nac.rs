@@ -3,7 +3,7 @@
 //! ⟨P|∂Q/∂R⟩ between QD states `[nac] states = [P, Q]`, bra and ket,
 //! beside `[nevpt2] quasi_degenerate`, from `df_gradient`'s passes and
 //! `nevpt2_response`'s basis-motion matrices, by
-//! [`fb_mcscf::nevpt2::nac::coupling`] over `fb_mcscf::nac`'s host terms
+//! [`fb_mrpt::nevpt2::nac::coupling`] over `fb_mcscf::nac`'s host terms
 //! and combine, `Nac<Casscf>`'s. With `[gradient]` beside it, the passes'
 //! one-electron terms are `one_electron_gradient`'s, swept there with the
 //! state's, an optional read; without, the step sweeps them. Its table is
@@ -29,8 +29,8 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_mcscf::nevpt2::intermediates::Lowerings;
-use fb_mcscf::nevpt2::nac::coupling;
+use fb_mrpt::nevpt2::intermediates::Lowerings;
+use fb_mrpt::nevpt2::nac::coupling;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2Step;
@@ -53,7 +53,7 @@ use crate::steps::{Entry, StepKind, aux_basis};
 /// d_PQ = h_PQ / (E_Q − E_P) + d^CAS + d^PT2
 /// ```
 ///
-/// by [`fb_mcscf::nevpt2::nac::coupling`]: each piece a derivative pass's
+/// by [`fb_mrpt::nevpt2::nac::coupling`]: each piece a derivative pass's
 /// one-electron, metric and three-center terms, d^CAS and d^PT2 with their
 /// basis motion's CSF term; the output's total by `[nac] mult_ediff` and
 /// `use_etfs` over its numerator, the pass's sum
@@ -191,7 +191,7 @@ impl Step<MainBus> for Nac<Nevpt2> {
         })
     }
 
-    /// [`fb_mcscf::nevpt2::nac::coupling`] over `df_gradient`'s
+    /// [`fb_mrpt::nevpt2::nac::coupling`] over `df_gradient`'s
     /// passes, `one_electron_gradient`'s terms of them where it holds
     /// them, and each piece's basis motion, inside the host pool.
     ///

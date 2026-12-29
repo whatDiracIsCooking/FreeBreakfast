@@ -7,7 +7,7 @@
 //! `h2co_skew_ccpvdz_sa3`, against the `equal` case of `fb-mcscf`'s
 //! `qd_nevpt2_uniform_gradient/h2co_skew_ccpvdz_sa3.json`
 //! (`tools/emit/dw_qd_nevpt2_derivative_reference.py --case uniform`). Every
-//! other pair and case is `fb-mcscf`'s (`nevpt2_qd_uniform_gradient_device.rs`'
+//! other pair and case is `fb-mrpt`'s (`nevpt2_qd_uniform_gradient_device.rs`'
 //! `*_couples_as_the_reference`); dynamic weights from a config are
 //! `examples.rs`' `qd_nevpt2_uniform_nac_example`.
 //!

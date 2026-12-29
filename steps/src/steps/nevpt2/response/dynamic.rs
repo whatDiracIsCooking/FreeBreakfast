@@ -4,7 +4,7 @@
 //! holds the step's weighted ones), and one Z-vector a root at it,
 //! [`fb_mcscf::dynamic_response`]'s solves as `casscf_response`'s are; then
 //! [`fb_mcscf::zvector::Dynamic`] over them for
-//! [`fb_mcscf::nevpt2::lagrangian::Tenants::qd_lagrangian_dynamic`], whose
+//! [`fb_mrpt::nevpt2::lagrangian::Tenants::qd_lagrangian_dynamic`], whose
 //! q, transposed solve and u make the mix ρ + q + u the derivative pass
 //! takes; of a coupling's pieces apart, [`Roots::correct`]: d^CAS's and
 //! d^PT2's u at their own right-hand sides and their multipliers moved by

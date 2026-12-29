@@ -14,11 +14,11 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::derivative;
-use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::divisions::{Order, rotations};
-use fb_mcscf::nevpt2::hessian::{Coordinates, accumulate};
-use fb_mcscf::nevpt2::hessian_tangents::{Degenerate, qd_tangents, tangents};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::nevpt2::divisions::{Order, rotations};
+use fb_mrpt::nevpt2::hessian::{Coordinates, accumulate};
+use fb_mrpt::nevpt2::hessian_tangents::{Degenerate, qd_tangents, tangents};
 
 use super::tenants::RUN;
 use crate::bus::Shared;
@@ -110,7 +110,7 @@ pub(super) struct At<'a> {
 /// a QD state every Cartesian's rotation of every pair of roots
 /// ([`QdResponse::theta`]'s layout) and the largest |θ|.
 ///
-/// [`QdResponse::theta`]: fb_mcscf::nevpt2::hessian_tangents::QdResponse::theta
+/// [`QdResponse::theta`]: fb_mrpt::nevpt2::hessian_tangents::QdResponse::theta
 pub(super) struct Found {
     pub(super) max_kappa_oo: f64,
     pub(super) degenerate: Vec<Degenerate>,

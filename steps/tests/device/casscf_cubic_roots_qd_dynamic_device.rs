@@ -2,7 +2,7 @@
 //! 4, `docs/nevpt2_cubic.md`, "Dynamic weights", "Steps"): each root's
 //! scalars at the Lagrangian's z, along κ_nr in the global frame, on
 //! `h2co_skew_ccpvdz_sa3` at `[casscf] dynamic_weights_beta = 3`, SC, the
-//! Schwarz screen off: `fb-mcscf`'s QD harness's dynamic point
+//! Schwarz screen off: `fb-mrpt`'s QD harness's dynamic point
 //! (`tests/data/nevpt2_cubic_point/qd_dynamic_point.json`, the skew H₂CO
 //! SA-3, CAS(4,3), cc-pVDZ over cc-pVDZ-JKFIT), its CASSCF solved here.
 //!
@@ -15,7 +15,7 @@
 //! - D_ab E_s along the straight set's direction pairs ([`PAIRS`] over
 //!   [`SEEDS`]) against the second array's energy rows, the step's along
 //!   κ_nr plus the harness's κ_oo term, `qd_dynamic_koo.json`'s (eq. bch:
-//!   the harness's line is C(R) e^{κ_nr + κ_oo}; `fb-mcscf`'s
+//!   the harness's line is C(R) e^{κ_nr + κ_oo}; `fb-mrpt`'s
 //!   `root_path_three_roots_device.rs` writes the record and holds it).
 //!
 //! **The guard**: the converged weights against the point's within
@@ -58,7 +58,7 @@ use common::fd;
 const TEST: &str = "casscf_cubic_roots_qd_dynamic_device";
 /// `[casscf] dynamic_weights_beta`, the point's.
 const BETA: f64 = 3.0;
-/// The straight set's seeds, `fb-mcscf`'s `nevpt2_cubic::straight::SEEDS`.
+/// The straight set's seeds, `fb-mrpt`'s `nevpt2_cubic::straight::SEEDS`.
 const SEEDS: [u64; 3] = [52_270, 52_271, 52_272];
 /// The second array's direction pairs, as indices into [`SEEDS`].
 const PAIRS: [[usize; 2]; 4] = [[0, 0], [0, 1], [0, 2], [1, 2]];
@@ -69,7 +69,7 @@ const WEIGHT_BAR: f64 = 1e-8;
 /// a_r against the Lagrangian's, of their largest: one copy, rounding.
 const A_BAR: f64 = 1e-12;
 
-/// `fb-mcscf`'s harness file `file`.
+/// `fb-mrpt`'s harness file `file`.
 fn point(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mcscf/gpu/tests/data/nevpt2_cubic_point")

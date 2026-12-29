@@ -13,10 +13,10 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::hessian::{breaking_pairs, clusters};
-use fb_mcscf::nevpt2::hessian_product::{product_len, qd_sc_hessian_product};
-use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
+use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::nevpt2::hessian::{breaking_pairs, clusters};
+use fb_mrpt::nevpt2::hessian_product::{product_len, qd_sc_hessian_product};
+use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use super::coordinates::Found;
 use super::eigenvector::Nevpt2EigenvectorResponseOutput;
@@ -218,7 +218,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
         );
         // Each direction's weight slot is its coordinate's, none at fixed
         // weights; a partner takes none (its ẇ reaches no table the walk
-        // reads: `fb_mcscf::nevpt2::hessian_product`'s "The QD product").
+        // reads: `fb_mrpt::nevpt2::hessian_product`'s "The QD product").
         let d_w = w_dot.map(|w| {
             let one = |c: usize| w[c * roots..(c + 1) * roots].iter().copied();
             one(j).chain(one(i)).collect::<Vec<f64>>()

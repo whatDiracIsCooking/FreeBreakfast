@@ -6,7 +6,7 @@
 
 use fb_core_gpu::budget::{Budget, Claim, DeviceBuf, HeapResident, Rank, Resident};
 use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
-use fb_mcscf::nevpt2::integrals::LambdaRows;
+use fb_mrpt::nevpt2::integrals::LambdaRows;
 
 use super::Nevpt2ResponseOutput;
 use crate::bus::Shared;

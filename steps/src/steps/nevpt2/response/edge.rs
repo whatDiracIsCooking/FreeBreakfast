@@ -4,7 +4,7 @@
 //! ensemble's edge, root n + 1 of the CI at the CASSCF's orbitals, by one more `fb_ci::solver` solve over H₀'s sigma
 //! (the port of `cpp-final:src/hessian/df_qd_nevpt2.cpp`'s
 //! `qd_sc_edge_gap`), and [`refuse`]'s call of
-//! [`fb_mcscf::nevpt2::divisions::divisions`] right after H_eff, before the
+//! [`fb_mrpt::nevpt2::divisions::divisions`] right after H_eff, before the
 //! Lagrangian or any CP solve; in a module of its own beside the step.
 
 use fb_ci::sigma::{Sigma, SigmaSpans};
@@ -13,7 +13,7 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::flow::Held;
-use fb_mcscf::nevpt2::divisions::{Divisions, Order, divisions, spin_states};
+use fb_mrpt::nevpt2::divisions::{Divisions, Order, divisions, spin_states};
 use serde::Serialize;
 
 use super::output::Nevpt2ResponseOutput;

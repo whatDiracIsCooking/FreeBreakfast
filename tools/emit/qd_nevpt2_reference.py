@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write mcscf/gpu/tests/data/qd_nevpt2/: the SC- and PC-QD-NEVPT2
-references the `fb_mcscf::nevpt2` quasi-degenerate tests read.
+references the `fb_mrpt::nevpt2` quasi-degenerate tests read.
 
 The port of `cpp-final:tools/emit/qd_nevpt2_reference.py` and
 `cpp-final:tools/emit/nevpt2_transition_golden.py` (the transition RDMs

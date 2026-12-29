@@ -17,8 +17,8 @@
 //! whose type the case names, since the executor calls those.
 //!
 //! - **A direct call** is a call through a path rooted at `fb_scf`,
-//!   `fb_mp2`, `fb_cc`, `fb_mcscf`, `fb_ci` or `fb_integrals`, of a name the
-//!   file `use`s from one, or of `EriManager::…`, in the file's own code
+//!   `fb_mp2`, `fb_cc`, `fb_mcscf`, `fb_mrpt`, `fb_ci` or `fb_integrals`, of a
+//!   name the file `use`s from one, or of `EriManager::…`, in the file's own code
 //!   (not `common/`'s), other than a budget read ([`budget_read`]).
 //! - **A chain run** is a case with no direct call and no round trip that
 //!   runs a plan (a real `Backing`, a plan's `execute`, `fb_steps::run`, a
@@ -57,11 +57,12 @@ const TESTS: &str = "steps/tests";
 
 /// The crates a step's test may not call (`docs/step.md`, "What the
 /// steps crate tests"): every method crate and the integrals it wraps.
-const METHOD_CRATES: [&str; 6] = [
+const METHOD_CRATES: [&str; 7] = [
     "fb_scf",
     "fb_mp2",
     "fb_cc",
     "fb_mcscf",
+    "fb_mrpt",
     "fb_ci",
     "fb_integrals",
 ];
@@ -334,9 +335,9 @@ const STAYS: &[(&str, &str)] = &[
         "casscf_hessian_device",
         "its stretched water's total is the state-specific chain run and its partly equal \
          average's root 0 the state-averaged one; every average's roots, that one's among them \
-         since its case carries z, are fb-mcscf's casscf_hessian_roots_device (#3889, #3894); \
+         since its case carries z, are fb-mrpt's casscf_hessian_roots_device (#3889, #3894); \
          its E_xy with the run width stays for the step's width at the least [eri] mem_per_gpu \
-         and its round trip, the width's arithmetic fb-mcscf's casscf_hessian_roots_device \
+         and its round trip, the width's arithmetic fb-mrpt's casscf_hessian_roots_device \
          (#3875); the formaldehyde directionals are slow cases (#3875)",
     ),
     (

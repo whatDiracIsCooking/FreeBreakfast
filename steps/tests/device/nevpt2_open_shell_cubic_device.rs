@@ -2,7 +2,7 @@
 //! `docs/nevpt2_cubic.md`, "Open shells", "The bars"): the SC- and
 //! PC-NEVPT2 cubics of one doublet root and the SC-QD-NEVPT2 cubic of one
 //! state of its SA-3 of doublets at equal weights, the chain from the
-//! config, at `fb-mcscf`'s cubic harness's doublet points
+//! config, at `fb-mrpt`'s cubic harness's doublet points
 //! (`point::DOUBLET`, `qd::point::DOUBLET_SA3`), the skew water cation in
 //! STO-3G / cc-pVDZ-JKFIT, CAS(5,4), run from `directional.json`'s
 //! `doublet_<sc|pc>` and `qd_doublet_sc` configs, the reference's own. The
@@ -47,7 +47,7 @@ use fb_core_gpu::flow::Bus;
 use fb_steps::{Casscf, CasscfStep, Config, Cubic};
 use serde_json::Value;
 
-/// `fb-mcscf`'s cubic harness data, `dir`'s file `file`.
+/// `fb-mrpt`'s cubic harness data, `dir`'s file `file`.
 fn harness(dir: &str, file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mcscf/gpu/tests/data")

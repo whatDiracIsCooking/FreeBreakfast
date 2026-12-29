@@ -27,8 +27,8 @@
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_mcscf::nevpt2::sc::Class;
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mrpt::nevpt2::sc::Class;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;
@@ -345,7 +345,7 @@ fn every(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutput>> {
 /// report, beside the CASSCF's root energy `e_casscf` and PC's `dropped`.
 pub(super) fn set(
     out: &mut Nevpt2ResponseOutput,
-    got: &fb_mcscf::nevpt2::lagrangian::Lagrangian,
+    got: &fb_mrpt::nevpt2::lagrangian::Lagrangian,
     e_casscf: f64,
     dropped: [u64; 8],
 ) {

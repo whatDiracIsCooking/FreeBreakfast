@@ -407,7 +407,7 @@ pub fn cp_pair_columns(
 /// orbital, CI and Θ parts as [`CpOutput`] lays them out: a caller's
 /// further product over the same operator, as the QD-NEVPT2 Hessian's
 /// E_ρ share takes it (`docs/nevpt2_hessian.md`, "The QD Hessian";
-/// `fb_mcscf::nevpt2::hessian_share`). Not called with dynamic weights.
+/// `fb_mrpt::nevpt2::hessian_share`). Not called with dynamic weights.
 ///
 /// # Errors
 /// [`cp_response`]'s, and `share`'s.

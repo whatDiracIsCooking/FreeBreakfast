@@ -15,10 +15,10 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::Hessian;
-use fb_mcscf::nevpt2::state::Reference;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::response_tolerance_for;
+use fb_mrpt::nevpt2::state::Reference;
 
 use super::tenants::{PreludeSpans, integrals};
 use crate::bus::Shared;
@@ -36,7 +36,7 @@ use crate::steps::eri::EriStep;
 /// until it is done with B, else free for the body's own reads; and the
 /// active-space integrals' scratch, done with, for the body's own calls at
 /// the same orbital counts (the Lagrangian's gate,
-/// `fb_mcscf::nevpt2::lagrangian::Spans::carve_lent`).
+/// `fb_mrpt::nevpt2::lagrangian::Spans::carve_lent`).
 pub(in crate::steps) struct Point<'p, 'l> {
     pub(in crate::steps) roots: (
         (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),

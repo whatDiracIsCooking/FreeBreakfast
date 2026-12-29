@@ -27,7 +27,7 @@ fn seeded(seed: u64, components: usize, coordinates: usize, h: f64) -> ([Vec<f64
     (d, sigma)
 }
 
-/// `mcscf/gpu/tests/common/nevpt2_cubic/zc.rs`' `Ladder::richardson` and
+/// `mrpt/gpu/tests/common/nevpt2_cubic/zc.rs`' `Ladder::richardson` and
 /// `Ladder::ratios`, its `RATIO` and `RESOLVED`, as they stand there but
 /// for the errors' messages.
 mod zc {
@@ -97,7 +97,7 @@ mod zc {
     }
 }
 
-/// `mcscf/gpu/tests/common/nevpt2_cubic/skeleton.rs`' `Ladder::richardson`
+/// `mrpt/gpu/tests/common/nevpt2_cubic/skeleton.rs`' `Ladder::richardson`
 /// and the rounding its `Ladder::ratios` reads against, a third
 /// difference at one σ.
 fn skeleton(d: &[Vec<f64>; 3], h: f64, sigma: f64) -> (Vec<f64>, Vec<f64>, f64) {

@@ -1,6 +1,6 @@
 //! Term (i) of a QD state's NEVPT2 Hessian and its passes at each
 //! coupling's W^PQ on a card (tier 4, `docs/nevpt2_cubic.md`, "Steps"):
-//! on **`h2co_skew_ccpvdz_sa3_weighted`**, `fb-mcscf`'s QD cubic point
+//! on **`h2co_skew_ccpvdz_sa3_weighted`**, `fb-mrpt`'s QD cubic point
 //! (the skew H₂CO in cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,3) at weights (0.5,
 //! 0.3, 0.2)), the SCF and the CASSCF loaded from its run directory, QD
 //! state 2, SC and PC (PC at `[hessian] pc_floor` = 1e-10, the harness's).

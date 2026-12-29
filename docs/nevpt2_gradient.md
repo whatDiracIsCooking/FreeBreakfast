@@ -30,7 +30,7 @@ Hessian builds on this page (#3341).
 
 | Question | Decision | Why |
 |---|---|---|
-| Which crate | Modules of `fb_mcscf::nevpt2` (`mcscf/gpu/src/nevpt2/`), safe Rust; the RDM adjoints' kernels are `fb-ci`'s (`fb_ci::rdm`), beside its forward 3-RDMs | The energy's crate and edges ([`nevpt2.md`](nevpt2.md), "The decisions"): the same link footprint, `unsafe` status and dependents, so no crate boundary has a reason |
+| Which crate | Modules of `fb_mrpt::nevpt2` (`mrpt/gpu/src/nevpt2/`), safe Rust; the RDM adjoints' kernels are `fb-ci`'s (`fb_ci::rdm`), beside its forward 3-RDMs | The energy's crate and edges ([`nevpt2.md`](nevpt2.md), "The decisions"): the same link footprint, `unsafe` status and dependents, so no crate boundary has a reason |
 | Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set | The energy's ([`nevpt2.md`](nevpt2.md), "The decisions"), and the CASSCF gradient's |
 | Where it runs | gpu0, the manager's J/K calls, transforms and derivative pass aside | As the energy's: one GPU's walk, nothing split but the manager's calls, so a result is the same on any GPU count by construction |
 | The derivative pass | **One**: the CASSCF gradient's store, pairs and `EriManager::gradient_stores` pass ([`casscf_gradient.md`](casscf_gradient.md), "The store and the pairs"), the correlation energy's adjoint (h̄, Λ, X) entering as a caller's extra MO adjoint, the store `n_aux × n_mo × n_mo` when it is given | The gradient is linear in every density; the energy's adjoint is one more MO-basis density on the same derivative integrals, so no second pass and no new kernel |
@@ -44,7 +44,7 @@ Hessian builds on this page (#3341).
 
 ## The module and its edges
 
-`fb_mcscf::nevpt2` knows nothing of a step and allocates nothing, as the
+`fb_mrpt::nevpt2` knows nothing of a step and allocates nothing, as the
 energy's modules do ([`nevpt2.md`](nevpt2.md), "The module and its
 edges"). The gradient adds:
 
@@ -137,7 +137,7 @@ roles, so no derivative is written by hand; a trace is an einsum with a δ
 operand that takes no bar.
 
 **The walks and (tu|vw)'s builder add onto a Λ target**
-(`fb_mcscf::nevpt2::integrals::LambdaTarget`), each class walk generic
+(`fb_mrpt::nevpt2::integrals::LambdaTarget`), each class walk generic
 over it: the whole Λ, its bars at the correlated frame's corners, or the
 block bars, `[x][y][Q]` over the frame, B_aa's, B_ca's, B_va's and B_cv's
 (with a frozen core the tails of the builders' B_ca and B_cv bars, which
@@ -768,7 +768,7 @@ partner `n_aux × n_mo × n_mo` on the host (`adjoint_fits`, a too-small
 it does, `gradient.json` holding the NEVPT2 energy and the response's
 record ("Config"). `[nevpt2]` is the response's options, held by the
 plan, and refuses with `[gradient]` the keys of "Config". `frozen_core`'s count is
-the functional's frozen orbitals (`fb_mcscf::nevpt2::adjoint::Functional`),
+the functional's frozen orbitals (`fb_mrpt::nevpt2::adjoint::Functional`),
 the walk's scratch charged at the correlated frame.
 
 **Built (#3330)**: of QD state K (`[gradient] root` with
@@ -777,7 +777,7 @@ the weights (H̃ at the weighted RDMs over every root) and first runs E[W]'s
 builders and the QD walk **forward** on the Lagrangian's own tenants
 (`lagrangian::Tenants::qd_forward`): H_eff = E δ + ½ (C + Cᵀ) is the
 functional's own, at the orbitals as they are, and its eigenpairs
-(`fb_mcscf::nevpt2::qd::heff`, on the host) give
+(`fb_mrpt::nevpt2::qd::heff`, on the host) give
 W = u_K u_Kᵀ (`lagrangian::state`), the state and its gap refused within
 1e-8. Then `lagrangian::Tenants::qd_lagrangian` at W. Its `Output` adds
 the mix ρ, ζ's pair matrix and Θ over every pair, which
@@ -809,7 +809,7 @@ way, one seed a walk, and D^PT2 over the same forward's f3s.
 **Built (#3334)**: of a QD coupling (`[nac] states = [P, Q]` beside
 `quasi_degenerate`, fixed weights, every electron), `nevpt2_response`
 runs E[W]'s elements forward, H_eff's eigenpairs and the pair
-(`fb_mcscf::nevpt2::nac::pair`), D^PT2 at T^PQ over a second forward walk of the
+(`fb_mrpt::nevpt2::nac::pair`), D^PT2 at T^PQ over a second forward walk of the
 diagonal pairs' kets, h_PQ's Lagrangian at W^PQ
 (`lagrangian::Tenants::qd_lagrangian`), then d^CAS's and d^PT2's solves
 (`fb_mcscf::nac::Tenants::combination`); the
@@ -973,7 +973,7 @@ function of the counts declared in `mem_budget`'s scratch layout:
 
 | Step | On gpu0 | On the host |
 |---|---|---|
-| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's four stage slots and their two pinned ends, B_cv's and B_vc's rows coming up from B's host end through two and the walk's bars on them going down onto Λ's host rows through the other two, a run of their rows at a time (`fb_mcscf::nevpt2::lagrangian::Spans::streamed`, `fb_mcscf::nevpt2::integrals::StreamedBars`): no `n_aux n_core n_virt` run on gpu0; a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; B_aa's, B_ca's and B_va's bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end, its corners and B whole on gpu0 too under two claims (below); Λ, `n_aux n_mo²` a seed, in the `Output`, the rows past its two claims' (on gpu0, below); h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
+| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's four stage slots and their two pinned ends, B_cv's and B_vc's rows coming up from B's host end through two and the walk's bars on them going down onto Λ's host rows through the other two, a run of their rows at a time (`fb_mrpt::nevpt2::lagrangian::Spans::streamed`, `fb_mrpt::nevpt2::integrals::StreamedBars`): no `n_aux n_core n_virt` run on gpu0; a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; B_aa's, B_ca's and B_va's bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end, its corners and B whole on gpu0 too under two claims (below); Λ, `n_aux n_mo²` a seed, in the `Output`, the rows past its two claims' (on gpu0, below); h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
 | `df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
 
 **B in the MO basis is on its host end, its rows resident where granted**
@@ -991,7 +991,7 @@ of Λ resident, are one tensor for every seed, so they do not scale with
 `[gradient] roots`, and are claimed where Λ's are (none in a Hessian's
 or a cubic's plan). At L-RSB they are 1.44 GiB and 5.40 GiB, which an
 80 GB card grants. Where no piece holds a run, each reader takes a
-batch at a time from the host end (`fb_mcscf::nevpt2::adjoint::BMo`); the streamed walks take
+batch at a time from the host end (`fb_mrpt::nevpt2::adjoint::BMo`); the streamed walks take
 it by value, a run one 2D copy (`integrals::BHost::Owned`). The builders take a
 batch of its orbital rows, `[p0, p1)` over every q and Q, one run of the
 host end, up through their host end into their scratch and permute each
@@ -1012,7 +1012,7 @@ no row, its readers taking Λ on the host, and the derivative pass
 downloads the device rows once through its pinned end. The `write`
 downloads a seed's device rows only when it writes Λ's files, a row at a
 time through its staging, and `load` uploads them. Every writer adds onto it
-(`fb_mcscf::nevpt2::adjoint::sc_adjoint_rows`,
+(`fb_mrpt::nevpt2::adjoint::sc_adjoint_rows`,
 `qd_adjoint::qd_adjoint_rows`, `lagrangian::Tenants::lagrangian_rows`
 and `qd_lagrangian_rows`; #4066). The class walks add their bars on
 B_cv and B_vc onto Λ's host rows through the stage's two bar slots, a
@@ -1031,7 +1031,7 @@ of its orbital columns where it lies. Another step's pair loop
 (`layout_past`'s caller, the Hessian's) keeps Λ whole on gpu0, through
 the whole-Λ forms (`sc_adjoint`, `qd_adjoint`, `Tenants::lagrangian`, the
 `(Λ, frozen)` target).
-**Λ by its rows** (`fb_mcscf::nevpt2::integrals::LambdaRows`): the
+**Λ by its rows** (`fb_mrpt::nevpt2::integrals::LambdaRows`): the
 host Λ's writers take it with its leading orbital rows on gpu0 in up to
 two device pieces, rows `[0, k1)` and then `[k1, k1 + k2)`, and the rest
 on the host, the host buffer Λ's whole length with its device rows never
@@ -1055,7 +1055,7 @@ the same doubles, and the bus is crossed only when Λ is split. The
 orbital source term cuts its batches of Λ's columns at the pieces' ends,
 each device piece's batch handed to `EriManager::lambda` as the slab's
 device part and each host batch as before (`adjoint::LambdaRead`).
-**B's pieces** (`fb_mcscf::nevpt2::adjoint::BPieces`): the readers that
+**B's pieces** (`fb_mrpt::nevpt2::adjoint::BPieces`): the readers that
 take B's pinned host end take two resident pieces on gpu0 beside it,
 either absent. The corners store is B_cv's `n_c` rows, then B_vc's `n_v`,
 each packed `[x][y][Q]` as a streamed slot holds them, a leading count of
@@ -1077,7 +1077,7 @@ several GPUs each other GPU's through gpu0's pinned end, the host part's
 up whole into the ERI buffer and permuted where they fit beside the
 batch, else by a blocked host loop, to the same bits), and
 z^c's two products, D B^L and z B^L and then
-D B^L z, a batch of aux rows (`fb_mcscf::nevpt2::zc::adjoint_batched`).
+D B^L z, a batch of aux rows (`fb_mrpt::nevpt2::zc::adjoint_batched`).
 The whole-Λ forms' copy of Λ for its symmetrization on gpu0 is batched
 too, a batch of aux rows at a time; the step's layout declares none, as
 Λ is symmetrized on the host (`Functional::streamed_scratch`). Each, B's
@@ -1108,7 +1108,7 @@ key; nothing retries ([`step.md`](step.md), "Planning is one pass"). The streame
 holds one such tile at a time: the walk hands each ordered pair's
 transition bars over, `n_act² + n_act⁴ + n_act⁶` a pair, which it holds
 whole through the walk and folds onto ȳ after it, its transition tile in
-the walk's room (`fb_mcscf::nevpt2::qd_adjoint::streamed_scratch`,
+the walk's room (`fb_mrpt::nevpt2::qd_adjoint::streamed_scratch`,
 #4140); the resident form folds each pair as it is handed over, its tile
 beside the walk's. No tenant grows as `n_act⁴ n_det` (#3941).
 
@@ -1117,7 +1117,7 @@ beside the walk's. No tenant grows as `n_act⁴ n_det` (#3941).
 scratch by group of tenants, each the bytes its layout grew by, so the
 groups sum to what the budget table declares; the Lagrangian's builders'
 arrays and their bars by name, and its one scratch by the five users it
-is the most of (`fb_mcscf::nevpt2::lagrangian::Spans::parts`), the
+is the most of (`fb_mrpt::nevpt2::lagrangian::Spans::parts`), the
 gate's Fock builds among them, as it is idle while the gate runs.
 
 ## The bars

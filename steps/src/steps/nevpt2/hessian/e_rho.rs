@@ -3,7 +3,7 @@
 //! own beside the step's body, which would pass its length's cap with
 //! them: the CP right-hand side at ρ against x in both orders (L_Ax) and
 //! x_Aᵀ H̃_ρ x_B (L_xx), by
-//! [`share`](fb_mcscf::nevpt2::hessian_share::share) over the CASSCF's
+//! [`share`](fb_mrpt::nevpt2::hessian_share::share) over the CASSCF's
 //! relaxed operator at ρ's RDMs and Fock moved to ρ
 //! ([`RelaxedHessian::at_weights`]). Its third place, E_xy at ρ, is
 //! `DfHessian<Casscf>`'s explicit pass.
@@ -17,10 +17,10 @@ use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_mcscf::fock;
 use fb_mcscf::hessian::{self, Blocking};
-use fb_mcscf::nevpt2::hessian_share::coupling;
 use fb_mcscf::relaxed_hessian::{Responding, Response};
 use fb_mcscf::sa_terms::Rhs;
 use fb_mcscf::zvector::rotating_pairs;
+use fb_mrpt::nevpt2::hessian_share::coupling;
 
 use crate::bus::Shared;
 use crate::steps::GPU0;
@@ -121,7 +121,7 @@ pub(super) struct Reused<'s, 'l> {
 /// negative, Σ_s v_s of each root's one-hot piece with none
 /// (`docs/nevpt2_hessian.md`, "Dynamic weights"); at a coupling's
 /// trace-0 ρ = diag W^PQ through
-/// [`coupling`](fb_mcscf::nevpt2::hessian_share::coupling) over the
+/// [`coupling`](fb_mrpt::nevpt2::hessian_share::coupling) over the
 /// one-hot pieces [`ERho::hot`] gave, a root's after another; and at a
 /// state's mix v over those pieces, Σ_s v_s of each, the coupling pairs'
 /// path at (P, P).
@@ -188,7 +188,7 @@ impl<'s, 'l> ERho<'s, 'l> {
     ///
     /// # Errors
     /// `InvalidConfig` for a ρ that is not a mixture
-    /// ([`mixture`](fb_mcscf::nevpt2::hessian_share::mixture)) or, at a
+    /// ([`mixture`](fb_mrpt::nevpt2::hessian_share::mixture)) or, at a
     /// coupling, of trace other than 0 ([`coupling`]); an enqueue's, a
     /// copy's, a read's, the Fock's, H's or the product's failure.
     pub(super) fn places(

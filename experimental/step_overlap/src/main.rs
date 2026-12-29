@@ -1,5 +1,5 @@
 //! The class walks' two bus loops at the L-RSB step's tiles (#7162), each as
-//! `fb_mcscf::nevpt2::integrals` has it against one whose bus runs beside
+//! `fb_mrpt::nevpt2::integrals` has it against one whose bus runs beside
 //! the kernels, in one process. `README.md` is the page.
 //!
 //! - **The fetch** (`Stage::fetch`): a run of B's host rows up into a device
@@ -42,7 +42,7 @@ const CORE: usize = 88;
 const ACT: usize = 10;
 const VIRT: usize = 432;
 const N_MO: usize = CORE + ACT + VIRT;
-/// The tile cap, `fb_mcscf::nevpt2::adjoint::TILE_BYTES`: the source's
+/// The tile cap, `fb_mrpt::nevpt2::adjoint::TILE_BYTES`: the source's
 /// slots together, and the bars'.
 const TILE: usize = (1 << 28) / 8;
 /// Batches a loop runs.

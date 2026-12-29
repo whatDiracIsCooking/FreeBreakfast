@@ -1,12 +1,12 @@
 //! The `nevpt2` step's scratch on gpu0 ([`layout`]): the strings, then
-//! [`fb_mcscf::nevpt2::state::Spans`]', QD's among them with
+//! [`fb_mrpt::nevpt2::state::Spans`]', QD's among them with
 //! `quasi_degenerate` and the uniform perturber space's with `perturbers
 //! = "uniform"`; and the reference's space ([`space`]).
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Layout;
-use fb_mcscf::nevpt2::state::Spans;
+use fb_mrpt::nevpt2::state::Spans;
 
 use super::Nevpt2Step;
 use super::options::{Contraction, Perturbers};

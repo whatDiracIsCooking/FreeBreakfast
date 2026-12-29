@@ -182,6 +182,7 @@ dependencies = [
  "fb-core-gpu",
  "fb-integrals-host",
  "fb-localization-sys",
+ "fb-recipes",
  "log",
 ]
 
@@ -225,6 +226,22 @@ dependencies = [
  "fb-kernel-abi",
  "fb-recipes",
  "wwr-sys",
+]
+
+[[package]]
+name = "fb-mrpt"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "fb-basis",
+ "fb-ci",
+ "fb-core",
+ "fb-core-gpu",
+ "fb-integrals",
+ "fb-integrals-host",
+ "fb-mcscf",
+ "fb-recipes",
+ "log",
 ]
 
 [[package]]
@@ -295,6 +312,7 @@ dependencies = [
  "fb-localization-sys",
  "fb-mcscf",
  "fb-mp2",
+ "fb-mrpt",
  "fb-orbital-opt",
  "fb-recipes",
  "fb-scf",

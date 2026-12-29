@@ -23,7 +23,7 @@ use crate::steps::hessian::df::DfHessian;
 // columns' error at a residual τ grows as τ / w_r, and past it the bound
 // on the response tolerance no longer holds the Hessian's bar. One floor,
 // the NEVPT2 Hessian's too.
-use fb_mcscf::nevpt2::hessian_tangents::WEIGHT_FLOOR;
+use fb_mrpt::nevpt2::hessian_tangents::WEIGHT_FLOOR;
 
 /// Whether the dynamically weighted stacks walk a root at a time: `false`
 /// where every root's, `roots` times `one`, and the `kept` per-root

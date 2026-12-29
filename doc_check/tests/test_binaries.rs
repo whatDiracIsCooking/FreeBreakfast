@@ -55,6 +55,16 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
                 "the device cases, a module per former file: one context start",
             ),
             ("host", "the host cases, a module per former file"),
+        ],
+    ),
+    (
+        "mrpt/gpu",
+        &[
+            (
+                "device",
+                "the device cases, a module per former file: one context start",
+            ),
+            ("host", "the host cases, a module per former file"),
             (
                 "nevpt2_cubic_assembly",
                 "the NEVPT2 cubic's one-root assembly and functional side: beside device's \

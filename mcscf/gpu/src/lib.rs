@@ -35,9 +35,9 @@
 //! spec of a restricted active space and its refusals ([`ras`]), whose
 //! subspaces the pairs pack across; and the dipoles between two sets of
 //! roots over one set of orbitals ([`transition_dipoles`]).
-//! Over a reference's orbitals and roots, CASPT2's energy ([`caspt2`]).
-//! It ports `cpp-final:src/response`, `cpp-final:src/mcscf` and
-//! `cpp-final:src/nevpt2`, one module at a time.
+//! It ports `cpp-final:src/response` and `cpp-final:src/mcscf`, one
+//! module at a time; the perturbation theories over its references are
+//! `fb-mrpt`'s.
 //!
 //! **It knows nothing of a step of the run's graph**: it takes device
 //! slices, the dimensions of the three spaces and, for the Fock, the
@@ -56,7 +56,6 @@ pub mod adjoint_xy;
 pub mod adjoint_xyz;
 pub mod canonical;
 pub mod casci;
-pub mod caspt2;
 pub mod coupled;
 pub mod cubic;
 pub mod derivative;
@@ -73,7 +72,6 @@ pub mod hessian;
 pub mod hessian_explicit;
 pub mod hessian_response;
 pub mod nac;
-pub mod nevpt2;
 pub mod orbital_pairs;
 pub mod ras;
 pub mod relaxed_hessian;

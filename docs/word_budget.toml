@@ -19,6 +19,7 @@
 "crates/core.md" = 666
 "crates/integrals.md" = 300
 "crates/mcscf.md" = 200
+"crates/mrpt.md" = 200
 "crates/mp2.md" = 200
 "crates/scf.md" = 300
 "crates/steps.md" = 200

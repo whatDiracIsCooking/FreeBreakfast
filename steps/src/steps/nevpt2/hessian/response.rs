@@ -8,12 +8,12 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::nevpt2::hessian_product::{
+use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
+use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product_pool, qd_pc_uniform_hessian_product_pool, qd_sc_hessian_product_pool,
 };
-use fb_mcscf::nevpt2::intermediates::Lowerings;
-use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
-use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
+use fb_mrpt::nevpt2::intermediates::Lowerings;
+use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use serde_json::json;
 
 use super::coordinates::coordinates;
@@ -51,33 +51,33 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// 2. t_i in the coordinates (the parent module's "The coordinates"), a
 ///    run of atoms at a time: [`derivative::Tenants::integrals`]' (h^x,
 ///    τ^x, W^x), then
-///    [`tangents`](fb_mcscf::nevpt2::hessian_tangents::tangents) at λ^x,
+///    [`tangents`](fb_mrpt::nevpt2::hessian_tangents::tangents) at λ^x,
 ///    into the Cartesian ḣ, Ḃ and κ of the run, which
-///    [`accumulate`](fb_mcscf::nevpt2::hessian::accumulate) takes into the
+///    [`accumulate`](fb_mrpt::nevpt2::hessian::accumulate) takes into the
 ///    coordinates' stacks; ċ and κ_nr from the CP columns in the
 ///    coordinates; under PC the tangents take its degenerate-pair rule,
 ///    each pair it records left unrotated;
 /// 3. under SC the mixing refusal,
-///    [`mixing_step`](fb_mcscf::nevpt2::hessian::mixing_step) at the
+///    [`mixing_step`](fb_mrpt::nevpt2::hessian::mixing_step) at the
 ///    CASSCF's canonical orbital energies (f's core and virtual blocks are
 ///    the CASSCF's at one root); PC, invariant to an inactive rotation,
 ///    has none;
 /// 4. Σ ⟨t_A, HVP t_B⟩ at `nevpt2_response`'s z^c: under SC with its
 ///    partnered pairs,
-///    [`sc_product_terms`](fb_mcscf::nevpt2::hessian::sc_product_terms);
+///    [`sc_product_terms`](fb_mrpt::nevpt2::hessian::sc_product_terms);
 ///    under PC every coordinate's
-///    [`pc_hessian_product`](fb_mcscf::nevpt2::hessian_product::pc_hessian_product)
+///    [`pc_hessian_product`](fb_mrpt::nevpt2::hessian_product::pc_hessian_product)
 ///    at `[hessian] pc_floor`, no partners, paired with the stacks by
 ///    three gemms, and each class's kept eigenvalue and smallest lift
 ///    step reported, every coordinate and class whose lift step is under
 ///    1e-3 bohr refused in one error (a class kept under 1e-10 is
 ///    `nevpt2_response`'s to refuse, before its Lagrangian); then the recorded pairs' own terms,
-///    [`degenerate_terms`](fb_mcscf::nevpt2::hessian::degenerate_terms),
+///    [`degenerate_terms`](fb_mrpt::nevpt2::hessian::degenerate_terms),
 ///    each read by the product at z = 0 in bases turned within the pairs,
 ///    with the pairs and the largest shift of E_corr in a turned basis
 ///    reported;
 /// 5. τκ, κκ and the κ_oo rows,
-///    [`rotation_terms`](fb_mcscf::nevpt2::hessian::rotation_terms) at its
+///    [`rotation_terms`](fb_mrpt::nevpt2::hessian::rotation_terms) at its
 ///    adjoint (h̄, Λ);
 /// 6. the Z terms at its (Z, z) (`docs/nevpt2_hessian.md`, "The Z terms"):
 ///    the operator at Z of one root of weight 1, I^x Z by
@@ -88,11 +88,11 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// **A QD state** (`docs/nevpt2_hessian.md`, "The QD Hessian")
 /// takes every root of the average at its weights: γ, Γ and f at the
 /// average's RDMs; stage 2 by
-/// [`qd_tangents`](fb_mcscf::nevpt2::hessian_tangents::qd_tangents) at the
+/// [`qd_tangents`](fb_mrpt::nevpt2::hessian_tangents::qd_tangents) at the
 /// CP columns' ξ and Θ, κ_oo at f^SA and θ every pair's, ċ_r the run's,
 /// taken into the coordinates as ḣ is; stage 3 at the CASSCF's canonical
 /// orbital energies, f^SA's; stage 4 by
-/// [`qd_sc_hessian_product`](fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product)
+/// [`qd_sc_hessian_product`](fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product)
 /// at W = R_P R_Pᵀ, R_P `nevpt2_eigenvector_response`'s H_eff eigenvector,
 /// paired with the stacks by three gemms, every pair of coordinates both
 /// breaking a ket's symmetry taken again as each other's partners; stage 6
@@ -105,7 +105,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// ([`zeta_terms::xx`](fb_mcscf::zeta_terms::xx)) at ζ's folded
 /// transition RDMs, half the difference of the polarized roots' averaged
 /// RDMs, max |θ| reported; and E_ρ's L_Ax and L_xx
-/// ([`hessian_share::share`](fb_mcscf::nevpt2::hessian_share::share)
+/// ([`hessian_share::share`](fb_mrpt::nevpt2::hessian_share::share)
 /// over H̃ at ρ's RDMs and Fock, one column at a time), the right-hand
 /// side at ρ `DfHessian<Casscf>`'s, x the CP columns with every pair's θ.
 ///
@@ -113,16 +113,16 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// a QD state's roots are at the CASSCF's converged weights; each
 /// root's dE_s/dx is `DfHessian<Casscf>`'s E_s^(x) + V_nn^x plus
 /// `casscf_hessian_response`'s g_s·λ^x, and ẇ^x = W′ dE/dx
-/// ([`weight_tangents`](fb_mcscf::nevpt2::hessian_tangents::weight_tangents),
+/// ([`weight_tangents`](fb_mrpt::nevpt2::hessian_tangents::weight_tangents),
 /// a weight under 1e-6 refused naming β) is a slot of t_x: stage 2's κ_oo
 /// takes it and stage 4's product its coordinates' (each partner its
 /// coordinate's), answering with ṗ; E_ρ's L_xx is Σ_s v_s of each root's
 /// one-hot piece at the mix v, its L_Ax v's right-hand side; and past the
 /// rest H′ and H″ in the coordinates,
-/// [`dynamic_first`](fb_mcscf::nevpt2::hessian::dynamic_first) from ẇ,
+/// [`dynamic_first`](fb_mrpt::nevpt2::hessian::dynamic_first) from ẇ,
 /// `casscf_hessian_response`'s D_x a_r and ṗ (a partnered pair's element
 /// at its partnered ṗ), and
-/// [`dynamic_second`](fb_mcscf::nevpt2::hessian::dynamic_second) at
+/// [`dynamic_second`](fb_mrpt::nevpt2::hessian::dynamic_second) at
 /// `nevpt2_response`'s a + p.
 ///
 /// Stages 3 to 5 and H′ and H″ are along the coordinates, and their parts

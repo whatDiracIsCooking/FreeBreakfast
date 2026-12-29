@@ -9,13 +9,13 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::nevpt2::cubic::{qd_response, response};
-use fb_mcscf::nevpt2::cubic_product::{pc_cubic_product_pool, qd_pc_cubic_product_pool};
-use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
-use fb_mcscf::nevpt2::intermediates::Lowerings;
-use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{adjoint_xy, derivative, df_cubic, exy, hessian_explicit, sa_terms};
+use fb_mrpt::nevpt2::cubic::{qd_response, response};
+use fb_mrpt::nevpt2::cubic_product::{pc_cubic_product_pool, qd_pc_cubic_product_pool};
+use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_pool;
+use fb_mrpt::nevpt2::intermediates::Lowerings;
+use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use serde_json::json;
 
 use super::tenants::{Bodies, layout};
@@ -55,13 +55,13 @@ const RECORD: &str = "nevpt2_cubic_response.json";
 /// tangents it keeps under the step's request ([`Nevpt2HessianRequest::kept_tangents`]),
 ///
 /// 1. under SC the mixing refusal at the kept κ and κ_nr,
-///    [`mixing_step`](fb_mcscf::nevpt2::hessian::mixing_step), as the
+///    [`mixing_step`](fb_mrpt::nevpt2::hessian::mixing_step), as the
 ///    Hessian's;
 /// 2. M¹, S^x and h^x from `hessian_shell`'s store;
 /// 3. the point as `nevpt2_response` builds it, H̃ over H at the root of
 ///    weight 1 among it;
 /// 4. the body at it,
-///    [`response`](fb_mcscf::nevpt2::cubic::response::response): the
+///    [`response`](fb_mrpt::nevpt2::cubic::response::response): the
 ///    coordinates' integrals, the Hessian's first-order product along the
 ///    kept t_A at `nevpt2_response`'s z^c (under PC at `[hessian]
 ///    pc_floor`, one floor for every part, over the heap pool), b^A, z^c,A
@@ -71,12 +71,12 @@ const RECORD: &str = "nevpt2_cubic_response.json";
 ///    CP columns λ^x among their inputs;
 ///    under SC it refuses a coordinate that populates a perturber empty
 ///    by symmetry (`docs/nevpt2_cubic.md`, "Where there is no cubic"),
-///    past [`POPULATED`](fb_mcscf::nevpt2::sc_hvp::POPULATED) of the
+///    past [`POPULATED`](fb_mrpt::nevpt2::sc_hvp::POPULATED) of the
 ///    coordinates' largest population scale, every such coordinate named
 ///    by its Cartesian or its index in `[hessian] coordinates`.
 ///
 /// At a QD state the body is
-/// [`qd_response`](fb_mcscf::nevpt2::cubic::qd_response::qd_response()), and
+/// [`qd_response`](fb_mrpt::nevpt2::cubic::qd_response::qd_response()), and
 /// with `[casscf] dynamic_weights_beta` it takes `casscf_cubic_roots`'
 /// D_x E_s, D_xy E_s and D_xy a_r and `nevpt2_response`'s a_r, p_r and g_r
 /// too (the `dynamic` module; `docs/nevpt2_cubic.md`, "Dynamic weights"),

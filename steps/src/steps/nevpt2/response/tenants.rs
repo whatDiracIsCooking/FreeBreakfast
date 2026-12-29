@@ -14,12 +14,12 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 use fb_mcscf::fock;
 use fb_mcscf::hessian::{self, host_len};
-use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::integrals::Counts;
-use fb_mcscf::nevpt2::lagrangian::{self, Spans};
-use fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host as seeds_host;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
+use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::nevpt2::lagrangian::{self, Spans};
+use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host as seeds_host;
 use fb_recipes::congruence;
 
 use super::{Nevpt2ResponseStep, parts::Parts, scratch};

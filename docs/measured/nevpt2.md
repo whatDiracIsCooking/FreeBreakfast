@@ -186,7 +186,7 @@ walks every determinant. A caller that declares even or odd holds that
 declaration against its vectors in a test (`max |c − σ cᵀ| / max |c| ≤
 1e-12`, on the host); one that cannot know declares none. The NEVPT2
 energy's callers declare the solver's parity
-(`fb_mcscf::nevpt2::state::Reference::parity_of`, #4402), and so do the
+(`fb_mrpt::nevpt2::state::Reference::parity_of`, #4402), and so do the
 gradient's and the coupling's, through the builders and the Lagrangian
 (#4434). The Hessian's builders still declare none, and so does
 `nevpt2_response` in a Hessian's run: a PC-QD Hessian whose forward was
@@ -230,7 +230,7 @@ folded call is 7 % slower, Φ's rows read from memory where the two-hop
 gather read the vector from cache. The prototype's H100, launch- and
 bandwidth-bound, measured 3 156.5 ms to 742.2 ms for `rdm3` at
 CAS(12,12) (`fused.md`). The declarations at L-RSB's CAS(12,12)
-(`fb_mcscf::nevpt2::adjoint::Functional`, every electron correlated):
+(`fb_mrpt::nevpt2::adjoint::Functional`, every electron correlated):
 the builders' and the adjoint's device scratch 1.44 to 2.40 GiB, the QD
 adjoint's 1.98 to 2.94, the builders' tangent's 8.65 to 9.61; the
 PC-QD energy's walk holds `rdm3`'s 2.40 GiB in its 3.18 GiB span, so

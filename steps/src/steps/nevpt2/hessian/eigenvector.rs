@@ -33,9 +33,9 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::gradient;
-use fb_mcscf::nevpt2::divisions::{Order, mixing};
-use fb_mcscf::nevpt2::hessian::eigenvector_response;
-use fb_mcscf::nevpt2::intermediates::Lowerings;
+use fb_mrpt::nevpt2::divisions::{Order, mixing};
+use fb_mrpt::nevpt2::hessian::eigenvector_response;
+use fb_mrpt::nevpt2::intermediates::Lowerings;
 
 use files::Scalars;
 pub use files::{CouplingPair, Nevpt2EigenvectorResponseOutput};

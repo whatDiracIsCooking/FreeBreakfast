@@ -9,7 +9,7 @@ is) and the outside programs' numbers below.
 OpenMolcas's CASPT2 energies at fixed geometries, conventional integrals,
 for the outside comparison of `[caspt2]` ([`docs/caspt2.md`](../../docs/caspt2.md),
 "The bars": E2 and the multistate correlation energies within 2e-4 Eh),
-which `fb-mcscf`'s `tests/device/caspt2_outside_device.rs` reads over
+which `fb-mcscf`'s `mrpt/gpu/tests/device/caspt2_outside_device.rs` reads over
 the DF-CASSCF references of its `tests/data/caspt2_outside/`. Made by
 #4701.
 

@@ -16,10 +16,10 @@ use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::gradient::MoAdjoint;
-use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::hessian::Coordinates;
-use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
-use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
+use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::nevpt2::hessian::Coordinates;
+use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
+use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use super::coordinates::to_cartesian;
 use super::eigenvector::Nevpt2EigenvectorResponseOutput;

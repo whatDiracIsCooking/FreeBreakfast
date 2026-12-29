@@ -1,16 +1,8 @@
-//! What `fb-mcscf`'s tests share. The neutral part, which names neither
-//! `fb_mcscf::nevpt2` nor `fb_mcscf::caspt2`: `fb_mcscf::testing`'s
-//! helpers under their names there, its finite-difference references at
-//! this package's name ([`fd`]), the manager's locks
-//! ([`lock_eri_and_every_gpu`]), and the NEVPT2 Hessian's carried
-//! references, files alone ([`nevpt2_hessian`]). The NEVPT2 and CASPT2
-//! tests' own, each a module declared below: the water point's NEVPT2 side
-//! ([`nevpt2_water`]), the physical tangents at a carried golden's point
-//! ([`nevpt2_reference_point`]), the NEVPT2 Lagrangian's point
-//! ([`point_lagrangian`]), E_cas's one-root Hessian at the reference point
-//! ([`point_casscf_hessian`]), the QD-NEVPT2 couplings' points
-//! ([`qd_point`]), and the NEVPT2 cubic's physical-point harness
-//! ([`nevpt2_cubic`]).
+//! What `fb-mcscf`'s tests share, none of it naming a perturbation theory
+//! of `fb-mrpt`: `fb_mcscf::testing`'s helpers under their names there,
+//! its finite-difference references at this package's name ([`fd`]), the
+//! manager's locks ([`lock_eri_and_every_gpu`]), and the NEVPT2 Hessian's
+//! carried references, files alone ([`nevpt2_hessian`]).
 
 #![allow(
     dead_code,
@@ -30,15 +22,6 @@ pub use fb_mcscf::testing::{
 };
 
 pub mod nevpt2_hessian;
-
-// The NEVPT2 and CASPT2 tests' own: nothing else in this file, and no test
-// file that stays with `fb-mcscf`, uses one of these six.
-pub mod nevpt2_cubic;
-pub mod nevpt2_reference_point;
-pub mod nevpt2_water;
-pub mod point_casscf_hessian;
-pub mod point_lagrangian;
-pub mod qd_point;
 
 /// `fb_mcscf::testing::fd` with the functions that name the writing
 /// command taken at this package, the one the test binary is built in.
