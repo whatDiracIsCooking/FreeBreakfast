@@ -246,7 +246,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
         let roots = dynamic_response::Spans::new(&mut device, &mut pinned, count, nr);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             sa,
             moved: QdMoved::new(s, budget, nr, SA_PC_FLOOR)?,

@@ -40,8 +40,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::path::Path;
-
 use fb_core::primitives::max_abs;
 use fb_mcscf::dynamic_hessian::moved_weights;
 use fb_mcscf::dynamic_weights::DynamicWeights;
@@ -59,9 +57,7 @@ const FIT: f64 = f64::EPSILON * 2e6;
 const PATH: f64 = 1e-10;
 
 fn read(file: &str) -> Vec<f64> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(file);
+    let path = fb_mcscf::testing::data_dir().join(file);
     fb_io::npy::read_npy(&path).expect(file).data
 }
 

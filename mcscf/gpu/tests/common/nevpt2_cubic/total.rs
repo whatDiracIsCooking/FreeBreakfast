@@ -148,8 +148,8 @@ pub struct Reference {
 
 /// The reference's directory, `tests/data/nevpt2_cubic/`.
 pub fn reference_path(file: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/nevpt2_cubic")
+    fb_mcscf::testing::data_dir()
+        .join("nevpt2_cubic")
         .join(file)
 }
 

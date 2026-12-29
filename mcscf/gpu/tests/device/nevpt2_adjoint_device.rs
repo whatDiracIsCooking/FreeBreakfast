@@ -78,7 +78,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -226,7 +226,7 @@ fn classes(e: &ClassEnergies) -> Vec<f64> {
 }
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 /// The case's molecule, sizes, mixed orbitals (column-major, `n_ao ×

@@ -233,7 +233,7 @@ impl Step<Run<ProbeOutput, Case>> for Probe {
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA3)?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let big = s.dims.n_aux * s.water.n_mo * s.water.n_mo;
         let stores =
             (parts == Parts::Store).then(|| (budget.device(0, k * big), budget.device(0, big)));

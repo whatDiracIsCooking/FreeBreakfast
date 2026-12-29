@@ -135,7 +135,7 @@ pub const H2CO: Case = Case {
 };
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 /// The water's files ([`Case::inputs`]).
@@ -663,7 +663,7 @@ impl Step<Run<ProbeOutput, Columns>> for Probe {
             PointLagrangian::under(s, budget, (&mut device, &mut pinned), (s.extra.0, floor))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             pass: Some(pass),
             sa,
@@ -804,7 +804,7 @@ impl Step<Run<MovedOutput, ()>> for MovedB {
     }
 
     fn mem_budget(_: &Shared<()>, budget: &Budget<'_>) -> Result<MovedOutput> {
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         Ok(MovedOutput { b: Vec::new() })
     }
 

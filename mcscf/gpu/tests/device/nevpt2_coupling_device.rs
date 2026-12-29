@@ -128,9 +128,7 @@ fn fast_tests() -> bool {
 /// `case`'s carried reference of `qd_nevpt2_nac/<dir>/`, if it has one.
 fn reference(case: &str, dir: &str) -> Option<serde_json::Value> {
     let file = format!("qd_nevpt2_nac/{dir}/{case}.json");
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(&file);
+    let path = fb_mcscf::testing::data_dir().join(&file);
     path.exists().then(|| nevpt2_reference::json(&file))
 }
 

@@ -121,15 +121,15 @@ const UNIFORM_BAR: f64 = 1e-9;
 fn golden(name: &str) -> PathBuf {
     std::env::var_os("NAC_FIXTURES")
         .map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/qd_nevpt2"),
+            || fb_mcscf::testing::data_dir().join("qd_nevpt2"),
             PathBuf::from,
         )
         .join(name)
 }
 
 fn brute(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/qd_nevpt2_nac/brute_force")
+    fb_mcscf::testing::data_dir()
+        .join("qd_nevpt2_nac/brute_force")
         .join(name)
 }
 
@@ -499,7 +499,7 @@ fn pc_density(
 /// The union brute force's `[M, N, x, y]` row-major of the golden
 /// `fixture`.
 fn uniform_brute(fixture: &str) -> Vec<f64> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/qd_nevpt2_uniform_nac");
+    let dir = fb_mcscf::testing::data_dir().join("qd_nevpt2_uniform_nac");
     must(&dir.join(fixture), "pt2_density").1
 }
 

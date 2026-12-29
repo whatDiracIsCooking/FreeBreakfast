@@ -8,6 +8,19 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# What the crate's tests and a dependent's share (`testing`): the committed
+# fixtures' directory, the finite-difference references, and the points and
+# passes the device cases are built on. A test build's alone, turned on by a
+# dev-dependency, this crate's own among them.
+test-support = [
+    "dep:fb-io",
+    "dep:serde_json",
+    "fb-core/test-support",
+    "fb-core-gpu/test-support",
+    "fb-integrals/test-support",
+]
+
 [dependencies]
 # The pairs', the rotation's and the Fock's contracts.
 contracts.workspace = true
@@ -36,6 +49,10 @@ fb-orbital-opt.workspace = true
 fb-recipes.workspace = true
 # The loop's log lines.
 log.workspace = true
+# `testing`'s committed orbitals and arrays, and the bases by name.
+fb-io = { workspace = true, optional = true }
+# `testing`'s fixtures and finite-difference references.
+serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The gates' fast switch, `fast_tests`, read by the slow cases (fb_core::testing).
@@ -45,6 +62,8 @@ fb-core-gpu = { workspace = true, features = ["test-support"] }
 # The Fock's case over a real manager (`tests/device/fock_device.rs`): B read back
 # whole (`b_whole`) for the host's dense formulas.
 fb-integrals = { workspace = true, features = ["test-support"] }
+# The crate's own test helpers and fixtures' directory (fb_mcscf::testing).
+fb-mcscf = { workspace = true, features = ["test-support"] }
 # The bases by name and the committed orbitals and RDMs.
 fb-io.workspace = true
 # `casscf_fock.json` and `casscf_df.json`.

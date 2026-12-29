@@ -4,7 +4,7 @@
 //! five-point central difference of `dynamic_weights`' w(E + s Ė), at
 //! seeded energies spread over about 1/β, every weight far over the floor,
 //! and two seeded directions Ė, host arithmetic alone (a module of the
-//! device binary for its references' helper, `tests/common/fd.rs`).
+//! device binary for its references' helper, `fb_mcscf::testing::fd`).
 //!
 //! **The step and the bars** (`writes_the_difference_references`): w is
 //! smooth with derivatives of order βⁿ, so the stencil's truncation

@@ -214,9 +214,7 @@ fn batched(c: &Counts) -> f64 {
 }
 
 fn case_dir(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/nevpt2")
-        .join(name)
+    fb_mcscf::testing::data_dir().join("nevpt2").join(name)
 }
 
 /// The golden array `name` of the case at `dir`, its shape and its

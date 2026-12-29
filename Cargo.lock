@@ -421,6 +421,7 @@ dependencies = [
  "fb-integrals",
  "fb-integrals-host",
  "fb-io",
+ "fb-mcscf",
  "fb-orbital-opt",
  "fb-recipes",
  "log",

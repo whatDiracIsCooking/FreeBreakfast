@@ -749,7 +749,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
             .gauged(GAUGE);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let (bd, bp) = f.builders_scratch(dim)?;
         let (hd, hp) = pc_effective_hamiltonian_hvp_scratch(c, 2, BATCH, s.lwork)?;
         let (ld, lp) = pc_effective_hamiltonian_lifts_scratch(c, dim, 2, s.lwork)?;

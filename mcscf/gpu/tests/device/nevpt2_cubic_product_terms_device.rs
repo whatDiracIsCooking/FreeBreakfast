@@ -141,7 +141,7 @@ impl Step<Run<Got, Job>> for Probe {
         let product = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let pool = match s.extra.contraction {
             Contraction::Sc => Vec::new(),

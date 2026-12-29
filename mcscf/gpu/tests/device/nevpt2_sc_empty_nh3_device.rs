@@ -224,7 +224,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let walk = device.span(terms.0.max(product.0).max(energy.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let len = product_len(&f, dim);
         let host = [terms.1, product.1, energy.1, k * len, q * m * m, k * dim]
             .into_iter()

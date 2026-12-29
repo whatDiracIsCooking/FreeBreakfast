@@ -20,7 +20,7 @@
 //! The pass's D, W, three-center term and metric weight are contracted on
 //! the host as the gradient steps do (`nac_device.rs`'s `total`), ω V_nn′
 //! at ω = round(Σ mix), and a basis-motion matrix M, when given, adds the
-//! CSF term ½ G[M] (`overlap_half_gradient`).
+//! CSF term `½ G[M]` (`overlap_half_gradient`).
 //!
 //! The pass's tenants open the step's gpu0 layout, where its manager calls
 //! take them ([`Pass::new`] first), and the manager is made at
@@ -32,6 +32,8 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use crate::fock::{self, Matrices};
+use crate::gradient::{self, MoAdjoint};
 use fb_basis::molecule::nuclear_repulsion_gradient;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
@@ -41,8 +43,6 @@ use fb_core_gpu::device::{DeviceSlice, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager, GradientInto};
-use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::gradient::{self, MoAdjoint};
 
 use super::water::{SaPoint, Shared};
 
@@ -87,6 +87,9 @@ impl Pass {
     /// The pass's tenants opening `device` and `pinned`, which must be
     /// empty, for `roots` roots and `k` adjoints a pass ([`Pass::raw`]),
     /// and its buffers from `budget`.
+    ///
+    /// # Panics
+    /// If `device` or `pinned` holds a tenant already.
     pub fn new<E>(
         s: &Shared<E>,
         budget: &Budget<'_>,
@@ -144,12 +147,18 @@ impl Pass {
     }
 
     /// The gradient's tenants carved from `lease`, once a body.
+    ///
+    /// # Panics
+    /// If called a second time.
     pub fn carve<'a>(&mut self, lease: &'a Lease<'_>) -> Result<gradient::Tenants<'a>> {
         self.spans.take().expect("carved once").carve(lease)
     }
 
     /// What the pass reads at `p`: the active space, γ_SA and Γ_SA, and the
     /// Fock there.
+    ///
+    /// # Panics
+    /// If the pass's staging is out, left so by a read that failed.
     pub fn point<E>(
         &mut self,
         s: &Shared<E>,
@@ -229,7 +238,7 @@ impl Pass {
     }
 
     /// `functional`'s nuclear gradient at the multipliers `(z_o, z_c,
-    /// theta)` on the host (Θ every pair r < s), plus ½ G[`motion`] for a
+    /// theta)` on the host (Θ every pair r < s), plus ½ G\[`motion`\] for a
     /// basis-motion matrix (`n_ao²`, column-major): `n_atom × 3`.
     #[allow(
         clippy::too_many_arguments,
@@ -479,6 +488,9 @@ impl Pass {
 }
 
 /// `host` into the head of `device` through `staging`.
+///
+/// # Panics
+/// If `staging` is empty.
 pub fn upload(
     held: &mut Held<'_>,
     staging: &mut Option<PinnedBuf<f64>>,
@@ -491,6 +503,9 @@ pub fn upload(
 }
 
 /// The head `len` of `device` down through `staging`.
+///
+/// # Panics
+/// If `staging` is empty.
 pub fn download(
     held: &mut Held<'_>,
     staging: &mut Option<PinnedBuf<f64>>,
@@ -504,6 +519,9 @@ pub fn download(
 }
 
 /// The head `len` of a device part down through `staging`.
+///
+/// # Panics
+/// If `staging` is empty.
 pub fn download_part(
     held: &mut Held<'_>,
     staging: &mut Option<PinnedBuf<f64>>,

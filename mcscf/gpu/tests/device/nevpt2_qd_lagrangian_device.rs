@@ -541,7 +541,7 @@ impl Step<Run<ProbeOutput, Pass>> for Probe {
         let block = BlockSpans::new(&mut device, &mut pinned, (s.count(), SA3.len(), s.dim()), 1);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let spans: [Option<Spans>; 3] = spans.try_into().unwrap_or_else(|_| unreachable!());
         let coupled: [Option<Spans>; 2] = coupled.try_into().unwrap_or_else(|_| unreachable!());
         Ok(ProbeOutput {

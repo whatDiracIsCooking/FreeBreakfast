@@ -38,7 +38,7 @@ const ORDER: f64 = 1e-12;
 const GENERATOR: f64 = 1e-10;
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/qd_nevpt2_uniform")
+    fb_mcscf::testing::data_dir().join("qd_nevpt2_uniform")
 }
 
 /// The manifest's `properties`.

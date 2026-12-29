@@ -60,7 +60,7 @@
 )]
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::json;
 
@@ -147,7 +147,7 @@ fn committed_separation(manifest: &Manifest, c: Contraction) -> f64 {
 
 /// `manifest`'s inputs' paths.
 fn inputs(manifest: &Manifest) -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = nevpt2_cubic::root();
     (manifest.doc["inputs"].as_object().expect("inputs").keys())
         .map(|k| root.join(k))
         .collect()

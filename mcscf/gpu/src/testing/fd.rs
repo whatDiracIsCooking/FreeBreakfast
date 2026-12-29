@@ -6,14 +6,11 @@
 //! the code the differences were taken from fails the check naming the
 //! command.
 
-#![allow(
-    dead_code,
-    reason = "each test binary uses its own part of the references' helper"
-)]
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use contracts::debug_requires;
+use fb_core::eq;
 use fb_core::testing::Seeded;
 use serde_json::{Value, json};
 
@@ -52,13 +49,15 @@ pub fn command(test: &str) -> String {
 
 /// `test`'s reference file, `tests/data/<test>_fd.json`.
 pub fn path(test: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/{test}_fd.json"))
+    super::data_dir().join(format!("{test}_fd.json"))
 }
 
 /// One case's reference: the guard value at the undisplaced geometry and
 /// the difference along each direction.
 pub struct Case {
+    /// The guard value at the undisplaced geometry.
     pub value: Vec<f64>,
+    /// The difference along each direction.
     pub difference: Vec<Vec<f64>>,
 }
 
@@ -66,8 +65,11 @@ pub struct Case {
 /// random one) and the directions' seeds a reference was taken at, which a
 /// check must share.
 pub struct Taken {
+    /// The step.
     pub h: f64,
+    /// Γ's seed, 0 where the quantity is contracted with no random one.
     pub seed: u64,
+    /// The directions' seeds.
     pub directions: [u64; 2],
 }
 
@@ -174,11 +176,11 @@ pub fn guard_each(test: &str, reference: &Case, got: &[f64], bars: &[f64]) -> f6
 /// `plus` and `minus` along the straight lines ẋ + w and ẋ − w: ∂f/∂x is
 /// ∇³E[ẋ, w, ·], and ∇³E is symmetric, so it is a quarter of their
 /// difference.
+#[debug_requires(
+    eq!(x.len(), plus.len()) && eq!(x.len(), minus.len()),
+    "a tangent an input"
+)]
 pub fn shares(x: &[f64], plus: &[f64], minus: &[f64]) -> Vec<f64> {
-    assert!(
-        x.len() == plus.len() && x.len() == minus.len(),
-        "the lengths"
-    );
     x.iter()
         .zip(plus.iter().zip(minus))
         .map(|(x, (p, m))| 0.25 * x * (p - m))
@@ -213,10 +215,11 @@ const STALE: f64 = 1e3;
 
 /// A guard's control: every input changed by a seeded random fraction
 /// within `by` of itself, chosen so the value should move by about
-/// [`STALE`] of the guard's `bar`.
+/// a thousand of the guard's `bar`.
 pub struct Stale {
     /// The changed inputs.
     pub x: Vec<f64>,
+    /// The bound of each input's fraction.
     pub by: f64,
     /// The move the shares predict.
     predicted: f64,
@@ -224,6 +227,9 @@ pub struct Stale {
 }
 
 impl Stale {
+    /// `x` with every input changed from `seed`, `shares` the value's
+    /// derivative to each input's relative change ([`shares`]) and `bar` the
+    /// guard's.
     pub fn new(seed: u64, x: &[f64], shares: &[f64], bar: f64) -> Stale {
         let turn = Seeded::splitmix64(seed).uniform(x.len());
         let by = STALE * 3.0_f64.sqrt() * bar / norm(shares);
@@ -268,6 +274,9 @@ impl Stale {
 /// Writes `test`'s reference file: `cases` by key, taken at `taken`, with
 /// the command, the card (GPU 0 as the runtime names it, the card the
 /// run used: `fb_core_gpu::device::name`) and the revision.
+///
+/// # Panics
+/// If GPU 0's name cannot be read or the file cannot be written.
 pub fn write(test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
     let doc = json!({
         "provenance": {

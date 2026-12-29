@@ -99,10 +99,7 @@ const AMPLITUDES: f64 = 1e-10;
 const ROTATED: f64 = 1e-12;
 
 fn data(dir: &str, name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(dir)
-        .join(name)
+    fb_mcscf::testing::data_dir().join(dir).join(name)
 }
 
 /// The golden array `name` under `dir`, its shape and its elements

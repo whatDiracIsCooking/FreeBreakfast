@@ -635,7 +635,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let scratch = device.span(qd.0.max(phi.0).max(product.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let (arrays, bars) = arrays_len(&f, n);
         let len = K * product_len(&f, ny);

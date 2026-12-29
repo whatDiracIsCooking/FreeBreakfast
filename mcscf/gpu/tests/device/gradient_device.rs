@@ -49,7 +49,7 @@
 use crate::common;
 use fb_core::primitives::{max_abs, permuted, unpack_lower};
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -95,7 +95,7 @@ const RING: usize = 2;
 const OMEGA: f64 = 1.0;
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 fn json(file: &str) -> serde_json::Value {

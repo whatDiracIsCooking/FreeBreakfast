@@ -620,7 +620,7 @@ fn append_row(p: &Point) {
         doc: before,
     };
     before.hold(&guarded(p), &[("sc", GUARD), ("pc", GUARD)]);
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = nevpt2_cubic::root();
     let mut files: Vec<_> = (manifest.doc["inputs"].as_object().expect("inputs").keys())
         .map(|k| root.join(k))
         .collect();

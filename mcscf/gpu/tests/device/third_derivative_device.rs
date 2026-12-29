@@ -50,7 +50,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -98,7 +98,7 @@ const ALL_ROTATE: usize = 3;
 const SAME_BAR: f64 = 1e-12;
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 fn read(file: &str) -> Vec<f64> {

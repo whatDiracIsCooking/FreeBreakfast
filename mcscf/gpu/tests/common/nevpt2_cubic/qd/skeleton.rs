@@ -540,7 +540,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
             .converged_to(water::SA_POINT_TOL_GRAD);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len.max(1));
         Ok(ProbeOutput {
             sa,

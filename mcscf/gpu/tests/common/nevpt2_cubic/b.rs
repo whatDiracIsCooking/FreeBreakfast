@@ -871,7 +871,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
         let cas = Cas::new(s, budget, (&mut device, &mut pinned))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let (ad, ap) = f.adjoint_scratch(dim)?;
         let (wd, wp) = water::walks_scratch(s)?;

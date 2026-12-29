@@ -34,7 +34,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::path::Path;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -113,7 +112,7 @@ struct Shared {
 }
 
 fn shared() -> Shared {
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let data = fb_mcscf::testing::data_dir();
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data.join("casscf_hessian.json")).expect("the fixture"),
     )

@@ -377,7 +377,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         );
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let (host, chunk, work) = spans.host();
         let (first, line) = (k * (product_len(&f, ny) + ny), product_len(&f, ny));
         let host = [
@@ -1204,7 +1204,7 @@ impl Step<Run<SkeletonOutput, Adjoint>> for Skeleton3 {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
         }
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let sizes = [w.c.len(), w.h.len(), q * q, 3 * q * q];
         Ok(SkeletonOutput {
             inputs: sizes.map(|len| budget.device(0, len)),

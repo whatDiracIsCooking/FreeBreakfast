@@ -461,7 +461,7 @@ impl Step<Run<ProbeOutput, Corner>> for Probe {
         let cas = Cas::new(s, budget, (&mut device, &mut pinned))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let scratch = rdm::scratch_len(a, dim).max(sizing.scratch_len(CiLayout::Full));
         let host = [n * m, m * m, dim, count, a.pow(4), sizing.staging_len()]

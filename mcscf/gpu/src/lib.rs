@@ -81,6 +81,8 @@ pub mod root_rotation;
 pub mod rotation;
 pub mod sa_terms;
 pub mod solve;
+#[cfg(feature = "test-support")]
+pub mod testing;
 pub mod third_derivative;
 pub mod transition_dipoles;
 pub mod transport;

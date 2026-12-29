@@ -101,7 +101,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         }
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             sa,
             got: Got::default(),
@@ -205,7 +205,7 @@ fn writes_the_sa_points() {
         return;
     }
     let n_mo = water::Water::load().n_mo;
-    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let data = fb_mcscf::testing::data_dir();
     for (row, (stem, ..)) in SA_POINTS.iter().enumerate() {
         let got = solved((row, true, Some(SA_POINT_TOL_GRAD)));
         let roots = got.weights.len();

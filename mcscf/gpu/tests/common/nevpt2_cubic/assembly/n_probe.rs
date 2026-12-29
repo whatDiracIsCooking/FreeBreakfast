@@ -155,7 +155,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         ];
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let host = [
             hessian.1,
             phi.1,

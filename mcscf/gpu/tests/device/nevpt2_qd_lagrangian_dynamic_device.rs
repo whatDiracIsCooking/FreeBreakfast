@@ -252,7 +252,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         let block = BlockSpans::new(&mut device, &mut pinned, (count, nr, dim), 1);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             sa,
             moved: QdMoved::new(s, budget, nr, SA_PC_FLOOR)?,

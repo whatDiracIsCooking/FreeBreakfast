@@ -14,10 +14,7 @@ use serde_json::Value;
 
 /// The fixture's cases.
 fn cases() -> Vec<Value> {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/dw_casscf_hessian_corrections.json"
-    );
+    let path = fb_mcscf::testing::data_dir().join("dw_casscf_hessian_corrections.json");
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     doc["cases"].as_array().unwrap().clone()
 }

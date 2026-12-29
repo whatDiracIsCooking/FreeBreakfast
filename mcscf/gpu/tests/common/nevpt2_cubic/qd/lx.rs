@@ -985,7 +985,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
             .converged_to(water::SA_POINT_TOL_GRAD);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let (arrays, bars) = qd_adjoint::arrays_len(&f, nr);
         let (ad, ap) = qd_adjoint::adjoint_scratch(&f, dim, water::qd_walks_scratch(s, nr)?)?;

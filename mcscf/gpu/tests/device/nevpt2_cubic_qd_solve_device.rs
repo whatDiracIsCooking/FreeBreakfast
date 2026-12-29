@@ -107,7 +107,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let block = BlockSpans::new(&mut device, &mut pinned, (s.count(), nr, s.dim()), 1);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let f = functional(s, w.n_mo);
         let (need, host, work) = qd_solve_scratch(&f, &sizing, nr);

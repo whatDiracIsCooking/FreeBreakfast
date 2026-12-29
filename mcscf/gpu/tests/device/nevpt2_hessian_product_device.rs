@@ -390,7 +390,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let scratch = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let (arrays, outputs) = (f.arrays_len(), f.outputs_len());
         Ok(ProbeOutput {
@@ -959,7 +959,7 @@ impl Step<Run<SphereOutput, Write>> for Sphere {
         let scratch = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let k = SPHERE_K;
         Ok(SphereOutput {
@@ -1543,7 +1543,7 @@ impl Step<Run<AssemblyOutput, Write>> for Assembly {
         let scratch = device.span(terms.max(rotation));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let rows = field_rows(m2, qm2, dim);
         Ok(AssemblyOutput {

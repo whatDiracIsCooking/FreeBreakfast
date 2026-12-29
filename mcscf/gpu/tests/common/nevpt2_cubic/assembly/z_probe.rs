@@ -164,7 +164,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         .with_terms((&mut device, &mut pinned), n_atom);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let (m2, size) = (m * m, count + dim);
         let host = [3 * q * q, x * size, a * a, dim]
             .into_iter()

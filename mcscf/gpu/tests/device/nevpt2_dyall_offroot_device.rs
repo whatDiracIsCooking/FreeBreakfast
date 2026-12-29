@@ -113,9 +113,7 @@ fn fetch(budget: &Budget<'_>, stream: &Stream, made: &[(I, DeviceBuf<f64>)], whi
 }
 
 fn data(dir: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(dir)
+    fb_mcscf::testing::data_dir().join(dir)
 }
 
 /// The class's K, row-major in the reference's layout, from the built

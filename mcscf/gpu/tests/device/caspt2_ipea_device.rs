@@ -212,11 +212,8 @@ fn ipea_blocks_match_the_oracle() {
         let (eps, n, gamma) = (eps(&case), case.space.counts.act, case.dm1());
         let dir = format!("caspt2/{name}");
         for (class, factor) in CLASSES {
-            let file = format!(
-                "{}/tests/data/{dir}/metric_{class:?}.npy",
-                env!("CARGO_MANIFEST_DIR")
-            );
-            if class == Class::Sijrs || !std::path::Path::new(&file).exists() {
+            let file = fb_mcscf::testing::data_dir().join(format!("{dir}/metric_{class:?}.npy"));
+            if class == Class::Sijrs || !file.exists() {
                 continue;
             }
             let (metric, h0) = (

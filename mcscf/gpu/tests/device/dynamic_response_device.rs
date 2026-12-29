@@ -29,7 +29,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -86,7 +86,7 @@ const RING: usize = 2;
 const CASE: &str = "h2o_631g_sa3_unequal";
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 fn json(file: &str) -> serde_json::Value {

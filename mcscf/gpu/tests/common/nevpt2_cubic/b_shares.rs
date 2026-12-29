@@ -158,7 +158,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         )?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let (scratch, host) = z_share_scratch(&sizing, (m, nc, a), n3)?;
         let dev = |len: usize| budget.device(0, len.max(1));

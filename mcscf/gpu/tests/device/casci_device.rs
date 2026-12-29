@@ -44,7 +44,7 @@ use crate::common;
 use fb_core::dense::matmul;
 use fb_core::primitives::{permuted, unpack_lower};
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -80,7 +80,7 @@ const REGENERATE: &str = "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --fr
                           tools python mcscf/gpu/tests/data/scf_reference.py";
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 fn json(file: &str) -> serde_json::Value {

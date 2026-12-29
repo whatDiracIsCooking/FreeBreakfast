@@ -28,7 +28,7 @@
 )]
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -72,7 +72,7 @@ const RANDOM: usize = 4;
 const RING: usize = 2;
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 fn read(file: &str) -> Vec<f64> {

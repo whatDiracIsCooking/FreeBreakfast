@@ -26,7 +26,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -62,7 +62,7 @@ const SEEDS: [u64; 6] = [4731, 4732, 4733, 4734, 4735, 4736];
 const RING: usize = 2;
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 struct Shared {

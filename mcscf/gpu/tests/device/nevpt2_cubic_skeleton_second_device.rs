@@ -280,7 +280,7 @@ impl Step<Run<Probed, Runs>> for Probe {
         budget.scratch(0, Kind::Device, spans.gpu0().0);
         budget.scratch(0, Kind::Pinned, spans.gpu0().1);
         let (need, pinned) = skeleton_second_scratch(&s.functional());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let lens = [
             n * m,
             n * n,

@@ -92,7 +92,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
         let physical = Physical::new(s, budget, (&mut device, &mut pinned))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             sa,
             physical,

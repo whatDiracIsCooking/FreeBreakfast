@@ -26,7 +26,7 @@
 
 #![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use fb_core::primitives::max_abs;
 use fb_core::testing::fd::extrapolated;
@@ -207,9 +207,7 @@ fn the_products_match_the_third_difference_of_the_weighted_sum() {
 }
 
 fn data(file: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(file)
+    fb_mcscf::testing::data_dir().join(file)
 }
 
 fn read(file: &str) -> Vec<f64> {

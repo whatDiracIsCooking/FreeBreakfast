@@ -105,9 +105,7 @@ fn root() -> PathBuf {
 }
 
 fn data(file: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(file)
+    fb_mcscf::testing::data_dir().join(file)
 }
 
 /// What every step reads: the bases, the manager's dimensions and metric,

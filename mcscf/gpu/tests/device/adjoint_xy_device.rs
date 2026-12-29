@@ -42,7 +42,7 @@
 )]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -104,7 +104,7 @@ const RING: usize = 2;
 const SKEW_WATER: [f64; 9] = [0.0, 0.0, 0.0, 1.43, 0.21, -1.07, -1.38, 0.35, -1.12];
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 /// The lower triangle of a symmetric matrix, packed by rows, square.
