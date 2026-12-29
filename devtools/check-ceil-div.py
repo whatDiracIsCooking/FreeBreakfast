@@ -21,8 +21,10 @@ review.
 Comments and string literals are blanked before matching, with
 check-int-types.py's helpers (reused, not copied). Same calling convention as
 the other commit hooks: pre-commit passes the staged files, CI's `lint` job
-passes every tracked C++ file outside deps/. Exits 1 with one
-`path:line:col: message` per finding, 0 when clean.
+passes every tracked C++ file outside deps/. `--emitted DIR` adds every
+kernel source under DIR, the entry `devtools/emit-kernels.py` prints, as
+check-int-types.py's does. Exits 1 with one `path:line:col: message` per
+finding, 0 when clean, 2 when DIR is no directory.
 """
 
 from __future__ import annotations
@@ -40,6 +42,12 @@ _spec.loader.exec_module(_int_types)
 
 blank_comments_and_literals = _int_types.blank_comments_and_literals
 is_generated = _int_types.is_generated
+sources = _int_types.sources
+report_emitted = _int_types.report_emitted
+
+# The kernel sources this check reads under `--emitted`: the extensions of the
+# commit hook's `files:` filter.
+SUFFIXES: frozenset[str] = frozenset({".cpp", ".cu", ".cuh", ".h"})
 
 EXEMPT_FILES: frozenset[str] = frozenset()
 
@@ -61,12 +69,15 @@ def find_violations(text: str) -> list[tuple[int, int]]:
 
 def main(argv: list[str]) -> int:
     status = 0
-    for name in argv:
+    names, emitted = sources(argv, SUFFIXES, "check-ceil-div")
+    skipped = 0
+    for name in names:
         path = Path(name)
         if path.as_posix() in EXEMPT_FILES:
             continue
         text = path.read_text(encoding="utf-8")
         if is_generated(text):
+            skipped += emitted is not None and name in emitted
             continue
         for lineno, col in find_violations(text):
             print(
@@ -75,6 +86,7 @@ def main(argv: list[str]) -> int:
                 'docs/style.md "Launch shape and integer rounding"'
             )
             status = 1
+    report_emitted("check-ceil-div", emitted, skipped)
     return status
 
 

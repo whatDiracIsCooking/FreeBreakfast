@@ -50,7 +50,7 @@
 "rules/caspt2.md" = 2200
 "rules/cc.md" = 2600
 "rules/core.md" = 8816
-"rules/devtools.md" = 3245
+"rules/devtools.md" = 3472
 "rules/integrals.md" = 700
 "rules/mcscf.md" = 6200
 "rules/mp2.md" = 1700
@@ -60,5 +60,5 @@
 "rules/style.md" = 371
 "step.md" = 9900
 "step_files.md" = 7418
-"style.md" = 3276
-"testing.md" = 34000
+"style.md" = 3360
+"testing.md" = 34598

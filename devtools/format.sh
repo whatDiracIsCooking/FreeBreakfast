@@ -4,6 +4,18 @@
 #   devtools/format.sh                 rewrite every tracked file in place
 #   devtools/format.sh --check         report, rewrite nothing, exit 1 on drift
 #   devtools/format.sh [--check] F...  the same, over just these files
+#   devtools/format.sh --check --emitted DIR [F...]
+#                                      and the kernel sources under DIR
+#
+# --emitted DIR is the entry devtools/emit-kernels.py prints: the units no
+# checkout tracks, at their paths relative to the checkout. Each is checked
+# under the .clang-format that governs that path in this checkout (the
+# kernels' directories carry a DisableFormat one), which is not the one
+# clang-format would find from inside a cache. It is check-only, an entry
+# being shared and never rewritten, and it is CI's: the commit hook does not
+# pass it, since a hook must not emit. A stderr line per .clang-format counts
+# the units read under it. Exit 2 when DIR is no directory or --check is not
+# given.
 #
 # --check is what the pre-commit hook and CI's `lint` job run, so neither ever
 # rewrites a file behind your back: they fail, and you run this script without
@@ -24,13 +36,40 @@
 set -euo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
-cd "$REPO_ROOT"
 
 check=0
-if [ "${1:-}" = "--check" ]; then
-  check=1
+emitted=""
+has_emitted=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --check) check=1 ;;
+    --emitted)
+      [ "$#" -ge 2 ] || { echo "format: --emitted needs a directory" >&2; exit 2; }
+      emitted=$2
+      has_emitted=1
+      shift
+      ;;
+    --emitted=*)
+      emitted=${1#--emitted=}
+      has_emitted=1
+      ;;
+    *) break ;;
+  esac
   shift
+done
+if [ "$has_emitted" = 1 ]; then
+  if [ "$check" != 1 ]; then
+    echo "format: --emitted is read, never rewritten: pass --check" >&2
+    exit 2
+  fi
+  # Resolved from the caller's directory, before the cd below.
+  given=$emitted
+  emitted=$([ -n "$given" ] && cd "$given" 2>/dev/null && pwd) || {
+    echo "format: --emitted '$given': not a directory" >&2
+    exit 2
+  }
 fi
+cd "$REPO_ROOT"
 
 # The kernel sources' extensions (docs/style.md), written here once for the
 # shell side. The hooks' `files:` in .pre-commit-config.yaml, CI's `lint`
@@ -61,17 +100,50 @@ done
 
 status=0
 
-if [ "${#cpp[@]}" -gt 0 ]; then
+# The emitted kernel sources, each list keyed by the .clang-format nearest its
+# path relative to the checkout.
+declare -A emitted_by_style=()
+if [ -n "$emitted" ]; then
+  declare -A style_of=()
+  while IFS= read -r f; do
+    [[ "$f" =~ $CPP_RE ]] || continue
+    rel=${f#"$emitted"/}
+    dir=$(dirname "$rel")
+    if [ -z "${style_of[$dir]:-}" ]; then
+      d=$dir
+      while [ "$d" != . ] && [ ! -f "$d/.clang-format" ]; do
+        d=$(dirname "$d")
+      done
+      style_of[$dir]=$d/.clang-format
+    fi
+    emitted_by_style[${style_of[$dir]}]+=$f$'\n'
+  done < <(find "$emitted" -type f | sort)
+fi
+
+if [ "${#cpp[@]}" -gt 0 ] || [ "${#emitted_by_style[@]}" -gt 0 ]; then
   CLANG_FORMAT=$(find_tool clang-format) || {
     echo "format: clang-format not found in ${VENV_PATHS} or on PATH" >&2
     echo "        run 'uv sync' (it is a dev dependency)" >&2
     exit 1
   }
-  if [ "$check" = 1 ]; then
+  if [ "${#cpp[@]}" = 0 ]; then
+    :
+  elif [ "$check" = 1 ]; then
     "$CLANG_FORMAT" --dry-run -Werror "${cpp[@]}" || status=1
   else
     "$CLANG_FORMAT" -i "${cpp[@]}"
   fi
+  mapfile -t styles < <(printf '%s\n' "${!emitted_by_style[@]}" | sort)
+  for style in "${styles[@]}"; do
+    [ -n "$style" ] || continue # no emitted unit
+    mapfile -t units < <(printf '%s' "${emitted_by_style[$style]}")
+    off=""
+    grep -Eq '^DisableFormat: *true' "$style" 2>/dev/null &&
+      off=", which disables the format"
+    echo "format: ${#units[@]} emitted file(s) under $style$off" >&2
+    "$CLANG_FORMAT" --dry-run -Werror --style="file:$REPO_ROOT/$style" \
+      "${units[@]}" || status=1
+  done
 fi
 
 if [ "${#py[@]}" -gt 0 ]; then

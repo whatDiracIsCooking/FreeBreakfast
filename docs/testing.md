@@ -482,6 +482,14 @@ tier 4 alone. The one overlap allowed is a **mirror**: a check that takes
 seconds, run at commit as well, to save a CI round trip. A mirror enforces
 nothing; CI does.
 
+**A mirror reads tracked files alone and never emits.** The kernel units
+FelizJueves writes need not be tracked, so the four checks over the kernel
+sources (clang-format, int-types, shared-mem, ceil-div) take `--emitted
+DIR`, the entry `devtools/emit-kernels.py` prints, and read the units under
+it beside the files they are handed. CI's `lint` passes each the entry it
+has just verified against the manifest; the commit hook passes none, an emit
+being minutes. A `DIR` that is no directory is exit 2.
+
 | Check | commit hook | push gate (`test.py push`) | CI (`ci.yml`) |
 | --- | --- | --- | --- |
 | ruff check, the format check (ruff format, clang-format), cmake-lint, int-types, shared-mem, ceil-div | mirror | | ✓ `lint` |

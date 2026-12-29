@@ -15,7 +15,10 @@ are reused, not copied).
 
 Same calling convention as the other commit hooks: pre-commit passes the
 staged files, CI's `lint` job passes every tracked C++ file outside deps/.
-Exits 1 with one `path:line:col: message` per finding, 0 when clean.
+`--emitted DIR` adds every kernel source under DIR, the entry
+`devtools/emit-kernels.py` prints, as devtools/check-int-types.py's does.
+Exits 1 with one `path:line:col: message` per finding, 0 when clean, 2 when
+DIR is no directory.
 """
 
 from __future__ import annotations
@@ -33,6 +36,12 @@ _spec.loader.exec_module(_int_types)
 
 blank_comments_and_literals = _int_types.blank_comments_and_literals
 is_generated = _int_types.is_generated
+sources = _int_types.sources
+report_emitted = _int_types.report_emitted
+
+# The kernel sources this check reads under `--emitted`: the extensions of the
+# commit hook's `files:` filter.
+SUFFIXES: frozenset[str] = frozenset({".cu", ".cuh", ".h"})
 
 # The marker must carry a reason: a bare `dynamic-smem-ok:` suppresses nothing.
 _SUPPRESS = re.compile(r"dynamic-smem-ok:\s*\S")
@@ -70,9 +79,12 @@ def find_violations(text: str) -> list[tuple[int, int]]:
 
 def main(argv: list[str]) -> int:
     status = 0
-    for name in argv:
+    names, emitted = sources(argv, SUFFIXES, "check-shared-mem")
+    skipped = 0
+    for name in names:
         text = Path(name).read_text(encoding="utf-8")
         if is_generated(text):
+            skipped += emitted is not None and name in emitted
             continue
         for lineno, col in find_violations(text):
             print(
@@ -81,6 +93,7 @@ def main(argv: list[str]) -> int:
                 '`// dynamic-smem-ok: <reason>`; see docs/style.md "Shared memory"'
             )
             status = 1
+    report_emitted("check-shared-mem", emitted, skipped)
     return status
 
 
