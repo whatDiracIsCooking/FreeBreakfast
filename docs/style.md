@@ -379,15 +379,38 @@ terms per address, like the diagonal scatters in
 ## Python
 
 `tests/pytest/`, `tools/`, `devtools/*.py` and the hooks under
-`devtools/hooks/`. This half states no rule of its own yet: the tools
-below are the whole of it.
+`devtools/hooks/`.
+
+### The lint families, and a suppression's reason
+
+`ruff check` selects `E`, `F`, `I`, `UP`, `B`, `RUF`, `SIM`, `C4`, `PIE`,
+`PTH`, `PLE`, `PLW` and `BLE`. pytest-style (`PT`) and `S101` stay out: an
+`assert` is how a test and a generator state their bars.
+
+A rule that is wrong over the whole tree is an entry of `ignore` in
+`pyproject.toml`'s `[tool.ruff.lint]`, under a comment that gives the
+reason. A file is ignored alone only when its bytes are an input hash of a
+committed reference (the reference's `inputs.files`): it keeps the codes
+it trips, each still tripped, until that reference is next regenerated. A
+rule that is wrong at one site is suppressed on its line, by its code and
+the reason after two hyphens:
+
+```python
+except Exception:  # noqa: BLE001 -- the guard fails open on any error
+```
+
+The reason says why the rule is wrong there, not what the line does. An
+`E402` alone needs none: the import sits below the `sys.path` or
+`importorskip` line that makes it importable. A suppression that
+suppresses nothing fails `ruff check` (`RUF100`). `experimental/` is
+linted by the same set, and its suppressions are not held to the form.
 
 ### What is enforced in Python, and where
 
 | Rule | Tool | Config | Runs at |
 | --- | --- | --- | --- |
 | Layout (88 columns, Python 3.11 syntax) | `ruff format --check` (`devtools/format.sh --check`) | `pyproject.toml` `[tool.ruff]` | commit hook, CI `lint` |
-| Lint: pycodestyle, Pyflakes, import order, pyupgrade and bugbear (`E`, `F`, `I`, `UP`, `B`) | `ruff check` | `pyproject.toml` `[tool.ruff.lint]` | commit hook, CI `lint` |
+| Lint: the families of "The lint families, and a suppression's reason" | `ruff check` | `pyproject.toml` `[tool.ruff.lint]` | commit hook, CI `lint` |
 | Whitespace, line endings, final newline | editor + pre-commit | [`.editorconfig`](../.editorconfig) | commit hook, CI `lint` |
 
 ## Shell

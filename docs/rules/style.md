@@ -31,6 +31,10 @@ division) are [`core.md`](core.md)'s, "The GPU layer".
 
 | Rule | Stated | Checked by |
 |---|---|---|
+| `ruff check` selects the families the page names, in `pyproject.toml`'s `[tool.ruff.lint]` | [`style.md`](../style.md), "The lint families, and a suppression's reason" | `tests/pytest/test_ruff_config.py::test_the_selected_families_are_the_style_pages` |
+| A rule ignored over the whole tree is an `ignore` entry of `[tool.ruff.lint]` under a comment giving its reason | [`style.md`](../style.md), "The lint families, and a suppression's reason" | `tests/pytest/test_ruff_config.py::test_every_tree_wide_ignore_carries_its_reason` |
+| A per-file ignore names a generator a committed reference hashes, and only codes that file still trips | [`style.md`](../style.md), "The lint families, and a suppression's reason" | `tests/pytest/test_ruff_config.py::test_a_per_file_ignore_is_a_hashed_generator_and_still_trips` |
+| Outside `experimental/`, a `# noqa` names its code and, after ` -- `, its reason; an `E402` alone needs none | [`style.md`](../style.md), "The lint families, and a suppression's reason" | `tests/pytest/test_ruff_config.py::test_a_noqa_names_its_code_and_its_reason` |
 
 ## Shell
 
