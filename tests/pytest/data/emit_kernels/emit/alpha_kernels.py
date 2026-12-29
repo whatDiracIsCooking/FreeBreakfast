@@ -16,7 +16,7 @@ from stubfj.table import VALUE  # noqa: E402
 parser = argparse.ArgumentParser()
 parser.add_argument("--workspace-root", type=Path, required=True)
 args = parser.parse_args()
-with open(os.environ["STUB_EMIT_LOG"], "a") as log:
+with Path(os.environ["STUB_EMIT_LOG"]).open("a") as log:
     log.write("alpha\n")
 time.sleep(float(os.environ.get("STUB_EMIT_SLEEP", "0")))
 out = args.workspace_root / "integrals/kernels/alpha"

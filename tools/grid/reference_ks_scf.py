@@ -257,9 +257,8 @@ def evaluate(task) -> dict:
         "electrons": float(nelec),
         "trace_ds": trace,
     }
-    if libxc.hybrid_coeff(mf.xc) == 0.0:
-        if row["exact_exchange_energy"] != 0.0:
-            raise RuntimeError(f"{what}: a pure functional's exact exchange")
+    if libxc.hybrid_coeff(mf.xc) == 0.0 and row["exact_exchange_energy"] != 0.0:
+        raise RuntimeError(f"{what}: a pure functional's exact exchange")
     if functional == "b3lyp":
         mf.xc = CODES[ALIAS]
         alias = float(mf.energy_tot(dm, vhf=mf.get_veff(mol, dm)))

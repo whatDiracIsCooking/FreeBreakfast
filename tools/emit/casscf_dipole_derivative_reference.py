@@ -717,16 +717,14 @@ _DW: dict = {}
 def single_blas() -> None:
     """One thread in numpy's and scipy's OpenBLAS (no threadpoolctl here)."""
     import ctypes
-    import glob
-    import os
 
     import scipy
 
     names = ("scipy_openblas_set_num_threads64_", "scipy_openblas_set_num_threads")
     for pkg in (np, scipy):
-        libs = os.path.join(os.path.dirname(pkg.__file__), "..", f"{pkg.__name__}.libs")
-        for path in glob.glob(os.path.join(libs, "*openblas*.so")):
-            blas = ctypes.CDLL(path)
+        libs = pathlib.Path(pkg.__file__).parent / ".." / f"{pkg.__name__}.libs"
+        for path in libs.glob("*openblas*.so"):
+            blas = ctypes.CDLL(str(path))
             for symbol in names:
                 if hasattr(blas, symbol):
                     getattr(blas, symbol)(1)

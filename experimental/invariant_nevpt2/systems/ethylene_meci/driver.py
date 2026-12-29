@@ -152,8 +152,10 @@ def run(cas, kind, name, xyz, start=None):
     )
     t0 = time.time()
     log = runs / f"{name}.{kind}.log"
-    with open(log, "w") as f:
-        r = subprocess.run([str(BINARY), str(cfg)], stdout=f, stderr=subprocess.STDOUT)
+    with log.open("w") as f:
+        r = subprocess.run(
+            [str(BINARY), str(cfg)], stdout=f, stderr=subprocess.STDOUT, check=False
+        )
     dt = time.time() - t0
     print(f"{name}.{kind}: exit {r.returncode}, {dt:.1f} s", flush=True)
     if r.returncode != 0:
@@ -319,7 +321,7 @@ def tables(args):
     (sysd / "tables").mkdir(exist_ok=True)
     summary = {}
     for tag, rs in rows.items():
-        with open(sysd / "tables" / f"{tag}.csv", "w", newline="") as f:
+        with (sysd / "tables" / f"{tag}.csv").open("w", newline="") as f:
             w = csv.writer(f)
             w.writerow(
                 ["label", "theta_deg" if tag.startswith("loop") else "t_angstrom"]

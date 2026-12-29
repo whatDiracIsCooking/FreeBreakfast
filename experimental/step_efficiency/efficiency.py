@@ -27,10 +27,11 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "step_redundancy"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "step_redundancy"))
 import ledger  # noqa: E402
 import workstation as ws  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
 
 RUNS = ws.RUNS / "efficiency"
 PAGE = HERE / "README.md"

@@ -340,11 +340,10 @@ def run(ground, molecule: str, route: str, weighting: str) -> dict:
         row["route_end"] = point(case, saddle[0], one_s, *saddle[1:])
     record(name, row)
     print(brief(name, row), f"{did['macro_iterations']} macros", flush=True)
-    if route == "held":
-        if row["minimum"]:
-            suffix = f"_{weighting}"
-            state = states.excited_minimum(ground, case, mo, g, relaxed, did)
-            states.save(f"{molecule}{suffix}", state)
+    if route == "held" and row["minimum"]:
+        suffix = f"_{weighting}"
+        state = states.excited_minimum(ground, case, mo, g, relaxed, did)
+        states.save(f"{molecule}{suffix}", state)
     return row
 
 

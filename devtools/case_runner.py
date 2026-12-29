@@ -216,7 +216,7 @@ def main(argv: list[str]) -> int:
     seconds = time.monotonic() - began
     if log:
         line = {"binary": binary_name(cmd[0]), "maxrss_kib": usage.ru_maxrss}
-        with open(log, "a") as f:
+        with Path(log).open("a") as f:
             f.write(json.dumps(line) + "\n")
     if not closed:
         name = binary_name(cmd[0])

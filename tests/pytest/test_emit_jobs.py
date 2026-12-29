@@ -97,9 +97,9 @@ def test_jobs_defaults_to_the_cpus_the_process_may_run_on(tmp_path: Path) -> Non
         if hasattr(os, "sched_getaffinity")
         else os.cpu_count()
     )
-    assert json.loads(proc.stdout) == dict.fromkeys(
-        _TOOLS, {"given": 3, "bare": cpus, "zero_refused": True}
-    )
+    assert json.loads(proc.stdout) == {
+        tool: {"given": 3, "bare": cpus, "zero_refused": True} for tool in _TOOLS
+    }
 
 
 @pytest.mark.slow

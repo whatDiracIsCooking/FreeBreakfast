@@ -32,6 +32,10 @@ import os
 import subprocess
 import sys
 
+# Paths stay strings here, by `os.path` (each PTH suppression's `lexical`):
+# pathlib's `resolve()` reads symlinks where `abspath` folds `..` by text, and
+# its `is_dir()` raises where `os.path.isdir` answers False.
+
 
 def _allow() -> None:
     # No output + exit 0 == no opinion; the tool proceeds.
@@ -60,18 +64,18 @@ def _primary_worktree(start: str) -> str:
         stderr=subprocess.DEVNULL,
         text=True,
     ).strip()
-    return os.path.dirname(os.path.realpath(common))
+    return os.path.dirname(os.path.realpath(common))  # noqa: PTH120 -- lexical
 
 
 def _existing_dir(path: str, fallback: str) -> str:
     """Nearest existing ancestor of a (possibly not-yet-created) path."""
-    d = os.path.dirname(path)
-    while d and not os.path.isdir(d):
-        parent = os.path.dirname(d)
+    d = os.path.dirname(path)  # noqa: PTH120 -- lexical
+    while d and not os.path.isdir(d):  # noqa: PTH112 -- lexical
+        parent = os.path.dirname(d)  # noqa: PTH120 -- lexical
         if parent == d:
             break
         d = parent
-    return d if os.path.isdir(d) else fallback
+    return d if os.path.isdir(d) else fallback  # noqa: PTH112 -- lexical
 
 
 def main() -> None:
@@ -84,18 +88,19 @@ def main() -> None:
     if not target:
         _allow()
 
-    path = os.path.abspath(os.path.normpath(os.path.expanduser(target)))
-    start = _existing_dir(path, data.get("cwd") or os.getcwd())
+    home = os.path.expanduser(target)  # noqa: PTH111 -- lexical
+    path = os.path.abspath(os.path.normpath(home))  # noqa: PTH100 -- lexical
+    cwd = data.get("cwd") or os.getcwd()  # noqa: PTH109 -- lexical
+    start = _existing_dir(path, cwd)
 
     try:
         main_root = _primary_worktree(start)
-    except Exception:
+    except Exception:  # noqa: BLE001 -- the guard fails open on any error
         _allow()  # not a git repo / git unavailable -> don't interfere
 
-    allowed = (
-        os.path.join(main_root, ".claude", "worktrees") + os.sep,
-        os.path.join(main_root, ".temp") + os.sep,
-    )
+    nested = os.path.join(main_root, ".claude", "worktrees")  # noqa: PTH118 -- lexical
+    scratch = os.path.join(main_root, ".temp")  # noqa: PTH118 -- lexical
+    allowed = (nested + os.sep, scratch + os.sep)
     if path == main_root or path.startswith(main_root + os.sep):
         if path.startswith(allowed):
             _allow()  # a nested worktree or the .temp/ scratch tree -> fine
@@ -114,6 +119,6 @@ if __name__ == "__main__":
         main()
     except SystemExit:
         raise
-    except Exception:
+    except Exception:  # noqa: BLE001 -- the guard fails open on any error
         # Fail open: never let a guard bug block edits everywhere.
         sys.exit(0)

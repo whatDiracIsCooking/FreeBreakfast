@@ -98,6 +98,7 @@ def test_every_worker_runs_at_one_thread_a_pool(tmp_path: Path, launch: list[str
         capture_output=True,
         text=True,
         timeout=120,
+        check=False,
     )
     out = proc.stdout + proc.stderr
     assert proc.returncode == 0, out

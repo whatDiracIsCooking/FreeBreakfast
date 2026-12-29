@@ -71,7 +71,7 @@ def time_table(rows: list[dict]) -> None:
                 d = by.get((name, vectors, t, "dsyevd"))
                 r = by.get((name, vectors, t, "dsyevr"))
                 best = min(x for x in (d, r) if x is not None) if (d or r) else None
-                cell = lambda x: f"{x:.3g}" if x is not None else "-"  # noqa: E731
+                cell = lambda x: f"{x:.3g}" if x is not None else "-"  # noqa: E731 -- a shorthand local to these lines
                 ratio = f"{f / best:.2f}" if f and best else "-"
                 line += f" {cell(f)} | {cell(d)} | {cell(r)} | {ratio} |"
             print(line)

@@ -106,7 +106,7 @@ def _run(check: str, checkout: Path, *args: str) -> subprocess.CompletedProcess[
         tracked = _git(checkout, "ls-files", "*.cu", "*.h").split()
         command = [sys.executable, str(_DEVTOOLS / check), *args, *tracked]
     return subprocess.run(
-        command, cwd=checkout, env=_env(), capture_output=True, text=True
+        command, cwd=checkout, env=_env(), capture_output=True, text=True, check=False
     )
 
 

@@ -1011,9 +1011,8 @@ _TOGGLE = (
 
 
 def _lcov_lines(text: str) -> dict[str, tuple[int, int, dict[int, int]]]:
-    """An LCOV report's (lines found, lines hit, each DA line's count) per
-    source file, a file named twice summed as test.py's lcov_files sums
-    it."""
+    """An LCOV report's (lines found, lines hit, each DA line's count) per source
+    file, a file named twice summed as test.py's lcov_files sums it."""
     files: dict[str, tuple[int, int, dict[int, int]]] = {}
     name = None
     found = hit = 0

@@ -62,6 +62,6 @@ if __name__ == "__main__":
         main()
     except SystemExit:
         raise
-    except Exception:
+    except Exception:  # noqa: BLE001 -- the hook fails open on any error
         # Fail open: never let a hook bug break session startup.
         sys.exit(0)

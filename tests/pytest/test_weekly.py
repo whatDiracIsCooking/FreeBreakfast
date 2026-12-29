@@ -17,6 +17,7 @@ import sys
 import time
 import tomllib
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -131,6 +132,7 @@ _PLANTED_OK = [
     "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured",
     "========= ERROR SUMMARY: 4 errors",
 ]
+_FAIL = "test result: FAILED. 0 passed; 1 failed; 0 ignored"
 
 
 def test_memcheck_errors_names_each_binary_with_a_count() -> None:
@@ -153,8 +155,7 @@ def test_memcheck_errors_names_each_binary_with_a_count() -> None:
         (101, _PLANTED_OK[:4], "no memcheck error counted"),
         (
             1,
-            [*_PLANTED_OK[:3], "test result: FAILED. 0 passed; 1 failed; 0 ignored"]
-            + _PLANTED_OK[4:],
+            [*_PLANTED_OK[:3], _FAIL, _PLANTED_OK[4]],
             "the planted case itself failed",
         ),
     ],
@@ -234,7 +235,7 @@ sys.exit(1 if errors + internal else 0)
 
 
 class _HeldCard:
-    taken: list[str] = []
+    taken: ClassVar[list[str]] = []
 
     def __init__(self, backend: str, cfg: dict[str, str]) -> None:
         _HeldCard.taken.append(backend)
@@ -733,10 +734,9 @@ def test_a_crates_roots_are_its_library_and_binary_targets(
 
 def test_the_miri_leg_runs_the_crates_that_hold_the_trees_unsafe() -> None:
     # Held to the workspace, read without cargo: the self-check's crate and
-    # each crate that links whose cases the leg runs hold unsafe at a root,
-    # so the leg runs them; a crate listed for unsafe in
-    # docs/programming_model.md that stopped holding it would leave these
-    # entries checking nothing.
+    # each crate that links whose cases the leg runs hold unsafe at a root, so
+    # the leg runs them; a crate listed for unsafe in docs/programming_model.md
+    # that stopped holding it would leave these entries checking nothing.
     members = tomllib.loads((_ROOT / "Cargo.toml").read_text())["workspace"]["members"]
     roots = {}
     for d in members:

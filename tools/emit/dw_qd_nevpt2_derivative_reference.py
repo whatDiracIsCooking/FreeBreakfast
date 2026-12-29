@@ -506,7 +506,7 @@ class Runner:
         config.write_text(config_text(self.case, variant, contraction))
         start = time.monotonic()
         done = subprocess.run(
-            [str(self.binary), str(config)], capture_output=True, text=True
+            [str(self.binary), str(config)], capture_output=True, text=True, check=False
         )
         if done.returncode != 0:
             raise SystemExit(
