@@ -1,13 +1,15 @@
-//! `fb_mrpt::nevpt2::cubic::qd_body` (tier 4; `docs/nevpt2_cubic.md`, "A
-//! QD state", "One root, assembled", "The bars"): term (i) at the
-//! harness's QD points, unequal and equal weights, SC and PC (PC at
-//! `point::PC_FLOOR`), in one plan a point and a contraction: the
-//! skeleton's tenants at the region's start, the point's, then
-//! `qd_body::Spans`.
+//! What the cases of `fb_mrpt::nevpt2::cubic::qd_body` share
+//! (`docs/nevpt2_cubic.md`, "A QD state", "One root, assembled", "The
+//! bars"), each a device binary's or more: term (i)'s plan at a QD point
+//! and a contraction ([`Probe`] over [`extra`]'s inputs: the skeleton's
+//! tenants at the region's start, the point's, then `qd_body::Spans`), the
+//! fixed weights' checks over it ([`check`]), the parts' names and the
+//! committed rows' layouts, and k = 3 at N's adjoint ([`k3_at`], a plan of
+//! its own).
 //!
 //! - **The inputs** are the two sides' cases': N's adjoint at W^P, the
 //!   first-order adjoints 𝔞^C, the tangents and z^c,C as
-//!   `nevpt2_cubic_qd_body_functional_device` builds them; the CP columns,
+//!   `qd::body_functional` builds them; the CP columns,
 //!   each root's inputs, the Lagrangian's (Z, {z_r}, Θ) and ζ, their
 //!   responses, κ and b^A's shares as `qd::body_probe` does.
 //! - **Check (a)**, along `qd_<point>_total`'s rows (a, b, v), (a, b)
@@ -29,35 +31,8 @@
 //!   (`df_cubic::k2_z_magnitude`); each other part's 1e-10 of its largest
 //!   element; under PC each part adds ε / kept of it, far over the
 //!   summation bound, which the PC cases leave out.
-//! - **k = 3 at N's adjoint** ([`Skeleton3`], a case of its own):
-//!   `adjoint_xyz` at the state's extra MO adjoint, the skeleton step's
-//!   analytic term, along `qd_<point>_skeleton`'s five rows against its
-//!   `adjoint` column, the same functional ⟨h̄, h_MO⟩ + ⟨Λ, B_MO⟩ on the
-//!   one parametrization with no V_nn, within the rows' bars. Those bars
-//!   are most of check (a)'s; the case prints the difference of each row
-//!   with v, by which check (a)'s miss moves at the analytic term.
 //! - **Printed, not gated**: every part along the rows, the sum's
 //!   asymmetry, and its sum over the atoms on each index, k = 3's absent.
-//!
-//! **At dynamic weights** (`fb_mrpt::nevpt2::cubic::qd_dynamic::body`; the
-//! page's "Dynamic weights"), the harness's dynamic point, SC, in one plan:
-//!
-//! - **The inputs** past the fixed-weight ones: the weight slot ẇ
-//!   (`Rates::slot`) in the first-order adjoints and the product's lines,
-//!   and the CASSCF side's call as `nevpt2_cubic_qd_dynamic_casscf_device`
-//!   builds it. k = 3 is the library's in both sides, N's `adjoint_xyz`
-//!   and `k3_averaged` at the mix v, neither with a bar of its own.
-//! - **Check (a)** along `qd_dynamic_total`'s three rows, against aᵀ R(v)
-//!   b less eq. qd3's terms, within twice R(v)'s bar and the pair bound,
-//!   plus S (`energies_bar`). On the third, less the W‴ term
-//!   (`qd::total::weight_third`), it misses by more than [`CONTROL`] bars.
-//! - **At zero rates** (β = [`STILL`], W′, W″ and W‴ zero to rounding) it
-//!   is `qd_body`, elementwise within [`SAME`] of the parts' largest
-//!   elements added. Both are handed the first call's lines, kept on the
-//!   host, and its first-order adjoints, so neither runs a product.
-//!
-//! Slow (`docs/testing.md`, "Slow cases"): the harness's fixtures' fast
-//! cases are this set's.
 
 #![expect(
     clippy::disallowed_macros,
@@ -70,8 +45,6 @@ use std::time::Instant;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
-use fb_core::primitives::max_abs;
-use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -108,18 +81,14 @@ use fb_mrpt::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint, zc};
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-use crate::nevpt2_cubic_qd_body_functional_device::{contract, n_adjoint, stacks};
-use crate::nevpt2_cubic_qd_dynamic_casscf_device::dynamic_side;
-use crate::nevpt2_cubic_qd_dynamic_couplings_device::unit;
-use crate::nevpt2_cubic_qd_dynamic_total_device::{ROWS, energies_bar};
-use crate::nevpt2_cubic_qd_unequal_skeleton_device::TRIPLES;
 use common::nevpt2_cubic::qd::straight::directions;
 
 use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::point::PC_FLOOR;
-use common::nevpt2_cubic::qd::body_probe::{self, Side};
+use common::nevpt2_cubic::qd::body_functional::{contract, n_adjoint, stacks};
+use common::nevpt2_cubic::qd::body_probe::{self, Side, tag};
 use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::nevpt2_cubic::qd::{share, total};
+use common::nevpt2_cubic::qd::share;
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{Manifest, read_in};
@@ -130,7 +99,7 @@ use common::nevpt2_water::{
 use common::pass::{download, download_part, upload};
 
 /// The parts, in `qd_body`'s order.
-pub(crate) const NAMES: [&str; 12] = [
+pub const NAMES: [&str; 12] = [
     "e_rho_2",
     "e_rho_1",
     "e_rho_0",
@@ -145,7 +114,7 @@ pub(crate) const NAMES: [&str; 12] = [
     "multiplier_zc",
 ];
 /// The parts at dynamic weights, in `qd_dynamic::body`'s order.
-pub(crate) const DYNAMIC_NAMES: [&str; 12] = [
+pub const DYNAMIC_NAMES: [&str; 12] = [
     "e_rho_2",
     "e_rho_1",
     "e_rho_0",
@@ -160,61 +129,61 @@ pub(crate) const DYNAMIC_NAMES: [&str; 12] = [
     "multiplier_zc",
 ];
 /// The β of zero rates, 1/hartree: W′ is of its square.
-const STILL: f64 = 1e-60;
+pub const STILL: f64 = 1e-60;
 /// What the third row misses by without the W‴ term, in bars.
-pub(crate) const CONTROL: f64 = 10.0;
+pub const CONTROL: f64 = 10.0;
 /// `z_terms`' place among them.
-const Z_TERMS: usize = 3;
+pub const Z_TERMS: usize = 3;
 /// A part's bar in the identity, of its largest element: the same terms in
 /// another order through the device's reductions.
-const SAME: f64 = 1e-10;
+pub const SAME: f64 = 1e-10;
 /// The directions the QD Hessian product takes at once.
-const K: usize = 4;
+pub const K: usize = 4;
 /// `qd_<point>_total`'s row: the harness's L part and multiplier part, the
 /// latter's bar, eq. qd3's terms and the pair bound, aᵀ R(v) b and its bar.
-pub(crate) const COLUMNS: usize = 10;
-const HARNESS: (usize, usize) = (2, 4);
-const MULTIPLIER_ERROR: usize = 5;
-pub(crate) const EIGENVALUE: (usize, usize) = (6, 7);
-pub(crate) const REFERENCE: (usize, usize) = (8, 9);
-/// `qd_<point>_skeleton`'s rows with v, `PAIRS`' (`TRIPLES` of
-/// `nevpt2_cubic_qd_unequal_skeleton_device`), of its five.
-pub(crate) const SKELETON: (usize, usize) = (3, 5);
+pub const COLUMNS: usize = 10;
+pub const HARNESS: (usize, usize) = (2, 4);
+pub const MULTIPLIER_ERROR: usize = 5;
+pub const EIGENVALUE: (usize, usize) = (6, 7);
+pub const REFERENCE: (usize, usize) = (8, 9);
+/// `qd_<point>_skeleton`'s rows with v, `PAIRS`' (`qd::skeleton::TRIPLES`),
+/// of its five.
+pub const SKELETON: (usize, usize) = (3, 5);
 
 /// The plan's extra. The functional side's: the point's h, B, roots and
 /// z^c, the stacks (ḣ, Ḃ, raw ċ, κ, κ_nr) and z^c,C. The CASSCF side's:
 /// C₀, the CP columns apart at the weights and packed at every pair's
 /// rotation, (κ_nr, κ_oo), the state's [`Side`] and the Lagrangian's ζ.
-struct Extra {
-    contraction: Contraction,
-    weights: Vec<f64>,
-    h_mo: Vec<f64>,
-    b_mo: Vec<f64>,
-    roots: Vec<f64>,
-    zc: Vec<f64>,
-    stacks: [Vec<f64>; 5],
-    zcs: Vec<f64>,
-    c: Vec<f64>,
-    columns: [Vec<f64>; 3],
-    every: Vec<f64>,
-    kappa: (Vec<f64>, Vec<f64>),
-    side: Side,
-    zeta: Vec<f64>,
+pub struct Extra {
+    pub contraction: Contraction,
+    pub weights: Vec<f64>,
+    pub h_mo: Vec<f64>,
+    pub b_mo: Vec<f64>,
+    pub roots: Vec<f64>,
+    pub zc: Vec<f64>,
+    pub stacks: [Vec<f64>; 5],
+    pub zcs: Vec<f64>,
+    pub c: Vec<f64>,
+    pub columns: [Vec<f64>; 3],
+    pub every: Vec<f64>,
+    pub kappa: (Vec<f64>, Vec<f64>),
+    pub side: Side,
+    pub zeta: Vec<f64>,
 }
 
 /// What the plan saw: the roots, the body's parts, total and returned
 /// asymmetries and sum rule, the sides' own parts, and `z_terms`' summands
 /// elementwise.
-struct Got {
-    roots: Vec<f64>,
-    parts: [Vec<f64>; 12],
-    total: Vec<f64>,
-    sums: (f64, f64, f64),
-    apart: [Vec<f64>; 12],
-    summands: Vec<f64>,
+pub struct Got {
+    pub roots: Vec<f64>,
+    pub parts: [Vec<f64>; 12],
+    pub total: Vec<f64>,
+    pub sums: (f64, f64, f64),
+    pub apart: [Vec<f64>; 12],
+    pub summands: Vec<f64>,
     /// At dynamic weights, the parts and total of the body at zero rates,
     /// then `qd_body`'s.
-    still: Vec<([Vec<f64>; 12], Vec<f64>)>,
+    pub still: Vec<([Vec<f64>; 12], Vec<f64>)>,
 }
 
 /// gpu0's buffers: the functional side's (C and h_AO, the point's h, B,
@@ -222,7 +191,7 @@ struct Got {
 /// and the walk's arrays, PC's status), the metric and M¹, the active
 /// space's four, each root's Fock matrices and RDMs at its one-hot
 /// weights with their scratch; the host ends and work.
-struct Bufs {
+pub struct Bufs {
     c: DeviceBuf<f64>,
     h_ao: DeviceBuf<f64>,
     h_mo: DeviceBuf<f64>,
@@ -252,16 +221,16 @@ struct Bufs {
     pools: [HeldPool; 2],
 }
 
-struct ProbeOutput {
+pub struct ProbeOutput {
     sa: Sa,
     spans: Option<(Spans, [Span<f64>; 2])>,
     groups: Option<(K2Spans, K10Spans)>,
     bufs: Bufs,
-    got: Mutex<Option<Got>>,
+    pub got: Mutex<Option<Got>>,
 }
 
 #[derive(Clone, Copy)]
-struct Probe;
+pub struct Probe;
 
 impl Step<Run<ProbeOutput, Extra>> for Probe {
     const NAME: &'static str = "qd_body";
@@ -1104,7 +1073,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 
 /// The plan's extra at `p`'s contraction `k` (the module's "The inputs"),
 /// its fixtures' prefix `at`.
-fn extra(p: &Point, at: &str, k: usize) -> Extra {
+pub fn extra(p: &Point, at: &str, k: usize) -> Extra {
     let (w, qd, r) = (&p.water, &p.qd[k], &p.responses);
     let m = w.n_mo;
     let pairs = Pairs::new(m, w.n_core, w.n_act).expect("the pairs");
@@ -1142,15 +1111,8 @@ fn extra(p: &Point, at: &str, k: usize) -> Extra {
     }
 }
 
-fn tag(c: Contraction) -> &'static str {
-    match c {
-        Contraction::Sc => "sc",
-        Contraction::Pc => "pc",
-    }
-}
-
 /// The k = 3 plan's extra: C, and the state's (h̄, Λ, X).
-struct Adjoint {
+pub struct Adjoint {
     c: Vec<f64>,
     h_bar: Vec<f64>,
     lambda: Vec<f64>,
@@ -1158,7 +1120,7 @@ struct Adjoint {
 }
 
 /// gpu0's C, h_AO, metric and M¹, the pinned staging, the layout, and Φ.
-struct SkeletonOutput {
+pub struct SkeletonOutput {
     inputs: [DeviceBuf<f64>; 4],
     host: Option<PinnedBuf<f64>>,
     spans: Option<adjoint_xyz::Spans>,
@@ -1167,7 +1129,7 @@ struct SkeletonOutput {
 
 /// `adjoint_xyz` at the state's extra MO adjoint.
 #[derive(Clone, Copy)]
-struct Skeleton3;
+pub struct Skeleton3;
 
 impl Step<Run<SkeletonOutput, Adjoint>> for Skeleton3 {
     const NAME: &'static str = "qd_skeleton";
@@ -1281,7 +1243,7 @@ impl Step<Run<SkeletonOutput, Adjoint>> for Skeleton3 {
 ///
 /// # Panics
 /// If the plan fails.
-pub(crate) fn k3_at(p: &Point, qd: &Qd) -> Vec<f64> {
+pub fn k3_at(p: &Point, qd: &Qd) -> Vec<f64> {
     let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
     let adjoint = Adjoint {
         c: p.water.c.clone(),
@@ -1293,51 +1255,9 @@ pub(crate) fn k3_at(p: &Point, qd: &Qd) -> Vec<f64> {
     plan.output(Skeleton3).phi.clone()
 }
 
-/// k = 3 at N's adjoint (the module's doc), both points, SC and PC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_librarys_k3_at_ns_adjoint_is_the_committed_rows_at_both_qd_points() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let mut past = Vec::new();
-    for (at, p) in [
-        ("qd_unequal", Point::unequal()),
-        ("qd_equal", Point::equal()),
-    ] {
-        for qd in &p.qd {
-            let start = Instant::now();
-            let t = tag(qd.contraction);
-            let phi = &k3_at(&p, qd);
-            println!("{at} {t}: the plan, {:.1} s", start.elapsed().as_secs_f64());
-            let [a, b, c] = directions(&p);
-            let v = Reference::read_case(&format!("{at}_"), qd.contraction).direction;
-            let dirs = [a, b, c, v];
-            let set = format!("{at}_skeleton");
-            let (shape, rows) = read_in(&set, &format!("{set}_adjoint_{t}.npy"));
-            assert_eq!(shape, [5, TRIPLES.len()], "{set}_adjoint_{t}'s rows");
-            for (row, triple) in TRIPLES.iter().enumerate() {
-                let mine = contract(phi, triple.map(|i| &dirs[i][..]));
-                let (want, bar) = (rows[row], rows[TRIPLES.len() + row]);
-                let off = mine - want;
-                println!(
-                    "{at} {t} {triple:?}: the library's k = 3 {mine:+.10e} against the row's \
-                     {want:+.10e}, off {off:+.6e}, {:.3} of its bar {bar:.3e}",
-                    off.abs() / bar
-                );
-                if off.abs() > bar {
-                    past.push(format!("{at} {t} {triple:?}: off {off:e}, past {bar:e}"));
-                }
-            }
-        }
-    }
-    assert!(past.is_empty(), "past their bars: {past:#?}");
-}
-
 /// Check (a) and the identity (the module's doc) at `p` under the
 /// contraction `k`, its fixtures' prefix `at`.
-fn check(p: &Point, at: &str, k: usize) {
+pub fn check(p: &Point, at: &str, k: usize) {
     let start = Instant::now();
     let n = p.coordinates();
     let c = p.qd[k].contraction;
@@ -1459,167 +1379,4 @@ fn check(p: &Point, at: &str, k: usize) {
     }
     println!("{at} {t}: done in {:.1} s", start.elapsed().as_secs_f64());
     assert!(past.is_empty(), "{at} {t}, past their bars: {past:#?}");
-}
-
-/// The module's checks at the unequal-weight point, SC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_body_is_the_energies_term_i_and_its_sides_sum_at_unequal_weights_sc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    check(&Point::unequal(), "qd_unequal", 0);
-}
-
-/// The module's checks at the unequal-weight point, PC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_body_is_the_energies_term_i_and_its_sides_sum_at_unequal_weights_pc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    check(&Point::unequal(), "qd_unequal", 1);
-}
-
-/// The module's checks at the equal-weight point, SC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_body_is_the_energies_term_i_and_its_sides_sum_at_equal_weights_sc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    check(&Point::equal(), "qd_equal", 0);
-}
-
-/// The module's checks at the equal-weight point, PC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_body_is_the_energies_term_i_and_its_sides_sum_at_equal_weights_pc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    check(&Point::equal(), "qd_equal", 1);
-}
-
-/// The dynamic body's check (a), its W‴ control and zero rates (the
-/// module's "At dynamic weights"), SC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the inputs, zero rates, then each row's sum"
-)]
-fn the_dynamic_body_is_the_energies_term_i_and_at_zero_rates_the_fixed_body_sc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let start = Instant::now();
-    let p = Point::dynamic();
-    let (k, at) = (0, "qd_dynamic");
-    let (qd, n) = (&p.qd[k], p.coordinates());
-    let (side, k3_mix) = dynamic_side(&p, k);
-    let k3_n = k3_at(&p, qd);
-    let mut extra = extra(&p, at, k);
-    extra.side = side;
-    let water = p.water_at(&vec![0.0; n], p.water.c.clone());
-    let plan = water::run_on(water, p.case.bases, Probe, extra);
-    let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
-    let got = got.expect("the probe ran");
-    println!("the plans: {:.1} s", start.elapsed().as_secs_f64());
-    let dim = p.roots.len() / p.weights.len();
-    for (r, (mine, theirs)) in got.roots.chunks(dim).zip(p.roots.chunks(dim)).enumerate() {
-        let overlap: f64 = mine.iter().zip(theirs).map(|(u, v)| u * v).sum();
-        assert!(
-            (overlap - 1.0).abs() < 1e-8,
-            "root {r}: the plan's is not the point's, overlap {overlap}"
-        );
-    }
-    let mut past = Vec::new();
-
-    // Zero rates against the fixed-weight body.
-    let [(still, its_total), (fixed, fixed_total)] = &got.still[..] else {
-        panic!("the plan ran both");
-    };
-    let mut bar = 0.0;
-    for (i, (mine, theirs)) in still.iter().zip(fixed).enumerate() {
-        let size = max_abs(theirs);
-        bar += SAME * size;
-        println!(
-            "zero rates: {} / {} {size:.6e} at its largest, off by {:.3e}",
-            DYNAMIC_NAMES[i],
-            NAMES[i],
-            max_abs_diff(mine, theirs)
-        );
-    }
-    let off = max_abs_diff(its_total, fixed_total);
-    println!(
-        "zero rates: the totals off by {off:.3e}, {:.4} of the bar {bar:.3e}, the largest {:.3e}",
-        off / bar,
-        max_abs(fixed_total)
-    );
-    if off > bar {
-        past.push(format!("zero rates: off {off:e}, past {bar:e}"));
-    }
-
-    // Check (a), along the total's rows.
-    let [a, b, c] = directions(&p);
-    let v = Reference::read_case(&format!("{at}_"), qd.contraction).direction;
-    let dirs = [a, b, c, unit(n)];
-    let set = format!("{at}_total");
-    let (shape, rows) = read_in(&set, &format!("{set}_sc.npy"));
-    assert_eq!(shape, [ROWS.len(), COLUMNS], "{set}_sc's rows");
-    let rows_extra = Manifest::read(&set).doc["record"]["sc"]["extra"]
-        .as_f64()
-        .expect("the rows' S");
-    let (asymmetry, body_asymmetry, body_rule) = got.sums;
-    println!(
-        "the product's raw asymmetry {asymmetry:.3e}, the sum's {body_asymmetry:.3e}, its sum \
-         over the atoms without k = 3 {body_rule:.3e}"
-    );
-    for (row, (&(i, j), line)) in ROWS.iter().zip(rows.chunks(COLUMNS)).enumerate() {
-        let d = [&dirs[i][..], &dirs[j][..], &v[..]];
-        let (n_side, mix) = (contract(&k3_n, d), contract(&k3_mix, d));
-        let mine = contract(&got.total, d) + n_side + mix;
-        let want = line[REFERENCE.0] - line[EIGENVALUE.0];
-        let bar = energies_bar(line, rows_extra);
-        let miss = mine - want;
-        let third = total::weight_third(
-            p.dynamic.expect("dynamic weights"),
-            (&p.energies, &p.mu[k], &p.responses.total),
-            d,
-        );
-        let table: Vec<String> = (DYNAMIC_NAMES.iter().zip(&got.parts))
-            .map(|(name, part)| format!("{name} {:+.6e}", body_probe::along(part, d)))
-            .collect();
-        println!(
-            "row {row}: {}, k3 of N {n_side:+.6e}, at the mix {mix:+.6e}",
-            table.join(", ")
-        );
-        let without = (miss - third).abs() / bar;
-        println!(
-            "row {row}: term (i) {mine:+.10e} against the energies' {want:+.10e}, off \
-             {miss:+.3e}, {:.4} of the bar {bar:.3e} (R(v) {:.1e}, the pair bound {:.1e}, S \
-             {rows_extra:.1e}); without the W‴ term {third:+.3e}, {without:.1} bars; the \
-             harness's own term (i) off by {:+.3e}",
-            miss.abs() / bar,
-            line[REFERENCE.1],
-            line[EIGENVALUE.1],
-            line[HARNESS.0] + line[HARNESS.1] - want
-        );
-        if miss.abs() > bar {
-            past.push(format!("row {row}: off {miss:e}, past {bar:e}"));
-        }
-        if row == PAIRS.len() && without <= CONTROL {
-            past.push(format!(
-                "row {row}: without the W‴ term {without:.1} bars off"
-            ));
-        }
-    }
-    println!("done in {:.1} s", start.elapsed().as_secs_f64());
-    assert!(past.is_empty(), "past their bars: {past:#?}");
 }

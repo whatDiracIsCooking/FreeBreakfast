@@ -34,9 +34,9 @@ use serde_json::{Value, json};
 use crate::common;
 use crate::common::nevpt2_cubic::straight::SEEDS;
 use crate::nevpt2_cubic_qd_unequal_skeleton_device::{
-    BARS, H, TRIPLES, VISIBLE, guarded, tag, the_root_share_is_e_rho, the_sum_is_the_gradient,
-    visible,
+    BARS, H, VISIBLE, guarded, tag, the_root_share_is_e_rho, the_sum_is_the_gradient, visible,
 };
+use common::nevpt2_cubic::qd::skeleton::TRIPLES;
 
 use common::fd;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};

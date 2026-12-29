@@ -52,8 +52,8 @@ use fb_mcscf::df_hessian::FirstDerivatives;
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::common;
-use crate::nevpt2_cubic_qd_body_functional_device::contract;
-use crate::nevpt2_cubic_qd_unequal_skeleton_device::TRIPLES;
+use common::nevpt2_cubic::qd::body_functional::contract;
+use common::nevpt2_cubic::qd::skeleton::TRIPLES;
 use common::nevpt2_cubic::qd::straight::directions;
 
 use common::nevpt2_cubic::qd::point::{Point, UNEQUAL};

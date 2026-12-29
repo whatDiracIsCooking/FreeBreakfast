@@ -3,15 +3,6 @@
 //! card: the process model").
 
 mod caspt2_fixture;
-// `fb-mcscf`'s dynamic-weights plan, the one source file of its device
-// binary that two cases here are built on too: no crate holds it, so both
-// binaries compile it, each over its own `common`.
-#[expect(
-    dead_code,
-    reason = "each of the two binaries uses its own part of the plan"
-)]
-#[path = "../../../../mcscf/gpu/tests/device/casscf_dw_plan.rs"]
-mod casscf_dw_plan;
 #[path = "../common/mod.rs"]
 mod common;
 mod nevpt2_reference;
@@ -63,8 +54,6 @@ mod nevpt2_cubic_multiplier_gcas_device;
 mod nevpt2_cubic_n_share_device;
 mod nevpt2_cubic_point_device;
 mod nevpt2_cubic_product_terms_device;
-mod nevpt2_cubic_qd_body_device;
-mod nevpt2_cubic_qd_body_functional_device;
 mod nevpt2_cubic_qd_coupling_share_device;
 mod nevpt2_cubic_qd_doublet_b_device;
 mod nevpt2_cubic_qd_doublet_b_shares_device;

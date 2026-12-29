@@ -81,6 +81,9 @@ use super::point::{CONTRACTIONS, Point, Qd};
 /// and the multiplier sets' `PAIRS` (a, b) and (b, c). Pair k's second
 /// direction is the one its first difference runs along: a, b and c.
 pub const PAIRS: [(usize, usize); 3] = [(0, 0), (0, 1), (1, 2)];
+/// The dynamic sets' row's coordinate, `3 A + k`: the W‴ term's largest
+/// over the pairs of unit Cartesians is at (2, 2), 2.2e-3 hartree/bohr³.
+pub const COORDINATE: usize = 2;
 /// The re-solves' gradient tolerance: E[W]'s error at an unconverged
 /// orbital set is −Z · g_SA at first order, so a tenth of
 /// [`water::SA_POINT_TOL_GRAD`]; at 1e-13 the equal-weight solve stalls
@@ -862,4 +865,11 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
     ) -> Status {
         Ok(())
     }
+}
+
+/// e, the unit Cartesian of [`COORDINATE`], in `n` coordinates.
+pub fn unit(n: usize) -> Vec<f64> {
+    let mut e = vec![0.0; n];
+    e[COORDINATE] = 1.0;
+    e
 }

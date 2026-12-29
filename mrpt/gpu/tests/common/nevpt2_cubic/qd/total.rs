@@ -48,6 +48,7 @@ use fb_mrpt::nevpt2::cubic::eigenvalue::{EigenvalueThird, eigenvalue_third};
 use super::super::super::nevpt2_water::{self as water, Multipliers};
 use super::super::multiplier::{Second, Term};
 use super::super::skeleton::Ladder;
+use super::super::straight::PAIRS;
 use super::couplings::{self, Couplings, Geometry, Richardson};
 use super::point::{Point, Qd};
 use super::third::{self, Corners, Third};
@@ -56,6 +57,9 @@ use super::third::{self, Corners, Third};
 const E_CORR: usize = 2;
 /// The couplings' least step's n, 2⁻ⁿ bohr: `qd_<point>_couplings`' own.
 pub const LEAST: i32 = 15;
+/// `qd_dynamic_total`'s rows' pairs over the record's directions a, b, c
+/// and e: the straight set's `PAIRS`, then (e, e).
+pub const ROWS: [(usize, usize); 3] = [PAIRS[0], PAIRS[1], (3, 3)];
 
 /// Term (i)'s L part: its parts' ladders, E^corr's at its own step; six
 /// at fixed weights, seven at dynamic.
@@ -290,4 +294,10 @@ pub fn residual_estimate(p: &Point, qd: &Qd, inverse_norm: f64, max_hessian: f64
         .sqrt();
     let tau = water::TOLERANCE + p.gradient_norm;
     3.0 * tau * inverse_norm * (2.0 + norm) * max_hessian
+}
+
+/// The bar of a cubic along a committed row of `qd_<point>_total` whose own
+/// error is none: twice R(v)'s error and the pair bound, plus `extra`.
+pub fn energies_bar(row: &[f64], extra: f64) -> f64 {
+    2.0 * (row[9] + row[7]) + extra
 }

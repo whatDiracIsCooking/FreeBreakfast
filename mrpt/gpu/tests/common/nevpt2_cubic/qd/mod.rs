@@ -5,9 +5,13 @@
 
 pub mod b;
 pub mod b_shares;
+pub mod body;
 pub mod body_casscf;
+pub mod body_functional;
 pub mod body_probe;
+pub mod card;
 pub mod couplings;
+pub mod dynamic_side;
 pub mod lx;
 pub mod multiplier;
 pub mod point;

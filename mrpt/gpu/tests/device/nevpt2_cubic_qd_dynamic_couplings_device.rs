@@ -69,6 +69,7 @@ use crate::nevpt2_cubic_qd_unequal_couplings_device::{
     the_ladders_hold_and_the_guard_fails_on_a_changed_point,
 };
 use crate::nevpt2_cubic_straight_device::name;
+use common::nevpt2_cubic::qd::couplings::{COORDINATE, unit};
 
 use common::fd;
 use common::nevpt2_cubic::qd::couplings::{self, Couplings, Geometry, Numerator, PAIRS};
@@ -85,9 +86,6 @@ const PREFIX: &str = "qd_dynamic_";
 const SET: &str = "qd_dynamic_couplings";
 /// The control's least separation from h^AB_PQ, in the two bars' sum.
 const SEPARATION: f64 = 10.0;
-/// The row's coordinate, `3 A + k`: the W‴ term's largest over the pairs
-/// of unit Cartesians is at (2, 2), 2.2e-3 hartree/bohr³.
-pub(crate) const COORDINATE: usize = 2;
 /// The row's pairs (u, w) over (e, v): u·h_PQ's difference along w.
 const ROW_PAIRS: [(usize, usize); 2] = [(0, 0), (0, 1)];
 
@@ -226,13 +224,6 @@ fn control(p: &Point) {
     }
     record["control"] = serde_json::Value::Object(controls);
     Manifest::write(SET, &files, &guard(&manifest), record);
-}
-
-/// e, the unit Cartesian of [`COORDINATE`], in `n` coordinates.
-pub(crate) fn unit(n: usize) -> Vec<f64> {
-    let mut e = vec![0.0; n];
-    e[COORDINATE] = 1.0;
-    e
 }
 
 /// The row's committed couplings under `c`, h^A_QQ′ along e and v (`[2]

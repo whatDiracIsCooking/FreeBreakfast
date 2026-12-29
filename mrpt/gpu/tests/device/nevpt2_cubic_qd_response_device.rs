@@ -54,9 +54,9 @@ use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-use crate::nevpt2_cubic_qd_body_device::{COLUMNS, EIGENVALUE, NAMES, REFERENCE, SKELETON, k3_at};
-use crate::nevpt2_cubic_qd_body_functional_device::{contract, stacks};
 use crate::nevpt2_cubic_qd_solve_device::worst;
+use common::nevpt2_cubic::qd::body::{COLUMNS, EIGENVALUE, NAMES, REFERENCE, SKELETON, k3_at};
+use common::nevpt2_cubic::qd::body_functional::{contract, stacks};
 use common::nevpt2_cubic::qd::straight::directions;
 
 use common::nevpt2_cubic::b::inactive_pairs;

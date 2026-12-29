@@ -29,7 +29,7 @@ use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use crate::common;
 use crate::nevpt2_cubic_dynamic_response_device::{committed_omega, responses_hold};
-use crate::nevpt2_cubic_qd_n_share_device::{at_point, functional};
+use common::nevpt2_cubic::qd::card::{at_point, functional};
 
 use common::nevpt2_cubic::qd::b_shares::{self, PARTS_DYNAMIC};
 use common::nevpt2_cubic::qd::lx;

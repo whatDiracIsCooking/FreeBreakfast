@@ -27,6 +27,11 @@ pub use fb_mcscf::testing::{
     spin_square, water,
 };
 
+// `fb-mcscf`'s dynamic-weights plan, a source file of its device binary
+// that cases here are built on too ([`nevpt2_cubic::qd::dynamic_side`]):
+// no crate holds it, so each binary compiles it, over its own `common`.
+#[path = "../../../../mcscf/gpu/tests/device/casscf_dw_plan.rs"]
+pub mod casscf_dw_plan;
 pub mod nevpt2_cubic;
 pub mod nevpt2_reference_point;
 pub mod nevpt2_water;
