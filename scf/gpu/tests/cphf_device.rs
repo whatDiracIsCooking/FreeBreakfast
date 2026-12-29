@@ -721,6 +721,7 @@ fn bus(case: &Case, response: Option<Setup>) -> Arc<Run> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_right_hand_side_on_water_solves_with_no_hessian_response() {
+    let _card = fb_core_gpu::device::hold_the_card();
     let case = Case {
         xyz: "../../tests/data/h2o.xyz".into(),
         stem: "cphf_h2o".into(),
@@ -755,7 +756,6 @@ fn one_right_hand_side_on_water_solves_with_no_hessian_response() {
 /// to the tree first (the module's guard), `what` naming it.
 fn solved(case: &Case, what: &str) -> fb_core_gpu::flow::Plan<Run> {
     fb_recipes::check_library().unwrap();
-    let _card = fb_core_gpu::device::hold_the_card();
     let mut dag = Dag::new();
     dag.add(EriS).add(Probe);
     let plan = dag.build(bus(case, None)).unwrap();
@@ -838,6 +838,7 @@ fn against_pyscf(m: &'static str, nocc: usize) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_cphf_solutions_match_pyscf() {
+    let _card = fb_core_gpu::device::hold_the_card();
     against_pyscf("h2o", 5);
 }
 
@@ -846,6 +847,7 @@ fn waters_cphf_solutions_match_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehydes_cphf_solutions_match_pyscf() {
+    let _card = fb_core_gpu::device::hold_the_card();
     against_pyscf("h2co", 8);
 }
 
@@ -873,6 +875,7 @@ const CCSD_Z_BAR: f64 = 1e-8;
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_with_its_core_frozen_matches_the_dense_relaxation() {
+    let _card = fb_core_gpu::device::hold_the_card();
     let (nocc, frozen) = (5, 1);
     let case = Case {
         xyz: "tests/data/h2o_ccpvdz.xyz".into(),
@@ -1363,7 +1366,6 @@ const BRILLOUIN_BAR: f64 = 1e-9;
 /// the orbitals held to the tree first.
 fn responded(m: &str, nocc: usize, setup: Setup) -> fb_core_gpu::flow::Plan<Run> {
     fb_recipes::check_library().unwrap();
-    let _card = fb_core_gpu::device::hold_the_card();
     let case = Case {
         xyz: format!("tests/data/{m}_skew_ccpvdz.xyz"),
         stem: format!("{m}_skew_ccpvdz"),
@@ -1476,6 +1478,7 @@ fn plain(m: &str) -> Setup {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehydes_response_matches_pyscf() {
+    let _card = fb_core_gpu::device::hold_the_card();
     let plan = responded("h2co", 8, plain("h2co"));
     let out = plan.output(Responder);
     h_against_pyscf("h2co", "h2co", &plan);
@@ -1492,6 +1495,7 @@ fn formaldehydes_response_matches_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_response_matches_pyscf_and_one_atom_a_batch() {
+    let _card = fb_core_gpu::device::hold_the_card();
     let plan = responded("h2o", 5, plain("h2o"));
     let plain_out = plan.output(Responder);
     h_against_pyscf("h2o", "h2o", &plan);
@@ -1548,6 +1552,7 @@ fn waters_response_matches_pyscf_and_one_atom_a_batch() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
+    let _card = fb_core_gpu::device::hold_the_card();
     for products in [Products::Fitted, Products::Store, Products::Triangle] {
         let plan = responded(
             "h2o",
@@ -1587,6 +1592,7 @@ fn waters_response_with_fp32_early_sweeps_matches_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_whole_stacks_keep_the_blocks_and_the_brillouin_condition() {
+    let _card = fb_core_gpu::device::hold_the_card();
     let nf = 1;
     let plan = responded(
         "h2o",
@@ -1835,6 +1841,7 @@ fn moment_derivatives(plan: &fb_core_gpu::flow::Plan<Run>, highest: usize) -> Ve
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_default_cphf_tolerance_keeps_a_tight_solves_hessian_and_dipole_derivative() {
+    let _card = fb_core_gpu::device::hold_the_card();
     let loose = pair(DEFAULT_TOLERANCE, true);
     let tight = pair(TOL, false);
     let lambda = loose.floor.unwrap();
@@ -1925,6 +1932,7 @@ fn flattened(v: &serde_json::Value) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_waters_quadrupole_and_octupole_derivatives_match_pyscf() {
+    let _card = fb_core_gpu::device::hold_the_card();
     let plan = responded(
         "h2o",
         5,
@@ -2261,6 +2269,7 @@ fn inner_outer_against_the_store(m: &str, nocc: usize) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_inner_outer_solve_is_the_store_solves() {
+    let _card = fb_core_gpu::device::hold_the_card();
     inner_outer_against_the_store("h2o", 5);
 }
 
@@ -2268,6 +2277,7 @@ fn waters_inner_outer_solve_is_the_store_solves() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehydes_inner_outer_solve_is_the_store_solves() {
+    let _card = fb_core_gpu::device::hold_the_card();
     inner_outer_against_the_store("h2co", 8);
 }
 
