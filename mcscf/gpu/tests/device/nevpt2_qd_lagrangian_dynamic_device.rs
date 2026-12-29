@@ -84,10 +84,11 @@ use fb_mcscf::nevpt2::lagrangian::Spans;
 use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::fd;
-use common::water::{
-    self, Cas, Contraction, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE,
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE,
 };
 
 const SA3: [f64; 3] = [0.5, 0.3, 0.2];

@@ -54,6 +54,12 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
 use std::sync::Mutex;
 
 use fb_ci::rdm::{self, Parity};
@@ -71,8 +77,10 @@ use fb_mcscf::nevpt2::adjoint::{orbital_source, sc_adjoint};
 use fb_mcscf::nevpt2::zc;
 use fb_mcscf::orbital_pairs::Pairs;
 
+use super::super::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Moved, Multipliers, Run, Shared,
+};
 use super::super::pass::{download, upload};
-use super::super::water::{self, Cas, Contraction, EriS, Moved, Multipliers, Run, Shared};
 use super::super::{kappa_of, rotated};
 use super::point::{self, Point};
 

@@ -43,7 +43,7 @@ use fb_mcscf::df_hessian::{
 };
 use fb_mcscf::{derivative, exy, hessian_explicit};
 
-use super::reference_point::Inputs;
+use super::nevpt2_reference_point::Inputs;
 use super::water::{SaPoint, Shared};
 
 /// The manager's ring, [`super::water::EriS`]'s.

@@ -45,6 +45,12 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core::testing::fd::{RESOLVED, extrapolated};
@@ -60,11 +66,11 @@ use fb_mcscf::nevpt2::nac::pair;
 use fb_mcscf::nevpt2::qd;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
+use super::super::super::nevpt2_water::{
+    self as water, BATCH, Cas, Contraction, EriS, QdMoved, Run, Sa, Shared, TOLERANCE,
+};
 use super::super::super::point_lagrangian;
 use super::super::super::reference_point::GAUGE;
-use super::super::super::water::{
-    self, BATCH, Cas, Contraction, EriS, QdMoved, Run, Sa, Shared, TOLERANCE,
-};
 use super::super::point::PC_FLOOR;
 use super::super::skeleton::RUNGS;
 use super::super::zc::RATIO;

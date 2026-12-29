@@ -69,7 +69,7 @@ use common::nevpt2_cubic::point::{Case, DOUBLET, Point, WATER};
 use common::nevpt2_cubic::straight::{PAIRS, directions};
 use common::nevpt2_cubic::total::{self, Reference};
 use common::nevpt2_cubic::{self, Manifest, third};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// A total: its name, its case and its point's files' prefix, L's third
 /// difference's least step along v (bohr, SC's and PC's) and the

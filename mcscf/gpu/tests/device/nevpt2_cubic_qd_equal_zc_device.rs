@@ -45,7 +45,7 @@ use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::zc as qd_zc;
 use common::nevpt2_cubic::zc::{At, Ladder, STEPS};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the set is `qd_equal_zc`, its point's

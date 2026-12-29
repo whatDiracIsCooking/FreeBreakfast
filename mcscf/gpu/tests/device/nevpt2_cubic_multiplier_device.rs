@@ -61,7 +61,7 @@ use common::nevpt2_cubic::multiplier::{self, Second, Term};
 use common::nevpt2_cubic::point::{Case, DOUBLET, Point, WATER};
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES, directions};
 use common::nevpt2_cubic::{self, Manifest, read, read_in, responses};
-use common::water::{Contraction, Multipliers};
+use common::nevpt2_water::{Contraction, Multipliers};
 
 /// A set of multiplier terms: its name, its case and its point's files'
 /// prefix (`<prefix>point.json`, `<prefix>responses.json`,

@@ -39,7 +39,7 @@ use common::nevpt2_cubic::multiplier::bilinear;
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::straight::{TRIPLES, directions};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// Check (b)'s bar, of each part's largest: the same terms in another
 /// order.

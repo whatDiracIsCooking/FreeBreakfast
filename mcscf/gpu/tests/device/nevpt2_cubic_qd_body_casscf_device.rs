@@ -114,9 +114,11 @@ use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::rows_bar::rows_bar;
 use common::nevpt2_cubic::qd::share;
 use common::nevpt2_cubic::total::Reference;
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
 use common::pass::{download, upload};
-use common::reference_point::{self, GAUGE};
-use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 use super::nevpt2_cubic_multiplier_device::{Along, pairs};
 use super::nevpt2_cubic_qd_body_casscf_parts_device::{seen_in, third_seen, x_rho};

@@ -44,11 +44,12 @@ use fb_mcscf::nevpt2::cubic_product::{
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::straight::{Lines, TRIPLES, directions};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::{self, BATCH, Cas, Contraction, EriS, Run, Shared};
+use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
 
 /// Check (c)'s bar, of the raw tensor's largest element.
 const ASYMMETRY: f64 = 1e-7;

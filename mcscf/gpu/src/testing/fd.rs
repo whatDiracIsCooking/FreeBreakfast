@@ -38,12 +38,12 @@ pub fn writing() -> bool {
 /// The command that writes `test`'s references: its generator case,
 /// `writes_the_difference_references` of the module `test` of the device
 /// binary, alone, under the `fd` profile (release's code, its debug
-/// contracts on) and [`WRITE`].
-pub fn command(test: &str) -> String {
+/// contracts on) and [`WRITE`]. `package` is the caller's own, the crate
+/// its device binary is built in (its `CARGO_PKG_NAME`).
+pub fn command(package: &str, test: &str) -> String {
     format!(
-        "{WRITE}=1 cargo test --profile fd --locked -p {} --test device -- --include-ignored \
-         --exact {test}::writes_the_difference_references --test-threads=1",
-        env!("CARGO_PKG_NAME")
+        "{WRITE}=1 cargo test --profile fd --locked -p {package} --test device -- \
+         --include-ignored --exact {test}::writes_the_difference_references --test-threads=1"
     )
 }
 
@@ -104,8 +104,8 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
 /// # Panics
 /// If the file, the case or its parameters are missing or differ, naming
 /// the command that writes it again.
-pub fn read(test: &str, taken: &Taken, key: &str) -> Case {
-    let again = command(test);
+pub fn read(package: &str, test: &str, taken: &Taken, key: &str) -> Case {
+    let again = command(package, test);
     let path = path(test);
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{}: {e}; write it with `{again}`", path.display()));
@@ -147,8 +147,8 @@ pub fn read(test: &str, taken: &Taken, key: &str) -> Case {
 /// # Panics
 /// If it moved past `bar`, naming the command that writes the reference
 /// again.
-pub fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
-    guard_each(test, reference, got, &vec![bar; got.len()])
+pub fn guard(package: &str, test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
+    guard_each(package, test, reference, got, &vec![bar; got.len()])
 }
 
 /// [`guard`] with a bar of its own per value, where one of them carries the
@@ -157,7 +157,7 @@ pub fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
 /// # Panics
 /// If a value moved past its bar, naming the command that writes the
 /// reference again.
-pub fn guard_each(test: &str, reference: &Case, got: &[f64], bars: &[f64]) -> f64 {
+pub fn guard_each(package: &str, test: &str, reference: &Case, got: &[f64], bars: &[f64]) -> f64 {
     let moved_by = worst(got, &reference.value);
     for ((x, y), bar) in got.iter().zip(&reference.value).zip(bars) {
         let moved = (x - y).abs();
@@ -165,7 +165,7 @@ pub fn guard_each(test: &str, reference: &Case, got: &[f64], bars: &[f64]) -> f6
             moved <= *bar,
             "the differenced quantity moved by {moved:e} (bar {bar:e}) since the reference was \
              taken: write it again with `{}`",
-            command(test)
+            command(package, test)
         );
     }
     moved_by
@@ -277,10 +277,10 @@ impl Stale {
 ///
 /// # Panics
 /// If GPU 0's name cannot be read or the file cannot be written.
-pub fn write(test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
+pub fn write(package: &str, test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
     let doc = json!({
         "provenance": {
-            "command": command(test),
+            "command": command(package, test),
             "revision": revision(),
             "card": fb_core_gpu::device::name(0).unwrap(),
         },

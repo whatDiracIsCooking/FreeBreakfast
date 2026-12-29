@@ -21,8 +21,8 @@ use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::ActiveSpaceInto;
 
+use super::super::super::nevpt2_water::{self as water, Cas, EriS, QdMoved, Run, Sa, Shared};
 use super::super::super::pass::{download, upload};
-use super::super::super::water::{self, Cas, EriS, QdMoved, Run, Sa, Shared};
 use super::super::point::PC_FLOOR;
 use super::point::Point;
 

@@ -1107,8 +1107,6 @@ impl Tenants<'_> {
 mod tests {
     use fb_core::error_handling::ErrorKind;
 
-    use std::path::Path;
-
     use super::{combine, pair_coefficients, tolerance};
 
     /// P is T's antisymmetric part over each pair's gap, symmetric, its
@@ -1163,7 +1161,7 @@ mod tests {
     /// the same doubles, one division apart.
     #[test]
     fn the_options_combine_as_pyscfs() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/casscf_nac.json");
+        let path = crate::testing::data_dir().join("casscf_nac.json");
         let doc: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let case = (doc["cases"].as_array().unwrap().iter())

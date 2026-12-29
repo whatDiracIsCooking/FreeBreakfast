@@ -37,8 +37,10 @@ use crate::common;
 
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{self, b, b_shares, straight};
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
 use common::reference_point::GAUGE;
-use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The response tolerance τ: the page's ceiling on `[casscf]
 /// response_tolerance` ("The residuals").

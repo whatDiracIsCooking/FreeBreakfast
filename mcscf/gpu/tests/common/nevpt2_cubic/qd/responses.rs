@@ -74,10 +74,12 @@ use fb_mcscf::nevpt2::zc;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 
+use super::super::super::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, QdMoved, Run, Sa, Shared,
+};
 use super::super::super::qd_point::ledger;
 use super::super::super::reference_point::GAUGE;
 use super::super::super::singlet;
-use super::super::super::water::{self, Cas, Contraction, EriS, QdMoved, Run, Sa, Shared};
 use super::super::b::inactive_pairs;
 use super::super::point::PC_FLOOR;
 use super::super::responses::{Dense, Solved};

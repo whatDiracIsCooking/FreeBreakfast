@@ -34,7 +34,7 @@
 
 use std::collections::HashMap;
 
-use super::super::water::Contraction;
+use super::super::nevpt2_water::Contraction;
 use super::b;
 use super::point::{self, Case, DOUBLET, Point, WATER};
 use super::skeleton::{Ladder, RUNGS};

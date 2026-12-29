@@ -54,7 +54,7 @@ use common::fd;
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::zc::{self, At, Ladder, STEPS};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the water's set is `zc`, its point's `point`.

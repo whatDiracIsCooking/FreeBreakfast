@@ -101,6 +101,7 @@ use fb_mcscf::nevpt2::tangent::{qd_builders_tangent, qd_outputs_len};
 use fb_mcscf::zvector::{BlockSpans, Lambda, rotating_pairs};
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::water::{self, Cas, EriS, Run, Sa, Shared, TOLERANCE};
 use common::{fd, singlet};

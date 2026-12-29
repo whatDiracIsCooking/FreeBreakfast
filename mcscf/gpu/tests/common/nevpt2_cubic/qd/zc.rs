@@ -37,8 +37,8 @@ use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint, zc};
 
+use super::super::super::nevpt2_water::{self as water, BATCH};
 use super::super::super::qd_point::ledger;
-use super::super::super::water::{self, BATCH};
 use super::super::point::PC_FLOOR;
 use super::super::zc::{At, off_diagonal};
 use super::point::{Point, Qd};

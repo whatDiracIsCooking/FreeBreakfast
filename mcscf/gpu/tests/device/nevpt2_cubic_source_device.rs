@@ -31,7 +31,7 @@ use crate::common;
 use common::nevpt2_cubic::b::{self, inactive_pairs};
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::{b_shares, path, straight};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The committed b of `contraction` and its bar, `n_param × 3 n_atom` in C
 /// order, and the shape.

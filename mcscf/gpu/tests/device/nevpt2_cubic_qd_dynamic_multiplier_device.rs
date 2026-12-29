@@ -44,7 +44,7 @@ use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::responses;
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
 use common::nevpt2_cubic::{self, Manifest, read_in};
-use common::water::Multipliers;
+use common::nevpt2_water::Multipliers;
 
 /// The set.
 const SET: &str = "qd_dynamic_multiplier";

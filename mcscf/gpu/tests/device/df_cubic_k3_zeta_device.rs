@@ -59,8 +59,8 @@ use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 use common::nevpt2_cubic::qd::point::{Point, UNEQUAL};
 use common::nevpt2_cubic::read_in;
 use common::nevpt2_cubic::total::Reference;
+use common::nevpt2_water::{self as water, Contraction, EriS, Run, Shared};
 use common::pass::upload;
-use common::water::{self, Contraction, EriS, Run, Shared};
 
 /// The transition's agreement between its two paths, of its largest
 /// element: a few hundred terms' rounding of order-1 vectors.

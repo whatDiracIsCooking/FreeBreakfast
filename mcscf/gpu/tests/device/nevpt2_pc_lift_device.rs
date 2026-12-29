@@ -58,10 +58,11 @@ use fb_mcscf::nevpt2::sc::{Class, EnergyInputs};
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::fd;
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
 use common::reference_point::{GAUGE, Golden};
-use common::water::{self, BATCH, Cas, EriS, Run, Sa, Shared};
 
 /// The golden.
 const CASE: &str = "hcn_sto3g";

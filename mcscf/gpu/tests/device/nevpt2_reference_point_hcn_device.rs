@@ -35,7 +35,7 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 
 use crate::common;
 
-use common::reference_point::{self, GAUGE, Golden, Physical};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Physical};
 use common::water::{self, EriS, Run, Sa, Shared};
 
 /// The golden.

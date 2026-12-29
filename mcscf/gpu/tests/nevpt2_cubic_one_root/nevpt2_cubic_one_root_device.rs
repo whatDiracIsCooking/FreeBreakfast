@@ -70,14 +70,17 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::nevpt2_cubic::assembly::{PARTS, assembly, in_plane_stack, inputs, projected, split};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::{self, Reference};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::nevpt2_water::{
+    self as water, BATCH, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
 use common::pass::{download_part, upload};
-use common::reference_point::{self, GAUGE};
-use common::water::{self, BATCH, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];

@@ -53,7 +53,9 @@ use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 
 use crate::common;
 
-use common::water::{self, Cas, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE};
+use common::nevpt2_water::{
+    self as water, Cas, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE,
+};
 
 /// The dynamic weights' β, Eh⁻¹, and the roots.
 const BETA: f64 = 3.0;

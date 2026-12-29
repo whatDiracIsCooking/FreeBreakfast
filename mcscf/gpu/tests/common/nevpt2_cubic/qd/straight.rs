@@ -59,8 +59,8 @@ use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::sc::{Class, perturbers, transition_norms};
 use fb_mcscf::nevpt2::{pc_adjoint, qd_adjoint, sc, sc_adjoint, zc};
 
+use super::super::super::nevpt2_water::{BATCH, Contraction};
 use super::super::super::qd_point::ledger;
-use super::super::super::water::{BATCH, Contraction};
 use super::super::point::PC_FLOOR;
 use super::super::straight::{Line, Lines, RUNGS, SIGMA_E, Third};
 use super::point::{self, Point, Qd};

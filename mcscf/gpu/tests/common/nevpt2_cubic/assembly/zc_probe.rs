@@ -3,6 +3,11 @@
 //! `skeleton_second` at Φ's adjoint, at the harness's one-root point, in
 //! one plan there.
 
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
 use std::sync::Mutex;
 
 use fb_ci::sigma::SigmaSpans;
@@ -30,12 +35,13 @@ use fb_mcscf::nevpt2::zc;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::fd;
 use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
 use common::pass::{download, upload};
 use common::reference_point;
-use common::water::{self, BATCH, Cas, Contraction, EriS, Run, Shared};
 
 /// The host pool's threads.
 const THREADS: usize = 8;

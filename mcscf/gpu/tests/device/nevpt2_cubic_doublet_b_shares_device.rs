@@ -24,7 +24,7 @@ use crate::nevpt2_cubic_b_shares_device::{
 
 use common::nevpt2_cubic::point::{DOUBLET, Point};
 use common::nevpt2_cubic::total::in_plane;
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix.
 const PREFIX: &str = "doublet_";

@@ -72,7 +72,7 @@ use common::nevpt2_cubic::qd::couplings::{
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::skeleton::RUNGS;
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix: the set is `qd_unequal_couplings`, its
 /// point's `qd_unequal_point`.

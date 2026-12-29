@@ -3,10 +3,11 @@
 //! ([`data_dir`]), the finite-difference references ([`fd`]), the host's κ,
 //! rotation and corrected gradient a difference of the orbital gradient is
 //! taken over, PySCF's AO order ([`pyscf_rows`]), a CI covector's singlet
-//! part ([`singlet`]), a step's device tables ([`Tables`]), the NEVPT2
-//! Lagrangian's water point with its H̃ ([`water`]), a carried golden's
-//! reference point with its physical tangents ([`reference_point`]), and
-//! one derivative pass over its state-averaged point ([`pass`]).
+//! part ([`singlet`]), a step's device tables ([`Tables`]), the water
+//! point with its H̃ ([`water`]), a carried golden's reference point
+//! ([`reference_point`]), and one derivative pass over its state-averaged
+//! point ([`pass`]). Nothing here names the crate's NEVPT2 or CASPT2: what
+//! their tests add to these is their own, under `tests/common`.
 
 #![allow(
     clippy::disallowed_macros,

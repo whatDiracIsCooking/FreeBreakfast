@@ -49,7 +49,7 @@ use common::nevpt2_cubic::assembly::n_probe::{Extra, Probe, stacks};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::straight::{TRIPLES, directions};
 use common::nevpt2_cubic::{Manifest, read};
-use common::water::{self, Contraction};
+use common::nevpt2_water::{self as water, Contraction};
 
 /// `third`'s columns: the value and its error bar; its terms' rows,
 /// E_corr and Φ (`third::TERMS`).

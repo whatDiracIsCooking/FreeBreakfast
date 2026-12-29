@@ -25,7 +25,7 @@ use crate::nevpt2_cubic_qd_unequal_couplings_device::{
 use common::fd;
 use common::nevpt2_cubic::qd::b::in_plane;
 use common::nevpt2_cubic::qd::point::Point;
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix: the set is `qd_doublet_couplings`, its point's
 /// `qd_doublet_point`.

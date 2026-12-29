@@ -78,9 +78,10 @@ use fb_mcscf::nevpt2::sc::Class;
 use fb_mcscf::nevpt2::zc;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::fd;
-use common::water::{self, BATCH, Cas, Contraction, EriS, PC_FLOOR, Run, Shared};
+use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, PC_FLOOR, Run, Shared};
 
 const TEST: &str = "nevpt2_pc_hessian_product_device";
 /// The step, the samples' seed and the directions' seeds.

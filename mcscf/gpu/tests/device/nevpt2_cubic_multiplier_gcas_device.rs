@@ -58,11 +58,11 @@ use crate::common;
 
 use common::nevpt2_cubic::multiplier::{self, bilinear, commutator, inner};
 use common::nevpt2_cubic::point::{self, Point};
-use common::pass::{download, download_part, upload};
-use common::reference_point::{self, GAUGE};
-use common::water::{
-    self, Cas, Contraction, EriS, Multipliers, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Multipliers, Run, SA_POINT_TOL_GRAD, Sa, Shared,
 };
+use common::pass::{download, download_part, upload};
 
 use super::nevpt2_cubic_multiplier_device::step;
 use crate::common::nevpt2_cubic::straight::{PAIRS, directions};

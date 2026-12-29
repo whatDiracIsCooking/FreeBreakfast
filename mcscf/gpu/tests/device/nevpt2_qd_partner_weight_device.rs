@@ -71,9 +71,10 @@ use fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_scratch;
 use fb_mcscf::nevpt2::zc;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::fd;
-use common::water::{self, BATCH, Cas, EriS, Run, Sa, Shared};
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
 
 use super::nevpt2_qd_hessian_product_device::{
     Bufs, Fields, GAUGE, Held3, SA2, SEED, W, adjoint, direction, dot, download, fields, held3,

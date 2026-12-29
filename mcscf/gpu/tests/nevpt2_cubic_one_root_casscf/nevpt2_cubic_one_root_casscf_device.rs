@@ -62,9 +62,11 @@ use common::nevpt2_cubic::assembly::{PARTS, assembly, in_plane_stack, projected,
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::{self, Reference};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
 use common::pass::{download_part, upload};
-use common::reference_point::{self, GAUGE};
-use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];

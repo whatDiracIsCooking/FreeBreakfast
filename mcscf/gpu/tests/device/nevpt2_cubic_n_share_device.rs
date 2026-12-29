@@ -35,7 +35,7 @@ use common::nevpt2_cubic::b::{self, inactive_pairs};
 use common::nevpt2_cubic::b_shares;
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::straight;
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// Over two coordinates of a product whose every entry is its own index,
 /// the rows and the κ_oo blocks are Ȧ's and ẏ's entries where the

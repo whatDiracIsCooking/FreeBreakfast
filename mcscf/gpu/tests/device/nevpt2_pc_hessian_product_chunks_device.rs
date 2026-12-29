@@ -45,9 +45,12 @@ use fb_mcscf::nevpt2::hessian_product::{
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::fd;
-use common::water::{self, BATCH, Cas, EriS, PC_FLOOR, Run, SA_PC_FLOOR, Sa, Shared};
+use common::nevpt2_water::{
+    self as water, BATCH, Cas, EriS, PC_FLOOR, Run, SA_PC_FLOOR, Sa, Shared,
+};
 
 /// The directions: (ḣ, Ḃ, 0), (0, 0, ċ) and (ḣ, Ḃ, ċ).
 const K: usize = 3;

@@ -55,7 +55,7 @@ use common::nevpt2_cubic::qd::rows_bar::rows_bar;
 use common::nevpt2_cubic::read_in;
 use common::nevpt2_cubic::straight::TRIPLES;
 use common::nevpt2_cubic::total::Reference;
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 use super::nevpt2_cubic_multiplier_device::pairs;
 use super::nevpt2_cubic_qd_body_casscf_device::{

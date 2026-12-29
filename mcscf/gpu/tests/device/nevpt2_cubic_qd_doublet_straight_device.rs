@@ -48,7 +48,7 @@ use common::nevpt2_cubic::qd::straight;
 use common::nevpt2_cubic::straight as one_root;
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix: the set is `qd_doublet_straight`, its point's
 /// `qd_doublet_point`.

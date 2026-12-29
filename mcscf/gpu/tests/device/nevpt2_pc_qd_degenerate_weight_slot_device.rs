@@ -53,9 +53,10 @@ use fb_mcscf::nevpt2::hessian_product::{
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::fd;
-use common::water::{self, BATCH, Cas, EriS, Run, Sa, Shared};
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
 
 /// The coordinates.
 const K: usize = 2;

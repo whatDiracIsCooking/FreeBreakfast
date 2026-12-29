@@ -65,8 +65,9 @@ use fb_mcscf::nevpt2::sc_hvp::{class_energies_hvp_partnered, class_energies_hvp_
 use fb_mcscf::nevpt2::tangent::qd_outputs_len;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
-use common::water::{self, BATCH, Cas, EriS, MIXED_SEEDS, Run, Sa, Shared};
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, MIXED_SEEDS, Run, Sa, Shared};
 use common::{fd, singlet};
 
 /// The state average's weights.

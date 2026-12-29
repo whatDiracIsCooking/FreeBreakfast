@@ -42,11 +42,11 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
-use super::super::super::pass::{download, upload};
-use super::super::super::reference_point::{self, GAUGE};
-use super::super::super::water::{
-    self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+use super::super::super::nevpt2_reference_point::{self as reference_point, GAUGE};
+use super::super::super::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
 };
+use super::super::super::pass::{download, upload};
 use super::super::assembly::split;
 use super::super::read_in;
 use super::point::Point;

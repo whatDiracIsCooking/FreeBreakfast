@@ -50,6 +50,12 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
 use fb_ci::rdm::{self, Parity};
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
@@ -65,10 +71,10 @@ use fb_mcscf::nevpt2::{qd_adjoint, zc};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 
-use super::super::super::pass::{download, upload};
-use super::super::super::water::{
-    self, Cas, Contraction, EriS, QdMoved, QdMultipliers, Run, Sa, SaPoint, Shared,
+use super::super::super::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, QdMoved, QdMultipliers, Run, Sa, SaPoint, Shared,
 };
+use super::super::super::pass::{download, upload};
 use super::super::super::{kappa_of, rotated};
 use super::super::b::{inactive_pairs, product};
 use super::super::point::PC_FLOOR;

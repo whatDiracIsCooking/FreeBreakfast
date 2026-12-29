@@ -108,6 +108,7 @@ use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 use crate::nevpt2_cubic_qd_body_functional_device::{contract, n_adjoint, stacks};
 use crate::nevpt2_cubic_qd_dynamic_casscf_device::dynamic_side;
 use crate::nevpt2_cubic_qd_dynamic_couplings_device::unit;
@@ -123,9 +124,11 @@ use common::nevpt2_cubic::qd::{share, total};
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{Manifest, read_in};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::nevpt2_water::{
+    self as water, BATCH, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
 use common::pass::{download, download_part, upload};
-use common::reference_point::{self, GAUGE};
-use common::water::{self, BATCH, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The parts, in `qd_body`'s order.
 pub(crate) const NAMES: [&str; 12] = [

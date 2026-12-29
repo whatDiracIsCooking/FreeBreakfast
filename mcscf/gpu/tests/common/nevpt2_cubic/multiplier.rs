@@ -46,8 +46,8 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_mcscf::fock::{self, Matrices};
 
+use super::super::nevpt2_water::{self as water, Cas, EriS, Multipliers, Run, Shared};
 use super::super::pass::{download, upload};
-use super::super::water::{self, Cas, EriS, Multipliers, Run, Shared};
 use super::point::Point;
 
 /// The ladder's steps, in units of the call's h.

@@ -69,13 +69,16 @@ use fb_mcscf::nevpt2::zc;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::nevpt2_cubic::multiplier;
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::straight::{PAIRS, directions};
+use common::nevpt2_water::{
+    self as water, BATCH, Cas, Contraction, EriS, Multipliers, Run, Shared,
+};
 use common::pass::{download, upload};
 use common::reference_point;
-use common::water::{self, BATCH, Cas, Contraction, EriS, Multipliers, Run, Shared};
 
 use super::nevpt2_cubic_multiplier_device::step;
 

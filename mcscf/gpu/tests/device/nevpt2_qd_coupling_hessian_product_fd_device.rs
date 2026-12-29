@@ -21,7 +21,7 @@
 use std::collections::BTreeMap;
 
 use common::fd;
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 use crate::common;
 use crate::nevpt2_qd_hessian_product_fd_device::{TAKEN, W, check, generate};

@@ -66,6 +66,7 @@ use fb_mcscf::nevpt2::tangent::builders_tangent;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::water::{self, Cas, EriS, Run, Shared};
 use common::{fd, singlet};

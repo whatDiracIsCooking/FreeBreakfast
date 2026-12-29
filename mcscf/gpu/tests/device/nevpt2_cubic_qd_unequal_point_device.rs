@@ -71,7 +71,7 @@ use crate::nevpt2_reference::{self, Ask, Reference, System};
 use common::fd;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, UNEQUAL, turned};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::{self, Contraction};
+use common::nevpt2_water::{self as water, Contraction};
 use fb_core::primitives::max_abs;
 use fb_core::primitives::triangle_len;
 use fb_core::stencil::FIRST_5;

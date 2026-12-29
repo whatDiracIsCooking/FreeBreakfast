@@ -131,8 +131,8 @@ use fb_mcscf::solve;
 use fb_mcscf::zvector::{Dynamic, response_tolerance_for, rotating_pairs};
 
 use super::{Ask, EriS, RING, Reference, Run, Shared, Variant, casscf, lock_eri_and_every_gpu};
+use crate::common::nevpt2_water::{self as water, BATCH, Contraction, TOLERANCE};
 use crate::common::point_lagrangian::{self, Passed};
-use crate::common::water::{self, BATCH, Contraction, TOLERANCE};
 use crate::common::{Carved, Tables};
 
 /// One variant's nuclear gradient and what its Lagrangian reports.
