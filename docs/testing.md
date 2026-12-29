@@ -819,6 +819,11 @@ devtools/test.py coverage --crate fb-recipes # line coverage, tier 4 over one cr
   tail.
 - Python: always pass `-rs`. Without it the suite looks identical on a GPU box
   and a laptop. CI's `test` job and the nightly pass it.
+- A gate's log can be followed while the gate runs (`tail -f`): each
+  cargo run's output is written there as it comes, so the last case
+  named is the one running. The log ends with the gate's result line,
+  `test.py <gate> PASS` or `FAIL`; a log without it is an unfinished
+  run, or one killed, and proves nothing about the cases after its last.
 - `FREE_BREAKFAST_FAST_TESTS` makes a slow cargo case return at once
   ("Slow cases", below); libtest counts it passed, and the
   `slow cases skipped` line beside each count says so. The push gate,
@@ -967,6 +972,9 @@ It logs to `<primary>/.slow-tier-reports/nightly-<stamp>-<rev>-default.log`,
 with pytest's report in `<log>.results/`, and appends
 `test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  cross-backend=HIP:pass  coverage=NN.N%  coverage-floor=pass  coverage-metrics=…  metrics=…`
 to `summary.log`, with `issue=…` after it when the night filed one.
+A night still running, or killed partway, has its log, with each case
+that ran, and no line on `summary.log` ("Reading a gate's run"); what
+reads a finished night reads that line.
 `coverage=none` is a night whose coverage leg wrote no report, or did not
 run after a failed cargo half; `coverage-floor=FAIL(N)` is one with N
 numbers under 95 % (or no floor), each named in the log as `UNDER`, and

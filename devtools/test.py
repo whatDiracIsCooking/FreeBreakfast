@@ -952,19 +952,9 @@ def cargo_half(
         env = cargo_env() | extra
         if not fast:
             env.pop("FREE_BREAKFAST_FAST_TESTS", None)
-        with log.open("a") as f:
-            f.write(f"--- {name}: {' '.join(cmd)} ---\n")
-            proc = subprocess.run(
-                cmd,
-                cwd=REPO_ROOT,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                check=False,
-            )
-            f.write(proc.stdout)
-        lines = proc.stdout.splitlines()
+        returncode, lines = run_captured(
+            cmd, env, log, f"--- {name}: {' '.join(cmd)} ---"
+        )
         if name == "cargo test":
             say(f"{tag}:   {slow_line(fast)}", log=log)
             rows, totals = cargo_counts(lines)
@@ -980,11 +970,11 @@ def cargo_half(
                 counts[:] = [c + t for c, t in zip(counts, totals, strict=True)]
             if cases is not None:
                 cases += cargo_cases(lines)
-        if proc.returncode != 0:
-            say(f"{tag}: cargo half FAILED: {name} exited {proc.returncode}", err=True)
+        if returncode != 0:
+            say(f"{tag}: cargo half FAILED: {name} exited {returncode}", err=True)
             for line in lines[-25:]:
                 say(f"{tag}:   {line}", err=True)
-            return proc.returncode
+            return returncode
         say(f"{tag}:   {name}: ok ({time.monotonic() - start:.0f}s)")
     return 0
 
@@ -1880,30 +1870,21 @@ def cargo_tier4(
     timings = ["--timings"] if stats is not None else []
     build = cargo_cmd("test", *jflag, *record, *timings, "--no-run", *selected)
     start = time.monotonic()
-    with log.open("a") as f:
-        f.write(f"--- tier 4 build: {' '.join(build)} ---\n")
-        proc = subprocess.run(
-            build,
-            cwd=REPO_ROOT,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
-        )
-        f.write(proc.stdout)
-    if proc.returncode != 0:
+    built, built_lines = run_captured(
+        build, env, log, f"--- tier 4 build: {' '.join(build)} ---"
+    )
+    if built != 0:
         tool = "cargo test --no-run"
-        say(f"{tag}:   tier 4 build: FAILED, {tool} exited {proc.returncode}", log=log)
-        say(f"{tag}: tier 4 FAILED: {tool} exited {proc.returncode}", err=True)
-        for line in proc.stdout.splitlines()[-25:]:
+        say(f"{tag}:   tier 4 build: FAILED, {tool} exited {built}", log=log)
+        say(f"{tag}: tier 4 FAILED: {tool} exited {built}", err=True)
+        for line in built_lines[-25:]:
             say(f"{tag}:   {line}", err=True)
-        return proc.returncode
+        return built
     build_seconds = time.monotonic() - start
     say(f"{tag}:   tier 4 build: ok ({build_seconds:.0f}s)", log=log)
     if stats is not None:
         stats["build"] = build_facts(
-            cmake_seconds, build_seconds, env["RUSTC_WRAPPER"], proc.stdout.splitlines()
+            cmake_seconds, build_seconds, env["RUSTC_WRAPPER"], built_lines
         )
     # --no-fail-fast: cargo stops at the first failing test binary without
     # it, and every crate after it goes unrun and uncounted (#4317).
@@ -2192,11 +2173,12 @@ def tier4_tests(
     device there and tier-5 cases skipped by name when it sees one; then,
     with one, those tier-5 cases named by `listing -- --list` (a second
     build-free call), since libtest does not name what --skip filtered
-    out. Every line to `log`. With `peaks`, the test run is under its
-    runner, and the cards are sampled while it runs. With `judge`, the
-    run is under the runner too, which times each case, and when it
-    passed, each case `judge` names from its lines (a dict with its
-    `case`, libtest's name, and `rerun`, the cargo test command that
+    out. Every line to `log`, the test run's as it comes (run_captured).
+    With `peaks`, the test run is under its runner, and the cards are
+    sampled while it runs. With `judge`, the run is under the runner too,
+    which times each case, and when it passed, each case `judge` names
+    from its lines (a dict with its `case`, libtest's name, and `rerun`,
+    the cargo test command that
     selects its binary) runs again alone, still holding the card
     (retime), its time `again` in the run's `retimed`; one that is not
     the push's `own` is carried there unre-timed, `again` None."""
@@ -2212,26 +2194,16 @@ def tier4_tests(
         if count == 1:
             cmd += ["--skip", TIER5_PREFIX]
         start = time.monotonic()
-        with log.open("a") as f:
-            f.write(f"--- tier 4: {' '.join(cmd)} ---\n")
-            with peaks.sampling() if peaks else nullcontext():
-                proc = subprocess.run(
-                    cmd,
-                    cwd=REPO_ROOT,
-                    env=env | runner,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    check=False,
-                )
-            f.write(proc.stdout)
+        with peaks.sampling() if peaks else nullcontext():
+            returncode, lines = run_captured(
+                cmd, env | runner, log, f"--- tier 4: {' '.join(cmd)} ---"
+            )
         seconds = time.monotonic() - start
-        if judge and proc.returncode == 0:
-            for case in judge(proc.stdout.splitlines()):
+        if judge and returncode == 0:
+            for case in judge(lines):
                 own = case.get("own", True)
                 again = retime(case, count, env | runner, log) if own else None
                 retimed.append({**case, "again": again})
-    lines = proc.stdout.splitlines()
     ignored = cargo_skips(lines)
     if count == 1:
         listing = [*listing, "--", "--list", "--ignored", TIER5_PREFIX]
@@ -2249,14 +2221,12 @@ def tier4_tests(
             f.write(listed.stdout)
         if listed.returncode != 0:
             return Tier4Run(
-                proc.returncode, lines, ignored, seen, listed.returncode, seconds, count
+                returncode, lines, ignored, seen, listed.returncode, seconds, count
             )
         ignored += cargo_listed(
             listed.stdout.splitlines(), f"{TIER5_REASON}, one visible"
         )
-    return Tier4Run(
-        proc.returncode, lines, ignored, seen, 0, seconds, count, tuple(retimed)
-    )
+    return Tier4Run(returncode, lines, ignored, seen, 0, seconds, count, tuple(retimed))
 
 
 def retime(case: dict, devices: int, env: dict[str, str], log: Path) -> float | None:
@@ -2267,19 +2237,8 @@ def retime(case: dict, devices: int, env: dict[str, str], log: Path) -> float | 
     cmd = [*case["rerun"], "--", "--exact", case["case"], "--test-threads=1"]
     if devices:
         cmd.append("--include-ignored")
-    with log.open("a") as f:
-        f.write(f"--- tier 4 re-time: {' '.join(cmd)} ---\n")
-        proc = subprocess.run(
-            cmd,
-            cwd=REPO_ROOT,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
-        )
-        f.write(proc.stdout)
-    for _, out in libtest_outcomes(proc.stdout.splitlines()):
+    _, lines = run_captured(cmd, env, log, f"--- tier 4 re-time: {' '.join(cmd)} ---")
+    for _, out in libtest_outcomes(lines):
         if out and out[0].removesuffix(" - should panic") == case["case"]:
             return out[2]
     return None
