@@ -99,6 +99,10 @@ class's specialization and the table a launcher indexes, as df_kernels.py's do. 
 device Boys routine the units include is shared/eval_boys.h,
 written by the one-electron and Coulomb tools; this one writes nothing there.
 
+`--jobs N` emits the classes in N worker processes (default: the CPUs this
+process may run on) and writes the same bytes as `--jobs 1`
+(tools/emit/jobs.py; tests/pytest/test_emit_jobs.py).
+
 FelizJueves needs only the standard library to import, so this needs no
 virtualenv.
 """
@@ -113,9 +117,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deps/FelizJueves/src"))
 
-from felizjueves.emit import gpu  # noqa: E402
 from felizjueves.emit.__main__ import grad_df_classes  # noqa: E402
-from felizjueves.emit.gpu import Specialization  # noqa: E402
 from felizjueves.gradient.kernel_geri3 import build_geri3_kernel  # noqa: E402
 from felizjueves.gradient.kernel_gmetric import (  # noqa: E402
     build_gmetric_kernel,
@@ -125,7 +127,7 @@ from felizjueves.gradient.kernel_ipmetric import (  # noqa: E402
 )
 from felizjueves.gradient.kernel_xeri3 import build_xeri3_kernel  # noqa: E402
 from felizjueves.ir.passes import split_axes  # noqa: E402
-from felizjueves.performance.device import by_name  # noqa: E402
+from jobs import add_jobs_argument, family_units  # noqa: E402
 from lowstack import forced  # noqa: E402
 
 # The orbital limit, g: FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, the
@@ -245,6 +247,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="--workspace-root <checkout>/.kernels, which git ignores: the "
         "units to read by hand",
     )
+    add_jobs_argument(parser)
     return parser.parse_args(argv)
 
 
@@ -259,12 +262,12 @@ def workspace_kernels(workspace_root: Path | None) -> Path:
 def main() -> int:
     args = parse_args()
     out_root = args.out_root
-    arch = by_name(ARCH)
+    jobs = args.jobs
     if out_root is None:
         out = workspace_kernels(args.workspace_root) / OUT
-        emit_family(arch, out, "ssgeri3", CLASSES, ssgeri3)
-        emit_family(arch, out, f"ssgeri3_d{MAX_DENS}", CLASSES, ssgeri3_dens)
-        emit_family(arch, out, "ssxeri3", CLASSES, ssxeri3)
+        emit_family(out, "ssgeri3", CLASSES, ssgeri3, jobs)
+        emit_family(out, f"ssgeri3_d{MAX_DENS}", CLASSES, ssgeri3_dens, jobs)
+        emit_family(out, "ssxeri3", CLASSES, ssxeri3, jobs)
         return 0
     root = out_root.resolve()
     check_limits(root)
@@ -275,18 +278,16 @@ def main() -> int:
         ("ipmetric", metric_classes, ipmetric),
         ("xeri3", eri3_classes, xeri3),
     ):
-        emit_family(arch, root / OUT, family, classes, build)
+        emit_family(root / OUT, family, classes, build, jobs)
     return 0
 
 
-def emit_family(arch, out: Path, family: str, classes, build) -> None:
+def emit_family(out: Path, family: str, classes, build, jobs: int, **options) -> None:
+    """Write a family's classes and header under `out`, emitted with
+    `options` in `jobs` processes (tools/emit/jobs.py)."""
     out.mkdir(parents=True, exist_ok=True)
-    for cls in classes:
-        kernel = build(cls)
-        spec = Specialization(family, cls)
-        write(out / f"{kernel.name}.cu", gpu.emit(kernel, arch, spec))
-    # Any class's kernel spells the primary: one family, one parameter block.
-    write(out / spec.header, gpu.emit_template(kernel, arch, spec, classes))
+    for unit, text in family_units(family, classes, build, ARCH, jobs, **options):
+        write(out / unit, text)
 
 
 def check_limits(root: Path) -> None:

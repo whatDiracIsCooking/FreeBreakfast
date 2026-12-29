@@ -11,10 +11,19 @@ the generator stopped writing, and one a default writes that the workspace
 does not carry each fail. The generators whose families the workspace does
 not carry have no default (`--out-root` is required) and are not run here.
 
-Slow: the generators are minutes of FelizJueves on one core together; the
-case prints each one's seconds. It needs only the FelizJueves submodule,
-which imports with the standard library alone. The fast case beside it holds
-where `--workspace-root` and `--inspect` point, emitting nothing.
+Slow: the eight are about 340 s of FelizJueves on one core together, and
+four of them are nearly all of it: on a Neoverse-V2 core
+packed_three_center_kernels.py 144 s, df_hessian_kernels.py 84 s,
+df_gradient_kernels.py 61 s, df_cubic_kernels.py 37 s,
+conventional_kernels.py 14 s and the other three under a second each (#7227;
+144, 76, 59 and 35 s of 326 s on the x86 workstation). Those four take
+`--jobs` (tools/emit/jobs.py) and run here with its default, the CPUs the
+process may run on, so the case's wall clock is nearer each one's top class
+than its sum, 26 s of the packed emit's 144 s at `<4,4,8>`; run the case
+under `taskset` to bound them. The case prints each one's seconds. It needs
+only the FelizJueves submodule, which imports with the standard library
+alone. The fast case beside it holds where `--workspace-root` and
+`--inspect` point, emitting nothing.
 """
 
 from __future__ import annotations
