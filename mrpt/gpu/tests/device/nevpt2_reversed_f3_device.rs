@@ -25,7 +25,7 @@
 )]
 
 use fb_core_gpu::device::{GpuResources, part};
-use fb_mrpt::nevpt2::intermediates::{reversed_f3, reversed_f3_scratch};
+use fb_mrpt::intermediates::{reversed_f3, reversed_f3_scratch};
 use fb_mrpt::nevpt2::qd_adjoint::{
     reversed_f3_adjoint, reversed_f3_adjoint_scratch, reversed_f3_tangent,
 };

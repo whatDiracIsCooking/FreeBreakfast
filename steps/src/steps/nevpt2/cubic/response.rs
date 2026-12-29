@@ -11,10 +11,10 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{adjoint_xy, derivative, df_cubic, exy, hessian_explicit, sa_terms};
+use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::cubic::{qd_response, response};
 use fb_mrpt::nevpt2::cubic_product::{pc_cubic_product_pool, qd_pc_cubic_product_pool};
 use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_pool;
-use fb_mrpt::nevpt2::intermediates::Lowerings;
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use serde_json::json;
 

@@ -5,6 +5,19 @@
 //! and cubic ([`nevpt2`]), and the internally contracted CASPT2 energy,
 //! state-specific and multistate, RASPT2 inside it ([`caspt2`]).
 //!
+//! **What the two share is the crate's top:**
+//!
+//! - **The integrals** ([`integrals`]): the MO blocks of the fitted B
+//!   that the classes read, the active `h2e`, and the ten external
+//!   four-index slabs, each built over a batch of its batch axis so no
+//!   whole external block need exist.
+//! - **The intermediates** ([`intermediates`]): the classes' RDM-only
+//!   blocks, each the C++'s einsum strings lowered onto
+//!   `fb_recipes::einsum`'s pairwise contraction, its slice-adds permutes
+//!   into a strided block.
+//! - **The classes** ([`class`]): the eight excitation classes, a walk's
+//!   batch, and a class's layout in its contracted basis.
+//!
 //! **It knows nothing of a step of the run's graph**, as `fb-mcscf` beside
 //! it does not: it takes device slices and the reference's pieces, and its
 //! scratch is the caller's lease, laid out in `mem_budget`.
@@ -17,4 +30,7 @@
 #![forbid(unsafe_code)]
 
 pub mod caspt2;
+pub mod class;
+pub mod integrals;
+pub mod intermediates;
 pub mod nevpt2;

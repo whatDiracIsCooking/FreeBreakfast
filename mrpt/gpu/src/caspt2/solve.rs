@@ -56,7 +56,7 @@ use super::classes::{
 use super::sigma_it::{basis, tuples};
 use super::sigma_ta::{TaPair, Toward, sigma_ta, sigma_ta_scratch};
 use super::{Inputs, Shift, Space, sigma_ia, sigma_it};
-use crate::nevpt2::sc::{Batch, Class};
+use crate::class::{Batch, Class};
 use fb_core_gpu::device::{OP_N, OP_T};
 
 /// The classes in PySCF's order, the order of the amplitudes and of
@@ -262,7 +262,7 @@ impl Lens {
 ///
 /// ```
 /// use fb_mrpt::caspt2::{Space, solve_scratch};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let space = Space { counts: Counts { aux: 10, core: 2, act: 2, virt: 3 }, frozen: 0 };
 /// let (device, pinned) = solve_scratch(&space, 64).unwrap();

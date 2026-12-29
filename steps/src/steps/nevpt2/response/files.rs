@@ -28,7 +28,7 @@
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mrpt::nevpt2::sc::Class;
+use fb_mrpt::class::Class;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;

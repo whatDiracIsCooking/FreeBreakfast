@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::integrals::Streamed` on GPU 0 (tier 4): the class
+//! `fb_mrpt::integrals::Streamed` on GPU 0 (tier 4): the class
 //! walks over B_cv and B_vc streamed from the host, against the same
 //! walks over the five blocks resident, on `qd_nevpt2/`'s
 //! `h2co_ccpvdz_sa2` (6 core, 3 active, 29 virtual orbitals, two states).
@@ -34,11 +34,12 @@ use common::qd_point::{OnCard, Point, bar_buffers, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, PartMut, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
-use fb_mrpt::nevpt2::integrals::{
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::{
     BHost, BlockSource, Counts, HostBlock, LambdaTarget, Streamed, streamed_scratch,
 };
 use fb_mrpt::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
-use fb_mrpt::nevpt2::sc::{Batch, EnergyInputs};
+use fb_mrpt::nevpt2::sc::EnergyInputs;
 use fb_mrpt::nevpt2::sc_adjoint::{self, EnergyBars};
 use fb_mrpt::nevpt2::{pc, pc_adjoint, sc};
 

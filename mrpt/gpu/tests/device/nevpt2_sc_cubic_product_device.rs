@@ -53,13 +53,13 @@ use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::testing::{download, upload};
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mrpt::nevpt2::cubic_product::{sc_cubic_product, sc_cubic_product_scratch};
 use fb_mrpt::nevpt2::hessian_product::{
     product_len, sc_hessian_product, sc_hessian_product_scratch,
 };
-use fb_mrpt::nevpt2::integrals::Counts;
-use fb_mrpt::nevpt2::sc::Batch;
 
 use crate::common;
 use crate::common::fd;

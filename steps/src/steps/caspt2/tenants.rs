@@ -10,8 +10,8 @@ use fb_core_gpu::budget::{Layout, Span, widest_in};
 use fb_mcscf::{casci, ras};
 use fb_mrpt::caspt2::state::Spans;
 use fb_mrpt::caspt2::{Space, multistate};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
-use fb_mrpt::nevpt2::integrals::Counts;
 
 use super::Caspt2Step;
 use super::options::Multistate;

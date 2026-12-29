@@ -29,8 +29,8 @@ use fb_mrpt::caspt2::state::{Reference, Results, Spans};
 use fb_mrpt::caspt2::{
     Canonical, Inputs, Options, Refilling, Shift, Solution, Space, solve, solve_scratch,
 };
-use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
-use fb_mrpt::nevpt2::sc::Class;
+use fb_mrpt::class::Class;
+use fb_mrpt::integrals::{Counts, MoBlocks};
 
 use crate::nevpt2_reference::npy;
 

@@ -127,14 +127,15 @@ use super::adjoint::{
     Shape, WalkOnto, builders_backward, capped, frame_bars, frame_streamed, lent, other_target,
     put, read, runs_forward, source, split, terms, tile_of, whole,
 };
-use super::integrals::{BlockSource, LambdaRows, LambdaTarget, MoBlocks, Streamed, StreamedBars};
-use super::intermediates::{
-    F3AC_REVERSED, F3CA_REVERSED, Op, einsum, quadratic, reversed_f3, reversed_f3_scratch,
-};
 use super::pc;
 use super::pc_adjoint::uniform_class_adjoint;
-use super::sc::{Batch, Class, EnergyInputs};
+use super::sc::EnergyInputs;
 use super::sc_adjoint::{EnergyBars, einsum_adjoint, einsum_adjoint_scratch, transition_len};
+use crate::class::{Batch, Class};
+use crate::integrals::{BlockSource, LambdaRows, LambdaTarget, MoBlocks, Streamed, StreamedBars};
+use crate::intermediates::{
+    F3AC_REVERSED, F3CA_REVERSED, Op, einsum, quadratic, reversed_f3, reversed_f3_scratch,
+};
 use fb_mcscf::cut;
 
 /// A root's runs of bars: its own dm1, dm2, dm3, f3ca and f3ac, and five
@@ -161,7 +162,7 @@ fn own_lens(a: usize) -> [usize; OWN_RUNS] {
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_adjoint::arrays_len;
 ///
 /// let f = Functional {
@@ -190,7 +191,7 @@ pub fn arrays_len(f: &Functional, roots: usize) -> (usize, usize) {
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_adjoint::{arrays_len, streamed_lens};
 ///
 /// let f = Functional {
@@ -288,7 +289,7 @@ fn own_scratch(
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_adjoint::adjoint_scratch;
 ///
 /// let f = Functional {
@@ -332,13 +333,13 @@ pub fn adjoint_scratch(
 /// walk's room: the more of the forward's, the reverse's, and the held
 /// bars beside the more of the walk's (at `seeds` seeds) and the fold's.
 /// The walk's four stage slots and their two host ends are the caller's,
-/// `fb_mrpt::nevpt2::integrals::streamed_scratch`'s each at any number
+/// `fb_mrpt::integrals::streamed_scratch`'s each at any number
 /// of seeds.
 ///
 /// ```
 /// use fb_ci::rdm::Parity;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_adjoint::streamed_scratch;
 ///
 /// let f = Functional {
@@ -670,7 +671,7 @@ pub fn reversed_f3_adjoint_scratch(n_act: usize) -> Result<usize> {
         .iter()
         .chain(F3AC_REVERSED)
         .try_fold(0, |most, &(spec, ops, _)| {
-            let (ins, out) = super::intermediates::terms(spec)?;
+            let (ins, out) = crate::intermediates::terms(spec)?;
             let dims: Vec<&[usize]> = ins.iter().map(|t| &all[..t.len()]).collect();
             ops.iter()
                 .enumerate()
@@ -1323,7 +1324,8 @@ pub type Handoff<'h> = dyn FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status + '
 /// # use fb_ci::strings::DeviceStringSet;
 /// # use fb_mrpt::nevpt2::adjoint::Functional;
 /// # use fb_mrpt::nevpt2::qd_adjoint::{QdAdjoint, qd_adjoint};
-/// # use fb_mrpt::nevpt2::sc::{Batch, ClassEnergies};
+/// # use fb_mrpt::class::Batch;
+/// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint;
 /// # #[allow(clippy::too_many_arguments)]
 /// # fn run(
@@ -1712,7 +1714,7 @@ fn each_seed<T: Clone>((walked, epsilon, each): Seeded<T>) -> Vec<QdAdjoint<T>> 
 /// host end through the [`Streamed`] source it is handed, over the
 /// arrays' B_aa, B_ca and B_va, the first two of `stage`'s four device
 /// slots and its first pinned end (each slot and end
-/// `fb_mrpt::nevpt2::integrals::streamed_scratch`'s doubles); it adds
+/// `fb_mrpt::integrals::streamed_scratch`'s doubles); it adds
 /// onto the [`StreamedBars`] target it is handed, B_aa's, B_ca's and
 /// B_va's bars on gpu0 and B_cv's and B_vc's through the last two slots
 /// and the second end onto Λ's rows, flushed after the walk. `lambda` is
@@ -1736,9 +1738,9 @@ fn each_seed<T: Clone>((walked, epsilon, each): Seeded<T>) -> Vec<QdAdjoint<T>> 
 #[debug_requires(eq!(h_bar.len(), f.n_mo() * f.n_mo()), "h̄ is n_mo²")]
 #[debug_requires(eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux), "Λ is n_aux n_mo²")]
 #[debug_requires(
-    eq!(stage.0.len(), 4 * super::integrals::streamed_scratch(&f.counts, f.tile_bytes))
-        && le!(super::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, |h| h.len()))
-        && le!(super::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
+    eq!(stage.0.len(), 4 * crate::integrals::streamed_scratch(&f.counts, f.tile_bytes))
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, |h| h.len()))
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[allow(
@@ -1830,9 +1832,9 @@ where
     "each seed's h̄ is n_mo² and its Λ n_aux n_mo²"
 )]
 #[debug_requires(
-    eq!(stage.0.len(), 4 * super::integrals::streamed_scratch(&f.counts, f.tile_bytes))
-        && le!(super::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, |h| h.len()))
-        && le!(super::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
+    eq!(stage.0.len(), 4 * crate::integrals::streamed_scratch(&f.counts, f.tile_bytes))
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, |h| h.len()))
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[allow(
@@ -2800,7 +2802,7 @@ fn uniform_fold_scratch(f: &Functional, n_det: usize, parity: Parity) -> Result<
 /// ```
 /// use fb_ci::rdm::Parity;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_adjoint::uniform_pair_fold_scratch;
 ///
 /// let f = Functional {
@@ -2954,7 +2956,7 @@ pub fn uniform_pair_fold(
 /// ```
 /// use fb_ci::rdm::Parity;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_adjoint::{streamed_scratch, uniform_streamed_scratch};
 ///
 /// let f = Functional {
@@ -3169,7 +3171,7 @@ fn exchange(h2e: &[f64], a: usize) -> Vec<f64> {
 #[track_caller]
 pub fn pc_effective_hamiltonian_uniform_adjoint<H, I>(
     gpu: &GpuResources,
-    counts: &super::integrals::Counts,
+    counts: &crate::integrals::Counts,
     blocks: &impl BlockSource,
     pairs: &[EnergyInputs<'_>],
     w_bar: &[f64],

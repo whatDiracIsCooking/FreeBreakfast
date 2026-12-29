@@ -98,12 +98,13 @@ use fb_core_gpu::turn_read;
 use fb_recipes::{Parity, congruence, symmetrize, symmetrize_in_place};
 
 use super::adjoint::read;
-use super::integrals::Counts;
-use super::intermediates::{Intermediate, make};
-use super::pc::{Walk, dispatch, n1, regroup_scratch, relative_cut, sizes, transition_matrices};
+use super::pc::{Walk, dispatch, regroup_scratch, relative_cut, transition_matrices};
 use super::pc_adjoint::{Held, class_matrices, class_matrices_scratch, matrices_len};
-use super::sc::{Class, EnergyInputs, without_overlap};
+use super::sc::{EnergyInputs, without_overlap};
 use super::sc_adjoint::offsets;
+use crate::class::{Class, n1, sizes};
+use crate::integrals::Counts;
+use crate::intermediates::{Intermediate, make};
 
 /// A dropped mode at or below this multiple of σ's round-off, `ε √d` of
 /// S's largest, is a null mode of S (the C++'s `kPcNullModes`).
@@ -154,9 +155,9 @@ const NO_LIFT: Lift = Lift {
 /// the eigensolve's work; pinned, S, K and S₁'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_lift::lift_scratch;
-/// use fb_mrpt::nevpt2::sc::Class;
+/// use fb_mrpt::class::Class;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (device, pinned) = lift_scratch(Class::Sir, &counts, 64).unwrap();
@@ -334,9 +335,9 @@ where
 /// eigensolve's work; pinned, the larger of a build's and `roots d`.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_lift::{lift_scratch, uniform_lift_scratch};
-/// use fb_mrpt::nevpt2::sc::Class;
+/// use fb_mrpt::class::Class;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (two, pinned) = uniform_lift_scratch(Class::Sir, &counts, 2, 64).unwrap();

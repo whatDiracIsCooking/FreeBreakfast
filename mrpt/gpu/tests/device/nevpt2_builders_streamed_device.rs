@@ -7,7 +7,7 @@
 //! one `with_tile_cap` of one row of the core's run, so the five core rows
 //! go in five runs, the walk's B_cv and B_vc stream up in runs of their
 //! rows and its bars on them go down onto Λ's host rows in runs of the
-//! same (`fb_mrpt::nevpt2::integrals::StreamedBars`), and Λ comes down in
+//! same (`fb_mrpt::integrals::StreamedBars`), and Λ comes down in
 //! runs of its rows.
 //!
 //! - **h1e, every `h1e_v_*` and ε within 1e-13 of their largest element**
@@ -46,12 +46,12 @@ use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::{Counts, streamed_scratch};
 use fb_mrpt::nevpt2::adjoint::{
     Functional, TILE_BYTES, builders, builders_streamed, sc_adjoint_rows, sc_adjoint_streamed,
 };
-use fb_mrpt::nevpt2::integrals::{Counts, streamed_scratch};
 use fb_mrpt::nevpt2::qd_adjoint::{self, QdBuilt, qd_adjoint_rows, qd_adjoint_streamed};
-use fb_mrpt::nevpt2::sc::Batch;
 use fb_mrpt::nevpt2::sc_adjoint::{
     class_energies_adjoint, class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint,
     sc_effective_hamiltonian_adjoint_scratch,

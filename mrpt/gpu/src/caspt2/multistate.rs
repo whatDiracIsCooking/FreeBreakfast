@@ -47,7 +47,7 @@ use super::{
     CLASSES, EffectiveHamiltonian, Options, Shift, Space, average_dm1, couplings_scratch,
     effective_hamiltonian, model_dm1, model_dm1_len, model_fock, rotate, rotation, xdw,
 };
-use crate::nevpt2::pc;
+use crate::class;
 use fb_mcscf::ras;
 
 /// gpu0, where it runs.
@@ -140,7 +140,7 @@ impl Spans {
         // The rows γ^IJ's D and the couplings' Φ walk.
         let rows = ras.map_or(dim, |(_, extended)| extended);
         let largest = (CLASSES.iter())
-            .map(|&k| pc::sizes(k, &space.counts).0)
+            .map(|&k| class::sizes(k, &space.counts).0)
             .max()
             .unwrap_or(1);
         let classes = syevd_lwork(1..=largest, &mut lwork)?;

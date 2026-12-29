@@ -45,7 +45,7 @@ use fb_mrpt::caspt2::{
     Space, average_dm1, canonicalize, canonicalize_scratch, fock, fock_host_len, fock_scratch,
     model_dm1, model_dm1_len, model_fock, rotate, rotation,
 };
-use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::integrals::Counts;
 
 use crate::nevpt2_reference::npy;
 

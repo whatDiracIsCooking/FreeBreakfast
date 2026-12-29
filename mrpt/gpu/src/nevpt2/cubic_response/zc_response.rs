@@ -34,7 +34,7 @@ use super::super::zc::{GAP_FLOOR, ZERO_SOURCE};
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::cubic_response::zc_response::zc_response;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// // Two core orbitals, one active, no virtual; one coordinate.
 /// let f = Functional { counts: Counts { aux: 1, core: 2, act: 1, virt: 0 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };

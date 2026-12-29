@@ -36,8 +36,8 @@
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::qd_adjoint::arrays_len;
 use fb_mrpt::nevpt2::tangent::{
     qd_builders_tangent_uniform, qd_outputs_len, qd_uniform_outputs_len,

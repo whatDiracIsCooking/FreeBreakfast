@@ -41,7 +41,7 @@ const GPU0: usize = 0;
 /// use fb_mrpt::nevpt2::cubic::n_parts::n_parts_scratch;
 /// use fb_mrpt::nevpt2::cubic::rotation::rotation_scratch;
 /// use fb_mrpt::nevpt2::cubic::skeleton_second::skeleton_second_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let (device, pinned) = n_parts_scratch(&f, 9);

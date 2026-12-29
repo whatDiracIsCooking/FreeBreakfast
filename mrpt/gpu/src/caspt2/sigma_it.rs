@@ -53,8 +53,8 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
 use super::{FockBlock, Inputs};
-use crate::nevpt2::integrals::Counts;
-use crate::nevpt2::sc::Class;
+use crate::class::Class;
+use crate::integrals::Counts;
 use fb_core_gpu::device::{OP_N, OP_T};
 
 /// The pairs f_it couples, the class with the extra core hole first.
@@ -337,8 +337,8 @@ fn g_len(p: Class, q: Class, n: usize) -> usize {
 ///
 /// ```
 /// use fb_mrpt::caspt2::sigma_it::factor_len;
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Class;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Class;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// assert_eq!(factor_len((Class::Sir, Class::Sr), &counts).unwrap(), 2 * 9 * 3 * 27);
@@ -398,7 +398,7 @@ fn coupling_blocks(
 ///
 /// ```
 /// use fb_mrpt::caspt2::sigma_it::{PAIRS, scratch};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// for pair in PAIRS {
@@ -635,7 +635,7 @@ fn add(
 /// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
 /// # use fb_mrpt::caspt2::Inputs;
 /// # use fb_mrpt::caspt2::sigma_it::sigma;
-/// # use fb_mrpt::nevpt2::sc::Class;
+/// # use fb_mrpt::class::Class;
 /// # fn go(gpu: &GpuResources, inputs: &Inputs<'_>, h: Part<'_, f64>, y_sr: Part<'_, f64>,
 /// #       y_sir: Part<'_, f64>, mut s_sir: PartMut<'_, f64>, mut s_sr: PartMut<'_, f64>,
 /// #       mut work: PartMut<'_, f64>, (m_sir, m_sr): (usize, usize)) {

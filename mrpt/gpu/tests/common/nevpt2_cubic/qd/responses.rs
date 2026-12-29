@@ -70,8 +70,8 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::zc;
 
 use super::super::super::nevpt2_water::{

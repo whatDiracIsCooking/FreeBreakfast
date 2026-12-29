@@ -9,10 +9,10 @@ use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
+use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product_pool, qd_pc_uniform_hessian_product_pool, qd_sc_hessian_product_pool,
 };
-use fb_mrpt::nevpt2::intermediates::Lowerings;
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use serde_json::json;
 

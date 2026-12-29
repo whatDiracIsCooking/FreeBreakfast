@@ -41,7 +41,7 @@
 //!
 //! **Its derivatives** are over a chain, the intermediates of a pair laid
 //! one after another, each after those it reads, as the uniform solve
-//! builds a class's ([`super::pc`], "The uniform solve"):
+//! builds a class's ([`crate::nevpt2::pc`], "The uniform solve"):
 //! [`make_transition_tangent`] along a direction of the pair's inputs and
 //! [`make_transition_adjoint`] onto their bars, both over the transition
 //! rows, `A3_TRANSITION` among them, at a held ⟨I|J⟩. Every row is
@@ -105,8 +105,8 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
-use super::sc::EnergyInputs;
-use super::sc_adjoint::{
+use crate::nevpt2::sc::EnergyInputs;
+use crate::nevpt2::sc_adjoint::{
     EnergyBars, einsum_adjoint, einsum_adjoint_scratch, offsets, rows_adjoint_scratch, whole_mut,
 };
 use fb_core_gpu::device::OP_N;
@@ -212,7 +212,7 @@ pub enum Intermediate {
 
 /// What a row of an intermediate's table reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Op {
+pub(crate) enum Op {
     H1e,
     H2e,
     Dm1,
@@ -231,7 +231,7 @@ use Intermediate::{
 use Op::{Built, Delta, Dm1, Dm2, Dm3, F3ac, F3ca, H1e, H2e};
 
 /// One row: the C++'s subscripts, its operands and its scale.
-pub(super) type Row = (&'static str, &'static [Op], f64);
+pub(crate) type Row = (&'static str, &'static [Op], f64);
 
 /// A3's first row over a transition, in place of the C++'s `"ia,ip->pa"`
 /// (the module's "A transition").
@@ -241,11 +241,11 @@ const A3_TRANSITION: Row = ("ia,pi->pa", &[H1e, Built(Hdm1)], 1.0);
 /// before, the rows summed into the zeroed `n_act⁴` fdm2, and the add, a
 /// string whose output names one letter twice (`"prab->pirabi"`:
 /// `out[p, i, r, a, b, i] += α fdm2[p, r, a, b]`), at its scale.
-pub(super) type Slice = (usize, &'static [Row], &'static str, f64);
+pub(crate) type Slice = (usize, &'static [Row], &'static str, f64);
 
 impl Intermediate {
     /// Its rows, the C++'s calls in order.
-    pub(super) fn rows(self) -> &'static [Row] {
+    pub(crate) fn rows(self) -> &'static [Row] {
         match self {
             Hdm1 => &[("ij->ij", &[Delta], 2.0), ("ji->ij", &[Dm1], -1.0)],
             A3 => &[
@@ -401,7 +401,7 @@ impl Intermediate {
     /// Its slice-adds, the C++'s `diag_a16`, `diag_a22a` and `diag_a22b`
     /// (`a16[:, i, :, :, :, i] += fdm2`, and a22's two), each a permute
     /// into a strided block of the intermediate, one an active index.
-    pub(super) fn slices(self) -> &'static [Slice] {
+    pub(crate) fn slices(self) -> &'static [Slice] {
         match self {
             A16 => &[(
                 7,
@@ -437,7 +437,7 @@ impl Intermediate {
     /// Its rank: every axis is `n_act` long.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::intermediates::Intermediate;
+    /// use fb_mrpt::intermediates::Intermediate;
     ///
     /// assert_eq!(Intermediate::A3.rank(), 2);
     /// assert_eq!(Intermediate::Hdm3.rank(), 6);
@@ -458,7 +458,7 @@ impl Intermediate {
     /// takes, or a slice-add's fdm2, `n_act⁴`, and the most of its rows'.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::intermediates::Intermediate;
+    /// use fb_mrpt::intermediates::Intermediate;
     ///
     /// // a16's slice-add holds its fdm2 beside its rows' scratch.
     /// assert!(Intermediate::A16.scratch(3).unwrap() >= 3usize.pow(4));
@@ -994,7 +994,7 @@ fn diagonal(
 
 /// (J, I)'s f3ca by [`reversed_f3`]: (I, J)'s f3ac permuted, then the
 /// commutators' rows over (I, J)'s dm3, `eri` named [`H2e`].
-pub(super) const F3CA_REVERSED: &[Row] = &[
+pub(crate) const F3CA_REVERSED: &[Row] = &[
     ("srqput->pqrstu", &[F3ac], 1.0),
     ("kiuk,srqpit->pqrstu", &[H2e, Dm3], 1.0),
     ("ktuj,srqpjk->pqrstu", &[H2e, Dm3], -1.0),
@@ -1010,7 +1010,7 @@ pub(super) const F3CA_REVERSED: &[Row] = &[
 
 /// (J, I)'s f3ac by [`reversed_f3`], as [`F3CA_REVERSED`] from (I, J)'s
 /// f3ca.
-pub(super) const F3AC_REVERSED: &[Row] = &[
+pub(crate) const F3AC_REVERSED: &[Row] = &[
     ("srqput->pqrstu", &[F3ca], 1.0),
     ("ukjt,srqpkj->pqrstu", &[H2e, Dm3], 1.0),
     ("ijjt,srqpui->pqrstu", &[H2e, Dm3], -1.0),
@@ -1112,7 +1112,7 @@ pub fn reversed_f3_scratch(n_act: usize) -> Result<usize> {
 }
 
 /// The input terms and the output term of `spec`, `"ab,bc->ac"`.
-pub(super) fn terms(spec: &str) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
+pub(crate) fn terms(spec: &str) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
     let fail = |why: &str| Error::config(format!("einsum {spec}: {why}"));
     let (ins, out) = spec.split_once("->").ok_or_else(|| fail("no `->`"))?;
     let ins: Vec<Vec<u8>> = ins.split(',').map(|t| t.bytes().collect()).collect();
@@ -1210,7 +1210,7 @@ struct Lowered {
     "the output is its extents' length"
 )]
 #[track_caller]
-pub(super) fn einsum(
+pub(crate) fn einsum(
     gpu: &GpuResources,
     spec: &str,
     operands: &[(Part<'_, f64>, &[usize])],
@@ -1248,7 +1248,7 @@ pub(super) fn einsum(
 ///
 /// # Errors
 /// `InvalidConfig` for a string the lowering refuses.
-pub(super) fn einsum_scratch(spec: &str, dims: &[&[usize]], out: &[usize]) -> Result<usize> {
+pub(crate) fn einsum_scratch(spec: &str, dims: &[&[usize]], out: &[usize]) -> Result<usize> {
     let need = lowering(spec, dims, out)?.need;
     Ok(need.tmp + need.work)
 }
@@ -1673,7 +1673,7 @@ impl Device<'_, '_> {
     reason = "the operands, the identity, the scale and the two tenants"
 )]
 #[track_caller]
-pub(super) fn quadratic(
+pub(crate) fn quadratic(
     gpu: &GpuResources,
     spec: &str,
     operands: &[(Part<'_, f64>, &[usize])],
@@ -1746,7 +1746,7 @@ pub(super) fn quadratic(
 ///
 /// # Errors
 /// `InvalidConfig` for a string `quadratic` refuses.
-pub(super) fn quadratic_scratch(spec: &str, dims: &[&[usize]]) -> Result<usize> {
+pub(crate) fn quadratic_scratch(spec: &str, dims: &[&[usize]]) -> Result<usize> {
     Quadratic::new(spec, dims).map(|q| q.need)
 }
 

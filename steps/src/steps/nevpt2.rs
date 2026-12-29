@@ -24,8 +24,8 @@ use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_mrpt::nevpt2::integrals::{Counts, mo_blocks_least};
-use fb_mrpt::nevpt2::intermediates::Lowerings;
+use fb_mrpt::integrals::{Counts, mo_blocks_least};
+use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::state::{QdResults, Reference, Results};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -48,7 +48,7 @@ use tenants::{layout, reference, space};
 /// and the virtuals canonicalized over it
 /// ([`fb_mcscf::canonical::canonicalize`], the active orbitals untouched),
 /// the one-electron blocks of F^I in those orbitals, the MO blocks of B
-/// over them ([`fb_mrpt::nevpt2::integrals::mo_blocks`], no (Q|vv)
+/// over them ([`fb_mrpt::integrals::mo_blocks`], no (Q|vv)
 /// block) and h2e, dm2 as ⟨E_pq E_rs⟩, dm3, f3ca and f3ac by
 /// [`fb_ci::rdm::rdm3`] (folded at `N_α = N_β`, [`Reference::parity_of`]),
 /// and `[nevpt2] contraction`'s eight classes
@@ -83,7 +83,7 @@ pub struct Nevpt2Output {
     /// Root r's correlation energy, the eight classes' sum.
     correlation: HeapBuf<f64>,
     /// Root r's class k's energy at `8 r + k`, in
-    /// [`Class::ALL`](fb_mrpt::nevpt2::sc::Class::ALL)'s order.
+    /// [`Class::ALL`](fb_mrpt::class::Class::ALL)'s order.
     classes: HeapBuf<f64>,
     /// SC's norms, in `classes`' layout; 0 under PC.
     norms: HeapBuf<f64>,
@@ -133,7 +133,7 @@ impl Nevpt2Output {
     }
 
     /// Root `r`'s eight class energies, hartree, in
-    /// [`Class::ALL`](fb_mrpt::nevpt2::sc::Class::ALL)'s order.
+    /// [`Class::ALL`](fb_mrpt::class::Class::ALL)'s order.
     #[must_use]
     pub fn class_energies(&self, r: usize) -> &[f64] {
         &self.classes[8 * r..8 * (r + 1)]

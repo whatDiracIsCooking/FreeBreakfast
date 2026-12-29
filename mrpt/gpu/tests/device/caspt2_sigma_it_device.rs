@@ -44,8 +44,8 @@ use fb_mrpt::caspt2::classes::{
     Paired, block_scratch, class_block, class_energy, class_scratch, paired,
 };
 use fb_mrpt::caspt2::sigma_it::{PAIRS, factor, factor_len, scratch, sigma};
-use fb_mrpt::nevpt2::integrals::Counts;
-use fb_mrpt::nevpt2::sc::{Batch, Class};
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::Counts;
 
 use crate::caspt2_fixture::{CASES, Case, OnCard, ledger, read, relabel};
 use crate::nevpt2_reference::npy;

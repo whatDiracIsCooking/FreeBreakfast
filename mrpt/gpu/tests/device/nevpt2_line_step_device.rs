@@ -36,8 +36,8 @@ use std::time::Instant;
 use common::{fd, qd_point};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::device::GpuResources;
-use fb_mrpt::nevpt2::integrals::Counts;
-use fb_mrpt::nevpt2::sc::{Batch, Class};
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::Counts;
 
 use super::nevpt2_qd_second_device::Call;
 use super::{

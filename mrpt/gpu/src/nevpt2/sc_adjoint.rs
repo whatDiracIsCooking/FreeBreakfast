@@ -25,7 +25,7 @@
 //! `A_k` swapping roles: `Ā_k += α spec'(ō, A_j≠k)`, `spec'` the string
 //! with `out`'s letters first and `A_k`'s as the output, run by the same
 //! lowering onto `fb_recipes::einsum` the forward's are
-//! ([`super::intermediates`], "The einsum"). A letter `A_k` names twice
+//! ([`crate::intermediates`], "The einsum"). A letter `A_k` names twice
 //! and no other term reads is a trace: its bar is the contraction over the
 //! letters the others read, scattered onto the diagonal by an outer
 //! product with δ, the second occurrence a fresh letter. A letter `A_k`
@@ -73,7 +73,7 @@
 //! through its permute.
 //!
 //! **The intermediates backwards** last, the last built first: each row of
-//! each one's table ([`super::intermediates`]) taken against its bar by
+//! each one's table ([`crate::intermediates`]) taken against its bar by
 //! the einsum's adjoint onto `h1e`'s, `h2e`'s, the RDMs', f3ca's, f3ac's
 //! and the intermediates' it reads, so a bar is whole before its own rows
 //! run. **A slice-add** (a16's `"prab->pirabi"`, a22's two) is linear in
@@ -110,16 +110,17 @@ use fb_core_gpu::{scope, turn_read};
 use fb_recipes::divide_t1;
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{BlockSource, Counts, ExtBlock, LambdaTarget, slab, slab_adjoint};
-use super::intermediates::{
-    Intermediate, Op, Row, einsum, einsum_scratch, make, quadratic, quadratic_scratch, terms,
-};
 use super::qd::{eight, states};
 use super::sc::{
-    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Plan, Src, Term,
-    builds, class_energies_scratch, class_energy_into, extent, fit, h_terms, h1e_v_dims,
-    norm_builds, norm_terms, one_function, perturbers, reads_state, slab_dims, slabs, src_dims,
-    table_count, walked, whole_count, without_overlap,
+    ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Plan, Src, Term, builds,
+    class_energies_scratch, class_energy_into, extent, fit, h_terms, h1e_v_dims, norm_builds,
+    norm_terms, one_function, perturbers, reads_state, slab_dims, slabs, src_dims, table_count,
+    walked, whole_count, without_overlap,
+};
+use crate::class::{Batch, Class};
+use crate::integrals::{BlockSource, Counts, ExtBlock, LambdaTarget, slab, slab_adjoint};
+use crate::intermediates::{
+    Intermediate, Op, Row, einsum, einsum_scratch, make, quadratic, quadratic_scratch, terms,
 };
 
 /// The bars on one state's [`EnergyInputs`], each the field's layout and
@@ -163,8 +164,8 @@ pub struct EnergyBars<'a> {
 /// multipliers beside them, and what the one-function test reads.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::{Batch, Class};
 /// use fb_mrpt::nevpt2::sc_adjoint::adjoint_scratch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -799,8 +800,8 @@ where
 /// [`adjoint_scratch`], since each class takes the one scratch in turn.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::{Batch, Class};
 /// use fb_mrpt::nevpt2::sc_adjoint::{adjoint_scratch, class_energies_adjoint_scratch};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -865,8 +866,8 @@ pub fn class_energies_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// kets' forward walks', [`class_energies_scratch`]'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 /// use fb_mrpt::nevpt2::sc_adjoint::{
 ///     class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint_scratch,
 /// };
@@ -895,8 +896,8 @@ pub fn sc_effective_hamiltonian_adjoint_scratch(
 /// [`sc_effective_hamiltonian_adjoint_scratch`]'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 /// use fb_mrpt::nevpt2::sc_adjoint::{
 ///     sc_effective_hamiltonian_adjoint_scratch, sc_effective_hamiltonian_adjoint_seeds_scratch,
 /// };
@@ -945,9 +946,10 @@ pub(super) fn transition_len(n: usize) -> usize {
 /// so one span serves both walks.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd::sc_effective_hamiltonian_host;
-/// use fb_mrpt::nevpt2::sc::{Class, perturbers};
+/// use fb_mrpt::class::Class;
+/// use fb_mrpt::nevpt2::sc::perturbers;
 /// use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -1018,8 +1020,9 @@ pub fn sc_effective_hamiltonian_adjoint_seeds_host(
 /// use fb_core::error_handling::Result;
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::GpuResources;
-/// use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
-/// use fb_mrpt::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
+/// use fb_mrpt::integrals::{Counts, MoBlocks};
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
 /// use fb_mrpt::nevpt2::sc_adjoint::{EnergyBars, sc_effective_hamiltonian_adjoint};
 ///
 /// // A state's energy at W = u uᵀ: each pair's bars kept as they come.
@@ -2764,13 +2767,13 @@ fn earlier<'a>(
 }
 
 /// The whole of `of`, to write, borrowed for the call at hand.
-pub(super) fn whole_mut<'s>(of: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
+pub(crate) fn whole_mut<'s>(of: &'s mut PartMut<'_, f64>) -> PartMut<'s, f64> {
     let len = of.len();
     part_mut(of, 0, len)
 }
 
 /// Each of `lens`' runs' offset, laid one after another.
-pub(super) fn offsets(lens: &[usize]) -> Vec<usize> {
+pub(crate) fn offsets(lens: &[usize]) -> Vec<usize> {
     lens.iter()
         .scan(0, |at, &l| {
             *at += l;
@@ -2918,7 +2921,7 @@ fn gather(add: &str) -> Result<String> {
 /// The doubles of scratch [`builds_adjoint`] takes for `which`'s rows, or
 /// a slice-add's fdm2 bar, `n_act⁴`, and the most of its gather and its
 /// rows'.
-pub(super) fn rows_adjoint_scratch(which: Intermediate, n: usize) -> Result<usize> {
+pub(crate) fn rows_adjoint_scratch(which: Intermediate, n: usize) -> Result<usize> {
     let all = [n; 6];
     let rows_most = |rows: &[Row]| -> Result<usize> {
         let mut most = 0;
@@ -3047,7 +3050,7 @@ fn letter_dims(letters: &[u8], ins: &[Vec<u8>], dims: &[&[usize]]) -> Vec<usize>
     reason = "the term, its operand, the bars and the scratch"
 )]
 #[track_caller]
-pub(super) fn einsum_adjoint(
+pub(crate) fn einsum_adjoint(
     gpu: &GpuResources,
     spec: &str,
     operands: &[(Part<'_, f64>, &[usize])],
@@ -3118,7 +3121,7 @@ pub(super) fn einsum_adjoint(
 }
 
 /// The doubles of scratch [`einsum_adjoint`] takes for operand `k`'s bar.
-pub(super) fn einsum_adjoint_scratch(
+pub(crate) fn einsum_adjoint_scratch(
     spec: &str,
     dims: &[&[usize]],
     k: usize,

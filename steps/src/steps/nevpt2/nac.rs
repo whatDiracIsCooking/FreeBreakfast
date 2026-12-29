@@ -29,7 +29,7 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_mrpt::nevpt2::intermediates::Lowerings;
+use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::nac::coupling;
 use serde::{Deserialize, Serialize};
 

@@ -116,7 +116,7 @@ over the aux index, then one `fb_recipes::einsum::permute` into the slab
 from the caller's scratch; Sijrs's gemm writes its slab. h2e[t,u,v,w] =
 (tv|uw) is the same build over B_aa × B_aa, `n_act⁴`, the same array
 read column-major. The C++ README's slab table, with the C layout and
-the axes, is `fb_mrpt::nevpt2::integrals`' rustdoc's.
+the axes, is `fb_mrpt::integrals`' rustdoc's.
 
 **The RDMs** are PySCF's, row-major, over the active orbitals: dm1 = γ,
 dm2 = ⟨E_pq E_rs⟩ = Γ_pqrs + δ_qr γ_ps (`make_dm123`'s, from `rdm12`'s Γ,
@@ -491,7 +491,7 @@ scratch layout ([`memory.md`](memory.md), "Step scratch"):
 
 | Held on gpu0 | Size |
 |---|---|
-| The MO blocks | n_aux (n_act² + n_core n_act + n_virt n_act), n_core the correlated core: B_aa, B_ca and B_va whole. B_cv and B_vc stay on the pinned host end the transform leaves B_cv on (n_aux n_core n_virt, pinned). The walks stream them through two slots, a run of X's rows and a tile of Y's at a time; the two slots are together the tile cap (`tile_mib`), and each holds its block whole where the block is under half of it (`fb_mrpt::nevpt2::integrals::Streamed`) |
+| The MO blocks | n_aux (n_act² + n_core n_act + n_virt n_act), n_core the correlated core: B_aa, B_ca and B_va whole. B_cv and B_vc stay on the pinned host end the transform leaves B_cv on (n_aux n_core n_virt, pinned). The walks stream them through two slots, a run of X's rows and a tile of Y's at a time; the two slots are together the tile cap (`tile_mib`), and each holds its block whole where the block is under half of it (`fb_mrpt::integrals::Streamed`) |
 | h2e | n_act⁴ |
 | The one-electron blocks, F, R and C_r | a few n_mo² and n_ao n_mo, and the canonicalization's `syevd` work |
 | dm1, dm2; dm3, f3ca, f3ac | n_act², n_act⁴; n_act⁶ each |

@@ -212,11 +212,11 @@ use super::adjoint::{
     BMo, BPieces, BRead, Built, Functional, LambdaAt, LambdaMo, WalkOnto, lent, orbital_source,
     other_target, reverse, sc_adjoint_streamed, source,
 };
-use super::integrals::{Streamed, StreamedBars};
 use super::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 use super::sc::{ClassEnergies, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
 use super::zc;
+use crate::integrals::{Streamed, StreamedBars};
 use fb_mcscf::coupled;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient::split_pairs;
@@ -565,7 +565,7 @@ impl Spans {
     /// [`qd_adjoint::streamed_scratch`]'s) at the `parity` the roots will
     /// declare to the builders, without Λ's device
     /// symmetrization copy, and the walk's stage is laid beside them: four
-    /// slots of `fb_mrpt::nevpt2::integrals::streamed_scratch`'s doubles
+    /// slots of `fb_mrpt::integrals::streamed_scratch`'s doubles
     /// on gpu0 and two pinned, the walk's B_cv and B_vc coming up through
     /// the first two and the first end from B's host end, and its bars on
     /// them going down through the last two and the second onto Λ's host
@@ -707,7 +707,7 @@ impl Spans {
                 // Each seed's bar sub-slot holds a row of B_cv's and B_vc's.
                 let c = &f.counts;
                 let row = seeds * c.aux * c.core.max(c.virt);
-                let slot = super::integrals::streamed_scratch(c, f.tile_bytes).max(row);
+                let slot = crate::integrals::streamed_scratch(c, f.tile_bytes).max(row);
                 (
                     device.span(4 * slot),
                     [pinned.span(slot), pinned.span(slot)],
@@ -1701,7 +1701,7 @@ impl<'a> Tenants<'a> {
         // inputs to the same values, which keeps its note.
         let note = (self.forward.take()).filter(|was| was.held && was.at == at);
         let stage = self.stage.as_mut().ok_or_else(not_streamed)?;
-        let slot = super::integrals::streamed_scratch(&f.counts, f.tile_bytes);
+        let slot = crate::integrals::streamed_scratch(&f.counts, f.tile_bytes);
         let mut slots = part_mut(&mut stage.slots, 0, 4 * slot);
         let [first, second] = &mut stage.ends;
         let len = weights.len() * self.dim;

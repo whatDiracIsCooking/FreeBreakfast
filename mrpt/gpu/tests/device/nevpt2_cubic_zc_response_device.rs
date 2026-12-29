@@ -26,10 +26,10 @@
 )]
 
 use fb_core::error_handling::ErrorKind;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mrpt::nevpt2::cubic_response::zc_response::zc_response;
 use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
-use fb_mrpt::nevpt2::integrals::Counts;
 
 use crate::common;
 

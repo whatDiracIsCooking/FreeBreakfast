@@ -17,11 +17,11 @@ use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Dynamic;
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::{BlockSource, Counts};
 use fb_mrpt::nevpt2::adjoint::{BRead, Functional};
-use fb_mrpt::nevpt2::integrals::{BlockSource, Counts};
 use fb_mrpt::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mrpt::nevpt2::qd_adjoint::{self, QdAdjoint, QdBuilt};
-use fb_mrpt::nevpt2::sc::Batch;
 use fb_mrpt::nevpt2::{nac, qd};
 
 use super::qd::seeds::{self, LambdaEnd};

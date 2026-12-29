@@ -25,7 +25,7 @@ holds, and the issue's PR amends the page if the code proves it wrong.
 | Question | Decision | Why |
 |---|---|---|
 | Which crate | A module of `fb-mrpt`, `fb_mrpt::caspt2` (`mrpt/gpu/src/caspt2/`), safe Rust: it launches no kernel of its own. The RDMs are `fb-ci`'s (`fb_ci::rdm`); the permute, the pairwise contraction and the denominator divide are `fb-recipes`' | The link footprint, `unsafe` status and dependents of `fb_mrpt::nevpt2`, whose integrals and metrics it reads, so no crate boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
-| What it reuses | `fb_mrpt::nevpt2::integrals` (B's MO blocks, the external slabs), PC-NEVPT2's class metrics S, its one-body S₁ and its right-hand sides b_t, and its class solve with K replaced, each under its own name; nothing copied | A class's internally contracted span is PC-NEVPT2's, so its metric and ⟨Ω\|H\|0⟩ are too; only H0 differs ("The classes") |
+| What it reuses | `fb_mrpt::integrals` (B's MO blocks, the external slabs), PC-NEVPT2's class metrics S, its one-body S₁ and its right-hand sides b_t, and its class solve with K replaced, each under its own name; nothing copied | A class's internally contracted span is PC-NEVPT2's, so its metric and ⟨Ω\|H\|0⟩ are too; only H0 differs ("The classes") |
 | Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; `[eri] mode = "conventional"` refused when the config is read | Every correlated method uses the ERI of the preceding SCF ([`mp2.md`](mp2.md), "The energy") |
 | Where it runs | gpu0, the manager's J/K calls and transforms aside; not split | The amplitudes are resident on one card ("Where it runs and what it holds") |
 | Which contraction | Fully internally contracted, single-state single-reference: each state, each rotated state in the multistate forms, has its own first-order space | The standard CASPT2 (Andersson, Malmqvist, Roos), and the one OpenMolcas computes, the outside comparison's |
@@ -39,7 +39,7 @@ holds, and the issue's PR amends the page if the code proves it wrong.
 | A RAS reference | `[caspt2]` beside a `[rasci]` or a `[rasscf]`, the same eight classes over the RAS root, **the internal space omitted**: no function is built for the CAS-sector determinants outside the RAS space ("The four references") | OpenMolcas's RASPT2, which omits it; what it is worth is reported, not built (−9.4e-5 to −1.9e-3 hartree on the prototype's cases, its least denominator 0.25, no intruder) |
 | A core-excited reference | `min_holes` above 0: the class functions that refill the core, those whose determinants have fewer than `min_holes` holes in RAS1, are **projected out** of the first-order space ("The classes") | The CI has no element between the core-open and the core-full determinants, so the first-order space has none either. Kept, they move an averaged root by 0.4 to 1.4 millihartree and are intruders at IPEA 0.25, down to 0.0025 hartree (`experimental/ras/hexs`, its README's "The verdict"). OpenMolcas keeps them: its CASPT2 does not know of HEXS |
 | What is built | The energy alone; no reverse pass or tangent | The shapes a gradient reads are kept ("What a gradient will read") |
-| Layouts | Row-major, the last index fastest, everywhere | The tree's tensor convention, and `nevpt2::integrals`' |
+| Layouts | Row-major, the last index fastest, everywhere | The tree's tensor convention, and `fb_mrpt::integrals`' |
 
 ## The module and its edges
 
@@ -92,7 +92,7 @@ whose step builds that (h, B) once, Cᵀ h C by two gemms and B by one
 The class names are PySCF's, whose r and s are virtuals. **The orbital
 order** is the CASSCF's: core, active, virtual
 ([`casscf.md`](casscf.md), "Orbitals, pairs and conventions"). **B's
-blocks and the slabs** are `nevpt2::integrals`' ([`nevpt2.md`](nevpt2.md),
+blocks and the slabs** are `fb_mrpt::integrals`' ([`nevpt2.md`](nevpt2.md),
 "Conventions and layouts"), the external Fock diagonals host slices.
 
 **The generalized Fock** of a density D (one root's γ, or Σ_I w_I γ_I)

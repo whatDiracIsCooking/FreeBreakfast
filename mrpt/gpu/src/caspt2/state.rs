@@ -67,7 +67,7 @@ use super::{
     block_diagonal, canonicalize, canonicalize_scratch, fock, fock_host_len, fock_scratch, solve,
     solve_scratch,
 };
-use crate::nevpt2::integrals::MoBlocks;
+use crate::integrals::MoBlocks;
 use fb_core_gpu::device::{OP_N, OP_T};
 use fb_mcscf::{casci, ras};
 

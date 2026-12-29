@@ -67,12 +67,13 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Spa
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::{download_at, upload_at};
+use fb_mrpt::class::Class;
 use fb_mrpt::nevpt2::adjoint::sc_energy;
 use fb_mrpt::nevpt2::hessian::{breaking_pairs, sc_product_terms, sc_product_terms_scratch};
 use fb_mrpt::nevpt2::hessian_product::{
     product_len, sc_hessian_product, sc_hessian_product_scratch,
 };
-use fb_mrpt::nevpt2::sc::{Class, ClassEnergies};
+use fb_mrpt::nevpt2::sc::ClassEnergies;
 use fb_mrpt::nevpt2::sc_hvp::{EmptyReport, POPULATED};
 
 use crate::common;

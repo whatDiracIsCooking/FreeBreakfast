@@ -39,7 +39,7 @@ use fb_mrpt::caspt2::{
     Canonical, FockBlock, Space, canonicalize, canonicalize_scratch, fock, fock_host_len,
     fock_scratch,
 };
-use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::integrals::Counts;
 use fb_recipes::einsum::Block;
 
 use crate::caspt2_fixture::{CASES, manifest, read};

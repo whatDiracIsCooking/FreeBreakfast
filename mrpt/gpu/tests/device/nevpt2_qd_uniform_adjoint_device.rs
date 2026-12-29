@@ -60,8 +60,9 @@ use fb_core::error_handling::Result;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::pc::{self, uniform_scratch};
 use fb_mrpt::nevpt2::pc_adjoint::uniform_adjoint_scratch;
 use fb_mrpt::nevpt2::qd::pc_effective_hamiltonian_uniform;
@@ -69,7 +70,6 @@ use fb_mrpt::nevpt2::qd_adjoint::{
     QdAdjoint, active_hamiltonian, arrays_len, builders, pc_effective_hamiltonian_uniform_adjoint,
     qd_adjoint_uniform_streamed, streamed_lens, uniform_f3s, uniform_streamed_scratch,
 };
-use fb_mrpt::nevpt2::sc::Batch;
 
 use crate::common::qd_point::rotation;
 use crate::common::qd_point::{OnCard, Point, RDMS, SHARED, case_dir, ledger, must};
@@ -412,7 +412,7 @@ fn e_w_bars(at: std::ops::Range<usize>) {
         let (dev, pinned) =
             uniform_streamed_scratch(&f, n, (n_det, Parity::None), (walk_dev, walk_pinned))
                 .unwrap();
-        let slot = fb_mrpt::nevpt2::integrals::streamed_scratch(&counts, f.tile_bytes);
+        let slot = fb_mrpt::integrals::streamed_scratch(&counts, f.tile_bytes);
         let (qa, qb) = streamed_lens(&f, n);
         let adjoint = |w: &[f64]| -> Result<Adjoint> {
             let at_dev: [DeviceBuf<f64>; 2] =

@@ -301,16 +301,17 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::turn_read;
 
-use super::integrals::{Counts, MoBlocks};
-use super::pc::{Poles, dispatch, frame, n1, relative_cut, shares, sizes, stack, tuples};
+use super::pc::{Poles, dispatch, frame, relative_cut, stack};
 use super::pc_adjoint::{
     Held, HeldField, HeldPool, Pooled, Report as Lender, Rows, adjoint_scratch, class_matrices,
     class_matrices_scratch, couplings_walk, matrices_len, pc_effective_hamiltonian_adjoint_scratch,
     transition_matrices_len, uniform_adjoint_scratch, uniform_walk,
 };
-use super::sc::{Batch, Class, EnergyInputs};
+use super::sc::EnergyInputs;
 use super::sc_adjoint::EnergyBars;
 use super::sc_hvp::{LINE, STEP_DIVISOR, line_step, metric_step, moved, shift, shifted_lens};
+use crate::class::{Batch, Class, n1, shares, sizes, tuples};
+use crate::integrals::{Counts, MoBlocks};
 
 /// The classes [`class_energy_hvp_at`] takes: every class with a solve.
 const TAKEN: [Class; 7] = [
@@ -346,10 +347,10 @@ pub enum Rotation {
 /// S₁'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_adjoint::adjoint_scratch;
 /// use fb_mrpt::nevpt2::pc_hvp::hvp_scratch;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::class::{Batch, Class};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (reverse, _) = adjoint_scratch(Class::Srs, &counts, Batch::Budget, 64).unwrap();
@@ -374,9 +375,9 @@ pub fn hvp_scratch(
 /// [`pc_effective_hamiltonian_adjoint_scratch`]'s at `bras + 1` states.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_hvp::{couplings_hvp_scratch, hvp_scratch};
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::class::{Batch, Class};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let one = hvp_scratch(Class::Sr, &counts, Batch::Budget, 64).unwrap();
@@ -1347,10 +1348,10 @@ where
 /// [`uniform_adjoint_scratch`]'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_adjoint::uniform_adjoint_scratch;
 /// use fb_mrpt::nevpt2::pc_hvp::uniform_hvp_scratch;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::class::Batch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (reverse, pinned) = uniform_adjoint_scratch(&counts, 2, Batch::Width(0), 64).unwrap();

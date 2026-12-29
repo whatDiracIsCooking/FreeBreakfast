@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::integrals`' adjoints onto Λ on GPU 0 (tier 4), over
+//! `fb_mrpt::integrals`' adjoints onto Λ on GPU 0 (tier 4), over
 //! a random B in Λ's layout, `n_aux × n_mo × n_mo`, and random bars, in
 //! two frames: one frozen orbital before the correlated frame, and none.
 //! The five blocks are B's at the frame's corners, B_vc read from the
@@ -32,7 +32,7 @@ use fb_core::testing::relative_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part};
 use fb_core_gpu::testing::{download, upload};
-use fb_mrpt::nevpt2::integrals::{
+use fb_mrpt::integrals::{
     Counts, ExtBlock, MoBlocks, h2e, h2e_adjoint, h2e_scratch, mo_blocks_adjoint, slab,
     slab_adjoint,
 };

@@ -24,6 +24,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::resolved;
 use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms, third_derivative};
+use fb_mrpt::class::Batch;
 use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian::{
     degenerate_scratch, rotation_scratch, sc_product_terms_direction, sc_product_terms_scratch,
@@ -33,7 +34,6 @@ use fb_mrpt::nevpt2::hessian_product::{
     qd_pc_uniform_hessian_product_scratch, qd_sc_hessian_product_scratch,
 };
 use fb_mrpt::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
-use fb_mrpt::nevpt2::sc::Batch;
 
 use super::product::{Pc, directions};
 use super::qd::{self, QdTenants};

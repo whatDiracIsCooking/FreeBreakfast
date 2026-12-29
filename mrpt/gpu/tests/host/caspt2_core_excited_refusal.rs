@@ -8,7 +8,7 @@ use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core_gpu::budget::Layout;
 use fb_mcscf::ras::Spec;
 use fb_mrpt::caspt2::{Space, multistate, state};
-use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::integrals::Counts;
 
 /// Both bodies' spans over six electrons in `ras = [1, 4, 0]` with
 /// `holes` in RAS1.

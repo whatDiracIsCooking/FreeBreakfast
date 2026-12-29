@@ -28,10 +28,10 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::zvector::BlockSpans;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mrpt::nevpt2::cubic_response::solve::{Responses, solve, solve_scratch};
 use fb_mrpt::nevpt2::cubic_response::source::{Source, source};
-use fb_mrpt::nevpt2::integrals::Counts;
 
 use crate::common;
 

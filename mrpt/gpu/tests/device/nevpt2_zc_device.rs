@@ -87,8 +87,8 @@ use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 use fb_mcscf::canonical;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{BMo, BPieces, BRead, Functional, TILE_BYTES, orbital_source};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::zc;
 
 use crate::common;

@@ -81,7 +81,7 @@ fn ci_grams_len(k: usize, roots: usize) -> usize {
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::cubic::rotation::rotation_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let grams = 2 * 4 + 3 * 3 * 4 + 2 * 36;

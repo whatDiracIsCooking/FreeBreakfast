@@ -137,7 +137,7 @@ roles, so no derivative is written by hand; a trace is an einsum with a δ
 operand that takes no bar.
 
 **The walks and (tu|vw)'s builder add onto a Λ target**
-(`fb_mrpt::nevpt2::integrals::LambdaTarget`), each class walk generic
+(`fb_mrpt::integrals::LambdaTarget`), each class walk generic
 over it: the whole Λ, its bars at the correlated frame's corners, or the
 block bars, `[x][y][Q]` over the frame, B_aa's, B_ca's, B_va's and B_cv's
 (with a frozen core the tails of the builders' B_ca and B_cv bars, which
@@ -973,7 +973,7 @@ function of the counts declared in `mem_budget`'s scratch layout:
 
 | Step | On gpu0 | On the host |
 |---|---|---|
-| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's four stage slots and their two pinned ends, B_cv's and B_vc's rows coming up from B's host end through two and the walk's bars on them going down onto Λ's host rows through the other two, a run of their rows at a time (`fb_mrpt::nevpt2::lagrangian::Spans::streamed`, `fb_mrpt::nevpt2::integrals::StreamedBars`): no `n_aux n_core n_virt` run on gpu0; a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; B_aa's, B_ca's and B_va's bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end, its corners and B whole on gpu0 too under two claims (below); Λ, `n_aux n_mo²` a seed, in the `Output`, the rows past its two claims' (on gpu0, below); h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
+| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's four stage slots and their two pinned ends, B_cv's and B_vc's rows coming up from B's host end through two and the walk's bars on them going down onto Λ's host rows through the other two, a run of their rows at a time (`fb_mrpt::nevpt2::lagrangian::Spans::streamed`, `fb_mrpt::integrals::StreamedBars`): no `n_aux n_core n_virt` run on gpu0; a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; B_aa's, B_ca's and B_va's bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end, its corners and B whole on gpu0 too under two claims (below); Λ, `n_aux n_mo²` a seed, in the `Output`, the rows past its two claims' (on gpu0, below); h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
 | `df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
 
 **B in the MO basis is on its host end, its rows resident where granted**
@@ -1031,7 +1031,7 @@ of its orbital columns where it lies. Another step's pair loop
 (`layout_past`'s caller, the Hessian's) keeps Λ whole on gpu0, through
 the whole-Λ forms (`sc_adjoint`, `qd_adjoint`, `Tenants::lagrangian`, the
 `(Λ, frozen)` target).
-**Λ by its rows** (`fb_mrpt::nevpt2::integrals::LambdaRows`): the
+**Λ by its rows** (`fb_mrpt::integrals::LambdaRows`): the
 host Λ's writers take it with its leading orbital rows on gpu0 in up to
 two device pieces, rows `[0, k1)` and then `[k1, k1 + k2)`, and the rest
 on the host, the host buffer Λ's whole length with its device rows never

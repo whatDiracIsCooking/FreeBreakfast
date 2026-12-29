@@ -55,11 +55,12 @@ use fb_core::error_handling::Result;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut, syevd_lwork};
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mrpt::nevpt2::hessian_product::{
     qd_uniform_adjoint_tangent, qd_uniform_adjoint_tangent_scratch,
 };
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{Held, HeldPool, uniform_adjoint_scratch, uniform_class_walk};
 use fb_mrpt::nevpt2::qd_adjoint::{
@@ -70,7 +71,7 @@ use fb_mrpt::nevpt2::qd_hvp::{
     pc_effective_hamiltonian_uniform_hvp, pc_effective_hamiltonian_uniform_hvp_pool,
     pc_effective_hamiltonian_uniform_hvp_scratch,
 };
-use fb_mrpt::nevpt2::sc::{Batch, Class, EnergyInputs};
+use fb_mrpt::nevpt2::sc::EnergyInputs;
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 use fb_mrpt::nevpt2::tangent::qd_uniform_outputs_len;
 
@@ -559,7 +560,7 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
     let streamed = |h: &[f64], b: &[f64], c: &[f64]| -> Result<(Vec<pc::ClassEnergies>, Adjoint)> {
         let (dev, pinned) =
             uniform_streamed_scratch(&f, n, (n_det, Parity::None), (walk_dev, walk_pinned))?;
-        let slot = fb_mrpt::nevpt2::integrals::streamed_scratch(&counts, f.tile_bytes);
+        let slot = fb_mrpt::integrals::streamed_scratch(&counts, f.tile_bytes);
         let (qa, qb) = streamed_lens(&f, n);
         let at_dev: [DeviceBuf<f64>; 2] = [h, c].map(|x| upload(&budget, 0, stream, x).unwrap());
         let mut b_end = Some(budget.pinned::<f64>(0, bq));

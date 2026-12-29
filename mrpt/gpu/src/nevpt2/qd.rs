@@ -68,12 +68,13 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part};
 
-use super::integrals::{BlockSource, Counts};
 use super::pc;
 use super::sc::{
-    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, class_energies_nearest, nearer,
-    perturbers, transition_norms,
+    ClassEnergies, ClassEnergy, EnergyInputs, class_energies_nearest, nearer, perturbers,
+    transition_norms,
 };
+use crate::class::{self, Batch, Class};
+use crate::integrals::{BlockSource, Counts};
 
 /// The couplings of `pairs`, n × n entries row-major over the MO blocks
 /// `blocks` on gpu0: `pairs[I n + J]` the inputs of bra I and ket J, its
@@ -98,9 +99,10 @@ use super::sc::{
 /// ```no_run
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::GpuResources;
-/// use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::qd::sc_effective_hamiltonian;
-/// use fb_mrpt::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
 ///
 /// // The step's shape over two states: the diagonal, then the pair.
 /// fn two_states(
@@ -268,9 +270,10 @@ pub fn sc_effective_hamiltonian_with_denominator_into<
 /// `states · P`, and one class's two transition norm runs.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd::sc_effective_hamiltonian_host;
-/// use fb_mrpt::nevpt2::sc::{Class, perturbers};
+/// use fb_mrpt::class::Class;
+/// use fb_mrpt::nevpt2::sc::perturbers;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let p: usize = Class::ALL.iter().map(|&c| perturbers(c, &counts)).sum();
@@ -444,10 +447,11 @@ pub(super) fn eight(classes: Vec<ClassEnergy>) -> Result<ClassEnergies> {
 /// ```no_run
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::GpuResources;
-/// use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::pc::ClassEnergies;
 /// use fb_mrpt::nevpt2::qd::pc_effective_hamiltonian;
-/// use fb_mrpt::nevpt2::sc::{Batch, EnergyInputs};
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::nevpt2::sc::EnergyInputs;
 ///
 /// // The step's shape over two states: the diagonal, then the pair.
 /// fn two_states(
@@ -653,14 +657,14 @@ where
 /// which each hold one state's class at a time.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd::pc_effective_hamiltonian_host;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// assert_eq!(pc_effective_hamiltonian_host(&counts), 27 * 27);
 /// ```
 pub fn pc_effective_hamiltonian_host(counts: &Counts) -> usize {
-    let d = |&class: &Class| pc::sizes(class, counts).0;
+    let d = |&class: &Class| class::sizes(class, counts).0;
     Class::ALL.iter().map(d).max().unwrap_or(0).pow(2)
 }
 

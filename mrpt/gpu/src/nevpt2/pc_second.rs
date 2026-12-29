@@ -214,8 +214,7 @@ use fb_core_gpu::device::{
 
 use span::Leak;
 
-use super::integrals::{Counts, MoBlocks};
-use super::pc::{dispatch, relative_cut, shares, sizes, tuples};
+use super::pc::{dispatch, relative_cut};
 use super::pc_adjoint::{
     Held, HeldField, Rows, class_matrices, couplings_walk, matrices_len, transition_matrices_len,
 };
@@ -224,9 +223,11 @@ use super::pc_hvp::{
     put_with, rows_len, runs, scale, span_bar_dot, with_read,
 };
 use super::pc_lift::kept_refusal;
-use super::sc::{Batch, Class, EnergyInputs};
+use super::sc::EnergyInputs;
 use super::sc_adjoint::EnergyBars;
 use super::sc_hvp::{LINE, line_step, metric_step, moved, shift, shifted_lens};
+use crate::class::{Batch, Class, shares, sizes, tuples};
+use crate::integrals::{Counts, MoBlocks};
 use fb_core_gpu::device::{OP_N, OP_T};
 
 /// The second derivative of `class`'s bars at the state `inputs` over the MO

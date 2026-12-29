@@ -45,7 +45,7 @@ use fb_mrpt::caspt2::classes::{
 };
 use fb_mrpt::caspt2::sigma_ta::{TaPair, Toward, sigma_ta, sigma_ta_scratch};
 use fb_mrpt::caspt2::{Inputs, Options, Shift, Solution, sigma_ia, sigma_it, solve, solve_scratch};
-use fb_mrpt::nevpt2::sc::{Batch, Class};
+use fb_mrpt::class::{Batch, Class};
 
 use crate::caspt2_fixture::{CASES, Case, OnCard, ledger, read};
 

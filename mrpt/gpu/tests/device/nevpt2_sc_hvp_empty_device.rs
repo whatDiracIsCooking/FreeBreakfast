@@ -49,11 +49,12 @@ use common::fd;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::GpuResources;
-use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::qd_hvp::{
     QdEmptyReport, sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_scratch,
 };
-use fb_mrpt::nevpt2::sc::{Batch, Class, ClassEnergies};
+use fb_mrpt::nevpt2::sc::ClassEnergies;
 use fb_mrpt::nevpt2::sc_hvp::{
     EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch,
 };

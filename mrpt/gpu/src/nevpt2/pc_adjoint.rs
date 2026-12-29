@@ -236,22 +236,24 @@ use fb_core_gpu::device::{
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
-use super::intermediates::{
-    Intermediate, einsum, einsum_scratch, make, make_transition_adjoint,
-    transition_derivative_scratch,
-};
 use super::pc::{
     ClassEnergies, ClassEnergy, Poles, S3_METRIC, S3_ONE_BODY, SIR_S22, Solved, Walk, dispatch,
-    finish, finish_over, frame, h1e_v_dims, make_pair, matrices, n1, one_body, regroup_scratch,
-    right_sides, shares, sizes, slab_dims, stack, t_dims, t1_dims, transition_matrices, tuples,
-    u_at, walked, y_dims,
+    finish, finish_over, frame, h1e_v_dims, make_pair, matrices, regroup_scratch, right_sides,
+    stack, transition_matrices, u_at,
 };
 use super::qd::states;
-use super::sc::{Batch, Class, EnergyInputs, without_overlap};
+use super::sc::{EnergyInputs, without_overlap};
 use super::sc_adjoint::{
     self, EnergyBars, Seed, builds_adjoint, einsum_adjoint, einsum_adjoint_scratch, joined,
     offsets, rows_adjoint_scratch, transition_len, whole_mut,
+};
+use crate::class::{
+    Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
+};
+use crate::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
+use crate::intermediates::{
+    Intermediate, einsum, einsum_scratch, make, make_transition_adjoint,
+    transition_derivative_scratch,
 };
 
 /// A class's reverse walk: its step and its scratch.
@@ -333,9 +335,9 @@ fn back_scratch(class: Class, n: usize) -> Result<usize> {
 /// [`sc_adjoint::adjoint_scratch`]'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_adjoint::adjoint_scratch;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::class::{Batch, Class};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (whole, _) = adjoint_scratch(Class::Sir, &counts, Batch::Width(0), 64).unwrap();
@@ -1124,9 +1126,9 @@ impl Report for Option<&HeldPool> {
 /// Sijrs.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_adjoint::matrices_len;
-/// use fb_mrpt::nevpt2::sc::Class;
+/// use fb_mrpt::class::Class;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// assert_eq!(matrices_len(Class::Sijr, &counts), 2 * 9);
@@ -1145,9 +1147,9 @@ pub fn matrices_len(class: Class, counts: &Counts) -> usize {
 /// their rounding, which the solve amplifies by 1 / kept.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_adjoint::{matrices_len, transition_matrices_len};
-/// use fb_mrpt::nevpt2::sc::Class;
+/// use fb_mrpt::class::Class;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// assert_eq!(transition_matrices_len(Class::Sijr, &counts), 9);
@@ -3468,9 +3470,9 @@ where
 /// `max(n_act³, 2 n_act²)`, as [`super::pc::class_energies_scratch`]'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_adjoint::{adjoint_scratch, class_energies_adjoint_scratch};
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::class::{Batch, Class};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let all = class_energies_adjoint_scratch(&counts, Batch::Width(0), 64).unwrap();
@@ -3564,11 +3566,11 @@ where
 /// a read). At one state it is [`class_energies_adjoint_scratch`]'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_adjoint::{
 ///     class_energies_adjoint_scratch, pc_effective_hamiltonian_adjoint_scratch,
 /// };
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::class::Batch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let one = class_energies_adjoint_scratch(&counts, Batch::Budget, 64).unwrap();
@@ -3597,11 +3599,11 @@ pub fn pc_effective_hamiltonian_adjoint_scratch(
 /// own. At one seed it is [`pc_effective_hamiltonian_adjoint_scratch`]'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_adjoint::{
 ///     pc_effective_hamiltonian_adjoint_scratch, pc_effective_hamiltonian_adjoint_seeds_scratch,
 /// };
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::class::Batch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let one = pc_effective_hamiltonian_adjoint_scratch(&counts, 2, Batch::Budget, 64).unwrap();
@@ -3666,10 +3668,11 @@ pub fn pc_effective_hamiltonian_adjoint_seeds_scratch(
 /// use fb_core::error_handling::Result;
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::GpuResources;
-/// use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::pc::ClassEnergies;
 /// use fb_mrpt::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint;
-/// use fb_mrpt::nevpt2::sc::{Batch, EnergyInputs};
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::nevpt2::sc::EnergyInputs;
 /// use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 ///
 /// // A state's energy at W = u uᵀ: each pair's bars kept as they come.
@@ -4384,10 +4387,10 @@ fn uniform_adjoint_plan(
 /// [`sc_adjoint::adjoint_scratch`]'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc::uniform_scratch;
 /// use fb_mrpt::nevpt2::pc_adjoint::uniform_adjoint_scratch;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::class::Batch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let forward = uniform_scratch(&counts, 2, Batch::Width(0), 64).unwrap();

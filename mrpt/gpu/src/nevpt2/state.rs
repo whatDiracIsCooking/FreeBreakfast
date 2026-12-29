@@ -65,13 +65,14 @@ use fb_recipes::congruence;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
 use super::adjoint::{capped, tile_of};
-use super::integrals::{
+use super::sc::EnergyInputs;
+use super::{pc, qd_adjoint, sc};
+use crate::class::Batch;
+use crate::integrals::{
     BHost, BlockSource, Counts, HostBlock, MoBlocks, Streamed, h2e, h2e_scratch, mo_blocks,
     mo_blocks_scratch, streamed_scratch,
 };
-use super::intermediates::{reversed_f3, reversed_f3_scratch};
-use super::sc::{Batch, EnergyInputs};
-use super::{pc, qd_adjoint, sc};
+use crate::intermediates::{reversed_f3, reversed_f3_scratch};
 use fb_mcscf::canonical;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -519,7 +520,7 @@ fn whole<'a>(x: &'a DeviceScratch<'_, f64>) -> Part<'a, f64> {
 
 /// What the roots read: the manager of `dims` and `basis` (the SCF's,
 /// made at a least holding [`EriManager::active_space_least`]'s, the core
-/// pass's and [`super::integrals::mo_blocks_least`]'s), H, the
+/// pass's and [`crate::integrals::mo_blocks_least`]'s), H, the
 /// reference's canonical C (`n_ao × n_ao`: core, active, virtual) and its
 /// CI vectors side by side on gpu0, and E_nuc.
 pub struct Reference<'a> {
@@ -575,7 +576,7 @@ impl Reference<'_> {
 }
 
 /// Where the roots' answers land, root r's class k at `8 r + k`, in
-/// [`sc::Class::ALL`]'s order.
+/// [`Class::ALL`](crate::class::Class::ALL)'s order.
 pub struct Results<'a> {
     /// Each root's correlation energy, the classes' sum.
     pub correlation: &'a mut [f64],
@@ -647,7 +648,7 @@ impl Tenants<'_> {
     /// the diagonal call and the pairs' are one: per unordered pair I < J
     /// the transition dm1, dm2, dm3, f3ca and f3ac of (I, J) by
     /// `trans_rdm3_f3`, and of (J, I) the RDMs reversed and the f3s by
-    /// [`super::intermediates`]' reversal, over no determinant, then
+    /// [`crate::intermediates`]' reversal, over no determinant, then
     /// [`super::qd::pc_effective_hamiltonian_uniform`] at the model
     /// space's h whole ([`qd_adjoint::active_hamiltonian`]
     /// over every pair), each root's classes its diagonal element's.

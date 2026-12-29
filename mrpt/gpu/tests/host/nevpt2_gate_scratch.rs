@@ -11,8 +11,8 @@ use fb_ci::strings::StringSet;
 use fb_core_gpu::budget::Layout;
 use fb_integrals::df_eri::EriDims;
 use fb_mcscf::fock;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::lagrangian::Spans;
 
 /// Dimensions of `n_ao` orbitals and `n_aux` aux functions, nothing else

@@ -240,7 +240,6 @@ use fb_ci::strings::DeviceStringSet;
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{put, read};
-use super::integrals::{Counts, MoBlocks};
 use super::pc_adjoint::{
     Held, HeldField, HeldPool, Report as Lender, matrices_len, transition_matrices_len,
 };
@@ -254,9 +253,7 @@ use super::pc_lift::{
 };
 use super::qd::{eight, states};
 use super::qd_adjoint::{active_hamiltonian, off_diagonal};
-use super::sc::{
-    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, perturbers, walked,
-};
+use super::sc::{ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, perturbers, walked};
 use super::sc_adjoint::{
     EnergyBars, Report, Seed, fixed_into, joined, reverse, reverse_into, sijrs_along,
     transition_len, whole_mut,
@@ -265,6 +262,8 @@ use super::sc_hvp::{
     DEFECT, EmptyReport, LINE, Line, POPULATED, Rounding, class_energies_hvp_scratch, line_step,
     moved, partner_scores_into, rungs_into, shift, shifted_lens,
 };
+use crate::class::{self, Batch, Class};
+use crate::integrals::{Counts, MoBlocks};
 
 const WHO: &str = "nevpt2::sc_effective_hamiltonian_hvp";
 
@@ -276,9 +275,9 @@ const WHO: &str = "nevpt2::sc_effective_hamiltonian_hvp";
 /// every walk of the call takes in turn.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_scratch;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::class::Batch;
 /// use fb_mrpt::nevpt2::sc_hvp::class_energies_hvp_scratch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -325,9 +324,10 @@ pub fn sc_effective_hamiltonian_hvp_scratch(
 /// use fb_core::error_handling::Result;
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::GpuResources;
-/// use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp;
-/// use fb_mrpt::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
 /// use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 ///
 /// // Two states' product at W = u uᵀ along one direction, each pair's
@@ -645,7 +645,7 @@ pub fn sc_effective_hamiltonian_hvp_pooled<
 /// in turn. A step's `mem_budget` makes each through its `Budget`.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_pool;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -1440,10 +1440,10 @@ where
 /// and Sijrs's ([`super::sc_hvp::hvp_scratch`]'s).
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_hvp::couplings_hvp_scratch;
 /// use fb_mrpt::nevpt2::qd_hvp::pc_effective_hamiltonian_hvp_scratch;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::class::{Batch, Class};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (two, _) = pc_effective_hamiltonian_hvp_scratch(&counts, 2, Batch::Budget, 64).unwrap();
@@ -1513,10 +1513,11 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
 /// use fb_core::error_handling::Result;
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::{GpuResources, Part};
-/// use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::pc_adjoint::Held;
 /// use fb_mrpt::nevpt2::qd_hvp::pc_effective_hamiltonian_hvp;
-/// use fb_mrpt::nevpt2::sc::{Batch, EnergyInputs};
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::nevpt2::sc::EnergyInputs;
 /// use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 ///
 /// // Two states' product at W = u uᵀ and the default floor along one
@@ -1771,10 +1772,10 @@ where
 /// `n_act⁴` for the model space's Hamiltonian.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_hvp::uniform_hvp_scratch;
 /// use fb_mrpt::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_hvp_scratch;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::class::Batch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (all, pinned) =
@@ -2027,7 +2028,7 @@ const UNIFORM_WHO: &str = "nevpt2::pc_effective_hamiltonian_uniform_hvp";
 /// return, so one pool serves the calls in turn.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_hvp_pool;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -2186,7 +2187,7 @@ impl PcQdLifts {
     /// ```
     /// use fb_mrpt::nevpt2::pc_lift::{LIFT_OVERLAP, Lift};
     /// use fb_mrpt::nevpt2::qd_hvp::PcQdLifts;
-    /// use fb_mrpt::nevpt2::sc::Class;
+    /// use fb_mrpt::class::Class;
     ///
     /// let none = Lift { null: 0, lift: 0.0, step: f64::INFINITY };
     /// let mut lifts = PcQdLifts { lifts: vec![[none; 8]; 2], overlaps: vec![vec![[0.0; 8]; 2]; 2] };
@@ -2235,10 +2236,10 @@ impl PcQdLifts {
 /// [`lift_scratch`].
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_lift::lift_scratch;
 /// use fb_mrpt::nevpt2::qd_hvp::pc_effective_hamiltonian_lifts_scratch;
-/// use fb_mrpt::nevpt2::sc::Class;
+/// use fb_mrpt::class::Class;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (device, _) = pc_effective_hamiltonian_lifts_scratch(&counts, 9, 2, 64).unwrap();
@@ -2330,7 +2331,7 @@ where
     let dim = roots.len() / n;
     let mut lwork = 0;
     for &class in Class::ALL.iter().filter(|&&c| c != Class::Sijrs) {
-        lwork = lwork.max(gpu.syevd_lwork(super::pc::sizes(class, counts).0)?);
+        lwork = lwork.max(gpu.syevd_lwork(class::sizes(class, counts).0)?);
     }
     let (need, pinned) = pc_effective_hamiltonian_lifts_scratch(counts, dim, n, lwork)?;
     let room = host.as_ref().map_or(0, |h| h.len());
@@ -2516,10 +2517,10 @@ const LIFT_WHO: &str = "nevpt2::pc_effective_hamiltonian_lifts";
 /// [`uniform_lift_scratch`].
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_lift::uniform_lift_scratch;
 /// use fb_mrpt::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_lifts_scratch;
-/// use fb_mrpt::nevpt2::sc::Class;
+/// use fb_mrpt::class::Class;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (device, _) = pc_effective_hamiltonian_uniform_lifts_scratch(&counts, 9, 2, 64).unwrap();
@@ -2611,7 +2612,7 @@ where
     let big = Class::ALL
         .iter()
         .filter(|&&c| c != Class::Sijrs)
-        .map(|&c| n * super::pc::sizes(c, counts).0)
+        .map(|&c| n * class::sizes(c, counts).0)
         .max()
         .unwrap_or(1);
     let lwork = syevd_lwork(1..=big.max(1), |k| gpu.syevd_lwork(k))?;

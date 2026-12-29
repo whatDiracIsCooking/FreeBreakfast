@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::integrals`' Λ target on GPU 0 (tier 4): every
+//! `fb_mrpt::integrals`' Λ target on GPU 0 (tier 4): every
 //! adjoint and every class walk backwards onto the block bars, then
 //! `mo_blocks_adjoint_rows` onto a zeroed Λ in three runs of its rows,
 //! against the same call onto the whole Λ, with no frozen orbital and with
@@ -45,12 +45,12 @@ use common::qd_point::{OnCard, Point, bar_buffers, corner, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
-use fb_mrpt::nevpt2::integrals::{
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::{
     Counts, ExtBlock, LambdaTarget, MoBlocks, h2e, h2e_adjoint, h2e_scratch, mo_blocks_adjoint,
     mo_blocks_adjoint_rows, slab, slab_adjoint,
 };
 use fb_mrpt::nevpt2::pc_adjoint;
-use fb_mrpt::nevpt2::sc::Batch;
 use fb_mrpt::nevpt2::sc_adjoint::{self, EnergyBars};
 
 /// The block bars onto Λ against the whole Λ, relative to its largest

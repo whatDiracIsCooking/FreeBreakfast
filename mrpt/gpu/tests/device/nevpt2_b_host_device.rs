@@ -27,8 +27,8 @@ use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{BMo, Functional, TILE_BYTES, builders};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::qd_adjoint;
 
 use crate::common::fd;

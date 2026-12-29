@@ -104,13 +104,14 @@ use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 use std::collections::BTreeMap;
 
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::{
+    Counts, MoBlocks, h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch,
+};
 use fb_mrpt::nevpt2::adjoint::{
     Functional, LambdaRead, TILE_BYTES, builders, orbital_source, sc_adjoint, sc_energy,
 };
-use fb_mrpt::nevpt2::integrals::{
-    Counts, MoBlocks, h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch,
-};
-use fb_mrpt::nevpt2::sc::{Batch, ClassEnergies, class_energies};
+use fb_mrpt::nevpt2::sc::{ClassEnergies, class_energies};
 use fb_mrpt::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
 
 use crate::common;
@@ -1960,7 +1961,7 @@ pub(crate) fn same_split(what: &str, want: &[f64], got: &[f64]) {
 pub(crate) const SPLIT: f64 = 1e-13;
 
 /// The streamed SC adjoint (`sc_adjoint_streamed`) onto Λ by its rows
-/// (`fb_mrpt::nevpt2::integrals::LambdaRows`) at each of
+/// (`fb_mrpt::integrals::LambdaRows`) at each of
 /// [`lambda_splits`]' four splits, the device pieces two allocations on
 /// gpu0 and the host Λ NaN-filled: Λ, its device rows downloaded, h̄ and y
 /// against the all-host call within [`SPLIT`] of their largest element,
@@ -1973,8 +1974,8 @@ pub(crate) const SPLIT: f64 = 1e-13;
 #[ignore = "tier 4: needs a GPU"]
 fn the_streamed_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits() {
     use fb_core_gpu::budget::Kind;
+    use fb_mrpt::integrals::{LambdaRows, streamed_scratch};
     use fb_mrpt::nevpt2::adjoint::sc_adjoint_streamed;
-    use fb_mrpt::nevpt2::integrals::{LambdaRows, streamed_scratch};
 
     use common::qd_point::ledger;
     use fb_core_gpu::testing::{download, upload};

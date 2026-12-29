@@ -74,8 +74,8 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, split_at_mu
 use fb_recipes::einsum::{Block, contract, most_bytes, permute};
 
 use super::{FockBlock, Inputs, Space};
-use crate::nevpt2::integrals::Counts;
-use crate::nevpt2::sc::Class;
+use crate::class::Class;
+use crate::integrals::Counts;
 
 /// A pair of classes f_ta couples, the lower first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -97,7 +97,7 @@ impl TaPair {
     ///
     /// ```
     /// use fb_mrpt::caspt2::sigma_ta::TaPair;
-    /// use fb_mrpt::nevpt2::sc::Class;
+    /// use fb_mrpt::class::Class;
     ///
     /// assert_eq!(TaPair::SiSir.classes(), (Class::Si, Class::Sir));
     /// assert_eq!(TaPair::SijSijr.classes(), (Class::Sij, Class::Sijr));
@@ -306,7 +306,7 @@ fn delta_len(pair: TaPair, c: &Counts) -> usize {
 /// ```
 /// use fb_mrpt::caspt2::Space;
 /// use fb_mrpt::caspt2::sigma_ta::{TaPair, sigma_ta_scratch};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let space = Space { counts: Counts { aux: 10, core: 2, act: 3, virt: 4 }, frozen: 0 };
 /// let raw = 4 * 2 * 18 + 2 * 2 * 27;
