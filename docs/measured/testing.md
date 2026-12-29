@@ -476,3 +476,22 @@ NEVPT2 through `tests/common`, the baseline's *through common* column
 4.3 s, and `fb-mcscf`'s
 `df_cubic_z_terms_device::the_z_terms_at_one_root_but_a_xy_zeta_are_the_harness_arrays`,
 3.0 s.
+
+## The leak case's free memory
+
+The probe behind the leak case's CUDA reading (#7220), main at
+`e1659c50f` with the reading added, 2026-12-29, one run of
+`steps/tests/leak_device.rs`' two cases (`--include-ignored
+--test-threads=1`) on the **GH200 480GB** (97.9 GiB, CUDA, aarch64)
+under the card's lock (`with_gpu_card cuda`), `nvidia-smi` showing 0 MiB
+used and no compute process before it. `fb_core_gpu::device::memory(0)`'s
+free bytes after the first complete pass and after the fourth:
+
+| Chain | First pass | Last pass | Fall |
+|---|---|---|---|
+| Clean (water, STO-3G over STO-3G) | 100,856,954,880 | 100,856,954,880 | 0 |
+| Planted (4 MiB forgotten a pass) | 100,877,926,400 | 100,865,343,488 | 12,582,912 |
+
+The planted fall is the three later passes' 4 MiB each, exactly; the
+clean chain's is within the driver's 2 MiB granularity, so the reading
+joined the check at that bar.

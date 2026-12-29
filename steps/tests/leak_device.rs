@@ -5,7 +5,7 @@
 //! what a process keeps once made (the runtime's context, the libraries'
 //! code objects, a static cache), so a later pass that adds to it is a
 //! leak: a buffer an `Output` forgot, a cache that keeps a run's memory.
-//! Three readings, each against a bar fixed by its source:
+//! Four readings, each against a bar fixed by its source:
 //!
 //! - **The budget's live bytes**, [`live_bytes`], on the host and on every
 //!   device the run used, after the last pass against before the first:
@@ -16,9 +16,14 @@
 //!   ([`common::amdgpu_process_vram`]): the last pass's at most
 //!   [`GRANULARITY`] past the first's. On CUDA nothing counts a process's
 //!   device memory in a container (`docs/rules/core.md`, the row "No library
-//!   allocates behind the budget") and the card's free memory is not read
-//!   twice (`docs/testing.md`, "Running on a card: the process model"), so
-//!   it is printed as unread and the live bytes are the device's check.
+//!   allocates behind the budget"), so it is printed as unread.
+//! - **The devices' free memory**, [`memory`]'s, on CUDA in its place: the
+//!   last pass's at most [`GRANULARITY`] below the first's. It is the
+//!   card's, not the process's, so it is sound only while no other process
+//!   allocates there: the gates hold the whole card across processes
+//!   (`with_gpu_card`), and [`common::hold_the_card`] keeps this binary's
+//!   other case off it (`docs/testing.md`, "Running on a card: the process
+//!   model").
 //! - **This process's resident set**, `VmRSS` of `/proc/self/status`: the
 //!   last pass's at most [`RETAINED`] past the first's.
 //!
@@ -34,8 +39,9 @@
 //!
 //! The planted leak is a test-only step on a bus of its own whose
 //! `mem_budget` forgets a buffer of each kind: the same check fails it,
-//! on the live bytes on any card and on the device's growth on an AMD
-//! one. Each case holds the card
+//! on the live bytes on any card and on the device's growth, this
+//! process's on an AMD card and the free memory's fall on a CUDA one. Each
+//! case holds the card
 //! ([`common::hold_the_card`]), and each reads its own differences, so the
 //! planted case's leak, kept to the process's end, moves neither of the
 //! other case's.
@@ -46,6 +52,7 @@ use std::sync::Arc;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Backing, Budget, Lease, Ledger, bytes, live_bytes};
+use fb_core_gpu::device::memory;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
 use fb_steps::{Config, ScfStep, run};
 
@@ -99,20 +106,35 @@ fn resident_set() -> u64 {
     common::bytes_of(&kib.trim().replace("kB", "KiB"))
 }
 
+/// The free memory of the physical devices `devices`, bytes, summed, where
+/// nothing reads this process's own ([`common::amdgpu_process_vram`] is
+/// `None`: a CUDA card); `None` on an AMD one.
+fn free_memory(devices: &[i32]) -> Option<u64> {
+    common::amdgpu_process_vram().is_none().then(|| {
+        devices
+            .iter()
+            .map(|&d| memory(d).expect("the device's memory is read").0)
+            .sum()
+    })
+}
+
 /// `pass` run [`PASSES`] times, each a whole run made and torn down on
 /// the physical devices `devices`; each bar the passes broke, described.
 fn leaks(devices: &[i32], pass: impl Fn()) -> Vec<String> {
     let (before, _, _) = reading(devices);
     pass();
     let (_, first_vram, first_rss) = reading(devices);
+    let first_free = free_memory(devices);
     for _ in 1..PASSES {
         pass();
     }
     let (after, last_vram, last_rss) = reading(devices);
+    let last_free = free_memory(devices);
     println!(
         "after the first pass and the last: the budget's live bytes {before:?} before, \
          {after:?} after; this process's VRAM {first_vram:?}, {last_vram:?} (None: unread); \
-         its resident set {}, {}",
+         the devices' free memory {first_free:?}, {last_free:?} (None: unread); its resident \
+         set {}, {}",
         bytes(first_rss),
         bytes(last_rss)
     );
@@ -134,6 +156,15 @@ fn leaks(devices: &[i32], pass: impl Fn()) -> Vec<String> {
         broken.push(format!(
             "this process's VRAM grew {} from the first pass to the last, past {}",
             bytes(last - first),
+            bytes(GRANULARITY)
+        ));
+    }
+    if let (Some(first), Some(last)) = (first_free, last_free)
+        && first > last + GRANULARITY
+    {
+        broken.push(format!(
+            "the devices' free memory fell {} from the first pass to the last, past {}",
+            bytes(first - last),
             bytes(GRANULARITY)
         ));
     }
@@ -241,7 +272,8 @@ impl Step<Planted> for Leak {
 
 /// A step that forgets a buffer of each kind fails the leak check: on the
 /// budget's live bytes on the host and on device 0, each by what was
-/// forgotten there, and on an AMD card on the device's growth too.
+/// forgotten there, and on the device's growth too, this process's on an
+/// AMD card and the free memory's fall on a CUDA one.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_planted_leak_fails_the_check() {
@@ -269,12 +301,10 @@ fn a_planted_leak_fails_the_check() {
             "{line}: {broken:#?}"
         );
     }
-    if common::amdgpu_process_vram().is_some() {
-        assert!(
-            broken
-                .iter()
-                .any(|b| b.starts_with("this process's VRAM grew")),
-            "{broken:#?}"
-        );
-    }
+    let grown = if common::amdgpu_process_vram().is_some() {
+        "this process's VRAM grew"
+    } else {
+        "the devices' free memory fell"
+    };
+    assert!(broken.iter().any(|b| b.starts_with(grown)), "{broken:#?}");
 }
