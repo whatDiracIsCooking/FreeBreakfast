@@ -669,7 +669,7 @@ impl Ledger {
             let mut whole = true;
             for claim in locked(&self.claims).iter_mut().filter(|c| c.gpu == gpu) {
                 claim.granted = if whole { fits(&claim.units, left) } else { 0 };
-                whole = claim.whole();
+                whole = whole && claim.whole();
                 left -= claim.bytes();
                 self.device[gpu].fetch_add(claim.bytes(), Ordering::AcqRel);
             }
