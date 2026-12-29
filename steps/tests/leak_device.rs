@@ -1,5 +1,5 @@
 //! The leak cases (tier 4, device 0; `docs/testing.md`, "The steps'
-//! tests"): one step chain run [`PASSES`] times in this process, each pass
+//! tests"): a step chain run [`PASSES`] times in this process, each pass
 //! a whole run made and torn down, and what the process holds read after
 //! the first complete pass and after the last. The first pass pays for
 //! what a process keeps once made (the runtime's context, the libraries'
@@ -27,15 +27,24 @@
 //! - **This process's resident set**, `VmRSS` of `/proc/self/status`: the
 //!   last pass's at most [`RETAINED`] past the first's.
 //!
-//! The chain is the smallest that runs every step of the energy: water in
-//! STO-3G, fitted over STO-3G itself (the tree's own `data/basis` file,
-//! read by path), so every three-centre class is `(ss|s)` to `(pp|p)`,
-//! whose kernels take no stack on the gfx1200 (`chain_vram.rs`'
+//! The energy's chain is the smallest that runs every step of the energy:
+//! water in STO-3G, fitted over STO-3G itself (the tree's own `data/basis`
+//! file, read by path), so every three-centre class is `(ss|s)` to
+//! `(pp|p)`, whose kernels take no stack on the gfx1200 (`chain_vram.rs`'
 //! `WATER_STACK`, rows `(0, 0)`, `(0, 1)` and `(1, 1)` at aux `s` and
 //! `p`): ROCm keeps a launch's stack per hardware queue and a new plan's
 //! streams land on whichever queue is least loaded, so a chain with a
 //! stack could grow by a queue's staircase with no leak (`docs/memory.md`,
 //! "Caps and margins").
+//!
+//! Three chains go past the energy over the same molecule and sets, one a
+//! method family, each through [`past_the_energy`]: the gradient and the
+//! Hessian of the SCF; the CASSCF, then NEVPT2's gradient; and CCSD's
+//! gradient. A pass of them calls the libraries as the energy's does not
+//! (the solvers of the CASSCF and of CCSD, the derivatives' contractions),
+//! and what a library keeps for each call pattern is behind the budget:
+//! the device's reading and the resident set are what see it grow. They
+//! are slow cases, the nightly's.
 //!
 //! The planted leak is a test-only step on a bus of its own whose
 //! `mem_budget` forgets a buffer of each kind: the same check fails it,
@@ -51,6 +60,7 @@ mod common;
 use std::sync::Arc;
 
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, Budget, Lease, Ledger, bytes, live_bytes};
 use fb_core_gpu::device::memory;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
@@ -198,6 +208,66 @@ fn a_repeated_chain_gives_back_its_budget_and_holds_its_memory_flat() {
         assert!(run.plan.output(ScfStep).converged());
     });
     assert!(broken.is_empty(), "{broken:#?}");
+}
+
+/// A chain past the energy holds the energy chain's bars: [`config`] with
+/// each of `tables` set, a table's name and its keys, run as that chain
+/// is.
+// FULL CHAIN: the check is of whole runs made and torn down, each step's
+// buffers and library calls among them, which a loaded step does not make.
+fn past_the_energy(tables: &[(&str, &str)]) {
+    let _card = common::hold_the_card();
+    let chain = || {
+        let mut config = config();
+        for (table, keys) in tables {
+            config.set_table(table, keys).unwrap();
+        }
+        config
+    };
+    let devices = chain().resources.devices.clone();
+    let broken = leaks(&devices, || {
+        let run = run(chain(), Backing::Real).expect("the chain runs");
+        assert!(run.plan.output(ScfStep).converged());
+    });
+    assert!(broken.is_empty(), "{broken:#?}");
+}
+
+/// The SCF's gradient and Hessian, repeated, leak nothing. Slow: four
+/// whole runs past the energy, as the two cases below are.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_repeated_gradient_and_hessian_leak_nothing() {
+    if fast_tests() {
+        return;
+    }
+    past_the_energy(&[("gradient", ""), ("hessian", "")]);
+}
+
+/// The CASSCF and NEVPT2's gradient over it, repeated, leak nothing: four
+/// electrons in the four frontier orbitals, `nevpt2_gradient_device.rs`'
+/// space. The family's smallest, two in two, has no minimum here: the
+/// response refuses each of its stationary points as a saddle.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_repeated_casscf_and_nevpt2_gradient_leak_nothing() {
+    if fast_tests() {
+        return;
+    }
+    past_the_energy(&[
+        ("casscf", "ncas = 4\nnelecas = 4\n"),
+        ("nevpt2", ""),
+        ("gradient", ""),
+    ]);
+}
+
+/// CCSD's gradient, repeated, leaks nothing.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_repeated_ccsd_gradient_leaks_nothing() {
+    if fast_tests() {
+        return;
+    }
+    past_the_energy(&[("ccsd", ""), ("gradient", "")]);
 }
 
 /// The planted leak's bus: its ledger, the locks of device 0, and its one
