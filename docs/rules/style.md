@@ -26,6 +26,10 @@ half's table.
 | More than seven inputs, and a return of more than two values of one type, are a struct with named fields | [`style.md`](../style.md), "A function's shape" | **unenforced** (review: `too_many_arguments` counts parameters, and no lint reads a return's types) |
 | An integer cast that can truncate, wrap or lose a sign is a `try_from`, or an `as` under an `#[expect]` whose reason names the always-on check that bounds it | [`style.md`](../style.md), "Narrowing casts" | lint `cast_possible_truncation`; lint `cast_possible_wrap`; lint `cast_sign_loss` |
 | Outside test code no crate or module suppresses a cast lint whole, but the crate roots not yet converted, a list that only shrinks | [`style.md`](../style.md), "Narrowing casts" | `doc_check/tests/lint_config.rs::only_the_listed_crate_roots_suppress_the_cast_lints`; `doc_check/tests/lint_config.rs::an_unlisted_crate_roots_cast_expect_is_found` |
+| The first paragraph of a doc comment is at most 200 characters, on every module, function, type, constant and macro | [`style.md`](../style.md), "A doc comment's first paragraph" | lint `too_long_first_doc_paragraph` |
+| That lint is suppressed only by a crate-root `#![expect]` in the members not yet converted, a list that only shrinks, and on a generated `bindings` module | [`style.md`](../style.md), "A doc comment's first paragraph" | `doc_check/tests/lint_config.rs::the_opening_lint_is_denied_and_expected_in_exactly_the_listed_members`; `doc_check/tests/lint_config.rs::an_unlisted_members_crate_root_expect_fails` |
+| A file's leading `//!` block is at most 60 lines, a longer one today within its ceiling, a list that only shrinks | [`style.md`](../style.md), "A module's header" | `doc_check/tests/doc_header.rs::a_header_is_within_the_cap_or_its_ceiling` |
+| A module's header describes its own file, never a sibling's contents | [`style.md`](../style.md), "A module's header" | **unenforced** (review: no scan tells whose contents a paragraph describes) |
 
 ## Kernel sources
 
