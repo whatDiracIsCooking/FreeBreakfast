@@ -208,7 +208,7 @@ CPHF alone, on one GPU, with today's products, on the tree's own crates
 `fb-basis`; none of them changed). It is a cargo package outside the
 workspace, built by hand.
 
-**What it runs.** `harness RUN_DIR XYZ` reads a `free-breakfast` run's
+**What it runs.** `harness RUN_DIR XYZ` reads an `fbf` run's
 files: the SCF's `orbitals.npy` and `orbital_energies.npy` (the files
 `[scf] load` reads) and `hessian_response`'s `cphf_right_hand_side.npy`,
 the step's own B, every nuclear coordinate's column (`[scf.response]
@@ -261,7 +261,7 @@ root, then the run that writes the files, then the harness):
 cmake --preset cuda && cmake --build build-cuda
 cargo build --release --locked -p fb-steps
 cd experimental/optimize_nuclear_hessian
-../../target/release/free-breakfast gly5.toml          # writes .run/gly5
+../../target/release/fbf gly5.toml          # writes .run/gly5
 cargo build --release
 ./target/release/harness .run/gly5 ../../tests/data/gly5.xyz
 ```
@@ -557,7 +557,7 @@ true residuals'.
 `baseline/baseline.py` (#3187) is the milestone's baseline: what a nuclear
 Hessian costs by finite differences of the analytic DF-RHF gradient,
 beside what the analytic Hessian costs today, on one card. A small Python
-driver over the release `free-breakfast` binary, no crate changed; each
+driver over the release `fbf` binary, no crate changed; each
 run a directory of its own under `.run/baseline/` (gitignored), its
 config written there.
 

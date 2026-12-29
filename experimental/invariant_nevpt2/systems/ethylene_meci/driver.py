@@ -12,7 +12,7 @@ Subcommands, each run from the repository root:
   sweep   the PC-QD-NEVPT2 over the three roots at every geometry of geoms/
   tables  tables/*.csv and plots/*.svg from the sweep's outputs
 
-`close` and `sweep` call the `free-breakfast` binary once per run, in turn; run
+`close` and `sweep` call the `fbf` binary once per run, in turn; run
 them under the card's lock, e.g.
 
   bash -c 'source devtools/lib.sh && with_gpu_card cuda \
@@ -41,7 +41,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-BINARY = ROOT / "target" / "release" / "free-breakfast"
+BINARY = ROOT / "target" / "release" / "fbf"
 BOHR = 0.529177210903  # Angstrom, CODATA 2018
 GAP_BAR = 1e-5
 RADII = (0.002, 0.02)  # Angstrom

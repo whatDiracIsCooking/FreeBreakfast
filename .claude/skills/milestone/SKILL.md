@@ -175,7 +175,7 @@ An issue that **produces numbers** for a result (a reproduction, a table, a
 timing to be quoted) gets a one-line `## Runs` section saying how they are
 made: all on CUDA, one card, for the whole set. Gated quantities are often
 assembled across runs, a row from each backend puts a cross-backend
-difference inside them, and a bare `free-breakfast` run has no stall
+difference inside them, and a bare `fbf` run has no stall
 watchdog to catch a gfx1200 wedge. Put the same line in the milestone
 description; a subagent reads its issue, not the milestone.
 
@@ -1188,7 +1188,7 @@ Rules:
 - GPU: siblings share your card, one run at a time. Build first, then hold
   the card for the run only. test.py and the push gate take its lock
   themselves; put every other GPU process (a hand-run device test,
-  free-breakfast, a bench) under
+  fbf, a bench) under
   `bash -c '. devtools/lib.sh && with_gpu_card <cuda|hip> <cmd>'`. A number
   measured without the lock does not count.
 - Waiting for the card is not idle time. Start GPU runs in the background

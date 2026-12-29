@@ -699,9 +699,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run", help="run the sweeps' configs")
-    run.add_argument(
-        "--binary", default=str(ROOT / "target" / "release" / "free-breakfast")
-    )
+    run.add_argument("--binary", default=str(ROOT / "target" / "release" / "fbf"))
     run.add_argument("--lrsb", help="L-RSB's inputs, .temp/nevpt2/rsb/sim/")
     run.add_argument(
         "--threads", type=int, default=8, help="[resources] host_compute_threads"

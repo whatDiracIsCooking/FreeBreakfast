@@ -1,5 +1,5 @@
 # The SCF of mp2.json's co_ccpvtz, written into co_ccpvtz/ by
-#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/co_ccpvtz.toml
+#   cargo run -p fb-steps --release --bin fbf -- steps/tests/data/runs/co_ccpvtz.toml
 # (provenance.json beside it has the card and the revision).
 output = "co_ccpvtz"
 [molecule]

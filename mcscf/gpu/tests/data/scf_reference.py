@@ -12,7 +12,7 @@ stop, tightened to 1e-12 Eh and a commutator of 1e-10 as the committed run
 directories' (`docs/testing.md`, "The steps' tests"); runs the tree's own
 binary on it
 
-    cargo run --locked -p fb-steps --bin free-breakfast -- <config>
+    cargo run --locked -p fb-steps --bin fbf -- <config>
 
 and copies the SCF step's two files (`docs/step_files.md`, "What each step
 writes") into this directory:
@@ -183,7 +183,7 @@ COMMAND = (
     "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group tools "
     "python mcscf/gpu/tests/data/scf_reference.py"
 )
-BINARY = ["cargo", "run", "--locked", "-p", "fb-steps", "--bin", "free-breakfast", "--"]
+BINARY = ["cargo", "run", "--locked", "-p", "fb-steps", "--bin", "fbf", "--"]
 
 
 def molecule_reference():

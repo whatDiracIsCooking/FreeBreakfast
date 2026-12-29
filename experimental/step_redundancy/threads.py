@@ -4,7 +4,7 @@ where `perf` cannot sample (`perf_event_paranoid` 4, no `perf` binary).
 
 `threads.py record <out.jsonl> -- <cmd…>` runs `<cmd>` and, every
 `--every` seconds, reads `/proc/<pid>/task/<tid>/stat` of each
-`free-breakfast` process under it: each thread's name, state and its
+`fbf` process under it: each thread's name, state and its
 user and system CPU time. It reads another process's `/proc` files, so it
 interrupts nothing in the run it watches; it costs one core of the box's.
 
@@ -30,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 TICK = os.sysconf("SC_CLK_TCK")
-NAME = "free-breakfast"
+NAME = "fbf"
 
 
 def descendants(root: int) -> list[int]:

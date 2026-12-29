@@ -1,7 +1,7 @@
 # The SCF of qd_nevpt2_gradient/h8_ring_sto3g_sa3.json's H8 ring (qd_nevpt2.json's
 # h8_ring_sto3g_sa3_polished) and its SA-3 CASSCF(6e,4o) at equal weights,
 # frontier, written into h8_ring_sto3g_sa3/ by
-#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h8_ring_sto3g_sa3.toml
+#   cargo run -p fb-steps --release --bin fbf -- steps/tests/data/runs/h8_ring_sto3g_sa3.toml
 # (provenance.json beside it has the card and the revision).
 output = "h8_ring_sto3g_sa3"
 [molecule]

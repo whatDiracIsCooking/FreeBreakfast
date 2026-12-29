@@ -5,7 +5,7 @@
     ]
   },
   "inputs": {
-    "tests/data/nevpt2_cubic/directional.json": "22b98ee3f633ac8c5000643b4f6f7167bedf1c0b41bd603a89bb9ebb7600dfad",
+    "tests/data/nevpt2_cubic/directional.json": "69796ed67f46dcf733c90a3164f2b3f3ed40cb52618e9c5202bc6dbc935c921b",
     "tests/data/nevpt2_cubic/directional_qd_doublet_sc.npy": "23288534d2a2c25b4cc1264709d1de3a23bd0191808ba97b11448f39ed65ad96",
     "tests/data/nevpt2_cubic_point/qd_doublet_couplings.json": "fe175b737a8faaebfeca654bb7fa45faa0867fcff9c58155c30403dadcf062d6",
     "tests/data/nevpt2_cubic_point/qd_doublet_couplings_first_sc.npy": "a75b0107870d65f77152f4517d593d74226e8a9f9f0bc77c05aa5e489dad42db",

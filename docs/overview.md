@@ -14,7 +14,7 @@ an NVIDIA or an AMD card.
 A user writes a config file and runs one binary:
 
 ```sh
-free-breakfast examples/rhf.toml
+fbf examples/rhf.toml
 ```
 
 The config's tables say what to compute. `[scf]` asks for a Hartree-Fock

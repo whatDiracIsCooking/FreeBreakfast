@@ -48,13 +48,13 @@ no file here is computed too.
 
 After a change to a `data/basis/` set, regenerate that set; after a change to
 the atomic SCF in `fb-stamps` (`stamps`), regenerate them all. The generator is
-`tools/stamps` (`fb-tools-stamps`, the `free-breakfast-sad-stamps` binary). It
+`tools/stamps` (`fb-tools-stamps`, the `fbf-sad-stamps` binary). It
 resolves each set through the sets `fb_io::basis` compiles in, and `fb_io::sad`
 picks the new files up at the next `cargo build` with no other step:
 
 ```sh
-cargo run --release --manifest-path Cargo.toml --bin free-breakfast-sad-stamps -- data cc-pVDZ
-cargo run --release --manifest-path Cargo.toml --bin free-breakfast-sad-stamps -- data --all
+cargo run --release --manifest-path Cargo.toml --bin fbf-sad-stamps -- data cc-pVDZ
+cargo run --release --manifest-path Cargo.toml --bin fbf-sad-stamps -- data --all
 ```
 
 Its STO-3G output is compared with `STO-3G/` here, element by element at

@@ -10,7 +10,7 @@ the crates" below how it is worked on, `docs/` the design; `docs/design.md`
 indexes the design docs, and `docs/step.md` is the step's home: what a
 step is and how one is written); `tests/pytest/`, `tools/` and `devtools/` are a
 Python tooling layer around it, not a shippable package. `examples/` holds
-one config per calculation for the `free-breakfast` binary, each run through
+one config per calculation for the `fbf` binary, each run through
 it by `fb-steps`' tests: `rhf.toml` and `qd_nevpt2_dw_nac.toml` on the push
 gate, the rest in the nightly (`docs/testing.md`, "Levels: how much of the
 DAG a test covers").
@@ -264,7 +264,7 @@ has the detail and the regeneration commands.
 
 **So are the SAD stamps.** `data/sad/<basis>/<Z>.npy` is every element's atomic
 density in every carried set, written by `tools/stamps`
-(`free-breakfast-sad-stamps`) and compiled in by `fb_io::sad` the same way.
+(`fbf-sad-stamps`) and compiled in by `fb_io::sad` the same way.
 Each 3d element's SCF takes minutes in cc-pVDZ/TZ. The guess takes a stamp
 only for a basis resolved by name from the compiled-in table; a path-read
 basis computes every element, even if its document claims a carried name.
@@ -275,7 +275,7 @@ commands are in `data/sad/README.md`. `fb-stamps` is every per-element
 thing derived from an orbital basis: the atomic SCF behind these stamps,
 and the acCD aux shells (`fb_stamps::accd`, the port of the retired
 Python `tools/atomic_cd`, whose `data/aux_basis/*-acCD-6-6.json` sets
-`tools/stamps`' `free-breakfast-accd` writes).
+`tools/stamps`' `fbf-accd` writes).
 
 ## The two languages, and what verifies which
 

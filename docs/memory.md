@@ -132,7 +132,7 @@ hand: the guard clears the cache only as the step ends, so the rise
 still holds it. The adjoints' two plan tables (`PLANS`) are bounded
 only, at `PLANS_KEPT` plans each, and no guard clears them.
 
-**The `free-breakfast` binary installs the record to measure, not to
+**The `fbf` binary installs the record to measure, not to
 fail.** It makes the record report-only first thing
 (`AllocationRecord::report_only`): no step past the 1 MiB threshold
 fails a run, as one fails a test binary's execute, and the run writes

@@ -28,7 +28,7 @@ another set. No conventional-ERI run was made.
 - **The card:** one gfx1200 (16 GB, HIP), under its lock, one run each, the
   release binary at dc22e5ef0. The RTX 3080 ran nothing. Seconds are this
   card's.
-- **The generated sets** are `free-breakfast-accd`'s, with both thresholds at
+- **The generated sets** are `fbf-accd`'s, with both thresholds at
   1e-5 or 1e-4, read by path. They are not in `data/aux_basis/`; `aux.py sets`
   writes them to `sets/`, which git ignores, in about a second each.
 - **A fifth set, acCD at 1e-8,** ran on PSB3 and decapentaene only, to show

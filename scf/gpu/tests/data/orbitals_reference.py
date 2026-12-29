@@ -15,7 +15,7 @@ A row names its case, the arrays' stem and its source:
   screen at 1e-12) and `[scf]` at its defaults but its stop, 1e-12 Eh and
   a commutator of 1e-10:
 
-      cargo run --locked -p fb-steps --release --bin free-breakfast -- <config>
+      cargo run --locked -p fb-steps --release --bin fbf -- <config>
 
 The arrays are the SCF step's two files (`docs/step_files.md`, "What each
 step writes") under the names the tests read:
@@ -121,7 +121,7 @@ BINARY = [
     "fb-steps",
     "--release",
     "--bin",
-    "free-breakfast",
+    "fbf",
     "--",
 ]
 

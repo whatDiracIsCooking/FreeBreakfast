@@ -1,5 +1,5 @@
 """The committed acCD sets, `data/aux_basis/*-acCD-6-6.json`, which
-`tools/stamps`' `free-breakfast-accd` writes, checked against PySCF: what
+`tools/stamps`' `fbf-accd` writes, checked against PySCF: what
 the generator promises of its output, read back through PySCF's integrals
 over this tree's own documents (`tools/atomic_cd`'s ``eri_quartet`` and
 ``df_check``).
@@ -69,7 +69,7 @@ def test_each_set_covers_its_orbital_set_and_stops_at_l8(stem, orbital, on_carbo
     assert sorted(document["elements"], key=int) == sorted(
         _document("basis", orbital)["elements"], key=int
     )
-    assert "free-breakfast-accd" in document["revision_description"]
+    assert "fbf-accd" in document["revision_description"]
     assert (
         "threshold 1e-6, contraction threshold 1e-6"
         in (document["revision_description"])

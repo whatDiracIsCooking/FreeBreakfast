@@ -1,4 +1,4 @@
-//! `free-breakfast-accd` run as a process (tier 3: it links no library): its
+//! `fbf-accd` run as a process (tier 3: it links no library): its
 //! cc-pVDZ set at the defaults against the committed
 //! `data/aux_basis/cc-pVDZ-acCD-6-6.json`, and its refusals, each its kind's
 //! pinned exit code and a message naming the cause, with nothing written.
@@ -33,12 +33,12 @@ fn workdir(name: &str) -> PathBuf {
     dir
 }
 
-/// `free-breakfast-accd <args>`, its output printed.
+/// `fbf-accd <args>`, its output printed.
 fn accd(args: &[&str]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast-accd"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fbf-accd"))
         .args(args)
         .output()
-        .expect("free-breakfast-accd starts");
+        .expect("fbf-accd starts");
     println!("{}", String::from_utf8_lossy(&out.stdout));
     eprintln!("{}", String::from_utf8_lossy(&out.stderr));
     out

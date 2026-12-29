@@ -5,7 +5,7 @@ analytic gradient.
 
 For each nuclear coordinate of CASE.toml's molecule and each step
 +-h, +-2h (bohr, h = 1e-3 by default), the molecule is displaced along it
-and written as an xyz file, `free-breakfast` runs CASE.toml's DF-RHF at
+and written as an xyz file, `fbf` runs CASE.toml's DF-RHF at
 it (as a gradient, the SCF converged tighter than the case's), and
 `ccsd --gradient --tight` takes the analytic DF-CCSD gradient there, its
 amplitudes to 1e-10 and Lambda to 1e-11. Row x of the Hessian is
@@ -24,7 +24,7 @@ It is the reference because PySCF has no DF-CCSD gradient or Hessian
 the Richardson difference of PySCF's own DF-CCSD energy at 1e-7
 hartree/bohr (run.sh's `check gradient`, 1.5e-10 measured). 36 gradient
 runs; FB_BINARY and CCSD_BINARY name the two binaries (defaults: the
-repository's target/release/free-breakfast and this crate's
+repository's target/release/fbf and this crate's
 target/release/ccsd, built with `cargo build --release`).
 
 Only the standard library: no PySCF here.
@@ -114,7 +114,7 @@ def main():
     xyz = case.parent / re.search(r'(?m)^xyz\s*=\s*"([^"]+)"', case_text).group(1)
     atoms = read_xyz(xyz)
     binaries = (
-        os.environ.get("FB_BINARY", str(ROOT / "target/release/free-breakfast")),
+        os.environ.get("FB_BINARY", str(ROOT / "target/release/fbf")),
         os.environ.get("CCSD_BINARY", str(HERE / "target/release/ccsd")),
     )
     n3 = 3 * len(atoms)

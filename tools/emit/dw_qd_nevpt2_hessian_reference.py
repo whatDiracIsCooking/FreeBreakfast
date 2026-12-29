@@ -11,7 +11,7 @@ cc-pVDZ-JKFIT, `[casscf] dynamic_weights_beta = 3` under `[nevpt2]
 quasi_degenerate = true`, the state `[gradient] root` = K (H_eff's
 eigenvalues ascending), SC and PC.
 
-**The runs.** The `free-breakfast` binary, unscreened (`[eri]
+**The runs.** The `fbf` binary, unscreened (`[eri]
 schwarz_threshold = 0`), the CASSCF to ||g|| < CONV_TOL_GRAD and every
 Z-vector to RESPONSE_TOLERANCE (`[casscf] response_tolerance`, the C++
 ladders' 3e-12). At each point the first quantity's run is the whole
@@ -83,10 +83,10 @@ Run on one CUDA card holding its lock, the binary built release:
 
     cmake --preset cuda && cmake --build --preset cuda
     FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked \\
-        --target-dir target/cuda -p fb-steps --bin free-breakfast
+        --target-dir target/cuda -p fb-steps --bin fbf
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/dw_qd_nevpt2_hessian_reference.py \\
-        --binary target/cuda/release/free-breakfast
+        --binary target/cuda/release/fbf
 
 **The uniform space** (`--uniform`, #4882; docs/nevpt2.md, "The uniform
 perturber space") writes nevpt2_hessian_uniform/h2co_skew_ccpvdz_sa3.json
@@ -110,7 +110,7 @@ anything is written. No frozen core: the Hessian refuses it.
 
     OMP_NUM_THREADS=6 uv run --frozen --group tools python \\
         tools/emit/dw_qd_nevpt2_hessian_reference.py --uniform \\
-        --binary target/cuda/release/free-breakfast
+        --binary target/cuda/release/fbf
 
 `--time` times R0 and one displaced point's runs and writes nothing;
 `--runs DIR` keeps each run's output there and reuses one already there.
@@ -886,7 +886,7 @@ def uniform_main(args, atoms) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "--binary", type=pathlib.Path, default=ROOT / "target/release/free-breakfast"
+        "--binary", type=pathlib.Path, default=ROOT / "target/release/fbf"
     )
     parser.add_argument("--runs", type=pathlib.Path, help="keep and reuse the runs")
     parser.add_argument(

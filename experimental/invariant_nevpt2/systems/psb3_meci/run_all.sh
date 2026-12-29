@@ -4,7 +4,7 @@
 # runs on the card could interleave between batches:
 #
 #   cmake --preset hip && cmake --build --preset hip -j 8
-#   FB_RUST_BUILD_DIR=$PWD/build-hip cargo build --release --locked -j 8 -p fb-steps --bin free-breakfast
+#   FB_RUST_BUILD_DIR=$PWD/build-hip cargo build --release --locked -j 8 -p fb-steps --bin fbf
 #   experimental/invariant_nevpt2/systems/psb3_meci/run_all.sh
 set -euo pipefail
 d=experimental/invariant_nevpt2/systems

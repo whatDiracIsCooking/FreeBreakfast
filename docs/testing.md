@@ -324,7 +324,7 @@ real GPUs is named `tier5_*` ("Selecting GPU tiers in cargo").
 |---|---|---|
 | A dry budget | Setup and budget mode with `Backing::Dry`: every `mem_budget` runs, nothing is allocated, no device is touched | Tier 3. Every length a step asks for, the table, the packed offsets, the locks declared, and each refusal (a step limit under its least, a step that reads one the config left out), on molecules of any size: gly10's whole budget is exact with no card |
 | The NaN fill | `[resources] nan_fill`: the wrapper fills each lease's host and device regions with `0xFF` before the body | A step that relies on what its scratch held on entry, or reads a region before the copy or kernel that writes it has run, gives NaN instead of a stale right answer |
-| The allocation record | `fb_core_gpu::budget::AllocationRecord`, a `#[global_allocator]` every test binary of the steps installs, and the `free-breakfast` binary report-only | A body that takes 1 MiB from the plain heap fails the execute, named, in a test binary; the binary only measures ([`memory.md`](memory.md), "The budget") |
+| The allocation record | `fb_core_gpu::budget::AllocationRecord`, a `#[global_allocator]` every test binary of the steps installs, and the `fbf` binary report-only | A body that takes 1 MiB from the plain heap fails the execute, named, in a test binary; the binary only measures ([`memory.md`](memory.md), "The budget") |
 | Forced batches | A step limit at its least, or twice it, from the config | Every ring buffer reused many times a pass on a molecule as small as water; the many-batch path against the default run at the energy's bar |
 | A ring of one | `[eri] ring = 1` | The rings' events and waits against the unoverlapped order |
 | Logical GPUs | `[resources] devices = [0, 0]`: two GPU indices on one device | Tier 4. The all-GPU paths without a second card: the device made current in each thread of a fan-out, the lock order across GPUs, the reduction onto gpu0, a ring per GPU. Real GPUs are tier 5 |
@@ -2565,7 +2565,7 @@ hold it:
    as the runtime names it (`fb_core_gpu::device::name`), the card the
    run used whatever vendor tools the host has, and `host` for a host
    crate's; no source names it by a vendor's tool (#3982). A Python
-   generator that runs the `free-breakfast` binary (`*/tests/data/*.py`,
+   generator that runs the `fbf` binary (`*/tests/data/*.py`,
    `tools/emit/*.py`) reads it from the run's `timing.json`, its
    `cards[0]`, the same runtime name, and runs neither `nvidia-smi` nor
    `rocm-smi` (#4350); its `backend` is the one whose runtime names
@@ -2630,7 +2630,7 @@ dynamically weighted and open-shell ones over this tree's own energy
 Where the difference is of a whole calculation, the binary's run at each
 displaced geometry rather than one call or step a test can make, its
 generator is a `tools/emit/*_reference.py` script driving the
-`free-breakfast` binary, as `tools/emit/rhf_cubic_reference.py` differences
+`fbf` binary, as `tools/emit/rhf_cubic_reference.py` differences
 the DF-RHF Hessian for the cubic (#2796): its references sit in the reading
 crate's `tests/data/` with their provenance and a bound in their json, the
 test that reads them compares against them as point 3 says, and a guard

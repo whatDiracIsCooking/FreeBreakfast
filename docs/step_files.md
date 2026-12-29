@@ -554,7 +554,7 @@ reaches the same energy in a few iterations.
 The steps' tests use the mechanism as a user resumes a run
 ([`testing.md`](testing.md), "The steps' tests"). Each reference case of a
 downstream step has a run directory committed under
-`steps/tests/data/runs/<case>/`, the output of the `free-breakfast` binary
+`steps/tests/data/runs/<case>/`, the output of the `fbf` binary
 on `<case>.toml` beside it, written whole as a run writes it: the record
 (`budget.txt`, `config.toml`, the xyz file, `timing.json`) and the files of
 every step that writes by default, the SCF's, and of a downstream step

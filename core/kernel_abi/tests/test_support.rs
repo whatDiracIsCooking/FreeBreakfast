@@ -3,7 +3,7 @@
 //! this crate's `test-support` feature, which only a dependent's
 //! dev-dependency turns on (fb-core-gpu's, for its fault seam's tests).
 //! This test holds that: in the build of every workspace member without
-//! its dev-dependencies, the `free-breakfast` binary's release build among
+//! its dev-dependencies, the `fbf` binary's release build among
 //! them, nothing turns `test-support` on. It reads `cargo tree`'s feature
 //! graph, and links nothing.
 

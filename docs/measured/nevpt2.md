@@ -265,7 +265,7 @@ above), `rdm3` at CAS(12,12) goes 42 277 to 19 798 ms declared none and
 580.126.20, the display holding 0.65 to 0.73 GiB), the card's lock held,
 the release binary at 24a5ce5ee with the uniform solve's `stack`,
 `solve` and `walk` scopes, `sync_stages = true`. Each column is one run
-of `free-breakfast config.toml`, `perturbers` its one change:
+of `fbf config.toml`, `perturbers` its one change:
 
 - **PSB3**: `examples/qd_nevpt2_uniform.toml` with `output` and
   `sync_stages` set, `perturbers = "state_specific"` then `"uniform"`,
@@ -360,7 +360,7 @@ each against the card's run-to-run spread, which was not measured.
 **One `trans_rdm3_f3` a pair** (#4789), 2026-12-22, the same card,
 lock and L-RSB uniform config (`[eri] mem_per_gpu = 512` MiB), the
 release binary at 1a63d972f with the change, before #4790's, one run
-of `free-breakfast config.toml` under `with_gpu_card cuda`: (I, J)'s
+of `fbf config.toml` under `with_gpu_card cuda`: (I, J)'s
 transition RDMs and f3s by one `trans_rdm3_f3` a pair I < J, three
 calls where there were six, and (J, I)'s from them over no
 determinant ([`nevpt2.md`](../nevpt2.md), "The uniform perturber

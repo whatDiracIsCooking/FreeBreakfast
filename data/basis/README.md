@@ -1,6 +1,6 @@
 # `data/basis/`
 
-The basis sets compiled into the `free-breakfast` binary, as
+The basis sets compiled into the `fbf` binary, as
 [Basis Set Exchange](https://www.basissetexchange.org/) (BSE) JSON — the one
 on-disk basis format this tree reads (`io/src/basis/`, `fb_io::basis`).
 

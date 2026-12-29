@@ -8,7 +8,7 @@
     ]
   },
   "inputs": {
-    "tests/data/nevpt2_cubic/directional.json": "22b98ee3f633ac8c5000643b4f6f7167bedf1c0b41bd603a89bb9ebb7600dfad",
+    "tests/data/nevpt2_cubic/directional.json": "69796ed67f46dcf733c90a3164f2b3f3ed40cb52618e9c5202bc6dbc935c921b",
     "tests/data/nevpt2_cubic/directional_qd_unequal_pc.npy": "25f90d3e6bd5e5d5327603bd4e7c02b3c9fa8313f6748f394ea59ecb2a1a1390",
     "tests/data/nevpt2_cubic/directional_qd_unequal_sc.npy": "a264d1dc398571ff1bc3dc73b724871cc49b52ff0c490a2d6e71acba9abbe544",
     "tests/data/nevpt2_cubic_point/qd_unequal_couplings.json": "adf5acf42de560607882ae603676d7756a209b7ce6457e92d26b7c0019bdd2ef",

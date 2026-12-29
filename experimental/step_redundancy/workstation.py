@@ -63,7 +63,7 @@ def run_dir(system: str, card: str = "cuda") -> Path:
 
 
 def binary_of(card: str) -> Path:
-    return ROOT / "target" / card / "release" / "free-breakfast"
+    return ROOT / "target" / card / "release" / "fbf"
 
 
 def read_fortran(path: Path) -> tuple[list[int], array.array]:

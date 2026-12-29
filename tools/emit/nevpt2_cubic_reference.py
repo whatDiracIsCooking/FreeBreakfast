@@ -2,7 +2,7 @@
 """Write the NEVPT2 cubic's end-to-end references
 (`docs/nevpt2_cubic.md`, "The bars": the total, each case, against
 these), Richardson central differences of this tree's own analytic
-NEVPT2 Hessian, the `free-breakfast` binary's `[hessian]` beside
+NEVPT2 Hessian, the `fbf` binary's `[hessian]` beside
 `[nevpt2]` at displaced geometries, the CASSCF reconverged from the
 SCF's orbitals at every one, as `casscf_cubic_reference.py` does for the
 CASSCF's. Every case is unscreened (`[eri] schwarz_threshold = 0`, so no
@@ -118,10 +118,10 @@ backend's library, here CUDA's:
 
     cmake --preset cuda && cmake --build --preset cuda
     FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked \\
-        --target-dir target/cuda -p fb-steps --bin free-breakfast
+        --target-dir target/cuda -p fb-steps --bin fbf
     bash -c '. devtools/lib.sh && with_gpu_card cuda \\
         uv run --frozen --group tools python tools/emit/nevpt2_cubic_reference.py \\
-        --binary target/cuda/release/free-breakfast'
+        --binary target/cuda/release/fbf'
 
 writes `mcscf/gpu/tests/data/nevpt2_cubic/directional.json`, and per
 case `directional_<case>.npy`, R(h), and `directional_<case>_differences.
@@ -555,7 +555,7 @@ def inputs_hash(cases: dict) -> tuple[list[str], str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "--binary", type=pathlib.Path, default=ROOT / "target/release/free-breakfast"
+        "--binary", type=pathlib.Path, default=ROOT / "target/release/fbf"
     )
     parser.add_argument(
         "--time",

@@ -129,9 +129,9 @@ binary, and the file must not exist yet, as the patch appends:
 ```bash
 git apply experimental/derivative_screen/gamma_dump.patch
 FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --locked --release -p fb-steps \
-    --bin free-breakfast --target-dir target/cuda
+    --bin fbf --target-dir target/cuda
 bash -c '. devtools/lib.sh && FB_GAMMA_DUMP=/tmp/a.gamma with_gpu_card cuda \
-    target/cuda/release/free-breakfast <config.toml>'
+    target/cuda/release/fbf <config.toml>'
 git apply -R experimental/derivative_screen/gamma_dump.patch
 ```
 

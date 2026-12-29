@@ -135,7 +135,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     // The write's lease: the step's region leased again, nothing carved.
     let mut lease = None;
     // Watched by the allocation record, when the binary installs it (the
-    // test tiers fail on it, the `free-breakfast` binary only measures):
+    // test tiers fail on it, the `fbf` binary only measures):
     // one allocation past its threshold on the plain heap is large host
     // data, which belongs in a `HeapBuf`.
     // Inside a step context, so its scopes record into its rows.

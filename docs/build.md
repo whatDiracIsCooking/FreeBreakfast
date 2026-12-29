@@ -1,7 +1,7 @@
 # Building and testing
 
 How the workspace is built, linked and tested by hand: the CMake project
-and what the crates link from it, the `free-breakfast` binary, the emitted
+and what the crates link from it, the `fbf` binary, the emitted
 kernels, and what each gate runs. The root [`README.md`](../README.md) has
 the quick start, [`testing.md`](testing.md) the gates and how to read a
 run, and [`crates.md`](crates.md) what each crate is.
@@ -142,7 +142,7 @@ link (`fb-doc-check`'s `doc_lists.rs` holds these two lists to the package
 graph). Use a separate `CARGO_TARGET_DIR` per backend: each `build.rs`
 bakes the library's path into the rpath.
 
-The chain runs from a config through the `free-breakfast` binary,
+The chain runs from a config through the `fbf` binary,
 `fb-steps`' own: setup, budget mode and execute mode, the SCF's energy and
 its loop's times printed, and the run's record and each step's files
 written into the config's `output`, a fresh directory (default
@@ -155,9 +155,9 @@ through a chain of runs, and `steps/tests/device/examples.rs` runs every
 `examples/` config through the binary, in a copy of `examples/`:
 
 ```bash
-cargo run -p fb-steps --release --bin free-breakfast -- examples/rhf.toml
-cargo run -p fb-steps --release --bin free-breakfast -- steps/examples/gly10.toml
-cargo run -p fb-steps --bin free-breakfast -- steps/examples/gly10.toml --budget-only
+cargo run -p fb-steps --release --bin fbf -- examples/rhf.toml
+cargo run -p fb-steps --release --bin fbf -- steps/examples/gly10.toml
+cargo run -p fb-steps --bin fbf -- steps/examples/gly10.toml --budget-only
 ```
 
 The command line is the config and `--budget-only`, which prints the

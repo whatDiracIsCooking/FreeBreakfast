@@ -191,7 +191,7 @@ five. The orbitals are extrapolated as `steps/src/steps/carry.rs` does it.
 git worktree add <dir> f1f255547   # then, in it, the CMake build, and:
 git apply predictors.patch
 FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --locked --release \
-    -p fb-steps --bin free-breakfast --target-dir target/cuda
+    -p fb-steps --bin fbf --target-dir target/cuda
 ```
 
 Then here, with numpy, `--base` the trajectory, `--into` a new directory and

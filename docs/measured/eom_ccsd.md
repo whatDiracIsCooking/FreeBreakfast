@@ -62,8 +62,8 @@ write = true
 
 ```bash
 FB_RUST_BUILD_DIR=build-cuda CARGO_TARGET_DIR=target/cuda-release \
-  cargo build --locked --release -p fb-steps --bin free-breakfast
-B=target/cuda-release/release/free-breakfast
+  cargo build --locked --release -p fb-steps --bin fbf
+B=target/cuda-release/release/fbf
 $B naphthalene.toml --budget-only    # the bytes
 source devtools/config.sh && source devtools/lib.sh
 CUDA_VISIBLE_DEVICES=0 with_gpu_card cuda $B naphthalene.toml

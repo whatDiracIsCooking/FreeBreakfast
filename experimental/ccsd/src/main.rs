@@ -1,6 +1,6 @@
 //! `ccsd RUN_DIR [--max-iterations N] [--diis-space N] [--check REF.json]
 //! [--gradient XYZ [--basis NAME] [--aux NAME] [--hessian]]`:
-//! the closed-shell DF-CCSD energy from a `free-breakfast` run's files,
+//! the closed-shell DF-CCSD energy from an `fbf` run's files,
 //! with `--gradient` its analytic nuclear gradient, and with `--hessian`
 //! its analytic nuclear Hessian too.
 //!

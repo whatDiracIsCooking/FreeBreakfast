@@ -5,7 +5,7 @@ PySCF's.
 At one loop point (`../cas44/geoms/<label>.xyz`) this takes two sets of
 orbitals:
 
-- **tree**: the tree's converged `casscf_orbitals.npy` from a `free-breakfast`
+- **tree**: the tree's converged `casscf_orbitals.npy` from an `fbf`
   run of `../cas44/runs/<label>.energy.toml` (its output directory given),
   carried into PySCF's AO order and normalization;
 - **pyscf**: `tools/emit/qd_nevpt2_reference.py`'s own polished SA-CASSCF

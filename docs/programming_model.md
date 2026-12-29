@@ -79,7 +79,7 @@ stays in its module's crate.
   `EriTable::aux_basis`, whose `"acCD"` is no path).
 - **There is no `calculation` key** (`Config`), and every option of a
   run is a key of the config, with one name and no override, so the
-  config is the full record of a run: the `free-breakfast` binary's
+  config is the full record of a run: the `fbf` binary's
   command line is the config's path and `--budget-only` (its `main.rs`).
 - **`[guess]` chooses the guess's density, the SAD density when
   absent**: `GuessTable`.

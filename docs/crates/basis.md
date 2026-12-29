@@ -21,4 +21,4 @@ it is its own. The reference is each item's doc comment.
 | `fb_io::sad` | The compiled-in SAD stamps |
 | `fb_stamps` | Every per-element thing derived from an orbital basis, the SAD guess here; its own crate because only the stamp generators and the binary read it |
 | `fb_stamps::accd` | One element's acCD aux shells, selected and contracted |
-| `fb_tools_stamps`, the `free-breakfast-sad-stamps` binary and the `free-breakfast-accd` one | The generators of `data/sad/` and of the `*-acCD-6-6` sets; its own crate because nothing depends on a binary |
+| `fb_tools_stamps`, the `fbf-sad-stamps` binary and the `fbf-accd` one | The generators of `data/sad/` and of the `*-acCD-6-6` sets; its own crate because nothing depends on a binary |

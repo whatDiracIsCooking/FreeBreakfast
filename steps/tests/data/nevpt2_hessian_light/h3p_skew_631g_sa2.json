@@ -3872,7 +3872,7 @@
    "data/basis/6-31g.json",
    "steps/tests/data/nevpt2_hessian_light/h3p_skew_631g_sa2.toml"
   ],
-  "hash": "7812093b6687125f"
+  "hash": "5aec30c73cd6c2a9"
  },
  "stencil": {
   "offsets": [

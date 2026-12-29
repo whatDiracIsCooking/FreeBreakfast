@@ -1,5 +1,5 @@
 # The SCF of gradient.json's h2o_ccpvdz and the CCSD of ccsd.json's, written into h2o_ccpvdz/ by
-#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2o_ccpvdz.toml
+#   cargo run -p fb-steps --release --bin fbf -- steps/tests/data/runs/h2o_ccpvdz.toml
 # (provenance.json beside it has the card and the revision).
 output = "h2o_ccpvdz"
 [molecule]

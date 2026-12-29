@@ -431,11 +431,11 @@
       "data/basis/cc-pVDZ.json",
       "data/aux_basis/cc-pVDZ-JKFIT.json"
     ],
-    "hash": "9130dace1a9689a6"
+    "hash": "05a6925332aa931a"
   },
   "provenance": {
     "card": "AMD Radeon RX 9060 XT",
-    "command": "bash -c '. devtools/lib.sh && with_gpu_card hip uv run --frozen --group tools python tools/emit/rhf_cubic_reference.py --binary target/hip/release/free-breakfast'",
+    "command": "bash -c '. devtools/lib.sh && with_gpu_card hip uv run --frozen --group tools python tools/emit/rhf_cubic_reference.py --binary target/hip/release/fbf'",
     "revision": "0ab54fd1dda7"
   }
 }

@@ -1008,11 +1008,11 @@
       "data/basis/cc-pVDZ.json",
       "data/aux_basis/cc-pVDZ-JKFIT.json"
     ],
-    "hash": "cd7eeda4f3282463"
+    "hash": "ad57541e44e9ecc7"
   },
   "provenance": {
     "card": "NVIDIA A100-SXM4-40GB",
-    "command": "bash -c '. devtools/lib.sh && with_gpu_card cuda uv run --frozen --group tools python tools/emit/casscf_cubic_reference.py --binary target/cuda/release/free-breakfast'",
+    "command": "bash -c '. devtools/lib.sh && with_gpu_card cuda uv run --frozen --group tools python tools/emit/casscf_cubic_reference.py --binary target/cuda/release/fbf'",
     "revision": "ad36c7a61a0b",
     "seconds": 93.6
   }

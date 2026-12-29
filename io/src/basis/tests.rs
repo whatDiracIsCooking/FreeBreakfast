@@ -543,7 +543,7 @@ fn covers(aux: &BasisStamp, orbital: &str, lmax: i32) {
 }
 
 /// `IoBasisAux.EveryAccdSixSixSetCoversItsOrbitalSetAndStopsAtI`, its cap
-/// raised from i: `tools/stamps`' `free-breakfast-accd` at its defaults, the
+/// raised from i: `tools/stamps`' `fbf-accd` at its defaults, the
 /// thresholds 1e-6 and 1e-6 and the target l capped at the energy's aux
 /// ceiling, l = 8. `cc-pVDZ-acCD`, the one set
 /// at another setting, was retired: no name resolves to it.

@@ -1,5 +1,5 @@
 # The SCF of localization_rohf.json's ch2_ccpvdz, written into ch2_ccpvdz/ by
-#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/ch2_ccpvdz.toml
+#   cargo run -p fb-steps --release --bin fbf -- steps/tests/data/runs/ch2_ccpvdz.toml
 # (provenance.json beside it has the card and the revision).
 output = "ch2_ccpvdz"
 [molecule]

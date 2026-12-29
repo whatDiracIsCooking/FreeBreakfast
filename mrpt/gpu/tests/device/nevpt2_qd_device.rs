@@ -160,7 +160,7 @@
 //! PC, the same harness at that variant. No carried reference differences
 //! a frozen-core QD gradient, so its reference,
 //! `qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json`, is the
-//! five-point difference of the `free-breakfast` binary's frozen-core QD
+//! five-point difference of the `fbf` binary's frozen-core QD
 //! energies along one rigid-free direction, written by
 //! `tools/emit/dw_qd_nevpt2_derivative_reference.py --case frozen_core`
 //! (`docs/testing.md`, "Finite-difference references are generated, not

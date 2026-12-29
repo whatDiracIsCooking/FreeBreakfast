@@ -24,7 +24,7 @@ Run from the repository root, on the host:
 Labels default to loop0.02_03 loop0.02_04 loop0.02_16 loop0.02_17; any
 `../cas44/geoms/<label>.xyz` works. It writes `cut.json` beside it. With
 `--tree RUNS`, the state is instead the tree's own SA-CASSCF at each point,
-`RUNS/<label>.energy/casscf_orbitals.npy` from a `free-breakfast` run of
+`RUNS/<label>.energy/casscf_orbitals.npy` from an `fbf` run of
 `../cas44/runs/<label>.energy.toml`, and it writes `cut_tree.json`.
 """
 

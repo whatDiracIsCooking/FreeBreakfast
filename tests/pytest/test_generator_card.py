@@ -2,7 +2,7 @@
 record, never by a vendor's tool (`docs/testing.md`, "Finite-difference
 references are generated, not recomputed"; #4350).
 
-The Python generators that run the `free-breakfast` binary
+The Python generators that run the `fbf` binary
 (`*/tests/data/*.py`, `tools/emit/*.py`) read the card from the run's
 `timing.json` (`cards[0]`, `fb_core_gpu::device::name`'s); a generator
 naming `nvidia-smi` or `rocm-smi` fails, since on a host with both

@@ -15,7 +15,7 @@ from B's rows resident on gpu0 ([`fetch.md`](fetch.md)).
 
 | File | What |
 |---|---|
-| `sizing.py` | #5413, #6013: reads the carried step's plan (`free-breakfast --budget-only`, no card) and writes the table. Standard library only |
+| `sizing.py` | #5413, #6013: reads the carried step's plan (`fbf --budget-only`, no card) and writes the table. Standard library only |
 | [`sizing.md`](sizing.md) | #5413, #6013: the tables, the verdicts (Λ resident; every resident claim at once and which goes first) and the acceptance lines |
 | `src/bin/scatter.rs` | #5417: Srsi's and Sijrs' drains at a frame's shapes, today's download and host scatter against the device add, in one process, and the check |
 | [`scatter.md`](scatter.md) | #5417: the timings at L-RSB's and decapentaene's shapes on one H100 PCIe (x86), the check and the verdict |
@@ -25,7 +25,7 @@ from B's rows resident on gpu0 ([`fetch.md`](fetch.md)).
 ## Running the sizing
 
 ```sh
-FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked -p fb-steps --bin free-breakfast
+FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked -p fb-steps --bin fbf
 uv run python experimental/device_lambda/sizing.py --into <scratch dir>
 ```
 

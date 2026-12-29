@@ -241,7 +241,7 @@ fn fitting_sets_are_the_generated_ones() {
 
 /// `shells` as BSE `electron_shells`: one general contraction per l, each
 /// number its shortest round-trip decimal (`tools/stamps`'
-/// `free-breakfast-accd` writes the carried sets so).
+/// `fbf-accd` writes the carried sets so).
 fn bse_shells(shells: &[fb_basis::ShellStamp]) -> Vec<Value> {
     shells
         .chunk_by(|a, b| a.angular_momentum() == b.angular_momentum())

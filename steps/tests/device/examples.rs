@@ -1,5 +1,5 @@
 //! The end-to-end level (`docs/testing.md`, "Levels"): every config of
-//! `examples/` run through the `free-breakfast` binary, its products
+//! `examples/` run through the `fbf` binary, its products
 //! read back; and the binary's refusals and a failed run, each its kind's
 //! exit code and `completed: 1 errors`, with no panic.
 //!
@@ -177,13 +177,13 @@ fn examples_copy(name: &str) -> PathBuf {
     cwd
 }
 
-/// `free-breakfast <config>` run in `cwd`, its output printed.
+/// `fbf <config>` run in `cwd`, its output printed.
 fn free_breakfast(cwd: &Path, config: &Path) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fbf"))
         .arg(config)
         .current_dir(cwd)
         .output()
-        .expect("free-breakfast starts");
+        .expect("fbf starts");
     println!("{}", String::from_utf8_lossy(&out.stdout));
     eprintln!("{}", String::from_utf8_lossy(&out.stderr));
     out
@@ -4283,7 +4283,7 @@ fn a_trace_run_writes_each_scope_as_it_drops() {
 }
 
 /// The usage line, `src/main.rs`'s `USAGE`: the whole command line.
-const USAGE: &str = "usage: free-breakfast <config.toml> [--budget-only]";
+const USAGE: &str = "usage: fbf <config.toml> [--budget-only]";
 
 /// The command line is the config and `--budget-only`
 /// (`docs/programming_model.md`, "The MainBus and its steps"): the flags
@@ -4317,11 +4317,11 @@ fn the_command_line_is_the_config_and_budget_only() {
             } else {
                 [extra, &config[..]]
             };
-            let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
+            let out = Command::new(env!("CARGO_BIN_EXE_fbf"))
                 .args(args.concat())
                 .current_dir(&cwd)
                 .output()
-                .expect("free-breakfast starts");
+                .expect("fbf starts");
             let log = format!(
                 "{}{}",
                 String::from_utf8_lossy(&out.stdout),
@@ -4355,14 +4355,14 @@ fn the_command_line_is_the_config_and_budget_only() {
 fn budget_only_with_no_card_visible_reads_none() {
     let cwd = examples_copy("budget_only_no_card");
     for turn in 0..2 {
-        let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
+        let out = Command::new(env!("CARGO_BIN_EXE_fbf"))
             .arg(cwd.join("rhf.toml"))
             .arg("--budget-only")
             .env("CUDA_VISIBLE_DEVICES", "-1")
             .env("HIP_VISIBLE_DEVICES", "-1")
             .current_dir(&cwd)
             .output()
-            .expect("free-breakfast starts");
+            .expect("fbf starts");
         let stdout = String::from_utf8_lossy(&out.stdout);
         println!("{stdout}");
         eprintln!("{}", String::from_utf8_lossy(&out.stderr));
@@ -4391,12 +4391,12 @@ fn budget_only_with_no_card_visible_reads_none() {
 #[ignore = "tier 4: needs a GPU"]
 fn budget_only_with_a_card_visible_reads_it() {
     let cwd = examples_copy("budget_only_card");
-    let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fbf"))
         .arg(cwd.join("rhf.toml"))
         .arg("--budget-only")
         .current_dir(&cwd)
         .output()
-        .expect("free-breakfast starts");
+        .expect("fbf starts");
     let stdout = String::from_utf8_lossy(&out.stdout);
     println!("{stdout}");
     eprintln!("{}", String::from_utf8_lossy(&out.stderr));

@@ -12,7 +12,7 @@ card, main, the candidate, main again.
 under the primary checkout's .temp/timing/ (`main` and `candidate`, kept
 between runs so their build directories stay warm; never the caller's
 tree), builds the CMake project there by the `cuda` preset and the release
-`free-breakfast` binary over it, and only then takes the card: one
+`fbf` binary over it, and only then takes the card: one
 `with_gpu_card cuda` (devtools/lib.sh) around the whole set, every chain
 run main, candidate, main. Each run is a directory of its own under --out
 (default .temp/timing/runs/<stamp>): the config copied in with its `xyz`
@@ -329,7 +329,7 @@ def build(tree: Path, jobs: str, log: Path) -> Path:
             "-p",
             "fb-steps",
             "--bin",
-            "free-breakfast",
+            "fbf",
         ]
     )
     for cmd in cmds:
@@ -341,7 +341,7 @@ def build(tree: Path, jobs: str, log: Path) -> Path:
             ).returncode
         if rc:
             raise CannotRun(f"{' '.join(cmd)} exited {rc} in {tree} -- see {log}")
-    return target / "release" / "free-breakfast"
+    return target / "release" / "fbf"
 
 
 def stage(config: Path, run: Path) -> Path:

@@ -17,7 +17,7 @@ impl Ledger {
     /// device bytes charged to its gpus
     /// ([`Ledger::device_total`]). The peak is the process's, every plan's
     /// buffers alike, so it is the run's where the process makes one plan,
-    /// as the `free-breakfast` binary does; it counts the budget's own
+    /// as the `fbf` binary does; it counts the budget's own
     /// allocations alone, none of the runtime's or the libraries'
     /// (`docs/memory.md`, "The budget"). A dry or host-backed plan
     /// allocates nothing on a device, so its peaks are other plans'.

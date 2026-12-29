@@ -2,7 +2,7 @@
 """Write the references the DF-RHF cubic force constants' device test
 reads (`steps/tests/device/cubic_device.rs`, #2807): Richardson central
 differences of this tree's own analytic DF-RHF Hessian, the
-`free-breakfast` binary's `[scf]` with `[hessian]` at displaced
+`fbf` binary's `[scf]` with `[hessian]` at displaced
 geometries (`docs/cubic.md`, "The decisions", "The bars").
 
 Two cases, each unscreened (`[eri] schwarz_threshold = 0`, so no shell
@@ -78,12 +78,12 @@ has not seen.
 Run on a card holding its lock, the binary built release against that
 backend's library, here CUDA's; the HIP build's is `hip`'s preset, the
 cargo build under `FB_RUST_BUILD_DIR=build-hip` with `--target-dir
-target/hip`, and this script's `--binary target/hip/release/free-breakfast`.
+target/hip`, and this script's `--binary target/hip/release/fbf`.
 The provenance's command names the backend whose runtime named the run's
 card, and the binary when it is not the default:
 
     cmake --preset cuda && cmake --build --preset cuda
-    cargo build --release --locked -p fb-steps --bin free-breakfast
+    cargo build --release --locked -p fb-steps --bin fbf
     bash -c '. devtools/lib.sh && with_gpu_card cuda \\
         uv run --frozen --group tools python tools/emit/rhf_cubic_reference.py'
 
@@ -351,7 +351,7 @@ def git(*args: str) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "--binary", type=pathlib.Path, default=ROOT / "target/release/free-breakfast"
+        "--binary", type=pathlib.Path, default=ROOT / "target/release/fbf"
     )
     parser.add_argument(
         "--time",

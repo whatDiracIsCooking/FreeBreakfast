@@ -88,7 +88,7 @@ Z-vectors' products are logged there) and `sync_stages = true`, with
 
 Build the CMake project (`cmake --preset cuda && cmake --build --preset
 cuda`) and the release binary (`cargo build --release --locked -p fb-steps
---bin free-breakfast`) at the repository root. Then, under the card's lock:
+--bin fbf`) at the repository root. Then, under the card's lock:
 
 ```bash
 bash -c '. devtools/lib.sh && with_gpu_card cuda \
@@ -136,7 +136,7 @@ waits longer than the lock's poll, so another session's waiter gets the card:
 ```bash
 cmake --preset cuda && cmake --build --preset cuda
 FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked \
-  --target-dir target/cuda -p fb-steps --bin free-breakfast
+  --target-dir target/cuda -p fb-steps --bin fbf
 cd experimental/step_redundancy
 python3 ledger.py run --system lrsb-cas10 --lrsb ../../.temp/nevpt2/rsb/sim
 python3 ledger.py table --system lrsb-cas10    # and walks, rhs, solves

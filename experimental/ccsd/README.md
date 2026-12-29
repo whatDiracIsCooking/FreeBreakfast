@@ -8,7 +8,7 @@ symmetry the derivatives' second.
 
 **This directory is allowed to break.** Nothing outside `experimental/`
 owes it anything: a later change to the workspace (milestone 61 or any
-other), to the `free-breakfast` binary's config or files, or to WarpWraps
+other), to the `fbf` binary's config or files, or to WarpWraps
 need not keep it building or running, and no PR has to touch it to stay
 green. Fix it when you next want it, or delete it.
 
@@ -16,13 +16,13 @@ green. Fix it when you next want it, or delete it.
 (`cc/gpu`) and the `ccsd` to `ccsd_gradient` steps run them blocked,
 over the dressed three-index integrals, on every GPU of a run, frozen
 core included (`docs/ccsd.md`, `docs/ccsd_gradient.md`); use `[ccsd]`
-and `[ccsd]` with `[gradient]` under `free-breakfast` for either. This
+and `[ccsd]` with `[gradient]` under `fbf` for either. This
 directory stays for the Hessian (4. below), which nothing in the
 workspace has yet.
 
 ## What it does
 
-1. `free-breakfast water.toml` runs the DF-RHF and writes the MO store,
+1. `fbf water.toml` runs the DF-RHF and writes the MO store,
    the fitted integrals in the SCF's orbitals by block, `(ij|Q)`, `(ai|Q)`
    and `(ab|Q)` (`docs/memory.md`, "The MO store"), beside `scf.json`,
    `orbital_energies.npy`, `orbitals.npy`, the DF-RHF gradient's
@@ -134,19 +134,19 @@ From the repository root, the CMake project and the binary first:
 
 ```bash
 cmake --preset cuda && cmake --build build-cuda
-cargo build --locked --release -p fb-steps --bin free-breakfast
+cargo build --locked --release -p fb-steps --bin fbf
 experimental/ccsd/run.sh
 ```
 
 `run.sh` runs each case, `water` and `water_skew` (`CASES=` to pick):
-`free-breakfast` into `.run/<case>`, then `reference/ccsd_reference.py
+`fbf` into `.run/<case>`, then `reference/ccsd_reference.py
 --gradient` (PySCF; `PYTHON=` one that has it, the container's `python3`
 does; about a minute a case, for its finite differences), then
 `reference/hessian_reference.py` (the standard library alone; 36 runs of
-`free-breakfast` and `ccsd --gradient --tight`, about two minutes a
+`fbf` and `ccsd --gradient --tight`, about two minutes a
 case), then `ccsd --gradient --hessian` with `--check` against what the
 references wrote; about seven minutes in all. `FB_RUST_BUILD_DIR` points `build.rs` at another CMake
-build than `build-cuda`; `FB_BINARY` at another `free-breakfast`. The
+build than `build-cuda`; `FB_BINARY` at another `fbf`. The
 crate's `Cargo.lock` is its own and ignored: copying the workspace's in
 before the first build pins the workspace crates' dependencies as the
 workspace has them.
@@ -174,7 +174,7 @@ workspace has them.
 `reference/hessian_reference.py` gives the Hessian's: Richardson's
 central difference of this crate's own analytic gradient, held above to
 PySCF's energies, over steps of 1e-3 and 2e-3 bohr, each gradient at a
-displaced geometry from its own `free-breakfast` run (the SCF's
+displaced geometry from its own `fbf` run (the SCF's
 commutator at 1e-11) and `ccsd --gradient --tight` (amplitudes 1e-10, Λ
 1e-11). `ccsd --check` holds the analytic Hessian to it at 1e-7
 hartree/bohr², the DF-MP2 Hessian's bar (`docs/mp2_hessian.md`, "The
@@ -216,7 +216,7 @@ On the RTX 3080 (CUDA), release build, one run each:
 
 | Case | o / v / aux | MP2 vs same-integrals | CCSD vs same-integrals | Iterations | Integrals | Iterations' time |
 |---|---|---|---|---|---|---|
-| water, cc-pVDZ / JKFIT, the `free-breakfast` run | 5 / 19 / 116 | 1.4e-16 | 3.6e-11 | 14 | 0.03 s | 0.07 s |
+| water, cc-pVDZ / JKFIT, the `fbf` run | 5 / 19 / 116 | 1.4e-16 | 3.6e-11 | 14 | 0.03 s | 0.07 s |
 | CO, the same sets, inputs written by PySCF in the store's layout | 7 / 21 / 140 | 1.7e-16 | 6.1e-11 | 14 | 0.04 s | 0.10 s |
 
 Water's run against PySCF end to end (its own DF-RHF, DF-MP2 and DF-CCSD): the SCF energy within 1.7e-12, the MP2 correlation energy within 8.6e-12 and the CCSD within about 1e-11

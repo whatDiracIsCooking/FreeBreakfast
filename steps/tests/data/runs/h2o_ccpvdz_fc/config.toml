@@ -1,6 +1,6 @@
 input = "h2o_ccpvdz"
 # The SCF and the frozen-core CCSD of ccsd_gradient.json's h2o_ccpvdz_fc, written into h2o_ccpvdz_fc/ by
-#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2o_ccpvdz_fc.toml
+#   cargo run -p fb-steps --release --bin fbf -- steps/tests/data/runs/h2o_ccpvdz_fc.toml
 # (provenance.json beside it has the card and the revision).
 output = "h2o_ccpvdz_fc"
 [molecule]

@@ -127,7 +127,7 @@ python experimental/zvector_solves/verlet.py --x0 <x0.xyz> --x1 <x1.xyz> \
   --gradient <run>/gradient.npy --out <dir>/<case>_x2.xyz
 ```
 
-The gradient runs, one `free-breakfast` run each (release, under
+The gradient runs, one `fbf` run each (release, under
 `with_gpu_card cuda`, not timed):
 
 - **L-RSB.** `md_step/lrsb_carried.toml` (its `input` this machine's path

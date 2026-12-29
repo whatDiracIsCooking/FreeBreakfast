@@ -1,5 +1,5 @@
 # The SCF of hessian.json's h2co, written into h2co_skew_ccpvdz/ by
-#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2co_skew_ccpvdz.toml
+#   cargo run -p fb-steps --release --bin fbf -- steps/tests/data/runs/h2co_skew_ccpvdz.toml
 # (provenance.json beside it has the card and the revision).
 output = "h2co_skew_ccpvdz"
 [molecule]

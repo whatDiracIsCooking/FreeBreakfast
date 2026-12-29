@@ -65,7 +65,7 @@ Inside the container, build the GPU libraries for one backend, then run:
 
 ```sh
 cmake --preset cuda && cmake --build --preset cuda    # or hip; the backend has no default
-cargo run -p fb-steps --release --bin free-breakfast -- examples/rhf.toml
+cargo run -p fb-steps --release --bin fbf -- examples/rhf.toml
 ```
 
 And test:
@@ -99,7 +99,7 @@ aux_basis = "cc-pvdz-jkfit"     # or "acCD", generated from [basis]
 ```
 
 ```sh
-cargo run -p fb-steps --release --bin free-breakfast -- examples/rhf.toml
+cargo run -p fb-steps --release --bin fbf -- examples/rhf.toml
 ```
 
 The run prints the SCF's energy and its loop's times, and writes

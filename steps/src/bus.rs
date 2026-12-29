@@ -118,7 +118,7 @@ pub struct Config {
     /// `log_level`, the least level a line is written at
     /// (`docs/diagnostics.md`, "Levels"): `"trace"`, `"debug"`, `"info"`,
     /// `"warn"`, `"error"`, `"critical"` or `"off"`; default `"info"`. The
-    /// `free-breakfast` binary sets it as the config is read, before setup
+    /// `fbf` binary sets it as the config is read, before setup
     /// and any step: at `"trace"` a scope writes a line as it drops, and
     /// each step's tree of scopes is written down to the level. Another
     /// value is refused, `config:<line>: log_level = "..." is not a level`.

@@ -1,6 +1,6 @@
 # The SCF of fecl6_rohf.json's high-spin [FeCl6]3- (6A1g, t2g3 eg2), ROHF
 # from the SAD guess, written into fecl6_ccpvdz_accd/ by
-#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/fecl6_ccpvdz_accd.toml
+#   cargo run -p fb-steps --release --bin fbf -- steps/tests/data/runs/fecl6_ccpvdz_accd.toml
 # (provenance.json beside it has the card and the revision).
 output = "fecl6_ccpvdz_accd"
 [molecule]

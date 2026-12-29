@@ -92,7 +92,7 @@ Seconds saved a GiB, each rank whole against given nothing, on decapentaene
 
 ## Running it
 
-After the CMake build and a release `free-breakfast` in `target/cuda`, with
+After the CMake build and a release `fbf` in `target/cuda`, with
 the harness's runs in `../step_redundancy/runs/<system>/`:
 
 ```bash

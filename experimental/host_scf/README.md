@@ -447,7 +447,7 @@ four-centre integrals, 2e-5 hartree from the fitted energy on water, so the
 | `aims` | none | yes | No: trajectories on adiabatic states behind an `Electronic` trait, whose own implementation is the model cone. |
 | `aims-pyscf` | PySCF, in-process: the SA-CASSCF's start | yes, with a Python (its `build.rs` is the interpreter's rpath) | No: it needs an SA-CASSCF, its gradients, couplings and overlaps, all PySCF's. |
 | `blas_workspace_scaling` | none | no, `wwr-sys` | No SCF: a `dtrsm`'s workspace. |
-| `ccsd` | a `free-breakfast` device run: its MO store, `orbitals.npy`, `scf.json` | no, `wwr-sys`, `fb-core-gpu` | No: links. |
+| `ccsd` | an `fbf` device run: its MO store, `orbitals.npy`, `scf.json` | no, `wwr-sys`, `fb-core-gpu` | No: links. |
 | `conventional_eri_kernel` | none | no, kernels by `build.sh` | No SCF: four ERI kernels timed. |
 | `dag_transitive_closure` | none | no package (Python, HTML) | No SCF: a model of a DAG. |
 | `derivative_pass_share` | none, a seeded Γ | no, `fb-core-gpu` | No SCF: kernels timed. |
@@ -470,19 +470,19 @@ four-centre integrals, 2e-5 hartree from the fitted energy on water, so the
 | `one_electron_gradients` | none, seeded matrices | yes | No SCF: as `one_electron_d3`. |
 | `one_electron_hessians` | none, seeded matrices | yes | No SCF: as `one_electron_d3`. |
 | `optimize_df_rhf_gradient` | none | no package (`plan.html`) | No SCF: a plan. |
-| `optimize_nuclear_hessian` | a `free-breakfast` device run (`orbitals.npy`, `orbital_energies.npy`); its `probe/` runs PySCF's DF-RHF | no, `fb-core-gpu`, `fb-scf` | No: the package links, and the probe is Python. |
+| `optimize_nuclear_hessian` | an `fbf` device run (`orbitals.npy`, `orbital_energies.npy`); its `probe/` runs PySCF's DF-RHF | no, `fb-core-gpu`, `fb-scf` | No: the package links, and the probe is Python. |
 | `ozaki2_int8` | none | no, `wwr-sys` | No SCF: a GEMM. |
 | `raspt2` | PySCF, the start of its RASCI and RASSCF | no package (Python) | No: Python, and a RASSCF. |
 | `rayon_npy` | none | yes | No SCF: file writes. |
 | `rayon_npy_direct` | none | yes | No SCF: file writes. |
 | `rayon_npy_mmap` | none | yes | No SCF: file writes. |
-| `rdm3_digests` | a `free-breakfast` device run's CASSCF root, beside random vectors | no, `fb-core-gpu`, `fb-ci` | No: links, and a CASSCF. |
+| `rdm3_digests` | an `fbf` device run's CASSCF root, beside random vectors | no, `fb-core-gpu`, `fb-ci` | No: links, and a CASSCF. |
 | `relativistic` | this crate's; before #5787 PySCF goldens: the RHF energies over the X2C, `AtomicX` and DLU core Hamiltonians (`reference/data/{x2c,dlu}/summary.json`), the X2C-RHF densities of its two gradient comparisons, and, still, the RHF under `spin_states`' CASCI | yes | **Yes, #5787**: `rhf` over each core Hamiltonian, by the `core` argument, on water, H2S and HBr. Against PySCF's DF-RHF, a new golden: the committed energies are over exact integrals. The CASCI states stay golden (no CASCI here), and so does HI (no carried JKFIT set has iodine). The fit is def2-universal-JKFIT: cc-pVDZ-JKFIT has no g shell for Br's 3d exchange (#5792). |
 | `rocblas_gfx1200` | none | no, hipBLAS by `run.sh` | No SCF: two rocBLAS faults. |
 | `sad_factor` | none; the SAD stamps' atomic SCF is `fb-stamps`' | yes | No molecular SCF: it factors the guess `rhf` starts from. |
 | `scattering` | PySCF, the start of its SA-CASSCF | no package (Python) | No: Python, and a CASSCF. |
-| `step_redundancy` | `free-breakfast` device runs | no package (Python over the binary) | No: it times the binary's CASSCF on a card. |
-| `step_tolerances` | `free-breakfast` device runs | no package (Python over the binary) | No: as `step_redundancy`. |
+| `step_redundancy` | `fbf` device runs | no package (Python over the binary) | No: it times the binary's CASSCF on a card. |
+| `step_tolerances` | `fbf` device runs | no package (Python over the binary) | No: as `step_redundancy`. |
 | `subflow` | none | yes | No SCF: a model of the step DAG. |
 | `zvector_solves` | `fb-steps` device runs' SA-CASSCF | no, `fb-core-gpu`, `fb-mcscf` | No: links, and a CASSCF. |
 

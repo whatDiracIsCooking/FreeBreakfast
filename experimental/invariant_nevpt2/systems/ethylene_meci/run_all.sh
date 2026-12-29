@@ -2,7 +2,7 @@
 # The whole set of #4332, in order, from the repository root, on one card:
 #
 #   cmake --preset cuda && cmake --build --preset cuda -j 8
-#   FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked -j 8 -p fb-steps --bin free-breakfast
+#   FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked -j 8 -p fb-steps --bin fbf
 #   bash -c 'source devtools/lib.sh && with_gpu_card cuda \
 #       experimental/invariant_nevpt2/systems/ethylene_meci/run_all.sh'
 set -euo pipefail

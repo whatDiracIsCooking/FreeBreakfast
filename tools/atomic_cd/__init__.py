@@ -1,7 +1,7 @@
 """The PySCF side of the acCD sets' checks (``README.md`` here).
 
 The acCD generator itself is Rust: ``fb_stamps::accd`` computes one
-element's set and ``tools/stamps``' ``free-breakfast-accd`` writes a whole
+element's set and ``tools/stamps``' ``fbf-accd`` writes a whole
 one. The Python generator that was here was retired by #2141; its method is
 kept as a reference in ``tools/emit/accd_method.py``.
 
