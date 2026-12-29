@@ -76,6 +76,8 @@ pub(crate) use ledger::locked;
 pub use ledger::{Budget, Ledger, RegionInfo};
 pub use rank::Rank;
 #[cfg(any(test, feature = "test-support"))]
+pub(crate) use raw::live::unplanted;
+#[cfg(any(test, feature = "test-support"))]
 pub use raw::live::{live_bytes, planted};
 pub use record::{AllocationRecord, RECORD_THRESHOLD};
 pub(crate) use record::{fold, watched};

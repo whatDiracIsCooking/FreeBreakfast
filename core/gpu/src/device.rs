@@ -283,11 +283,67 @@ pub fn single_thread_host_blas() {
 /// memory twice. A case that panicked holding it leaves nothing on the
 /// card to guard, so the next one takes it anyway. A dependent's tests
 /// alone (feature `test-support`).
+///
+/// The guard is the case's leak check too. It reads each device's budget
+/// bytes, less those declared
+/// [`planted`](crate::budget::planted), when taken and when dropped,
+/// which a case that binds it first does last, after its run is torn
+/// down. The two readings are equal, exactly, or the drop panics and
+/// names the device and the bytes; libtest names the case. A buffer made
+/// or dropped by a thread of another case in between moves the count
+/// too: the reading is exact on tier 4's one test thread, and on
+/// parallel threads in a binary whose device cases all take the hold.
+///
+/// # Panics
+///
+/// The guard's drop, on a thread that is not already panicking, when a
+/// device's count is not the one it was taken at.
 #[cfg(any(test, feature = "test-support"))]
-pub fn hold_the_card() -> std::sync::MutexGuard<'static, ()> {
+#[must_use = "the card is held, and the case's leak check made, by the guard"]
+pub fn hold_the_card() -> impl Sized {
     static CARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    CARD.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    let card = CARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    CardHold {
+        found: crate::budget::unplanted(),
+        _card: card,
+    }
+}
+
+/// [`hold_the_card`]'s guard: the card's lock and each device's count as
+/// the case found it.
+#[cfg(any(test, feature = "test-support"))]
+struct CardHold {
+    found: std::collections::BTreeMap<i32, i128>,
+    _card: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for CardHold {
+    fn drop(&mut self) {
+        // A failed case's own panic is its report: a second one here
+        // would abort the binary and lose every other case's result.
+        if std::thread::panicking() {
+            return;
+        }
+        let left = crate::budget::unplanted();
+        let at = |counts: &std::collections::BTreeMap<i32, i128>, device: &i32| {
+            counts.get(device).copied().unwrap_or(0)
+        };
+        for device in self.found.keys().chain(left.keys()) {
+            let (found, now) = (at(&self.found, device), at(&left, device));
+            let (bytes, way) = if now > found {
+                (now - found, "more")
+            } else {
+                (found - now, "fewer")
+            };
+            assert!(
+                found == now,
+                "leak: device {device} holds {bytes} budget bytes {way} than the case holding the card found"
+            );
+        }
+    }
 }
 
 /// The address of `name` in the objects loaded into the process, by the
