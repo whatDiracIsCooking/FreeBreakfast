@@ -29,11 +29,8 @@ use std::time::Instant;
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 
-use fb_core_gpu::flow::Plan;
-
 use crate::casscf_dw_plan::{
-    AVERAGED_ROOT, BODY_ROOT, CpS, ERhoS, RootCubicS, RootThirdS, Run, TOLERANCE, Thirds, case_of,
-    one_coordinate, thirds_at,
+    AVERAGED_ROOT, BODY_ROOT, Kept, TOLERANCE, Thirds, case_of, one_coordinate, thirds_at,
 };
 
 /// The harness.
@@ -60,34 +57,33 @@ fn e_rho_matches_the_harness(beta: f64, coordinates: &[usize]) {
         (coordinates, Thirds::Rho),
     );
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
-    e_rho_matches(&plan);
+    e_rho_matches(&Kept::of(plan));
 }
 
 /// D_xyz E_ρ in `plan` over the entries whose indices are all in its
 /// coordinates, against the harness's roots at its β combined at ρ, and
 /// `mixture`'s groups against the roots' own.
-fn e_rho_matches(plan: &Plan<Run>) {
-    let s = &plan.bus().shared;
+fn e_rho_matches(kept: &Kept) {
+    let s = &kept.shared;
     let (_, h) = case_of(HARNESS, s.beta);
     let (n3, r, coordinates) = (3 * s.n_atom(), s.roots(), &s.coordinates);
-    let residual = max_abs(&plan.output(CpS).residuals);
+    let residual = max_abs(&kept.cp.residuals);
     assert!(
         residual <= TOLERANCE,
         "a CP column's residual {residual:.3e}"
     );
-    let e_rho = plan.output(ERhoS);
-    let rho = &e_rho.rho;
+    let (rho, e_rho, seconds) = kept.e_rho.as_ref().expect("the plan ran E_ρ");
     assert!(
         rho.iter().any(|&w| w > 0.0) && rho.iter().any(|&w| w < 0.0),
         "ρ {rho:?} holds both signs"
     );
     let thirds = [
-        &plan.output(RootThirdS::<BODY_ROOT, false>).e3,
-        &plan.output(RootThirdS::<AVERAGED_ROOT, false>).e3,
+        &kept.root_third(BODY_ROOT, false).e3,
+        &kept.root_third(AVERAGED_ROOT, false).e3,
     ];
     let cubics = [
-        &plan.output(RootCubicS::<BODY_ROOT>).got,
-        &plan.output(RootCubicS::<AVERAGED_ROOT>).got,
+        &kept.root_cubic(BODY_ROOT).got,
+        &kept.root_cubic(AVERAGED_ROOT).got,
     ];
     let roots = [BODY_ROOT, AVERAGED_ROOT];
 
@@ -98,7 +94,7 @@ fn e_rho_matches(plan: &Plan<Run>) {
         * (2.0 * entry["error_bar"].as_f64().expect("its error bar")
             + h["residual_term"].as_f64().expect("residual_term"))
         + FIT * max_abs(&want);
-    let [e2, e1, e0] = &e_rho.got;
+    let [e2, e1, e0] = e_rho;
     let (mut off, mut top, mut gap, mut groups) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     for &x in coordinates {
         for &y in coordinates {
@@ -121,9 +117,8 @@ fn e_rho_matches(plan: &Plan<Run>) {
     }
     println!(
         "ρ {rho:?}: off {off:.3e} of {top:.3e}, bar {bar:.3e}, {:.2} of the bar; \
-         mixture {:.1} s",
-        off / bar,
-        e_rho.seconds
+         mixture {seconds:.1} s",
+        off / bar
     );
     assert!(top > 0.0 && off <= bar, "{:.2} of its bar", off / bar);
     let path = PATH * groups;

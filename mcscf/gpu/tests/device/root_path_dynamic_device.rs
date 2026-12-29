@@ -41,12 +41,7 @@ use fb_core::testing::fast_tests;
 use fb_mcscf::df_hessian::path_hessian;
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 
-use fb_core_gpu::flow::Plan;
-
-use crate::casscf_dw_plan::{
-    BodyS, CpS, Run, TOLERANCE, ZS, ZxS, case_of, hessian, one_coordinate, paths_at, root_bodies,
-    root_paths,
-};
+use crate::casscf_dw_plan::{Kept, TOLERANCE, case_of, one_coordinate, paths_at};
 
 /// The harness.
 const HARNESS: &str = "dw_casscf_cubic.json";
@@ -89,15 +84,15 @@ fn the_roots_paths_match_the_harness(beta: f64) {
     let start = Instant::now();
     let plan = paths_at("dw_casscf_derivatives.json", beta, ("sto-3g", HARNESS));
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
-    the_roots_paths_match(&plan);
+    the_roots_paths_match(&Kept::of(plan));
 }
 
 /// Each root's path in `plan` against the harness at its β, and the path
 /// agreement.
-fn the_roots_paths_match(plan: &Plan<Run>) {
-    let s = &plan.bus().shared;
+fn the_roots_paths_match(kept: &Kept) {
+    let s = &kept.shared;
     let (_, h) = case_of(HARNESS, s.beta);
-    let (z, cp, zx) = (&plan.output(ZS).got, plan.output(CpS), plan.output(ZxS));
+    let (z, cp, zx) = (&kept.z, &kept.cp, kept.zx());
     let (n3, r, count) = (3 * s.n_atom(), s.roots(), s.count());
     let x2 = n3 * n3;
     let residual = max_abs(&cp.residuals).max(max_abs(&zx.residuals));
@@ -105,17 +100,17 @@ fn the_roots_paths_match(plan: &Plan<Run>) {
 
     // Each root's stacks from its two bodies and its terms.
     let zero = vec![0.0; x2];
-    let (bodies, paths) = (root_bodies(plan), root_paths(plan));
+    let (bodies, paths) = (&kept.root_bodies, &kept.root_paths);
     let (mut de_xy, mut a_xy, mut a_x) = (vec![0.0; r * x2], vec![0.0; r * x2], vec![0.0; r * n3]);
     let mut z_g_xy = vec![0.0; r * x2];
     for root in 0..r {
-        let e0 = hessian(plan, &bodies[2 * root].body, &zero);
-        let ez = hessian(plan, &bodies[2 * root + 1].body, &zero);
+        let e0 = s.hessian(&bodies[2 * root], &zero);
+        let ez = s.hessian(&bodies[2 * root + 1], &zero);
         let g_s = &z.gradients[root * count..][..count];
         let zx_g: Vec<f64> = (0..n3)
             .map(|x| dot(&zx.zx[0][x * count..][..count], g_s))
             .collect();
-        let [g, lxl, third, square] = &paths[root].terms;
+        let [g, lxl, third, square] = &paths[root];
         path_hessian(
             root,
             (&e0, &ez),
@@ -141,7 +136,7 @@ fn the_roots_paths_match(plan: &Plan<Run>) {
         h["z_error_bar"].as_f64().expect("z") + 2.0 * h["zx_error_bar"].as_f64().expect("z^x");
     let mut covector = 0.0_f64;
     for root in 0..r {
-        let stacks = &bodies[2 * root + 1].body.stacks;
+        let stacks = &bodies[2 * root + 1].stacks;
         let (o, c, t) = (&stacks[4], &stacks[5], &stacks[6]);
         for y in 0..n3 {
             let part = |v: &[f64]| one_norm(&v[y * (v.len() / (n3 + 3))..][..v.len() / (n3 + 3)]);
@@ -162,8 +157,7 @@ fn the_roots_paths_match(plan: &Plan<Run>) {
     }
 
     // Path agreement against the plan's own Hessian of root 0.
-    let body = plan.output(BodyS);
-    let whole = hessian(plan, &body, &cp.response);
+    let whole = s.hessian(&kept.body, &cp.response);
     let named = RESPONSE_TERMS.len() * x2;
     let (h_first, h_second) = (
         &cp.terms[named..named + x2],

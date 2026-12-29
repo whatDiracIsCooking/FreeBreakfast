@@ -28,11 +28,7 @@ use std::time::Instant;
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 
-use fb_core_gpu::flow::Plan;
-
-use crate::casscf_dw_plan::{
-    CpS, Run, TOLERANCE, Thirds, ZCubicS, ZThirdS, ZxS, case_of, one_coordinate, thirds_at,
-};
+use crate::casscf_dw_plan::{Kept, TOLERANCE, Thirds, case_of, one_coordinate, thirds_at};
 
 /// The harness.
 const HARNESS: &str = "dw_casscf_cubic.json";
@@ -55,16 +51,16 @@ fn root_is_term_matches_the_harness(beta: f64, coordinates: &[usize]) {
         (coordinates, Thirds::WithZ),
     );
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
-    root_is_term_matches(&plan);
+    root_is_term_matches(&Kept::of(plan));
 }
 
 /// Root I's term in `plan` over the entries whose indices are all in its
 /// coordinates, against the harness at its β.
-fn root_is_term_matches(plan: &Plan<Run>) {
-    let s = &plan.bus().shared;
+fn root_is_term_matches(kept: &Kept) {
+    let s = &kept.shared;
     let (_, h) = case_of(HARNESS, s.beta);
     let (n3, coordinates) = (3 * s.n_atom(), &s.coordinates);
-    let residual = max_abs(&plan.output(CpS).residuals).max(max_abs(&plan.output(ZxS).residuals));
+    let residual = max_abs(&kept.cp.residuals).max(max_abs(&kept.zx().residuals));
     assert!(residual <= TOLERANCE, "a column's residual {residual:.3e}");
 
     let array = |key: &str| {
@@ -77,13 +73,14 @@ fn root_is_term_matches(plan: &Plan<Run>) {
     let bar = 2.0 * (d_bar + a_bar)
         + h["residual_term"].as_f64().expect("residual_term")
         + FIT * max_abs(&want);
-    let (third, groups) = (plan.output(ZThirdS), plan.output(ZCubicS));
+    let (e3, thirds) = kept.z_third.as_ref().expect("the plan ran root I's k = 3");
+    let groups = kept.z_cubic.as_ref().expect("the plan ran root I's groups");
     let [e2, e1, e0] = &groups.got;
     let (mut off, mut top) = (0.0_f64, 0.0_f64);
     for &x in coordinates {
         for &y in coordinates {
             for &z in coordinates {
-                let got = [&third.e3, e2, e1, e0]
+                let got = [e3, e2, e1, e0]
                     .iter()
                     .map(|e| e[(x * n3 + y) * n3 + z])
                     .sum::<f64>();
@@ -97,8 +94,8 @@ fn root_is_term_matches(plan: &Plan<Run>) {
         "root I: off {off:.3e} of {top:.3e}, bar {bar:.3e}, {:.2} of the bar; z's share \
          {:.1} s, k = 3 {:.1} s, k = 2 {:.1} s, k = 1 {:.1} s, k = 0 {:.1} s",
         off / bar,
-        third.seconds[0],
-        third.seconds[1],
+        thirds[0],
+        thirds[1],
         groups.seconds[0],
         groups.seconds[1],
         groups.seconds[2]

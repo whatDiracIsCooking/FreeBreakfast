@@ -470,6 +470,7 @@ impl Step<Run> for EriS {
 
 /// One Lagrangian's results read back: its ω, D, W, the three-center term
 /// and W_PQ.
+#[derive(Clone)]
 struct Evaluated {
     omega: f64,
     d: Vec<f64>,
@@ -479,6 +480,7 @@ struct Evaluated {
 }
 
 /// What the probe read back for one ordered pair, in the file's order.
+#[derive(Clone)]
 struct GotPair {
     /// The gap E_J − E_I at this tree's roots.
     gap: f64,
@@ -495,7 +497,7 @@ struct GotPair {
 }
 
 /// What the probe read back.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Got {
     energies: Vec<f64>,
     /// The canonical orbitals' energies and the natural occupations.
@@ -528,6 +530,7 @@ enum Combined {
 }
 
 /// What the probe read back for one combination.
+#[derive(Clone)]
 struct GotCombination {
     which: Combined,
     /// T and its pair coefficients P, `n_roots²` column-major.
@@ -1622,10 +1625,8 @@ fn total(s: &Shared, got: &Evaluated) -> Vec<f64> {
 
 /// Every check of the module's list.
 #[expect(clippy::too_many_lines, reason = "the module's list, check by check")]
-fn check(plan: &Plan<Run>) {
-    let s = &plan.bus().shared;
+fn check(Kept { shared: s, got }: &Kept) {
     let r = &s.reference;
-    let got = &plan.output(Probe).got;
     let name = &r.name;
     let (n, m, nc, a) = (s.dims.n_ao, r.n_mo, r.n_core, r.n_act);
     let pairs = Pairs::new(m, nc, a).unwrap();
@@ -1770,11 +1771,32 @@ fn check(plan: &Plan<Run>) {
     }
 }
 
+/// A run's host side: what a case reads of it, the plan and its device
+/// memory dropped.
+struct Kept {
+    shared: Shared,
+    got: Got,
+}
+
+impl Kept {
+    /// # Panics
+    /// If the bus outlives `plan`.
+    fn of(plan: Plan<Run>) -> Kept {
+        let got = plan.output(Probe).got.clone();
+        let bus = Arc::clone(plan.bus());
+        drop(plan);
+        let run = Arc::into_inner(bus).expect("the plan held the bus's other counts");
+        let shared = run.shared;
+        Kept { shared, got }
+    }
+}
+
 /// The SA-2 (`0`) or the skew SA-3 (`1`) plan with its combinations,
-/// built once for the binary: every case that reads it is slow.
-fn shared(at: usize) -> &'static Plan<Run> {
-    static PLANS: [OnceLock<Plan<Run>>; 2] = [OnceLock::new(), OnceLock::new()];
-    PLANS[at].get_or_init(|| run([formaldehyde, skew][at](), true))
+/// run once for the binary and kept on the host: every case that reads
+/// it is slow.
+fn shared(at: usize) -> &'static Kept {
+    static KEPT: [OnceLock<Kept>; 2] = [OnceLock::new(), OnceLock::new()];
+    KEPT[at].get_or_init(|| Kept::of(run([formaldehyde, skew][at](), true)))
 }
 
 /// H₂CO SA-2: both ordered pairs against PySCF's DF couplings.
@@ -1949,10 +1971,8 @@ fn half_gradient(s: &Shared, matrix: &[f64]) -> Vec<f64> {
 /// The combinations' checks (the module's last list), against this tree's
 /// own pairs: d_IJ = h_IJ / (E_J − E_I) + d^CSF_IJ from [`check`]'s
 /// quantities.
-fn check_combination(plan: &Plan<Run>) {
-    let s = &plan.bus().shared;
+fn check_combination(Kept { shared: s, got }: &Kept) {
     let r = &s.reference;
-    let got = &plan.output(Probe).got;
     let name = &r.name;
     let nroots = r.weights.len();
     // This tree's d_IJ, its d^CSF and the response part of h_IJ / gap.
@@ -2069,10 +2089,9 @@ fn formaldehyde_sa2_combination_rhs_is_its_tangent() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    let plan = shared(0);
-    let name = &plan.bus().shared.reference.name;
-    let probe = plan.output(Probe);
-    let [plus, minus, tangent] = probe.got.tangent.as_ref().expect("the tangent");
+    let Kept { shared, got } = shared(0);
+    let name = &shared.reference.name;
+    let [plus, minus, tangent] = got.tangent.as_ref().expect("the tangent");
     for (what, plus, minus, tangent) in [
         ("right-hand side", &plus.0, &minus.0, &tangent.0),
         ("motion matrix", &plus.1, &minus.1, &tangent.1),

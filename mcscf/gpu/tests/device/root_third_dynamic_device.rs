@@ -34,11 +34,8 @@ use std::time::Instant;
 use fb_core::primitives::max_abs;
 use fb_core::testing::{fast_tests, max_abs_diff};
 
-use fb_core_gpu::flow::Plan;
-
 use crate::casscf_dw_plan::{
-    AVERAGED_ROOT, BODY_ROOT, CpS, RootCubicS, RootThirdS, Run, TOLERANCE, Thirds, case_of,
-    one_coordinate, thirds_at,
+    AVERAGED_ROOT, BODY_ROOT, Kept, TOLERANCE, Thirds, case_of, one_coordinate, thirds_at,
 };
 
 /// The harness.
@@ -66,17 +63,17 @@ fn the_roots_thirds_match_the_harness(beta: f64, (coordinates, which): (&[usize]
         (coordinates, which),
     );
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
-    the_roots_thirds_match(&plan, which == Thirds::Every);
+    the_roots_thirds_match(&Kept::of(plan), which == Thirds::Every);
 }
 
 /// [`AVERAGED_ROOT`]'s D_xyz E_s in `plan`, and with `both` [`BODY_ROOT`]'s,
 /// over the entries whose indices are all in its coordinates, against the
 /// harness at its β, and k = 3's two paths.
-fn the_roots_thirds_match(plan: &Plan<Run>, both: bool) {
-    let s = &plan.bus().shared;
+fn the_roots_thirds_match(kept: &Kept, both: bool) {
+    let s = &kept.shared;
     let (_, h) = case_of(HARNESS, s.beta);
     let (n3, r, coordinates) = (3 * s.n_atom(), s.roots(), &s.coordinates);
-    let residual = max_abs(&plan.output(CpS).residuals);
+    let residual = max_abs(&kept.cp.residuals);
     assert!(
         residual <= TOLERANCE,
         "a CP column's residual {residual:.3e}"
@@ -89,14 +86,14 @@ fn the_roots_thirds_match(plan: &Plan<Run>, both: bool) {
         + FIT * max_abs(&want);
     let mut roots = vec![(
         AVERAGED_ROOT,
-        plan.output(RootThirdS::<AVERAGED_ROOT, false>),
-        plan.output(RootCubicS::<AVERAGED_ROOT>),
+        kept.root_third(AVERAGED_ROOT, false),
+        kept.root_cubic(AVERAGED_ROOT),
     )];
     if both {
         roots.push((
             BODY_ROOT,
-            plan.output(RootThirdS::<BODY_ROOT, false>),
-            plan.output(RootCubicS::<BODY_ROOT>),
+            kept.root_third(BODY_ROOT, false),
+            kept.root_cubic(BODY_ROOT),
         ));
     }
     for (root, third, groups) in &roots {
@@ -130,16 +127,11 @@ fn the_roots_thirds_match(plan: &Plan<Run>, both: bool) {
         );
     }
 
-    let (plain, averaged) = (
-        &roots[0].1.e3,
-        &plan.output(RootThirdS::<AVERAGED_ROOT, true>).e3,
-    );
+    let averaged = kept.root_third(AVERAGED_ROOT, true);
+    let (plain, averaged, seconds) = (&roots[0].1.e3, &averaged.e3, averaged.seconds);
     let gap = max_abs_diff(plain, averaged);
     let path = PATH * max_abs(plain);
-    println!(
-        "k3_averaged at z = 0: off {gap:.3e} (bar {path:.3e}), {:.1} s",
-        plan.output(RootThirdS::<AVERAGED_ROOT, true>).seconds
-    );
+    println!("k3_averaged at z = 0: off {gap:.3e} (bar {path:.3e}), {seconds:.1} s");
     assert!(gap <= path, "k3_averaged at z = 0 is off by {gap:e}");
 }
 
