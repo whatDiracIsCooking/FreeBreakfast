@@ -1,18 +1,130 @@
 # Coding style
 
+The style of the tree's four kinds of source, a half each: [Rust](#rust),
+the [kernel sources](#kernel-sources), [Python](#python) and
+[shell](#shell). Each half opens with a table of what a tool enforces
+there, with the tool's config and where it runs, and then states what no
+tool checks.
+
+This page covers what a tool cannot check. Where a tool does check something,
+this page links to its config instead of repeating it. If the two ever
+disagree, the config is what gets enforced. Each rule stated here has a row
+in the register's [`rules/style.md`](rules/style.md), under its half's
+name, with its check or **unenforced**; a rule added to a half adds its row
+there.
+
+## Rust
+
+The workspace's crates. What a doc comment holds is
+[`documentation.md`](documentation.md)'s, "Code: rustdoc" and "What a
+comment and a page hold", and which check is a contract
+[`testing.md`](testing.md)'s, "Contracts are part of the spec"; this half
+is how the code reads.
+
+### What is enforced in Rust, and where
+
+| Rule | Tool | Config | Runs at |
+| --- | --- | --- | --- |
+| Layout | `cargo fmt --check` | rustfmt's defaults: the tree has no `rustfmt.toml` | commit hook, CI `lint` |
+| clippy's default groups, every warning an error | `cargo clippy -D warnings` over every member (`devtools/test.py cargo-lint`) | [`clippy.toml`](../clippy.toml), and a method crate's own beside its manifest | CI `lint` |
+| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
+| No broken intra-doc link, no rustdoc warning | `cargo doc` under `RUSTDOCFLAGS=-D warnings` | none | CI `link-free` |
+| A contract is written once, as a contract, its condition in the value checks | `doc_check/tests/contracts.rs`, `doc_check/tests/test_contracts.rs` | the scans' own lists | CI `link-free` |
+| `unsafe` only where the docs list it, and no debug-only contract on an extent it trusts | `doc_check/tests/unsafe_code.rs`, `doc_check/tests/unsafe_contracts.rs` | [`programming_model.md`](programming_model.md), "Capabilities are enforced by lints" | CI `link-free` |
+| The design docs' rules a scan of the sources holds (an error's one logging site, an `#[ignore]`'s reason, a step's file length) | `doc_check/tests/code_rules.rs`, `doc_check/tests/source_rules.rs`, `doc_check/tests/step_file_length.rs` | each file's header | CI `link-free` |
+| No issue number or history in a doc comment | `doc_check/tests/doc_history.rs` | none | CI `link-free` |
+| What `core/` holds is not copied outside it, and a helper is written once | `doc_check/tests/absorbed_copies.rs`, `doc_check/tests/copied_helpers.rs` | the scans' own lists | CI `link-free` |
+| The clippy bans are configured, each crate's list a superset of the workspace's | `doc_check/tests/lint_config.rs` | [`clippy.toml`](../clippy.toml) | CI `link-free` |
+
+`cargo fmt --check` is checked, never applied, as the other formatters are
+([What is enforced, and where](#what-is-enforced-and-where), below); `cargo
+fmt --all` fixes a drift. The rules below are review's: no tool holds one
+yet, and each example is the tree's own.
+
+### Comments say why
+
+**A comment gives the reason, in sentences a newcomer can parse.** Each
+sentence has a subject and a verb, and names what it is about: no
+possessive shorthand that leaves the verb out, such as "`n` its two terms
+a live mode". What the code does is the code's to say; the comment holds
+the constraint, the failure avoided or the alternative refused.
+`core/host/src/log.rs`, where the logger registers its flush:
+
+```rust
+// Miri cannot make the foreign `atexit` call, so under Miri the
+// flush is not registered and the buffered tail is not flushed at
+// exit; the rest of the logger is interpreted as it runs.
+```
+
+### A doc comment's first paragraph
+
+**The first paragraph of a doc comment is one sentence that stands
+alone.** rustdoc prints it beside the item's name in its module's index,
+where nothing around it explains it; the detail follows after a blank
+line. `triangle_len` in `core/host/src/primitives.rs`:
+
+```rust
+/// The entries of the packed lower triangle of side `n`, `n (n + 1) / 2`.
+```
+
+### One name per concept
+
+**Within a file a concept has one name, and a short name one meaning.**
+A reader who has learnt `n` or `k` once must not have to learn it again
+forty lines on, and two names for one thing read as two things. In
+`core/gpu/src/device/gpu/blas.rs` `m`, `n` and `k` are the BLAS's
+dimensions in every call, as `gemm`'s doc states them: `op_a(A)` m × k,
+`op_b(B)` k × n, C m × n.
+
+### A test's name
+
+**A test's name states the property it checks**, as a clause, so a failed
+run's list of names says what no longer holds; `test_gemm_2` and
+`it_works` say nothing. `core/host/tests/panic_hook.rs`:
+
+```rust
+fn a_tripped_check_ends_the_critical_line_with_its_operands() {
+```
+
+### An allowed lint's reason
+
+**The `reason` of an `#[allow]` or `#[expect]` says why the lint is wrong
+at this site, never what the code is.** "the phase's inputs and buffers"
+is no reason: it describes the arguments and leaves the lint standing.
+`memory` in `core/gpu/src/device.rs`, on the one read of free memory:
+
+```rust
+#[allow(
+    clippy::disallowed_methods,
+    reason = "free memory read for the budget's cap, before anything runs: admission, not a width at run time"
+)]
+```
+
+### Tolerances
+
+**A tolerance is a named constant whose doc comment says where its value
+comes from**: the page and section that fix the bar, or the analysis in
+the module's doc. A bare `1e-9` at an assertion is a number nobody can
+check against its reason. `mp2/gpu/tests/mp2_density_device.rs`:
+
+```rust
+/// The density phase's E_os, E_ss and pair energies against the pair
+/// phase's, Eh (`docs/mp2.md`, "The bars", between placements; the module
+/// doc).
+const ENERGY_BAR: f64 = 1e-11;
+```
+
+## Kernel sources
+
 The style of the kernel sources: the `.cu`, `.cuh` and `.h` of the kernel
 libraries (`integrals/kernels/`, `recipes/kernels/`, `localization/kernels/`,
 `core/kernels/`, `mp2/kernels/`, `cc/kernels/`) and of `device_headers/`, which they share. It is what is left of the C++
 tree's style guide; the rest went with that tree and reads on at
-`cpp-final:docs/style.md`. `docs/rules.md` is the Rust side, and the layer
-between the two (the C header, the launch wrapper, its statuses and its
+`cpp-final:docs/style.md`. The layer
+between this half and the Rust one (the C header, the launch wrapper, its statuses and its
 scratch) is [`gpu_layer.md`](gpu_layer.md)'s.
 
-This page covers what a tool cannot check. Where a tool does check something,
-this page links to its config instead of repeating it. If the two ever
-disagree, the config is what gets enforced.
-
-## What is enforced, and where
+### What is enforced, and where
 
 | Rule | Tool | Config | Runs at |
 | --- | --- | --- | --- |
@@ -46,13 +158,13 @@ of its own.
 No hook runs clang-tidy. [`.clang-tidy`](../.clang-tidy) is kept because its
 naming rules are still the naming rules (see below).
 
-### Escaping the formatter
+#### Escaping the formatter
 
 `// clang-format off` / `// clang-format on` is allowed in one case only: a
 table whose column alignment carries meaning. Don't use it to protect a
 hand-wrapped line you happen to prefer.
 
-## Naming
+### Naming
 
 | Kind | Style | Example |
 | --- | --- | --- |
@@ -81,7 +193,7 @@ bindings script reads is plain C, so its names carry the prefix no namespace
 can (`fb_`, `FB_`), as `device_headers/fb_launch.h`'s do
 ([`gpu_layer.md`](gpu_layer.md), "From bridge to C ABI").
 
-### Namespaces
+#### Namespaces
 
 - **Launchers and kernels live in a `device` leaf.** A library with no
   namespace of its own uses the flat `free_breakfast::device`; one with a
@@ -101,7 +213,7 @@ can (`fb_`, `FB_`), as `device_headers/fb_launch.h`'s do
   Keep helpers out of `device_headers/`, or make the helper a deliberate,
   documented part of it.
 
-## Integer types
+### Integer types
 
 **Every integer states its width.** Use `int8_t` … `int64_t`, `uint8_t` …
 `uint64_t` or `size_t`. Never use `int`, `unsigned`, `short`, `long` or
@@ -135,7 +247,7 @@ Allowed:
 literals, so prose can still say "int", and skips FelizJueves-generated
 kernels.
 
-## Launch shape and integer rounding
+### Launch shape and integer rounding
 
 **Size a launch with `device_headers/`'s names, written as they are.** Before
 writing a small helper or a constant, look there. If a second file needs
@@ -161,7 +273,7 @@ column (`math::lower_column_index`).
   enforces this half. A renaming alias is left to review, because whether a
   derived constant has a meaning of its own is a judgement call.
 
-## Numeric constants
+### Numeric constants
 
 **A mathematical constant or a typed literal someone has named is
 `device_headers/constants.h`'s variable template**, written at the use:
@@ -177,7 +289,7 @@ column (`math::lower_column_index`).
   `constexpr` until C++26.
 - A plain arithmetic `0.5 * x` needs no name.
 
-## Shared memory
+### Shared memory
 
 **A kernel's shared memory is sized at compile time**: a `__shared__` array
 whose extent is a `constexpr` or a template parameter, never
@@ -209,7 +321,7 @@ compile.
 `devtools/check-shared-mem.py` enforces this. It ignores comments and string
 literals, and skips FelizJueves-generated kernels.
 
-## Atomics
+### Atomics
 
 **Don't point many lanes' fp64 `atomicAdd` at one address.** Fold the
 lanes that share an address first, in registers (a warp shuffle) or in shared
@@ -232,7 +344,7 @@ wave is parked just after the `cmpswap`. Atomics into a large output with few
 terms per address, like the diagonal scatters in
 `cpp-final:src/nevpt2/energy/nevpt2_energy.cu`, are fine as they are.
 
-## Comments
+### Comments
 
 - Use `///` Doxygen comments with `@brief` on everything a header declares,
   and `//` for everything else. Don't use `/** … */`. In a header of the C
@@ -242,3 +354,28 @@ terms per address, like the diagonal scatters in
   alternative that was rejected. Don't restate what the code says.
 - When a comment no longer matches the code, fix the comment in the same
   change.
+
+## Python
+
+`tests/pytest/`, `tools/`, `devtools/*.py` and the hooks under
+`devtools/hooks/`. This half states no rule of its own yet: the tools
+below are the whole of it.
+
+### What is enforced in Python, and where
+
+| Rule | Tool | Config | Runs at |
+| --- | --- | --- | --- |
+| Layout (88 columns, Python 3.11 syntax) | `ruff format --check` (`devtools/format.sh --check`) | `pyproject.toml` `[tool.ruff]` | commit hook, CI `lint` |
+| Lint: pycodestyle, Pyflakes, import order, pyupgrade and bugbear (`E`, `F`, `I`, `UP`, `B`) | `ruff check` | `pyproject.toml` `[tool.ruff.lint]` | commit hook, CI `lint` |
+| Whitespace, line endings, final newline | editor + pre-commit | [`.editorconfig`](../.editorconfig) | commit hook, CI `lint` |
+
+## Shell
+
+`devtools/*.sh` and `docker/*.sh`. This half states no rule of its own
+yet, and no tool lints a shell script.
+
+### What is enforced in shell, and where
+
+| Rule | Tool | Config | Runs at |
+| --- | --- | --- | --- |
+| Whitespace, line endings, final newline | editor + pre-commit | [`.editorconfig`](../.editorconfig) | commit hook, CI `lint` |

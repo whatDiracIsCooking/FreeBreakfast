@@ -53,6 +53,7 @@ are relative to the repository root.
 | A test, a golden, a reference, a tolerance, what a gate runs | `docs/testing.md`, "Contracts are part of the spec", "Tiers: where a check lives", "Levels: how much of the DAG a test covers", "Acceptance criteria: one run, a bar from analysis", "Running on a card: the process model", "Selecting GPU tiers in cargo", "Slow cases", "Regression" |
 | A reference generator under `tools/emit/` (`*_reference.py`), or a reference it writes | `docs/testing.md`, "Correctness", "Reference data", "Finite-difference references are generated, not recomputed"; the method's page, whose register rows pin PySCF's conventions where they differ from its docstrings (a coupling's state order: `docs/casscf_gradient.md`, "The coupling") |
 | A log line, a timing scope, an error, a panic | `docs/diagnostics.md`, "Levels", "Values, never panics", "The one boundary", "Panics and profiles" |
+| Any Rust source: how a comment reads, a name, a test's name, an `#[allow]`'s reason, a tolerance | `docs/style.md`, "Rust", and its rows in `docs/rules/style.md` |
 | A doc comment, an equation, a citation, a config key, a diagram | `docs/documentation.md`, "Code: rustdoc", "Equations", "References", "Configuration: the reference is emitted from the type" |
 | Porting a module from `cpp-final` | `docs/design.md`, "Porting a module"; `docs/gpu_layer.md`, "What the port changes" |
 
