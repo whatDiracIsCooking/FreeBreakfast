@@ -4,15 +4,16 @@
 perturber space, and goes wrong there in the state-specific one.** Below a
 CASSCF gap of about 7e-5 hartree a state-specific run can report success with
 a gradient off by more than 1e-6 hartree/bohr (#7167). The carried start is
-not the cause: a cold one is off as far. All of this is PSB3; the L-RSB
-geometry's rows are still to run (#7118).
+not the cause: a cold one is off as far. All of that is PSB3. The L-RSB
+geometry's line stops at a gap of 1.7e-2 hartree, far above that, and there
+both spaces pass every bar.
 
 | Question | Answer | Verdict |
 |---|---|---|
-| Does either perturber space fail first? | The state-specific one. PSB3's gradients miss 1e-6 from a gap of 6.2e-5 hartree down, by up to 3.2e-4, and its runs are refused from about 4e-6 down. The uniform space is within 1.4e-7 at every gap, to 2.4e-7 | Not settled here: a tolerance that follows the gap, a warning or a refusal is #7167's choice |
-| How do the counts grow with 1/gap? | About as its logarithm. A from-zero coupling column takes 1 to 5 products more each time the gap halves, a state's 0 to 4. The CASSCF's counts do not grow for an MD-sized move | No port: nothing to fix |
-| Where does the carried Z-vector start stop paying? | In the state-specific space, below about 1e-4 hartree: it saves 11 to 20 % of the products from 1e-3 up on the way in, and 2 % at 1.6e-5. In the uniform space, nowhere: 11 to 17 % at every gap | No port: it never costs more than a zero start |
-| Is the start extrapolated over two points better than the last point's alone? | For the CASSCF after an MD-sized move, yes: 5 macro iterations and about 103 J/K calls against 6 and 129. For the Z-vectors hardly: 0 to 7 products of 50 to 105 | No port: it is today's step |
+| Does either perturber space fail first? | The state-specific one. PSB3's gradients miss 1e-6 from a gap of 6.2e-5 hartree down, by up to 3.2e-4, and its runs are refused from about 4e-6 down. The uniform space is within 1.4e-7 at every gap, to 2.4e-7. At the L-RSB geometry's gaps, 3.5e-2 and 1.7e-2, neither fails: 5.1e-8 at most | Not settled here: a tolerance that follows the gap, a warning or a refusal is #7167's choice |
+| How do the counts grow with 1/gap? | About as its logarithm. A from-zero coupling column takes 1 to 5 products more each time the gap halves, a state's 0 to 4. The CASSCF's counts do not grow for an MD-sized move. The L-RSB geometry's one halving adds 6 to 10 | No port: nothing to fix |
+| Where does the carried Z-vector start stop paying? | In the state-specific space, below about 1e-4 hartree: it saves 11 to 20 % of the products from 1e-3 up on the way in, and 2 % at 1.6e-5. In the uniform space, nowhere: 11 to 17 % at every gap. At the L-RSB geometry's two gaps it saves 24 to 28 % in both spaces | No port: it never costs more than a zero start |
+| Is the start extrapolated over two points better than the last point's alone? | For the CASSCF after an MD-sized move, yes: 5 macro iterations and about 103 J/K calls against 6 and 129. For the Z-vectors hardly: 0 to 7 products of 50 to 105. At the L-RSB geometry it is: 4 macro iterations and 150 to 164 J/K calls against 5 to 6 and 223 to 246, and 40 to 50 % of a zero start's products saved against 24 to 28 % | No port: it is today's step |
 
 Every table is in [`tables.md`](tables.md).
 
@@ -32,10 +33,22 @@ Every table is in [`tables.md`](tables.md).
   points before it. `carried` starts from the last point alone. `fresh` is
   `carried` with zero-started Z-vectors. `cold` starts from the line's first
   CASSCF, its Z-vectors from zero and to 1e-10 where `step`'s go to 1e-6.
-- **The card:** one gfx1200 (RX 9060 XT, 16 GB, HIP), under its lock, one run
-  each, the release binary at 0f2ac348d. A PSB3 `step` takes about 9 s in the
-  state-specific space and 11 to 14 in the uniform one. The central difference
-  below is the one set from another card, and its tables hold nothing else.
+- **PSB3's card:** one gfx1200 (RX 9060 XT, 16 GB, HIP), under its lock, one
+  run each, the release binary at 0f2ac348d. A PSB3 `step` takes about 9 s in
+  the state-specific space and 11 to 14 in the uniform one. The central
+  difference below is the RTX 3080's, and its tables hold nothing else.
+- **The L-RSB geometry's card:** one GH200 480GB (97.9 GiB, CUDA, aarch64;
+  `nvidia-smi` reports 97871 MiB), under its lock, one run a hold. Its binary
+  is a rebuild, of main at e1659c50f, since the build at 0f2ac348d was lost.
+  Every state its runs start from was made on that card.
+- **The rebuild was checked on one finished PSB3 point,** the state-specific
+  fixed walk's at 1.0e-3 hartree, lead-ins included. Its six runs give the
+  gfx1200's macro iterations, J/K calls and products of every state's and
+  coupling's column. A probe column is one product shorter in two of them (14
+  against 15, 17 against 18), and `fresh`'s CASSCF takes 2140 sigmas against
+  2142. The energies agree to 1.6e-11 hartree, the
+  gradients to 8.7e-9, and the coupling to 3.1e-7 relative (`fresh`'s to
+  1.5e-6). [`tables.md`](tables.md) has the rows.
 
 **How states are matched.** Each run's QD states are matched to `cold`'s, and
 to the last point's, by the overlap of their reference parts. A coupling is
@@ -165,26 +178,56 @@ a + b log₂(1/G) below 3e-4 hartree. b is what each halving of the gap adds:
 - **When the move shrinks with the gap,** the uniform space's saving grows, to
   78 % at 2.4e-7. The state-specific one's is 9 to 21 % from 8e-3 down.
 
-## The L-RSB geometry: to run
+## The L-RSB geometry
 
-**No row yet.** SA2-CAS(10,10) on the line from `LRSB_S1_trans.xyz` to
-`LRSB_CI.xyz` (`.temp/nevpt2/rsb/xyz/`), one MD-sized move into each point.
-The gfx1200 was lost before the set was made (`runtime_status` error), so these
-wait for it:
+**Both spaces pass at both gaps, as predicted before any row:** the smallest
+gap is 200 times the 7e-5 hartree at which PSB3's state-specific gradient
+goes wrong. SA2-CAS(10,10) on the line from `LRSB_S1_trans.xyz` to
+`LRSB_CI.xyz` (`.temp/nevpt2/rsb/xyz/`), one MD-sized move into each point,
+every row on the GH200 480GB, 97.9 GiB, CUDA. `step` against `cold`:
 
-| CASSCF gap, hartree | State-specific | Uniform |
-|---:|---|---|
-| 3.5e-2 | to run | not planned |
-| 1.7e-2 | to run | to run |
+| CASSCF gap, hartree | State-specific: gradient | coupling | Uniform: gradient | coupling | Coupling's bar |
+|---:|---:|---:|---:|---:|---:|
+| 3.5e-2 | 3.8e-8 | 4.9e-8 | 4.2e-8 | 5.3e-8 | 2.0e-6 |
+| 1.7e-2 | 5.1e-8 | 6.7e-8 | 3.7e-8 | 4.0e-8 | 4.1e-6 |
 
+`carried` and `fresh` are within 5.7e-8 and 6.9e-8 of `cold` too. The counts,
+the Z-vectors' as state 0's, state 1's and the coupling's products:
+
+| CASSCF gap | Run | Macro iterations | J/K calls | Z-vectors, state-specific | Uniform |
+|---:|---|---:|---:|---:|---:|
+| 3.5e-2 | `step` | 4 | 150 | 12, 14, 20 | 12, 14, 20 |
+| | `carried` | 6 | 246 | 20, 20, 26 | 20, 20, 26 |
+| | `fresh` | 6 | 246 | 29, 29, 34 + 21 | 29, 29, 34 + 21 |
+| | `cold` | 6 | 260 | 47, 46, 51 + 21 | 47, 46, 51 + 21 |
+| 1.7e-2 | `step` | 4 | 164 | 19, 18, 33 | 16, 19, 28 |
+| | `carried` | 5 | 223 | 26, 27, 35 | 25, 27, 35 |
+| | `fresh` | 5 | 223 | 35, 37, 44 + 28 | 35, 37, 44 + 28 |
+| | `cold` | 7 | 329 | 59, 60, 66 + 27 | 59, 60, 66 + 27 |
+
+- **The extrapolated start pays here, more than on PSB3.** It saves 96 and 59
+  of the CASSCF's J/K calls against the last point's start, and 50 % of the
+  Z-vectors' products against a zero start at 3.5e-2, where the last point's
+  start saves 28 %. At 1.7e-2 it saves 40 % state-specific and 46 % uniform,
+  against 24 and 25 %.
+- **One halving of the gap costs a zero start 6 to 10 products a column**
+  (`fresh`), `cold` 12 to 15. Two points are no fit, and the second is also
+  the XMCQDPT2 intersection, so the rise is not the gap's alone.
+- **The spaces part only at the smaller gap,** and only for the carried
+  starts: the coupling's first residual is 8e-1 state-specific and 3e-3
+  uniform there, as PSB3's part below 1e-4.
 - **The line does not reach a CASSCF intersection.** The gap falls from 6.9e-2
-  hartree to 1.7e-2 at `LRSB_CI.xyz`, an XMCQDPT2 intersection, and is
-  smallest, about 1.4e-2, just past it. So this pair of points is about one
-  halving, not a ladder.
-- **Predicted:** the state-specific gradients pass here, the smallest gap being
-  200 times 7e-5.
-- **Both spaces' plans are accepted** at the card's default cap, 11.6 and
-  11.5 GiB of 11.65.
+  hartree to 1.7e-2 at `LRSB_CI.xyz` and is smallest, about 1.4e-2, just past
+  it. So this is one halving, not a ladder, and it says nothing about L-RSB
+  below 1e-4. The walk into the line's start, 6.9e-2, was not run.
+- **Seconds, for the record of this card only:** a state-specific run takes 39
+  to 62 s and a uniform one 169 to 191, `step` 17 to 21 s under its `cold` in both.
+  Both plans are accepted at the card's default cap, 52.1 and 52.0 GiB of
+  89.1.
+- **The gfx1200's one L-RSB run,** the first lead-in towards 1.7e-2, took
+  1095 s. The GH200's run of the same point has its counts but for 3393
+  sigmas against 3396 and a probe column of 28 against 26, its QD energies
+  to 9.5e-12 hartree and its gradients to 2.7e-8.
 
 ## Running it
 
@@ -202,6 +245,18 @@ python3 gap.py read && python3 gap.py page           # gap.json, tables.md
 ```
 
 `points.json` holds each walk's points. The L-RSB geometry takes
-`--lrsb <.temp/nevpt2/rsb>`. `scan`, `plan`, `run` and `fd` take the card's lock
-themselves, several short runs a hold, so never wrap them. A run past its
-timeout, or one that finds no card, stops the call.
+`--lrsb <.temp/nevpt2/rsb>`. `--card cuda` on `run` and `read` is another
+card's set, from `target/cuda` into `runs/<system>/cuda/`: each walk's first
+CASSCF is converged there again from the stored scan's, and `read --card
+cuda` leaves the first card's rows as they are. The L-RSB rows are
+
+```bash
+STEP_GAP_HOLD_S=0 python3 gap.py run --system lrsb --lrsb <dir> --card cuda \
+    --space ss --walk fixed                          # and --space uniform
+python3 gap.py read --card cuda && python3 gap.py page
+```
+
+with `STEP_GAP_HOLD_S=0` for one run a hold on a shared card. `scan`, `plan`,
+`run` and `fd` take the card's lock themselves, several short runs a hold
+without it, so never wrap them. A run past its timeout, or one that finds no
+card, stops the call.

@@ -16,7 +16,7 @@ Written by `gap.py page` from `gap.json`; [`README.md`](README.md) reads them.
 - **Refused** is the run's own error, with the residual it stopped at against
   its limit of 1e-6. "No start" is a run whose earlier point was refused.
 
-## PSB3 SA3-CAS(6,6), each state's own perturber space
+## PSB3 SA3-CAS(6,6), each state's own perturber space, on the RX 9060 XT (gfx1200), 16 GB, HIP
 
 **One walk, the gap halved a point.** The counts:
 
@@ -121,7 +121,7 @@ The errors against `cold`:
 | 1.01e-03 | 4.0e-08 | 1.6e-06 (6.0e-05) | 5.2e-08 | 1.0e-06 (6.0e-05) | 6.2e-08 | 9.8e-07 (6.0e-05) | 5.40e-01 | 1.2e-07 |
 | 2.19e-03 | 6.0e-08 | 2.5e-06 (2.8e-05) | 6.4e-08 | 1.0e-06 (2.8e-05) | 5.2e-08 | 1.5e-06 (2.8e-05) | 4.28e-01 | 5.3e-09 |
 
-## PSB3 SA3-CAS(6,6), the uniform perturber space
+## PSB3 SA3-CAS(6,6), the uniform perturber space, on the RX 9060 XT (gfx1200), 16 GB, HIP
 
 **One walk, the gap halved a point.** The counts:
 
@@ -182,7 +182,7 @@ Products against the gap, under 3e-4 hartree:
 | `carried` | state 1 | 11 | -1.3 | 1.6 |
 | `carried` | the coupling | 11 | -1.3 | 0.7 |
 | `fresh` | state 0 | 11 | -0.0 | 0.0 |
-| `fresh` | state 1 | 11 | -0.0 | 0.0 |
+| `fresh` | state 1 | 11 | +0.0 | 0.0 |
 | `fresh` | the coupling | 11 | +0.6 | 4.8 |
 | `cold` | state 0 | 11 | +0.9 | 2.5 |
 | `cold` | state 1 | 11 | +0.8 | 2.9 |
@@ -220,18 +220,86 @@ The errors against `cold`:
 | 1.01e-03 | 4.1e-08 | 2.0e-08 (6.0e-05) | 4.2e-08 | 1.5e-08 (6.0e-05) | 5.3e-08 | 5.2e-08 (6.0e-05) | 3.78e-01 | 1.2e-07 |
 | 2.19e-03 | 4.8e-08 | 2.6e-08 (2.8e-05) | 8.8e-08 | 1.8e-08 (2.8e-05) | 4.3e-08 | 5.1e-08 (2.8e-05) | 3.58e-01 | 5.2e-09 |
 
-## The L-RSB geometry, SA2-CAS(10,10), each state's own space
+## PSB3 SA3-CAS(6,6), each state's own perturber space, on the GH200 480GB, 97.9 GiB, CUDA
 
 **One MD-sized move into each point.** The counts:
 
 | CASSCF gap | QD gap | CASSCF: `step` | `carried` | `cold` | Z-vectors: `step` | `carried` | `fresh` | `cold` | First residual: `step` | `carried` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| s = 0.0e+00 |  |  |  |  |  |  |  |  |  |  |
+| 9.98e-04 | 4.74e-02 | 5, 103, 1681 | 6, 129, 2142 | 6, 137, 2405 | 20, 20, 30 | 23, 22, 29 | 25, 24, 30 + 17 | 39, 38, 44 + 18 | 2e-01, 4e-01, 9e+00 | 2e-01, 2e-01, 6e+00 |
 
 The errors against `cold`:
 
 | CASSCF gap | `step`: gradient | coupling (bar) | `carried`: gradient | coupling (bar) | `fresh`: gradient | coupling (bar) | `cold`'s coupling | Roots' turn |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 9.98e-04 | 1.0e-07 | 2.7e-06 (6.0e-05) | 4.9e-08 | 4.8e-06 (6.0e-05) | 6.7e-08 | 4.7e-06 (6.0e-05) | 2.17e-01 | 1.3e-07 |
+
+Each run here against the RX 9060 XT (gfx1200), 16 GB, HIP one's at the same point:
+
+| CASSCF gap | Run | CASSCF | Z-vectors | SA energy less that one's | QD energies | Gradients | Coupling, relative |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1.83e-02 | `step` | 6, 123, 1952 | 20, 20, 23 + 14 | -4.5e-13 | 1.6e-11 | 8.7e-09 | 2.6e-08 |
+| 8.36e-03 | `step` | 6, 117, 1762 | 19, 19, 26 | +8.8e-13 | 2.0e-12 | 8.9e-11 | 2.8e-08 |
+| 9.98e-04 | `step` | 5, 103, 1681 | 20, 20, 30 | +4.3e-13 | 7.7e-13 | 6.3e-11 | 1.1e-07 |
+| 9.98e-04 | `carried` | 6, 129, 2142 | 23, 22, 29 | +9.7e-13 | 1.5e-12 | 1.9e-10 | 3.1e-07 |
+| 9.98e-04 | `fresh` | 6, 129, 2140 | 25, 24, 30 + 17 | +6.0e-13 | 2.6e-12 | 5.7e-09 | 1.5e-06 |
+| 9.98e-04 | `cold` | 6, 137, 2405 | 39, 38, 44 + 18 | -8.0e-13 | 4.8e-13 | 8.1e-11 | 5.5e-08 |
+
+## The L-RSB geometry, SA2-CAS(10,10), each state's own space, on the GH200 480GB, 97.9 GiB, CUDA
+
+**One MD-sized move into each point.** The counts:
+
+| CASSCF gap | QD gap | CASSCF: `step` | `carried` | `cold` | Z-vectors: `step` | `carried` | `fresh` | `cold` | First residual: `step` | `carried` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3.51e-02 | 4.25e-02 | 4, 150, 1421 | 6, 246, 2318 | 6, 260, 2795 | 12, 14, 20 | 20, 20, 26 | 29, 29, 34 + 21 | 47, 46, 51 + 21 | 4e-04, 4e-04, 3e-04 | 1e-02, 2e-02, 8e-03 |
+| 1.68e-02 | 3.01e-02 | 4, 164, 2043 | 5, 223, 2913 | 7, 329, 4217 | 19, 18, 33 | 26, 27, 35 | 35, 37, 44 + 28 | 59, 60, 66 + 27 | 1e-01, 1e-02, 8e-01 | 1e-01, 2e-02, 6e-01 |
+
+The errors against `cold`:
+
+| CASSCF gap | `step`: gradient | coupling (bar) | `carried`: gradient | coupling (bar) | `fresh`: gradient | coupling (bar) | `cold`'s coupling | Roots' turn |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3.51e-02 | 3.8e-08 | 4.9e-08 (2.0e-06) | 5.1e-08 | 6.8e-08 (2.0e-06) | 4.7e-08 | 4.5e-08 (2.0e-06) | 4.88e-01 | 3.0e-09 |
+| 1.68e-02 | 5.1e-08 | 6.7e-08 (4.1e-06) | 3.8e-08 | 4.2e-08 (4.1e-06) | 5.7e-08 | 6.9e-08 (4.1e-06) | 3.58e-01 | 2.4e-09 |
+
+The lead-in `step` runs each of those was carried from:
+
+| CASSCF gap | Towards the point at | MD-sized moves before it | CASSCF | Z-vectors | First residual |
+|---|---:|---:|---:|---:|---:|
+| 1.76e-02 | 1.68e-02 | 2 | 6, 272, 3393 | 34, 37, 43 + 28 | zero start |
+| 1.72e-02 | 1.68e-02 | 1 | 5, 223, 2921 | 25, 27, 34 | 1e-01, 2e-02, 3e-01 |
+| 3.61e-02 | 3.51e-02 | 2 | 6, 250, 2448 | 28, 29, 33 + 21 | zero start |
+| 3.56e-02 | 3.51e-02 | 1 | 6, 246, 2315 | 20, 20, 25 | 1e-02, 2e-02, 8e-03 |
+
+Each run here against the RX 9060 XT (gfx1200), 16 GB, HIP one's at the same point:
+
+| CASSCF gap | Run | CASSCF | Z-vectors | SA energy less that one's | QD energies | Gradients | Coupling, relative |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1.76e-02 | `step` | 6, 272, 3393 | 34, 37, 43 + 28 | -2.0e-12 | 9.5e-12 | 2.7e-08 | 2.8e-08 |
+
+## The L-RSB geometry, SA2-CAS(10,10), the uniform space, on the GH200 480GB, 97.9 GiB, CUDA
+
+**One MD-sized move into each point.** The counts:
+
+| CASSCF gap | QD gap | CASSCF: `step` | `carried` | `cold` | Z-vectors: `step` | `carried` | `fresh` | `cold` | First residual: `step` | `carried` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3.51e-02 | 4.26e-02 | 4, 150, 1421 | 6, 246, 2318 | 6, 260, 2795 | 12, 14, 20 | 20, 20, 26 | 29, 29, 34 + 21 | 47, 46, 51 + 21 | 6e-04, 5e-04, 3e-04 | 2e-02, 2e-02, 6e-03 |
+| 1.68e-02 | 3.01e-02 | 4, 164, 2043 | 5, 223, 2913 | 7, 329, 4217 | 16, 19, 28 | 25, 27, 35 | 35, 37, 44 + 28 | 59, 60, 66 + 27 | 4e-03, 4e-03, 3e-03 | 2e-02, 2e-02, 1e-02 |
+
+The errors against `cold`:
+
+| CASSCF gap | `step`: gradient | coupling (bar) | `carried`: gradient | coupling (bar) | `fresh`: gradient | coupling (bar) | `cold`'s coupling | Roots' turn |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3.51e-02 | 4.2e-08 | 5.3e-08 (2.0e-06) | 5.2e-08 | 6.5e-08 (2.0e-06) | 5.7e-08 | 4.5e-08 (2.0e-06) | 4.69e-01 | 3.0e-09 |
+| 1.68e-02 | 3.7e-08 | 4.0e-08 (4.1e-06) | 3.6e-08 | 4.3e-08 (4.1e-06) | 5.4e-08 | 6.9e-08 (4.1e-06) | 3.20e-01 | 2.3e-09 |
+
+The lead-in `step` runs each of those was carried from:
+
+| CASSCF gap | Towards the point at | MD-sized moves before it | CASSCF | Z-vectors | First residual |
+|---|---:|---:|---:|---:|---:|
+| 1.76e-02 | 1.68e-02 | 2 | 6, 272, 3393 | 34, 37, 43 + 28 | zero start |
+| 1.72e-02 | 1.68e-02 | 1 | 5, 223, 2921 | 25, 26, 34 | 2e-02, 2e-02, 1e-02 |
+| 3.61e-02 | 3.51e-02 | 2 | 6, 250, 2448 | 28, 29, 33 + 21 | zero start |
+| 3.56e-02 | 3.51e-02 | 1 | 6, 246, 2315 | 20, 20, 25 | 2e-02, 2e-02, 6e-03 |
 
 ## PSB3's central difference, on the RTX 3080 alone
 
