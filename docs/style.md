@@ -148,6 +148,15 @@ devtools/format.sh path/to/file # just these files
 devtools/format.sh --check      # what the hook and CI run
 ```
 
+The emitted kernels are read where they are emitted. `format.sh --check` and
+the three `check-*.py` scripts take `--emitted DIR`, the entry
+`devtools/emit-kernels.py` prints, and check the kernel sources under it
+too; CI's `lint` passes it and the commit hook, which sees tracked files
+alone, does not ([`testing.md`](testing.md), "Gates"). clang-format reads an
+emitted unit under the `.clang-format` of its directory in the checkout,
+which for a directory of generated kernels disables the format, and
+`--emitted` never rewrites.
+
 No hook reformats a file. A formatter running as a
 hook rewrites whole files
 without you seeing it, and the real change gets lost among the restyling.
@@ -246,7 +255,7 @@ Allowed:
 
 `devtools/check-int-types.py` enforces this. It ignores comments and string
 literals, so prose can still say "int", and skips FelizJueves-generated
-kernels.
+kernels, tracked or emitted.
 
 ### Launch shape and integer rounding
 

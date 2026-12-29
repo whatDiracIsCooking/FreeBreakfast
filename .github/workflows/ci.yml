@@ -82,31 +82,6 @@ jobs:
               status=1
           done
           exit "${status:-0}"
-      # clang-format and ruff format, check-only, over every tracked file
-      # outside deps/. clang-format needs no toolchain image: it is a uv.lock
-      # wheel.
-      - name: format
-        run: uv run devtools/format.sh --check
-      # docs/style.md "Integer types", over every tracked kernel source and
-      # header outside deps/, and experimental/'s `.cpp` -- the commit hook
-      # sees only staged files.
-      - name: int-types
-        run: |
-          uv run devtools/check-int-types.py \
-            $(git ls-files '*.cpp' '*.cu' '*.cuh' '*.h' \
-              ':!:deps/WarpWraps/**')
-      # docs/style.md "Shared memory", over int-types' scope but the `.cpp`.
-      - name: shared-mem
-        run: |
-          uv run devtools/check-shared-mem.py \
-            $(git ls-files '*.cu' '*.cuh' '*.h' ':!:deps/WarpWraps/**')
-      # docs/style.md "Launch shape and integer rounding", over the same scope
-      # as int-types.
-      - name: ceil-div
-        run: |
-          uv run devtools/check-ceil-div.py \
-            $(git ls-files '*.cpp' '*.cu' '*.cuh' '*.h' \
-              ':!:deps/WarpWraps/**')
       # cmake-lint over the files that define every target in the tree. Comes
       # from the `cmakelang` dev dependency, so it is already in the lock;
       # configured by .cmake-format.yaml. Lint only -- cmake-format is not part
@@ -139,12 +114,52 @@ jobs:
           path: .build-object-cache/emit
           key: emit-${{ steps.emit-key.outputs.key }}
       - name: emitted kernels
-        run: uv run devtools/emit-kernels.py --verify > /dev/null
+        id: emitted
+        run: |
+          entry=$(uv run devtools/emit-kernels.py --verify)
+          echo "entry=$entry" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/save@v4
         if: always() && steps.emit-cache.outputs.cache-hit != 'true'
         with:
           path: .build-object-cache/emit
           key: emit-${{ steps.emit-key.outputs.key }}
+      # The kernel sources' four checks, each over every tracked file of its
+      # kind outside deps/ and, by `--emitted`, over the units of the entry
+      # verified above, which no checkout need track: this job is their one
+      # enforcing home, and the commit hook, which sees the staged files and
+      # never emits, their mirror (docs/testing.md "Gates"). Each prints the
+      # count of emitted units it read; an entry that cannot be read is
+      # exit 2.
+      #
+      # clang-format and ruff format, check-only. clang-format needs no
+      # toolchain image: it is a uv.lock wheel. An emitted unit is checked
+      # under the .clang-format of its directory in the checkout.
+      - name: format
+        run: |
+          uv run devtools/format.sh --check \
+            --emitted "${{ steps.emitted.outputs.entry }}"
+      # docs/style.md "Integer types", over every kernel source and header,
+      # and experimental/'s `.cpp`.
+      - name: int-types
+        run: |
+          uv run devtools/check-int-types.py \
+            --emitted "${{ steps.emitted.outputs.entry }}" \
+            $(git ls-files '*.cpp' '*.cu' '*.cuh' '*.h' \
+              ':!:deps/WarpWraps/**')
+      # docs/style.md "Shared memory", over int-types' scope but the `.cpp`.
+      - name: shared-mem
+        run: |
+          uv run devtools/check-shared-mem.py \
+            --emitted "${{ steps.emitted.outputs.entry }}" \
+            $(git ls-files '*.cu' '*.cuh' '*.h' ':!:deps/WarpWraps/**')
+      # docs/style.md "Launch shape and integer rounding", over the same scope
+      # as int-types.
+      - name: ceil-div
+        run: |
+          uv run devtools/check-ceil-div.py \
+            --emitted "${{ steps.emitted.outputs.entry }}" \
+            $(git ls-files '*.cpp' '*.cu' '*.cuh' '*.h' \
+              ':!:deps/WarpWraps/**')
       # The workspace's format and lint: cargo fmt --check, and clippy -D
       # warnings over every member, the ones that link included, under
       # FB_RUST_DOC_ONLY=1 (devtools/test.py cargo-lint sets it), so it needs
