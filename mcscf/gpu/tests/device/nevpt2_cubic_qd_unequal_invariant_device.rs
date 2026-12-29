@@ -66,7 +66,7 @@ use common::nevpt2_cubic::skeleton::Ladder;
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{Manifest, read_in};
-use common::water::{Contraction, Multipliers};
+use common::nevpt2_water::{Contraction, Multipliers};
 use fb_mcscf::nevpt2::cubic::cas_parts;
 use fb_mcscf::orbital_pairs::Pairs;
 

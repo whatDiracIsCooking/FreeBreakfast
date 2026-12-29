@@ -57,7 +57,7 @@ use common::nevpt2_cubic::skeleton::{Ladder, RATIO, RESOLVED, RUNGS};
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{self, Manifest, read_in};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set, the rows' set and the point's prefix.
 const SET: &str = "qd_unequal_invariant_n";

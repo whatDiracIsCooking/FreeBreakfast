@@ -26,7 +26,7 @@ use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::orbital_pairs::Pairs;
 
-use super::super::super::water::{self, Cas, EriS, QdMoved, Run, Sa, Shared};
+use super::super::super::nevpt2_water::{self as water, Cas, EriS, QdMoved, Run, Sa, Shared};
 use super::super::b::inactive_pairs;
 use super::super::point::PC_FLOOR;
 use super::lx;

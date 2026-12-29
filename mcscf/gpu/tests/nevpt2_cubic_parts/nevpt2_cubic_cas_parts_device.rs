@@ -50,7 +50,7 @@ use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::straight::{TRIPLES, directions};
 use common::nevpt2_cubic::third::{THIRD, THIRD_NR, THIRD_NR_OWN, rows};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// `third_nr`'s rows the parts are: e_cas, orbital and ci, of its six
 /// terms, each value then its bar.

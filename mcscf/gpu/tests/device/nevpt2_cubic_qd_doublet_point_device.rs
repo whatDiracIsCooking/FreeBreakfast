@@ -71,7 +71,7 @@ use common::fd;
 use common::nevpt2_cubic::qd::b::{cross_irrep, in_plane, orbital_irreps};
 use common::nevpt2_cubic::qd::point::{DOUBLET_SA3, EQUAL, Point};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::{self, Contraction};
+use common::nevpt2_water::{self as water, Contraction};
 
 /// The set.
 const SET: &str = "qd_doublet_point";

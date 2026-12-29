@@ -28,8 +28,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use std::path::Path;
-
 use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{AllocationRecord, Budget, DeviceBuf, RECORD_THRESHOLD};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, split_at_mut, syevd_lwork};
@@ -75,9 +73,7 @@ const FIELDS: [&str; 12] = [
 
 /// The golden array `name`, its shape and its elements row-major.
 fn must(name: &str) -> (Vec<usize>, Vec<f64>) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/nevpt2")
-        .join(CASE);
+    let dir = crate::testing::data_dir().join("nevpt2").join(CASE);
     let a = read_npy(&dir.join(format!("{name}.npy"))).unwrap();
     // Fortran order, first axis fastest: element (i₀, …) at Σ i_k s_k.
     let rank = a.shape.len();

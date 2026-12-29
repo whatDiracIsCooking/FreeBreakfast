@@ -42,7 +42,7 @@ use common::nevpt2_cubic::qd::third::{self, Corners, TERMS_DYNAMIC as TERMS};
 use common::nevpt2_cubic::skeleton::{Ladder, RUNGS};
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set.
 const SET: &str = "qd_dynamic_third";

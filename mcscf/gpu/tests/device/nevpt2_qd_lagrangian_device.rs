@@ -100,9 +100,10 @@ use fb_mcscf::nevpt2::qd::heff;
 use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::fd;
-use common::water::{self, Cas, Contraction, EriS, Run, Sa, Shared, TOLERANCE};
+use common::nevpt2_water::{self as water, Cas, Contraction, EriS, Run, Sa, Shared, TOLERANCE};
 
 /// The two state averages.
 const SA2: [f64; 2] = [0.5, 0.5];

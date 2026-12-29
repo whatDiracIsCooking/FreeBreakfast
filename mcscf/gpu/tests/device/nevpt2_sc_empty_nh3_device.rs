@@ -76,10 +76,11 @@ use fb_mcscf::nevpt2::sc::{Class, ClassEnergies};
 use fb_mcscf::nevpt2::sc_hvp::{EmptyReport, POPULATED};
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::fd;
-use common::reference_point::{self, GAUGE, Golden, Physical, Tangent};
-use common::water::{self, BATCH, EriS, Run, Sa, Shared};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Physical, Tangent};
+use common::nevpt2_water::{self as water, BATCH, EriS, Run, Sa, Shared};
 
 const TEST: &str = "nevpt2_sc_empty_nh3_device";
 /// The golden.

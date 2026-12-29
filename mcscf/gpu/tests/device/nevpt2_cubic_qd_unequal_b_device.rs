@@ -61,7 +61,7 @@ use common::nevpt2_cubic::qd::b as qd_b;
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 

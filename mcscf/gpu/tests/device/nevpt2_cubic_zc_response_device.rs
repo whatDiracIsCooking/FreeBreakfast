@@ -36,7 +36,7 @@ use crate::common;
 use common::nevpt2_cubic::b::{self, inactive_pairs};
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::{self, straight};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// A record of the pair (`p`, `q`) along `coordinate` with f^(A)_pq `f`.
 fn record(coordinate: usize, (p, q): (usize, usize), f: f64) -> Degenerate {

@@ -53,7 +53,7 @@ use common::nevpt2_cubic::b::{self, Evaluated};
 use common::nevpt2_cubic::b_shares::{self, PARTS, SET};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the water's set is `b_shares`, its point's

@@ -67,6 +67,12 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::Atom;
 use fb_ci::rdm::Parity;
@@ -86,12 +92,15 @@ use fb_mcscf::nevpt2::qd_adjoint::QdBuilt;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
-use super::super::super::point_lagrangian;
-use super::super::super::reference_point::{self, GAUGE, Inputs as Responses, Physical, Tangent};
-use super::super::super::rotated;
-use super::super::super::water::{
-    self, BATCH, Cas, Contraction, EriS, QdMoved, QdMultipliers, Run, Sa, Shared, TOLERANCE, Water,
+use super::super::super::nevpt2_reference_point::{
+    self as reference_point, GAUGE, Inputs as Responses, Physical, Tangent,
 };
+use super::super::super::nevpt2_water::{
+    self as water, BATCH, Cas, Contraction, EriS, QdMoved, QdMultipliers, Run, Sa, Shared,
+    TOLERANCE, Water,
+};
+use super::super::super::point_lagrangian;
+use super::super::super::rotated;
 use super::super::point::{self as one_root, Case, H2CO, Inputs, PC_FLOOR};
 
 /// The SA-3 of doublets: [`one_root::DOUBLET`]'s skew water cation, from

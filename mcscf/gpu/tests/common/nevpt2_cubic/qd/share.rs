@@ -69,12 +69,13 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
+use super::super::super::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, QdMoved, QdMultipliers, Run, SA_POINT_TOL_GRAD, Sa,
+    Shared,
+};
 use super::super::super::pass::{download, upload};
 use super::super::super::point_casscf_hessian::{self, Built};
 use super::super::super::rotated;
-use super::super::super::water::{
-    self, Cas, Contraction, EriS, QdMoved, QdMultipliers, Run, SA_POINT_TOL_GRAD, Sa, Shared,
-};
 use super::super::point::PC_FLOOR;
 use super::point::{Point, turned};
 

@@ -46,7 +46,7 @@ use std::collections::HashMap;
 use fb_mcscf::dynamic_weights::{DynamicWeights, Jet};
 use fb_mcscf::nevpt2::cubic::eigenvalue::{EigenvalueThird, eigenvalue_third};
 
-use super::super::super::water::{self, Multipliers};
+use super::super::super::nevpt2_water::{self as water, Multipliers};
 use super::super::multiplier::{Second, Term};
 use super::super::skeleton::Ladder;
 use super::couplings::{self, Couplings, Geometry, Richardson};

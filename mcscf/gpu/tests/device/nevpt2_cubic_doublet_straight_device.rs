@@ -23,7 +23,7 @@ use crate::nevpt2_cubic_straight_device::{
 };
 
 use common::nevpt2_cubic::point::{DOUBLET, Point};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix.
 const PREFIX: &str = "doublet_";

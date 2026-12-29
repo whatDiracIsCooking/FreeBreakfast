@@ -46,9 +46,12 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_mcscf::nevpt2::tangent::builders_tangent;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::fd;
-use common::reference_point::{self, GAUGE, Golden, Inputs, Physical, Tangent};
+use common::nevpt2_reference_point::{
+    self as reference_point, GAUGE, Golden, Inputs, Physical, Tangent,
+};
 use common::water::{self, EriS, Run, Sa, Shared};
 use fb_core_gpu::device::OP_N;
 

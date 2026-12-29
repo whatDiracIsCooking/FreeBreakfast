@@ -35,7 +35,7 @@ use common::nevpt2_cubic::qd::b_shares::{self, PARTS_DYNAMIC};
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::read_in;
-use common::water::{BATCH, Contraction};
+use common::nevpt2_water::{BATCH, Contraction};
 
 /// The b^A set and its shares'.
 const B_SET: &str = "qd_dynamic_b";

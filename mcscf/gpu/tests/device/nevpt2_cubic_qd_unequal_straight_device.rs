@@ -59,7 +59,7 @@ use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::qd::straight;
 use common::nevpt2_cubic::straight::{self as one_root, SEEDS, TRIPLES, Third};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix: the set is `qd_unequal_straight`, its point's
 /// `qd_unequal_point`.

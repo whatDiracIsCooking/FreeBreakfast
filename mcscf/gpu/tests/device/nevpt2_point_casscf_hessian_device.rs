@@ -33,8 +33,8 @@ use fb_integrals_host::pool::HostPool;
 
 use crate::common;
 
+use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Inputs, Physical};
 use common::point_casscf_hessian::{self, Parts, PointCasscfHessian};
-use common::reference_point::{self, GAUGE, Golden, Inputs, Physical};
 use common::water::{self, EriS, Run, Sa, Shared};
 
 /// The golden.

@@ -45,14 +45,15 @@ use fb_mcscf::nevpt2::cubic_response::qd_dynamic_solve::{
 use fb_mcscf::zvector::BlockSpans;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 use crate::nevpt2_cubic_qd_solve_device::{committed_source, worst};
 
 use common::nevpt2_cubic::point::PC_FLOOR;
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::{Manifest, read_in};
+use common::nevpt2_water::{self as water, Cas, EriS, QdMoved, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 use common::reference_point::GAUGE;
-use common::water::{self, Cas, EriS, QdMoved, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The response tolerance τ: the page's ceiling on `[casscf]
 /// response_tolerance` ("The residuals").

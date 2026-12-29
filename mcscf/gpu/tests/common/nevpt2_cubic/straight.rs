@@ -37,6 +37,12 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
 use std::collections::HashMap;
 
 use fb_ci::rdm::Parity;
@@ -58,7 +64,7 @@ use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::nevpt2::zc;
 
 use super::super::fd;
-use super::super::water::{self, BATCH, Cas, Contraction, EriS, Run, Shared};
+use super::super::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
 use super::point::{self, Point};
 
 /// The ladder's steps, in units of the call's h.

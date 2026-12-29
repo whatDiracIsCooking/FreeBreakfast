@@ -78,11 +78,12 @@ use fb_mcscf::third_derivative::{self, Rotations, ThirdDerivative};
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
+use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Physical};
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
 use common::point_casscf_hessian::{self, Parts, PointCasscfHessian};
 use common::point_lagrangian::PointLagrangian;
-use common::reference_point::{self, GAUGE, Golden, Physical};
-use common::water::{self, BATCH, Cas, EriS, Run, Sa, Shared};
 
 /// The golden.
 const CASE: &str = "nh3_cs_sto3g";

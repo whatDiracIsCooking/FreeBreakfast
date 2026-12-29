@@ -58,6 +58,7 @@ use fb_mcscf::nevpt2::sc_adjoint::{self, EnergyBars};
 use fb_mcscf::nevpt2::{pc, zc};
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use common::water::{self, Cas, EriS, Point, Run, Shared, TOLERANCE};
 

@@ -29,9 +29,11 @@ use fb_io::npy;
 use fb_mcscf::nevpt2::cubic_response::z_share::{ZShare, z_share, z_share_scratch};
 use fb_mcscf::third_derivative::{Spans, ThirdDerivative};
 
+use super::super::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
 use super::super::pass::upload;
 use super::super::reference_point::GAUGE;
-use super::super::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 use super::point::Point;
 use super::{command, path};
 

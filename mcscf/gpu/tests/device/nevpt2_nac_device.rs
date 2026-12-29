@@ -97,7 +97,7 @@ use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::qd::{pc_effective_hamiltonian_host, sc_effective_hamiltonian};
 use fb_mcscf::nevpt2::sc::{Batch, EnergyInputs, class_energies_scratch};
 
-use crate::common::water::Contraction;
+use crate::common::nevpt2_water::Contraction;
 use crate::nevpt2_nac_antisymmetry_device::solves;
 
 /// The brute force's cases, and the `qd_nevpt2/` golden of each.

@@ -63,9 +63,10 @@ use fb_mcscf::nevpt2::lagrangian::Spans;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
-use common::water::{
-    self, Cas, Contraction, EriS, Moved, Multipliers, Run, Shared, TOLERANCE, Terms,
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Moved, Multipliers, Run, Shared, TOLERANCE, Terms,
 };
 use common::{fd, rotated, singlet};
 

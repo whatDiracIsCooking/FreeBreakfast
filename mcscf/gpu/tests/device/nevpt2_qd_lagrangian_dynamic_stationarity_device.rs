@@ -75,10 +75,11 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
-use common::water::{
-    self, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa, Shared,
-    TOLERANCE,
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa,
+    Shared, TOLERANCE,
 };
 use common::{fd, rotated};
 

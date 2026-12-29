@@ -39,7 +39,7 @@
 
 use std::collections::HashMap;
 
-use super::super::super::water::{self, Multipliers};
+use super::super::super::nevpt2_water::{self as water, Multipliers};
 use super::super::multiplier::{Constraint, Probe, RUNGS, Second};
 use super::b as qd_b;
 use super::point::{CONTRACTIONS, Point, Qd};

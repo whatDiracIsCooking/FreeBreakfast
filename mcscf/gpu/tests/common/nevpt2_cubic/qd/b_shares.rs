@@ -24,7 +24,7 @@
 
 use fb_io::npy;
 
-use super::super::super::water::Contraction;
+use super::super::super::nevpt2_water::Contraction;
 use super::super::{command, path};
 
 /// The parts, the arrays' first axis.

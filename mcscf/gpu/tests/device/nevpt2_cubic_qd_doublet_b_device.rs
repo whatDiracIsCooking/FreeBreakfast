@@ -60,7 +60,7 @@ use common::nevpt2_cubic::qd::b::{self as qd_b, cross_irrep, in_plane};
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::{self, Contraction};
+use common::nevpt2_water::{self as water, Contraction};
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 

@@ -54,6 +54,7 @@ use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{adjoint_xy, df_cubic, exy, hessian_explicit, sa_terms};
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 use crate::nevpt2_cubic_qd_body_device::{COLUMNS, EIGENVALUE, NAMES, REFERENCE, SKELETON, k3_at};
 use crate::nevpt2_cubic_qd_body_functional_device::{contract, stacks};
 use crate::nevpt2_cubic_qd_solve_device::worst;
@@ -66,9 +67,11 @@ use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{Manifest, read_in};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
 use common::pass::upload;
-use common::reference_point::{self, GAUGE};
-use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The response tolerance τ, the page's ceiling.
 pub(crate) const TAU: f64 = 1e-10;

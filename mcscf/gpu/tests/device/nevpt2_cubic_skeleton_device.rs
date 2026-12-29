@@ -60,7 +60,7 @@ use common::fd;
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::skeleton::{Functionals, Grid, Ladder, RUNGS};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
 
 /// The set.

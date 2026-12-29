@@ -98,6 +98,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use serde_json::Value;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 use crate::nevpt2_cubic_qd_body_device::k3_at;
 use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
@@ -107,9 +108,9 @@ use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::straight::TRIPLES;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{self, read_in};
+use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
 use common::pass::{download, upload};
 use common::reference_point;
-use common::water::{self, BATCH, Cas, Contraction, EriS, Run, Shared};
 
 /// A row counts when the fixture records its |value| at this many times
 /// its bar.

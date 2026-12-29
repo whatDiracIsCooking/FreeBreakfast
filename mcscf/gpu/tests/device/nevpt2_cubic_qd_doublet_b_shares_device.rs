@@ -42,7 +42,7 @@ use common::nevpt2_cubic::qd::b_shares::{self, PARTS, TERMS};
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
 
 /// The set.

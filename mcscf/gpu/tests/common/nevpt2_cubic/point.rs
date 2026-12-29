@@ -54,10 +54,12 @@ use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::gradient;
 
+use super::super::nevpt2_reference_point::{
+    self as reference_point, GAUGE, Inputs as Responses, Physical, Tangent,
+};
+use super::super::nevpt2_water::{self as water, Cas, Contraction, EriS, Run, Sa, Shared, Water};
 use super::super::point_lagrangian::{self, Multipliers, PointLagrangian};
-use super::super::reference_point::{self, GAUGE, Inputs as Responses, Physical, Tangent};
 use super::super::rotated;
-use super::super::water::{self, Cas, Contraction, EriS, Run, Sa, Shared, Water};
 
 /// The case, `scf.json`'s row.
 pub const CASE: &str = "h2o_skew_ccpvdz";

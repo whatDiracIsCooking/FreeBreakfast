@@ -38,7 +38,7 @@ use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid};
 use common::nevpt2_cubic::skeleton::{ARRAYS, Ladder};
 use common::nevpt2_cubic::straight::SEEDS;
 use common::nevpt2_cubic::{self, Manifest, total};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set.
 const SET: &str = "qd_equal_skeleton";

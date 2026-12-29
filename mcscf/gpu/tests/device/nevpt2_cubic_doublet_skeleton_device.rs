@@ -63,7 +63,7 @@ use common::nevpt2_cubic::skeleton::{ARRAYS, Functionals, Grid, Ladder, RUNGS};
 use common::nevpt2_cubic::straight::directions;
 use common::nevpt2_cubic::total::{self, in_plane};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set.
 const SET: &str = "doublet_skeleton";

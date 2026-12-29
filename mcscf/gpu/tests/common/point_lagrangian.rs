@@ -31,6 +31,12 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
+use crate::common::nevpt2_water::Shape as _;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_ci::rdm::Parity;
@@ -46,8 +52,8 @@ use fb_mcscf::nevpt2::lagrangian::{Lagrangian, Spans};
 use fb_mcscf::nevpt2::sc::{ClassEnergies, ClassEnergy};
 use fb_mcscf::nevpt2::{pc_adjoint, sc_adjoint};
 
+use super::nevpt2_water::{self as water, BATCH, Contraction, SaPoint, Shared};
 use super::pass::{download, upload};
-use super::water::{self, BATCH, Contraction, SaPoint, Shared};
 
 /// The Lagrangian's tenants and its sums' h̄ and X on gpu0.
 pub struct PointLagrangian {

@@ -25,8 +25,8 @@ use crate::common;
 
 use common::fd;
 use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
 use common::pass::{download, download_part, upload};
-use common::reference_point::{self, GAUGE};
 use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The one root's weight.

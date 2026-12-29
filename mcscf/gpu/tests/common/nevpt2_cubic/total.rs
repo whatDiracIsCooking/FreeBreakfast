@@ -34,7 +34,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::super::water::{self, Contraction, Multipliers};
+use super::super::nevpt2_water::{self as water, Contraction, Multipliers};
 use super::multiplier::{self, Term};
 use super::point::Point;
 use super::skeleton::RESOLVED;

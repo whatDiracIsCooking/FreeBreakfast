@@ -41,8 +41,8 @@ use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::tangent::builders_tangent;
 use fb_mcscf::nevpt2::{pc_adjoint, sc_adjoint as sc_walk, zc};
 
+use super::super::nevpt2_water::{self as water, BATCH, Contraction};
 use super::super::qd_point::ledger;
-use super::super::water::{self, BATCH, Contraction};
 use super::point::{PC_FLOOR, Point};
 
 /// What [`evaluate`] leaves at one set of inputs.

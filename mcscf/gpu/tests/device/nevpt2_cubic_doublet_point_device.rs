@@ -45,7 +45,7 @@ use crate::nevpt2_cubic_point_device::{
 };
 
 use common::nevpt2_cubic::point::{DOUBLET, Point};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set.
 const SET: &str = "doublet_point";

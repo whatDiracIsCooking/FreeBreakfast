@@ -96,10 +96,11 @@ use fb_mcscf::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
 use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
-use common::water::{
-    self, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa, SaPoint,
-    Shared, TOLERANCE,
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa,
+    SaPoint, Shared, TOLERANCE,
 };
 use common::{fd, rotated, singlet};
 

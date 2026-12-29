@@ -43,7 +43,7 @@ use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::qd::responses;
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
 use common::nevpt2_cubic::{self, Manifest, read_in};
-use common::water::{Contraction, Multipliers};
+use common::nevpt2_water::{Contraction, Multipliers};
 use fb_core::testing::fd::extrapolated;
 
 /// The set.

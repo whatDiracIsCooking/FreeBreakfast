@@ -17,7 +17,7 @@ use crate::common;
 
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{read, total};
-use common::water::{self, Contraction};
+use common::nevpt2_water::{self as water, Contraction};
 
 use self::z_probe as multiplier_z;
 use self::zc_probe as multiplier_zc;

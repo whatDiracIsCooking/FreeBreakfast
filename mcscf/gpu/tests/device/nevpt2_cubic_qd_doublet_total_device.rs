@@ -49,7 +49,7 @@ use common::nevpt2_cubic::skeleton::RESOLVED;
 use common::nevpt2_cubic::straight::{PAIRS, SEEDS};
 use common::nevpt2_cubic::total::{Reference, reference_path};
 use common::nevpt2_cubic::{self, Manifest, read_in};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set.
 const SET: &str = "qd_doublet_total";

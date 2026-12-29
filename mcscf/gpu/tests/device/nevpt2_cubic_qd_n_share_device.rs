@@ -55,8 +55,8 @@ use common::nevpt2_cubic::point::PC_FLOOR;
 use common::nevpt2_cubic::qd::b_shares;
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{Point, Qd};
+use common::nevpt2_water::{BATCH, Contraction};
 use common::qd_point::ledger;
-use common::water::{BATCH, Contraction};
 
 /// The directions the product takes at once.
 const K: usize = 4;

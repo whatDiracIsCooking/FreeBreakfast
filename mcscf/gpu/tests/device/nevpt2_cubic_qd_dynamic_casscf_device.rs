@@ -60,7 +60,7 @@ use common::nevpt2_cubic::qd::point::{DYNAMIC, Point};
 use common::nevpt2_cubic::qd::rows_bar::rows_bar_of;
 use common::nevpt2_cubic::straight::TRIPLES;
 use common::nevpt2_cubic::{Manifest, read_in};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The eight parts, in `casscf`'s order.
 const NAMES: [&str; 8] = [

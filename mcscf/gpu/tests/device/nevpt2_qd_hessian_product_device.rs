@@ -144,8 +144,11 @@ use fb_mcscf::nevpt2::sc_adjoint::{
 use fb_mcscf::nevpt2::zc;
 
 use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
-use common::water::{self, BATCH, Cas, EriS, MIXED_SEEDS, Run, SA_PC_FLOOR, Sa, Shared};
+use common::nevpt2_water::{
+    self as water, BATCH, Cas, EriS, MIXED_SEEDS, Run, SA_PC_FLOOR, Sa, Shared,
+};
 use common::{fd, singlet};
 
 const TEST: &str = "nevpt2_qd_hessian_product_device";

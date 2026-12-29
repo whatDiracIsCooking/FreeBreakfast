@@ -55,9 +55,9 @@ use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::zc;
 use fb_mcscf::orbital_pairs::Pairs;
 
+use super::super::nevpt2_water::Contraction;
 use super::super::qd_point::ledger;
 use super::super::singlet;
-use super::super::water::Contraction;
 use super::b;
 use super::point::{Case, Point};
 

@@ -77,7 +77,7 @@ use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::skeleton::RUNGS;
 use common::nevpt2_cubic::total::{Reference, reference_path};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix: the set is `qd_dynamic_couplings`, its
 /// point's `qd_dynamic_point`.

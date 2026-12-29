@@ -25,7 +25,7 @@ use crate::common;
 use common::nevpt2_cubic::b::{self, inactive_pairs};
 use common::nevpt2_cubic::b_shares;
 use common::nevpt2_cubic::point::Point;
-use common::water::Contraction;
+use common::nevpt2_water::Contraction;
 
 /// Check (a) (the module's doc): the joint part plus the frame part is
 /// the harness's b_z within twice its bar, and the joint part alone is

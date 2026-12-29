@@ -47,9 +47,11 @@ use common::nevpt2_cubic::b::inactive_pairs;
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
 use common::reference_point::GAUGE;
 use common::singlet;
-use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The response tolerance τ: the page's ceiling on `[casscf]
 /// response_tolerance` ("The residuals").
