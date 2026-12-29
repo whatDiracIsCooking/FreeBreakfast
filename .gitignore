@@ -19,6 +19,8 @@ compile_commands.json
 # devtools/gpu-object-cache.sh's content-addressed GPU object store. Lives
 # under the main checkout, same reasoning as .sccache/ above -- resolved via
 # PRIMARY_ROOT (devtools/lib.sh) so every worktree points at the one copy.
+# Its emit/ is devtools/emit-kernels.py's generation cache, an entry per key
+# of the generators' sources (docs/build.md, "Build and test").
 /.build-object-cache/
 
 # A tools/emit/*_kernels.py generator's `--inspect` writes the workspace's
