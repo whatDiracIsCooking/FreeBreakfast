@@ -47,8 +47,8 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use crate::common;
-use crate::nevpt2_cubic_qd_body_functional_device::{contract, probe, stacks};
 use common::fd;
+use common::nevpt2_cubic::qd::body_functional::{contract, probe, stacks};
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid, NOISE_POINTS};
 use common::nevpt2_cubic::qd::straight::directions;

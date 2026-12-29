@@ -31,16 +31,16 @@ use std::time::Instant;
 use fb_mrpt::nevpt2::cubic::accumulate;
 
 use crate::common;
-use crate::nevpt2_cubic_qd_body_device::{
-    COLUMNS, CONTROL, DYNAMIC_NAMES, EIGENVALUE, REFERENCE, k3_at,
-};
-use crate::nevpt2_cubic_qd_body_functional_device::contract;
-use crate::nevpt2_cubic_qd_dynamic_casscf_device::dynamic_side;
-use crate::nevpt2_cubic_qd_dynamic_couplings_device::unit;
-use crate::nevpt2_cubic_qd_dynamic_total_device::{ROWS, energies_bar};
 use crate::nevpt2_cubic_qd_response_device::{Got, TAU, check_responses, run};
 use crate::nevpt2_cubic_qd_solve_device::worst;
+use common::nevpt2_cubic::qd::body::{
+    COLUMNS, CONTROL, DYNAMIC_NAMES, EIGENVALUE, REFERENCE, k3_at,
+};
+use common::nevpt2_cubic::qd::body_functional::contract;
+use common::nevpt2_cubic::qd::couplings::unit;
+use common::nevpt2_cubic::qd::dynamic_side::dynamic_side;
 use common::nevpt2_cubic::qd::straight::directions;
+use common::nevpt2_cubic::qd::total::{ROWS, energies_bar};
 
 use common::nevpt2_cubic::qd::body_probe::{self, Rates};
 use common::nevpt2_cubic::qd::point::Point;

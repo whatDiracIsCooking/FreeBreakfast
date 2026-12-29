@@ -50,11 +50,11 @@ use std::time::Instant;
 use serde_json::Value;
 
 use crate::common;
-use crate::nevpt2_cubic_qd_body_functional_device::{probe, stacks};
 use crate::nevpt2_cubic_qd_unequal_skeleton_device::H as SKELETON_H;
 use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::multiplier::{Second, Term};
 use common::nevpt2_cubic::qd::body_casscf::{probe_at, x_rho};
+use common::nevpt2_cubic::qd::body_functional::{probe, stacks};
 use common::nevpt2_cubic::qd::body_probe::along;
 use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};

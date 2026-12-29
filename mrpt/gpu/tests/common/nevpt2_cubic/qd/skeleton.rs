@@ -60,7 +60,12 @@ use super::super::super::water::{self, Cas, EriS, Run, Sa, Shared};
 use super::super::b::product;
 use super::super::point::Inputs;
 use super::super::skeleton::{Ladder, RUNGS, Rdms, corners, energy, solve, turned, turned_b};
+use super::super::straight::TRIPLES as STRAIGHT;
 use super::point::{CONTRACTIONS, Point};
+
+/// The QD skeleton sets' rows, as indices into a, b, c and v: the straight
+/// set's, then two with v.
+pub const TRIPLES: [[usize; 3]; 5] = [STRAIGHT[0], STRAIGHT[1], STRAIGHT[2], [0, 1, 3], [1, 2, 3]];
 
 /// The stencil's reach: max |ε K(Z)|.
 const REACH: f64 = 0.1;

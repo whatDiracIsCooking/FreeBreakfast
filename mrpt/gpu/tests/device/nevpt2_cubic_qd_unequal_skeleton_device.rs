@@ -54,9 +54,10 @@ use fb_core::testing::fd::extrapolated;
 
 use common::fd;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
+use common::nevpt2_cubic::qd::skeleton::TRIPLES;
 use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid};
 use common::nevpt2_cubic::skeleton::{ARRAYS, Ladder, RUNGS};
-use common::nevpt2_cubic::straight::{SEEDS, TRIPLES as STRAIGHT};
+use common::nevpt2_cubic::straight::SEEDS;
 use common::nevpt2_cubic::{self, Manifest, total};
 use common::nevpt2_water::Contraction;
 
@@ -67,10 +68,6 @@ const SET: &str = "qd_unequal_skeleton";
 /// 2e-13) is about 0.02, past every row's spread; from 2⁻⁸ its ladder
 /// along (a, a, a) is off h² (ratio 2.5, spread 22).
 pub(crate) const H: (f64, f64) = (1.0 / 2048.0, 1.0 / 128.0);
-/// The rows, as indices into a, b, c and v: the straight set's, then two
-/// with v.
-pub(crate) const TRIPLES: [[usize; 3]; 5] =
-    [STRAIGHT[0], STRAIGHT[1], STRAIGHT[2], [0, 1, 3], [1, 2, 3]];
 /// The guard's bars by name: h̄ and Λ, and the multipliers, move about
 /// 1e-10 between two Lagrangian solves, over integrals of order 10.
 pub(crate) const BARS: [(&str, f64); 6] = [

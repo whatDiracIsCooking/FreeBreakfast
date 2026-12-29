@@ -33,8 +33,8 @@ use fb_mrpt::nevpt2::cubic_response::qd_pairs_share::{
 };
 
 use crate::common;
-use crate::nevpt2_cubic_qd_n_share_device::at_point;
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::SET;
+use common::nevpt2_cubic::qd::card::at_point;
 
 use common::fd;
 use common::nevpt2_cubic::b::inactive_pairs;

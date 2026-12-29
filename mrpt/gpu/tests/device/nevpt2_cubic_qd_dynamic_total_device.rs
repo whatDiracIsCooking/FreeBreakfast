@@ -51,16 +51,18 @@ use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_multiplier_device::SCHEMES;
-use crate::nevpt2_cubic_qd_dynamic_couplings_device::{committed_row, unit};
+use crate::nevpt2_cubic_qd_dynamic_couplings_device::committed_row;
 use crate::nevpt2_cubic_qd_unequal_b_device::{DELTA, sc_step};
 use common::fd;
 use common::nevpt2_cubic::multiplier::Along;
 use common::nevpt2_cubic::multiplier::{RUNGS, Second};
 use common::nevpt2_cubic::qd::b as qd_b;
+use common::nevpt2_cubic::qd::couplings::unit;
 use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
 use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::qd::third::{Corners, TERMS_DYNAMIC as TERMS};
+use common::nevpt2_cubic::qd::total::{ROWS, energies_bar};
 use common::nevpt2_cubic::qd::{couplings, responses, total};
 use common::nevpt2_cubic::skeleton::RESOLVED;
 use common::nevpt2_cubic::straight::PAIRS;
@@ -80,9 +82,6 @@ const H_PC: f64 = 1.0 / 2048.0;
 const H_CAS: f64 = 1.0 / 512.0;
 /// The multiplier term's step, bohr: 2⁻⁹, `qd_dynamic_multiplier`'s.
 const H_MULTIPLIER: f64 = 1.0 / 512.0;
-/// The rows' pairs over the record's directions a, b, c and e: [`PAIRS`],
-/// then (e, e).
-pub(crate) const ROWS: [(usize, usize); 3] = [PAIRS[0], PAIRS[1], (3, 3)];
 /// μ against the point's mix, −W′ᵀμ = v − ρ on each root: both of the
 /// Lagrangian's solve, whose multipliers move about 1e-10.
 const MIX: f64 = 1e-8;
@@ -264,12 +263,6 @@ fn check_a(row: &[f64], extra: f64) -> (f64, f64, f64, f64) {
     let bar = 2.0 * (row[1] + row[9]) + row[7] + extra;
     let off = |x: f64| (x - row[8]).abs();
     (off(row[0]), bar, off(row[0] - row[4]), off(row[0] - row[6]))
-}
-
-/// The bar of a cubic along a committed row whose own error is none:
-/// twice R(v)'s error and the pair bound, plus `extra`.
-pub(crate) fn energies_bar(row: &[f64], extra: f64) -> f64 {
-    2.0 * (row[9] + row[7]) + extra
 }
 
 /// The point's committed scalars: the weights' function, the roots'

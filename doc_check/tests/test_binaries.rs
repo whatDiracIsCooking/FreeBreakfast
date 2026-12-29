@@ -86,6 +86,11 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
                  nightly run passes a binary's deadline",
             ),
             (
+                "nevpt2_cubic_qd_body",
+                "the QD body cubic's dynamic-weight and k = 3 cases: beside device's or another of \
+                 the body's cases, the HIP card's nightly run passes a binary's deadline",
+            ),
+            (
                 "nevpt2_cubic_qd_body_casscf",
                 "the QD body cubic's CASSCF side: beside device's or the parts binary's \
                  cases, the HIP card's nightly run passes a binary's deadline",
@@ -94,6 +99,31 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
                 "nevpt2_cubic_qd_body_casscf_parts",
                 "the QD body cubic's CASSCF side in three groups: beside device's or the \
                  side's binary's cases, the HIP card's nightly run passes a binary's deadline",
+            ),
+            (
+                "nevpt2_cubic_qd_body_equal_pc",
+                "the QD body cubic at equal weights under PC: beside device's or another of \
+                 the body's cases, the HIP card's nightly run passes a binary's deadline",
+            ),
+            (
+                "nevpt2_cubic_qd_body_equal_sc",
+                "the QD body cubic at equal weights under SC: beside device's or another of \
+                 the body's cases, the HIP card's nightly run passes a binary's deadline",
+            ),
+            (
+                "nevpt2_cubic_qd_body_functional",
+                "the QD body cubic's functional side: beside device's cases, the HIP card's \
+                 nightly run passes a binary's deadline",
+            ),
+            (
+                "nevpt2_cubic_qd_body_unequal_pc",
+                "the QD body cubic at unequal weights under PC: beside device's or another of \
+                 the body's cases, the HIP card's nightly run passes a binary's deadline",
+            ),
+            (
+                "nevpt2_cubic_qd_body_unequal_sc",
+                "the QD body cubic at unequal weights under SC: beside device's or another of \
+                 the body's cases, the HIP card's nightly run passes a binary's deadline",
             ),
         ],
     ),
