@@ -49,6 +49,7 @@ use fb_mcscf::fock::{self, Matrices};
 use super::super::nevpt2_water::{self as water, Cas, EriS, Multipliers, Run, Shared};
 use super::super::pass::{download, upload};
 use super::point::Point;
+use super::straight::TRIPLES;
 
 /// The ladder's steps, in units of the call's h.
 pub const RUNGS: [f64; 3] = [1.0, 2.0, 4.0];
@@ -553,6 +554,46 @@ pub fn commutator(x: &[f64], y: &[f64], m: usize) -> Vec<f64> {
             out[i + m * j] = (0..m)
                 .map(|r| x[i + m * r] * y[r + m * j] - y[i + m * r] * x[r + m * j])
                 .sum();
+        }
+    }
+    out
+}
+
+/// λ^d and its bar along the Cartesian direction `d`, owned.
+pub struct Along {
+    pub z_o: Vec<f64>,
+    pub z_c: Vec<f64>,
+    pub zc: Vec<f64>,
+    pub bar: [Vec<f64>; 3],
+}
+
+impl Along {
+    pub fn value(&self) -> Multipliers<'_> {
+        Multipliers {
+            z_o: &self.z_o,
+            z_c: &self.z_c,
+            zc: &self.zc,
+        }
+    }
+
+    pub fn bar(&self) -> Multipliers<'_> {
+        Multipliers {
+            z_o: &self.bar[0],
+            z_c: &self.bar[1],
+            zc: &self.bar[2],
+        }
+    }
+}
+
+/// The pairs the triples take, each once, as index pairs i ≤ j.
+pub fn pairs() -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for [i, j, k] in TRIPLES {
+        for pair in [(i, j), (j, k), (i, k)] {
+            let pair = (pair.0.min(pair.1), pair.0.max(pair.1));
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
         }
     }
     out

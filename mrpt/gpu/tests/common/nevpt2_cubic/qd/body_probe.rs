@@ -505,7 +505,8 @@ fn download_head(
     Ok(got)
 }
 
-fn tag(c: Contraction) -> &'static str {
+/// `c`'s tag in a fixture's name.
+pub fn tag(c: Contraction) -> &'static str {
     match c {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",

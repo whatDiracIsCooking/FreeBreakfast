@@ -50,9 +50,9 @@ use crate::casscf_dw_plan::{
     At, MixThirdS, ZS, gradients_through_lambda, hessian, paths_on, root_bodies, root_paths,
 };
 use crate::common;
-use crate::nevpt2_cubic_qd_body_casscf_parts_device::seen_in;
 use crate::nevpt2_cubic_qd_n_share_device::{at_point, functional};
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
+use common::nevpt2_cubic::qd::body_casscf::seen_in;
+use common::nevpt2_cubic::qd::straight::directions;
 
 use common::nevpt2_cubic::qd::b_shares;
 use common::nevpt2_cubic::qd::body_probe::{self, Rates, Side, along};

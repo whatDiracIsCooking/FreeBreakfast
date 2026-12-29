@@ -40,7 +40,7 @@ use crate::nevpt2_cubic_qd_dynamic_couplings_device::unit;
 use crate::nevpt2_cubic_qd_dynamic_total_device::{ROWS, energies_bar};
 use crate::nevpt2_cubic_qd_response_device::{Got, TAU, check_responses, run};
 use crate::nevpt2_cubic_qd_solve_device::worst;
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
+use common::nevpt2_cubic::qd::straight::directions;
 
 use common::nevpt2_cubic::qd::body_probe::{self, Rates};
 use common::nevpt2_cubic::qd::point::Point;

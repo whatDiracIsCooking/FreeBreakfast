@@ -85,6 +85,16 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
                 "the NEVPT2 cubic's one-root parts: beside device's cases, the HIP card's \
                  nightly run passes a binary's deadline",
             ),
+            (
+                "nevpt2_cubic_qd_body_casscf",
+                "the QD body cubic's CASSCF side: beside device's or the parts binary's \
+                 cases, the HIP card's nightly run passes a binary's deadline",
+            ),
+            (
+                "nevpt2_cubic_qd_body_casscf_parts",
+                "the QD body cubic's CASSCF side in three groups: beside device's or the \
+                 side's binary's cases, the HIP card's nightly run passes a binary's deadline",
+            ),
         ],
     ),
     (

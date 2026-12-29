@@ -114,7 +114,7 @@ use crate::nevpt2_cubic_qd_dynamic_casscf_device::dynamic_side;
 use crate::nevpt2_cubic_qd_dynamic_couplings_device::unit;
 use crate::nevpt2_cubic_qd_dynamic_total_device::{ROWS, energies_bar};
 use crate::nevpt2_cubic_qd_unequal_skeleton_device::TRIPLES;
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
+use common::nevpt2_cubic::qd::straight::directions;
 
 use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::point::PC_FLOOR;

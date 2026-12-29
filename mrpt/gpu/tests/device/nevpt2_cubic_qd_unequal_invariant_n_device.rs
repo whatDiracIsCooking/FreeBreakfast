@@ -49,10 +49,10 @@ use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_body_functional_device::{contract, probe, stacks};
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 use common::fd;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid, NOISE_POINTS};
+use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::skeleton::{Ladder, RATIO, RESOLVED, RUNGS};
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;

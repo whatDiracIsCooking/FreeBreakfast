@@ -29,10 +29,9 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::json;
 
 use crate::common;
-use crate::nevpt2_cubic_multiplier_device::{
-    Along, COLUMNS, STATIONARY, guarded, pairs, row, settled,
-};
+use crate::nevpt2_cubic_multiplier_device::{COLUMNS, STATIONARY, guarded, row, settled};
 use common::fd;
+use common::nevpt2_cubic::multiplier::{Along, pairs};
 use common::nevpt2_cubic::multiplier::{RUNGS, Second, Term};
 use common::nevpt2_cubic::qd::b::in_plane;
 use common::nevpt2_cubic::qd::multiplier::{self as qd_multiplier, as_multipliers};
