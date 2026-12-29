@@ -186,7 +186,7 @@ def dense_jk(t, metric, coords, density):
     """J^(x) and K^(x) at a symmetric `density`, written out densely."""
     f = np.linalg.solve(metric, t.reshape(-1, t.shape[2]).T).T.reshape(t.shape)
     d = np.linalg.solve(metric, np.einsum("mnP,mn->P", t, density))
-    jx = np.zeros((len(coords),) + density.shape)
+    jx = np.zeros((len(coords), *density.shape))
     kx = np.zeros_like(jx)
     for x, (t_x, m_x) in enumerate(coords):
         g = np.einsum("mnP,mn->P", t_x, density) - m_x @ d

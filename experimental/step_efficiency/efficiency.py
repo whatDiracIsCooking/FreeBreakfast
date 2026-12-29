@@ -28,8 +28,10 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "step_redundancy"))
-import ledger  # noqa: E402
-import workstation as ws  # noqa: E402
+import itertools
+
+import ledger
+import workstation as ws
 
 HERE = Path(__file__).resolve().parent
 
@@ -189,11 +191,9 @@ def sampled(path: Path, lag_ms: float) -> tuple[list, dict]:
         else:
             t = float(f[0])
         rows.append((int((t - lag_ms / 1e3) / NS), int(f[1]) / 100, int(f[3])))
-    pieces = [
-        (a[0], b[0], b[1]) for a, b in zip(rows, rows[1:], strict=False) if b[0] > a[0]
-    ]
+    pieces = [(a[0], b[0], b[1]) for a, b in itertools.pairwise(rows) if b[0] > a[0]]
     took = (rows[-1][0] - rows[0][0]) * NS
-    changes = sum(a[1] != b[1] for a, b in zip(rows, rows[1:], strict=False))
+    changes = sum(a[1] != b[1] for a, b in itertools.pairwise(rows))
     return pieces, {
         "samples": len(rows),
         "hz": len(rows) / took,
@@ -462,7 +462,7 @@ def cmd_table(args) -> None:
     whole = sum(v["s"] for v in step.own.values())
     ran = sum(s["run"] for s in step.timing["steps"]) * NS
     gap = abs(step.execute - whole)
-    named = [r for r in ledger.measure(step.timing)]
+    named = list(ledger.measure(step.timing))
     rest = sum(
         s
         for (label, _, _), (_, s) in zip(ledger.ROWS, named, strict=True)

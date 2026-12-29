@@ -391,7 +391,7 @@ def tree_rev() -> tuple[str, str]:
     out = lib(
         'tree_rev "$REPO_ROOT"; printf "%s\\n%s\\n" "$TREE_REV" "$TREE_DIFF_HASH"'
     )
-    rev, diff_hash = (out.stdout.split("\n") + ["", ""])[:2]
+    rev, diff_hash = ([*out.stdout.split("\n"), "", ""])[:2]
     return rev or "unknown", diff_hash
 
 
@@ -555,10 +555,8 @@ def run_phase(
 
         def kill() -> None:
             expired.set()
-            try:
+            with suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
 
         timer = threading.Timer(deadline, kill) if deadline is not None else None
         if timer is not None:
@@ -1185,8 +1183,14 @@ GATE_STORE_DAYS = 14
 def gate_store(root: Path = REPO_ROOT) -> Path:
     """The store's directory: GATE_STORE in `root`'s common git directory."""
     proc = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--path-format=absolute"]
-        + ["--git-common-dir"],
+        [
+            "git",
+            "-C",
+            str(root),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
         env=_git_env(),
         capture_output=True,
         text=True,
@@ -3168,10 +3172,8 @@ def _git(cwd: Path, *args: str) -> str:
     try:
         out, err = proc.communicate(timeout=GIT_DEADLINE)
     except subprocess.TimeoutExpired:
-        try:
+        with suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         proc.wait()
         for pipe in (proc.stdout, proc.stderr):
             if pipe is not None:
@@ -5476,10 +5478,8 @@ def run_captured(
             f.flush()
             text += got
         if not closed:
-            try:
+            with suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
         proc.stdout.close()
         rc = proc.wait()
         text += decode.decode(b"", final=True)
@@ -6583,10 +6583,7 @@ def main(argv: list[str]) -> int:
         return cmd_slow_cases(args, cfg)
     if args.gate == "timing":
         return cmd_timing(args, cfg)
-    if args.gate == "push":
-        rc = cmd_push(args, cfg)
-    else:
-        rc = cmd_pr(args, cfg)
+    rc = cmd_push(args, cfg) if args.gate == "push" else cmd_pr(args, cfg)
     nightly_warning(cfg, args.gate)
     return rc
 

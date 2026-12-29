@@ -127,6 +127,7 @@ from __future__ import annotations
 import argparse
 import copy
 import importlib.util
+import itertools
 import json
 import pathlib
 import tempfile
@@ -346,7 +347,7 @@ def pair_mask(nmo: int, ncore: int, ras: list[int]):
     n1, n2, n3 = ras
     bounds = [0, ncore, ncore + n1, ncore + n1 + n2, ncore + n1 + n2 + n3]
     mask = numpy.zeros((nmo, nmo), dtype=bool)
-    for start, end in zip(bounds, bounds[1:], strict=False):
+    for start, end in itertools.pairwise(bounds):
         mask[end:, start:end] = True
     return mask
 

@@ -10,6 +10,7 @@ saddle and its planted route-dependent minimum (#4557).
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 from pathlib import Path
@@ -94,7 +95,7 @@ def tree_pairs(case: dict) -> list[tuple[int, int]]:
     ncore, nmo = case["ncore"], case["nmo"]
     bounds = [0, ncore, ncore + n1, ncore + n1 + n2, ncore + n1 + n2 + n3]
     out = []
-    for start, end in zip(bounds, bounds[1:], strict=False):
+    for start, end in itertools.pairwise(bounds):
         out += [(p, q) for q in range(start, end) for p in range(end, nmo)]
     return out
 

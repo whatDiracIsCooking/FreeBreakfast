@@ -13,7 +13,7 @@ L = L + L.transpose(0, 2, 1)
 eri = np.einsum("xpq,xrs->pqrs", L, L)
 h2e = eri.transpose(0, 2, 1, 3)  # pyscf nevpt2's h2e
 e, cs = direct_spin1.kernel(h1, eri, n, ne, nroots=4, tol=1e-13, max_cycle=400)
-cs = [c for c in cs]
+cs = list(cs)
 
 
 def H(ci, nel):
@@ -120,7 +120,7 @@ def a25rows(dm1, dm2, ov, alt):
 
 
 for M, Mp in ((0, 0), (2, 2), (0, 2), (2, 0)):
-    ov = float(M == Mp)
+    ov = float(Mp == M)
     o = oracle(M, Mp)["cre"][1]
     d1, d2 = rdms(M, Mp)
     d1s, d2s = rdms(Mp, M)

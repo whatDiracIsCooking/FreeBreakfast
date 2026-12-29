@@ -276,9 +276,9 @@ SCF_STEPS = (
     "scf",
 )
 L = ("lagrangian",)
-QF = L + ("qd forward",)
-BW = L + ("E[W] backwards",)
-HPQ = L + ("h_PQ lagrangian",)
+QF = (*L, "qd forward")
+BW = (*L, "E[W] backwards")
+HPQ = (*L, "h_PQ lagrangian")
 ROWS = [
     ("The SCF and B's build (overlap to scf, seven steps)", "scf*", None),
     ("The CASSCF", "casscf", ()),
@@ -287,72 +287,72 @@ ROWS = [
     (
         "The forward builders: the shared arrays, the rest",
         "nevpt2_response",
-        QF + ("builders forward",),
+        (*QF, "builders forward"),
     ),
     (
         "Each root's `rdm3`",
         "nevpt2_response",
-        QF + ("builders forward", "own rdms"),
+        (*QF, "builders forward", "own rdms"),
     ),
     (
         "The pair's `trans_rdm3`",
         "nevpt2_response",
-        QF + ("builders forward", "transition rdms"),
+        (*QF, "builders forward", "transition rdms"),
     ),
-    ("E[W]'s walk forward", "nevpt2_response", QF + ("walk forward",)),
-    ("The class walks backwards", "nevpt2_response", BW + ("qd walk backwards",)),
+    ("E[W]'s walk forward", "nevpt2_response", (*QF, "walk forward")),
+    ("The class walks backwards", "nevpt2_response", (*BW, "qd walk backwards")),
     (
         "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off",
         "nevpt2_response",
-        BW + ("hand-off",),
+        (*BW, "hand-off"),
     ),
-    ("The builders backwards", "nevpt2_response", BW + ("builders backwards",)),
+    ("The builders backwards", "nevpt2_response", (*BW, "builders backwards")),
     (
         "The RDM adjoints: `rdm3_adjoint`",
         "nevpt2_response",
-        BW + ("builders backwards", "own rdms backwards"),
+        (*BW, "builders backwards", "own rdms backwards"),
     ),
     # #5410's scopes (scopes_5410.patch): E[W] backwards' host work before
     # its walk, which a run without them holds in its rest row.
     (
         "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows",
         "nevpt2_response",
-        BW + ("zero outputs",),
+        (*BW, "zero outputs"),
     ),
-    ("E[W] backwards' held forward arrays", "nevpt2_response", BW + ("held arrays",)),
-    ("E[W] backwards' walk targets", "nevpt2_response", BW + ("walk's targets",)),
+    ("E[W] backwards' held forward arrays", "nevpt2_response", (*BW, "held arrays")),
+    ("E[W] backwards' walk targets", "nevpt2_response", (*BW, "walk's targets")),
     ("rest: E[W] backwards", "nevpt2_response", BW),
     (
         "The state's orbital source, z^c and Φ, right-hand side",
         "nevpt2_response",
-        L + ("orbital source",),
+        (*L, "orbital source"),
     ),
-    ("", "nevpt2_response", L + ("z^c",)),
-    ("", "nevpt2_response", L + ("z^c adjoint",)),
-    ("", "nevpt2_response", L + ("right-hand side",)),
-    ("The Lagrangian's Z-vector", "nevpt2_response", L + ("Z-vector",)),
-    ("The Lagrangian's symmetry gate", "nevpt2_response", L + ("gate",)),
+    ("", "nevpt2_response", (*L, "z^c")),
+    ("", "nevpt2_response", (*L, "z^c adjoint")),
+    ("", "nevpt2_response", (*L, "right-hand side")),
+    ("The Lagrangian's Z-vector", "nevpt2_response", (*L, "Z-vector")),
+    ("The Lagrangian's symmetry gate", "nevpt2_response", (*L, "gate")),
     (
         "h_PQ's orbital source, z^c and Φ, right-hand side",
         "nevpt2_response",
-        HPQ + ("orbital source",),
+        (*HPQ, "orbital source"),
     ),
-    ("", "nevpt2_response", HPQ + ("z^c",)),
-    ("", "nevpt2_response", HPQ + ("z^c adjoint",)),
-    ("", "nevpt2_response", HPQ + ("right-hand side",)),
-    ("h_PQ's Z-vector", "nevpt2_response", HPQ + ("Z-vector",)),
-    ("h_PQ's symmetry gate", "nevpt2_response", HPQ + ("gate",)),
+    ("", "nevpt2_response", (*HPQ, "z^c")),
+    ("", "nevpt2_response", (*HPQ, "z^c adjoint")),
+    ("", "nevpt2_response", (*HPQ, "right-hand side")),
+    ("h_PQ's Z-vector", "nevpt2_response", (*HPQ, "Z-vector")),
+    ("h_PQ's symmetry gate", "nevpt2_response", (*HPQ, "gate")),
     ("rest: h_PQ lagrangian", "nevpt2_response", HPQ),
     (
         "D^PT2's second forward walk of the diagonal pairs' kets",
         "nevpt2_response",
-        L + ("D^PT2",),
+        (*L, "D^PT2"),
     ),
     (
         "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's "
         "Z-vector (#4843)",
         "nevpt2_response",
-        L + ("d^CAS and d^PT2",),
+        (*L, "d^CAS and d^PT2"),
     ),
     ("rest: lagrangian", "nevpt2_response", L),
     ("rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)", "nevpt2_response", ()),
@@ -1214,7 +1214,7 @@ def host_info() -> dict:
         )
     return {
         "cpu": cpu,
-        "cores": len([c for c in Path("/sys/devices/system/cpu").glob("cpu[0-9]*")]),
+        "cores": len(list(Path("/sys/devices/system/cpu").glob("cpu[0-9]*"))),
         "memory_gib": round(mem / 2**20, 1),
         "numa_nodes": len(nodes),
         "pcie": links,
@@ -1562,7 +1562,7 @@ def x86_walk_rows(x: dict) -> list[tuple[str, float, float]]:
     for row in walk_rows(root):
         p = row["path"]
         out.append(
-            (" › ".join(p[:-1] + (OWN.get(p[-1], p[-1]),)), row["own"], row["waits"])
+            (" › ".join((*p[:-1], OWN.get(p[-1], p[-1]))), row["own"], row["waits"])
         )
     return out
 
@@ -1695,7 +1695,7 @@ def cmd_table(args: argparse.Namespace) -> None:
             fails |= any("FAIL" in line for line in acc)
         elif (kept := section(was, name)) and "Not run" not in kept:
             # The runs are another box's (#4986's GH200): keep their record.
-            body = kept.splitlines() + [""]
+            body = [*kept.splitlines(), ""]
             printed.append(f"{name}: runs/ holds none, the page's section kept")
         else:
             out += [f"### {name}", "", "Not run: `runs/` holds no step of it.", ""]
@@ -1754,10 +1754,10 @@ column beside it."""
 
 # The class walks backwards (#4857): the scope `ledger.py table` reads as one
 # row, and the RDM adjoints' synced rows beside it in E[W] backwards.
-WALKS = BW + ("qd walk backwards",)
+WALKS = (*BW, "qd walk backwards")
 BESIDE = (
-    ("`trans_rdm3_adjoint`'s fold of the held pairs", BW + ("hand-off",)),
-    ("`rdm3_adjoint`", BW + ("builders backwards", "own rdms backwards")),
+    ("`trans_rdm3_adjoint`'s fold of the held pairs", (*BW, "hand-off")),
+    ("`rdm3_adjoint`", (*BW, "builders backwards", "own rdms backwards")),
 )
 # The seven classes `ket backwards` scopes one each (#4951), pc_adjoint's
 # names, in `Class::ALL`'s order less Sijrs.
@@ -1783,7 +1783,7 @@ def walk_rows(node_: dict, path: tuple[str, ...] = ()) -> list[dict]:
     calls, own seconds (its total less its children's) and own waits."""
     out = []
     for child in node_.get("scopes", []):
-        here = path + (child["name"],)
+        here = (*path, child["name"])
         kids = child.get("scopes", [])
         out.append(
             {
@@ -1815,7 +1815,7 @@ def slot_columns(c: dict, mib: int) -> int:
     """`integrals::streamed_scratch`'s slot in B_cv's columns (aux each)."""
     nc, nv = c["core"], c["virt"]
     rows = max(1, min(nc * nv, (mib << 20) // 8 // (2 * c["aux"])))
-    return min(nc * nv, max(rows, max(nc, nv)))
+    return min(nc * nv, max(rows, nc, nv))
 
 
 WALK_RUNS = ("cold", "step")
@@ -1848,7 +1848,7 @@ def walks_table(name: str, system: str, into: Path) -> tuple[list, dict]:
     lines += [head, "|---|---|---|" + "---|---|---|" * len(WALK_RUNS)]
     rows = []
     for p in paths:
-        label = " › ".join(p[:-1] + (OWN.get(p[-1], p[-1]),))
+        label = " › ".join((*p[:-1], OWN.get(p[-1], p[-1])))
         rows.append((p, label, [per[j].get(p, none) for j in range(len(runs))]))
     walls = [r["total"] * NS for r in roots]
     rest = [w - sum(row[2][j]["own"] for row in rows) for j, w in enumerate(walls)]
@@ -1931,8 +1931,7 @@ def walks_table(name: str, system: str, into: Path) -> tuple[list, dict]:
     fetch_rest = [summed("block fetch", "own", j) for j in js]
     fetch = [summed("block fetch", "total", j) for j in js]
     device = [
-        sum(summed(f"{c} backwards", "own", j) for c in CLASSES + ("sijrs",))
-        for j in js
+        sum(summed(f"{c} backwards", "own", j) for c in (*CLASSES, "sijrs")) for j in js
     ]
     side = [min(drain[j] + fetch_rest[j], device[j]) for j in js]
     step = WALK_RUNS.index("step")
@@ -2097,7 +2096,7 @@ def cmd_walks(args: argparse.Namespace) -> None:
             printed += [name, *acc]
             fails |= any("FAIL" in line for line in acc)
         elif (kept := section(was, name)) and "Not run" not in kept:
-            body = kept.splitlines() + [""]
+            body = [*kept.splitlines(), ""]
             printed.append(f"{name}: runs/ holds none, the page's section kept")
         else:
             out += [f"### {name}", "", "Not run: `runs/` holds no step of it.", ""]
@@ -2416,7 +2415,7 @@ the release binary at 391cff945, one run each."""
 # table, its owner's word before it.
 RHS_RUNS = ("cold", "step")
 RHS = [
-    (owner, base + (scope,))
+    (owner, (*base, scope))
     for owner, base in (("the state's", L), ("h_PQ's", HPQ))
     for scope in ("orbital source", "z^c", "z^c adjoint", "right-hand side")
 ]
@@ -2448,9 +2447,8 @@ KIND = {
     "Λ^Φ scattered onto Λ's host rows, a host loop": "a host loop",
     "𝒲 and Φ down, the sigma's operator": "a copy, the operator on the host",
     "y^c": "a sigma, a device contraction",
-    **{
-        k: "the J/K pass"
-        for k in (
+    **dict.fromkeys(
+        (
             "broadcast",
             "contract",
             "rows of B",
@@ -2460,8 +2458,9 @@ KIND = {
             "K",
             "reduce",
             "transform",
-        )
-    },
+        ),
+        "the J/K pass",
+    ),
 }
 
 
@@ -2567,8 +2566,8 @@ def split_lines(name: str, into: Path) -> list[str]:
     nmo = c["core"] + c["act"] + c["virt"]
     lines = [f"### {name}: the leading row, split", ""]
     for owner, base in (("the state's", L), ("h_PQ's", HPQ)):
-        source = node(st, base + ("orbital source",))
-        back = node(st, base + ("orbital source", BACK))
+        source = node(st, (*base, "orbital source"))
+        back = node(st, (*base, "orbital source", BACK))
         if back is None:
             continue
         kids = {k["name"]: k for k in back.get("scopes", [])}
@@ -2736,8 +2735,8 @@ run does not say."""
 # totals, each a scope whose children scopes_6014.patch adds (on top of
 # scopes_5410.patch): (label, fb step, path).
 SOLVES = (
-    ("The Lagrangian's Z-vector", "nevpt2_response", L + ("Z-vector",)),
-    ("h_PQ's Z-vector", "nevpt2_response", HPQ + ("Z-vector",)),
+    ("The Lagrangian's Z-vector", "nevpt2_response", (*L, "Z-vector")),
+    ("h_PQ's Z-vector", "nevpt2_response", (*HPQ, "Z-vector")),
     ("The CASSCF's `step`", "casscf", ("loop", "step")),
 )
 SOLVE_RUNS = ("cold", "step")
@@ -2970,7 +2969,7 @@ def thread_lines(into: Path) -> list[str]:
     """The by-thread sampler's windows (threads.py), when the run kept it:
     each run's Z-vector and CASSCF step windows summed, wall against the
     logging thread's CPU and the other threads'."""
-    import threads  # noqa: PLC0415 (beside this script; only this command reads it)
+    import threads
 
     samples_path = into / "threads.jsonl"
     if not samples_path.exists():
@@ -3166,7 +3165,7 @@ def cmd_tree(args: argparse.Namespace) -> None:
 
 def workstation():
     """The stand-ins' half (#7110), which imports this module."""
-    import workstation as w  # noqa: PLC0415 (beside this script, a cycle at the top)
+    import workstation as w
 
     return w
 

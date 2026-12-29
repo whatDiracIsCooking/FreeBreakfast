@@ -180,7 +180,7 @@ def shells(z: int, level: int) -> dict:
     n_ang = int(gen_grid._default_ang(z, level))
     r, dr = radi.treutler_ahlrichs(n_rad, z)
     angs = np.asarray(gen_grid.nwchem_prune(z, r, n_ang))
-    coords, vol = atomic_grid(z, level)
+    coords, _vol = atomic_grid(z, level)
     if coords.shape[0] != angs.sum():
         raise SystemExit(f"Z={z} level {level}: the pruned table is not the grid")
     return {"n_rad": n_rad, "n_ang": n_ang, "r": r, "dr": dr, "angs": angs}

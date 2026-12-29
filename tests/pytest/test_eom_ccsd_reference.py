@@ -77,7 +77,7 @@ def test_each_case_converged_and_states_its_config():
         assert case["eom_converged"] == [True] * roots, name
         omega = case["omega"]
         assert len(omega) == roots and omega == sorted(omega), name
-        assert 0 < omega[0], name
+        assert omega[0] > 0, name
         assert abs(case["e_total"] - case["scf_energy"] - case["e_corr"]) < 1e-12
 
 

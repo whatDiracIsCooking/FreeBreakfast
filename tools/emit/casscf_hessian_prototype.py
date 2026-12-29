@@ -115,8 +115,8 @@ from pyscf.hessian import rhf as rhf_hessian
 from scipy.linalg import expm, expm_frechet, solve_triangular
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from casscf_gradient_prototype import Ints, fock_response, store_slab  # noqa: E402
-from scf_reference import pyscf_basis  # noqa: E402
+from casscf_gradient_prototype import Ints, fock_response, store_slab
+from scf_reference import pyscf_basis
 
 ANGSTROM = 1.0 / lib.param.BOHR
 # cpp-final's stretched C1 water (O-H 1.40 and 1.51 A), bohr.

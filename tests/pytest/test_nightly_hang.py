@@ -197,8 +197,21 @@ def test_each_case_has_its_started_and_finished_line(tmp_path: Path) -> None:
     env = dict(os.environ, PYTHONPATH=str(gates.PYTEST_PLUGINS))
     gates.run_phase(
         "pytest",
-        [PYTEST, "-n", "2", "-q", "-p", "no:cacheprovider", "-p", "case_lines"]
-        + ["-p", "timeout", "--rootdir", str(suite), str(suite)],
+        [
+            PYTEST,
+            "-n",
+            "2",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "case_lines",
+            "-p",
+            "timeout",
+            "--rootdir",
+            str(suite),
+            str(suite),
+        ],
         log,
         env=env,
     )

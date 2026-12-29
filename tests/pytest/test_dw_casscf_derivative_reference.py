@@ -114,7 +114,7 @@ def test_the_differences_are_within_their_bar(case):
     assert [g["root"] for g in case["gradient"]] == [0, 1]
     assert [(c["bra"], c["ket"]) for c in case["couplings"]] == [(0, 1), (1, 0)]
     for r in records:
-        assert ESTIMATE_KEYS <= set(r)
+        assert set(r) >= ESTIMATE_KEYS
         assert r["error_estimate"] < 1e-6
         want = abs(r["directional"] - r["three_point"]) + floor
         assert r["error_estimate"] == pytest.approx(want, abs=1e-15)

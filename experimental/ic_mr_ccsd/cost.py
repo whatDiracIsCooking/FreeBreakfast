@@ -284,7 +284,7 @@ def intermediates(order: int, arrays: Arrays, check=None) -> dict:
             products += len(split(term)) - 1
             for print_, what, size, cost, has_t in partial:
                 row = found.setdefault(
-                    (size, print_), dict(terms=0, what=what, cost=cost, t=has_t)
+                    (size, print_), {"terms": 0, "what": what, "cost": cost, "t": has_t}
                 )
                 row["terms"] += 1
     common = {k: r for k, r in found.items() if r["terms"] >= COMMON}
@@ -477,11 +477,11 @@ def random_state(nv: int) -> dict:
     ci = sp.random_singlet(2, (1, 1), rng)
     h = b[0]
     g = numpy.tensordot(b, b, axes=(0, 0))
-    return dict(nc=3, na=2, nv=nv, nelec=(1, 1), h=h, g=g, ci=ci)
+    return {"nc": 3, "na": 2, "nv": nv, "nelec": (1, 1), "h": h, "g": g, "ci": ci}
 
 
 def virtuals(text: str) -> int:
-    return dict((p[0], int(p[1:])) for p in text.split() if p != "1").get("v", 0)
+    return {p[0]: int(p[1:]) for p in text.split() if p != "1"}.get("v", 0)
 
 
 def timed(state: dict, amps: dict, repeats: int = 7) -> dict:
@@ -490,7 +490,9 @@ def timed(state: dict, amps: dict, repeats: int = 7) -> dict:
     equations = contracted.Contracted(state, 1)
     counts = {"c": state["nc"], "a": state["na"], "v": state["nv"]}
     plan = regrouped(equations.space, 1)["every"]
-    by_power = {v: dict(products=0, multiplications=0, seconds=0.0) for v in range(5)}
+    by_power = {
+        v: {"products": 0, "multiplications": 0, "seconds": 0.0} for v in range(5)
+    }
     for p, n in plan.items():
         by_power[virtuals(p)]["products"] += n
         by_power[virtuals(p)]["multiplications"] += n * value_of(p, counts)
@@ -613,7 +615,11 @@ def measure() -> dict:
         solved = solve.converge(state, contracted.Contracted(state, 1), state["ci"])
         assert solved["converged"]
         row = timed(state, solved["amps"])
-        extra = dict(basis=basis, naux=state["naux"], energy=round(solved["energy"], 8))
+        extra = {
+            "basis": basis,
+            "naux": state["naux"],
+            "energy": round(solved["energy"], 8),
+        }
         out["water"].append(extra | row)
         print(out["water"][-1], flush=True)
     rng = numpy.random.default_rng(SEED)
@@ -623,7 +629,7 @@ def measure() -> dict:
         amps = {c: rng.normal(size=op.shape(dims, c)) / nv for c in op.CLASSES}
         out["random"].append(timed(state, op.symmetrize(amps)))
         print(out["random"][-1], flush=True)
-    out["leading_alone"] = [dict(nv=nv, seconds=leading_alone(nv)) for nv in FAR]
+    out["leading_alone"] = [{"nv": nv, "seconds": leading_alone(nv)} for nv in FAR]
     return summary(out) | out
 
 

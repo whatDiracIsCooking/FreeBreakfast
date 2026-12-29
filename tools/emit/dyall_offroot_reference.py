@@ -71,7 +71,7 @@ from pyscf import fci
 from pyscf.fci import addons, direct_spin1, spin_op
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import qd_nevpt2_reference as ref  # noqa: E402
+import qd_nevpt2_reference as ref
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mrpt" / "gpu" / "tests" / "data"

@@ -10,8 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fj"))
 
-from shared import BANNER  # noqa: E402
-from stubfj.table import VALUE  # noqa: E402
+from shared import BANNER
+from stubfj.table import VALUE
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--workspace-root", type=Path, required=True)

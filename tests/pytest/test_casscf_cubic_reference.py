@@ -123,10 +123,10 @@ def expected(case: dict) -> dict:
     for name in sets:
         want |= {f"{k}_{name}": (n,) * r or None for k, r in PER_SET.items()}
     want["e4_abc_zeta"] = None
-    want |= {k: (n,) * 3 for k in CONVERGED}
+    want |= dict.fromkeys(CONVERGED, (n,) * 3)
     if "block" in case:
         nb = len(case["block"])
-        want |= {k: (n,) * 3 for k in ELIMINATION}
+        want |= dict.fromkeys(ELIMINATION, (n,) * 3)
         want |= {
             "block_h_x": (nb, nb, n),
             "block_h_xy": (nb - 1, n, n),

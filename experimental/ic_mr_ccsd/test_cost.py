@@ -11,11 +11,11 @@ import numpy
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import contracted  # noqa: E402
-import cost  # noqa: E402
-import operators as op  # noqa: E402
-import wick  # noqa: E402
-from terms import lists, residual  # noqa: E402
+import contracted
+import cost
+import operators as op
+import wick
+from terms import lists, residual
 
 
 def committed(name: str) -> dict:
@@ -28,7 +28,7 @@ def test_every_term(order):
     term alone, 1e-10 of its norm; the shared partial products counted on the
     way are the committed ones."""
     arrays = cost.Arrays()
-    seen = dict(terms=0, worst=0.0)
+    seen = {"terms": 0, "worst": 0.0}
 
     def check(term, free, value):
         exact = wick.evaluate([term], arrays.tensors, arrays.rdms, cost.SMALL, free)

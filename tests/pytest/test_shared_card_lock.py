@@ -151,8 +151,14 @@ def test_tier4_keeps_a_felizjueves_run_off_the_card(tmp_path: Path) -> None:
 
     # And the shell tools' hold, the same way.
     proc = subprocess.run(
-        ["bash", "-c", f'. "{_LIB}" && gpu_take_card cuda && python3 -c "$1" "$2"']
-        + ["_", _PROBE, str(shared)],
+        [
+            "bash",
+            "-c",
+            f'. "{_LIB}" && gpu_take_card cuda && python3 -c "$1" "$2"',
+            "_",
+            _PROBE,
+            str(shared),
+        ],
         cwd=_ROOT,
         env=env,
         capture_output=True,

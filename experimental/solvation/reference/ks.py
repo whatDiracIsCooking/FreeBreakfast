@@ -30,8 +30,8 @@ import common
 # The grid crate's generators; after `common`, which sets the threads.
 sys.path.append(str(common.HERE.parents[2] / "tools" / "grid"))
 
-import reference_ks_scf  # noqa: E402
-from pyscf.solvent.pcm import PCM  # noqa: E402
+import reference_ks_scf
+from pyscf.solvent.pcm import PCM
 
 FUNCTIONALS = list(reference_ks_scf.FUNCTIONALS)
 METHODS = [m for m in common.METHODS if m[0] != "ssvpe"]

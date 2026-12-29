@@ -427,7 +427,7 @@ def write_json(path: pathlib.Path, doc: dict) -> None:
 
 def write_case(out: pathlib.Path, code: str, family: str, spec: str, header: dict):
     """Write `code`'s array, `spec` evaluated over the ladder; its header."""
-    kept = RHO_LADDER[RHO_LADDER > CUT_FACTOR * header["dens_threshold"]]
+    kept = RHO_LADDER[CUT_FACTOR * header["dens_threshold"] < RHO_LADDER]
     if family == "lda":
         rho, s = kept, np.zeros_like(kept)
         columns = ["rho", "e", "vrho"]

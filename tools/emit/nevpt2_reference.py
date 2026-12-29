@@ -101,11 +101,11 @@ from pyscf.mcscf.df import _DFCAS
 from pyscf.mrpt import dfnevpt2, nevpt2
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import casscf_gradient_reference  # noqa: E402
-from casscf_gradient_reference import (  # noqa: E402
+import casscf_gradient_reference
+from casscf_gradient_reference import (
     CASES as CASSCF_CASES,
 )
-from casscf_gradient_reference import (  # noqa: E402
+from casscf_gradient_reference import (
     METHYLENE,
     POLISH_CURVATURE,
     POLISH_GRAD,
@@ -123,8 +123,8 @@ from casscf_gradient_reference import (  # noqa: E402
     polish,
     spin_roots,
 )
-from casscf_reference import STABLE_CURVATURE, coupled  # noqa: E402
-from scf_reference import pyscf_basis  # noqa: E402
+from casscf_reference import STABLE_CURVATURE, coupled
+from scf_reference import pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mrpt" / "gpu" / "tests" / "data" / "nevpt2"
@@ -549,7 +549,7 @@ def written_eris(b: numpy.ndarray, h1eff, ncore: int, ncas: int) -> dict:
 def arrays(casci, root: dict, b: numpy.ndarray, with_rdm3: bool) -> dict:
     """The case's arrays (the data README's table), each block exactly the
     slice and transpose PySCF's class function takes from its eris."""
-    mo, ci, mo_energy = root["state"]
+    _mo, ci, mo_energy = root["state"]
     ncore, ncas = casci.ncore, casci.ncas
     nocc = ncore + ncas
     c, a, v = slice(0, ncore), slice(ncore, nocc), slice(nocc, None)

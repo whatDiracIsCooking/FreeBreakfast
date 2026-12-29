@@ -34,7 +34,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import dw_qd_nevpt2_derivative_reference as derivative  # noqa: E402
+import dw_qd_nevpt2_derivative_reference as derivative
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "dw_qd_nevpt2"

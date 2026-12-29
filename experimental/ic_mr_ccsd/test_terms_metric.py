@@ -10,10 +10,10 @@ import numpy
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import operators as op  # noqa: E402
-import space as sp  # noqa: E402
-import wick  # noqa: E402
-from terms import lists, metric  # noqa: E402
+import operators as op
+import space as sp
+import wick
+from terms import lists, metric
 
 SEED = 5810
 # The issue's space, then more electrons than holes, and no active orbital.
@@ -95,4 +95,10 @@ def test_census():
         wick.Term.parse("2 d[i,i2] t_Sir[i,r,0,T1,t] gamma2[T1,u,T2,T2]"),
         wick.Term.parse("-1/2 h[I1,A1] h[I2,A1]"),
     ]
-    assert lists.census(terms) == dict(terms=2, rank=2, core=2, active=4, virtual=1)
+    assert lists.census(terms) == {
+        "terms": 2,
+        "rank": 2,
+        "core": 2,
+        "active": 4,
+        "virtual": 1,
+    }

@@ -103,7 +103,7 @@ import scipy.linalg
 from pyscf import fci
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import qd_nevpt2_uniform as uniform  # noqa: E402
+import qd_nevpt2_uniform as uniform
 
 ref = uniform.ref
 QD = ref.DATA

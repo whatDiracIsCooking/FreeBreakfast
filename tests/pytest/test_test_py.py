@@ -915,7 +915,7 @@ def test_the_commit_hook_holds_only_mirrors() -> None:
     push = [h for h, b in hooks if stage in b]
     assert sorted(h for h, _ in commit) == sorted([*_COMMIT_HOOKS, *_FILE_SHAPE_HOOKS])
     assert push == ["test-push"]
-    entries = {h: b for h, b in commit}
+    entries = dict(commit)
     assert "entry: devtools/test.py cargo-lint --fmt-only" in entries["cargo-fmt"]
     lint = _ci_job("lint")
     for hook, check in _COMMIT_HOOKS.items():
@@ -1216,7 +1216,7 @@ def _tier4(
         "push", cfg, "hip", ["core/wwr/src/lib.rs"], "4", tmp_path / "t4.log"
     )
     assert _HeldCard.backend == "hip"
-    return rc, [c for c in Path(os.environ["FAKE_CARGO_LOG"]).read_text().splitlines()]
+    return rc, list(Path(os.environ["FAKE_CARGO_LOG"]).read_text().splitlines())
 
 
 @pytest.mark.parametrize(
@@ -1530,12 +1530,12 @@ def _cargo_envs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
     seen: list[tuple[str, dict]] = []
     real_run, real_captured = subprocess.run, gates.run_captured
 
-    def run(cmd, *a, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
+    def run(cmd, *a, **kw):
         if cmd[0] == "cargo":
             seen.append((cmd[1], kw.get("env") or {}))
         return real_run(cmd, *a, **kw)
 
-    def captured(cmd, env, *a):  # noqa: ANN001, ANN002, ANN202
+    def captured(cmd, env, *a):
         if cmd[0] == "cargo":
             seen.append((cmd[1], env or {}))
         return real_captured(cmd, env, *a)
@@ -2187,7 +2187,7 @@ def _logged(log: Path, text: str) -> bool:
     return False
 
 
-def _in_thread(call) -> tuple[threading.Thread, list]:  # noqa: ANN001
+def _in_thread(call) -> tuple[threading.Thread, list]:
     got: list = []
     thread = threading.Thread(target=lambda: got.append(call()), daemon=True)
     thread.start()

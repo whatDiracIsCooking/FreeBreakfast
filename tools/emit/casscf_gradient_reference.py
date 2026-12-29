@@ -75,7 +75,7 @@ from pyscf.df.grad import sacasscf as dfsacasscf_grad
 from pyscf.mcscf import mc1step
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from scf_reference import WATER, pyscf_basis  # noqa: E402
+from scf_reference import WATER, pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"

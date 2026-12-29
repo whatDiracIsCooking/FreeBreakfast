@@ -55,8 +55,8 @@ from pyscf import ao2mo, fci, gto, scf
 from pyscf.fci import spin_op
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import dyall_offroot_reference as offroot  # noqa: E402
-import qd_nevpt2_reference as ref  # noqa: E402
+import dyall_offroot_reference as offroot
+import qd_nevpt2_reference as ref
 
 #: The classes with an active index, in the generator's order.
 KEYS = tuple(k for k in ref.CLASSES if k != "Sijrs")
@@ -75,7 +75,7 @@ def committed_blocks(path: pathlib.Path) -> dict:
     B blocks as `integral_blocks` contracts them from B."""
     load = lambda key: numpy.load(path / f"{key}.npy")  # noqa: E731 -- a shorthand local to these lines
     keys = ("B_aa", "B_ca", "B_va", "B_cv", "h1e", "h2e", "e_core", "e_virt")
-    blk = {k: load(k) for k in keys + ("h1e_v_Sr", "h1e_v_Si", "h1e_v_Sir")}
+    blk = {k: load(k) for k in (*keys, "h1e_v_Sr", "h1e_v_Si", "h1e_v_Sir")}
     return {k: numpy.ascontiguousarray(v) for k, v in (blk | _external(blk)).items()}
 
 

@@ -740,7 +740,7 @@ def check_ladder(entry: dict, steps: int, width: int, bound: float) -> None:
     assert all(len(flat(c)) == width for c in central)
     richardson, error = flat(entry["richardson"]), flat(entry["error_bar"])
     assert len(richardson) == len(error) == width
-    assert 0.0 <= min(error) and max(error) < bound
+    assert min(error) >= 0.0 and max(error) < bound
     coarse, fine = flat(central[-2]), flat(central[-1])
     want = [(4.0 * f - c) / 3.0 for c, f in zip(coarse, fine, strict=True)]
     assert miss(richardson, want) < RICHARDSON

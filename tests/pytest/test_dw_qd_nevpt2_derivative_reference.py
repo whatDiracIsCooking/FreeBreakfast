@@ -150,7 +150,7 @@ def test_the_differences_are_within_their_bar(case):
         ordered = [(p, q) for p in range(n) for q in range(n) if p != q]
         assert [(o["bra"], o["ket"]) for o in overlap] == ordered
         for r in gradient + heff + overlap:
-            assert KEYS <= set(r)
+            assert set(r) >= KEYS
             want = abs(r["directional"] - r["five_point_2h"]) + floor
             assert r["error_estimate"] == pytest.approx(want, abs=1e-15)
             assert r["error_estimate"] < ERROR_BAR

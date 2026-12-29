@@ -361,7 +361,7 @@ def evaluate(
                 "zeroed": omitted,
                 "zeroed_miss": 0.0,
                 "coupling_max": 0.0,
-                "coupling_max_by_class": {k: 0.0 for k in slices},
+                "coupling_max_by_class": dict.fromkeys(slices, 0.0),
             }
             out["spans"][span] = entry
             continue

@@ -89,7 +89,7 @@ def census(terms: list) -> dict:
     """`terms` the count, `rank` the highest of an RDM or an operator, and
     `core`, `active`, `virtual` each the most labels of that space in one
     term: its power in the term's naive cost, one loop over every label."""
-    out = dict(terms=len(terms), rank=0, core=0, active=0, virtual=0)
+    out = {"terms": len(terms), "rank": 0, "core": 0, "active": 0, "virtual": 0}
     for t in terms:
         parts = (*t.deltas, *(ls for _, ls in t.tensors), *t.pairs)
         used = {x for ls in parts for x in ls if not x[0].isdigit()}

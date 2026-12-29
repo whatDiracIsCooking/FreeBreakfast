@@ -16,9 +16,9 @@ from fractions import Fraction
 import numpy
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-import wick  # noqa: E402
+import wick
 
-from terms import lists  # noqa: E402
+from terms import lists
 
 ORDERS = (0, 1, 2)
 

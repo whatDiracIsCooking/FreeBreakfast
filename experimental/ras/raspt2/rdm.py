@@ -363,7 +363,7 @@ def evaluate(name: str) -> dict:
     cs = vectors(state)
     pairs = PAIRS.get(name, [(0, 0)])
     if state["kind"] == "rasci":
-        pairs = pairs + [(1, 1)]
+        pairs = [*pairs, (1, 1)]
     out = {}
     for i, j in pairs:
         label = f"{i}{j}"

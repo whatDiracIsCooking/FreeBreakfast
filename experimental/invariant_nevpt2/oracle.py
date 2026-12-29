@@ -72,7 +72,7 @@ from pyscf import fci
 from pyscf.fci import addons, direct_spin1, spin_op
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import states  # noqa: E402
+import states
 
 ref = states.ref
 

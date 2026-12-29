@@ -10,9 +10,9 @@ import numpy
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import operators as op  # noqa: E402
-import space as sp  # noqa: E402
-from terms import energy, lists  # noqa: E402
+import operators as op
+import space as sp
+from terms import energy, lists
 
 SEED = 58100
 SPACES = [((2, 4, 3), (2, 2)), ((2, 3, 2), (2, 2)), ((2, 0, 3), (0, 0))]

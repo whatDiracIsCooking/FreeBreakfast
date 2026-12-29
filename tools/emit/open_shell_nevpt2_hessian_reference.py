@@ -104,16 +104,16 @@ import numpy
 from pyscf import gto
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import dw_qd_nevpt2_derivative_reference as derivative  # noqa: E402
-import dw_qd_nevpt2_hessian_reference as stencil  # noqa: E402
-from casscf_gradient_reference import casscf, fitted_scf  # noqa: E402
-from casscf_reference import (  # noqa: E402
+import dw_qd_nevpt2_derivative_reference as derivative
+import dw_qd_nevpt2_hessian_reference as stencil
+from casscf_gradient_reference import casscf, fitted_scf
+from casscf_reference import (
     STABLE_CURVATURE,
     molecule_reference,
     tree_rows,
 )
-from nevpt2_reference import coupled_minimum  # noqa: E402
-from scf_reference import pyscf_basis  # noqa: E402
+from nevpt2_reference import coupled_minimum
+from scf_reference import pyscf_basis
 
 ROOT = stencil.ROOT
 DATA = stencil.DATA
@@ -471,7 +471,7 @@ def r0_checks(name: str, p0: dict, variant: dict) -> dict:
         for scheme in SCHEMES:
             got = p0["states"][scheme, 0]["eigenvalues"]
             want = golden[scheme]["eigenvalues"]
-            miss = max(miss, max(abs(a - b) for a, b in zip(got, want, strict=True)))
+            miss = max(miss, *(abs(a - b) for a, b in zip(got, want, strict=True)))
         assert miss < GOLDEN_ENERGIES, f"{name}: QD energies off by {miss}"
         found["golden_energies"] = miss
     return found

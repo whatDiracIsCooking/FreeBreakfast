@@ -180,7 +180,7 @@ def pack(dag, order=None, key=DEFAULT):
 
 def pack_all(dag):
     """{(device, kind): {id: offset}}: one slab per key, packed independently."""
-    return {k: pack(dag, key=k) for k in dag.keys()}
+    return {k: pack(dag, key=k) for k in dag}
 
 
 def peak(dag, offset, key=DEFAULT):

@@ -21,6 +21,7 @@ prints, per directory, each loop's four misfits a fit and the ratios, as JSON.
 """
 
 import csv
+import itertools
 import json
 import math
 import sys
@@ -104,8 +105,7 @@ def measure(tables):
         big = ls[-1][3][f"gap_{kind}"]
         for name, res in (("sum", sum_fit(x, y, s)), ("gap", gap_fit(x, y, gap, big))):
             out[f"{name}_{kind}"] = [
-                float(np.abs(res[a:b]).max())
-                for a, b in zip(bounds[:-1], bounds[1:], strict=True)
+                float(np.abs(res[a:b]).max()) for a, b in itertools.pairwise(bounds)
             ]
     for name in ("sum", "gap"):
         out[f"{name}_ratio_small"] = out[f"{name}_qd"][0] / out[f"{name}_cas"][0]

@@ -336,18 +336,18 @@ def test_run_cases_of_an_empty_directory(tmp_path: Path) -> None:
     ],
 )
 def test_make_record_refuses(change: dict, why: str) -> None:
-    kw = dict(
-        kind="nightly",
-        started="2026-11-01T03:00:00Z",
-        finished="2026-11-01T03:01:00Z",
-        commit=_SHA,
-        backend="cuda",
-        preset="default",
-        gpu={},
-        toolchain={},
-        cases=[],
-        result="pass",
-    )
+    kw = {
+        "kind": "nightly",
+        "started": "2026-11-01T03:00:00Z",
+        "finished": "2026-11-01T03:01:00Z",
+        "commit": _SHA,
+        "backend": "cuda",
+        "preset": "default",
+        "gpu": {},
+        "toolchain": {},
+        "cases": [],
+        "result": "pass",
+    }
     kw.update(change)
     with pytest.raises(metrics.MetricsError, match=why):
         metrics.make_record(**kw)
@@ -495,7 +495,7 @@ def test_the_method_crates_are_the_ones_a_steps_test_may_not_call() -> None:
     found = re.search(r"const METHOD_CRATES: \[&str; \d+\] = \[(.*?)\];", source, re.S)
     assert found, "no METHOD_CRATES in doc_check/tests/step_tests.rs"
     named = {n.replace("_", "-") for n in re.findall(r'"(\w+)"', found.group(1))}
-    assert metrics.METHOD_CRATES == named - {"fb-integrals"}
+    assert named - {"fb-integrals"} == metrics.METHOD_CRATES
 
 
 def test_latest_record_is_the_hosts_newest_nightly(tmp_path: Path) -> None:
@@ -615,7 +615,7 @@ def test_appends_accumulate_one_line_and_one_commit_each(repo: Path) -> None:
     wt = repo / ".claude" / "worktrees" / "metrics"
     metrics.append(_record(), repo, wt)
     metrics.append(_record(result="fail"), repo, wt)
-    sha, where = metrics.append(_record(started="2026-12-01T00:00:00Z"), repo, wt)
+    _sha, where = metrics.append(_record(started="2026-12-01T00:00:00Z"), repo, wt)
     assert len((wt / "runs" / "2026-11.jsonl").read_text().splitlines()) == 2
     assert where.name == "2026-12.jsonl"
     assert _git(repo, "rev-list", "--count", "metrics").strip() == "3"

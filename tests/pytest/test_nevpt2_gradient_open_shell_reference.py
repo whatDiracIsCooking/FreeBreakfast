@@ -168,7 +168,7 @@ def test_the_differences_are_within_their_bar(case):
             for key in ("hellmann_feynman", "antisymmetry"):
                 assert 0.0 <= case["checks"][f"{c}_{key}"] < ERROR_BAR
         for r in gradient + couplings:
-            assert KEYS <= set(r)
+            assert set(r) >= KEYS
             want = abs(r["directional"] - r["five_point_2h"]) + floor
             assert r["error_estimate"] == pytest.approx(want, abs=1e-15)
             assert r["error_estimate"] < ERROR_BAR

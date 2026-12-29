@@ -246,7 +246,7 @@ def read(source: str):
 
 
 def shown(x) -> str:
-    if isinstance(x, bool) or isinstance(x, int):
+    if isinstance(x, (bool, int)):
         return str(x)
     if x == 0.0:
         return "0"

@@ -221,7 +221,7 @@ def read(name: str) -> dict:
 def worst(tables: list) -> dict:
     """Pair to (|E - E_exact|, case), the largest over the tables; infinite
     where a case did not converge."""
-    out = {pair: (0.0, "") for pair in PAIRS}
+    out = dict.fromkeys(PAIRS, (0.0, ""))
     for t in tables:
         for entry in t["pairs"]:
             pair = tuple(entry["order"])

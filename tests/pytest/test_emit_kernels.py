@@ -229,7 +229,7 @@ def test_a_keyed_byte_changes_the_key_and_an_unkeyed_one_does_not(
         "fj/stubfj/base.py",
     ):
         stubs.edit(keyed, "#")
-        entry, outcome, key = stubs.emit()
+        _entry, outcome, key = stubs.emit()
         assert outcome == "miss", keyed
         assert key not in keys, keyed
         keys.append(key)
@@ -291,7 +291,7 @@ def test_after_five_keys_the_four_most_recently_used_remain(stubs: Stubs) -> Non
     source.write_text(first)
     assert stubs.emit() == (stubs.cache / keys[0], "hit", keys[0])
     source.write_text(f"{first}# 5\n")
-    entry, outcome, fifth = stubs.emit()
+    _entry, outcome, fifth = stubs.emit()
     assert outcome == "miss"
     assert len({*keys, fifth}) == 5
     assert stubs.entries() == {keys[0], keys[2], keys[3], fifth}
@@ -343,7 +343,7 @@ def test_a_killed_misss_temporary_is_swept_after_a_day(stubs: Stubs) -> None:
         (left / "integrals").mkdir(parents=True)
     yesterday = time.time() - 25 * 3600
     os.utime(old, (yesterday, yesterday))
-    entry, outcome, key = stubs.emit()
+    _entry, outcome, key = stubs.emit()
     assert outcome == "miss"
     assert stubs.entries() == {key, fresh.name}
 
@@ -630,8 +630,14 @@ def test_inspect_is_the_workspace_root_git_ignores(tmp_path: Path) -> None:
     checkout's `.kernels/`, which git ignores."""
     generators, _ = _real_sources()
     proc = subprocess.run(
-        [sys.executable, "-c", _PARSE, str(_ROOT / "tools/emit"), str(tmp_path)]
-        + generators,
+        [
+            sys.executable,
+            "-c",
+            _PARSE,
+            str(_ROOT / "tools/emit"),
+            str(tmp_path),
+            *generators,
+        ],
         cwd=tmp_path,
         env=_env(),
         capture_output=True,

@@ -84,7 +84,7 @@ PRODUCTS = {
     "Si": ("tiuv",),
 }
 # The classes that name each operator twice, at (0, 1, 2, 3) and at this.
-SWAP = {name: (1, 0, 3, 2) for name in ("Sijrs", "Srs", "Sij")}
+SWAP = dict.fromkeys(("Sijrs", "Srs", "Sij"), (1, 0, 3, 2))
 
 
 def shape(space, cls: str) -> tuple[int, ...]:

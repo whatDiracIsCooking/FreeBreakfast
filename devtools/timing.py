@@ -319,8 +319,18 @@ def build(tree: Path, jobs: str, log: Path) -> Path:
         cmds.append(["cmake", "--preset", PRESET])
     cmds.append(["cmake", "--build", "--preset", PRESET, "-j", jobs])
     cmds.append(
-        ["cargo", "build", "--locked", "--release", "-j", jobs]
-        + ["-p", "fb-steps", "--bin", "free-breakfast"]
+        [
+            "cargo",
+            "build",
+            "--locked",
+            "--release",
+            "-j",
+            jobs,
+            "-p",
+            "fb-steps",
+            "--bin",
+            "free-breakfast",
+        ]
     )
     for cmd in cmds:
         with log.open("a") as f:
@@ -427,8 +437,12 @@ def run_set(args: argparse.Namespace) -> int:
             plan.append([str(binaries[key]), str(staged), str(run)])
     (out / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
     rc = subprocess.run(
-        ["bash", "-c", '. "$0" && with_gpu_card "$1" "${@:2}"', str(LIB_SH), BACKEND]
-        + [
+        [
+            "bash",
+            "-c",
+            '. "$0" && with_gpu_card "$1" "${@:2}"',
+            str(LIB_SH),
+            BACKEND,
             sys.executable,
             str(Path(__file__).resolve()),
             "held",

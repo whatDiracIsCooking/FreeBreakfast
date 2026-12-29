@@ -67,8 +67,8 @@ import pyscf
 from pyscf import lib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import casscf_hessian_prototype as proto  # noqa: E402
-import casscf_nac_reference as nac  # noqa: E402
+import casscf_hessian_prototype as proto
+import casscf_nac_reference as nac
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"

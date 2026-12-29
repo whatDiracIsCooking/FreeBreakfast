@@ -127,7 +127,7 @@ def check_arrays(name: str, record: dict, case: tuple) -> None:
     nci = tuple(strings(a, n) for n in record["nelecas"])
     want = shapes(c, a, v, naux, nci)
     if rdm3:
-        want |= {key: (a,) * 6 for key in ("dm3", "f3ca", "f3ac")}
+        want |= dict.fromkeys(("dm3", "f3ca", "f3ac"), (a,) * 6)
     found = {p.stem for p in (DATA / name).glob("*.npy")}
     assert found == set(want)
     for key, shape in want.items():

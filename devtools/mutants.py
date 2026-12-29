@@ -287,7 +287,7 @@ def matrix(
         row["died"] = read["died"] if read else []
         row["contracts"] = read["contracts"] if read else []
         mutants.append(row)
-    counts = {k: 0 for k in OUTCOMES.values()}
+    counts = dict.fromkeys(OUTCOMES.values(), 0)
     for row in mutants:
         counts[row["outcome"]] = counts.get(row["outcome"], 0) + 1
     if result == "complete" and len(mutants) < doc.get("total_mutants", 0):

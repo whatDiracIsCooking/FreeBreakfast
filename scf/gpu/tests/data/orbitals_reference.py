@@ -285,7 +285,7 @@ def ccsd_density(row: dict, run: Path, text: str) -> dict:
     frozen = row["ccsd_density"]["frozen"]
     lines = []
     for line in text.splitlines():
-        if line.startswith("output") or line.startswith("#"):
+        if line.startswith(("output", "#")):
             continue
         if line.startswith("xyz"):
             line = f'xyz = "{RUNS / row["name"]}.xyz"'

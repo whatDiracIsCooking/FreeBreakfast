@@ -67,9 +67,9 @@ import pyscf
 from pyscf import gto, scf
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import casscf_nac_reference as nac  # noqa: E402
-import dw_casscf_reference as dw  # noqa: E402
-from casscf_gradient_reference import (  # noqa: E402
+import casscf_nac_reference as nac
+import dw_casscf_reference as dw
+from casscf_gradient_reference import (
     CONVERGED_AGREEMENT,
     DATA,
     aux_basis,

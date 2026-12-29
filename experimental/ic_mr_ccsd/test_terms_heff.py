@@ -11,10 +11,10 @@ import numpy
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import hbar  # noqa: E402
-import operators as op  # noqa: E402
-import space as sp  # noqa: E402
-from terms import energy, heff, lists  # noqa: E402
+import hbar
+import operators as op
+import space as sp
+from terms import energy, heff, lists
 
 SEED = 58150
 # CAS(4,4) is the issue's; in CAS(6,4) every rank acts, and in the rest

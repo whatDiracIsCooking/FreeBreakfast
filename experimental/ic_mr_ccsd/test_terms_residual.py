@@ -10,10 +10,10 @@ import numpy
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import hbar  # noqa: E402
-import operators as op  # noqa: E402
-import space as sp  # noqa: E402
-from terms import lists, residual  # noqa: E402
+import hbar
+import operators as op
+import space as sp
+from terms import lists, residual
 
 SEED = 5812
 SPACES = [((2, 4, 3), (2, 2)), ((2, 3, 2), (2, 2)), ((2, 0, 3), (0, 0))]
