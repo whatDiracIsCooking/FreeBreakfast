@@ -171,7 +171,7 @@ pub(crate) fn blocks_match(cases: impl IntoIterator<Item = Case>) {
         let inputs = card.inputs(&case);
         let dir = &case.dir;
         for (class, factor) in CLASSES {
-            let file = crate::common::data_dir().join(format!("{dir}/metric_{class:?}.npy"));
+            let file = crate::common::fixture(&format!("{dir}/metric_{class:?}.npy"));
             if !file.exists() {
                 continue;
             }

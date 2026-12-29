@@ -52,7 +52,7 @@ const RING: usize = 2;
 const FROZEN: [usize; 2] = [0, 1];
 
 fn data() -> PathBuf {
-    crate::common::data_dir()
+    crate::common::mcscf_data_dir()
 }
 
 /// The case's molecule, sizes and converged orbitals.

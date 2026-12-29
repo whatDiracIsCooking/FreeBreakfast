@@ -23,7 +23,7 @@
 //! the CAS path, the planted reach-0 dm2's miss, and the other builds'
 //! refusal of a space.
 //!
-//! The goldens are `fb-mcscf`'s, `mcscf/gpu/tests/data/nevpt2/` (that
+//! The goldens are `fb-mrpt`'s, `mrpt/gpu/tests/data/nevpt2/` (that
 //! directory's README has their layout), read here by path from this
 //! crate's manifest, as `fb-steps` reads the tree's `tests/data`: N₂'s
 //! CAS(4,4) over DF-RHF and over DF-CASSCF orbitals and its CAS(8,8), and
@@ -45,8 +45,8 @@
 //! route (the 4-RDM contracted directly, where the device takes fdm2 and
 //! the wedge).
 //!
-//! The transition's goldens are `fb-mcscf`'s too,
-//! `mcscf/gpu/tests/data/qd_nevpt2/` (that directory's README, "`qd_nevpt2/`",
+//! The transition's goldens are `fb-mrpt`'s too,
+//! `mrpt/gpu/tests/data/qd_nevpt2/` (that directory's README, "`qd_nevpt2/`",
 //! has their layout): each case's signed CI vectors, whose signs fix every
 //! pair's phase, and each ordered pair's dm1, dm2 and dm3. Their bar is the
 //! one-vector build's against PySCF, 1e-10 on each element, for the same
@@ -288,9 +288,9 @@ fn relative(a: &[f64], b: &[f64]) -> f64 {
     max_abs_diff(a, b) / top.max(f64::MIN_POSITIVE)
 }
 
-/// The NEVPT2 goldens' directory, `fb-mcscf`'s.
+/// The NEVPT2 goldens' directory, `fb-mrpt`'s.
 fn goldens() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mcscf/gpu/tests/data/nevpt2")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mrpt/gpu/tests/data/nevpt2")
 }
 
 /// A golden case: its sets, its CI vector, its `(tu|vw)` (from the
@@ -763,7 +763,7 @@ fn trans_rdm3_matches_every_pair_of_the_qd_goldens() {
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mcscf/gpu/tests/data/qd_nevpt2");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mrpt/gpu/tests/data/qd_nevpt2");
     let doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("qd_nevpt2.json")).unwrap())
             .unwrap();
@@ -893,7 +893,7 @@ fn trans_rdm3_f3_matches_every_pair_of_the_qd_goldens() {
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mcscf/gpu/tests/data/qd_nevpt2");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mrpt/gpu/tests/data/qd_nevpt2");
     let doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("qd_nevpt2.json")).unwrap())
             .unwrap();

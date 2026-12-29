@@ -137,7 +137,7 @@ pub const H2CO: Case = Case {
 };
 
 fn data() -> PathBuf {
-    crate::common::data_dir()
+    crate::common::mcscf_data_dir()
 }
 
 /// The water's files ([`Case::inputs`]).

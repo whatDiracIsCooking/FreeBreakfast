@@ -1,7 +1,7 @@
 //! `fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint` and
 //! `fb_mrpt::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint` on GPU
 //! 0 (tier 4), from `qd_nevpt2/`'s golden inputs
-//! (`mcscf/gpu/tests/data/README.md`, "`qd_nevpt2/`"): the shared B
+//! (`mrpt/gpu/tests/data/README.md`, "`qd_nevpt2/`"): the shared B
 //! blocks, active integrals and orbital energies, and every ordered pair's
 //! transition dm1, dm2, dm3, f3ca and f3ac, on `h6_631g_sa2` and
 //! `h8_ring_sto3g_sa3_polished`.

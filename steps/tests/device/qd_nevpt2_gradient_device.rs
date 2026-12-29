@@ -2,7 +2,7 @@
 //! `docs/nevpt2_gradient.md`, "The QD functional and its Lagrangian",
 //! "Steps"): `[gradient] root = K` beside `[nevpt2] quasi_degenerate`
 //! from the config, SC and PC at fixed weights, every QD state of
-//! `fb-mcscf`'s carried `qd_nevpt2_gradient/` case (the data README's
+//! `fb-mrpt`'s carried `qd_nevpt2_gradient/` case (the data README's
 //! "`qd_nevpt2_gradient/`") `h8_ring_sto3g_sa3` (three roots, equal, one
 //! core orbital) against its directional Richardson values, the SCF and
 //! the CASSCF loaded from its run directory. `h6_631g_sa2`, `h2co_ccpvdz_sa2_weighted` and
@@ -80,7 +80,7 @@ const ENERGY_BAR: f64 = 1e-7;
 /// A carried case's JSON.
 fn case(name: &str) -> serde_json::Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/qd_nevpt2_gradient")
+        .join("../mrpt/gpu/tests/data/qd_nevpt2_gradient")
         .join(format!("{name}.json"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }

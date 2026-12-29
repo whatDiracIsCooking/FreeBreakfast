@@ -7,7 +7,7 @@
 //! command.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use contracts::debug_requires;
 use fb_core::eq;
@@ -47,9 +47,10 @@ pub fn command(package: &str, test: &str) -> String {
     )
 }
 
-/// `test`'s reference file, `tests/data/<test>_fd.json`.
-pub fn path(test: &str) -> PathBuf {
-    super::data_dir().join(format!("{test}_fd.json"))
+/// `test`'s reference file, `<test>_fd.json` under `data`, the `tests/data`
+/// of the crate whose case writes it.
+pub fn path(data: &Path, test: &str) -> PathBuf {
+    data.join(format!("{test}_fd.json"))
 }
 
 /// One case's reference: the guard value at the undisplaced geometry and
@@ -99,14 +100,15 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
         .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
 }
 
-/// `test`'s committed reference for `key`, taken at `taken`.
+/// `test`'s committed reference for `key` under `data` ([`path`]), taken
+/// at `taken`.
 ///
 /// # Panics
 /// If the file, the case or its parameters are missing or differ, naming
 /// the command that writes it again.
-pub fn read(package: &str, test: &str, taken: &Taken, key: &str) -> Case {
+pub fn read(package: &str, data: &Path, test: &str, taken: &Taken, key: &str) -> Case {
     let again = command(package, test);
-    let path = path(test);
+    let path = path(data, test);
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{}: {e}; write it with `{again}`", path.display()));
     let doc: Value = serde_json::from_str(&text).unwrap();
@@ -271,13 +273,20 @@ impl Stale {
     }
 }
 
-/// Writes `test`'s reference file: `cases` by key, taken at `taken`, with
+/// Writes `test`'s reference file under `data` ([`path`]): `cases` by key,
+/// taken at `taken`, with
 /// the command, the card (GPU 0 as the runtime names it, the card the
 /// run used: `fb_core_gpu::device::name`) and the revision.
 ///
 /// # Panics
 /// If GPU 0's name cannot be read or the file cannot be written.
-pub fn write(package: &str, test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
+pub fn write(
+    package: &str,
+    data: &Path,
+    test: &str,
+    taken: &Taken,
+    cases: &BTreeMap<String, Case>,
+) {
     let doc = json!({
         "provenance": {
             "command": command(package, test),
@@ -292,7 +301,7 @@ pub fn write(package: &str, test: &str, taken: &Taken, cases: &BTreeMap<String, 
             .map(|(k, c)| (k.clone(), json!({"value": c.value, "difference": c.difference})))
             .collect::<serde_json::Map<String, Value>>(),
     });
-    let path = path(test);
+    let path = path(data, test);
     std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
     println!("wrote {}", path.display());
 }

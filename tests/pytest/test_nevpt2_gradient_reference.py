@@ -1,4 +1,4 @@
-"""mcscf/gpu/tests/data/nevpt2_gradient/ and qd_nevpt2_gradient/, the NEVPT2
+"""mrpt/gpu/tests/data/nevpt2_gradient/ and qd_nevpt2_gradient/, the NEVPT2
 gradient references carried from the C++ tree (#3308), and nevpt2_hessian/,
 the NEVPT2 Hessian's (#3342): each file held to its pinned bytes (the data is
 frozen, its generators not ported), its schema and its error bars; each
@@ -40,15 +40,18 @@ import pytest
 from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+DATA = ROOT / "mrpt" / "gpu" / "tests" / "data"
+# fb-mcscf's, where the Hessian's references stay: its cases read them too.
+MCSCF = ROOT / "mcscf" / "gpu" / "tests" / "data"
 SS = DATA / "nevpt2_gradient"
 QD = DATA / "qd_nevpt2_gradient"
-HESSIAN = DATA / "nevpt2_hessian"
+HESSIAN = MCSCF / "nevpt2_hessian"
 QD_ENERGY = DATA / "qd_nevpt2"
 NAC = DATA / "qd_nevpt2_nac"
 FRAGMENTS = ROOT / "steps" / "tests" / "data" / "nevpt2_gradient"
 FD_REFERENCES = ROOT / "doc_check" / "tests" / "fd_references.rs"
 DATA_README = DATA / "README.md"
+HESSIAN_README = MCSCF / "README.md"
 
 # The file the port writes, by its path under DATA, and the port.
 GENERATED = "nevpt2_gradient/nevpt2_gradient_frozen_core.json"
@@ -221,8 +224,13 @@ PHASE_TIE = 1e-8
 HESSIAN_BAR = 1e-6
 
 
+def under(relative: str) -> Path:
+    """`relative` under the `tests/data` that holds it."""
+    return (MCSCF if relative.startswith("nevpt2_hessian/") else DATA) / relative
+
+
 def load(relative: str) -> dict:
-    return json.loads((DATA / relative).read_text())
+    return json.loads(under(relative).read_text())
 
 
 def qd(name: str) -> dict:
@@ -265,16 +273,14 @@ def coords(atoms: list) -> list[tuple[str, list[float]]]:
 
 def test_the_carried_files_are_the_tags_bytes():
     found = {
-        str(p.relative_to(DATA))
+        str(p.relative_to(d.parent))
         for d in (SS, QD, HESSIAN, NAC)
         for p in d.rglob("*")
         if p.is_file()
     }
     assert found == set(SHA256) | {GENERATED, QD_FROZEN_CORE}
     for name, digest in SHA256.items():
-        assert hashlib.sha256((DATA / name).read_bytes()).hexdigest()[:16] == digest, (
-            name
-        )
+        assert hashlib.sha256(under(name).read_bytes()).hexdigest()[:16] == digest, name
 
 
 def test_fd_references_lists_each_file_with_its_generator():
@@ -283,11 +289,13 @@ def test_fd_references_lists_each_file_with_its_generator():
         text.index("const CARRIED") : text.index("];", text.index("const CARRIED"))
     ]
     listed = dict(
-        re.findall(r'"mcscf/gpu/tests/data/([^"]+)",\s*"(cpp-final:[^"]+)"', block)
+        re.findall(
+            r'"(?:mcscf|mrpt)/gpu/tests/data/([^"]+)",\s*"(cpp-final:[^"]+)"', block
+        )
     )
     assert set(listed) == set(SHA256)
     generated = (
-        f'"mcscf/gpu/tests/data/{GENERATED}",\n        "{EMIT.relative_to(ROOT)}",'
+        f'"mrpt/gpu/tests/data/{GENERATED}",\n        "{EMIT.relative_to(ROOT)}",'
     )
     assert generated in block
     assert listed["nevpt2_gradient/nevpt2_gradient.json"].endswith(
@@ -677,7 +685,7 @@ def test_a_qd_pairs_hessian_is_its_two_states_sum(name):
 
 
 def test_each_hessian_case_has_its_readme_row():
-    text = DATA_README.read_text()
+    text = HESSIAN_README.read_text()
     start = text.index("## `nevpt2_hessian/`")
     end = text.find("\n## ", start + 1)
     section = text[start : end if end > 0 else None]

@@ -1,5 +1,5 @@
 //! `fb_mrpt::nevpt2::pc_hvp`'s Hessian-vector product on GPU 0 (tier 4),
-//! from `nevpt2/`'s golden inputs (`mcscf/gpu/tests/data/README.md`,
+//! from `nevpt2/`'s golden inputs (`mrpt/gpu/tests/data/README.md`,
 //! "`nevpt2/`") on N₂ cc-pVDZ, the DF-CASSCF CAS(4,4), all-electron, at
 //! `nevpt2_sc_hvp_device.rs`'s mixed point (its core and its virtual
 //! orbitals each mixed by a fixed rotation built on the host):

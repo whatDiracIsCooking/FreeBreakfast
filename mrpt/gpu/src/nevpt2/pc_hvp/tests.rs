@@ -74,7 +74,9 @@ const FIELDS: [&str; 12] = [
 
 /// The golden array `name`, its shape and its elements row-major.
 fn must(name: &str) -> (Vec<usize>, Vec<f64>) {
-    let dir = fb_mcscf::testing::data_dir().join("nevpt2").join(CASE);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/nevpt2/")
+        .join(CASE);
     let a = read_npy(&dir.join(format!("{name}.npy"))).unwrap();
     // Fortran order, first axis fastest: element (i₀, …) at Σ i_k s_k.
     let rank = a.shape.len();

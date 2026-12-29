@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write mcscf/gpu/tests/data/caspt2_outside/: the DF-CASSCF references
+"""Write mrpt/gpu/tests/data/caspt2_outside/: the DF-CASSCF references
 over which `fb_mrpt::caspt2` is compared with OpenMolcas's CASPT2
 (`tests/data/caspt2_outside/`, docs/caspt2.md "The bars").
 
@@ -69,7 +69,7 @@ import rasscf_reference as rasscf  # noqa: E402
 from nevpt2_reference import save  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "caspt2_outside"
+DATA = ROOT / "mrpt" / "gpu" / "tests" / "data" / "caspt2_outside"
 OUTSIDE = ROOT / "tests" / "data" / "caspt2_outside"
 MANIFEST_FILE = "caspt2_outside.json"
 COMMAND = (

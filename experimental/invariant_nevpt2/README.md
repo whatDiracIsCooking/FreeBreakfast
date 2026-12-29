@@ -81,7 +81,7 @@ stand-in that carries `ncore`, `ncas` and `nelecas`, which is all that
 Run as a script, it builds each uncached case (every case with `--rebuild`,
 one case with `--only`). It then checks each case: the generator's `pc_qd`
 over the cached arrays must reproduce the committed conventional PC-QD
-effective Hamiltonian (`mcscf/gpu/tests/data/qd_nevpt2/<case>/pc_heff2.npy`)
+effective Hamiltonian (`mrpt/gpu/tests/data/qd_nevpt2/<case>/pc_heff2.npy`)
 within the generator's `tolerances()["pc_brute_force"]` (1e-10 hartree), and
 `pc_brute_force` must agree with it over the cached full space.
 

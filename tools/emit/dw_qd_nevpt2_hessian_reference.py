@@ -140,6 +140,7 @@ from scf_reference import pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+MRPT = ROOT / "mrpt" / "gpu" / "tests" / "data"
 OUT = DATA / "nevpt2_hessian_dw" / "h2co_skew_ccpvdz_sa3_dw.json"
 GOLDEN = ("qd_nevpt2/qd_nevpt2.json", "h2co_skew_ccpvdz_sa3_dw")
 FIXED = "nevpt2_hessian/h2co_skew_ccpvdz_sa3.json"
@@ -755,18 +756,18 @@ def uniform_checks(case: dict, variant: dict) -> dict:
     `qd_nevpt2.json`'s within 1e-7, and each state's analytic gradient
     along `qd_nevpt2_uniform_gradient/`'s d that file's differenced
     d . grad E_K within its `error_bar`."""
-    uniform = json.loads((DATA / UNIFORM_GOLDEN).read_text())
+    uniform = json.loads((MRPT / UNIFORM_GOLDEN).read_text())
     (energies,) = [c for c in uniform["cases"] if c["name"] == variant["golden"]]
     got = case["states"]["pc0"]["eigenvalues"]
     energy = max(abs(a - b) for a, b in zip(got, energies["eigenvalues"], strict=True))
     assert energy < GOLDEN_ENERGIES, f"{case['variant']}: QD energies off by {energy}"
-    goldens = json.loads((DATA / GOLDEN[0]).read_text())
+    goldens = json.loads((MRPT / GOLDEN[0]).read_text())
     (golden,) = [c for c in goldens["cases"] if c["name"] == variant["golden"]]
     weights = max(
         abs(a - b) for a, b in zip(case["weights"], golden["weights"], strict=True)
     )
     assert weights < 1e-7, f"{case['variant']}: weights off by {weights}"
-    reference = json.loads((DATA / UNIFORM_GRADIENTS).read_text())
+    reference = json.loads((MRPT / UNIFORM_GRADIENTS).read_text())
     (along,) = [c for c in reference["cases"] if c["variant"] == variant["gradients"]]
     d = numpy.array(reference["direction"]).ravel()
     directional = {}
@@ -898,14 +899,14 @@ def main() -> None:
     args = parser.parse_args()
     if args.uniform:
         args.out = args.out or OUT_UNIFORM
-        goldens = json.loads((DATA / GOLDEN[0]).read_text())
+        goldens = json.loads((MRPT / GOLDEN[0]).read_text())
         name = UNIFORM_VARIANTS["equal"]["golden"]
         (golden,) = [c for c in goldens["cases"] if c["name"] == name]
         atoms = [(symbol, tuple(r)) for symbol, r in golden["atoms_bohr"]]
         uniform_main(args, atoms)
         return
     args.out = args.out or OUT
-    goldens = json.loads((DATA / GOLDEN[0]).read_text())
+    goldens = json.loads((MRPT / GOLDEN[0]).read_text())
     (golden,) = [c for c in goldens["cases"] if c["name"] == GOLDEN[1]]
     assert golden["dynamic_weights_beta"] == BETA
     atoms = [(symbol, tuple(r)) for symbol, r in golden["atoms_bohr"]]

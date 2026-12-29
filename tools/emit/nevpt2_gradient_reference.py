@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient_frozen_core.json:
+"""Write mrpt/gpu/tests/data/nevpt2_gradient/nevpt2_gradient_frozen_core.json:
 the numerical gradients the frozen-core single-state SC- and PC-NEVPT2
 gradient's test reads (`docs/nevpt2_gradient.md`, "Frozen core").
 
@@ -119,7 +119,7 @@ from nevpt2_reference import (  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = (
     ROOT
-    / "mcscf"
+    / "mrpt"
     / "gpu"
     / "tests"
     / "data"

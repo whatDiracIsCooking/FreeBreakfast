@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write mcscf/gpu/tests/data/qd_nevpt2_uniform/: the uniform PC-QD-NEVPT2
+"""Write mrpt/gpu/tests/data/qd_nevpt2_uniform/: the uniform PC-QD-NEVPT2
 of every `qd_nevpt2/` case, `qd_nevpt2.json`'s closed shells and
 `qd_nevpt2_open_shell.json`'s doublets and triplets at their
 (N_alpha, N_beta), the reference `mrpt/gpu/tests/device/nevpt2_qd_device.rs`'s

@@ -1,6 +1,6 @@
 //! `fb_mrpt::nevpt2::pc`'s eight classes on GPU 0 (tier 4), from golden
 //! B blocks, RDMs, active integrals and orbital energies
-//! (`mcscf/gpu/tests/data/README.md`, "`nevpt2/`" and "`qd_nevpt2/`"):
+//! (`mrpt/gpu/tests/data/README.md`, "`nevpt2/`" and "`qd_nevpt2/`"):
 //!
 //! - **Each class and the total against block2's** `pc_class_energies`
 //!   and `e_pc_total` on the eight `nevpt2/` cases, the water cation's

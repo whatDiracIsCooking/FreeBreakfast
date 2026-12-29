@@ -195,14 +195,14 @@ emit/casscf_nac_reference.py
                   fb-mcscf's fixed-weight coupling is tested against.
                   Needs PySCF.
 emit/nevpt2_reference.py
-                  Write mcscf/gpu/tests/data/nevpt2/: N2's DF-NEVPT2
+                  Write mrpt/gpu/tests/data/nevpt2/: N2's DF-NEVPT2
                   inputs (B blocks, CI, RDMs, h1eff, the external integral
                   blocks) and PySCF's SC and block2's PC per class at
                   CAS(4,4) to (10,10), and the frozen-core SC and PC of
                   H2O and H2CO SA-2, the references fb_mrpt::nevpt2 is
                   tested against. Needs PySCF and block2.
 emit/qd_nevpt2_reference.py
-                  Write mcscf/gpu/tests/data/qd_nevpt2/: SC- and
+                  Write mrpt/gpu/tests/data/qd_nevpt2/: SC- and
                   PC-QD-NEVPT2 over polished DF SA-CASSCFs (H2CO SA-2 at
                   equal and unequal weights, the skew H2CO SA-3 at equal
                   and dynamic weights, three hydrogen cases): every pair's
@@ -212,7 +212,7 @@ emit/qd_nevpt2_reference.py
                   cases, the brute force over every determinant. Needs
                   PySCF and block2.
 emit/nevpt2_gradient_reference.py
-                  Write mcscf/gpu/tests/data/nevpt2_gradient/
+                  Write mrpt/gpu/tests/data/nevpt2_gradient/
                   nevpt2_gradient_frozen_core.json: the numerical
                   gradients of re-converged frozen-core SC- and
                   PC-NEVPT2 energies over PySCF's DF-CASSCF, the

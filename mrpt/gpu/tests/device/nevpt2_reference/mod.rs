@@ -92,17 +92,18 @@ const POINTS_COMMAND: &str = "FB_WRITE_FD_REFERENCES=1 FREE_BREAKFAST_FAST_TESTS
      nevpt2_open_shell_device:: --test-threads=1";
 
 fn data() -> PathBuf {
-    crate::common::data_dir()
+    crate::common::mcscf_data_dir()
 }
 
-/// `tests/data/<file>`, parsed.
+/// `tests/data/<file>` ([`crate::common::fixture`]), parsed.
 pub fn json(file: &str) -> serde_json::Value {
-    serde_json::from_str(&std::fs::read_to_string(data().join(file)).expect(file)).expect(file)
+    let path = crate::common::fixture(file);
+    serde_json::from_str(&std::fs::read_to_string(path).expect(file)).expect(file)
 }
 
-/// The array `name.npy` under `tests/data/<dir>`.
+/// The array `name.npy` under `tests/data/<dir>` ([`crate::common::fixture`]).
 pub fn npy(dir: &str, name: &str) -> Vec<f64> {
-    let path = data().join(dir).join(format!("{name}.npy"));
+    let path = crate::common::fixture(dir).join(format!("{name}.npy"));
     fb_io::npy::read_npy(&path).expect("a committed array").data
 }
 

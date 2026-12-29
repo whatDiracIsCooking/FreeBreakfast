@@ -148,7 +148,9 @@ pub struct Reference {
 
 /// The reference's directory, `tests/data/nevpt2_cubic/`.
 pub fn reference_path(file: &str) -> std::path::PathBuf {
-    crate::common::data_dir().join("nevpt2_cubic").join(file)
+    crate::common::mcscf_data_dir()
+        .join("nevpt2_cubic")
+        .join(file)
 }
 
 fn tag(c: Contraction) -> &'static str {

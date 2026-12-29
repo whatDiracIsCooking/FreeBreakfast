@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write mcscf/gpu/tests/data/qd_nevpt2/: the SC- and PC-QD-NEVPT2
+"""Write mrpt/gpu/tests/data/qd_nevpt2/: the SC- and PC-QD-NEVPT2
 references the `fb_mrpt::nevpt2` quasi-degenerate tests read.
 
 The port of `cpp-final:tools/emit/qd_nevpt2_reference.py` and
@@ -149,7 +149,7 @@ from nevpt2_reference import (  # noqa: E402
 from scf_reference import pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "qd_nevpt2"
+DATA = ROOT / "mrpt" / "gpu" / "tests" / "data" / "qd_nevpt2"
 MANIFEST_FILE = "qd_nevpt2.json"
 OPEN_FILE = "qd_nevpt2_open_shell.json"
 COMMAND = (
@@ -605,7 +605,7 @@ def sa_canonical(name, mol, auxbasis, orbitals, casscf_energies, weights, cas):
 
 
 def integral_blocks(name: str, casci, mo: numpy.ndarray, mo_energy) -> dict:
-    """The shared inputs, as mcscf/gpu/tests/data/nevpt2/ names them, from
+    """The shared inputs, as mrpt/gpu/tests/data/nevpt2/ names them, from
     dfnevpt2's integrals (`nevpt2_reference.df_eris`), and the fitted B
     blocks, checked against those integrals. The external four-index blocks
     (underscored) are not written: the slabs come from B."""

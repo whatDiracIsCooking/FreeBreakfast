@@ -1,6 +1,6 @@
 //! `fb_mrpt::nevpt2::qd_second::sc_effective_hamiltonian_second` on GPU 0
 //! (tier 4), on `qd_nevpt2/`'s `h8_ring_sto3g_sa3_polished`
-//! (`mcscf/gpu/tests/data/README.md`, "`qd_nevpt2/`"), three roots, at the
+//! (`mrpt/gpu/tests/data/README.md`, "`qd_nevpt2/`"), three roots, at the
 //! point `nevpt2_qd_adjoint_device.rs` checks its reverse pass at: the core
 //! and virtual orbitals mixed by a fixed random rotation, and B and the
 //! three `h1e_v` displaced by a fixed random 1e-2 off the symmetric point,

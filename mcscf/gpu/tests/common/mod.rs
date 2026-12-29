@@ -39,7 +39,7 @@ pub mod fd {
 
     /// `fb_mcscf::testing::fd::read` for this package.
     pub fn read(test: &str, taken: &Taken, key: &str) -> Case {
-        fb_mcscf::testing::fd::read(PACKAGE, test, taken, key)
+        fb_mcscf::testing::fd::read(PACKAGE, &fb_mcscf::testing::data_dir(), test, taken, key)
     }
 
     /// `fb_mcscf::testing::fd::guard` for this package.
@@ -54,7 +54,7 @@ pub mod fd {
 
     /// `fb_mcscf::testing::fd::write` for this package.
     pub fn write(test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
-        fb_mcscf::testing::fd::write(PACKAGE, test, taken, cases);
+        fb_mcscf::testing::fd::write(PACKAGE, &fb_mcscf::testing::data_dir(), test, taken, cases);
     }
 }
 

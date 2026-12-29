@@ -1,4 +1,4 @@
-"""mcscf/gpu/tests/data/qd_nevpt2_uniform/, the uniform PC-QD-NEVPT2
+"""mrpt/gpu/tests/data/qd_nevpt2_uniform/, the uniform PC-QD-NEVPT2
 references (`tools/emit/qd_nevpt2_uniform_reference.py`): the directory held
 to the generator's case and array lists and its manifest to the generator's
 bars, with the standard library alone; and (the `tools` group, so CI's fast
@@ -17,7 +17,7 @@ import pytest
 from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+DATA = ROOT / "mrpt" / "gpu" / "tests" / "data"
 OUT = DATA / "qd_nevpt2_uniform"
 EMIT = ROOT / "tools" / "emit" / "qd_nevpt2_uniform_reference.py"
 MANIFEST = json.loads((OUT / "qd_nevpt2_uniform.json").read_text())

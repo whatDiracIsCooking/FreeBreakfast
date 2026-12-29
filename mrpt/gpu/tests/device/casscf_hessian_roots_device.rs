@@ -165,7 +165,7 @@ const SA_TERMS: [&str; 5] = [
 ];
 
 fn data() -> PathBuf {
-    crate::common::data_dir()
+    crate::common::mcscf_data_dir()
 }
 
 fn read(file: &str) -> Vec<f64> {

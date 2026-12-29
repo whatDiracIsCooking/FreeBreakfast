@@ -92,7 +92,7 @@ const AVERAGE: &str = "[rasscf]\nras = [1, 2, 1]\nnelecas = 4\nmax_holes = 1\n\
 /// OpenMolcas's E2.
 fn matches_openmolcas(reference: &Reference) {
     let name = reference.name;
-    let fit = read("mcscf/gpu/tests/data/caspt2_outside/caspt2_outside.json")["ras_references"]
+    let fit = read("mrpt/gpu/tests/data/caspt2_outside/caspt2_outside.json")["ras_references"]
         [reference.fit]["mp2_fit_error"]["error"]
         .as_f64()
         .expect("the fit's error");

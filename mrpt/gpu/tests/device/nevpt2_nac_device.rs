@@ -1,6 +1,6 @@
 //! `fb_mrpt::nevpt2::nac::sc_pt2_transition_density` and
 //! `pc_pt2_transition_density` on GPU 0 (tier 4), against the carried
-//! brute force (`mcscf/gpu/tests/data/README.md`, "`qd_nevpt2_nac/`"):
+//! brute force (`mrpt/gpu/tests/data/README.md`, "`qd_nevpt2_nac/`"):
 //! ⟨Ψ⁽¹⁾_M|E_xy|N⟩ of every ordered pair, Ψ⁽¹⁾_M built in the full
 //! determinant space, on `h6_631g_sa2`, `h8_sto3g_sa3` and
 //! `h8_ring_sto3g_sa3`, SC and PC. The density is evaluated from the

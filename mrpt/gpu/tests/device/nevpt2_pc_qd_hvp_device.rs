@@ -1,5 +1,5 @@
 //! `fb_mrpt::nevpt2::qd_hvp::pc_effective_hamiltonian_hvp` on GPU 0 (tier
-//! 4), on `qd_nevpt2/`'s `h6_631g_sa2` (`mcscf/gpu/tests/data/README.md`,
+//! 4), on `qd_nevpt2/`'s `h6_631g_sa2` (`mrpt/gpu/tests/data/README.md`,
 //! "`qd_nevpt2/`") at the point `nevpt2_qd_hvp_device.rs` takes SC-QD's at
 //! (the core and virtual orbitals mixed, B and the three `h1e_v` moved off
 //! the symmetric point), at `[hessian] pc_floor`'s default, 1e-10. Each

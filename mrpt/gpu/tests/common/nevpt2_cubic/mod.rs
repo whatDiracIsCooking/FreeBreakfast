@@ -41,7 +41,7 @@ pub mod zc;
 
 /// `file` under the sets' directory, `tests/data/nevpt2_cubic_point/`.
 pub fn path(file: &str) -> PathBuf {
-    crate::common::data_dir()
+    crate::common::mcscf_data_dir()
         .join("nevpt2_cubic_point")
         .join(file)
 }
@@ -49,7 +49,7 @@ pub fn path(file: &str) -> PathBuf {
 /// The directory a manifest's input paths start from: the crate whose
 /// `tests/data` the fixtures are under.
 pub fn root() -> PathBuf {
-    let data = crate::common::data_dir();
+    let data = crate::common::mcscf_data_dir();
     let root = data.ancestors().nth(2);
     root.expect("tests/data is two levels under its crate")
         .to_path_buf()

@@ -49,10 +49,10 @@ const ENERGY_BAR: f64 = 1e-7;
 /// The case both references carry.
 const RING: &str = "h8_ring_sto3g_sa3";
 
-/// `fb-mcscf`'s carried reference `dir/<RING>.json`.
+/// `fb-mrpt`'s carried reference `dir/<RING>.json`.
 fn reference(dir: &str) -> serde_json::Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data")
+        .join("../mrpt/gpu/tests/data")
         .join(dir)
         .join(format!("{RING}.json"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()

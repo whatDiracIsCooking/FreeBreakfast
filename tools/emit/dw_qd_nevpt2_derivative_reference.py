@@ -172,6 +172,16 @@ from scf_reference import pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+MRPT = ROOT / "mrpt" / "gpu" / "tests" / "data"
+
+
+def under(relative: str) -> pathlib.Path:
+    """A case's `out` under the `tests/data` that holds its directory:
+    fb-mrpt's, else fb-mcscf's (`dw_qd_nevpt2/`, which its cases read too)."""
+    home = MRPT if (MRPT / relative.split("/")[0]).is_dir() else DATA
+    return home / relative
+
+
 COMMAND = (
     "OMP_NUM_THREADS=6 uv run --frozen --group tools python "
     "tools/emit/dw_qd_nevpt2_derivative_reference.py"
@@ -773,7 +783,7 @@ def fixed_point(runner: Runner, case: dict, atoms: list) -> None:
     self_overlap = overlaps(case, point, point, ncore)
     self_miss = float(numpy.abs(self_overlap - numpy.eye(nroots)).max())
     assert self_miss < SELF, f"<I(R0)|J(R0)> off the identity by {self_miss}"
-    reference = json.loads((DATA / case["out"]).read_text())
+    reference = json.loads(under(case["out"]).read_text())
     (at,) = [c for c in reference["cases"] if c["beta"] == FIXED_BETA]
     miss = max(
         abs(a - b) for a, b in zip(cas["energies"], at["casscf_energies"], strict=True)
@@ -882,14 +892,14 @@ def main() -> None:
         assert len(atoms) == int(lines[0]), f"{case['xyz']}: its atom count"
     else:
         golden_file, golden_name = case["golden"]
-        goldens = json.loads((DATA / golden_file).read_text())
+        goldens = json.loads((MRPT / golden_file).read_text())
         (golden,) = [c for c in goldens["cases"] if c["name"] == golden_name]
         atoms = [(symbol, tuple(r)) for symbol, r in golden["atoms_bohr"]]
     if "beta" in variants[0]["head"]:
         assert golden["dynamic_weights_beta"] == variants[0]["head"]["beta"]
     if args.case in GOLDEN_ENERGIES:
         energies_file, frozen_core = GOLDEN_ENERGIES[args.case]
-        doc = json.loads((DATA / energies_file).read_text())
+        doc = json.loads((MRPT / energies_file).read_text())
         (other,) = [c for c in doc["cases"] if c["name"] == golden_name]
         (found,) = [v for v in other["variants"] if v["frozen_core"] == frozen_core]
         assert found["n_frozen"] == variants[0]["head"]["n_frozen"]
@@ -918,7 +928,7 @@ def main() -> None:
         print(f"{runner.count} runs, {runner.seconds:.0f} s", flush=True)
         if args.variant is not None:
             return
-    uniform = json.loads((DATA / UNIFORM_GOLDEN).read_text())["cases"]
+    uniform = json.loads((MRPT / UNIFORM_GOLDEN).read_text())["cases"]
     for entry, variant in zip(cases, variants, strict=True):
         if variant.get("uniform") and variant["golden"]:
             # The weights the golden case's, the energies the uniform one's.
@@ -962,7 +972,7 @@ def main() -> None:
             "revision": git("rev-parse", "--short=12", "HEAD"),
         },
     }
-    path = args.out or DATA / case["out"]
+    path = args.out or under(case["out"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, indent=2) + "\n")
     print(f"wrote {path}")

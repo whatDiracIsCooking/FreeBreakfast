@@ -45,7 +45,7 @@ const VECTOR_BAR: f64 = 1e-6;
 
 /// `fb-mcscf`'s QD-NEVPT2 data.
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/qd_nevpt2")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrpt/gpu/tests/data/qd_nevpt2")
 }
 
 /// The case `name` of `qd_nevpt2.json`.

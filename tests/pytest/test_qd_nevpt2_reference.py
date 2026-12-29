@@ -1,4 +1,4 @@
-"""mcscf/gpu/tests/data/qd_nevpt2/, the SC- and PC-QD-NEVPT2 references
+"""mrpt/gpu/tests/data/qd_nevpt2/, the SC- and PC-QD-NEVPT2 references
 (`tools/emit/qd_nevpt2_reference.py`, #3272): each case's arrays held to the
 data README's names, shapes and layout, and the manifest to its generator's
 bars, its dynamic weights to their function of the roots and its H_eff to
@@ -21,7 +21,7 @@ import pytest
 from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "qd_nevpt2"
+DATA = ROOT / "mrpt" / "gpu" / "tests" / "data" / "qd_nevpt2"
 EMIT = ROOT / "tools" / "emit" / "qd_nevpt2_reference.py"
 MANIFEST = json.loads((DATA / "qd_nevpt2.json").read_text())
 CASES = {case["name"]: case for case in MANIFEST["cases"]}

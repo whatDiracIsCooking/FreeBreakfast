@@ -1,6 +1,7 @@
 //! What `fb-mrpt`'s tests share: `fb_mcscf::testing`'s helpers under
 //! their names there, its finite-difference references at this package's
-//! name ([`fd`]), the fixtures' directory ([`data_dir`]), the manager's
+//! name ([`fd`]), the fixtures' directories ([`data_dir`], [`mcscf_data_dir`],
+//! [`fixture`]), the manager's
 //! locks ([`lock_eri_and_every_gpu`]), the water point's NEVPT2 side
 //! ([`nevpt2_water`]), the physical tangents at a carried golden's point
 //! ([`nevpt2_reference_point`]), the NEVPT2 Lagrangian's point
@@ -33,10 +34,31 @@ pub mod point_casscf_hessian;
 pub mod point_lagrangian;
 pub mod qd_point;
 
-/// The committed fixtures' directory, `fb-mcscf`'s `tests/data`: every
-/// case of this package reads through here.
+/// This package's committed fixtures, its `tests/data`: the ones no case
+/// of `fb-mcscf` reads.
 pub fn data_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+}
+
+/// `fb-mcscf`'s committed fixtures, its `tests/data`: the ones its cases
+/// and its `testing` helpers read too.
+pub fn mcscf_data_dir() -> std::path::PathBuf {
     fb_mcscf::testing::data_dir()
+}
+
+/// `path`, as a reader of both kinds names it from `tests/data`, under the
+/// directory that holds its first component: [`data_dir`] if it is there,
+/// else [`mcscf_data_dir`]. For the readers a case hands a directory's name
+/// (`nevpt2_reference`'s `json` and `npy`, a CASPT2 case's `dir`); a site
+/// that names its directory itself calls the one it means.
+pub fn fixture(path: &str) -> std::path::PathBuf {
+    let first = path.split('/').next().unwrap_or(path);
+    let own = data_dir();
+    if own.join(first).exists() {
+        own.join(path)
+    } else {
+        mcscf_data_dir().join(path)
+    }
 }
 
 /// `fb_mcscf::testing::fd` with the functions that name the writing
@@ -55,7 +77,7 @@ pub mod fd {
 
     /// `fb_mcscf::testing::fd::read` for this package.
     pub fn read(test: &str, taken: &Taken, key: &str) -> Case {
-        fb_mcscf::testing::fd::read(PACKAGE, test, taken, key)
+        fb_mcscf::testing::fd::read(PACKAGE, &super::data_dir(), test, taken, key)
     }
 
     /// `fb_mcscf::testing::fd::guard` for this package.
@@ -70,7 +92,7 @@ pub mod fd {
 
     /// `fb_mcscf::testing::fd::write` for this package.
     pub fn write(test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
-        fb_mcscf::testing::fd::write(PACKAGE, test, taken, cases);
+        fb_mcscf::testing::fd::write(PACKAGE, &super::data_dir(), test, taken, cases);
     }
 }
 

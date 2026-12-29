@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Write mcscf/gpu/tests/data/dyall_offroot/: each strongly contracted
+"""Write mrpt/gpu/tests/data/dyall_offroot/: each strongly contracted
 class's off-root Dyall block K^(I,J) as plain inner products in the active
 space, the reference `mrpt/gpu/tests/device/nevpt2_dyall_offroot_device.rs` holds
-`fb_mrpt::nevpt2::intermediates::make_transition` to (#4426).
+`fb_mrpt::intermediates::make_transition` to (#4426).
 
 The commutator form, K alone. For a pair of roots (I, J) and a class
 with an internal operator nu,
@@ -74,7 +74,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import qd_nevpt2_reference as ref  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+DATA = ROOT / "mrpt" / "gpu" / "tests" / "data"
 OUT = DATA / "dyall_offroot"
 QD = DATA / "qd_nevpt2"
 COMMAND = (

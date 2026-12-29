@@ -28,14 +28,15 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+MRPT = ROOT / "mrpt" / "gpu" / "tests" / "data"
 EMIT = ROOT / "tools" / "emit"
 FILE = DATA / "nevpt2_hessian_open_shell" / "h2o_skew_cation_sto3g.json"
 REF = json.loads(FILE.read_text())
-GOLDENS = json.loads((DATA / "qd_nevpt2" / "qd_nevpt2_open_shell.json").read_text())
+GOLDENS = json.loads((MRPT / "qd_nevpt2" / "qd_nevpt2_open_shell.json").read_text())
 (GOLDEN,) = [c for c in GOLDENS["cases"] if c["name"] == REF["molecule"]]
 GRADIENTS = json.loads(
     (
-        DATA / "nevpt2_gradient_open_shell" / "nevpt2_gradient_open_shell.json"
+        MRPT / "nevpt2_gradient_open_shell" / "nevpt2_gradient_open_shell.json"
     ).read_text()
 )
 

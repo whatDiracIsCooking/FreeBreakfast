@@ -1,6 +1,6 @@
 //! `fb_mrpt::nevpt2::sc`'s eight classes on GPU 0 (tier 4), from each
 //! `nevpt2/` case's golden B blocks, RDMs, active integrals and orbital
-//! energies (`mcscf/gpu/tests/data/README.md`, "`nevpt2/`"):
+//! energies (`mrpt/gpu/tests/data/README.md`, "`nevpt2/`"):
 //!
 //! - **Each class and the total against PySCF's** `class_norms`,
 //!   `class_energies` and `e_nevpt2_total`, whole and in batches of

@@ -88,7 +88,7 @@ fn config(perturbers: &str, (input, output): (Option<&Path>, &Path)) -> Config {
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_states_gradients_are_the_references_and_load_back() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/qd_nevpt2_uniform_gradient")
+        .join("../mrpt/gpu/tests/data/qd_nevpt2_uniform_gradient")
         .join(format!("{FIXTURE}.json"));
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

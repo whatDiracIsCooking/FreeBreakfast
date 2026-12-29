@@ -440,7 +440,7 @@ two gemvs, the core and virtuals are canonicalized over F^I + F^A(γ_r)
 come from the CI vectors over the (N_α, N_β) string sets the reference
 solved in. `[nevpt2]` takes an open shell over `[casscf]` and `[casci]`
 alike, and so do `[gradient]` (#3335) and `[nac]` (#3337) beside it.
-The references, by case (`mcscf/gpu/tests/data/README.md`):
+The references, by case (`mrpt/gpu/tests/data/README.md`):
 
 | Case | Reference | Held by |
 |---|---|---|
@@ -607,7 +607,7 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 "Acceptance criteria: one run, a bar from analysis"). The references are
 generated and committed over the tree's own basis JSON
 (`tools/emit/nevpt2_reference.py`, `tools/emit/qd_nevpt2_reference.py`,
-`mcscf/gpu/tests/data/README.md`'s `nevpt2/` and `qd_nevpt2/`), each
+`mrpt/gpu/tests/data/README.md`'s `nevpt2/` and `qd_nevpt2/`), each
 guarded by a pytest that regenerates its smallest case at 1e-8: SC by
 PySCF's `mrpt.NEVPT` over `dfnevpt2`'s fitted integrals, PC by block2's
 `WickICNEVPT2` over the same, and QD by this tree's own arithmetic,

@@ -1,4 +1,4 @@
-"""mcscf/gpu/tests/data/nevpt2/, the DF-NEVPT2 references
+"""mrpt/gpu/tests/data/nevpt2/, the DF-NEVPT2 references
 (`tools/emit/nevpt2_reference.py`, #3271): each case's arrays held to the
 data README's names, shapes and layout, and the manifest and the frozen-core
 document to their generator's bars, the open-shell cases (#3275) as well,
@@ -19,7 +19,7 @@ import pytest
 from rerun import rerun
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "nevpt2"
+DATA = ROOT / "mrpt" / "gpu" / "tests" / "data" / "nevpt2"
 EMIT = ROOT / "tools" / "emit" / "nevpt2_reference.py"
 MANIFEST = json.loads((DATA / "nevpt2_cases.json").read_text())
 FROZEN = json.loads((DATA / "nevpt2_df_frozen_core.json").read_text())

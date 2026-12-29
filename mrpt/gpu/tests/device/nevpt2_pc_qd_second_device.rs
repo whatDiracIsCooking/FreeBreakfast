@@ -1,6 +1,6 @@
 //! `fb_mrpt::nevpt2::qd_second::pc_effective_hamiltonian_second` on GPU 0
 //! (tier 4), on `qd_nevpt2/`'s `h8_ring_sto3g_sa3_polished`
-//! (`mcscf/gpu/tests/data/README.md`, "`qd_nevpt2/`"), three roots, at a
+//! (`mrpt/gpu/tests/data/README.md`, "`qd_nevpt2/`"), three roots, at a
 //! seeded random symmetric W, tr W ≠ 1 so Sijrs's share at tr W is held.
 //! Each ket's base walks are `pc_adjoint::class_couplings_walk`'s at the
 //! point, its bras beside it, its report on and its matrices kept.

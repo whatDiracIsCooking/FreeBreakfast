@@ -117,6 +117,7 @@ from scf_reference import pyscf_basis  # noqa: E402
 
 ROOT = stencil.ROOT
 DATA = stencil.DATA
+MRPT = stencil.MRPT
 OUT = DATA / "nevpt2_hessian_open_shell" / "h2o_skew_cation_sto3g.json"
 GOLDEN = ("qd_nevpt2/qd_nevpt2_open_shell.json", "h2o_skew_cation_sto3g_sa3")
 GRADIENTS = "nevpt2_gradient_open_shell/nevpt2_gradient_open_shell.json"
@@ -444,7 +445,7 @@ def r0_checks(name: str, p0: dict, variant: dict) -> dict:
     under QD the QD energies against the golden's."""
     uniform = variant.get("uniform", False)
     gradients = UNIFORM_GRADIENTS if uniform else GRADIENTS
-    reference = json.loads((DATA / gradients).read_text())
+    reference = json.loads((MRPT / gradients).read_text())
     (case,) = [
         c for c in reference["cases"] if c["variant"] == ("qd" if uniform else name)
     ]
@@ -457,14 +458,14 @@ def r0_checks(name: str, p0: dict, variant: dict) -> dict:
         assert miss < bar, f"{name} {scheme}{state}: d . grad off by {miss}"
         found["directional"][f"{scheme}{state}"] = miss
     if uniform:
-        goldens = json.loads((DATA / UNIFORM_GOLDEN).read_text())
+        goldens = json.loads((MRPT / UNIFORM_GOLDEN).read_text())
         (golden,) = [c for c in goldens["cases"] if c["name"] == GOLDEN[1]]
         got = p0["states"]["pc", 0]["eigenvalues"]
         miss = max(abs(a - b) for a, b in zip(got, golden["eigenvalues"], strict=True))
         assert miss < GOLDEN_ENERGIES, f"{name}: uniform QD energies off by {miss}"
         found["golden_energies"] = miss
     elif variant["qd"]:
-        goldens = json.loads((DATA / GOLDEN[0]).read_text())
+        goldens = json.loads((MRPT / GOLDEN[0]).read_text())
         (golden,) = [c for c in goldens["cases"] if c["name"] == GOLDEN[1]]
         miss = 0.0
         for scheme in SCHEMES:
@@ -604,7 +605,7 @@ def main() -> None:
     args = parser.parse_args()
     variants = UNIFORM_VARIANTS if args.uniform else VARIANTS
     args.out = args.out or (OUT_UNIFORM if args.uniform else OUT)
-    goldens = json.loads((DATA / GOLDEN[0]).read_text())
+    goldens = json.loads((MRPT / GOLDEN[0]).read_text())
     (golden,) = [c for c in goldens["cases"] if c["name"] == GOLDEN[1]]
     atoms = [(symbol, tuple(r)) for symbol, r in golden["atoms_bohr"]]
     began = time.monotonic()

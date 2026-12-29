@@ -1125,7 +1125,7 @@ gate's Fock builds among them, as it is idle while the gate runs.
 Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 "Acceptance criteria: one run, a bar from analysis"). The references are
 generated and committed, never recomputed in a test: at fixed weights the
-`cpp-final` goldens carried unedited (`mcscf/gpu/tests/data/README.md`'s
+`cpp-final` goldens carried unedited (`mrpt/gpu/tests/data/README.md`'s
 `nevpt2_gradient/` and `qd_nevpt2_gradient/`, #3308; `qd_nevpt2_nac/`,
 #3309), Richardson differences of re-converged energies and the brute-force
 first-order wave functions; at dynamic weights and open shells, differences

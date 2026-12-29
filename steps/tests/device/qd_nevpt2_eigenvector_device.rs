@@ -162,10 +162,10 @@ fn to_step(label: &str, input: Option<&Path>, output: &Path) -> Got {
     got(&plan)
 }
 
-/// `fb-mcscf`'s carried data file `file`.
+/// `fb-mrpt`'s carried data file `file`.
 fn carried(file: &str) -> serde_json::Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data")
+        .join("../mrpt/gpu/tests/data")
         .join(file);
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
