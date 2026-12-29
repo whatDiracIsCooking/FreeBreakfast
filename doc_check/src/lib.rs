@@ -60,6 +60,8 @@
 //!   bear it out.
 //! - `tests/core_self_contained.rs`: no member under `core/` depends on a
 //!   member outside it.
+//! - `tests/crate_names.rs`: every member is named for its directory, a
+//!   suffix matching its link footprint.
 //! - `tests/git_dependencies.rs`: a git dependency is pinned by a full
 //!   commit in `[workspace.dependencies]` alone, and a prototype under
 //!   `experimental/` names the same commit.
