@@ -8,9 +8,17 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
-[*.{cppm,cpp,cu,cuh,h}]
+# The kernel sources: devtools/format.sh's KERNEL_EXTS, held equal by
+# tests/pytest/test_hooks.py.
+[*.{cu,cuh,h}]
 indent_size = 2
 max_line_length = 100
+
+[*.rs]
+indent_size = 4
+
+[*.sh]
+indent_size = 2
 
 [{CMakeLists.txt,*.cmake}]
 indent_size = 2

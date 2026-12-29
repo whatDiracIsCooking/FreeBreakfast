@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The formatters: clang-format over C++, ruff format over Python.
+# The formatters: clang-format over the kernel sources, ruff format over Python.
 #
 #   devtools/format.sh                 rewrite every tracked file in place
 #   devtools/format.sh --check         report, rewrite nothing, exit 1 on drift
@@ -8,7 +8,8 @@
 # --check is what the pre-commit hook and CI's `lint` job run, so neither ever
 # rewrites a file behind your back: they fail, and you run this script without
 # --check to fix it. That keeps the rule .pre-commit-config.yaml states -- no
-# hook rewrites files -- while the format itself is still enforced.
+# formatter or linter runs as a fixer from a hook -- while the format itself
+# is still enforced.
 #
 # Both tools are pinned by uv.lock (clang-format is the PyPI wheel, so host and
 # image run the identical binary; two clang-format minors can disagree on the
@@ -31,7 +32,13 @@ if [ "${1:-}" = "--check" ]; then
   shift
 fi
 
-CPP_RE='\.(cppm|cpp|cu|cuh|h|hpp)$'
+# The kernel sources' extensions (docs/style.md), written here once for the
+# shell side. The hooks' `files:` in .pre-commit-config.yaml, CI's `lint`
+# globs and .editorconfig cannot source this file, so
+# tests/pytest/test_hooks.py holds each equal to it.
+KERNEL_EXTS='cu|cuh|h'
+# And `.cpp`, which only experimental/'s host programs carry.
+CPP_RE="\.(cpp|${KERNEL_EXTS})\$"
 PY_RE='\.py$'
 
 if [ "$#" -gt 0 ]; then
