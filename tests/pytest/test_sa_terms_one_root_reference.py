@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/sa_terms_one_root.json, the z terms' reference at
-one root (#3347): the file held to its generator's schema and bars with the
+one root: the file held to its generator's schema and bars with the
 standard library alone, and (slow, the `tools` group) the generator rerun
 against the committed file.
 

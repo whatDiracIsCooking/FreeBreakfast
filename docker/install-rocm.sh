@@ -17,8 +17,7 @@
 # how you build a pre-23 toolchain image at all.
 #
 # THIS FILE IS A PORT OF WarpWraps' docker/install-rocm.sh, and the measurements
-# in the comments below are wwr's -- its issues #305 (the channel move), #111
-# and #149 (the floor image) and #100 (rccl). Unlike wwr, this tree declares no
+# in the comments below are wwr's. Unlike wwr, this tree declares no
 # ROCm floor in CMakeLists.txt and its `cpp` CI legs are `if: false`, so nothing
 # automated exercises the legacy branch here; keep the two files in step by
 # hand when either moves.
@@ -46,10 +45,9 @@ if [ "$ROCM_CHANNEL" = legacy ]; then
   # AMD spells an X.Y.0 release's repo directory X.Y. Listing
   # repo.radeon.com/rocm/apt/ shows 7.0, 7.0.1, 7.0.2, 7.0.3, 7.1, 7.2, 7.2.1
   # ... -- every .0 patch appears WITHOUT its trailing component, and there is
-  # no 7.0.0 directory at all. So the floor image (ROCM_VERSION=7.0.0,
-  # wwr#111/#149) 404s on the Release file unless the .0 comes off here; the old
-  # pin 7.2.4 is unaffected, which is why nothing caught this until the floor
-  # leg ran.
+  # no 7.0.0 directory at all. So the floor image (ROCM_VERSION=7.0.0)
+  # 404s on the Release file unless the .0 comes off here; a pin like 7.2.4
+  # is unaffected, so only the floor leg shows it.
   #
   # ONLY the URL is rewritten. ROCM_VERSION stays the full MAJOR.MINOR.PATCH
   # everywhere else -- build.sh's version-carrying tag (:hip-7.0.0-ci) wants
@@ -120,12 +118,11 @@ if [ "$ROCM_CHANNEL" = legacy ]; then
   # (:hip-ci) with ROCM_PRUNE=1, which brings the image to 7.05GB; the dev image
   # is untouched, since the default is off.
   #
-  # IT IS AN OPTIMISATION, NOT AN ENABLER -- this comment used to claim a hosted
-  # runner has "20-25GB free" and that the prune was the only way the HIP job
-  # could fit. Measured on the first real run: a GitHub-hosted runner has a
-  # 145GB root with 86GB free BEFORE any cleanup, so the unpruned 20.5GB image
-  # would have fit comfortably. What the prune actually buys is ~13GB less to
-  # pull on every CI run, and a push that takes 3 minutes instead of many.
+  # IT IS AN OPTIMISATION, NOT AN ENABLER: the HIP job fits a hosted runner
+  # without the prune. A GitHub-hosted runner has a 145GB root with 86GB free
+  # BEFORE any cleanup, so the unpruned 20.5GB image would have fit
+  # comfortably. What the prune actually buys is ~13GB less to pull on every
+  # CI run, and a push that takes 3 minutes instead of many.
   #
   # What comes out, measured rather than guessed (`du -x -d1 /opt/rocm/lib` plus
   # `dpkg -S` on each of the largest files):
@@ -143,8 +140,7 @@ if [ "$ROCM_CHANNEL" = legacy ]; then
   # hipcc link actually needs surfaces as an undefined symbol in the ci-hip
   # tier, not as a silent wrong answer, so the failure mode is at least loud.
   #
-  # rccl (572M) used to be on this list -- "multi-GPU collectives; nothing here
-  # wraps them". wwr.hip.rccl now wraps it (wwr#100), so roc::rccl is a
+  # rccl (572M) is not on this list: wwr.hip.rccl wraps it, so roc::rccl is a
   # link-time dependency of the ci-hip build and rccl/rccl-dev must STAY:
   # pruning it would fail find_package(rccl) at configure, exactly the loud
   # failure the rule above describes.
@@ -333,8 +329,8 @@ else
   # core's Depends -- 45.9MB of 11.3GB. That is 0.4%, kept only so the flag's
   # contract (a compile-only image; hipTensor contractions will not RUN, which
   # a compile does not need) still means something. If a later ROCm makes
-  # it smaller still, deleting this branch is defensible -- the 9.4GB that used
-  # to justify the prune now comes from GPU_TARGETS.
+  # it smaller still, deleting this branch is defensible -- the 9.4GB saving
+  # comes from GPU_TARGETS.
   if [ "${ROCM_PRUNE:-0}" = "1" ]; then
     echo "install-rocm.sh: ROCM_PRUNE=1 -- building the compile-only variant"
     for _arch in ${GPU_TARGETS//;/ }; do
@@ -354,10 +350,10 @@ fi
 echo "/opt/rocm/lib" > /etc/ld.so.conf.d/rocm.conf
 ldconfig
 
-# Sanity-check the prefix. This used to be `test -L /opt/rocm`, which asserts
-# the legacy layout and FAILS on TheRock, where /opt/rocm is a real directory.
-# Asserting that the lib directory resolves is what both channels actually
-# promise, and is what the line above depends on.
+# Sanity-check the prefix. `test -L /opt/rocm` would assert the legacy layout
+# and FAIL on TheRock, where /opt/rocm is a real directory. Asserting that
+# the lib directory resolves is what both channels actually promise, and is
+# what the line above depends on.
 test -d /opt/rocm/lib
 
 # Device access. /dev/kfd (the compute node) and /dev/dri/renderD* are

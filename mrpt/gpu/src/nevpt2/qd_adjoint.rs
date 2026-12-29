@@ -187,7 +187,7 @@ pub fn arrays_len(f: &Functional, roots: usize) -> (usize, usize) {
 /// [`arrays_len`] over the streamed builders' layout, [`builders_streamed`]'
 /// and [`qd_adjoint_streamed`]'s: the shared arrays and their bars
 /// [`Functional::streamed_lens`]' in place of [`Functional::arrays_len`]'s,
-/// each root's own RDMs and each pair's transition ones as before.
+/// each root's own RDMs and each pair's transition ones as they are there.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -2559,7 +2559,7 @@ impl Reverse<'_, '_, '_> {
             got
         };
 
-        // Each seed's builders backwards, in turn (#4348: B2 shares
+        // Each seed's builders backwards, in turn (B2 shares
         // `rdm3_adjoint`'s gathers), B home again from the walk's fetches.
         let b_len = f.counts.aux * f.n_mo() * f.n_mo();
         let b_host = match &stage {

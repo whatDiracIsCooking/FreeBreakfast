@@ -23,10 +23,10 @@ lane 0 adding the block straight into K. The class is the Hermite pairing, bra `
 first and ket `(b, d)` second, not the AO quartet order; `(lp, lq) =
 (la + lc, lb + ld)`. Every ordered `(la, lc)` x ordered `(lb, ld)` with each
 l at most 3 (MAX_L, kExchangeMaxMomentum) is written, 256 classes, in one of
-two families by FelizJueves's rule "through d kb, at f kbr" (#580): `kb` for
+two families by FelizJueves's rule "through d kb, at f kbr": `kb` for
 the 81 with every l at most 2 (KB_MAX_L, kExchangeKbMaxMomentum), and `kbr`
 for the 175 with an f shell. A `kb` at f is never written: `kb_33_33` is 22 MB
-of source and never left cicc (#569). K has no symmetry inside a pair, so
+of source and never left cicc. K has no symmetry inside a pair, so
 unlike the J and one-electron tools nothing is written `la <= lb` only.
 
 Each `kb` class is `build_kblock_kernel(am)`, whose write into K is already an
@@ -72,13 +72,13 @@ shared/eval_boys.h, written by the other two tools; this one
 writes nothing there.
 
 The K gradient's family rides in the same directory: `gk<la, lc, lb, ld>`,
-FelizJueves's `build_gk_kernel(am)` (`gradient/kernel_gk.py`, #618 there), the
+FelizJueves's `build_gk_kernel(am)` (`gradient/kernel_gk.py`), the
 bra derivative of E_K = 1/2 SUM D_ab D_cd (ac|bd) on `kernel_k`'s mapping (one
 warp per bra record, the kets over the lanes, no screen, no shared memory),
 for every one of the 256 classes, in FelizJueves's default form (unrolled
 below L = 5, rolled from L = 5 and at every f class; `gk_lowstack` chooses,
 but for `gk<2,2,0,0>`, over the stack target unrolled and so rolled,
-tools/emit/lowstack.py, #1263). Its record vectors are `kb`'s six, split as `kb`'s are,
+tools/emit/lowstack.py). Its record vectors are `kb`'s six, split as `kb`'s are,
 and it is emitted with `kb`'s options; its header `gk.h` holds `gk_kernels`
 and `gk_block_dim`, as `kb.h` does.
 
@@ -97,7 +97,7 @@ unlike `pair_bound` every `(la, lb)` with each l at most BOUND_MAX_L (g) is
 written: 25 classes. Its limit is its own, above K's MAX_L, because the
 density-fitting energy's screen reads it too and its orbital basis reaches g
 (`FB_RECORD_BOUND_MAX_MOMENTUM`, mmd/mmd.h); K's ladder does not grow with it.
-FelizJueves picks a low-stack text from f up itself (#586), so nothing here
+FelizJueves picks a low-stack text from f up itself, so nothing here
 chooses. Its two record vectors are split as mmd names them, `pa_*` = P - A
 (A the first shell) and `pb_*` = P - B. It has no shuffle, so it is emitted
 with the default options and its text has no width.
@@ -134,9 +134,9 @@ from lowstack import forced  # noqa: E402
 # (exchange_helpers_bridge.h), which exchange_launch.cu checks against the
 # tables written here; the record bound's is BOUND_MAX_L below.
 MAX_L = 3
-# The largest momentum `kb` is written at: through d kb, at f kbr (FelizJueves
-# #580). A `kb` class with an f shell must never be written: `kb_33_33` is 22 MB
-# of source and was still in cicc after 2.7 h (FelizJueves #569).
+# The largest momentum `kb` is written at: through d kb, at f kbr. A `kb`
+# class with an f shell must never be written: `kb_33_33` is 22 MB of
+# source, which cicc does not finish in hours.
 KB_MAX_L = 2
 # The record bound's own limit, g: FB_RECORD_BOUND_MAX_MOMENTUM (mmd/mmd.h),
 # which mmd_launch.cu checks the table against. Above MAX_L because the

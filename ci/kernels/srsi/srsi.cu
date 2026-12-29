@@ -1,9 +1,8 @@
 // PC-NEVPT2's Srsi reverse walk on the device (srsi.h): a batch's finish and
 // its multipliers' seed-free terms, the two host loops
 // mcscf/gpu/src/nevpt2/pc.rs's finish_shifted and pc_adjoint.rs's Terms::walk
-// ran at Class::Srsi. Ported from experimental/srsi_reverse's
-// kernels/finish.cu and kernels/terms.cu, each element bitwise the host's.
-// One source for both backends -- nvcc under CUDA, clang -x hip under HIP.
+// run at Class::Srsi, each element bitwise the host's. One source for both
+// backends -- nvcc under CUDA, clang -x hip under HIP.
 //
 // finish puts one thread on each tuple, grid-strided over at most
 // kFinishBlocks blocks of kFourWarps; each block folds its threads' sums in

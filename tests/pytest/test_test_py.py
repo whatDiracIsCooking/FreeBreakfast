@@ -28,7 +28,7 @@ _spec.loader.exec_module(gates)
 
 def _clean_env(**extra: str) -> dict[str, str]:
     # The pre-push hook exports GIT_DIR and PRE_COMMIT_*; a test that runs git
-    # under them acts on this checkout's own repository (#694).
+    # under them acts on this checkout's own repository.
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }
@@ -81,14 +81,14 @@ def test_push_flags() -> None:
 @pytest.mark.parametrize(
     "argv",
     [
-        # The C++ half is gone (#2075): its options are argparse errors, not
+        # The C++ half is gone: its options are argparse errors, not
         # flags that do nothing.
         ["pr", "--cpp"],
         ["push", "--cpp"],
         ["nightly", "--cpp"],
         ["push", "--all"],
         ["pr", "--only", "cpp"],
-        # pr is tier 4 alone (#2507): no half to choose.
+        # pr is tier 4 alone: no half to choose.
         ["pr", "--only", "cargo"],
         ["pr", "--only", "python"],
         ["pr", "--fresh"],
@@ -136,7 +136,7 @@ def test_cargo_lint_and_link_free_take_no_files() -> None:
         # Python tests nothing (they are CI's).
         (["tests/pytest/test_x.py"], False),
         (["tests/data/h2o.xyz"], True),
-        # The C++ tree fires nothing: the gates no longer test it.
+        # The C++ tree fires nothing: the gates do not test it.
         (["src/core/a.cppm", "src/x/k.cu", "cmake/x.cmake"], False),
         (["devtools/test.py", "src/a.cpp"], False),
         ([".pre-commit-config.yaml", "docker/README.md"], False),
@@ -346,7 +346,8 @@ def _with_origin_main(repo: Path) -> Path:
 def test_by_hand_a_dirty_edit_in_a_crate_is_selected(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # #1502: an uncommitted edit selected nothing, and tier 4 said PASS.
+    # An uncommitted edit selects nothing, so a tier 4 with no more to say
+    # than PASS would hide it.
     repo = _with_origin_main(repo)
     assert gates.changed_files(_clean_env(), repo) == []
     assert "uncommitted" not in capsys.readouterr().out
@@ -477,7 +478,7 @@ def test_pr_runs_tier4_alone(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """pr is push's tier 4 by hand (#2507): no tiers 1 to 3, no pytest."""
+    """pr is push's tier 4 by hand: no tiers 1 to 3, no pytest."""
     monkeypatch.setattr(gates, "changed_files", lambda _env: files)
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc", ""))
     monkeypatch.setattr(gates, "tree_rev_header", lambda tag, log: None)
@@ -726,7 +727,7 @@ def test_push_runs_tier4_alone_and_names_it(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """#2507: tiers 1 to 3 and pytest are CI's; the push gate is tier 4,
+    """Tiers 1 to 3 and pytest are CI's; the push gate is tier 4,
     over the pushed range, on the preset's card."""
     files = ["core/host/src/log.rs", "tool.py"]
     assert _push(monkeypatch, tmp_path, files) == (0, [("hip", files)])
@@ -798,8 +799,8 @@ def test_link_free_counts_through_ci_colour_and_fails_on_zero(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """CI's toolchain action exports CARGO_TERM_COLOR=always, which hid
-    every `Running` line from the counts on #2508's first run: 0 passed,
+    """CI's toolchain action exports CARGO_TERM_COLOR=always, which
+    hides every `Running` line from the counts: 0 passed,
     and PASS. The gate runs cargo uncoloured, and a run counting no case
     fails."""
     monkeypatch.setenv("CARGO_TERM_COLOR", "always")
@@ -861,7 +862,7 @@ def test_tier4_skips_without_cargo(
     assert "skipping tier 4" in capsys.readouterr().out
 
 
-# --- which check lives where (#2507) -------------------------------------------
+# --- which check lives where -------------------------------------------
 
 # The commit hook's checks: each a seconds-long mirror of CI's `lint` job, or a
 # check CI does not run (whitespace and the file-shape hooks), never a build.
@@ -905,7 +906,7 @@ def _ci_job(name: str) -> str:
 
 def test_the_commit_hook_holds_only_mirrors() -> None:
     """Every commit-time hook is a mirror of a check CI's `lint` job runs
-    over the tree, the file-shape hooks among them (#3617); the one
+    over the tree, the file-shape hooks among them; the one
     push-time hook is test.py push. Clippy and every other build left the
     commit hook: CI's cargo-lint holds it."""
     hooks = _hooks()
@@ -932,7 +933,7 @@ def test_the_commit_hook_holds_only_mirrors() -> None:
 
 
 def test_ci_lint_runs_the_file_shape_hooks_over_every_file() -> None:
-    """The file-shape hooks' one enforcing home is CI's `lint` (#3617):
+    """The file-shape hooks' one enforcing home is CI's `lint`:
     each by its id over every tracked file, a failure of any failing the
     step after all have run; the large-file hook checks every file it is
     given, not only those git sees as added, or over a tree with nothing
@@ -947,7 +948,7 @@ def test_ci_lint_runs_the_file_shape_hooks_over_every_file() -> None:
 
 
 def test_ci_runs_the_slow_pytest_tier_by_hand_alone() -> None:
-    """The slow pytest tier's home is the nightly on the box (#3617): CI
+    """The slow pytest tier's home is the nightly on the box: CI
     has no schedule, and its `slow` job runs on a manual dispatch alone."""
     text = (_ROOT / ".github" / "workflows" / "ci.yml").read_text()
     on = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
@@ -996,7 +997,7 @@ def test_every_workflow_installs_the_images_rust_version() -> None:
 
 
 def test_ci_syncs_the_numeric_group_and_each_skip_names_its_group() -> None:
-    """A pytest case's group decides its home (#2812): CI's pytest jobs sync
+    """A pytest case's group decides its home: CI's pytest jobs sync
     `numeric` (numpy alone), so a numpy case runs on every PR; `tools`
     includes it, and a case needing PySCF names `tools`, the
     nightly's."""
@@ -1281,12 +1282,12 @@ def test_tier4_without_a_device_lists_every_device_case_as_skipped(
         test == "test --locked -j 4 --target-dir target/hip --no-fail-fast "
         "-p fb-core-wwr -- --test-threads=1"
     )
-    # No clippy and no rustdoc: they are CI's (#3616).
+    # No clippy and no rustdoc: they are CI's.
     assert not [c for c in calls if c.startswith(("clippy", "doc"))]
     assert "tier 4 clippy" not in out
     assert "tier 4 rustdoc" not in out
     # The test binaries built, before the card, so the run's seconds are
-    # the run's (#2615).
+    # the run's.
     build = "test --locked -j 4 --target-dir target/hip --no-run -p fb-core-wwr"
     assert calls.index(build) < calls.index(test)
     assert "tier 4 build: ok" in out
@@ -1406,7 +1407,7 @@ def test_a_run_past_the_budget_is_warned_of_naming_the_slowest_binaries(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The push gate's budget (#2615): a run past it passes, with a warning
+    """The push gate's budget: a run past it passes, with a warning
     that names the budget and each binary's time from libtest."""
     monkeypatch.setattr(gates, "TIER4_BUDGET", -1)
     rc, _ = _tier4(monkeypatch, tmp_path, devices=2)
@@ -1436,7 +1437,7 @@ def test_tier4_with_stats_records_its_build_and_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#3611: with `stats`, tier 4 records its cargo calls, times its build
+    """With `stats`, tier 4 records its cargo calls, times its build
     with --timings, and hands back a record's `build` and `tier4`; the
     per-build timing report is read and removed."""
     _tier4(monkeypatch, tmp_path, devices=2)  # installs the stand-ins
@@ -1554,8 +1555,7 @@ def test_tier4_refuses_under_the_doc_only_switch(
 ) -> None:
     """FB_RUST_DOC_ONLY=1, CI's check-only switch, never reaches a gate on
     a card: under it no build script links, so tier 4 (the push gate's,
-    pr's and the nightly's) refuses, exit 2, before it builds anything
-    (#3616)."""
+    pr's and the nightly's) refuses, exit 2, before it builds anything."""
     monkeypatch.setenv("FB_RUST_DOC_ONLY", "1")
     monkeypatch.setattr(gates, "toolchain_unavailable", lambda: None)
     monkeypatch.setattr(gates, "Card", _HeldCard)
@@ -1596,7 +1596,7 @@ def test_cargo_lint_lints_every_member_under_the_doc_only_switch(
 ) -> None:
     """cargo-lint's clippy covers the crates that link too: under
     FB_RUST_DOC_ONLY=1 their build scripts link nothing, and a check build
-    never links, so CI's runner lints the whole workspace (#3616)."""
+    never links, so CI's runner lints the whole workspace."""
     seen = _cargo_envs(monkeypatch)
     assert gates.cmd_cargo_lint() == 0
     calls = fake_cargo.read_text().splitlines()
@@ -1622,7 +1622,7 @@ def test_link_free_documents_every_member_under_the_doc_only_switch(
 ) -> None:
     """link-free's rustdoc covers the crates that link too, under
     FB_RUST_DOC_ONLY=1 and RUSTDOCFLAGS=-D warnings; its cargo test, which
-    links, never runs under the switch (#3616)."""
+    links, never runs under the switch."""
     seen = _cargo_envs(monkeypatch)
     assert _link_free(monkeypatch, tmp_path) == 0
     switch = {c: (e.get("FB_RUST_DOC_ONLY"), e.get("RUSTDOCFLAGS")) for c, e in seen}
@@ -1637,7 +1637,7 @@ def test_a_rustdoc_error_fails_link_free(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A broken doc link fails link-free's rustdoc, which now documents the
-    crates that link (#1593, #3616)."""
+    crates that link."""
     monkeypatch.setenv("FAKE_CARGO_DOC_RC", "101")
     assert _link_free(monkeypatch, tmp_path) == 101
     captured = capsys.readouterr()
@@ -1710,7 +1710,7 @@ def test_a_stale_lock_fails_the_cargo_half_and_says_so(
     assert not any(c.startswith(("test", "doc")) for c in calls)
 
 
-# --- the nightly's cargo half (#1459) ----------------------------------------
+# --- the nightly's cargo half ----------------------------------------
 
 
 def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
@@ -1774,7 +1774,7 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     }
     # libtest times no case: no number a timing series could misread.
     assert all(c["seconds"] is None for c in night.cases)
-    # Tier 4's build and test run, for the night's record (#3611).
+    # Tier 4's build and test run, for the night's record.
     assert night.stats["build"]["compiled"] == 1
     assert night.stats["tier4"]["crates"] == ["fb-core-wwr"]
     assert night.stats["tier4"]["path"] is None
@@ -1793,7 +1793,7 @@ def test_the_nightlys_cargo_half_builds_debug_as_testing_md_says(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#2674: the slow-case times are the debug record the push gate's bar
+    """The slow-case times are the debug record the push gate's bar
     guards, so no cargo call of the nightly's half picks another profile,
     and "What runs when" says so."""
     _tier4(monkeypatch, tmp_path, devices=2)  # installs the stand-ins
@@ -1816,7 +1816,7 @@ def test_the_nightlys_cargo_tests_run_under_its_runner_and_sample_the_card(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """With Peaks (#2293), both recorded cargo tests run each binary under
+    """With Peaks, both recorded cargo tests run each binary under
     case_runner.py, the tier-5 listing does not, and the cards are sampled
     while tier 4's tests run, and only then."""
     _tier4(monkeypatch, tmp_path, devices=1)  # installs the stand-ins
@@ -1854,7 +1854,7 @@ def test_the_nightly_logs_each_cards_memory_as_tier_4_takes_it(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """#5467: under the card lock and before tier 4's tests, the night's
+    """Under the card lock and before tier 4's tests, the night's
     log has each card's used and free memory, so a plan refused on a
     contended card has the tenant's bytes beside it; a gate's run, with no
     Peaks, reads no card."""
@@ -1913,7 +1913,7 @@ def test_cargo_cases_carry_libtests_report_time() -> None:
 
 
 def test_cargo_cases_read_an_outcome_past_uncaptured_output() -> None:
-    """#4076: with one test thread libtest prints a case's name before it
+    """With one test thread libtest prints a case's name before it
     runs, and output it does not capture (a step's log line) lands between
     the name and the outcome, which then starts a line of its own. Each
     such case is still recorded, with its seconds; a `Running` line ends a
@@ -1945,7 +1945,7 @@ def test_cargo_cases_read_an_outcome_past_uncaptured_output() -> None:
 
 # A merged doc-test binary's output: a result line for its merged
 # doctests and one for those run standalone, under one `Doc-tests` line
-# (the nightly of 2026-12-14, fb_core_gpu's, cut short).
+# (fb_core_gpu's, cut short).
 _TWO_BLOCK_DOCTESTS = [
     "     Running unittests src/lib.rs (/t/debug/deps/fb_core_gpu-0123abcd)",
     "test result: ok. 5 passed; 0 failed; 2 ignored; 0 measured;"
@@ -1967,7 +1967,7 @@ _TWO_BLOCK_DOCTESTS = [
 
 
 def test_a_two_block_doc_test_binary_is_counted_whole() -> None:
-    """#4079: cargo_counts, cargo_binary_seconds, cargo_binaries and
+    """cargo_counts, cargo_binary_seconds, cargo_binaries and
     crate_counts sum every result line under one `Doc-tests` line, so a
     merged doc-test binary's standalone block is counted, and its seconds
     are its blocks' `finished in` summed."""
@@ -1999,10 +1999,10 @@ def test_a_two_block_doc_test_binary_is_counted_whole() -> None:
 
 
 def test_cargo_cases_hold_every_case_of_a_real_steps_device_run() -> None:
-    """#4076's acceptance on real output: fb-steps' device binary from the
-    nightly of 2026-12-14 (88e3317dc, the 3080), its log lines thinned to
+    """The parse on real output: fb-steps' device binary from a
+    nightly on the 3080, its log lines thinned to
     the first of each run and cut short, its compiler-artifact message's
-    paths replaced. The old parse read 119 of its 317 cases; every case is
+    paths replaced. All of its 317 cases are
     recorded, and their seconds sum to the binary's `finished in` within
     libtest's rounding (a millisecond a case, plus the harness between)."""
     lines = (_ROOT / "tests/pytest/data/libtest/steps_device.log").read_text()
@@ -2114,7 +2114,7 @@ def test_testing_md_the_nightly_names_the_cargo_half() -> None:
     assert "`cross-backend=`" in night
 
 
-# --- the nightly's cross-backend compile (#3617) ------------------------------
+# --- the nightly's cross-backend compile ------------------------------
 
 
 def _cross_backend(
@@ -2251,7 +2251,7 @@ def test_card_vram_reads_the_named_card(monkeypatch: pytest.MonkeyPatch) -> None
     assert args == ("hip",) and '"$1"' in script
 
 
-# --- a run's output reaches the log as it comes (#7218) ------------------------
+# --- a run's output reaches the log as it comes ------------------------
 
 # A child that prints a line, waits for the file named by its argument, and
 # prints another.

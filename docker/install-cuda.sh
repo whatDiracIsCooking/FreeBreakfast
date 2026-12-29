@@ -72,7 +72,7 @@ apt-get install -y --no-install-recommends \
   "nvcomp-cuda-${cuda_major}"
 
 # /usr/local/cuda is a symlink the packages maintain, so a 13.0 -> 13.1 bump
-# does not leave anything pointing at a directory that no longer exists.
+# does not leave anything pointing at a directory that is gone.
 test -x /usr/local/cuda/bin/nvcc
 /usr/local/cuda/bin/nvcc --version | grep release
 

@@ -1,6 +1,6 @@
 """mcscf/gpu/tests/data/caspt2/, the CASPT2 references of the
-determinant-space oracle (`tools/emit/caspt2_reference.py`, #4699, and the
-multistate forms, #4703, and the open shells, #4704): the four manifests
+determinant-space oracle (`tools/emit/caspt2_reference.py`, its
+multistate forms and its open shells among them): the four manifests
 strict JSON (no `Infinity`) and held to their generator's cases, bars and
 recorded gate misses, each case's arrays to the README's names and shapes,
 with the standard library alone; and (the `tools` group, so CI's fast tier
@@ -8,7 +8,7 @@ skips it) the generator rerun on the smallest state-specific case, the
 smallest two-root case and the doublet against the committed energies,
 every one to 1e-9 hartree (the doublet's split in two, its test says why),
 and `random_singlet` the seed's alone, whichever basis of the singlets
-`eigh` returns (#6695).
+`eigh` returns.
 """
 
 from __future__ import annotations
@@ -404,7 +404,7 @@ def test_each_open_shell_case_has_the_readme_arrays(name):
 
 def test_the_generator_reproduces_the_doublet(tmp_path):
     """The generator rerun on nh2_631g_cas33_casscf (about a minute and a
-    half), in its two stages (#6433).
+    half), in its two stages.
 
     The CASSCF stops wherever |g| < CONV_TOL_GRAD (1e-7,
     casscf_gradient_reference's), and where within that it stops is the
@@ -485,7 +485,7 @@ def test_random_singlet_is_the_seeds_alone_whichever_null_space_basis(monkeypatc
     basis as `eigh` returns it and rotated by a seeded orthogonal matrix,
     the same vector to SINGLET_BAR: so a LAPACK build or thread count that
     picks another basis of the degenerate eigenspace draws the same
-    singlet (#6695). And the vector is a unit singlet."""
+    singlet. And the vector is a unit singlet."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
     from pyscf.fci import spin_op

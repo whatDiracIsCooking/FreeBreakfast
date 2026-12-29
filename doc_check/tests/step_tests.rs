@@ -32,7 +32,7 @@
 //!
 //! A file making a direct call, or holding two chain runs for one target,
 //! fails unless it is in [`KEPT`]; a [`STAYS`] file is read for direct
-//! calls alone. A [`KEPT`] entry whose file no longer offends, or is gone,
+//! calls alone. A [`KEPT`] entry whose file does not offend, or is gone,
 //! fails, so its entry is dropped in the PR that moves or converts it; a
 //! [`STAYS`] entry whose file is gone fails too.
 //!
@@ -1043,8 +1043,8 @@ fn a_planted_offender_fails() {
             "j",
             &(config("casscf") + plan + "    let Err(e) = r else { panic!() };\n"),
         );
-    // The wrapper's facilities (#3777): a hand-rolled round trip through
-    // the step's files, a stage report, a host-wait count, a cap.
+    // The wrapper's facilities: a hand-rolled round trip through the
+    // step's files, a stage report, a host-wait count, a cap.
     let facilities = once.clone()
         + &case(
             "the_amplitudes_round_trip_with_no_iteration",

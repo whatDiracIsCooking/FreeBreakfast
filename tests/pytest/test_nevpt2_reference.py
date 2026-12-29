@@ -1,7 +1,7 @@
 """mrpt/gpu/tests/data/nevpt2/, the DF-NEVPT2 references
-(`tools/emit/nevpt2_reference.py`, #3271): each case's arrays held to the
+(`tools/emit/nevpt2_reference.py`): each case's arrays held to the
 data README's names, shapes and layout, and the manifest and the frozen-core
-document to their generator's bars, the open-shell cases (#3275) as well,
+document to their generator's bars, the open-shell cases as well,
 their spin among them, with the standard library alone; and (the `tools`
 group, so CI's fast tier skips it) the generator rerun on the smallest N2
 case and the smaller open-shell case against the committed arrays, every
@@ -220,7 +220,7 @@ def test_each_open_shell_case_met_its_gates(name):
 def test_the_generator_reproduces_the_smaller_open_shell_case(tmp_path):
     """The generator rerun on h2o_cation_ccpvdz_cas54 (about half a minute)
     against the committed arrays: every SC and PC class energy and both
-    totals; and that it gated the CASSCF at a minimum (#3712), the coupled
+    totals; and that it gated the CASSCF at a minimum, the coupled
     orbital-CI Hessian's least eigenvalue over STABLE_CURVATURE."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     pytest.importorskip("block2", reason="needs the `tools` dependency group")

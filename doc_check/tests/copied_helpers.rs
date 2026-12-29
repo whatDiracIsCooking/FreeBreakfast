@@ -199,7 +199,7 @@ fn copies(files: &[(String, String)]) -> BTreeMap<String, BTreeSet<String>> {
 }
 
 /// Each departure of `files` from `listed`: a copy not listed, a listed one
-/// with a file more or fewer, and a listed one no longer copied.
+/// with a file more or fewer, and a listed one copied nowhere.
 fn failures(files: &[(String, String)], listed: &[(&str, &[&str])]) -> Vec<String> {
     let found = copies(files);
     let listed: BTreeMap<&str, BTreeSet<String>> = listed
@@ -254,7 +254,7 @@ fn a_function_copied_into_a_second_file_fails() {
     let got = failures(&files, &[]);
     assert_eq!(got.len(), 1, "{got:?}");
     assert!(got[0].contains("`fn helper` is copied"), "{got:?}");
-    // Listed, it passes; listed with a file it is no longer in, it fails.
+    // Listed, it passes; listed with a file it is not in, it fails.
     assert!(failures(&files, &[("helper", &["a/src/a.rs", "b/src/b.rs"])]).is_empty());
     let stale = failures(&planted(""), &[("helper", &["a/src/a.rs", "b/src/b.rs"])]);
     assert!(stale[0].contains("copied no more"), "{stale:?}");

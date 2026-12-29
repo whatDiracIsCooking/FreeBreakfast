@@ -8,7 +8,7 @@
 // which that header defines). Host functions alone: nothing here launches.
 //
 // The header is named by a macro, so devtools/gpu-object-cache.sh cannot key
-// it by content and compiles this file uncached, every time (#2205); the
+// it by content and compiles this file uncached, every time; the
 // compiler's own depfile, not the launcher's, then tells ninja the header is
 // a dependency.
 

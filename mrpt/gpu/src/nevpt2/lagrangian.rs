@@ -939,7 +939,7 @@ impl<'a> Tenants<'a> {
     }
 
     /// Holds the note the last QD forward left ([`Self::qd_forward`]), if
-    /// any: a QD Lagrangian reading its arrays no longer ends it, and a QD
+    /// any: a QD Lagrangian reading its arrays then does not end it, and a QD
     /// forward over the same places and weights walks over them without
     /// building again, until a build into the arrays at other inputs ends
     /// it. The caller leaves what lies at the forward's inputs, h, B, the

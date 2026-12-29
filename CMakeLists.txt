@@ -242,7 +242,7 @@ function(fb_add_kernel_library module)
     # Each unit whole, its own module, with no device link: the runtime loads
     # a module whole at its first launch, and one device link made the
     # integrals library one 434 MB image loaded in every process's first
-    # integral (#2863). A launcher launches a specialization another unit
+    # integral. A launcher launches a specialization another unit
     # defines through that unit's host stub, made public by
     # -static-global-template-stub=false, and --no-undefined fails the link
     # when no unit defines it (docs/gpu_layer.md, "Build"). The shared

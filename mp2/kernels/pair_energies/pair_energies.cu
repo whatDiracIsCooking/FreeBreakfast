@@ -53,7 +53,7 @@ static_assert(kTileWarps * kWarpSize == kFourWarps, "a tile's block is kFourWarp
 // took a cache line for each double, and the lines a block revisits across
 // b stopped fitting in cache once a launch had more than about a hundred
 // tiles in flight: 150 us a tile at 64 tiles a launch, 420 to 460 us at
-// 256 to 1024, at any leading dimension, on the gfx1200 (#2763).
+// 256 to 1024, at any leading dimension, on the gfx1200.
 constexpr uint32_t kPiece = 32;
 static_assert(kPiece * kPiece % kFourWarps == 0, "a piece is whole rounds of the block");
 

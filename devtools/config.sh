@@ -109,11 +109,10 @@ BUILD_JOBS=${BUILD_JOBS:-12}
 # The wrapper the push gate's tier 4 runs rustc through (devtools/test.py,
 # every cargo call of cargo_tier4): sccache, over the image's SCCACHE_DIR,
 # so a fresh worktree takes its crates.io dependencies from what another
-# worktree compiled (docs/build.md, "Build and test"). On since it measured
-# a win on a quiet box (#3644): a fresh worktree's build 70 s against 72 s,
-# a one-crate rebuild 4.8 s against 4.7 s. Only tier 4 reads it, and a
-# wrapper not on PATH builds without one. Set but empty, it is off for one
-# run (the `-` below keeps an empty value empty):
+# worktree compiled (docs/build.md, "Build and test"). On, though on a
+# quiet box a build is within a few percent without it. Only tier 4 reads
+# it, and a wrapper not on PATH builds without one. Set but empty, it is
+# off for one run (the `-` below keeps an empty value empty):
 #
 #   RUSTC_WRAPPER= devtools/test.py push
 RUSTC_WRAPPER=${RUSTC_WRAPPER-sccache}
@@ -301,8 +300,8 @@ HOST_ENV_PASSTHROUGH=${HOST_ENV_PASSTHROUGH:-"GEMINI_API_KEY GOOGLE_GEMINI_BASE_
 # with a second worktree's gate running its own tests against the same
 # physical card at the same time.
 #
-# ONE RUN PER CARD. Two runs sharing the 10 GB RTX 3080 ran it out of memory
-# (2026-10-28), even at 3 jobs each and admitted at 29% VRAM: the first run
+# ONE RUN PER CARD. Two runs sharing the 10 GB RTX 3080 ran it out of memory,
+# even at 3 jobs each and admitted at 29% VRAM: the first run
 # grew after the second joined, and each process keeps the stack of the
 # largest kernel it has launched, up to about 1.4 GB. A failed allocation
 # ABORTS, it does not queue. And sharing bought no speed: one run already
@@ -313,13 +312,13 @@ HOST_ENV_PASSTHROUGH=${HOST_ENV_PASSTHROUGH:-"GEMINI_API_KEY GOOGLE_GEMINI_BASE_
 # HOST_BIND_DIRS is: a relative path sits under the MAIN checkout, not the
 # calling worktree, which is the point -- every worktree needs to see the same
 # files. An absolute path is used as given (gpu_lock_dir in lib.sh, Card in
-# test.py); before #1332 it was joined under the checkout too, and a run
-# quietly locked a stray main/home/... directory nobody else held. Defaults
-# inside .sccache because that directory is already a bind mount shared by
-# every worktree's devcontainer (.devcontainer/<variant>/devcontainer.json);
+# test.py); joined under the checkout too, it would have a run quietly lock
+# a stray main/home/... directory nobody else holds. Defaults inside
+# .sccache because that directory is already a bind mount shared by every
+# worktree's devcontainer (.devcontainer/<variant>/devcontainer.json);
 # reusing it costs no new mount.
 GPU_LOCK_DIR=${GPU_LOCK_DIR:-.sccache/gpu-locks}
-# GPU_LOCK_PATH is the lock this tree shares with FelizJueves (#2342), taken
+# GPU_LOCK_PATH is the lock this tree shares with FelizJueves, taken
 # with GPU_LOCK_DIR's files by with_gpu_card and test.py's Card. It is FJ's own
 # card lock: the variable, default and `{backend}`/`{index}` placeholders of
 # deps/FelizJueves' devtools/config.sh, filled in by gpu_shared_lock in lib.sh

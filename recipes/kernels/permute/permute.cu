@@ -1,11 +1,8 @@
 // The permute-add and its launch wrapper (permute.h): what
 // lays an operand out for a contraction's gemm, adds a gemm's product into a
 // target in another index order, and assembles a tensor from its blocks.
-// Ported from the CCSD prototype's experimental/ccsd/ccsd.cu by way of the
-// coupled-cluster library, its
-// parallel_for functor turned into a kernel of one thread an output element
-// at kFourWarps. One source for both backends -- nvcc under CUDA, clang -x
-// hip under HIP.
+// A kernel of one thread an output element at kFourWarps. One source for
+// both backends -- nvcc under CUDA, clang -x hip under HIP.
 //
 // A thread takes its element's multi-index from its place in the block,
 // row-major over dims, so consecutive threads write consecutive elements of

@@ -2,8 +2,8 @@
 """Write mcscf/gpu/tests/data/dw_qd_nevpt2/dw_casscf_root_gradients.json:
 each dynamically weighted CASSCF root's d . grad E_s along the committed
 displacement of `dw_qd_nevpt2.json`, the reference of the CASSCF Hessian's
-steps beside a QD `[nevpt2]` at dynamic weights (#4229;
-docs/casscf_hessian.md, "Dynamic weights"): dE_s/dx = E_s^(x) + g_s .
+steps beside a QD `[nevpt2]` at dynamic weights
+(docs/casscf_hessian.md, "Dynamic weights"): dE_s/dx = E_s^(x) + g_s .
 lambda^x through the CP columns, against a central difference of the
 converged roots' energies.
 

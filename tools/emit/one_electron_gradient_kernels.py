@@ -25,7 +25,7 @@ overlap S, the kinetic energy T and the nuclear attraction V (its
 Hellmann-Feynman term on every nucleus included). The `gv` form is
 FelizJueves's own choice per class: low-stack from la + lb = 5
 (`kernel_g1e.g1e_lowstack`), unrolled below, but for `gv_22`, over the stack
-target unrolled and so low-stack (tools/emit/lowstack.py, #1263).
+target unrolled and so low-stack (tools/emit/lowstack.py).
 
 As tools/emit/one_electron_kernels.py does, each class is one explicit
 specialization of its family's kernel template (`overlap_gradient<la, lb>`,

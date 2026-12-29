@@ -592,7 +592,7 @@ fn the_a2_coordinates_populate_the_goldens_empty_perturbers() {
         })
         .collect();
     // The call is `Numerical`: the probe keeps no other error. (a) and (b)
-    // of #816's amended acceptance (`cpp-final:src/hessian/README.md`'s
+    // of the C++ tree's acceptance (`cpp-final:src/hessian/README.md`'s
     // `RefusesTheSymmetricFixturesKinkBlock`): the block is SC's
     // kink at the symmetric geometry, and refusing all of it is the output.
     let named = named_pairs(message);

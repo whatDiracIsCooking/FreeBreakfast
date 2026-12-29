@@ -89,7 +89,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "miri: over 60 s interpreted (2026-12-03): both branches against quadrature at every order"
+        ignore = "miri: over 60 s interpreted: both branches against quadrature at every order"
     )]
     fn boys_matches_quadrature() {
         for top in 0..=MAX_ORDER {

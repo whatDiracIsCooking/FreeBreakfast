@@ -30,7 +30,7 @@ amplitudes). Each orbital's phase is pinned (`pinned`): its largest
 coefficient positive, a tie between symmetry-equivalent atoms going to the
 lowest AO index. LAPACK leaves the sign free, and which sign it returns
 varies with the thread count, which moved every record below and the
-probes' pairing with it (#3700).
+probes' pairing with it.
 
 Checked, one run a case, before anything is written (the page's "What the
 equations were checked against" and "The bars"):
@@ -52,7 +52,7 @@ equations were checked against" and "The bars"):
 
 What `eom_ccsd_terms.json` holds, beside each case's checks: for the
 frozen-core water (`h2o_ccpvdz_fc`), the inputs and outputs the phases'
-device cases compare against (#3484 to #3488): the SCF's orbitals in the
+device cases compare against: the SCF's orbitals in the
 tree's AO normalisation (`c`, each row PySCF's divided by its contraction's
 norm, `molecule.py`), so a case forms the script's B from the tree's AO B;
 ε; t1, t2; λ1, λ2; the lowest root's R1, R2, L1, L2 (`L·R = 1`); and, at

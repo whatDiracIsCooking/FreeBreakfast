@@ -1,6 +1,6 @@
 """The tree's own converged DF-SCF orbitals and orbital energies that
 fb-mcscf's tests start from, one row of `ROWS` a system, so a test that
-needs another adds a row, not code (#3627).
+needs another adds a row, not code.
 
 A row names its geometry, the crate's own `.xyz` copy under this
 directory or a case of `casscf_df.json` (its atoms in bohr, written out in
@@ -102,7 +102,7 @@ ROWS = {
         "basis": "cc-pvdz",
         "aux_basis": "cc-pvdz-jkfit",
     },
-    # The NEVPT2 energies' systems (#3606): `nevpt2/`'s N2 at 1.1 Å and
+    # The NEVPT2 energies' systems: `nevpt2/`'s N2 at 1.1 Å and
     # `qd_nevpt2/`'s H8 ring and skew H2CO, the copies their geometries.
     "n2_ccpvdz": {
         "xyz": "n2.xyz",
@@ -125,7 +125,7 @@ ROWS = {
         "basis": "cc-pvdz",
         "aux_basis": "cc-pvdz-jkfit",
     },
-    # The NEVPT2 gradient's skewed water (#3663): `nevpt2_gradient/`'s
+    # The NEVPT2 gradient's skewed water: `nevpt2_gradient/`'s
     # `h2o_skew_ccpvdz`, the copy its geometry.
     "h2o_skew_ccpvdz": {
         "xyz": "h2o_skew.xyz",
@@ -134,7 +134,7 @@ ROWS = {
         "basis": "cc-pvdz",
         "aux_basis": "cc-pvdz-jkfit",
     },
-    # The QD-NEVPT2 gradient's fixed-weight systems (#3684):
+    # The QD-NEVPT2 gradient's fixed-weight systems:
     # `qd_nevpt2_gradient/`'s H6 in 6-31G and H2CO in cc-pVDZ, the copies
     # their geometries.
     "h6_631g": {
@@ -151,8 +151,8 @@ ROWS = {
         "basis": "cc-pvdz",
         "aux_basis": "cc-pvdz-jkfit",
     },
-    # The open-shell QD-NEVPT2's systems (#3710): `qd_nevpt2/`'s skew
-    # water cation and methylene triplet in STO-3G, the copy the former's
+    # The open-shell QD-NEVPT2's systems: `qd_nevpt2/`'s skew water
+    # cation and methylene triplet in STO-3G, the copy the former's
     # geometry, the latter `ch2_ccpvdz`'s.
     "water_cation_skew_sto3g": {
         "xyz": "water_cation_skew.xyz",
@@ -168,7 +168,7 @@ ROWS = {
         "basis": "sto-3g",
         "aux_basis": "cc-pvdz-jkfit",
     },
-    # The uniform PC-QD-NEVPT2 gradient's PSB3 (#5160): its CASSCF S1/S0
+    # The uniform PC-QD-NEVPT2 gradient's PSB3: its CASSCF S1/S0
     # intersection, `qd_nevpt2_uniform_gradient/`'s `psb3_meci_ccpvdz_sa3`,
     # the copy its geometry.
     "psb3_meci_ccpvdz": {
@@ -231,7 +231,7 @@ def config(row: dict, xyz: Path | str, output: Path | str) -> str:
 def backend(card: str) -> str:
     """The backend that ran on `card`, the runtime's name of it (the run's
     `timing.json` `cards[0]`): CUDA's runtime names an NVIDIA card, and the
-    tree's HIP build (ROCm) an AMD one (#4363)."""
+    tree's HIP build (ROCm) an AMD one."""
     for vendor, name in (("NVIDIA", "CUDA"), ("AMD", "HIP")):
         if vendor in card:
             return name

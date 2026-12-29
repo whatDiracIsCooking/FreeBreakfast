@@ -1,5 +1,5 @@
-"""`pyproject.toml`'s `[tool.ruff.lint]` and the tree's lint suppressions
-(#7293): a rule ignored over the whole tree says why, a file is ignored
+"""`pyproject.toml`'s `[tool.ruff.lint]` and the tree's lint suppressions:
+a rule ignored over the whole tree says why, a file is ignored
 alone only while a committed reference hashes its bytes, and a suppression
 on a line names its rule and its reason
 (docs/style.md, "The lint families, and a suppression's reason"). The codes
@@ -34,7 +34,7 @@ def _lint() -> dict:
 
 
 def _tracked(pattern: str) -> list[str]:
-    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR (#694).
+    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     out = subprocess.run(
         ["git", "-C", str(_ROOT), "ls-files", "-z", pattern],

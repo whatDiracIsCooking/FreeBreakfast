@@ -12,7 +12,7 @@ use super::*;
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn every_directory_names_a_compiled_in_basis() {
     // The C++ configure's refusal: a directory naming no data/basis set

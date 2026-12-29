@@ -256,7 +256,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+        ignore = "miri: over 60 s interpreted: an atomic SCF or an acCD contraction"
     )]
     fn is_the_m_average_of_the_dense_build() {
         let shells = vec![

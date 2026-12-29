@@ -1,4 +1,4 @@
-"""lib.sh's card locks take one spelling of the backend (#2532): every lock
+"""lib.sh's card locks take one spelling of the backend: every lock
 path is formed from gpu_backend_name's lower-case name, so `with_gpu_card
 CUDA` and `with_gpu_card cuda` hold the same files, and a name that is no
 backend is refused rather than given a lock of its own.
@@ -34,7 +34,7 @@ _CARD_ENV = (
 
 def _env(tmp_path: Path) -> dict[str, str]:
     # Without the caller's GIT_* (lib.sh runs git at source time, and a
-    # pre-push hook exports GIT_DIR, #694) or card selection; the locks in
+    # pre-push hook exports GIT_DIR) or card selection; the locks in
     # tmp_path, never the real GPU_LOCK_DIR other runs hold.
     env = {
         k: v

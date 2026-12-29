@@ -13,7 +13,7 @@
 //! - Setup refuses an open shell, `[eri] mode = "conventional"`, a
 //!   `[hessian] load` with no input, the folded `[mp2_hessian]` naming
 //!   `[hessian]`, and a `moment_derivatives` past the dipole, in
-//!   `[scf.response]` and in `[hessian]`, where it no longer is.
+//!   `[scf.response]` and in `[hessian]`, which has no such key.
 //! - gly5 under a device cap 256 MiB under what its plan takes at the
 //!   defaults (the overage measured on the RTX 3080): with `[mp2] mem_per_gpu`
 //!   unset the plan is refused, `Allocation`, naming the key and the value
@@ -24,9 +24,9 @@
 //!   requests (`docs/derivatives.md`, "Two slots"): under the SCF and MP2
 //!   a plan with `[hessian]` folds a `cross_sides` request onto it, and one
 //!   with `[gradient]` alone does not.
-//! - `"mp2_gradient"` no longer reads the DF-MP2 Hessian's tables, which
-//!   stood in for this calculation: `[mp2_hessian_amplitudes]` beside it is
-//!   refused at parsing, and so is `[df_hessian]`.
+//! - `"mp2_gradient"` does not read the DF-MP2 Hessian's tables:
+//!   `[mp2_hessian_amplitudes]` beside it is refused at parsing, and so is
+//!   `[df_hessian]`.
 
 use crate::common;
 

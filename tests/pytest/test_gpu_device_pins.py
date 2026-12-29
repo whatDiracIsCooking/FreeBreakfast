@@ -1,4 +1,4 @@
-"""Every NVIDIA card pinned with --device= (#1702).
+"""Every NVIDIA card pinned with --device=.
 
 devtools/devcontainer.sh adds one `--device=/dev/nvidiaN` per host card the
 config does not already pass, through a generated --override-config, and
@@ -27,7 +27,7 @@ _HIP = _ROOT / ".devcontainer" / "hip" / "devcontainer.json"
 
 def _env(**extra: str) -> dict[str, str]:
     # Without the caller's GIT_*: lib.sh runs git at source time, and a
-    # pre-push hook exports GIT_DIR (#694).
+    # pre-push hook exports GIT_DIR.
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }
@@ -347,7 +347,7 @@ def test_doctor_ok_for_a_container_that_pins_every_card(tmp_path: Path) -> None:
 
 
 def test_doctor_catches_a_container_made_with_gpus_all_alone(tmp_path: Path) -> None:
-    # Before #190: --gpus all, no --device= at all. Still an NVIDIA container.
+    # --gpus all, no --device= at all. Still an NVIDIA container.
     section = _doctor_gpu(
         tmp_path, _dev(tmp_path, 2), {"cccccccccccccccc": (1, "", [])}
     )

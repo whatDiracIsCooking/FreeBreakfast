@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Has the nightly run, and the weekly? A dead man's switch (#1127, #3912;
-docs/testing.md "How to tell it ran", "The weekly run").
+"""Has the nightly run, and the weekly? A dead man's switch
+(docs/testing.md "How to tell it ran", "The weekly run").
 
 A passing night makes no noise, and neither does a night that never ran: the
 box off at 02:30, the combined devcontainer down, a broken unit. This reads
@@ -18,7 +18,7 @@ passed over.
   (the container, no user manager) the skip says the timer cannot be checked
   from here, never that there is no timer.
 
-`--gate nightly-hip` judges the nightly's HIP leg (#4105), its `test.py
+`--gate nightly-hip` judges the nightly's HIP leg, its `test.py
 nightly` lines of `preset=hip`, from a timer of its own, the same way but
 over HIP_HOURS (84: its timer's largest gap is 72 h, Sat to Tue);
 `--gate nightly` the others, the CUDA leg's.
@@ -28,7 +28,7 @@ WEEKLY_HOURS (eight days: a week and a day's slack), and with none on
 record it warns where the box runs the nightly, its timer installed or a
 timer night on record (which the container can read), with the weekly's
 timer installed or not: a weekly timer never installed beside the
-nightly's is #3912's gap. With `--systemd` on the host, a weekly timer
+nightly's is a gap no log line shows. With `--systemd` on the host, a weekly timer
 missing beside an installed nightly timer is a warning of its own.
 
 A night's time is its log's mtime (`<mode>-<stamp>-<rev>-<preset>.log`, beside
@@ -65,7 +65,7 @@ DEFAULT_HOURS = 60.0
 # The weekly's: its unit, and its staleness, a week and a day.
 WEEKLY_UNIT = "free-breakfast-weekly"
 WEEKLY_HOURS = 8 * 24.0
-# The nightly's HIP leg (#4105): `test.py nightly --preset hip`, its lines
+# The nightly's HIP leg: `test.py nightly --preset hip`, its lines
 # those of `preset=hip`, on a timer of its own, judged as the nightly is,
 # over its own hours: its timer fires Tue, Thu and Sat, 72 h apart at most
 # (Sat to Tue), and 84 is that and half a day.

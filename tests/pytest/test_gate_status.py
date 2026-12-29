@@ -1,4 +1,4 @@
-"""The push gate's `tier4` commit status (#3614, docs/testing.md "Gates"):
+"""The push gate's `tier4` commit status (docs/testing.md "Gates"):
 its state and description from a canned gate result, its `gh api` call
 through a stand-in `gh` on PATH, and a post that fails, waits or is turned
 off leaving the gate's exit code alone. Nothing here builds, needs a GPU,

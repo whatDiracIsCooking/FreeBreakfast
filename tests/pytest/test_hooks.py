@@ -1,5 +1,5 @@
 """`.pre-commit-config.yaml`'s hooks: check-only, one version of each tool,
-one list of kernel-source extensions (#7283).
+one list of kernel-source extensions.
 
 Which hook mirrors which CI check is `test_test_py.py`'s; this module holds
 what a hook may do and run.

@@ -714,8 +714,8 @@ where
     let mut nearest = f64::INFINITY;
     if own {
         // Each ket's couplings summed inside its own walk, from its
-        // batches' amplitudes: none held past its batch (#4358). C_IJ
-        // reads pair (J, I) and ket J.
+        // batches' amplitudes: none held past its batch. C_IJ reads
+        // pair (J, I) and ket J.
         for j in 0..n {
             let Some(inputs) = &pairs[j * n + j] else {
                 continue;
@@ -748,7 +748,7 @@ where
         return Ok((out, nearest));
     }
     // The kets read in place, the caller's: a copy would hold every ket's
-    // amplitudes twice, n_virt² n_core n_act a state (#4349).
+    // amplitudes twice, n_virt² n_core n_act a state.
     for j in 0..n {
         for i in 0..j {
             // C_IJ reads pair (J, I) and ket J, C_JI pair (I, J) and ket I.

@@ -1,7 +1,7 @@
-"""devtools/lib.sh tree_rev: a tier's rev= says when the tree was dirty (#694).
+"""devtools/lib.sh tree_rev: a tier's rev= says when the tree was dirty.
 
-A tier run before the commit used to stamp the base commit's sha on code that
-was not in it. These cases build a throwaway repository with a submodule and
+A tier run before the commit tests code its base commit's sha does not name.
+These cases build a throwaway repository with a submodule and
 check the stamp each kind of change produces -- no build, no GPU.
 """
 

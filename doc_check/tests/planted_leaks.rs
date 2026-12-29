@@ -56,10 +56,7 @@ fn failures(files: &[(String, String)]) -> Vec<String> {
 }
 
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-29): scans the tree's sources"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn only_a_test_declares_a_leak_planted() {
     let sources = workspace_sources();
     let failures = failures(&sources);

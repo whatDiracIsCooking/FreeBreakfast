@@ -78,7 +78,7 @@ print(json.dumps(out))
 
 
 def _run(command: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR (#694).
+    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     return subprocess.run(
         command, cwd=cwd, env=env, capture_output=True, text=True, check=False

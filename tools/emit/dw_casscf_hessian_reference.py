@@ -113,7 +113,7 @@ GRADIENT_BAR = 1e-10
 # How far a direction read from a committed file may be from its seed's
 # recomputation: the normalization's rounding, a few ulp of a unit vector's
 # components, which differs across platforms (aarch64's is 1.1e-16 off the
-# x86-written source file's, #6779).
+# x86-written source file's).
 SEED_AGREEMENT = 1e-15
 
 

@@ -1748,7 +1748,7 @@ where
         None => {
             // U stays on the device, read into the report from its
             // tenant below: d·m doubles, past the allocation record at
-            // n_act = 8 (#4120).
+            // n_act = 8.
             let solved = walk.solve_class(
                 class,
                 &get,
@@ -1845,7 +1845,7 @@ where
         seen.ys = rep.lend("the bras' y", nbra * rows_all)?;
         seen.delta = rep.lend("Δ", tuples(class, counts, extent))?;
         // A fixed walk ran at the held set's ȳ: its report leaves them
-        // empty, not a row-long copy (#4313).
+        // empty, not a row-long copy.
         if fixed.is_none() {
             seen.y_bar = rep.lend("ȳ", sh_all * rows_all)?;
             seen.ys_bar = rep.lend("the bras' ȳ", nbra * rows_all)?;
@@ -1866,7 +1866,7 @@ where
     on.zero(&mut b_t1_bar)?;
     // Each bra's S^(J,I) and S₁^(J,I) after the ket's matrices: read from
     // the held matrices when they hold them (a walk at the base inputs),
-    // else built and, into `keep` when it holds them, kept (#4218).
+    // else built and, into `keep` when it holds them, kept.
     let (own_len, bra_len) = (
         matrices_len(class, counts),
         transition_matrices_len(class, counts),
@@ -2072,11 +2072,11 @@ where
             }
         }
         // The batch's host copies in the walk's host end (`reverse_plan`'s
-        // pinned, #4349): y and each bra's y, read once for every seed,
-        // then the multipliers' seed-free terms (a's, ȳ's own rows', w and
-        // Δ) and a seed's weights, each uploaded from where it lies. A
-        // download lands at the end's head, so the bras' y go down first
-        // and step aside for y.
+        // pinned): y and each bra's y, read once for every seed, then the
+        // multipliers' seed-free terms (a's, ȳ's own rows', w and Δ) and a
+        // seed's weights, each uploaded from where it lies. A download
+        // lands at the end's head, so the bras' y go down first and step
+        // aside for y.
         let read = (sh + nbra) * rows;
         let (y_at, w_at) = (read + terms * rows, read + 2 * terms * rows);
         let (delta_at, weights_at) = (w_at + rows, w_at + rows + count);

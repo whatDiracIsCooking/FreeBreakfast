@@ -150,8 +150,8 @@ run_here() {
       "calls it: it needs python3 >= 3.12 and deps/FelizJueves"
   local -a cfg=(cmake --preset "$rust_preset" -B "$tree")
   # A tree configured by a compiler that has since changed cannot configure
-  # again (#1333; the nightly's build-cross-check failed every night after
-  # the image's clang moved, #1556).
+  # again (the nightly's build-cross-check would fail every night
+  # once the image's clang moves).
   if [ "$fresh" = 1 ]; then
     cfg+=(--fresh)
   elif drift=$(build_tree_compiler_drift "$tree"); then
@@ -162,8 +162,7 @@ run_here() {
   echo "cross-backend-check: configuring for $backend (preset=$rust_preset) -> $tree"
   "${cfg[@]}"
 
-  # A PASS line naming a backend that was not compiled is what this replaced
-  # (#1528).
+  # A PASS line naming a backend that was not compiled is what this replaced.
   cached=$(sed -n 's/^FREE_BREAKFAST_GPU_BACKEND:[A-Z]*=//p' "$tree/CMakeCache.txt")
   [ "$cached" = "$backend" ] ||
     refuse "$tree is configured for '${cached:-nothing}', not $backend"

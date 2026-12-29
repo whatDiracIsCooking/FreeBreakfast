@@ -1,17 +1,17 @@
 // rocBLAS's hipBLASLt routing turned off for the process at load, on a HIP
-// build alone (#2231). One source for both backends -- nvcc under CUDA,
-// clang -x hip under HIP -- with no device code: under CUDA it defines the
-// query alone, which answers false.
+// build alone. One source for both backends -- nvcc under CUDA, clang -x
+// hip under HIP -- with no device code: under CUDA it defines the query
+// alone, which answers false.
 //
 // Why: unless ROCBLAS_USE_HIPBLASLT is 0, rocBLAS sends every fp64 gemm, and
 // every off-diagonal block of a dsyrk, through hipBLASLt, which has no tuned
 // kernel for the J/K call's shapes and picks one per process, on the gfx1200
 // usually a slow one. With the variable at 0 rocBLAS runs its own Tensile
-// kernels, fast every time: gly10 cc-pVDZ's SCF iteration 2.94 s with K by
-// syrk against 4.19 s as HIP shipped, K by gemm with the routing on (#2233;
-// docs/gpu_layer.md, "The runtime"). Measured on the gfx1200 alone, and
-// applied to every HIP build: the card is not known before the runtime
-// starts, and a user who wants the routing sets the variable to 1.
+// kernels, fast every time: an SCF iteration with K by syrk is about 0.7 of
+// one with K by gemm and the routing on (docs/gpu_layer.md, "The
+// runtime"). Measured on the gfx1200 alone, and applied to every HIP
+// build: the card is not known before the runtime starts, and a user who
+// wants the routing sets the variable to 1.
 //
 // Why at load: rocBLAS reads the variable when a handle is created (a raw
 // rocBLAS program that set it after rocblas_create_handle stayed slow), so

@@ -1,5 +1,5 @@
 """steps/tests/data/mo_store.json, the MO store's generated reference
-(`mo_store_reference.py`, #2656): its arrays' shapes, its tie to the
+(`mo_store_reference.py`): its arrays' shapes, its tie to the
 committed run whose SCF the device case loads, and the bar's quantities,
 with the standard library alone. Nothing here recomputes a transform.
 """

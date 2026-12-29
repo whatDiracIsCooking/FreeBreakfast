@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Write mcscf/gpu/tests/data/nevpt2_hessian_open_shell/
-h2o_skew_cation_sto3g.json: a doublet's NEVPT2 Hessian references (#4157;
-docs/nevpt2_hessian.md, "Open shells"), second derivatives of this tree's
-own analytic open-shell NEVPT2 gradient (#3335), differenced by
-`dw_qd_nevpt2_hessian_reference`'s stencil, ladder and judge (#3343).
+h2o_skew_cation_sto3g.json: a doublet's NEVPT2 Hessian references
+(docs/nevpt2_hessian.md, "Open shells"), second derivatives of this tree's
+own analytic open-shell NEVPT2 gradient, differenced by
+`dw_qd_nevpt2_hessian_reference`'s stencil, ladder and judge.
 
-**The system** is #3335's (`nevpt2_gradient_open_shell.json`'s): the skew
+**The system** is `nevpt2_gradient_open_shell.json`'s: the skew
 water cation of `qd_nevpt2_open_shell.json`'s `h2o_skew_cation_sto3g_sa3`
 (its `atoms_bohr`), a doublet, CAS(5,4) at N_alpha = 3, N_beta = 2 from
 the DF-ROHF, STO-3G over cc-pVDZ-JKFIT, SC and PC.
@@ -22,7 +22,7 @@ the DF-ROHF, STO-3G over cc-pVDZ-JKFIT, SC and PC.
   lowest two doublets are of different ones and their H_eff_01 vanishes
   identically, and a QD over them alone would difference two
   state-specific gradients; the third root shares the second's irrep and
-  couples to it by ~2e-3 Eh, as #3335's references take it.
+  couples to it by ~2e-3 Eh, as the gradient's references take it.
 
 **The runs** are `stencil`'s: the `fbf` binary unscreened, the
 CASSCF to ||g|| < CONV_TOL_GRAD, every Z-vector to RESPONSE_TOLERANCE
@@ -34,15 +34,16 @@ quantity's run loads that run's SCF and CASSCF. R0 starts from its SCF.
 **The guard** is `stencil.guarded`'s at each point against R0 (roots and
 active space by overlap over MATCH, H_eff's eigenvalues within a quarter
 of R0's least gap and its mix within MIX under QD, PC's dropped counts
-R0's), and **every point's CASSCF is gated at a minimum** (#3712): the
+R0's), and **every point's CASSCF is gated at a minimum**: the
 binary's orbitals put in PySCF's AO order, the coupled orbital-CI Hessian
 of PySCF's DF-CASSCF over the same fit (`nevpt2_reference.coupled_minimum`,
 the CI the lowest roots of spin S re-solved densely) has its least
 eigenvalue over STABLE_CURVATURE (1e-4), or the point refuses, so a
 saddle never enters the differences. The least of them is recorded.
 
-**At R0** each state's analytic gradient contracted with #3335's
-direction d is that file's differenced d . grad E_K within its bar, and
+**At R0** each state's analytic gradient contracted with
+`nevpt2_gradient_open_shell.json`'s direction d is that file's differenced
+d . grad E_K within its bar, and
 the QD energies are the golden's within GOLDEN_ENERGIES.
 
 **The differences** are `stencil`'s: the fourth-order central stencil at
@@ -67,7 +68,7 @@ Run on one CUDA card holding its lock, the binary built release:
         tools/emit/open_shell_nevpt2_hessian_reference.py \\
         --binary target/cuda/release/fbf
 
-**The uniform space** (`--uniform`, #4882; docs/nevpt2.md, "The uniform
+**The uniform space** (`--uniform`; docs/nevpt2.md, "The uniform
 perturber space") writes nevpt2_hessian_uniform/h2o_skew_cation_sto3g_sa3.json
 instead: the variant `uniform`, the `qd` SA-3 above under `[nevpt2]
 perturbers = "uniform"`, PC alone (the uniform space is PC's), each QD
@@ -159,7 +160,7 @@ NDIRECTIONS = 6
 # truncation is about 3.6e-4 / 8^4 ~ 9e-8, under the floor there (~3e-7
 # at sigma_g 1.7e-12). The uniform space's is the QD's over 2: its
 # gradient's noise is ~50 times smaller (sigma_g 2-4e-14), so its floor at
-# 6.25e-4 (4-7e-9; it scales as sigma_g / h) no longer hides the
+# 6.25e-4 (4-7e-9; it scales as sigma_g / h) does not hide the
 # truncation, and there d1's and d2's ratios (12.3-12.8 and 22-31) showed
 # it not yet in the h^4 regime; halving the step cuts it 16 times and
 # doubles the floor.
@@ -336,7 +337,7 @@ def pyscf_molecule(atoms) -> gto.Mole:
 
 
 def minimum_gate(label: str, p: dict, nroots: int) -> float:
-    """The point's CASSCF at a minimum (#3712): the binary's orbitals in
+    """The point's CASSCF at a minimum: the binary's orbitals in
     PySCF's AO order, Loewdin-orthonormalized in PySCF's overlap (they are
     already, to the integrals' rounding), and the coupled orbital-CI
     Hessian of PySCF's DF-CASSCF over the same fit at them, its least
@@ -441,8 +442,8 @@ def sigma_of(runner, p0, variant, quantities, name: str, v, atoms) -> dict:
 
 
 def r0_checks(name: str, p0: dict, variant: dict) -> dict:
-    """R0's analytic gradients against #3335's differences along its d, and
-    under QD the QD energies against the golden's."""
+    """R0's analytic gradients against the gradient reference's differences
+    along its d, and under QD the QD energies against the golden's."""
     uniform = variant.get("uniform", False)
     gradients = UNIFORM_GRADIENTS if uniform else GRADIENTS
     reference = json.loads((MRPT / gradients).read_text())

@@ -18,7 +18,7 @@ tools/emit/df_gradient_kernels.py's `ssgeri3` is `geri3`'s. Its classes are
 no other) with the levers tools/emit/lowstack.py forces for `d2eri3`
 (compact tables, the warp-shared tower, the spanning windows), launched
 with the same `block_dim`, one cell a warp; lowstack.py places every g and
-l = 7, 8 class over its stack target (#2384, #2385; docs/hessian.md, "The
+l = 7, 8 class over its stack target (docs/hessian.md, "The
 kernels"). Its classes and limits are df_gradient_kernels.py's CLASSES, g
 and l = 8, the packed three-center integrals', which
 hessian/hessian_launch.cu checks its table against at compile time, as
@@ -27,7 +27,7 @@ classes in the same forms, the several-density `ssd2eri3_d6<la, lb, lP>`,
 FelizJueves's `build_d2eri3_kernel(cls, spherical=True,
 max_dens=MAX_DENS)` (its SEVERAL DENSITIES): one launch adds up to
 MAX_DENS densities' second derivatives, each `H[d]` from its own `M[d]`,
-the element's contractions formed once (#2840; the cubic's first-order
+the element's contractions formed once (the cubic's first-order
 explicit pass takes a run of coordinates' Gamma^z a launch,
 docs/cubic.md, "The passes"). MAX_DENS is the gradient's, two atoms'
 coordinates, and the launcher takes any count up to it
@@ -52,7 +52,7 @@ specializations of two templates rather than as free kernels:
   with both at most CPP_AUX_MAX_L (i), 28 classes, the top one (i|i).
 - `d2eri3<la, lb, lP>`, `Target.ERI3` at order 2
   (`hessian/kernel_d2eri3.py`): SUM_mnP Gam_mnP d2(mn|P)/dR dR, one warp
-  per (AO shell pair, aux shell) cell (#632), staged as the three-center
+  per (AO shell pair, aux shell) cell, staged as the three-center
   energy kernel is; emitted with `block_dim=(1, WAVEFRONT)`, so its header's
   `d2eri3_block_dim` is the block to launch it with, {1, FJ_WAVEFRONT}.
   Every `la <= lb` with both at most CPP_MAX_L (f), against every `lP` at
@@ -70,7 +70,7 @@ an assumption (FelizJueves's docs/implementation/hessian.md).
 Each builder picks its own form per class: from FelizJueves's measured `L`
 floors (`kernel_d2metric.LOWSTACK_MIN_L`, `kernel_d2eri3.LOWSTACK_MIN_L`) the
 low-stack one. tools/emit/lowstack.py's classes, those over the stack target
-in that form, are emitted in a lower one instead (#1263): `d2metric<4,4>`
+in that form, are emitted in a lower one instead: `d2metric<4,4>`
 low-stack, and every `d2eri3` class there with COMPACT bra tables.
 
 Every [n, 3] record vector is split into three flat arrays

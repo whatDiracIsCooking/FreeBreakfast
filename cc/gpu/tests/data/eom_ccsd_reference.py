@@ -1,6 +1,6 @@
 """PySCF's EOM-CCSD singlet excitation energies of the `eom` step's cases,
-written to eom_ccsd.json (moved from `steps/tests/data/` by #3676, whose
-recorded `generator` still names that path). Generated once and
+written to eom_ccsd.json (whose recorded `generator` names
+`steps/tests/data/`, not this directory). Generated once and
 committed; `tests/pytest/test_eom_ccsd_reference.py` guards it.
 
 The cases (`docs/eom_ccsd.md`, "The bars"), each loading its SCF, in the
@@ -72,7 +72,7 @@ RUNS = ROOT / "steps" / "tests" / "data" / "runs"
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
 # `mp2_reference.py`, fb-mp2's.
 sys.path.insert(0, str(ROOT / "mp2" / "gpu" / "tests" / "data"))
-# `ccsd_reference.py`, beside this script (#3645).
+# `ccsd_reference.py`, beside this script.
 sys.path.insert(0, str(HERE))
 
 import numpy as np  # noqa: E402

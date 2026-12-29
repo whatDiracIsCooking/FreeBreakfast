@@ -10,7 +10,7 @@ thread count and under a timeout:
 - **The threads.** Unbounded, a generator's small matrices take every
   core's BLAS and OpenMP threads: one that takes 15 s at eight threads
   did not finish in 300 s unbounded, and eight such at once held the
-  nightly's pytest for hours (#3900). The child gets THREADS in each
+  nightly's pytest for hours. The child gets THREADS in each
   variable a pool reads: OpenMP's (PySCF's libgomp), OpenBLAS's and MKL's.
   A process carries up to three OpenBLAS copies (numpy's, scipy's and
   PySCF's own), each its own pool, so the busy cores can be twice THREADS
@@ -42,7 +42,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Each pool's threads: the generators' own (each module docstring's
 # command), which wrote the committed files, and the count docs/testing.md's
 # times and timeouts are set at. A test's bar covers the threads' rounding
-# by its analysis, at any count (the CASSCF Hessian's at 1, 4 and 8, #3907).
+# by its analysis, at any count (the CASSCF Hessian's at 1, 4 and 8).
 THREADS = 8
 POOLS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 LOCK = Path(tempfile.gettempdir()) / "free-breakfast-generator-rerun.lock"

@@ -1,6 +1,6 @@
 """PySCF's DF-CCSD gradient references, written to ccsd_gradient.json for
 `fb-steps`' `tests/host/ccsd_gradient_reference_host.rs` and the DF-CCSD
-gradient's device cases (moved from `steps/tests/data/` by #3677).
+gradient's device cases.
 Generated once and committed: no test recomputes a finite difference
 (`docs/testing.md`, "Reference data").
 
@@ -86,7 +86,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
 sys.path.insert(0, str(HERE))
-# `molecule.py`, fb-steps' (#3677 moved this generator to fb-cc).
+# `molecule.py`, fb-steps'.
 STEPS_DATA = ROOT / "steps" / "tests" / "data"
 
 import numpy as np  # noqa: E402

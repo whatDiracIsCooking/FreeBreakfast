@@ -1,5 +1,5 @@
-"""A build tree configured by a C++ compiler that is gone or has changed
-(#1333): lib.sh's build_tree_compiler_drift, cross-backend-check.sh's fresh
+"""A build tree configured by a C++ compiler that is gone or has changed:
+lib.sh's build_tree_compiler_drift, cross-backend-check.sh's fresh
 reconfigure, and doctor's warning. The trees are
 faked -- a CMakeCache.txt and a CMakeFiles/<ver>/CMakeCXXCompiler.cmake --
 and the compiler is a script that reports a version, so nothing here needs
@@ -29,7 +29,7 @@ _SPEC.loader.exec_module(gates)
 
 def _env(**extra: str) -> dict[str, str]:
     # Without the caller's GIT_*: lib.sh runs git at source time, and a
-    # pre-push hook exports GIT_DIR (#694).
+    # pre-push hook exports GIT_DIR.
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }
@@ -132,7 +132,7 @@ def test_an_unconfigured_tree_is_not_drift(tmp_path: Path) -> None:
 def test_cross_backend_check_reconfigures_a_drifted_tree_fresh(
     tmp_path: Path, stale: bool
 ) -> None:
-    """cross-backend-check.sh over its own tree (#1556), drifted or
+    """cross-backend-check.sh over its own tree, drifted or
     sound. A stub cmake records each call."""
     cxx = _compiler(tmp_path, "23.1.6")
     tree = _tree(tmp_path, cxx, "20.1.8" if stale else "23.1.6")
@@ -176,7 +176,7 @@ def test_tier4_rebuilds_a_drifted_tree_from_clean(
 ) -> None:
     """build_library over a configured build-hip whose compiler reports the
     version it was configured by: its libc++ manifest gone, as a release bump
-    leaves it (#1571), or still there."""
+    leaves it, or still there."""
     cxx = _compiler(tmp_path, "23.1.8")
     manifest = tmp_path / "llvm-23.1.8" / "lib" / "libc++.modules.json"
     if not stale:
@@ -263,8 +263,8 @@ def test_doctor_names_a_drifted_tree(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("stale", [True, False])
 def test_doctor_scans_the_workspace_build_trees(tmp_path: Path, stale: bool) -> None:
-    """build-cuda, the CMake project's tree (#1377): a compiler
-    that has moved from 20.1.8 to 23.1.6 under it warns, one still at
+    """build-cuda, the CMake project's tree: a compiler
+    that went to 23.1.6 under it, configured by 20.1.8, warns, one still at
     its recorded version does not."""
     recorded = "20.1.8" if stale else "23.1.6"
 

@@ -3,7 +3,7 @@ references that read `data/basis/` through PySCF: a Mole over a basis
 (`build_mol`), one element's shells out of a Basis Set Exchange document
 (`basis_from_bse`), and a packed symmetric matrix (`PackedSymmetric`) for
 `df_check`'s ERIs. What this module was beside them, the primitive pairs and
-aCD's screen, went with the Python generator (#2141; the tag
+aCD's screen, went with the Python generator (the tag
 `cpp-final:tools/atomic_cd` keeps it).
 
 CONVENTION. Spherical AOs, every primitive normalized (PySCF's own).

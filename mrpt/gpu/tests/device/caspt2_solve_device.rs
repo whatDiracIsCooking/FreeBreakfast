@@ -93,9 +93,9 @@ fn solved(
     )
 }
 
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 1.9 s alone
-/// on the GH200, against the bar's 1.5 s;
-/// [`zeroed_couplings_are_the_uncoupled_sum`] is its fast representative.
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): over the bar's
+/// 1.5 s alone on the GH200; [`zeroed_couplings_are_the_uncoupled_sum`]
+/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn coupled_totals_match_the_oracle() {

@@ -26,7 +26,7 @@ fn check(stem: &str, xyz: &str, basis_name: &str) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): water's T in STO-3G against PySCF"
+    ignore = "miri: over 60 s interpreted: water's T in STO-3G against PySCF"
 )]
 fn water_in_sto_3g_matches_pyscf() {
     check("h2o_sto-3g", "h2o.xyz", "sto-3g");
@@ -35,7 +35,7 @@ fn water_in_sto_3g_matches_pyscf() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): water's T in cc-pVDZ against PySCF"
+    ignore = "miri: over 60 s interpreted: water's T in cc-pVDZ against PySCF"
 )]
 fn water_in_cc_pvdz_matches_pyscf() {
     check("h2o_cc-pvdz", "h2o.xyz", "cc-pvdz");
@@ -44,7 +44,7 @@ fn water_in_cc_pvdz_matches_pyscf() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): CO's T in cc-pVTZ against PySCF"
+    ignore = "miri: over 60 s interpreted: CO's T in cc-pVTZ against PySCF"
 )]
 fn carbon_monoxide_in_cc_pvtz_matches_pyscf() {
     check("co_cc-pvtz", "co.xyz", "cc-pvtz");
@@ -55,7 +55,7 @@ fn carbon_monoxide_in_cc_pvtz_matches_pyscf() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): T on one thread and on eight"
+    ignore = "miri: over 60 s interpreted: T on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = basis("co.xyz", "cc-pvtz");

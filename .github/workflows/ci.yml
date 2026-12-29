@@ -238,8 +238,8 @@ jobs:
           enable-cache: true
           python-version: "3.12"
       # The `numeric` group (numpy alone) too, so the cases that check a
-      # formula or a written tensor in numpy run here instead of skipping
-      # (#2812). Not `tools`: PySCF and block2 are heavy wheels, and the
+      # formula or a written tensor in numpy run here instead of skipping.
+      # Not `tools`: PySCF and block2 are heavy wheels, and the
       # cases that need them have the nightly for their home
       # (docs/testing.md "Gates").
       - run: uv sync --frozen --group numeric

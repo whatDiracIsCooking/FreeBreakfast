@@ -157,7 +157,7 @@ fn same_l_overlap(a: &Shell, b: &Shell) -> f64 {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+    ignore = "miri: over 60 s interpreted: an atomic SCF or an acCD contraction"
 )]
 fn atom_block_matches_pyscf_atom_sph_average_rhf() {
     let atoms = REFERENCE["atoms"].as_array().unwrap();

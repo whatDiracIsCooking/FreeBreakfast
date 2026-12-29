@@ -37,7 +37,7 @@ static RISE: Line = Line(AtomicUsize::new(0));
 /// which its prefetcher pairs): `LIVE` is written by every allocation on
 /// every thread, and `LOW` and `RISE`, read by every one and seldom
 /// written, would otherwise share its line and miss on each of its
-/// writes (#4435).
+/// writes.
 #[repr(align(128))]
 struct Line(AtomicUsize);
 
@@ -93,13 +93,13 @@ impl AllocationRecord {
     }
 
     /// Measure and fail nothing, for the rest of the process: the step
-    /// wrapper no longer fails a step whose body or `write` made one
+    /// wrapper then fails no step whose body or `write` made one
     /// allocation past [`RECORD_THRESHOLD`], and an execute's peak heap
     /// growth is still the table's unbudgeted line
     /// ([`Ledger::measure_execute`](crate::budget::Ledger::measure_execute)).
     /// The `fbf` binary calls it first thing, so a run past the
     /// small-scratch policy the test tiers hold still finishes, its growth
-    /// measured; [`watch`](Self::watch) reports as before. A step that
+    /// measured; [`watch`](Self::watch) reports all the same. A step that
     /// makes 2 MiB on the plain heap, which fails a test binary's execute
     /// (`steps/tests/host/steps_host.rs`), runs, and its growth is the line:
     ///
@@ -173,10 +173,9 @@ impl AllocationRecord {
         // another thread frees meanwhile.
         // `LOW` and `RISE` are read first and written only where this
         // allocation moves them, which few do: a read-modify-write on
-        // every allocation of every thread contends for their line:
-        // gly5's `hessian_shell`, a host pool's many small allocations,
-        // ran 1.04 s before the record was installed and 1.58 s after
-        // (#4435).
+        // every allocation of every thread contends for their line,
+        // and a host pool's many small allocations (`hessian_shell`'s) run
+        // half as long again.
         let before = LIVE.0.fetch_add(grown, Ordering::Relaxed);
         let mut low = LOW.0.load(Ordering::Relaxed);
         if before < low {

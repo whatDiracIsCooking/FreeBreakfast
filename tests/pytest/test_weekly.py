@@ -39,7 +39,7 @@ ni = _load("devtools_nightly_issue_for_weekly", _ROOT / "devtools" / "nightly_is
 
 @pytest.fixture(autouse=True)
 def _no_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The pre-push hook exports GIT_DIR and PRE_COMMIT_* (#694).
+    # The pre-push hook exports GIT_DIR and PRE_COMMIT_*.
     for name in list(os.environ):
         if name.startswith(("GIT_", "PRE_COMMIT")):
             monkeypatch.delenv(name)
@@ -116,7 +116,7 @@ def test_the_runner_is_cargos_for_the_host_triple_with_the_exit_code() -> None:
 
 def test_the_runner_bounds_the_launches_memcheck_holds_unsynchronized() -> None:
     # Unbounded, memcheck's records of a stream's unsynchronized launches
-    # outgrew the card and it stopped tracking launches (#3943).
+    # outgrew the card and it stopped tracking launches.
     env = gates.runner_env("/cs", "x86_64-unknown-linux-gnu")
     cmd = env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER"].split()
     at = cmd.index("--force-synchronization-limit")
@@ -327,7 +327,7 @@ def test_lost_coverage_fails_the_leg_apart_from_memory_errors(
 ) -> None:
     # A binary that prints one Internal Sanitizer Error and no memory error:
     # the sanitizer's ERROR SUMMARY counts it, the leg reports it as lost
-    # coverage and fails, and names no memory error (#3943).
+    # coverage and fails, and names no memory error.
     monkeypatch.setenv("FAKE_MEMCHECK_INTERNAL", "1")
     got = gates.weekly_memcheck("weekly", _CFG, "default", "4", tmp_path / "w.log")
     assert got.rc == 1
@@ -1373,7 +1373,7 @@ def test_the_units_verify(tmp_path: Path) -> None:
     assert proc.returncode == 0 and not ours, proc.stderr
 
 
-# --- each leg under its deadline (#3912) ---------------------------------------
+# --- each leg under its deadline ---------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -1400,7 +1400,7 @@ def test_the_units_verify(tmp_path: Path) -> None:
             "`cargo test`, its last line: Compiling fb-io v0",
         ),
         # A merged doc-test binary's standalone block, after its first
-        # result line (#4079).
+        # result line.
         (
             "   Doc-tests fb_core_gpu\nrunning 2 tests\n"
             "test src/a.rs - a (line 3) ... ok\n"
@@ -1553,7 +1553,7 @@ def test_a_daemon_holding_the_pipe_does_not_hold_the_command(tmp_path: Path) -> 
     assert deadline.running is None and time.monotonic() - start < 4
 
 
-# --- the week under its own deadline (#3912) -----------------------------------
+# --- the week under its own deadline -----------------------------------
 
 _HANG = (
     "import sys, time\n"
@@ -1598,8 +1598,8 @@ def test_outside_a_leg_the_cards_wait_has_no_end() -> None:
 def test_a_week_that_waits_out_its_deadline_on_the_card_still_writes_its_summary(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # The week of 2026-12-27 waited 3 h 44 on the nightly's card; a wait
-    # with no end would meet the service's backstop with nothing written.
+    # A week can wait hours on the nightly's card; a wait with no end
+    # would meet the service's backstop with nothing written.
     ran: list[str] = []
 
     def memcheck(*a):

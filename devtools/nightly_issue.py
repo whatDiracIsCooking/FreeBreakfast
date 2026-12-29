@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The nightly's GitHub issue (#986; docs/testing.md "The nightly").
+"""The nightly's GitHub issue (docs/testing.md "The nightly").
 
 A failed night opens an issue labelled LABEL, creating the label when the
 repository has none, or comments on the open one with the same title, so a

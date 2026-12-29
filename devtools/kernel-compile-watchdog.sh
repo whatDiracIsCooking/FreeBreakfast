@@ -30,7 +30,7 @@
 # The command is run DIRECTLY, not through ninja, because ninja would go
 # through the compiler launcher, devtools/gpu-object-cache.sh, and with it
 # warm a deleted object comes back as a ~0.3s cache hit, which is the opposite
-# of a measurement (#838). compile_commands.json carries the bare compiler
+# of a measurement. compile_commands.json carries the bare compiler
 # line, no launcher, so the cache is not read, not written, and left exactly
 # as it was. (An empty BUILD_OBJECT_CACHE_DIR would also miss, but still times
 # the object cache's include scan.) Each object's prerequisites -- ninja's implicit and order-only
@@ -154,7 +154,7 @@ built=preset=$preset
 # <object>" lines. Sorted ONCE into a file and read back with awk, never
 # `sort | head`: under pipefail, head closing the pipe early kills sort with
 # SIGPIPE once the list outgrows a pipe buffer, and the script then exited
-# 141 with no summary at all (#838).
+# 141 with no summary at all.
 summarize() {
   local results=$1 sorted n over total worst
   sorted=$(mktemp)
@@ -225,7 +225,7 @@ fi
 # pattern is matched against the object's path and against its source
 # file's, from compile_commands.json, so the source path a user types
 # (integrals/kernels/eri/...) selects its object, which lives under
-# CMakeFiles/<target>.dir/ instead (#2363). An emitted unit is compiled from
+# CMakeFiles/<target>.dir/ instead. An emitted unit is compiled from
 # its generation cache entry, `<cache>/<sha256>/integrals/kernels/...`, and
 # its source path is the one relative to that entry: the path the manifest
 # lists. Any other is relative to the repository root when under it. Neither

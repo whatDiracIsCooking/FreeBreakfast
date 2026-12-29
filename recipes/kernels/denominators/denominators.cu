@@ -1,11 +1,9 @@
-// Amplitudes' division by their orbital-energy denominators, a
-// perturbative or Jacobi step's, and their launch wrappers
-// (denominators.h). Ported from the CCSD prototype's
-// experimental/ccsd/ccsd.cu by way of the coupled-cluster library, its parallel_for functors turned into kernels
-// of one thread an amplitude at kFourWarps, and its one array of every
-// orbital's energy into the active occupied and the virtual ones apart, so
-// a frozen core is a pointer past it. One source for both backends -- nvcc
-// under CUDA, clang -x hip under HIP.
+// Amplitudes' division by their orbital-energy denominators, a perturbative
+// or Jacobi step's, and their launch wrappers
+// (denominators.h): kernels of one thread an amplitude at kFourWarps, and the
+// energies in two arrays, the active occupied and the virtual ones apart, so a
+// frozen core is a pointer past it. One source for both backends -- nvcc under
+// CUDA, clang -x hip under HIP.
 //
 // Under denominators.h's extern "C", enqueue-only launch wrappers
 // (docs/gpu_layer.md, "From bridge to C ABI"), so the status is the C ABI's

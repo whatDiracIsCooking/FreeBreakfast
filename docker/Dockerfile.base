@@ -68,7 +68,7 @@
 # script each one drives.
 #
 # LLVM_RELEASE AND ROCM_VERSION ARE ONE DECISION, which is the thing to know
-# before changing either. wwr#307 is where it was measured; this tree inherits
+# before changing either. WarpWraps measured it; this tree inherits
 # the pairing through the deps/WarpWraps pin:
 #
 #   * clang 23 goes with ROCm >= 7.9, and clang <= 22 with ROCm <= 7.2.4.
@@ -86,7 +86,7 @@
 #     what makes CUDA 13's "clang version must be less than 21" bound in
 #     crt/host_config.h unreachable, and lets one image serve both backends.
 #
-# CLANG COMES FROM A RELEASE TARBALL, NOT apt.llvm.org (#1571). That channel
+# CLANG COMES FROM A RELEASE TARBALL, NOT apt.llvm.org. That channel
 # holds one build, a daily snapshot each new day replaces, so an apt pin 404s
 # within a day and an unpinned install is a different compiler on every cold
 # build. A release asset is permanent and its hash is checked here.
@@ -274,12 +274,12 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 COPY --link --from=llvm /usr/lib/llvm-${LLVM_RELEASE} /usr/lib/llvm-${LLVM_RELEASE}
 
 # lld IS LOAD-BEARING, and only for the HIP backend: a `-x hip` compile ends in
-# an amdgcn device link that spawns its linker as a bare name. This tree used to
-# borrow ROCm's by passing `-B<rocm>/llvm/bin`, which also routed the link
-# through ROCm's own clang-linker-wrapper -- an older LLVM being handed the
-# bitcode THIS clang produced, which at the 10.0.0 pin dies on "Invalid summary
-# version 14". Shipping our own keeps every step on one LLVM; reading ROCm's
-# device bitcode is the other half, and that direction works.
+# an amdgcn device link that spawns its linker as a bare name.
+# Borrowing ROCm's by `-B<rocm>/llvm/bin` also routes the link through ROCm's
+# own clang-linker-wrapper -- an older LLVM being handed the bitcode THIS clang
+# produced, which at the 10.0.0 pin dies on "Invalid summary version 14".
+# Shipping our own keeps every step on one LLVM; reading ROCm's device bitcode
+# is the other half, and that direction works.
 #
 # THE PREFIX'S bin/ IS ON PATH, and nothing is linked into /usr/bin.
 # clang-scan-deps, CMake's module scanner, looks for libc++'s headers beside

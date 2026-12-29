@@ -195,7 +195,7 @@ fn check(integral: Integral, name: &str) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): S's Hessian against its gradient's central difference"
+    ignore = "miri: over 60 s interpreted: S's Hessian against its gradient's central difference"
 )]
 fn the_overlap_hessian_is_the_gradients_central_difference() {
     for name in SETS {
@@ -206,7 +206,7 @@ fn the_overlap_hessian_is_the_gradients_central_difference() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): T's Hessian against its gradient's central difference"
+    ignore = "miri: over 60 s interpreted: T's Hessian against its gradient's central difference"
 )]
 fn the_kinetic_hessian_is_the_gradients_central_difference() {
     for name in SETS {
@@ -217,7 +217,7 @@ fn the_kinetic_hessian_is_the_gradients_central_difference() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): V's Hessian against its gradient's central difference"
+    ignore = "miri: over 60 s interpreted: V's Hessian against its gradient's central difference"
 )]
 fn the_potential_hessian_is_the_gradients_central_difference() {
     check(Integral::V, SETS[0]);
@@ -231,7 +231,7 @@ fn the_potential_hessian_is_the_gradients_central_difference() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): V's cc-pVTZ Hessian against its gradient's central difference"
+    ignore = "miri: over 60 s interpreted: V's cc-pVTZ Hessian against its gradient's central difference"
 )]
 fn the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz() {
     if fast_tests() {
@@ -294,7 +294,7 @@ fn writes_the_difference_references() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): each Hessian on one thread and on eight"
+    ignore = "miri: over 60 s interpreted: each Hessian on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
     let m = skew_water();

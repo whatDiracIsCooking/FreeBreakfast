@@ -15,8 +15,8 @@ E(x, lambda) over a Coulomb-metric fit at geometry x along the symmetric
 roots (V e^A)[:, :nroots] over an orthonormal basis V of the singlet CI
 space. The parameters lambda are the non-redundant orbital rotations, the
 root-complement CI rotations and Theta, the rotations among the roots, for
-each pair whose weights differ past 1e-8 of the larger (#3083's
-`rotating_pairs` rule); a pair whose weights agree is no parameter and gets
+each pair whose weights differ past 1e-8 of the larger (the
+gradient's `rotating_pairs` rule); a pair whose weights agree is no parameter and gets
 the page's eliminated term. Every fixed-parameter quantity (E_xy and its
 pieces, I^x, the CP right-hand sides) is a closed formula over PySCF's
 analytic first and second derivative integrals; the parameter Hessians
@@ -25,7 +25,7 @@ differenced to sixth order, and the third-derivative action T(z, ., .) is
 the closed form of cpp-final:src/mcscf/third_derivative (`ThirdDerivative`),
 held against a mixed sixth-order difference of the exact gradient to that
 difference's own error estimate. The difference alone left one root's
-asymmetry at 1.12e-10 of max |H|, past the bar (#3143).
+asymmetry at 1.12e-10 of max |H|, past the bar.
 
 The store forms: the explicit two-electron pass at the Lagrangian's
 densities is the gradient's store and Coulomb pairs
@@ -58,9 +58,9 @@ Cases:
    (A + G W' G^T) lambda^x = -d_x F by Woodbury from Y = A^-1 G.
 
 STO-3G, not the gradient prototype's cc-pVDZ, for H2CO: the smallest basis
-that tests every term. At 6-31G one dynamic case took 528 s, its 48
-re-solves each a dense A over 144 parameters (2.5e-10 against the bar, the
-same terms); STO-3G keeps the whole run near ten minutes.
+that tests every term. At 6-31G each of a dynamic case's 48 re-solves is a
+dense A over 144 parameters, for the same terms; STO-3G keeps the whole run
+near ten minutes.
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/casscf_hessian_prototype.py
@@ -75,7 +75,7 @@ about ten seconds:
         tools/emit/casscf_hessian_prototype.py --fixture
 
 With `--z-terms` it writes `mcscf/gpu/tests/data/sa_terms_one_root.json`
-(Z_TERMS, #3347; `--z-terms <path>` elsewhere), in about ten seconds: at
+(Z_TERMS; `--z-terms <path>` elsewhere), in about ten seconds: at
 casscf_hessian.json's one-root water, a seeded Z and three columns Lambda,
 and the three places Z meets the CASSCF gradient as mixed differences of
 Z . g along the displaced Lowdin path, which fb-mcscf's
@@ -139,7 +139,7 @@ FIXTURE_COMMAND = (
     "OMP_NUM_THREADS=8 uv run --frozen --group tools python "
     "tools/emit/casscf_hessian_prototype.py --fixture"
 )
-# The z terms at one root (#3347): casscf_hessian.json's one-root case, a
+# The z terms at one root: casscf_hessian.json's one-root case, a
 # seeded Z and Z_COLUMNS columns Lambda, elements up to Z_SCALE, and the
 # mixed differences of Z . g at Z_STEP (bohr, and along the columns), each
 # error estimate under a tenth of the device's 1e-7 bar.
@@ -154,7 +154,7 @@ Z_COLUMNS = 3
 Z_SCALE = 0.1
 Z_STEP = 4e-3
 Z_ESTIMATE = 1e-8
-# The zeta term's references (#4067): casscf_hessian.json's SA2 and SA3
+# The zeta term's references: casscf_hessian.json's SA2 and SA3
 # equal-weight water, every pair a zeta pair, a seeded zeta and
 # ZETA_COLUMNS columns at Z_SCALE, the mixed differences of T at ZETA_STEP,
 # each estimate under a tenth of the device's 1e-7 bar and each block's
@@ -193,8 +193,8 @@ CASES = [
     {"name": "dynamic beta 10", **H2CO, "beta": 10.0, "roots": [0]},
 ]
 
-# #3083's rotating_pairs rule: a pair rotates when its weights differ past
-# this fraction of the larger.
+# The gradient's rotating_pairs rule: a pair rotates when its weights
+# differ past this fraction of the larger.
 PAIR_EQUAL = 1e-8
 POLISH_GRADIENT = 1e-12
 RELAX_GRADIENT = 1e-11
@@ -454,7 +454,7 @@ def singlet_count(norb, nelec):
 
 
 def rotating(weights):
-    """#3083's rule: the pairs r < s whose weights differ past PAIR_EQUAL of
+    """The gradient's rule: the pairs r < s whose weights differ past PAIR_EQUAL of
     the larger rotate (Theta is a parameter); the rest are eliminated."""
     n = len(weights)
     out, equal = [], []
@@ -474,8 +474,8 @@ class Model:
         self.thetas, self.equal_pairs = rotating(self.weights)
         if every:
             # Every pair's Theta a parameter, the equal pairs' too, in
-            # (r, s) order (`ThirdDerivative::with_rotations` at `Every`,
-            # #4001; casscf_stretched_reference.py's `Model(every=True)`).
+            # (r, s) order (`ThirdDerivative::with_rotations` at `Every`;
+            # casscf_stretched_reference.py's `Model(every=True)`).
             self.thetas, self.equal_pairs = sorted(self.thetas + self.equal_pairs), []
         self.nmo = nmo
         self.ncas, self.nelecas = case["ncas"], tuple(case["nelecas"])
@@ -1786,7 +1786,7 @@ def check_roots(solver, ref, a, results):
     return ok
 
 
-# --- the z terms at one root: Z.g's differences (#3347) ---------------------
+# --- the z terms at one root: Z.g's differences ---------------------
 
 
 def z_basis(model, roots):
@@ -1979,7 +1979,7 @@ def write_z_terms(path=Z_TERMS):
     return True
 
 
-# --- the zeta term: T = sum zeta_sr <c_s|H|c_r>'s differences (#4067) ------
+# --- the zeta term: T = sum zeta_sr <c_s|H|c_r>'s differences ------
 
 
 def zeta_case(name, rng):

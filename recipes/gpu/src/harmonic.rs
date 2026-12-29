@@ -284,7 +284,7 @@ impl Harmonic {
         )?;
         gpu.syevd(n, &mut d_h, &mut d_values, &mut d_work, &mut d_info)?;
         // Each eigenvector's sign by the recipes' convention, not syevd's,
-        // which follows round-off from run to run (#2994), before anything
+        // which follows round-off from run to run, before anything
         // reads V.
         orient_columns(gpu, ni, ni, &mut d_h, ni)?;
         // W = Qᵀ V, k × n.

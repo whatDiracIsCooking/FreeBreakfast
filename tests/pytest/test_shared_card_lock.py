@@ -1,4 +1,4 @@
-"""The card lock shared with FelizJueves (#2342): GPU_LOCK_PATH, FJ's own
+"""The card lock shared with FelizJueves: GPU_LOCK_PATH, FJ's own
 `/tmp/fj-gpu-{backend}.{index}.lock`, taken by lib.sh's with_gpu_card and
 test.py's Card beside GPU_LOCK_DIR's files.
 
@@ -39,7 +39,7 @@ _CARD_ENV = (
 
 
 def _env(**extra: str) -> dict[str, str]:
-    # Without the caller's GIT_* (a pre-push hook exports GIT_DIR, #694) or
+    # Without the caller's GIT_* (a pre-push hook exports GIT_DIR) or
     # card selection, which would move {index}.
     env = {
         k: v

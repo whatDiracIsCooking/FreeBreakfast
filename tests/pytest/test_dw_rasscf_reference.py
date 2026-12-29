@@ -1,5 +1,5 @@
 """tools/emit/dw_rasscf_reference.py and
-mcscf/gpu/tests/data/dw_rasscf_df.json (#3479, docs/rasscf.md "Dynamic
+mcscf/gpu/tests/data/dw_rasscf_df.json (docs/rasscf.md "Dynamic
 weights", "The references" and "The bars"): the dynamically weighted DF
 RASSCF of rasscf_df.json's two-singlet ammonia at beta = 3 Eh^-1, held
 with the standard library alone to its case, its recorded bars and

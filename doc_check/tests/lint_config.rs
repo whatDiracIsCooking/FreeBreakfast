@@ -374,10 +374,7 @@ fn unresolved(config: &toml::Table, file: &str, crates: &Crates) -> Vec<String> 
 /// Clippy drops a `disallowed-*` entry whose path names nothing, silently:
 /// a crate renamed under a ban switches it off with no warning.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn every_banned_path_names_an_item() {
     let crates = crates();
     let files = clippy_tomls();
@@ -395,10 +392,7 @@ fn every_banned_path_names_an_item() {
 /// The negative control: a `clippy.toml` naming what does not exist, a
 /// renamed crate, module, type, method, function or std item, fails.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_banned_path_naming_nothing_is_found() {
     let fake: toml::Table = r#"
         disallowed-methods = [

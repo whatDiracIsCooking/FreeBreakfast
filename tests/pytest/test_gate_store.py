@@ -1,4 +1,4 @@
-"""The push gate's store of passes (#3615, docs/testing.md "Gates"): each
+"""The push gate's store of passes (docs/testing.md "Gates"): each
 crate's key over a scratch repository, which moves with its closure, the
 lockfile and a kernel source and holds for an unrelated crate; tier 4 over
 test_test_py's stand-in cargo, which stores a pass and nothing else, and
@@ -31,7 +31,7 @@ def _load(name: str, path: Path):
 harness = _load("test_test_py_for_gate_store", _ROOT / "tests/pytest/test_test_py.py")
 gates = harness.gates
 
-# Without the caller's GIT_*: the pre-push hook exports GIT_DIR (#694).
+# Without the caller's GIT_*: the pre-push hook exports GIT_DIR.
 _ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))}
 _CONTEXT = {"backend": "cuda", "card": "NVIDIA GeForce RTX 3080", "driver": "580"}
 
@@ -260,7 +260,7 @@ def test_a_pass_is_stored_and_answers_the_next_run_with_no_test(
     )
     assert "every crate answered from the store -- no test run" in out
     assert stats["cached"] == {"fb-core-wwr": entry}
-    # Its record's run (#3721): no crate ran, the one answered is named.
+    # Its record's run: no crate ran, the one answered is named.
     assert stats["tier4"] == {
         "crates": [],
         "path": "core/wwr/src/lib.rs",

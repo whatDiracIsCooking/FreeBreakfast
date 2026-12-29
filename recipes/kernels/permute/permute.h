@@ -1,6 +1,5 @@
-// The permute-add's launch wrapper, a pairwise contraction's layout step,
-// ported from the CCSD prototype's experimental/ccsd/ccsd.cu and hoisted
-// from the coupled-cluster library. permute.cu defines it; fb_recipes.h
+// The permute-add's launch wrapper, a pairwise contraction's layout step.
+// permute.cu defines it; fb_recipes.h
 // includes this, and devtools/rust-bindings.py reads it into fb-recipes.
 // Plain C: no templates, no vendor types.
 #pragma once

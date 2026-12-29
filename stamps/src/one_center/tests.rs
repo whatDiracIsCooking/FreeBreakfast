@@ -113,7 +113,7 @@ fn norms(records: &Value) -> std::collections::HashMap<Vec<u64>, f64> {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+    ignore = "miri: over 60 s interpreted: an atomic SCF or an acCD contraction"
 )]
 #[expect(
     clippy::too_many_lines,

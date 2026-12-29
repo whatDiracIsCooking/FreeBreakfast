@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/nevpt2_hessian_dw/h2co_skew_ccpvdz_sa3_dw.json, the
-dynamically weighted QD-NEVPT2 Hessian's directional references (#3343):
+dynamically weighted QD-NEVPT2 Hessian's directional references:
 the file held to its generator's schema, and every ladder recomputed from
 its recorded gradients and judged again, with the standard library alone.
 The generator runs the `fbf` binary on a card, so no test here
@@ -13,7 +13,7 @@ ladder, the noise floor 20 sigma_g (gain(h/2) + gain(h/4)) with sigma_g
 the RMS of the recorded restarts' differences, every judged ratio in
 (12.8, 19.2), every unjudged ladder settled, every error estimate under
 5e-7 hartree/bohr^2; the full Hessian symmetric within its bars; and at
-beta ~ 0 the H . v #3342's equal-weight golden's H v within the two bars.
+beta ~ 0 the H . v the equal-weight golden's H v within the two bars.
 """
 
 from __future__ import annotations

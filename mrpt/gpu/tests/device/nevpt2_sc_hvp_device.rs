@@ -145,7 +145,7 @@ pub(crate) const VARIANTS: [Variant; 5] = [
     // convergence along the directions is a few 1e-3, so their difference
     // is taken at h / 256 (the module's "The step and the bar"). Si has no
     // perturber past the guard here; a direction populates it at second
-    // order, the empty perturbers' (#3458).
+    // order, the empty perturbers'.
     Variant {
         key: "cas44_casscf_mixed_fine",
         case: "n2_ccpvdz_cas44_casscf_df",

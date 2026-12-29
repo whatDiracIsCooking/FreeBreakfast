@@ -505,13 +505,13 @@ fn each_folded_table_is_refused_naming_the_propertys_table() {
     }
 }
 
-/// Every example's budget table over a dry plan, line for line as before
-/// the keys moved (`steps/tests/data/dry/<example>.budget.txt`, one file
-/// an example, written from main at c5f04cd1 with each example in its
-/// spelling then): the same steps at the same lengths, the `host:` line,
-/// which reads the machine's free memory, left out. A budget file no
-/// example writes is stale. `FB_WRITE_DRY_BUDGETS=1` writes the files
-/// instead, and removes the stale ones.
+/// Every example's budget table over a dry plan, line for line the recorded one
+/// (`steps/tests/data/dry/<example>.budget.txt`, one file an example,
+/// written from main at c5f04cd1 with each example in its spelling
+/// then): the same steps at the same lengths, the `host:` line, which
+/// reads the machine's free memory, left out. A budget file no example
+/// writes is stale. `FB_WRITE_DRY_BUDGETS=1` writes the files instead,
+/// and removes the stale ones.
 #[test]
 fn every_examples_dry_budget_is_as_before() {
     let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

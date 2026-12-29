@@ -10,10 +10,10 @@
 # two trivial layers after it, and nothing else.
 #
 # WHY THIS EXISTS AT ALL -- the drift it ends
-# This replaces ghcr.io/anthropics/devcontainer-features/claude-code, which the
-# three devcontainer.json files used to declare. That feature's install.sh runs
-# a bare, UNPINNED `npm install -g @anthropic-ai/claude-code`, so the version
-# baked into an image is "whatever the registry had when that layer was first
+# This replaces ghcr.io/anthropics/devcontainer-features/claude-code, which a
+# devcontainer.json can declare. That feature's install.sh runs a bare,
+# UNPINNED `npm install -g @anthropic-ai/claude-code`, so the version baked
+# into an image is "whatever the registry had when that layer was first
 # built". Three things then freeze it there:
 #
 #   1. the feature's content never changes, so its layer is a permanent cache
@@ -48,7 +48,7 @@ install -d -m 0755 /etc/apt/keyrings
 # overwrite, opens /dev/tty to ask, and dies with `cannot open '/dev/tty'` in a
 # build that has none. The cuda and hip images never see it -- they come off
 # base, where the file is absent -- so the breakage lands on `combined` alone,
-# and only once this layer is no longer cached.
+# and only once this layer is rebuilt.
 curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
   | gpg --batch --yes --dearmor -o /etc/apt/keyrings/nodesource.gpg
 echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] \
@@ -59,7 +59,7 @@ apt-get install -y --no-install-recommends nodejs
 rm -rf /var/lib/apt/lists/*
 
 # The nodesource deb sets prefix=/usr, so claude lands at /usr/bin/claude --
-# exactly where the feature used to put it, which is what keeps
+# exactly where the feature would put it, which is what keeps
 # seed-claude-config.sh's note about installMethod describing this image.
 prefix=$(npm prefix -g)
 if [ "$prefix" != /usr ]; then

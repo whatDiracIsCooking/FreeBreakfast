@@ -249,7 +249,7 @@ fn contract_matrices(x: &[f64], m: &[f64]) -> Vec<f64> {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the store's contractions against the contracted forms"
+    ignore = "miri: over 60 s interpreted: the store's contractions against the contracted forms"
 )]
 fn the_store_contracts_to_the_contracted_forms() {
     let m = skew_water();
@@ -365,7 +365,7 @@ fn blocks_are_the_difference((key, m, name): (&str, Molecule, &str)) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the store's blocks against a central difference"
+    ignore = "miri: over 60 s interpreted: the store's blocks against a central difference"
 )]
 fn the_blocks_are_the_derivative_matrices_central_difference() {
     let [_, ammonia] = cases();
@@ -379,7 +379,7 @@ fn the_blocks_are_the_derivative_matrices_central_difference() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the store's blocks against a central difference"
+    ignore = "miri: over 60 s interpreted: the store's blocks against a central difference"
 )]
 fn the_waters_blocks_are_the_derivative_matrices_central_difference() {
     if fast_tests() {
@@ -454,7 +454,7 @@ fn writes_the_difference_references() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): V's map on a stretched water dimer"
+    ignore = "miri: over 60 s interpreted: V's map on a stretched water dimer"
 )]
 fn the_map_moves_the_hessian_by_at_most_its_dropped_bound() {
     let dimer = stretched_dimer();
@@ -493,7 +493,7 @@ fn the_map_moves_the_hessian_by_at_most_its_dropped_bound() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the store on one thread and on eight"
+    ignore = "miri: over 60 s interpreted: the store on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
     let m = skew_water();
@@ -561,7 +561,7 @@ fn run_at_a_time((label, m, set): (&str, Molecule, &str)) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the store a run at a time"
+    ignore = "miri: over 60 s interpreted: the store a run at a time"
 )]
 fn a_run_at_a_time_is_the_whole_stores_contraction() {
     let [_, ammonia] = cases();
@@ -575,7 +575,7 @@ fn a_run_at_a_time_is_the_whole_stores_contraction() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the store a run at a time"
+    ignore = "miri: over 60 s interpreted: the store a run at a time"
 )]
 fn the_waters_run_at_a_time_is_the_whole_stores_contraction() {
     if fast_tests() {
@@ -664,7 +664,7 @@ fn gathered_first_derivatives((key, m, set): (&str, Molecule, &str)) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the gathered first derivatives"
+    ignore = "miri: over 60 s interpreted: the gathered first derivatives"
 )]
 fn the_gathered_first_derivatives_are_the_matrices_built_directly() {
     let [_, ammonia] = cases();
@@ -677,7 +677,7 @@ fn the_gathered_first_derivatives_are_the_matrices_built_directly() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the gathered first derivatives"
+    ignore = "miri: over 60 s interpreted: the gathered first derivatives"
 )]
 fn the_waters_gathered_first_derivatives_are_the_matrices_built_directly() {
     if fast_tests() {
@@ -690,10 +690,7 @@ fn the_waters_gathered_first_derivatives_are_the_matrices_built_directly() {
 /// `M¹` by shell pair, gathered, against the matrices built directly:
 /// bitwise the same, each block the same arithmetic.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): M¹ by shell pair"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: M¹ by shell pair")]
 fn the_gathered_metric_derivative_is_the_one_built_directly() {
     let m = skew_water();
     let aux = fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit")
@@ -726,7 +723,7 @@ fn the_gathered_metric_derivative_is_the_one_built_directly() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): V's first derivatives' map"
+    ignore = "miri: over 60 s interpreted: V's first derivatives' map"
 )]
 fn the_map_moves_a_gathered_first_derivative_by_at_most_its_dropped_bound() {
     let dimer = stretched_dimer();
@@ -841,7 +838,7 @@ fn first_derivatives_contract(keys: &[&str]) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-08): the first derivatives' contractions"
+    ignore = "miri: over 60 s interpreted: the first derivatives' contractions"
 )]
 fn the_first_derivatives_contract_to_the_gradients_contracted_forms() {
     first_derivatives_contract(&["water cc-pvdz", "ammonia sto-3g"]);
@@ -854,7 +851,7 @@ fn the_first_derivatives_contract_to_the_gradients_contracted_forms() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-08): the first derivatives' contractions"
+    ignore = "miri: over 60 s interpreted: the first derivatives' contractions"
 )]
 fn the_first_derivatives_in_cc_pvtz_contract_to_the_gradients_contracted_forms() {
     if fast_tests() {
@@ -874,10 +871,7 @@ fn the_first_derivatives_in_cc_pvtz_contract_to_the_gradients_contracted_forms()
 /// `the_map_moves_a_gathered_first_derivative_by_at_most_its_dropped_bound`
 /// is its family's representative.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-08): V's contraction's map"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: V's contraction's map")]
 fn the_map_moves_a_contracted_first_derivative_by_at_most_its_dropped_bound() {
     if fast_tests() {
         return;

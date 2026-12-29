@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/dw_casscf_hessian.json, the dynamically weighted
-Hessian's references (#3101): the file held to its generator's schema and
+Hessian's references: the file held to its generator's schema and
 recorded checks with the standard library alone, and (slow, the `tools`
 group) the generator rerun against the committed file.
 

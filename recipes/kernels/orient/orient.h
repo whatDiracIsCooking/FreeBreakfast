@@ -1,5 +1,5 @@
 // The column sign convention's launch wrapper: the workspace's own, with no
-// C++ ancestor (#1144). orient.cu defines it; fb_recipes.h includes this,
+// C++ ancestor. orient.cu defines it; fb_recipes.h includes this,
 // and devtools/rust_bindings.py reads it into fb-recipes. Plain C: no
 // templates, no vendor types.
 #pragma once

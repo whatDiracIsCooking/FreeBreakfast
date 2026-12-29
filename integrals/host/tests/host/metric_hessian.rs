@@ -69,7 +69,7 @@ fn aux(name: &str, m: &Molecule) -> BasisSet {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): the metric's Hessian against its gradient's central difference"
+    ignore = "miri: over 60 s interpreted: the metric's Hessian against its gradient's central difference"
 )]
 fn the_metric_hessian_is_the_gradients_central_difference() {
     let m = skew_water();
@@ -153,7 +153,7 @@ fn writes_the_difference_references() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): M1 contracted against the metric's gradient"
+    ignore = "miri: over 60 s interpreted: M1 contracted against the metric's gradient"
 )]
 fn m1_contracted_is_the_metric_gradient() {
     let m = skew_water();
@@ -211,7 +211,7 @@ fn m1_contracted_is_the_metric_gradient() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): the metric's Hessian on one thread and on eight"
+    ignore = "miri: over 60 s interpreted: the metric's Hessian on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = aux(SETS[0], &skew_water());

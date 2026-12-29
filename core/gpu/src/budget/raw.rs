@@ -318,11 +318,10 @@ pub(crate) mod live {
 }
 
 /// Ask for huge pages under a fresh heap buffer, before its pages are
-/// touched. On a 2×A100 VM, touching gly10's 7.3 GiB B by a write alone
-/// took 4.4 s at 4 KiB a page and 0.7 s with huge pages, by a one-off
-/// touch probe (`docs/memory.md`, "What the budget measured"). The advice
-/// holds only for a page first touched by a write: one read first is
-/// backed by the shared zero page and then taken 4 KiB at a time. Advice
+/// touched: the first touch of a buffer of several GiB is about six times
+/// slower at 4 KiB a page (`docs/memory.md`, "What the budget measured").
+/// The advice holds only for a page first touched by a write: one read first
+/// is backed by the shared zero page and then taken 4 KiB at a time. Advice
 /// only: where the kernel gives none the buffer is touched a small page at a
 /// time.
 pub(crate) fn huge_pages(ptr: *mut u8, bytes: usize) {

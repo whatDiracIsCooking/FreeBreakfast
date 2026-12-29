@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/dw_qd_nevpt2/dw_casscf_root_gradients.json, each
-dynamically weighted CASSCF root's d . grad E_s (#4229): the file held to
+dynamically weighted CASSCF root's d . grad E_s: the file held to
 its generator's schema and to its source, `dw_qd_nevpt2.json`, with the
 standard library alone. The file is a pure function of its source's
 committed root energies, so each value is taken again here from them and

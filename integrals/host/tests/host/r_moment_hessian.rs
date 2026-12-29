@@ -198,7 +198,7 @@ fn check((xyz, name, stem): (&str, &str, &str)) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): water's moment Hessians against their gradients' difference"
+    ignore = "miri: over 60 s interpreted: water's moment Hessians against their gradients' difference"
 )]
 fn water_is_the_difference_symmetric_and_moves_the_origin_back() {
     check(SYSTEMS[0]);
@@ -209,7 +209,7 @@ fn water_is_the_difference_symmetric_and_moves_the_origin_back() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): CO's moment Hessians against their gradients' difference"
+    ignore = "miri: over 60 s interpreted: CO's moment Hessians against their gradients' difference"
 )]
 fn co_is_the_difference_symmetric_and_moves_the_origin_back() {
     if fast_tests() {
@@ -268,7 +268,7 @@ fn writes_the_difference_references() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the moment Hessians on one thread and on eight"
+    ignore = "miri: over 60 s interpreted: the moment Hessians on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = basis("h2o.xyz", "cc-pvdz");

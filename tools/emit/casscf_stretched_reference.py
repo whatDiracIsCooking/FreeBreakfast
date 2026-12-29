@@ -10,7 +10,7 @@ beside them: three parts, each its own manifest.
 - `hessian`: casscf_hessian.json and its arrays, the DF-CASSCF analytic
   nuclear Hessian's per-term fixture (docs/casscf_hessian.md, "The bars"),
   carried with `cpp-final:tools/emit/casscf_hessian_reference.py`, whose
-  whole method this file is again (#3078 had cut it to the gradient), plus
+  whole method this file is, plus
   the partly equal weights (0.4, 0.4, 0.2) by the page's per-pair rule.
 - `lxl_z_fd`: each state average's root, I^x z along the one coordinate
   LXL_Z_COORDINATE as a central difference of the SA Hessian along z at
@@ -27,7 +27,7 @@ beside them: three parts, each its own manifest.
   along z at h + F r_c. Added to the manifest without touching its other
   entries (the `hessian` part runs it too).
 - `every`: the two cases with an equal pair in the parametrization with
-  every pair's Theta a parameter (#3461): a seeded random z and columns U,
+  every pair's Theta a parameter: a seeded random z and columns U,
   U^T (z . d2 g_SA) U and I^x z over every coordinate, by `third`'s and
   `lxl_z`'s constructions, added to the manifest without touching its
   other entries (the `hessian` part runs it too).
@@ -93,7 +93,7 @@ data/aux_basis: state-specific (`h2o_631g`), (0.5, 0.5), (0.7, 0.3), three
 equal, (0.5, 0.3, 0.2), and in the Hessian part (0.4, 0.4, 0.2), whose pair
 (0, 1) is eliminated and (0, 2), (1, 2) rotate (only `hessian` and
 `relaxed_fd` are written for it by the Hessian part; the `mixed_z` part
-adds each root's z at its committed point, #3894). The C++ tree's cc-pVDZ water is not
+adds each root's z at its committed point). The C++ tree's cc-pVDZ water is not
 carried.
 
 **The directional part.** H2CO CAS(4,3), cc-pVDZ / cc-pVDZ-JKFIT
@@ -189,7 +189,7 @@ HESSIAN_CASES = [
 MIXED_ARRAYS = ("hessian", "relaxed_fd")
 NCAS, NELECAS = 4, (2, 2)
 # A pair of roots rotates (Theta is a parameter) when its weights differ
-# past this fraction of the larger (#3083's `rotating_pairs`).
+# past this fraction of the larger (the gradient's `rotating_pairs`).
 ROTATING = 1e-8
 
 # The polish and every re-relaxation: Newton until no component of dE_SA /
@@ -213,7 +213,7 @@ INTEGRAL_STEP = 1e-4
 LXL_Z_COORDINATE = 4
 # I^F z's check: the field's central difference step (a.u.).
 LXF_FIELD = 1e-4
-# The `every` part (#3461): the cases with an equal pair, the seed of their
+# The `every` part: the cases with an equal pair, the seed of their
 # random z and columns U, and how many columns.
 EVERY_CASES = ("h2o_631g_sa3", "h2o_631g_sa3_mixed")
 EVERY_SEED = 3461
@@ -2302,7 +2302,7 @@ def mixed_z(out: pathlib.Path, norms) -> None:
     """Each root's multipliers z of the partly equal average (the case
     `only` writes the totals of), A z = -dE_I/dlambda over the SA
     parameters, at the committed point (`c`, `ci`) in `out`, as the
-    Hessian part writes them for the other averages (#3894). Written
+    Hessian part writes them for the other averages. Written
     beside the manifest as each root's `z_{orb,ci,theta}`, the manifest's
     other entries as they were."""
     manifest = out / f"{HESSIAN_STEM}.json"

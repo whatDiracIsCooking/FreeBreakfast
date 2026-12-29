@@ -1,5 +1,5 @@
 // What libfb_core_kernels.so sets in the process's environment at load,
-// for the vendor BLAS (#2231). blas_env.cu defines it; fb_core.h includes
+// for the vendor BLAS. blas_env.cu defines it; fb_core.h includes
 // this, and devtools/rust-bindings.py reads it into fb-core-gpu. Plain C:
 // a host query, no launch.
 #pragma once

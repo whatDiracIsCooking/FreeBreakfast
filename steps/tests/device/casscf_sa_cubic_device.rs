@@ -28,11 +28,11 @@
 //!
 //! Both are the nightly's (`docs/testing.md`, "Slow cases"): k = 2 at a
 //! nonzero z holds eight active-space builds and Fock walks a coordinate,
-//! about 20 s of the harness's water a case, and the record's two chains
-//! about 6 s on the GH200 against the bar's 1.5 s. The state-specific
-//! `casscf_cubic_device.rs`' case is the cubic chain's fast
-//! representative. `casscf_sa_cubic_directional_device.rs` holds the
-//! total against the directional reference.
+//! and it and the record's two chains are each over the bar's 1.5 s on the
+//! GH200. The state-specific `casscf_cubic_device.rs`' case is the
+//! cubic chain's fast representative.
+//! `casscf_sa_cubic_directional_device.rs` holds the total against the
+//! directional reference.
 
 #![expect(
     clippy::disallowed_macros,

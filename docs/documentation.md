@@ -138,12 +138,19 @@ Each fact has one home, and these rules say which.
   signature, fields or arguments; it names the item.
 - **`missing_docs` stays on, and one line is enough.** A doc comment that
   restates the item's name, signature, types or a contract is wrong.
-- **No issue number in a doc comment** (`///`, `//!`).
 - **History is not in the tree.** No landing section, issue ledger,
   "moved from" or "ported from" line, or C++-to-Rust table, in a page or
-  a doc comment: git and the issues hold them. A ported module's doc
+  a comment: git and the issues hold them. A ported module's doc
   comment keeps a one-line `cpp-final:<path>` citation of its source, the
   only home of a port citation.
+- **A comment says what is true now**, in every language here, and so does
+  an `ignore` or a `reason` string: no issue number, no date, no "used
+  to", "no longer", "as before" or "previously", and no past run's timing
+  or size. Keep the mechanism ("so the buffer gets a huge page") and drop
+  the measurement, unless the number is the reason for a constant:
+  `doc_check/tests/doc_history.rs` reads them all and lists such a line
+  with why. A generator whose bytes a committed reference hashes is not
+  read.
 - **A measurement lives in a dated record**, `docs/measured/<method>.md`:
   one file a method, append-only, each entry with its date, card and
   commit, and not spec. A design page keeps only a number a decision

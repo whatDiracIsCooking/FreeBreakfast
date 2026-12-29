@@ -54,7 +54,7 @@ _CHECKS = sorted(_PLANTED)
 
 def _env() -> dict[str, str]:
     # Without the caller's GIT_*: the pre-push hook exports GIT_DIR, and a
-    # `git init` under it lands on the real checkout (#694).
+    # `git init` under it lands on the real checkout.
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }

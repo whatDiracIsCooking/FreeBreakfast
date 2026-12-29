@@ -2,10 +2,10 @@
 tensor in a committed SCF's orbitals, so a phase or the iteration runs
 over it with no SCF or manager in the test.
 
-- `eom_h2o_ccpvdz_fc` (#3607): in the orbitals of `eom_ccsd_terms.json`'s
+- `eom_h2o_ccpvdz_fc`: in the orbitals of `eom_ccsd_terms.json`'s
   frozen-core water, which the EOM-CCSD phase tests read; the rest of
   this docstring is that row's.
-- `ccsd_h2o_ccpvdz` and `ccsd_nh4_ccpvdz` (#3645): in the committed run
+- `ccsd_h2o_ccpvdz` and `ccsd_nh4_ccpvdz`: in the committed run
   directory's own orbitals, unreplaced, for `tests/ccsd_device.rs`, the
   iteration against `ccsd.json`'s water (both of its frozen counts: the
   store holds every occupied orbital) and ammonium. Each writes
@@ -13,14 +13,14 @@ over it with no SCF or manager in the test.
   `<row>_orbitals.npy`, the run directory's `orbital_energies.npy` and
   `orbitals.npy` copied, and `<row>_core_hamiltonian.npy`, H as the
   binary writes it (`[core_hamiltonian] write = true`; the Λ iteration's
-  h in the orbitals is `Cᵀ H C`, #3677), and `<row>.xyz`, the run's
+  h in the orbitals is `Cᵀ H C`), and `<row>.xyz`, the run's
   geometry copied, whose nuclear repulsion the densities' energy
-  identity adds (#3678), and records in
+  identity adds, and records in
   `ccsd_mo_store.json` its run, its shapes and the run directory's
   `scf.json` energy, the E_scf the `ccsd` step adds to its correlation
   energy. Carbon monoxide's cc-pVTZ store, some 1.9 MB, is not carried:
   its case stays `fb-steps`' (`docs/testing.md`, "The steps' tests").
-- `ccsd_h2co_skew_ccpvdz` (#3676): the same, over the committed run
+- `ccsd_h2co_skew_ccpvdz`: the same, over the committed run
   directory `h2co_skew_ccpvdz`, for `tests/eom_device.rs`, the EOM-CCSD
   solve against `eom_ccsd.json`'s formaldehyde with its cores frozen at
   the CCSD iteration's amplitudes, some 1.1 MB.

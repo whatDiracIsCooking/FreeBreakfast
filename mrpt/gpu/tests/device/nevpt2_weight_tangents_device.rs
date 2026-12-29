@@ -79,7 +79,7 @@ fn the_weight_tangent_is_the_difference_of_the_weights() {
 }
 
 /// The five-point differences of w(E + s Ė) along `TAKEN`'s two
-/// directions, and w(E) the guard. Written 2026-12-15 on the host, its
+/// directions, and w(E) the guard. Written on the host, its
 /// arithmetic the card's none.
 #[test]
 fn writes_the_difference_references() {

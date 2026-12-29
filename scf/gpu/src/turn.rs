@@ -312,8 +312,8 @@ impl Tenants<'_> {
             None => closed_density(gpu, n, t.n_beta, &*self.c, &mut *self.d),
         }?;
         // Each orbital's sign by the recipes' convention, not syevd's,
-        // which follows round-off from run to run (#1144); D, formed
-        // above, has no sign to take. In range: n² fits an i32.
+        // which follows round-off from run to run; D, formed above, has
+        // no sign to take. In range: n² fits an i32.
         let ni = n as i32;
         fb_recipes::orient_columns(gpu, ni, ni, &mut *self.c, ni)
     }

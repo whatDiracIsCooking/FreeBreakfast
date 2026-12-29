@@ -1,6 +1,6 @@
 """cc/gpu/tests/data/eom_ccsd.json, the EOM-CCSD energies' generated
-references (`eom_ccsd_reference.py`, #3481; moved from `steps/tests/data/`
-by #3676, its recorded `generator` that path): the file held to its inputs,
+references (`eom_ccsd_reference.py`, its recorded `generator` a path under
+`steps/tests/data/`): the file held to its inputs,
 the SHA-256 of each file it read recomputed, its geometries to the run
 directories' XYZ files, its SCFs to theirs and the water's CCSD to
 `ccsd.json`'s, with the standard library alone; and, where PySCF is
@@ -26,7 +26,7 @@ BOHR = 0.529177210903
 # Both SCFs stop at 1e-12 Eh and a commutator of 1e-10: ten times the
 # orbitals' error, `mp2.json`'s bar (`docs/mp2.md`, "The bars").
 SCF_BAR = 1e-9
-# Both CCSDs stop at an energy change of 1e-11 Eh (#3481's acceptance).
+# Both CCSDs stop at an energy change of 1e-11 Eh.
 CCSD_BAR = 1e-10
 # A geometry read back from its XYZ file, bohr: the Angstrom's 16 digits.
 GEOMETRY_BAR = 1e-10

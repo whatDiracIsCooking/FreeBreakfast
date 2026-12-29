@@ -1,9 +1,9 @@
 """mcscf/gpu/tests/data/casscf_dipole_derivative.json, the fixed-weight
-DF-CASSCF dipole derivative's references (#3114): the file held to its
+DF-CASSCF dipole derivative's references: the file held to its
 generator's schema and recorded checks with the standard library alone
-(the skew H2CO at dynamic weights, beta = 3 and 10, among them: #3298),
+(the skew H2CO at dynamic weights, beta = 3 and 10, among them),
 and (slow, the `tools` group) one case of each gradient's machinery
-rerun against the committed file (#3572). The whole regeneration, about
+rerun against the committed file. The whole regeneration, about
 an hour at eight threads, is the generator's own command, run by hand.
 
 Per case: R0 is the Hessian fixture's (its energies to 1e-9); per root the

@@ -79,7 +79,7 @@ STO-3G / cc-pVDZ-JKFIT, SA-2 CAS(4,3), root 0 at sech^2 weights, beta = 3
 and 10 (`DW_CASES`), converged by that file's `solve_case` to |F| under
 1e-12 and written with the arrays (C in the tree's AO order and
 normalization, the roots signed). STO-3G, not dw_casscf_hessian.json's
-cc-pVDZ: there one beta's eq. dw alone took 1,300 s. Lambda^x and z by
+cc-pVDZ: there one beta's eq. dw alone costs over 20 minutes. Lambda^x and z by
 J = A + G W' G^T, b^x by eq. bdw, z^x_0 = -A^-1 b^x and z^x by the
 gradient's Woodbury step (held to the direct solve); per root D_x E_s,
 D_xy E_s (the Hessian's E_xy and the jets), D_xyz E_s (eq. a3's groups at
@@ -97,7 +97,7 @@ Woodbury step, and the W'' and W''' terms each above VISIBLE error bars at
 one beta. The point is re-converged on every run, so the arrays whose bar
 is a closed form's (W', W'', W''', D_x E_s, w^x, eq. dw's W''' term) also
 carry `solve_bar`, their move with the point inside the solve's stopping
-tolerance (`solve_spread`, #6893), which a rerun adds to `error_bar`.
+tolerance (`solve_spread`), which a rerun adds to `error_bar`.
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/casscf_cubic_prototype.py
@@ -726,7 +726,7 @@ def exyz_path(case: Case, dens_list) -> list[Est]:
 
 # How far a committed random vector may be from its seed's draw in what does
 # not depend on the CI basis: its orbital and Theta parts and each root's CI
-# norm, the unit normalization's rounding (6e-17 on aarch64, #6779).
+# norm, the unit normalization's rounding (6e-17 on aarch64).
 SEED_AGREEMENT = 1e-14
 RANDOM = ("a", "b", "c", "zeta")
 
@@ -757,7 +757,7 @@ def random_inputs(case: Case, rng, seed: int):
     """The seeded vectors a, b, c, zeta and density. A vector's CI part is
     over the roots' complement in the singlets, a basis (fixture_basis's
     SVD of singular values all one) that LAPACK picks freely, so the same
-    draw is another direction on another platform (#6779). Where the
+    draw is another direction on another platform. Where the
     committed manifest holds the case at this seed and point, each vector
     is read from it instead, over this run's basis (`vector_in`), and held
     to the draw in its basis-free parts."""
@@ -1454,7 +1454,7 @@ def dynamic_cubic(case: Case, conn) -> dict:
     }
 
 
-# The re-solve's spread (#6893). The point is re-converged on every run, to
+# The re-solve's spread. The point is re-converged on every run, to
 # max |F| < POLISH_GRADIENT, so a run's point sits within
 #   d_kappa = ||J^-1||_2 sqrt(npar) POLISH_GRADIENT
 # of the solution (F = J d_kappa to first order), and each root's energy,

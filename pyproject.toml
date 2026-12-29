@@ -24,7 +24,7 @@ dev = [
     "pytest-xdist>=3.6",
     # Every case's own timeout (`timeout` below): a hung case fails by name,
     # in the report, rather than holding the run (docs/testing.md, "The
-    # nightly", #3900).
+    # nightly").
     "pytest-timeout>=2.3",
     "ruff>=0.6",
     "pre-commit>=3.7",
@@ -107,15 +107,15 @@ tools = [
 # is kept config-free.
 testpaths = ["tests/pytest"]
 # Every pytest process's thread pools at one, before numpy or PySCF loads
-# (devtools/pytest_plugins/worker_pools.py, #3916): a plugin beside this
+# (devtools/pytest_plugins/worker_pools.py): a plugin beside this
 # config, not a conftest under tests/pytest/, so the config stays here.
 # pytest puts `pythonpath` on sys.path before it imports a `-p` plugin.
 pythonpath = ["devtools/pytest_plugins"]
 addopts = "-p worker_pools"
 # Each case's own timeout, pytest-timeout's (docs/testing.md, "The
-# nightly"): twice the slowest case that is no generator rerun (#3900).
-# A generator rerun's clock stops while it waits its turn and runs past
-# its own timeout (tests/pytest/rerun.py). By signal, never by thread: the
+# nightly"): twice the slowest case that is no generator rerun. A
+# generator rerun's clock stops while it waits its turn and runs past its
+# own timeout (tests/pytest/rerun.py). By signal, never by thread: the
 # thread method ends the process with os._exit, leaving a rerun's child.
 timeout = 1200
 timeout_method = "signal"

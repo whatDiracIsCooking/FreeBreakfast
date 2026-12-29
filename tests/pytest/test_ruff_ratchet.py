@@ -1,7 +1,7 @@
-"""The ratchet on a Python function's shape and annotations (#7299,
-docs/style.md, "A function's shape and its annotations"): a file that breaks
+"""The ratchet on a Python function's shape and annotations
+(docs/style.md, "A function's shape and its annotations"): a file that breaks
 one of these rules is an entry of `[tool.ruff.lint.per-file-ignores]` naming
-the codes it breaks, an entry whose file no longer breaks one fails, and the
+the codes it breaks, an entry whose file does not break one fails, and the
 entries only become fewer. The other families' per-file entries are
 test_ruff_config.py's.
 """
@@ -47,7 +47,7 @@ def _entries(root: Path) -> dict[str, set[str]]:
 
 def _stale(root: Path) -> list[str]:
     """The entries of `root`'s table that suppress nothing: a file that is
-    gone, and a code its file no longer breaks."""
+    gone, and a code its file does not break."""
     entries = _entries(root)
     present = [name for name in entries if (root / name).is_file()]
     broken: dict[str, set[str]] = {name: set() for name in entries}

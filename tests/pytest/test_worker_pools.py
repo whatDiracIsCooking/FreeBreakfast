@@ -1,6 +1,6 @@
 """Every pytest process runs at one thread a pool, however pytest is
 launched (devtools/pytest_plugins/worker_pools.py; docs/testing.md, "The
-generator reruns"; #3916), and a generator rerun's child keeps
+generator reruns"), and a generator rerun's child keeps
 tests/pytest/rerun.py's THREADS.
 
 Each case runs a pytest of its own over a planted case, from this tree's

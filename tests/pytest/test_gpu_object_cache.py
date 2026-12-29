@@ -1,5 +1,5 @@
 """devtools/gpu-object-cache.sh: a macro `#include` keeps a source out of the
-cache (#2205).
+cache.
 
 The launcher keys an object on its source and every local header the source
 names in a literal `#include`. `core/kernel_abi/abi.cu` names its header through a

@@ -26,12 +26,12 @@ cubic/cubic_launch.cu checks the emitted table against
 `FB_THREE_CENTER_CUBIC_MAX_MOMENTUM` and
 `FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM` (cubic/cubic.h) at compile time.
 
-Every class is emitted in FelizJueves's two-centre form (FelizJueves#789;
-tools/emit/lowstack.py's TWO_CENTRE): only the 56 components without an
+Every class is emitted in FelizJueves's two-centre form
+(tools/emit/lowstack.py's TWO_CENTRE): only the 56 components without an
 aux slot are reduced across the warp, and the scatter forms each of the
 165 as the sum of its terms by `d/dC = -(d/dA + d/dB)`, so the aux centre
 is inferred from the bra's and the sum over the atoms on an index is zero
-by construction (#2795's probe measured the form at 0.52x the
+by construction (the form costs 0.52x the
 165-component one at `<3,3,4>`; docs/cubic.md, "The kernels"). Which
 classes take the spanning windows is FelizJueves's default, `dneri3_span`:
 `<3,4,8>` and every `<4,4,*>`, whose per-item stack passes the 41,120 B

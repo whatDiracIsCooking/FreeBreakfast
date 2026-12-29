@@ -1,6 +1,6 @@
 """mcscf/gpu/tests/data/casscf_hessian.json and
 casscf_hessian_directional.json, the CASSCF Hessian's fixed-weight
-references (#3095): each file held to its generator's schema, case list
+references: each file held to its generator's schema, case list
 and recorded checks with the standard library alone, and (slow, the
 `tools` group) the generator rerun against the committed files at the bars
 of docs/casscf_hessian.md, "The bars".
@@ -69,38 +69,38 @@ ERROR_BAR = 1e-7
 # The coordinate I^x z's difference is along (the generator's).
 LXL_Z_COORDINATE = 4
 # The cases with an equal pair, which carry every pair's Theta as a
-# parameter (#3461), their seed and columns, and the generator's refusal of
-# a difference against half its step (TOL_THIRD).
+# parameter, their seed and columns, and the generator's refusal of a
+# difference against half its step (TOL_THIRD).
 EVERY_CASES = ("h2o_631g_sa3", "h2o_631g_sa3_mixed")
 EVERY_SEED = 3461
 EVERY_COLUMNS = 3
 THIRD_ESTIMATE = 1e-8
-# A regeneration's bars (#3907). Every n x n array but `relaxed_fd`, to
-# 1e-8 of its root's `hessian`'s largest element, in which it is a term: its
-# rounding is absolute, not a share of its own size (`third`'s largest is
-# 5e-3 to 5e-2 of the Hessian's), and the device tests hold each term in
-# hartree/bohr^2. The analysis, first order: every term is evaluated at the
-# solution polished to |g_SA| < POLISH_GRADIENT = 1e-12 (8.3e-13 the
-# largest recorded, the (0.5, 0.5) case's), which leaves the parameters off
-# by at most that over the least SA Hessian eigenvalue, 3.6e-3 (the same
-# case's): 2.3e-10. A term moves by its derivative in lambda, of order 1
+# A regeneration's bars. Every n x n array but `relaxed_fd`, to 1e-8 of its
+# root's `hessian`'s largest element, in which it is a term: its rounding is
+# absolute, not a share of its own size (`third`'s largest is 5e-3 to 5e-2
+# of the Hessian's), and the device tests hold each term in hartree/bohr^2.
+# The analysis, first order: every term is evaluated at the solution
+# polished to |g_SA| < POLISH_GRADIENT = 1e-12 (8.3e-13 the largest
+# recorded, the (0.5, 0.5) case's), which leaves the parameters off by at
+# most that over the least SA Hessian eigenvalue, 3.6e-3 (the same case's):
+# 2.3e-10. A term moves by its derivative in lambda, of order 1
 # hartree/bohr^2, times that: 2.3e-10 a run, 4.6e-10 between two, 9e-9 of
-# the smallest Hessian's largest element (0.050). Where the parameters
-# land below the tolerance is the threads' rounding, so no thread count
-# is the reference's: measured at 1, 4 and 8 threads a pool (this box,
-# the `hessian` part, 2026-12-13), 6.9e-10, 1.1e-9 and 5.0e-10.
+# the smallest Hessian's largest element (0.050). Where the parameters land
+# below the tolerance is the threads' rounding, so no thread count is the
+# reference's: measured at 1, 4 and 8 threads a pool (the `hessian` part),
+# 6.9e-10, 1.1e-9 and 5.0e-10.
 REGENERATION = 1e-8
 # Not gated (implied: `relaxed_fd` against the committed one). It is a
 # fourth-order difference, h = 1e-3 bohr, of relaxed gradients each solved
 # to |g_SA| < RELAX_GRADIENT = 1e-11, so a run's own carries up to
 # (3/2) / h |lambda^x|_1 1e-11 (|lambda^x|_1 <= 9.2 here) = 1.4e-7
 # hartree/bohr^2, and between thread counts it moved 2.2e-9, 1.4e-9 and
-# 2.0e-9 (1, 4, 8), and #3907's run at four put an array 1.3e-8 of its
-# own largest off: past 1e-8 of it for no fault. The generator refuses to write a
-# `relaxed_fd` farther than GENERATOR_RELAXED_FD from its own `hessian`,
-# the committed one was written under the same refusal, and `hessian`
-# regenerates to REGENERATION, so the two agree within 2
-# GENERATOR_RELAXED_FD plus that, the analysis's bar: checked by those.
+# 2.0e-9 (1, 4, 8), and a run at four put an array 1.3e-8 of its own largest
+# off: past 1e-8 of it for no fault. The generator refuses to write a
+# `relaxed_fd` farther than GENERATOR_RELAXED_FD from its own `hessian`, the
+# committed one was written under the same refusal, and `hessian` regenerates
+# to REGENERATION, so the two agree within 2 GENERATOR_RELAXED_FD plus that,
+# the analysis's bar: checked by those.
 GENERATOR_RELAXED_FD = 1e-7
 
 
@@ -133,7 +133,7 @@ def expected(case: dict) -> tuple[dict, list[dict]]:
         top |= vector_shapes("every_u_", nmo, ndet, nroots, True, (EVERY_COLUMNS,))
         top |= vector_shapes("lxl_every_", nmo, ndet, nroots, True, (n,))
     if mixed:
-        # The totals, and each root's z (the generator's `mixed_z` part, #3894).
+        # The totals, and each root's z (the generator's `mixed_z` part).
         want = {"hessian": (n, n), "relaxed_fd": (n, n)}
         want |= vector_shapes("z_", nmo, ndet, nroots, theta)
         return top, [want] * nroots
@@ -197,7 +197,7 @@ def test_each_hessian_case_has_its_arrays_and_checks(case):
     top, roots = expected(case)
     check_arrays(f"casscf_hessian_{case['name']}_", case["arrays"], top)
     if "third_every" in top:
-        # Every pair's Theta a parameter (#3461): E_SA flat along an equal
+        # Every pair's Theta a parameter: E_SA flat along an equal
         # pair, each difference within its refusal against half its step.
         every = case["every"]
         assert every["seed"] == EVERY_SEED
@@ -216,14 +216,14 @@ def test_each_hessian_case_has_its_arrays_and_checks(case):
         assert root["hessian_sum_rule"] < SUM_RULE
         assert root["gradient_vs_fd"] < 1e-8
         if "lxl_z_fd_orb" in want:
-            # I^x z's difference along one coordinate (#3105), within its
-            # own estimate of the analytic lxl_z.
+            # I^x z's difference along one coordinate, within its own
+            # estimate of the analytic lxl_z.
             fd = root["lxl_z_fd"]
             assert (fd["coordinate"], fd["step"]) == (LXL_Z_COORDINATE, 1e-3)
             assert 0.0 < fd["error_estimate"] < ERROR_BAR
             assert fd["lxl_z_vs_fd"] < fd["error_estimate"]
         if "lxf_z_orb" in want:
-            # I^F z (#3381): its lambda step well under the device test's
+            # I^F z: its lambda step well under the device test's
             # 1e-10 of the largest element, and the field's difference
             # within its rounding.
             fz = root["lxf_z"]

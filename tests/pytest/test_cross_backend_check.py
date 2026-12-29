@@ -1,5 +1,5 @@
 """devtools/cross-backend-check.sh: CROSS_CHECK_BACKEND decides the backend,
-and the preset of that name builds it (#1528, #2075).
+and the preset of that name builds it.
 
 `--plan` prints what a run would use and exits before any cmake, so no
 toolchain, docker or GPU is needed. A backend that is neither CUDA nor HIP
@@ -21,7 +21,7 @@ _SCRIPT = _ROOT / "devtools" / "cross-backend-check.sh"
 def _plan(**env: str) -> subprocess.CompletedProcess[str]:
     # Without the caller's CROSS_CHECK_* (they are the input under test), or
     # its GIT_*: lib.sh runs git at source time, and a pre-push hook exports
-    # GIT_DIR (#694).
+    # GIT_DIR.
     clean = {
         k: v
         for k, v in os.environ.items()

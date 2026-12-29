@@ -874,9 +874,8 @@ const CCSD_Z_BAR: f64 = 1e-8;
 /// `ccsd_response.json`'s, `ccsd_gradient_dense.py`'s equations by a dense
 /// solve, within 1e-8 in the largest element: ℓ is linear in `F^g`, which
 /// is in D and Γ3, the unrelaxed density's bar, and M is the SCF's
-/// well-conditioned orbital Hessian, the solve's 1e-10 under it. Moved
-/// from fb-steps' `ccsd_response_device` under its name there, z's part
-/// of it (W4); D_rel and W are fb-mp2's.
+/// well-conditioned orbital Hessian, the solve's 1e-10 under it. D_rel and W
+/// are fb-mp2's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_with_its_core_frozen_matches_the_dense_relaxation() {

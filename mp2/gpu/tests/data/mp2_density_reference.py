@@ -1,9 +1,9 @@
 """The tree's own converged DF-RHF orbitals, orbital energies and DF-MP2
 Z-vectors of `mp2_gradient.json`'s four cases, for fb-mp2's
-`tests/mp2_density_device.rs` (#2884), which runs the gradient's density
+`tests/mp2_density_device.rs`, which runs the gradient's density
 phase, Lagrangian and relaxation at them with no SCF and no solve of its
 own; and the orbitals and orbital energies of `mp2.json`'s five cases, for
-fb-mp2's `tests/mp2_device.rs` (#3650), which runs the energy's transform
+fb-mp2's `tests/mp2_device.rs`, which runs the energy's transform
 and pair phase at them.
 
 The cases: `mp2_gradient.json`'s geometries (bohr, the skew water and
@@ -201,7 +201,7 @@ def run(case: dict, scratch: Path, xyz: Path, input_: Path | None) -> Path:
 def backend(card: str) -> str:
     """The backend that ran on `card`, the runtime's name of it (the run's
     `timing.json` `cards[0]`): CUDA's runtime names an NVIDIA card, and the
-    tree's HIP build (ROCm) an AMD one (#4363)."""
+    tree's HIP build (ROCm) an AMD one."""
     for vendor, name in (("NVIDIA", "CUDA"), ("AMD", "HIP")):
         if vendor in card:
             return name

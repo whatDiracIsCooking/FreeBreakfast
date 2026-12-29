@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/casscf_dipole_relaxed.json, the stretched water's
-relaxed dipole by a difference of each root's energy in the field (#3382):
+relaxed dipole by a difference of each root's energy in the field:
 the file held to its generator's schema and recorded checks with the
 standard library alone, and (slow, the `tools` group) the generator rerun
 against the committed file.

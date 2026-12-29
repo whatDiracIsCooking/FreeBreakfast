@@ -144,7 +144,7 @@ fn matches_pyscf(xyz: &str, basis_name: &str, stem: &str) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): water's dipole derivative in cc-pVDZ against PySCF"
+    ignore = "miri: over 60 s interpreted: water's dipole derivative in cc-pVDZ against PySCF"
 )]
 fn order_one_in_water_matches_pyscf() {
     matches_pyscf("h2o.xyz", "cc-pvdz", "h2o_cc-pvdz");
@@ -153,7 +153,7 @@ fn order_one_in_water_matches_pyscf() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): CO's dipole derivative in cc-pVTZ against PySCF"
+    ignore = "miri: over 60 s interpreted: CO's dipole derivative in cc-pVTZ against PySCF"
 )]
 fn order_one_in_co_matches_pyscf() {
     matches_pyscf("co.xyz", "cc-pvtz", "co_cc-pvtz");
@@ -162,7 +162,7 @@ fn order_one_in_co_matches_pyscf() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): ZnH2's dipole derivative in cc-pVTZ against PySCF"
+    ignore = "miri: over 60 s interpreted: ZnH2's dipole derivative in cc-pVTZ against PySCF"
 )]
 fn order_one_in_znh2_through_g_matches_pyscf() {
     matches_pyscf("znh2.xyz", "cc-pvtz", "znh2_cc-pvtz");
@@ -202,7 +202,7 @@ fn against_the_difference((xyz, name, stem): (&str, &str, &str), order: usize) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): water's quadrupole and octupole derivatives against their difference"
+    ignore = "miri: over 60 s interpreted: water's quadrupole and octupole derivatives against their difference"
 )]
 fn orders_two_and_three_in_water_are_the_central_difference() {
     for order in 2..=MAX_ORDER {
@@ -213,7 +213,7 @@ fn orders_two_and_three_in_water_are_the_central_difference() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): CO's quadrupole and octupole derivatives against their difference"
+    ignore = "miri: over 60 s interpreted: CO's quadrupole and octupole derivatives against their difference"
 )]
 fn orders_two_and_three_in_co_are_the_central_difference() {
     for order in 2..=MAX_ORDER {
@@ -327,7 +327,7 @@ fn translation_identity(xyz: &str, name: &str) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): water's moment derivatives summed over the atoms"
+    ignore = "miri: over 60 s interpreted: water's moment derivatives summed over the atoms"
 )]
 fn moving_every_atom_in_water_is_moving_the_origin_back() {
     translation_identity("h2o.xyz", "cc-pvdz");
@@ -336,7 +336,7 @@ fn moving_every_atom_in_water_is_moving_the_origin_back() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): CO's moment derivatives summed over the atoms"
+    ignore = "miri: over 60 s interpreted: CO's moment derivatives summed over the atoms"
 )]
 fn moving_every_atom_in_co_is_moving_the_origin_back() {
     translation_identity("co.xyz", "cc-pvtz");
@@ -345,7 +345,7 @@ fn moving_every_atom_in_co_is_moving_the_origin_back() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the moment derivatives on one thread and on eight"
+    ignore = "miri: over 60 s interpreted: the moment derivatives on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = basis("co.xyz", "cc-pvtz");

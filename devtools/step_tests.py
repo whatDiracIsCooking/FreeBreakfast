@@ -67,8 +67,8 @@ METHOD_CRATES = (
     "fb_ci",
     "fb_integrals",
 )
-# Each method crate's destination issue (#3604-#3608), by the crate the file
-# calls most, else by its target; anything else is #3608's.
+# Each method crate's destination issue, by the crate the file calls most,
+# else by its target; anything else is `one_electron`'s.
 ISSUES = {
     "one_electron": 3608,
     "localization": 3608,
@@ -81,8 +81,7 @@ ISSUES = {
     "cubic": 3605,
     "mp2": 3605,
 }
-# The files the refactor decided stay chain tests (.temp/refactor_261205.html,
-# "The two MP2 Hessian test files", 2026-12-08), and the examples, which
+# The files the refactor decided stay chain tests and the examples, which
 # stay in fb-steps by design (docs/testing.md, "Levels").
 STAYS = {
     "mp2_hessian_amplitudes_device": "refactor 2026-12-08: an MP2 Hessian chain test",
@@ -544,8 +543,8 @@ def judge(f: File, src: str) -> None:
 
 
 def destination(f: File) -> int:
-    """The issue of #3604-#3608 that takes `f`: by its name, else by the
-    method crate it calls, else by its chain runs' targets, else #3608."""
+    """The issue of ISSUES that takes `f`: by its name, else by the method
+    crate it calls, else by its chain runs' targets, else `one_electron`'s."""
     keys = tuple(ISSUES)
     for key in keys:
         if key in f.stem:

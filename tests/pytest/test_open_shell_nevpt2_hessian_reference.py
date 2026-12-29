@@ -1,14 +1,14 @@
 """mcscf/gpu/tests/data/nevpt2_hessian_open_shell/h2o_skew_cation_sto3g.json,
-the doublet's NEVPT2 Hessian references (#4157): the file's bytes pinned,
+the doublet's NEVPT2 Hessian references: the file's bytes pinned,
 the file held to its generator's schema, and every ladder recomputed from
 its recorded gradients and judged again, with the standard library alone.
 The generator runs the `fbf` binary on a card, so no test here
 reruns it.
 
-Per variant: the skew water cation of #3335's references, R0's weights
+Per variant: the skew water cation of the gradient's references, R0's weights
 equal, the CASSCF converged at R0 and at every point, the guard's root and
 active-space overlaps over 0.99 and every point's coupled orbital-CI
-Hessian's least eigenvalue over its STABLE_CURVATURE (a minimum, #3712).
+Hessian's least eigenvalue over its STABLE_CURVATURE (a minimum).
 Per quantity and direction: the stencil at h, h/2 and h/4 over the eight
 recorded gradients is the recorded ladder, the noise floor 20 sigma_g
 (gain(h/2) + gain(h/4)) with sigma_g the RMS of the recorded restarts'

@@ -616,7 +616,7 @@ ensure_nvidia_uvm_nodes() {
 # Pin every NVIDIA card the host has, not only the /dev/nvidia0 the json names.
 # A card reached through `--gpus all` alone is granted by the nvidia hook at
 # container start, and that grant drops on the next device-cgroup regeneration
-# (the json's comment block has the mechanism; #190, #1702). A --device= path
+# (the json's comment block has the mechanism). A --device= path
 # survives it, but the tracked json cannot list four cards: a --device= naming
 # a missing node makes `docker run` fail on a host with fewer.
 #
@@ -703,7 +703,7 @@ require_running() {
 # while it keys the CONTAINER on both. So the three variants of one checkout
 # share a single image name, and every `up` retags it away from whichever
 # variant built it last, leaving that one's image untagged: still on disk,
-# still held by its container, and no longer attributable in `docker images`.
+# still held by its container, and not attributable in `docker images`.
 # There is no `--image-name` on `up` to head that off -- the CLI offers that
 # flag on `build` only -- so the tag goes on afterwards.
 #
@@ -738,11 +738,11 @@ tag_variant_image() {
 #
 # WHY HERE: `up` and `rebuild` are the only moments the version in the
 # container can change, and the failure this guards against is a SILENT one --
-# the agent in the image used to come from a devcontainer feature that
-# npm-installed an unpinned version into a permanently cached layer, so every
-# rebuild reported success and moved nothing (docker/install-claude-code.sh
-# has the measurements). Now that the pin is a line in git, the only thing
-# left to notice is that the line is old, and nothing else would.
+# an agent installed by a devcontainer feature is an unpinned version
+# npm-installed into a permanently cached layer, so every rebuild reports
+# success and moves nothing (docker/install-claude-code.sh has the
+# measurements). Now that the pin is a line in git, the only thing left to
+# notice is that the line is old, and nothing else would.
 #
 # Quiet when there is nothing to say, non-fatal always -- the container is
 # already up by this point, and a registry that cannot be reached is not a

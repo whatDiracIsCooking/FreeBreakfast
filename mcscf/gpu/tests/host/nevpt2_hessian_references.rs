@@ -44,7 +44,7 @@ fn expected(name: &str) -> Expected {
         "h2co_skew_ccpvdz_sa3_weighted" => (4, (4, 3), 3, qd(&[Pc], 3)),
         "h2co_skew_ccpvdz_sa3_w424" => (4, (4, 3), 3, qd(&[Sc], 3)),
         "h4_631g_sa2" => (4, (2, 2), 2, qd(&[Sc, Pc], 2)),
-        // SC's state 1 and pair cross over and are not laddered (#1093).
+        // SC's state 1 and pair cross over and are not laddered.
         "h2nb_sto3g_sa2_hessian" => (
             4,
             (4, 3),

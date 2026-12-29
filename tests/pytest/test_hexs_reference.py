@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/caspt2/hexs/, the core-excited references
-(`tools/emit/hexs_reference.py`, #6029): the manifest strict JSON and held
+(`tools/emit/hexs_reference.py`): the manifest strict JSON and held
 to its generator's cases, bars, recorded gate misses and uniqueness
 verdicts, each case's arrays to the README's names and shapes, with the
 standard library alone; and (the `tools` group, so CI's fast tier skips

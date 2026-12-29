@@ -14,7 +14,7 @@ no such kernels: this tool writes the workspace's alone
 (docs/build.md, "Build and test").
 
 Two families over the same classes, both FelizJueves's `Target.ERI` built
-`spherical=True` (FelizJueves#768, #770). `seri<la, lb, lc, ld>`, the A
+`spherical=True`. `seri<la, lb, lc, ld>`, the A
 pass, every `(mn|ls)` of a
 class with all four indices real solid harmonics, written into a row
 range `[row0, row0 + n_row)` of the packed lower triangle as the dense
@@ -29,7 +29,7 @@ tools/emit/df_kernels.py does, each class is one explicit specialization
 of the template `seri`, and `seri.h` declares the primary, every class and
 `seri_kernels`, the [la][lb][lc][ld] table a launcher indexes, null where
 a class is not emitted. `sxeri<la, lb, lc, ld>` is the same classes'
-scatter pass (FelizJueves#772, `kernel_eri.build_scatter_kernel`): every
+scatter pass (`kernel_eri.build_scatter_kernel`): every
 element of each task's whole block placed by the task's roles
 (`task_role`, `[n_task, 5]`, task-major: the block positions of the
 target's m, n, l and s, and whether its row block is its column block),

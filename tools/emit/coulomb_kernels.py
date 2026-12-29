@@ -28,7 +28,7 @@ mmd/kernels/pair_bound/.
   Hermite class, its write to J_p atomic (`ir.passes.atomize`) because every
   ket class of a bra class adds into the same J_p; built with FelizJueves's
   `fused` lever at every class but (2,1), (2,2) and (7,0), where it is not
-  faster (tools/emit/lowstack.py, #1337, #1345);
+  faster (tools/emit/lowstack.py);
 - `jab<la, lb>`, the bra back-transform and scatter of J_p into J_mu_nu.
 
 And the two its nuclear gradient adds (FelizJueves's docs/implementation/
@@ -43,7 +43,7 @@ gradient.md, "The kernels"; the `gjab_` half of its `--grad-l 3` ladder, whose
 - `gjab<la, lb>`, the bra derivative of E_J contracted with the density into
   a per-atom G (`kernel_gjab`), in FelizJueves's default form per class
   (low-stack from la + lb = 5, `kernel_gjab.gjab_lowstack`; and `gjab<2,2>`,
-  over the stack target unrolled, tools/emit/lowstack.py, #1263), written to
+  over the stack target unrolled, tools/emit/lowstack.py), written to
   coulomb/gradient/.
 
 Every [n, 3] record vector is split into three flat arrays (`ir.passes.

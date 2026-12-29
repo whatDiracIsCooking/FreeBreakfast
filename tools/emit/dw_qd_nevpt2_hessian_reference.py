@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Write mcscf/gpu/tests/data/nevpt2_hessian_dw/h2co_skew_ccpvdz_sa3_dw.json:
-the dynamically weighted QD-NEVPT2 Hessian's references (#3343;
-docs/nevpt2_hessian.md, "The bars"), directional second derivatives H . v
-of this tree's own analytic dynamically weighted QD-NEVPT2 gradient
-(#3333), differenced.
+the dynamically weighted QD-NEVPT2 Hessian's references
+(docs/nevpt2_hessian.md, "The bars"), directional second derivatives H . v
+of this tree's own analytic dynamically weighted QD-NEVPT2 gradient,
+differenced.
 
-**The system** is #3310's: `qd_nevpt2.json`'s `h2co_skew_ccpvdz_sa3_dw`
+**The system** is the gradient reference's: `qd_nevpt2.json`'s `h2co_skew_ccpvdz_sa3_dw`
 (its `atoms_bohr`), the skew H2CO, CAS(4,3), three singlets, cc-pVDZ over
 cc-pVDZ-JKFIT, `[casscf] dynamic_weights_beta = 3` under `[nevpt2]
 quasi_degenerate = true`, the state `[gradient] root` = K (H_eff's
@@ -69,7 +69,7 @@ change against R0's own; the floor is FLOOR_FACTOR times sigma_g
 
 **The steps** (`STEPS`) are a scheme's: SC's h = 3.125e-4 is the
 golden's SC step; PC's is 1e-2, since PC's state 1 carries restart noise
-near 1e-11 (root 1's thin kept Sijr mode, #4028), whose floor is under
+near 1e-11 (root 1's thin kept Sijr mode), whose floor is under
 ERROR_BAR only at a step over 2.6e-3, and the golden's PC ladder at 2.5e-3
 moved 2e-9 between rungs, so the truncation at 1e-2 stays small. At each
 point a scheme's states read one CASSCF.
@@ -88,7 +88,7 @@ Run on one CUDA card holding its lock, the binary built release:
         tools/emit/dw_qd_nevpt2_hessian_reference.py \\
         --binary target/cuda/release/fbf
 
-**The uniform space** (`--uniform`, #4882; docs/nevpt2.md, "The uniform
+**The uniform space** (`--uniform`; docs/nevpt2.md, "The uniform
 perturber space") writes nevpt2_hessian_uniform/h2co_skew_ccpvdz_sa3.json
 instead: the same skew H2CO SA-3 under `[nevpt2] perturbers = "uniform"`,
 PC alone (the uniform space is PC's), H . v of every QD state K = 0, 1, 2
@@ -182,10 +182,10 @@ RESPONSE_TOLERANCE = 3e-12
 # states' (sigma_g 1.1e-11 at h = 3.125e-4, its finest difference 1.9e-6,
 # its floor 4.1e-6; not the CASSCF's: at conv_tol_grad 1e-12 it is no
 # smaller), root 1's thin kept Sijr mode at 1.27e-8 of its metric's
-# largest (docs/nevpt2_gradient.md, "The bars", #4028), so PC's floor
-# is under ERROR_BAR only at a step over 2.6e-3; the golden's PC ladder at
-# 2.5e-3 moved 1.9e-9 between rungs, so its truncation at 1e-2 is near
-# 256 times that, and the floor there 4 times under the bar.
+# largest (docs/nevpt2_gradient.md, "The bars"), so PC's floor is under
+# ERROR_BAR only at a step over 2.6e-3; the golden's PC ladder at 2.5e-3
+# moved 1.9e-9 between rungs, so its truncation at 1e-2 is near 256 times
+# that, and the floor there 4 times under the bar.
 SEED = 3343
 NDIRECTIONS = 6
 STEPS = {"sc": 3.125e-4, "pc": 1e-2}
@@ -361,7 +361,7 @@ class Runner:
 
     def saw(self, out: pathlib.Path) -> pathlib.Path:
         """`out`, the card its run used kept: its `timing.json` `cards[0]`,
-        the runtime's name (a run kept from before #4350 records none)."""
+        the runtime's name (an older kept run records none)."""
         timing = out / "timing.json"
         cards = json.loads(timing.read_text()).get("cards") if timing.exists() else None
         if cards:
@@ -712,7 +712,7 @@ def symmetry(entry: dict) -> dict:
 
 
 def golden_check(zero: dict) -> dict:
-    """The `zero` variant's H . v against #3342's equal-weight golden's
+    """The `zero` variant's H . v against the equal-weight golden's
     H v, within the two recorded bars; R0's gradient beside."""
     golden = json.loads((DATA / FIXED).read_text())
     assert golden["coordinates"]["vectors"] == numpy.eye(12).tolist()

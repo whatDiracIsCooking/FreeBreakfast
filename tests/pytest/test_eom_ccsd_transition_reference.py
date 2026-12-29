@@ -21,8 +21,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 CC_DATA = ROOT / "cc" / "gpu" / "tests" / "data"
 REFERENCE = json.loads((CC_DATA / "eom_ccsd_transition.json").read_text())
-# #3482's acceptance: the dense block's ω against PySCF's `EOMEESinglet`,
-# and on H2 its ω and f against the FCI's.
+# The dense block's ω against PySCF's `EOMEESinglet`, and on H2 its ω
+# and f against the FCI's.
 BARS = {
     "h2o_sto3g_fc": {"omega_against_pyscf": 1e-8},
     "h2_ccpvdz": {"omega_against_fci": 1e-9, "strength_against_fci": 1e-8},

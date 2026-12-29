@@ -2,7 +2,7 @@
 """Write mrpt/gpu/tests/data/dyall_offroot/: each strongly contracted
 class's off-root Dyall block K^(I,J) as plain inner products in the active
 space, the reference `mrpt/gpu/tests/device/nevpt2_dyall_offroot_device.rs` holds
-`fb_mrpt::intermediates::make_transition` to (#4426).
+`fb_mrpt::intermediates::make_transition` to.
 
 The commutator form, K alone. For a pair of roots (I, J) and a class
 with an internal operator nu,

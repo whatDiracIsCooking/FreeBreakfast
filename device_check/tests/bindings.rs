@@ -29,7 +29,7 @@ fn committed_bindings_match_their_headers() {
     // The shared header's home, the recipes library and the runtime's own
     // (`core/kernels/`, bound in `core/gpu/`, a crate with no `-sys`), so a
     // glob that found nothing, a shared header dropped from the script, or
-    // a library the script no longer reaches, fails.
+    // a library the script does not reach, fails.
     for file in [
         "core/kernel_abi/src/bindings.rs",
         "recipes/gpu/src/bindings.rs",

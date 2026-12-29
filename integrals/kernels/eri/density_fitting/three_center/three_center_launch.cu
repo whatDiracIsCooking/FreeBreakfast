@@ -1,5 +1,5 @@
 // The DF three-center integrals' launch wrapper over the fully spherical
-// ssperi3<la, lb, lP> kernels (FelizJueves#745): the workspace's own, which the C++
+// ssperi3<la, lb, lP> kernels: the workspace's own, which the C++
 // tree does not have (tools/emit/packed_three_center_kernels.py). One source
 // for both backends -- nvcc under CUDA, clang -x hip under HIP.
 //
@@ -12,7 +12,7 @@
 // records are read in place, from the class's own record rows
 // (fb_primitive_pair_class_view), where the C++ launcher takes them packed into
 // one staging buffer. The square kernels, eri3<la, lb, lP>, their launcher and
-// the symmetrization are not carried (#1725), nor the packed spherical-aux
+// the symmetrization are not carried, nor the packed spherical-aux
 // speri3<la, lb, lP>, which nothing called. The generated kernels are sources
 // of this library of their own (spherical/kernels/), each one explicit
 // specialization of the kernel template `ssperi3`. spherical/kernels/ssperi3.h

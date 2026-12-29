@@ -166,7 +166,7 @@ fn only_spherical_function_types_are_accepted() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn every_compiled_in_set_parses_and_covers_its_elements() {
     for (name, elements) in [
@@ -315,7 +315,7 @@ fn check_table(table: &[(&str, &str)], dir: &str) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn the_table_is_data_basis() {
     check_table(&BUILTIN, "basis");
@@ -325,7 +325,7 @@ fn the_table_is_data_basis() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn names_ignore_case_hyphens_and_underscores() {
     for spelling in ["STO-3G", "sto-3g", "sto3g", "STO_3G", "s t o-3 g"] {
@@ -410,7 +410,7 @@ fn only_a_compiled_in_set_is_named() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn an_element_the_set_lacks_is_invalid_config() {
     let k = Molecule::new(
@@ -478,7 +478,7 @@ fn uncovered_element_is_invalid_config() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn the_aux_table_is_data_aux_basis() {
     check_table(&BUILTIN_AUX, "aux_basis");
@@ -489,7 +489,7 @@ fn the_aux_table_is_data_aux_basis() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn every_compiled_in_aux_basis_resolves_by_name_and_parses() {
     for (name, _) in BUILTIN_AUX {
@@ -514,7 +514,7 @@ fn top_momentum(shells: &[ShellStamp]) -> i32 {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn both_jkfit_sets_resolve_by_any_spelling() {
     for (spec, canonical) in [
@@ -550,7 +550,7 @@ fn covers(aux: &BasisStamp, orbital: &str, lmax: i32) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8() {
     for (aux_name, orbital) in [
@@ -580,7 +580,7 @@ fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn the_def2_set_is_universal_jkfit_over_h_to_kr() {
     let aux = resolve_aux_basis("def2-universal-jkfit").unwrap();
@@ -653,7 +653,7 @@ fn an_aux_path_is_still_read_and_unnamed() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn the_triple_zeta_set_is_the_double_zeta_set_plus_its_top_momentum() {
     let dz = resolve_aux_basis("cc-pvdz-jkfit").unwrap();
@@ -685,7 +685,7 @@ fn the_triple_zeta_set_is_the_double_zeta_set_plus_its_top_momentum() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn each_aug_jkfit_set_is_its_cc_set_plus_diffuse_functions() {
     // An element's uncontracted exponents at momentum `l`, ascending.
@@ -748,7 +748,7 @@ fn each_aug_jkfit_set_is_its_cc_set_plus_diffuse_functions() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn a_jkfit_set_places_over_water() {
     for (name, nshells, nao_sphe, oxygen_lmax) in [
@@ -777,7 +777,7 @@ fn a_jkfit_set_places_over_water() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): reads compiled-in basis sets"
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
 fn an_element_the_aux_basis_lacks_is_invalid_config() {
     let lih = Molecule::new(

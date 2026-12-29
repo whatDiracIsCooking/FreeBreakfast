@@ -1,6 +1,6 @@
 """mcscf/gpu/tests/data/casscf_cubic.json and dw_casscf_cubic.json, the
 CASSCF cubic's physical-point harness at fixed and at dynamic weights
-(#4733, #4743, docs/casscf_cubic.md, "The bars"): each manifest held to its
+(docs/casscf_cubic.md, "The bars"): each manifest held to its
 generator's schema, cases and recorded checks with the standard library
 alone, its point to the committed casscf_hessian.json files it was
 written at (a regenerated point leaves it stale) or to the point the
@@ -97,7 +97,7 @@ DW_AXES = {
 # A dynamic array's error bar under this fraction of its largest element.
 DW_CEILING = 1e-4
 # The arrays whose bar is a closed form's and which move with the re-solved
-# point by more: their `solve_bar` (the generator's `solve_spread`, #6893).
+# point by more: their `solve_bar` (the generator's `solve_spread`).
 SOLVE_SPREAD = ("w1", "w2", "w3", "de_x", "w_x", "dw_w3")
 # Sanity ceilings on the solves' spreads under A's estimate: z^x's reaches
 # 7.7e-6 at the equal pair, whose ||A^-1|| is 276.
@@ -307,7 +307,7 @@ def test_the_dynamic_vectors_are_in_the_point_s_layouts(case):
 def test_the_generator_reproduces_the_files(tmp_path):
     """The generator rerun (about seventeen minutes at seven threads) against the
     committed files: every array within the sum of its two error bars, and of
-    its two solve bars where the re-solved point moves it more (#6893)."""
+    its two solve bars where the re-solved point moves it more."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     import numpy
 

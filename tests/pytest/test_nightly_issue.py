@@ -1,4 +1,4 @@
-"""devtools/nightly_issue.py and test.py nightly's issue step (#986): the
+"""devtools/nightly_issue.py and test.py nightly's issue step: the
 title dedup, the label, the recovery, and the body, with `gh` replaced by a
 fake that keeps a repository's issues in memory. Nothing here calls GitHub,
 builds, needs a GPU, or reads this checkout's history."""
@@ -23,7 +23,7 @@ def _load(name: str, path: Path):
 
 ni = _load("devtools_nightly_issue", _ROOT / "devtools" / "nightly_issue.py")
 gates = _load("devtools_test_py_for_issue", _ROOT / "devtools" / "test.py")
-# The config issue_title reads (#4105: a HIP preset is the nightly's HIP leg).
+# The config issue_title reads (a HIP preset is the nightly's HIP leg).
 _CFG = {"GPU_HIP_PRESETS": "hip"}
 
 TITLE = "Nightly fails on origin/main"

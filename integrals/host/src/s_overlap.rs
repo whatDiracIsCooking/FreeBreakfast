@@ -401,7 +401,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "miri: over 60 s interpreted (2026-12-03): S's two routes on every pair of momenta through i"
+        ignore = "miri: over 60 s interpreted: S's two routes on every pair of momenta through i"
     )]
     fn skipped_primitive_pairs_change_nothing() {
         let r = [0.96, -1.2, 1.28];
@@ -426,7 +426,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "miri: over 60 s interpreted (2026-12-03): S's full block of every pair of momenta through i"
+        ignore = "miri: over 60 s interpreted: S's full block of every pair of momenta through i"
     )]
     fn negligible_pairs_are_below_1e_15() {
         for (ea, eb) in [([0.8, 2.1], [1.3, 0.5]), ([800.0, 2100.0], [1300.0, 500.0])] {

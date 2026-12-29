@@ -22,9 +22,9 @@
 #
 # THE GIT IDENTITY is this checkout's user.name and user.email, written into
 # the VM's global config, from which devcontainer.sh hands it to the
-# container. The email must be a GitHub noreply address: on the 2026-11-17
-# VM the docs' `<id>+<user>` template was pasted literally and beat every
-# later `-c user.email`.
+# container. The email must be a GitHub noreply address, filled in: the
+# docs' `<id>+<user>` template pasted literally beats every later `-c
+# user.email`.
 #
 # THE TOKEN never touches the VM's disk: it goes over ssh's stdin into a 0600
 # file on /dev/shm, which the setup's shell reads and deletes before running

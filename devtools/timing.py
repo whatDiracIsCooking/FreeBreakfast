@@ -31,7 +31,7 @@ directory (its `fbf_output/timing.json` and `run.log`).
 The rule, per step, its time `run` + `write` + `sync` from `timing.json`
 (the time inside the step's body, inside its write and in its wrapper's
 sync, so a step that enqueues and returns is timed to the device's end of
-it, and a step whose write moved out of its body is timed as before; a
+it, and a step is timed alike whether or not its body holds its write; a
 record from before `write` was timed apart has none, and counts it zero): a
 step whose candidate time is over 1 s FAILS where that time is more than
 10% above both main runs; where the two main runs differ by more than 10%

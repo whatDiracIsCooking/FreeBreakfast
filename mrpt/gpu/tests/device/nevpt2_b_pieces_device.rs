@@ -9,12 +9,12 @@
 //!   corners store whole, the corners store alone, the corners store cut
 //!   inside B_cv (its first two rows), and nothing resident. A run of
 //!   B_cv's or B_vc's rows that lies in the corners store is copied from
-//!   it on gpu0, any other taken up from the host end as before, so the
-//!   walk's slots hold the same doubles and every later call is the
-//!   same. SC at one root, and QD at two roots (weights 0.6 and 0.4) at a
-//!   state's W, SC's walk; all electron and with the lowest core orbital
-//!   frozen. Under a tile cap of one core row, so B_cv and B_vc stream in
-//!   runs and a cut corners store splits them between the two routes.
+//!   it on gpu0, any other taken up from the host end, so the walk's
+//!   slots hold the same doubles and every later call is the same. SC at
+//!   one root, and QD at two roots (weights 0.6 and 0.4) at a state's W,
+//!   SC's walk; all electron and with the lowest core orbital frozen.
+//!   Under a tile cap of one core row, so B_cv and B_vc stream in runs
+//!   and a cut corners store splits them between the two routes.
 //! - **y and ȳ within `nevpt2_adjoint_device.rs`' `SPLIT`**: two runs of
 //!   the host route itself differ in them by up to 2.5e-16 of their largest
 //!   element on the H100 (CUDA), the card's run-to-run differences in the
@@ -87,8 +87,8 @@ fn bitwise(case: &str, want: &[(&str, Vec<f64>)], got: &[(&str, Vec<f64>)]) {
     println!("{case}: bit for bit but y and ȳ");
 }
 
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 1.9 s alone
-/// on the GH200, against the bar's 1.5 s; `nevpt2_adjoint_device.rs`'
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): over the bar's 1.5 s
+/// alone on the GH200; `nevpt2_adjoint_device.rs`'
 /// `the_streamed_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits`
 /// is its fast representative.
 #[test]

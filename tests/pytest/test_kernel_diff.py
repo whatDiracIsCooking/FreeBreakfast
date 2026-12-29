@@ -33,7 +33,7 @@ class Scratch:
         self.fj = self.root / "deps/FelizJueves"
         self.temporary = tmp_path / "tmp"
         self.temporary.mkdir()
-        # Without the caller's GIT_*: a pre-push hook exports GIT_DIR (#694).
+        # Without the caller's GIT_*: a pre-push hook exports GIT_DIR.
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
             "FB_EMIT_CACHE_DIR": str(tmp_path / "cache"),
             "STUB_EMIT_LOG": str(tmp_path / "log"),

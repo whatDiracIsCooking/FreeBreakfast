@@ -35,7 +35,7 @@ metrics = _load("devtools_metrics_for_nightly", _ROOT / "devtools" / "metrics.py
 
 def _clean_env(**extra: str) -> dict[str, str]:
     # The pre-push hook exports GIT_DIR and PRE_COMMIT_*; a test that runs git
-    # under them acts on this checkout's own repository (#694).
+    # under them acts on this checkout's own repository.
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }
@@ -95,7 +95,7 @@ def repo(tmp_path: Path) -> Path:
     _git(r, "config", "user.name", "t")
     _git(r, "config", "commit.gpgsign", "false")
     # No detached auto-maintenance: its .git/objects/maintenance.lock comes and
-    # goes under a copytree of this repository (#1443).
+    # goes under a copytree of this repository.
     _git(r, "config", "maintenance.auto", "false")
     _git(r, "config", "gc.auto", "0")
     (r / ".gitignore").write_text("build/\n.claude/worktrees/\n")
@@ -256,8 +256,7 @@ def test_nightly_waits_on_a_held_card(tmp_path: Path) -> None:
     # lock only after that command has exited (its descriptor closes when
     # flock(1) and any child sharing it have exited), so the file exists
     # before the lock is free, on every order of flock(1)'s release and its
-    # own exit. Whether flock(1) has exited yet is no evidence either way
-    # (#3974).
+    # own exit. Whether flock(1) has exited yet is no evidence either way.
     done = tmp_path / "done"
     holder = subprocess.Popen(
         [
@@ -299,7 +298,7 @@ def test_the_service_runs_the_nightly_in_the_container() -> None:
     assert "devtools/devcontainer.sh" in start[0] and "--combined shell -c" in start[0]
     assert "devtools/test.py nightly" in start[0]
     # %f is the instance unescaped *with* its leading "/"; %I drops it, and the
-    # root resolved against $HOME (#985's first night, exit 127).
+    # root resolved against $HOME (exit 127).
     assert "Environment=FREE_BREAKFAST_ROOT=%f" in text
     assert not [ln for ln in text.splitlines() if "%I" in ln and not ln.startswith("#")]
     assert "Type=oneshot" in text
@@ -335,14 +334,14 @@ def test_the_units_verify(tmp_path: Path) -> None:
     )
     # verify prints every parse problem, and exits 0 for some of them. It also
     # loads the host's own units and warns about theirs (a newer systemd on a
-    # CI image, #1026), so only the lines naming ours count.
+    # CI image), so only the lines naming ours count.
     ours = [
         line for line in proc.stderr.splitlines() if "free-breakfast-nightly" in line
     ]
     assert proc.returncode == 0 and not ours, proc.stderr
 
 
-# --- the HIP leg (#4105) --------------------------------------------------------
+# --- the HIP leg --------------------------------------------------------
 
 
 def _hip_cfg(tmp_path: Path) -> dict[str, str]:

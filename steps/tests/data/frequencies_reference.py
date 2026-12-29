@@ -111,7 +111,7 @@ def evaluate(ref, symbols: list, coords: np.ndarray):
     mf = scf.RHF(mol).density_fit(auxbasis=bases[1])
     mf.conv_tol = 1e-12
     # PySCF's default conv_tol_grad, 1e-6, leaves the orbitals off by about
-    # 3e-8 (#2153).
+    # 3e-8.
     mf.conv_tol_grad = 1e-10
     mf.max_cycle = 200
     mf.kernel()

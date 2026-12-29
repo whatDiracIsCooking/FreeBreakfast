@@ -43,7 +43,7 @@ fn check(stem: &str, xyz: &str, aux_name: &str, l_max: i32) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): water's metric in cc-pVDZ-JKFIT against PySCF"
+    ignore = "miri: over 60 s interpreted: water's metric in cc-pVDZ-JKFIT against PySCF"
 )]
 fn water_in_cc_pvdz_jkfit_matches_pyscf() {
     check("h2o_cc-pvdz-jkfit", "h2o.xyz", "cc-pvdz-jkfit", 3);
@@ -52,7 +52,7 @@ fn water_in_cc_pvdz_jkfit_matches_pyscf() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): Fe and water's metric in def2-universal-JKFIT against PySCF"
+    ignore = "miri: over 60 s interpreted: Fe and water's metric in def2-universal-JKFIT against PySCF"
 )]
 fn iron_and_water_in_def2_universal_jkfit_matches_pyscf() {
     check(
@@ -68,7 +68,7 @@ fn iron_and_water_in_def2_universal_jkfit_matches_pyscf() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): the metric on one thread and on eight"
+    ignore = "miri: over 60 s interpreted: the metric on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
     let aux = aux_basis("feh2o.xyz", "def2-universal-jkfit");

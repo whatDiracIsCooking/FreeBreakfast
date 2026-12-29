@@ -931,7 +931,7 @@ struct CrossLayout {
 }
 
 /// A second pair of sides' own regions in [`CrossLayout`], laid out after
-/// every one-pair region, so that a pass of one pair is laid out as before:
+/// every one-pair region, so that a pass of one pair is laid out as without it:
 /// its two Coulomb vectors t (`3 n_atom n_aux` each), its fitted vectors
 /// (`n_aux` each), and its factors' copies on a GPU past gpu0.
 struct SecondPair {

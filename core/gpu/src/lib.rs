@@ -33,11 +33,11 @@
 //! (`docs/programming_model.md`, "Capabilities are enforced by lints"), and
 //! so does `testing`.
 //!
-//! The budget is not split out into a link-free crate for Miri (decided
-//! 2026-12-03): `RawBuf` holds the device, pinned and host arms in
-//! one type and the buffers implement `device`'s slice traits, so the seam
-//! is not clean, and Miri never links, so it runs the budget's host-only
-//! cases in this crate (`docs/testing.md`, "Sanitizers").
+//! The budget is not split out into a link-free crate for Miri: `RawBuf`
+//! holds the device, pinned and host arms in one type and the buffers
+//! implement `device`'s slice traits, so the seam is not clean, and Miri
+//! never links, so it runs the budget's host-only cases in this crate
+//! (`docs/testing.md`, "Sanitizers").
 
 #![expect(
     clippy::cast_possible_truncation,

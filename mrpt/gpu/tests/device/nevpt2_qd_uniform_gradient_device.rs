@@ -283,9 +283,9 @@ fn h2co_at_equal_weights_couples_as_the_reference() {
     every_pair_is_the_reference("h2co_skew_ccpvdz_sa3", "equal", "h2co_skew_ccpvdz");
 }
 
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 1.6 s alone on
-/// the GH200, against the bar's 1.5 s;
-/// [`the_water_cation_couples_as_the_reference`] is its fast representative.
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): over the bar's 1.5
+/// s alone on the GH200; [`the_water_cation_couples_as_the_reference`] is
+/// its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_at_beta_3_couples_as_the_reference() {

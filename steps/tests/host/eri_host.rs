@@ -4,10 +4,10 @@
 //! ring of neither 1 nor 2 is refused; the budget at the default `[eri]
 //! schwarz_threshold` is the budget at 0, and a threshold under 0 or not a
 //! number is refused; the resident rows of B are charged to `eri`'s
-//! device column; no plan the 2 GiB default accepted is refused or left
+//! device column; no plan the 2 GiB default accepts is refused or left
 //! fewer rows with the key unset; on one GPU `eri`'s heap is the rows of B
-//! that stream; and `[eri] fp32_copy` absent or false leaves the plan as it
-//! was. The manager's own budget on dry ledgers (the rows resident on two
+//! that stream; and `[eri] fp32_copy` absent or false leaves the plan
+//! alone. The manager's own budget on dry ledgers (the rows resident on two
 //! 40 GiB cards, the host cap of the streamed rows, the fp32 copy's
 //! charge, the rows given back on two GPUs) is fb-integrals'
 //! (`tests/host/eri_host.rs`). With B on disk (`[eri] write` or `load`)
@@ -257,8 +257,7 @@ fn a_plan_the_default_limit_accepted_still_fits_and_keeps_no_fewer_rows() {
             assert_eq!(total, base + want * row);
             assert!(total <= cap << 20, "never past the cap");
         }
-        // Against the 2 GiB default: accepted wherever it was, with no
-        // fewer rows.
+        // Accepted wherever the 2 GiB default is, with no fewer rows.
         match (old, new) {
             (Some((old_rows, _)), Some((rows, _))) => assert!(rows >= old_rows),
             (Some(_), None) => panic!("cap {cap} MiB: a plan that fit is refused"),

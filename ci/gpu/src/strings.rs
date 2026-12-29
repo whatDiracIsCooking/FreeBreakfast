@@ -693,7 +693,7 @@ const BLOCK_WORDS: usize = 5;
 /// determinant. Their room is sized from the set alone, for a β set over
 /// the same split of the orbitals. A set of one class has no class bytes,
 /// and one over no RAS1 or RAS3 no room, so a CAS's copy is its strings
-/// and lists alone, as before the restricted space.
+/// and lists alone.
 ///
 /// Its buffer is a tenant of a step's scratch, laid out in its
 /// `mem_budget` at [`staging_len`](DeviceStringSet::staging_len) words and
