@@ -50,7 +50,9 @@ impl Ledger {
     /// rest stream. Each `Direct` buffer has a line of its streamed bytes
     /// and its resident rows or ranges (`docs/memory.md`, "One
     /// declaration of resident rows"). Each cap is printed as written
-    /// beside the value used.
+    /// beside the value used, and on a refused plan each defaulted device
+    /// cap that was read from its card is followed by that reading, the
+    /// gpu's free memory, and the margin taken from it.
     ///
     /// Steps are in name order, so the text is the same every run.
     #[must_use]
@@ -187,6 +189,23 @@ impl Ledger {
                 .map_or_else(|| "default".to_owned(), bytes),
             _ => "-".to_owned(),
         });
+        // The reading `Caps::read` kept, never a second one: a refusal on a
+        // contended card names the card.
+        let read = |gpu: usize| {
+            let cap = &self.caps.device[gpu];
+            (cap.reading.filter(|_| cap.written.is_none()))
+                .map(|free| (free, free.saturating_sub(cap.used)))
+        };
+        if sealed && self.over() && (0..n).any(|gpu| read(gpu).is_some()) {
+            line(&mut out, "  card free", &|c| match c {
+                Column::Device(gpu) => read(gpu).map_or_else(|| "-".to_owned(), |r| bytes(r.0)),
+                _ => "-".to_owned(),
+            });
+            line(&mut out, "  margin taken", &|c| match c {
+                Column::Device(gpu) => read(gpu).map_or_else(|| "-".to_owned(), |r| bytes(r.1)),
+                _ => "-".to_owned(),
+            });
+        }
         let _ = writeln!(
             out,
             "host: heap + pinned {} against {} used ({} as written)",

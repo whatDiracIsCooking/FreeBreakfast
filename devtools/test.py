@@ -2149,6 +2149,21 @@ class Peaks:
             CASE_RUNNER_SHARE: str(NEAR_DEADLINE[self.backend]),
         }
 
+    def start(self) -> list[str]:
+        """One reading of each card as tier 4's tests take it, a line a
+        card for the log: what another tenant holds is in it, so a night
+        on a contended card names itself (#5467)."""
+        cards = self.metrics.device_memory(self.backend)
+        lines = []
+        for card in cards:
+            used, total = card["used_mib"], card["total_mib"]
+            name = f" ({card['name']})" if card["name"] else ""
+            free = f", {total - used} MiB free of {total} MiB" if total else ""
+            lines.append(
+                f"card {card['index']}{name} at tier 4's start: {used} MiB used{free}"
+            )
+        return lines or ["no card's memory read at tier 4's start"]
+
     def sample(self) -> None:
         for card in self.metrics.device_memory(self.backend):
             seen = self.cards.setdefault(
@@ -2223,8 +2238,9 @@ def tier4_tests(
     with one, those tier-5 cases named by `listing -- --list` (a second
     build-free call), since libtest does not name what --skip filtered
     out. Every line to `log`, the test run's as it comes (run_captured).
-    With `peaks`, the test run is under its runner, and the cards are
-    sampled while it runs. With `judge`, the run is under the runner too,
+    With `peaks`, the test run is under its runner, each card's memory is
+    printed once before it (Peaks.start), and the cards are sampled while
+    it runs. With `judge`, the run is under the runner too,
     which times each case, and when it passed, each case `judge` names
     from its lines (a dict with its `case`, libtest's name, and `rerun`,
     the cargo test command that
@@ -2242,6 +2258,8 @@ def tier4_tests(
             cmd.append("--include-ignored")
         if count == 1:
             cmd += ["--skip", TIER5_PREFIX]
+        for line in peaks.start() if peaks else []:
+            say(f"{tag}:   {line}", log=log)
         start = time.monotonic()
         with peaks.sampling() if peaks else nullcontext():
             returncode, lines = run_captured(

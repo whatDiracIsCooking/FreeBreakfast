@@ -1802,6 +1802,48 @@ def test_the_nightlys_cargo_tests_run_under_its_runner_and_sample_the_card(
     ]
 
 
+def test_the_nightly_logs_each_cards_memory_as_tier_4_takes_it(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#5467: under the card lock and before tier 4's tests, the night's
+    log has each card's used and free memory, so a plan refused on a
+    contended card has the tenant's bytes beside it; a gate's run, with no
+    Peaks, reads no card."""
+    assert _tier4(monkeypatch, tmp_path, devices=1)[0] == 0
+    assert "tier 4's start" not in (tmp_path / "t4.log").read_text()
+    monkeypatch.setattr(gates, "host_triple", lambda: "x86_64-unknown-linux-gnu")
+    cards = [
+        {"index": 0, "name": "RTX 3080", "used_mib": 4915, "total_mib": 10240},
+        {"index": 1, "name": None, "used_mib": 12, "total_mib": None},
+    ]
+
+    class Metrics:
+        @staticmethod
+        def device_memory(backend: str) -> list[dict]:
+            return cards
+
+    log = tmp_path / "n.log"
+    peaks = gates.Peaks("hip", tmp_path / "rss.jsonl", Metrics)
+    cfg = {"GPU_HIP_PRESETS": "hip"}
+    assert gates.nightly_cargo("nightly", cfg, "hip", "4", log, peaks, False).rc == 0
+    lines = log.read_text().splitlines()
+    first = (
+        "nightly:   card 0 (RTX 3080) at tier 4's start:"
+        " 4915 MiB used, 5325 MiB free of 10240 MiB"
+    )
+    assert lines.index(first) < next(
+        i for i, line in enumerate(lines) if line.startswith("--- tier 4: cargo test")
+    )
+    # A card whose tool names neither it nor its total.
+    assert "nightly:   card 1 at tier 4's start: 12 MiB used" in lines
+    assert first in capsys.readouterr().out
+    cards.clear()
+    assert peaks.start() == ["no card's memory read at tier 4's start"]
+
+
 def test_cargo_cases_carry_libtests_report_time() -> None:
     lines = [
         "     Running unittests src/lib.rs (/t/deps/fb_core-0123abcd)",
