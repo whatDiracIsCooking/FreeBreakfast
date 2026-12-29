@@ -284,7 +284,7 @@ for e in json.load(open(os.path.join(build, "compile_commands.json"))):
   }
   # A launcher in the recorded line would put the caches back in the loop.
   if awk -F'\t' '$3 ~ /(^|\/)(sccache|ccache|gpu-object-cache\.sh)[ ]/' \
-    "$commands" | grep -q .; then
+    "$commands" | grep . >/dev/null; then
     echo "kernel-compile-watchdog: compile_commands.json names a compiler" \
       "launcher; refusing to time through a cache" >&2
     exit 2

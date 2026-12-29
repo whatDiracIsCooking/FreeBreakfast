@@ -204,7 +204,7 @@ else
   # TheRock publishes per-distro: debian12/13, ubuntu2204/2404/2604, rhel8/9/10,
   # sles15/16, azl3. Derive the path from the image rather than hardcoding it --
   # Dockerfile.base's UBUNTU_TAG is an ARG, so the base distro can move.
-  # shellcheck disable=SC1091
+  # shellcheck source=/dev/null
   . /etc/os-release
   ROCM_DISTRO="${ID}${VERSION_ID//./}"
 

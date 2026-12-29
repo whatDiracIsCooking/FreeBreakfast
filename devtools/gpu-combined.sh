@@ -110,7 +110,8 @@ fi
 # /opt, not root's home, as in docker/Dockerfile.base: the session's user
 # need not be root.
 export RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo
-if ! "$CARGO_HOME/bin/rustc" --version 2>/dev/null | grep -q "$RUST_VERSION"; then
+if ! "$CARGO_HOME/bin/rustc" --version 2>/dev/null |
+  grep "$RUST_VERSION" >/dev/null; then
   curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
     "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init"
   chmod +x /tmp/rustup-init

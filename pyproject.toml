@@ -45,6 +45,11 @@ dev = [
     # major in step with the image's clang (docker/Dockerfile.base).
     # devtools/format.sh runs it; .clang-format configures it.
     "clang-format==20.1.8",
+    # shellcheck, as the PyPI wheel for the reason clang-format is one: the
+    # lock pins it, so host, image and CI lint the tracked `.sh` scripts
+    # with one version. The `shellcheck` hook and CI's `lint` run it;
+    # .shellcheckrc configures it (docs/style.md, "Shell").
+    "shellcheck-py>=0.11",
 ]
 # numpy alone: the pytest cases that check a formula or a written tensor in
 # numpy (test_cubic_formula.py, test_cubic_normal_modes.py) and the tools/

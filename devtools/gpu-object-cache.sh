@@ -74,7 +74,7 @@ compiler=$1
 shift
 args=("$@")
 
-input= output= depfile=
+input='' output='' depfile=''
 include_dirs=()
 hashable_args=()
 prev=

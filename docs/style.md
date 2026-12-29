@@ -381,11 +381,42 @@ below are the whole of it.
 
 ## Shell
 
-`devtools/*.sh` and `docker/*.sh`. This half states no rule of its own
-yet, and no tool lints a shell script.
+Every tracked `.sh` outside the submodules and `experimental/`: the
+scripts of `devtools/`, `docker/` and `.devcontainer/`. No formatter
+lays a script out: `shfmt` is not adopted, since it would reflow every
+script and hold no rule below.
 
 ### What is enforced in shell, and where
 
 | Rule | Tool | Config | Runs at |
 | --- | --- | --- | --- |
+| Lint: every finding of `shellcheck -x`, a sourced file followed | the `shellcheck` hook, by `uv.lock`'s `shellcheck-py` | [`.shellcheckrc`](../.shellcheckrc); which scripts, the hook's `files` and `exclude` in `.pre-commit-config.yaml` | commit hook, CI `lint` |
+| Strict mode, and a reason on each silenced finding (below) | pytest (`tests/pytest/test_shell_style.py`) | | CI `test` |
 | Whitespace, line endings, final newline | editor + pre-commit | [`.editorconfig`](../.editorconfig) | commit hook, CI `lint` |
+
+### Strict mode
+
+A script that is run sets `set -euo pipefail` within its first 15 lines
+of code, so a failed command, an unset variable and a failed stage of a
+pipeline each stop it. A step that may fail without stopping the script
+says so where it is called (`|| …`), never by leaving `-e` off.
+
+Two kinds of file are exempt, each by a line that says which it is:
+
+- A file that is only sourced sets nothing, because the options would
+  become its caller's. Its header carries the line `# sourced, not run`
+  (`devtools/lib.sh`, `devtools/config.sh`).
+- A script whose job is to keep going past a failing probe
+  (`devtools/doctor.sh`) sets `set -uo pipefail # no -e: <the reason>`.
+
+### A silenced finding
+
+A finding is fixed. Where shellcheck is wrong about a line, its
+directive carries the reason after a second `#` on the same line:
+
+```bash
+# shellcheck disable=SC2034 # the caller reads CONFIG_ARGS
+```
+
+A file shellcheck cannot follow is named to it by a `# shellcheck
+source=` directive, which silences nothing.

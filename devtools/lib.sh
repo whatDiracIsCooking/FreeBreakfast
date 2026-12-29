@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# sourced, not run
+#
 # Shared plumbing for the devtools scripts. Sourced, never run:
 #
 #   ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -34,6 +36,7 @@ PRIMARY_ROOT=$(cd "$REPO_ROOT" && git rev-parse --path-format=absolute \
 #
 #   config_args "$FAST_TEST_ARGS"; cmd "${CONFIG_ARGS[@]}"
 config_args() {
+  # shellcheck disable=SC2034 # the caller reads CONFIG_ARGS
   CONFIG_ARGS=()
   [ -n "${1:-}" ] || return 0
   eval "CONFIG_ARGS=($1)"
@@ -520,6 +523,7 @@ with_gpu_card() {
 # pytest-xdist installed). Used as `${XDIST[@]}`.
 xdist_args() {
   XDIST=()
+  # shellcheck disable=SC2034 # the caller reads XDIST
   [ -n "${JOBS:-}" ] && XDIST=(-n "$JOBS")
   return 0
 }

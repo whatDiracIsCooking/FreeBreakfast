@@ -8,7 +8,7 @@
 # monolithic JSON (every project's allowedTools and trust state in a single
 # `projects` map) rewritten whole on each change, so sharing it read-write
 # between the host and several worktree containers is last-writer-wins.
-set -uo pipefail
+set -euo pipefail
 
 SRC=/home/ubuntu/.claude.json.host
 DST=/home/ubuntu/.claude.json
@@ -43,7 +43,7 @@ cp "$SRC" "$DST" || exit 0
 #
 # Everything that matters for staying logged in (oauthAccount,
 # hasCompletedOnboarding) is untouched.
-python3 - "$DST" <<'PY'
+python3 - "$DST" <<'PY' || {
 import json, sys
 
 path = sys.argv[1]
@@ -55,5 +55,8 @@ cfg["autoUpdates"] = False
 with open(path, "w") as fh:
     json.dump(cfg, fh, indent=2)
 PY
+  echo "seed-claude-config: could not edit $DST; it is the host's copy as is" >&2
+  exit 0
+}
 
 echo "seed-claude-config: seeded from $SRC"

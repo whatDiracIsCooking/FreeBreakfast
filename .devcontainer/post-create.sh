@@ -6,11 +6,13 @@
 # PROJECT_NAME. Each devcontainer.json now just calls this script -- the same
 # reasoning that already made seed-claude-config.sh a separate file.
 #
-# Deliberately NOT `set -e`: the original was a `;`-joined command list where a
-# failure in one step did not abort the others, and this keeps that. `set -u`
-# is also out, because GH_TOKEN and (on a broken git chain) H are read while
-# possibly unset, exactly as the one-liner did.
-set -o pipefail
+# Strict, and still a list of independent steps: a container whose config was
+# not seeded or whose hook was not installed is degraded, not unusable, so
+# each step that may fail says so with `step_failed` and the next one runs.
+# The script's status is its last step's, the gh wiring.
+set -euo pipefail
+
+step_failed() { echo "post-create: $1 failed; continuing" >&2; }
 
 # The workspace path. In the JSON this was ${localWorkspaceFolder}, the HOST
 # path -- which is also where the workspace is bind-mounted INSIDE the
@@ -23,7 +25,7 @@ workspace=$(cd "$here/.." && pwd)
 cd "$workspace" || exit 1
 
 # Give the container its own Claude config so it does not come up logged out.
-bash "$here/seed-claude-config.sh"
+bash "$here/seed-claude-config.sh" || step_failed "seed-claude-config.sh"
 
 # Drop Ubuntu's /etc/bash.bashrc sudo hint, which greets every interactive
 # shell with `To run a command as administrator (user "root")...`. It
@@ -39,7 +41,7 @@ bash "$here/seed-claude-config.sh"
 # `groups` call the hint makes to test for the sudo group -- so it also stops
 # that call reporting an unnamed --group-add gid, belt and braces with
 # name_host_gids.
-touch "$HOME/.sudo_as_admin_successful"
+touch "$HOME/.sudo_as_admin_successful" || step_failed "the sudo-hint marker"
 
 # Trust the checkout, pull submodules, and locate the shared pre-commit hook.
 #
@@ -49,9 +51,16 @@ touch "$HOME/.sudo_as_admin_successful"
 # README.md) -- in a worktree without it, `git` fails, this `&&` chain stops, and
 # the missing submodule surfaces much later as a CMake error naming
 # CMakeLists.txt.
-git config --global --add safe.directory "$workspace" &&
-  git submodule update --init --recursive &&
-  H=$(git rev-parse --git-common-dir)/hooks/pre-commit
+#
+# H stays empty when the chain stops before naming the hook, and the install
+# below is then tried, and reported, as for a missing hook.
+H=""
+{
+  git config --global --add safe.directory "$workspace" &&
+    git submodule update --init --recursive &&
+    H=$(git rev-parse --git-common-dir)/hooks/pre-commit
+} ||
+  step_failed "the git setup (safe.directory, submodules, the hook's path)"
 
 # Install the pre-commit hook, but leave a HOST-installed one alone: the hook
 # bakes in an absolute python, and a host install points at .venv while this
@@ -59,13 +68,13 @@ git config --global --add safe.directory "$workspace" &&
 # committing from the host. Reinstall only when the hook is missing or is
 # already this container's (/opt/venv). See CLAUDE.md.
 if [ ! -e "$H" ] || grep -q /opt/venv "$H"; then
-  pre-commit install -f
+  pre-commit install -f || step_failed "pre-commit install"
 else
   echo "pre-commit: host-installed hook left as is"
 fi
 
 # Wire gh into git so https clones/pushes authenticate, but only with a token.
-if [ -n "$GH_TOKEN" ]; then
+if [ -n "${GH_TOKEN:-}" ]; then
   gh auth setup-git && git config --global url.https://github.com/.insteadOf git@github.com:
 else
   echo "gh: no GH_TOKEN in env, skipping git credential setup"

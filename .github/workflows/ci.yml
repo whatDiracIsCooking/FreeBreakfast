@@ -69,6 +69,15 @@ jobs:
       # re-resolve. A CI that silently re-resolves is not testing what you ship.
       - run: uv sync --frozen
       - run: uv run ruff check .
+      # shellcheck over every tracked `.sh` outside the submodules and
+      # experimental/, by the hook's own entry and file selection, so the
+      # two cannot differ: this is the check's enforcing home and the
+      # commit hook its mirror. The version is uv.lock's, printed first
+      # (docs/style.md, "Shell").
+      - name: shellcheck
+        run: |
+          uv run shellcheck --version
+          uv run pre-commit run shellcheck --all-files --verbose
       # The file-shape hooks of .pre-commit-config.yaml, over every tracked
       # file (pre-commit's own exclude holds): at commit they see the staged
       # files alone, and a --no-verify commit skips them, so this is their

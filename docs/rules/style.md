@@ -35,3 +35,6 @@ division) are [`core.md`](core.md)'s, "The GPU layer".
 
 | Rule | Stated | Checked by |
 |---|---|---|
+| `shellcheck -x` has no finding over the tracked `.sh` scripts outside the submodules and `experimental/`, by `uv.lock`'s shellcheck | [`style.md`](../style.md), "What is enforced in shell, and where" | `.github/workflows/ci.yml` (`lint`'s `shellcheck`); `tests/pytest/test_shell_style.py::test_shellcheck_lints_every_tracked_script_by_the_locked_tool`; `tests/pytest/test_shell_style.py::test_the_shellcheck_hook_fails_on_a_finding_and_without_its_tool` |
+| A script that is run sets `set -euo pipefail` within its first 15 lines of code; a sourced file says `# sourced, not run`, and a script without `-e` gives its reason on the `set` line | [`style.md`](../style.md), "Strict mode" | `tests/pytest/test_shell_style.py::test_every_run_script_is_strict` |
+| A `# shellcheck disable` carries its reason on its line | [`style.md`](../style.md), "A silenced finding" | `tests/pytest/test_shell_style.py::test_every_shellcheck_disable_carries_its_reason` |

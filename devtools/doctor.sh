@@ -10,7 +10,7 @@
 # devtools/config.sh: DOCTOR_OPTIONAL_TOOLS, DOCTOR_GPU_VENDORS and
 # DOCTOR_REQUIRED_PATHS. Add the project's own device compiler, GPU vendor,
 # submodule or fixture tree there rather than editing this script.
-set -uo pipefail
+set -uo pipefail # no -e: a failing probe is a finding, and the next one runs
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
@@ -248,7 +248,7 @@ elif command -v gh >/dev/null 2>&1; then
     *github.com[:/]*)
       SLUG=$(printf '%s' "$ORIGIN" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##; s#/+$##')
       # owner/repo and nothing else: two non-empty segments, no extra slashes.
-      if printf '%s' "$SLUG" | grep -qE '^[^/]+/[^/]+$'; then
+      if grep -qE '^[^/]+/[^/]+$' <<<"$SLUG"; then
         if ${GH_PROBE_TIMEOUT:-timeout 10} gh api "repos/$SLUG" >/dev/null 2>&1; then
           ok "gh can reach $SLUG"
         else
@@ -577,8 +577,7 @@ if [ -n "${DOCTOR_GPU_VENDORS// /}" ] && command -v dkms >/dev/null 2>&1; then
     # or `built` and still not be in /lib/modules -- so the state is matched
     # too, not just the kernel appearing somewhere in the line.
     dkms_installed() {
-      printf '%s\n' "$dkms_status" |
-        grep -q "^$1[/,].*[,/ ]$2, *$karch: installed"
+      grep -q "^$1[/,].*[,/ ]$2, *$karch: installed" <<<"$dkms_status"
     }
 
     for vendor in $DOCTOR_GPU_VENDORS; do
@@ -593,7 +592,7 @@ if [ -n "${DOCTOR_GPU_VENDORS// /}" ] && command -v dkms >/dev/null 2>&1; then
         *)      continue ;;
       esac
 
-      if ! printf '%s\n' "$dkms_status" | grep -q "^$kmod[/,]"; then
+      if ! grep -q "^${kmod}[/,]" <<<"$dkms_status"; then
         # Not a DKMS module here at all: either this vendor has no card on
         # this host, or its driver is the distro's in-tree one. Neither has a
         # per-kernel rebuild to fail, so neither is a warning.

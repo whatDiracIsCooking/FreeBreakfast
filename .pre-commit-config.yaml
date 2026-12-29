@@ -29,8 +29,8 @@
 # change unstaged for you to see.
 #
 # Every tool a hook runs is uv.lock's, found through devtools/lib.sh's
-# find_tool: no hook repo pins a ruff or a clang-format of its own, so the
-# hook and CI run one version.
+# find_tool: no hook repo pins a ruff, a clang-format or a shellcheck of its
+# own, so the hook and CI run one version.
 #
 # The push gate is a FAST gate: a gate that costs many minutes is one people
 # bypass with --no-verify -- worse than no gate. So the slow cases skip under
@@ -76,6 +76,26 @@ repos:
           exec "$ruff" check --force-exclude "$@"' --
         language: system
         types_or: [python, pyi]
+
+      # shellcheck over the staged shell scripts, by uv.lock's shellcheck
+      # (the shellcheck-py wheel), found as ruff is above. A mirror of CI's
+      # `lint`, which runs this hook over every tracked file, so `files` and
+      # `exclude` here are the one spelling of which scripts are linted:
+      # every tracked `.sh` outside the submodules (the exclude at the top)
+      # and experimental/, which is built by hand. -x follows a sourced
+      # file, and .shellcheckrc says where one is found (docs/style.md,
+      # "Shell").
+      - id: shellcheck
+        name: shellcheck (staged shell scripts)
+        entry: >-
+          bash -c '. devtools/lib.sh;
+          shellcheck=$(find_tool shellcheck) || {
+          echo "shellcheck: shellcheck not found in ${VENV_PATHS} or on PATH;
+          run uv sync" >&2; exit 1; };
+          exec "$shellcheck" -x "$@"' --
+        language: system
+        files: '\.sh$'
+        exclude: '^experimental/'
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0

@@ -1,0 +1,4 @@
+# shellcheck's settings, read by the `shellcheck` hook and CI's `lint`
+# (docs/style.md, "Shell"). A sourced file is looked for beside the script
+# that sources it, so `. "$dir/lib.sh"` resolves under -x from any directory.
+source-path=SCRIPTDIR
