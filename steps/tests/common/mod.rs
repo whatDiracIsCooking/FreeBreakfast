@@ -10,7 +10,10 @@
 //! holder, shares no scratch byte with a step the DAG leaves unordered with
 //! it, this process's VRAM on an AMD card, and the stretched water dimer
 //! the screen's cases share ([`dimer`]); the finite-difference references
-//! ([`fd`]); the kernels' centres' terms at a seeded Γ ([`centres`], `fb-integrals`'
+//! ([`fd`]); an example through the binary ([`examples`]); the NEVPT2
+//! Hessian's fixtures ([`nevpt2_hessian`]), the cubic's harness point
+//! ([`nevpt2_cubic`]) and a QD state's cubic's checks
+//! ([`qd_nevpt2_cubic`]), which the cubic's binaries share; the kernels' centres' terms at a seeded Γ ([`centres`], `fb-integrals`'
 //! file); and
 //! the allocation record,
 //! installed in every test binary of the steps, so the wrapper fails a step
@@ -56,7 +59,11 @@ use fb_steps::{
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
 pub mod centres;
 pub mod dimer;
+pub mod examples;
 pub mod fd;
+pub mod nevpt2_cubic;
+pub mod nevpt2_hessian;
+pub mod qd_nevpt2_cubic;
 pub mod qd_water;
 
 /// The allocation record: every body the wrapper calls in this binary is

@@ -34,9 +34,9 @@
 )]
 
 use crate::common;
+use crate::common::nevpt2_cubic::{along_cube, array, point};
 
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use fb_core_gpu::budget::Backing;
@@ -45,22 +45,6 @@ use fb_steps::{Casscf, CasscfStep, Config, Cubic};
 
 /// The run directory the SCF and the CASSCF load from.
 const CASE: &str = "h2o_skew_ccpvdz";
-
-/// `fb-mrpt`'s harness point's file `file`.
-pub(crate) fn point(file: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/nevpt2_cubic_point")
-        .join(file)
-}
-
-/// The harness array `name` in C order, and its shape.
-pub(crate) fn array(name: &str) -> (Vec<usize>, Vec<f64>) {
-    let file = point(name);
-    let shape = fb_io::npy::read_npy_shape(&file).unwrap();
-    let mut a = vec![0.0; shape.iter().product()];
-    fb_io::npy::read_npy_c_into(&file, &shape, &mut a).unwrap();
-    (shape, a)
-}
 
 /// The water's atoms, from the run's geometry.
 fn atoms() -> Vec<[f64; 3]> {
@@ -130,20 +114,6 @@ fn config(rows: Option<&[Vec<f64>]>, contraction: &str) -> Config {
     let mut config = common::loaded(CASE, &tables);
     config.output = Some(common::fresh_output(&format!("nevpt2_cubic_{contraction}")));
     config
-}
-
-/// Σ_ABC a_A b_B c_C t_ABC.
-pub(crate) fn along_cube(t: &[f64], (a, b, c): (&[f64], &[f64], &[f64])) -> f64 {
-    let n = a.len();
-    let mut sum = 0.0;
-    for (i, x) in a.iter().enumerate() {
-        for (j, y) in b.iter().enumerate() {
-            for (k, z) in c.iter().enumerate() {
-                sum += x * y * z * t[(i * n + j) * n + k];
-            }
-        }
-    }
-    sum
 }
 
 /// Check (a) (the module's doc), SC's then PC's.
