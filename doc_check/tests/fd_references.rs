@@ -859,15 +859,22 @@ fn a_difference_outside_its_generator_fails() {
     assert!(differences_outside("t.rs", others).is_empty());
 }
 
+/// The one file that runs a vendor's tool, and names no card with it: the
+/// leak cases read this process's own device memory there, its row of
+/// NVML's compute processes, which the runtime has no call for.
+const PROCESS_READING: &str = "steps/tests/leak_device.rs";
+
 /// Each place in `text` that runs a vendor's tool to name a card, as
 /// `name:line`: a string literal naming `nvidia-smi` or `rocm-smi`. A
 /// reference's `card` is the runtime's name of the card the run used
 /// (`fb_core_gpu::device::name`), never the first vendor tool to answer,
-/// which on a host with both vendors' cards names the other one.
+/// which on a host with both vendors' cards names the other one. The
+/// leak cases' file ([`PROCESS_READING`]) is exempt.
 fn vendor_tools(name: &str, text: &str) -> Vec<String> {
     let needles = ["nvidia", "rocm"].map(|vendor| format!("\"{vendor}-smi\""));
     text.lines()
         .enumerate()
+        .filter(|_| name != PROCESS_READING)
         .filter(|(_, l)| needles.iter().any(|n| l.contains(n.as_str())))
         .map(|(i, _)| format!("{name}:{}", i + 1))
         .collect()
@@ -894,4 +901,5 @@ fn a_card_named_by_a_vendor_tool_fails() {
     assert_eq!(vendor_tools("t.rs", &format!("\n{tool}")), ["t.rs:2"]);
     let runtime = "\"card\": fb_core_gpu::device::name(0).unwrap(),\n";
     assert!(vendor_tools("t.rs", runtime).is_empty());
+    assert!(vendor_tools(PROCESS_READING, &tool).is_empty());
 }
