@@ -328,8 +328,8 @@ impl Geometry {
         // it sums every byte it hands out, freed or not (`docs/memory.md`,
         // "The budget"). A buffer a launch made the g and l = 8 case charge
         // 787 MB, past a defaulted cap of 757.5 MiB on a busy RTX 3080, and
-        // the budget then handed back an empty one (#4449); it charges
-        // 249 MB this way.
+        // the budget then handed back an empty one; it charges 249 MB
+        // this way.
         let mut d_cells = budget.device::<i32>(0, 0);
         for Class {
             l: (la, lb),

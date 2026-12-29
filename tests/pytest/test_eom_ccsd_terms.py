@@ -1,5 +1,5 @@
 """cc/gpu/tests/data/eom_ccsd_terms.json, the dense check of
-`docs/eom_ccsd.md` (`eom_ccsd_dense.py`, #3480): each case's found values
+`docs/eom_ccsd.md` (`eom_ccsd_dense.py`): each case's found values
 under the bars the record states, its tie to the committed run whose SCF
 the device cases load and to `ccsd_gradient.json`'s CCSD energy, and the
 stored root's biorthonormality, with the standard library alone. Nothing

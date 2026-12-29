@@ -21,7 +21,7 @@ use crate::steps::hessian::df::DfHessian;
 // A converged weight under it is refused (`docs/casscf_hessian.md`,
 // "Dynamic weights"): A's CI rows for root r scale with w_r, so its CP
 // columns' error at a residual τ grows as τ / w_r, and past it the bound
-// on the response tolerance no longer holds the Hessian's bar. One floor,
+// on the response tolerance does not hold the Hessian's bar. One floor,
 // the NEVPT2 Hessian's too.
 use fb_mrpt::nevpt2::hessian_tangents::WEIGHT_FLOOR;
 

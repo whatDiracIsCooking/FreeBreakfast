@@ -118,7 +118,7 @@ fn check(
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): S's derivative contracted against its gradient"
+    ignore = "miri: over 60 s interpreted: S's derivative contracted against its gradient"
 )]
 fn the_overlap_derivative_contracted_is_its_gradient() {
     check("S^x", overlap_derivative_into, overlap_gradient);
@@ -129,7 +129,7 @@ fn the_overlap_derivative_contracted_is_its_gradient() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): T's derivative contracted against its gradient"
+    ignore = "miri: over 60 s interpreted: T's derivative contracted against its gradient"
 )]
 fn the_kinetic_derivative_contracted_is_its_gradient() {
     if fast_tests() {
@@ -143,7 +143,7 @@ fn the_kinetic_derivative_contracted_is_its_gradient() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): V's derivative contracted against its gradient"
+    ignore = "miri: over 60 s interpreted: V's derivative contracted against its gradient"
 )]
 fn the_potential_derivative_contracted_is_its_gradient() {
     if fast_tests() {
@@ -162,7 +162,7 @@ fn the_potential_derivative_contracted_is_its_gradient() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): each derivative on one thread and on eight"
+    ignore = "miri: over 60 s interpreted: each derivative on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
     let m = water();

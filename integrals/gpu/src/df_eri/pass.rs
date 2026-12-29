@@ -341,7 +341,7 @@ pub(crate) fn gpu_pass<T: Element>(
                 (first, first - share.start, rows),
                 (resident, n_col),
             )?;
-            // No zero of the squares before the gather (#1998): `pair_columns`
+            // No zero of the squares before the gather: `pair_columns`
             // walks every shell pair i <= j, screened or not (a dropped pair's
             // columns are zeros in B), so the gather stores every element of
             // each of the batch's `rows` squares, and everything below reads
@@ -652,9 +652,9 @@ fn contract(
                     let kr = k as i32 * r;
                     // A syrk into the lower triangle, at half the gemm's
                     // flops, is faster on both backends: gly10 cc-pVDZ's
-                    // SCF iteration −13% against the gemm on the RTX 3080
-                    // (#1858), and −13% on the gfx1200 with rocBLAS's
-                    // hipBLASLt routing off (#2233; `docs/gpu_layer.md`,
+                    // SCF iteration −13% against the gemm on the RTX 3080,
+                    // and −13% on the gfx1200 with rocBLAS's
+                    // hipBLASLt routing off (`docs/gpu_layer.md`,
                     // "The runtime").
                     gpu.syrk(lower, OP_N, ni, kr, 2.0 * wk, bd, ni, 1.0, s, ni)?;
                 }

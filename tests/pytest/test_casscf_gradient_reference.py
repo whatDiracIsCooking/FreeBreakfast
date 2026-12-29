@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/casscf_gradient.json and casscf_stretched.json, the
-CASSCF gradient's fixed-weight references (#3078): each file held to its
+CASSCF gradient's fixed-weight references: each file held to its
 generator's schema, case list and recorded checks with the standard
 library alone, and (slow, the `tools` group) each generator rerun against
 the committed file at the bars of docs/casscf_gradient.md, "The bars".
@@ -175,9 +175,8 @@ def test_the_generators_reproduce_the_files(tmp_path):
         ("casscf_gradient_reference.py", out, []),
         ("casscf_stretched_reference.py", tmp_path, ["--part", "gradient"]),
     ]:
-        # About three times the pair's 155 s alone (186 s on 2026-12-13);
-        # the night's miss was an uncapped worker beside it, fixed by the
-        # workers' one thread a pool, not by this limit (#3910).
+        # About three times the pair's time alone. An uncapped worker beside
+        # it is held off by the workers' one thread a pool, not by this limit.
         rerun(EMIT / script, "--out", target, *extra, seconds=480)
     found = {"energy": 0.0, "gradient": 0.0, "z": 0.0}
     fresh = json.loads(out.read_text())

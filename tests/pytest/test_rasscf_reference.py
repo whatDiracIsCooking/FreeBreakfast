@@ -1,11 +1,11 @@
 """tools/emit/rasscf_reference.py and mcscf/gpu/tests/data/rasscf_df.json
-(#3469, #3541, docs/rasscf.md "The references" and "The bars"): the DF
+(docs/rasscf.md "The references" and "The bars"): the DF
 RASCI references, the RASSCF start point and the guarded RASSCF minima,
 held to their cases, their pairs and their recorded checks and guards
 with the standard library alone, and (the `numeric` group's numpy, no
 PySCF) each stored energy rebuilt from its stored integrals and RDMs; and,
 slow and with the `tools` group's PySCF, the guard refusing its planted
-saddle and its planted route-dependent minimum (#4557).
+saddle and its planted route-dependent minimum.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ CASES = {c["name"]: c for c in REFERENCE["cases"]}
 # E_core + h.gamma + 1/2 (tu|vw).Gamma against a stored energy: one
 # contraction's rounding over n_cas^4 terms.
 ENERGY = 1e-10
-# The generator's own bars (#3469's and #3541's Acceptance).
+# The generator's own bars.
 BARS = {
     "own_rasci": 1e-10,
     "g_two_ways": 1e-10,
@@ -59,9 +59,9 @@ def test_the_reference_records_its_generator_bars_and_cases():
         )
         for c in REFERENCE["cases"]
     }
-    # #3469's: water 6-31G at ras [2, 2, 2], two holes and two electrons:
-    # one singlet, two at [0.5, 0.5], and the cation's doublet over
-    # DF-ROHF. A saddle of the relaxed energy, so no minimum.
+    # Water 6-31G at ras [2, 2, 2], two holes and two electrons: one
+    # singlet, two at [0.5, 0.5], and the cation's doublet over DF-ROHF.
+    # A saddle of the relaxed energy, so no minimum.
     wide = [n for n, s in specs.items() if s[:3] == ([2, 2, 2], 2, 2)]
     assert sorted(specs[n][3:] for n in wide) == [
         ([3, 2], [1.0]),
@@ -69,7 +69,7 @@ def test_the_reference_records_its_generator_bars_and_cases():
         ([3, 3], [1.0]),
     ]
     assert not any("minimum" in CASES[n] for n in wide)
-    # #3541's: the same three kinds over a distorted ammonia, each with its
+    # The same three kinds over a distorted ammonia, each with its
     # minimum: four electrons in ras [1, 2, 1], the doublet three in
     # [1, 1, 2], one hole and one electron.
     assert sorted((specs[n][3], specs[n][4], CASES[n]["scf"]) for n in MINIMA) == [
@@ -185,12 +185,12 @@ def test_each_minimum_passed_its_guard(name):
 
 @pytest.mark.slow
 def test_the_guard_refuses_the_planted_cases():
-    """`--check-guard` (about ten minutes at six threads): #3469's water
+    """`--check-guard` (about ten minutes at six threads): the water
     [2, 2, 2] state-specific case at PySCF's DF-CASSCF natural orbitals,
     which the guard refuses naming the relaxed Hessian's least eigenvalue;
-    and #3541's `nh3_631g_ras121` and `nh3_631g_ras121_sa2`, whose
+    and `nh3_631g_ras121` and `nh3_631g_ras121_sa2`, whose
     converged perturbed starts reach other minima, which the uniqueness
-    check refuses naming the spread (#4557)."""
+    check refuses naming the spread."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     run = rerun(
         GENERATOR,

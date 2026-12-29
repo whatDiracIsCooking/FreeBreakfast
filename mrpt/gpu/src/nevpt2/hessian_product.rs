@@ -183,7 +183,7 @@
 //! **The uniform pairs** (`docs/nevpt2.md`, "The uniform perturber
 //! space") read each ordered pair's f3ca and f3ac besides, (J, I)'s by the
 //! f3 reversal from (I, J)'s, so the gradient's fold of an unordered pair,
-//! [`qd_adjoint::uniform_pair_fold`], is no longer linear in the pair's
+//! [`qd_adjoint::uniform_pair_fold`], is not linear in the pair's
 //! inputs: [`uniform_pair_fold_tangent`] is its tangent along (ċ_I, ċ_J),
 //! (tu|vw)'s and dm3's tangents and the bars' Ė, the traces' adjoint
 //! before it a linear map, its tangent itself at Ė. **Jᵀ Ė** is the fold

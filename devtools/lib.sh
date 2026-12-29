@@ -75,8 +75,8 @@ usage_from_header() {
   }' "$1"
 }
 
-# Whether the build tree $1 was configured by a C++ compiler that is no longer
-# the one it would get (#1333). The devcontainer's clang went from 20 to 23
+# Whether the build tree $1 was configured by a C++ compiler other than
+# the one it would get. An image's clang can go from 20 to 23
 # behind every existing build*/: /usr/bin/clang++ still exists, but the cache
 # still names llvm-20's libc++ module sources, and the configure fails on a
 # missing std.cppm without saying the compiler changed. CMake catches a
@@ -128,16 +128,15 @@ build_tree_compiler_drift() {
 # A run holds its card for the whole GPU phase, and no other run shares it
 # (config.sh says why); the two cards never block each other. A card's lock is
 # two files under GPU_LOCK_DIR, `<backend>.0.lock` and `<backend>.1.lock`,
-# held together: branches from before 2026-10-28 let two runs share a card,
-# each holding one of those, and holding both keeps such a run from joining
-# this one. Drop the second once no worktree carries the old lib.sh.
-# A relative GPU_LOCK_DIR resolves under the MAIN checkout (see config.sh), an
-# absolute one is used as given (#1332). The default sits inside the
-# .sccache directory that is already bind-mounted into every worktree's
-# devcontainer -- so this needs no new mount, and the
-# kernel enforces the locks across containers. flock's lock is held against
-# the open file descriptor, so it releases on process exit, including SIGKILL:
-# no stale-lock file to detect or clean up.
+# held together: an old enough branch lets two runs share a card, each holding
+# one of those, and holding both keeps such a run from joining this one. Drop
+# the second once no worktree carries the old lib.sh. A relative GPU_LOCK_DIR
+# resolves under the MAIN checkout (see config.sh), an absolute one is used as
+# given. The default sits inside the .sccache directory that is already
+# bind-mounted into every worktree's devcontainer -- so this needs no new
+# mount, and the kernel enforces the locks across containers. flock's lock is
+# held against the open file descriptor, so it releases on process exit,
+# including SIGKILL: no stale-lock file to detect or clean up.
 #
 # Load is the larger of the card's compute utilization and its VRAM use, in
 # percent; it only ranks the cards for `auto`. What makes a run wait is VRAM
@@ -151,10 +150,10 @@ GPU_BACKENDS="cuda hip"
 
 # The one spelling of a backend every lock path is formed from: $1 lower-cased,
 # and refused (status 2, a message naming GPU_BACKENDS) unless it is one of
-# them. Before #2532 each path took its argument as given, so
-# `with_gpu_card CUDA` and `with_gpu_card cuda` held different files for the
-# same card and two runs shared it. Every function below that forms a lock
-# path or reads a card passes its argument through this first.
+# them. Taken as given, `with_gpu_card CUDA` and `with_gpu_card cuda` would
+# hold different files for the same card and two runs share it. Every
+# function below that forms a lock path or reads a card passes its
+# argument through this first.
 gpu_backend_name() {
   local b=${1,,} k
   for k in $GPU_BACKENDS; do
@@ -283,8 +282,8 @@ shm_mib() {
 # drops on the next device-cgroup regeneration (a systemd daemon-reload, a
 # driver reload, `docker update`), and the card then fails open() with EPERM
 # while its node stays visible. .devcontainer/cuda/devcontainer.json has the
-# whole mechanism (PR #190, #1702). The json cannot list every card, because
-# a --device= naming a missing node makes `docker run` fail, so
+# whole mechanism. The json cannot list every card, because a --device=
+# naming a missing node makes `docker run` fail, so
 # devtools/devcontainer.sh adds the host's cards at creation time and
 # doctor.sh checks the result.
 
@@ -350,7 +349,7 @@ version_ge() {
   [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$2" ]
 }
 
-# The card's lock shared with FelizJueves (#2342): GPU_LOCK_PATH (config.sh)
+# The card's lock shared with FelizJueves: GPU_LOCK_PATH (config.sh)
 # with `{backend}` and `{index}` filled in exactly as FJ's lib.sh and
 # test/conftest.py fill them, so both projects name the same file. {index} is
 # the physical card a run launches on: the first entry of CUDA_VISIBLE_DEVICES
@@ -615,7 +614,7 @@ init_submodules() {
 #
 # TREE_REV is HEAD's short sha -- on a clean tree exactly the `rev=` every
 # tier always printed -- with `+dirty` appended when the tested tree differs
-# from HEAD (#694): a tier run before the commit would otherwise name the base
+# from HEAD: a tier run before the commit would otherwise name the base
 # commit for code that is not in it. TREE_DIFF_HASH is then the first 12 hex
 # of the sha256 of `git diff HEAD`, so two dirty runs on one base can be told
 # apart, and is empty on a clean tree.

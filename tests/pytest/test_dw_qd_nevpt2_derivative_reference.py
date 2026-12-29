@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/dw_qd_nevpt2/dw_qd_nevpt2.json, the dynamically
-weighted QD-NEVPT2 gradient's and coupling's references (#3310): the file
+weighted QD-NEVPT2 gradient's and coupling's references: the file
 held to its generator's schema and recorded checks with the standard
 library alone. The generator runs the `fbf` binary on a card,
 so no test here reruns it.

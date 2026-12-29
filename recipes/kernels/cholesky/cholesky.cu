@@ -50,7 +50,7 @@ static_assert(kCholeskyTile * kCholeskyTile * sizeof(double) <= 48 * 1024,
 // reaches the pivot after thread 0 has overwritten it divides its rows by
 // sqrt(l_kk) instead of l_kk, which made the DF metric "not positive definite"
 // on HIP, or its factor silently wrong, whenever waves of the block drifted
-// apart (#404, #379).
+// apart.
 __global__ void cholesky_diagonal_kernel(const int32_t jb, const int32_t first,
                                          double *__restrict__ a, const int64_t lda,
                                          double *__restrict__ l11, int32_t *__restrict__ info) {

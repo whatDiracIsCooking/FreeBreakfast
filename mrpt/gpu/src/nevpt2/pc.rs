@@ -1342,7 +1342,7 @@ where
         let sh = shares(class);
         // The ket's amplitudes held whole only where asked, reserved at
         // their exact length: grown push by push, the capacity doubles up
-        // to twice it (#4349).
+        // to twice it.
         #[expect(
             clippy::disallowed_methods,
             reason = "a ket's amplitudes, held whole only by a lone state's walk whose caller reads them; sized once, not doubled"

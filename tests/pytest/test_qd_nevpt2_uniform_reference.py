@@ -109,8 +109,8 @@ def test_each_case_met_its_gates(name):
 
 
 def test_the_generator_reproduces_the_h8_case(tmp_path):
-    """The generator rerun on h8_sto3g_sa3_polished (about 45 s, its state
-    rebuilt for the brute force) against the committed arrays."""
+    """The generator rerun on h8_sto3g_sa3_polished (its state rebuilt for
+    the brute force) against the committed arrays."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
     rerun(EMIT, "--only", RERUN, "--out", tmp_path, seconds=120)
@@ -149,7 +149,7 @@ def test_the_properties_met_their_gates():
 
 
 def test_the_generator_reproduces_the_properties(tmp_path):
-    """The generator rerun on the properties (about 30 s) against the
+    """The generator rerun on the properties against the
     committed separability inputs and manifest entries."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")

@@ -33,7 +33,7 @@ is how the code reads.
 | `unsafe` only where the docs list it, and no debug-only contract on an extent it trusts | `doc_check/tests/unsafe_code.rs`, `doc_check/tests/unsafe_contracts.rs` | [`programming_model.md`](programming_model.md), "Capabilities are enforced by lints" | CI `link-free` |
 | The design docs' rules a scan of the sources holds (an error's one logging site, an `#[ignore]`'s reason, a step's file length) | `doc_check/tests/code_rules.rs`, `doc_check/tests/source_rules.rs`, `doc_check/tests/step_file_length.rs` | each file's header | CI `link-free` |
 | A function's shape past the limits is only what each member holds today | `doc_check/tests/shape_ceilings.rs` | its `CEILINGS` | CI `link-free` |
-| No issue number or history in a doc comment | `doc_check/tests/doc_history.rs` | none | CI `link-free` |
+| No history in a comment, in any language here ([`documentation.md`](documentation.md), "What a comment and a page hold") | `doc_check/tests/doc_history.rs` | its `EXEMPT` | CI `link-free` |
 | What `core/` holds is not copied outside it, and a helper is written once | `doc_check/tests/absorbed_copies.rs`, `doc_check/tests/copied_helpers.rs` | the scans' own lists | CI `link-free` |
 | The clippy bans are configured, each crate's list a superset of the workspace's; no crate suppresses the cast lints but those not yet converted | `doc_check/tests/lint_config.rs` | [`clippy.toml`](../clippy.toml) | CI `link-free` |
 

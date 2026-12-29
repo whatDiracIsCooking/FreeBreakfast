@@ -18,7 +18,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 
 def _env(**extra: str) -> dict[str, str]:
     # Without the caller's GIT_*: lib.sh runs git at source time, and a
-    # pre-push hook exports GIT_DIR (#694).
+    # pre-push hook exports GIT_DIR.
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }

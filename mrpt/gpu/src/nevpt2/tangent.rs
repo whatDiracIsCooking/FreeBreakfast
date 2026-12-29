@@ -2016,7 +2016,7 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             )?;
         }
         // Each ordered pair's transition RDMs: a pair (J, I) with J > I
-        // its (I, J)'s dm3 tangent reversed (#4004), the tangent of the
+        // its (I, J)'s dm3 tangent reversed, the tangent of the
         // reversal [`qd_adjoint::reversed`] carries, through the spare's
         // a⁶; the traces of either. Under the uniform space the pair's
         // f3s besides, (I, J)'s dm3 with them.

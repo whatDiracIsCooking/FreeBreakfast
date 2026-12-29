@@ -1,5 +1,5 @@
 """Every pytest process's thread pools at one (docs/testing.md, "The
-generator reruns"; #3916): each of tests/pytest/rerun.py's POOLS, OpenMP's,
+generator reruns"): each of tests/pytest/rerun.py's POOLS, OpenMP's,
 OpenBLAS's and MKL's, set to 1 in this process's environment when pytest
 loads this plugin, whatever the caller's.
 
@@ -12,8 +12,8 @@ loads. Under xdist the controller sets it before it starts its workers,
 which inherit it and load this plugin again.
 
 The workers are the suite's parallelism: a case running PySCF in its
-worker at every core a pool took over 100 s against under one alone
-(#3910). A generator rerun's child sets its own, rerun.py's THREADS.
+worker at every core a pool took over 100 s against under one alone.
+A generator rerun's child sets its own, rerun.py's THREADS.
 Standard library only.
 """
 

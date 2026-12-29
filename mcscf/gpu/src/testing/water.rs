@@ -1502,7 +1502,7 @@ impl Sa {
             staging = up.sync()?;
             self.staging_info = Some(host_info);
             // The orbitals' signs in the gauge, and an active orbital's
-            // carried into the roots and γ_SA, Γ_SA (#4060).
+            // carried into the roots and γ_SA, Γ_SA.
             if let Some([orbitals, roots]) = self.gauge {
                 let (mut host, back) = read(held, &self.c, n * m, staging)?;
                 let mut flipped = 0_u64;

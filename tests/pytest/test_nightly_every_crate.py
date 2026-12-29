@@ -1,8 +1,8 @@
 """A failing test binary leaves every later crate's run (docs/testing.md,
-"The nightly"; #4317). Without `--no-fail-fast`, `cargo test -p a -p b`
-stops at the first binary that fails, so on 2026-12-16 fb-mcscf's one
-failure left fb-mp2 through fb-steps unrun and the night counted 1,295
-cases of about 2,250. Here the night's cargo half runs over a stand-in
+"The nightly"). Without `--no-fail-fast`, `cargo test -p a -p b`
+stops at the first binary that fails, so one failure in fb-mcscf leaves
+fb-mp2 through fb-steps unrun and the night counts about half its cases.
+Here the night's cargo half runs over a stand-in
 cargo that keeps that behaviour: a failure planted in one crate's binary,
 the later crates must still run, be counted and be recorded, and each
 crate's counts are printed, a crate with no binary started named."""
@@ -164,7 +164,7 @@ def test_a_failing_link_free_binary_leaves_the_later_crates_run(
 def test_a_crate_the_run_never_reached_is_named() -> None:
     """A recorded run that stopped before a crate's binaries (cargo's own
     fail-fast, or a run killed partway) names that crate, never a silent
-    nothing: the 2026-12-16 night's log had no line for fb-steps."""
+    nothing."""
     exe = "/t/deps/device-0123abcd"
     lines = [
         '{"reason": "compiler-artifact", "executable": "' + exe + '",'

@@ -52,7 +52,7 @@ fn at_l(shells: &[ShellStamp], l: i32) -> Vec<&ShellStamp> {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+    ignore = "miri: over 60 s interpreted: an atomic SCF or an acCD contraction"
 )]
 fn contraction_matches_the_scaled_reference() {
     let reference = data("accd_contraction.json");
@@ -241,7 +241,7 @@ fn every_committed_set_is_the_generator_at_its_defaults() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+    ignore = "miri: over 60 s interpreted: an atomic SCF or an acCD contraction"
 )]
 fn the_default_max_l_is_twice_l_obs_capped_at_the_energy_ceiling() {
     assert_eq!(MAX_L, 8);

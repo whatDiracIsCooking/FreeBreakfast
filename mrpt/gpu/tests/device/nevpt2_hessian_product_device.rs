@@ -1356,10 +1356,10 @@ fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
             );
         }
     }
-    // #4013: in chunks of one direction, the whole run's within 1e-13 of
+    // In chunks of one direction, the whole run's within 1e-13 of
     // each field's largest element; with partners and no empty perturber,
     // the same within that bar (the RDM adjoints add by atomics, so two
-    // calls agree to roundoff, not bit for bit: #4233), each partner's
+    // calls agree to roundoff, not bit for bit), each partner's
     // defect 0; one partner for three directions refused.
     let fields = [
         ("h̄", SPHERE_K * m2),

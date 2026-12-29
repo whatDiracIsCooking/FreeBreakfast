@@ -256,8 +256,9 @@ struct Record {
     eigenvalues: Vec<f64>,
     eigenvectors: Vec<f64>,
     dr: Vec<f64>,
-    /// Under [`PairRequest::every_pair`](super::PairRequest::every_pair) alone, so a record without it
-    /// is as before.
+    /// Under
+    /// [`PairRequest::every_pair`](super::PairRequest::every_pair)
+    /// alone, and absent from a record without it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     gradients: Vec<f64>,
     residuals: Vec<f64>,

@@ -372,7 +372,7 @@ fn the_degenerate_pairs_within(
 /// `hcn_sto3g` in its golden's symmetry-adapted coordinates (C2v's A1, B1
 /// and B2 over the linear molecule, a permutation of the Cartesians), the
 /// frame its reference is stated in. A slow case: its run takes six times
-/// the formaldehyde's on the gfx1200, 85 s against 14 s.
+/// the formaldehyde's on the gfx1200.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: these fixtures' SCF and CASSCF take 0.07 to 0.32 s a run
@@ -1291,7 +1291,7 @@ fn the_qd_state_matches(
     let text = std::fs::read_to_string(dir.join(format!("{}.toml", case.toml))).unwrap();
     let text = text.replace("[nevpt2]\n", &format!("{}[nevpt2]\n", case.weights));
     let coordinates = q.map(key).unwrap_or_default();
-    // PC at `cpp-final`'s floor for these fixtures, 0 (#4214).
+    // PC at `cpp-final`'s floor for these fixtures, 0.
     let floor = if contraction == "pc" {
         "pc_floor = 0\n"
     } else {
@@ -1423,9 +1423,9 @@ fn the_qd_state_matches(
     ] {
         assert!(record[key].as_f64().is_some_and(f64::is_finite), "{key}");
     }
-    // The table of divisions (#4181): every gap finite and above its
-    // floor, 1e-8 Eh for the three refused, 1e-6 for the inactive pair's
-    // rule, and a denominator, which is never refused, positive.
+    // The table of divisions: every gap finite and above its floor, 1e-8
+    // Eh for the three refused, 1e-6 for the inactive pair's rule, and a
+    // denominator, which is never refused, positive.
     let gaps = &record["gaps"];
     println!("gaps {gaps}");
     for (key, floor) in [

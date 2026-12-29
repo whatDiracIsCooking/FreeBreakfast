@@ -139,7 +139,7 @@ CASES = [
     },
     {"name": "h2o_skew_ccpvdz", "stem": "h2o_skew_ccpvdz", "source": "run"},
     {"name": "h2co_skew_ccpvdz", "stem": "h2co_skew_ccpvdz", "source": "run"},
-    # The CCSD response's water (#3783): its orbitals, and the frozen-core
+    # The CCSD response's water: its orbitals, and the frozen-core
     # chain's right-hand side ℓ³ and frozen-active block x.
     {
         "name": "h2o_ccpvdz",
@@ -147,8 +147,8 @@ CASES = [
         "source": "run",
         "ccsd_density": {"frozen": 1},
     },
-    # The kept exchange's screening on gly5 (#4501): its orbitals and their
-    # Pipek-Mezey localization, the harness's sets (#3190).
+    # The kept exchange's screening on gly5: its orbitals and their
+    # Pipek-Mezey localization, the harness's sets.
     {
         "name": "gly5",
         "stem": "gly5",
@@ -190,7 +190,7 @@ def config(row: dict, output: Path | str, xyz: Path | str) -> str:
 def backend(card: str) -> str:
     """The backend that ran on `card`, the runtime's name of it (the run's
     `timing.json` `cards[0]`): CUDA's runtime names an NVIDIA card, and the
-    tree's HIP build (ROCm) an AMD one (#4363)."""
+    tree's HIP build (ROCm) an AMD one."""
     for vendor, name in (("NVIDIA", "CUDA"), ("AMD", "HIP")):
         if vendor in card:
             return name

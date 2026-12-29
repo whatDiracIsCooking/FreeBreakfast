@@ -36,7 +36,7 @@ table against `ssgeri3`'s. Beside them, over the same classes, the
 several-density `ssgeri3_d6<la, lb, lP>`, FelizJueves's
 `build_geri3_kernel(cls, spherical=True, max_dens=MAX_DENS)` (its SEVERAL
 DENSITIES): one launch adds up to MAX_DENS densities' gradients, each
-`G[d]` from its own `M[d]`, the derivative sums formed once (#2780; the
+`G[d]` from its own `M[d]`, the derivative sums formed once (the
 MP2 Hessian's amplitudes contract a batch's coordinates in one pass,
 docs/mp2_hessian.md). It is the per-thread low-stack form at every class,
 compact where lowstack.py makes `geri3` compact; MAX_DENS is two atoms'
@@ -44,10 +44,10 @@ coordinates, the amplitudes' batch at gly3, and the launcher takes any
 count up to it (FB_THREE_CENTER_GRADIENT_MAX_DENSITIES, gradient/gradient.h,
 which gradient_launch.cu reads with the table named by it, so another
 MAX_DENS fails to build). lowstack.py places every g and l = 7, 8 class
-over its stack target in the lowest-stack form (#2384, #2385); the top
-ones, `<4,4,7>` and `<4,4,8>`, stay over 20,560 B a thread in every form
-(FelizJueves#779), under the RTX 3080's device margin since its floor
-became 4 GiB (docs/hessian.md, "The kernels"; #2473). No `gmetric` is
+over its stack target in the lowest-stack form; the top
+ones, `<4,4,7>` and `<4,4,8>`, stay over 20,560 B a thread in every form,
+under the RTX 3080's device margin since its floor
+became 4 GiB (docs/hessian.md, "The kernels"). No `gmetric` is
 written by default: the metric's derivative is not the workspace's yet.
 
 `--out-root DIR` writes the C++ tree's four families below under DIR instead,
@@ -74,9 +74,9 @@ floors (`kernel_gmetric.LOWSTACK_MIN_L`, `kernel_geri3.LOWSTACK_MIN_L`) the
 low-stack one, which holds no density and keeps (ff|i) under its stack budget
 (FelizJueves's docs/implementation/gradient.md, "The low-stack form").
 tools/emit/lowstack.py's classes, over the stack target in their default form,
-are emitted low-stack instead (#1263): `gmetric<3,6>`, `<4,5>`, `geri3<1,2,1>`,
+are emitted low-stack instead: `gmetric<3,6>`, `<4,5>`, `geri3<1,2,1>`,
 `<2,2,0>`. Its COMPACT classes, the low-stack `geri3` and `xeri3` over the target
-at f and g, keep only the reachable bra tables (#1265): bitwise the same values.
+at f and g, keep only the reachable bra tables: bitwise the same values.
 
 Every [n, 3] record vector is split into three flat arrays
 (`ir.passes.split_axes`), named as tools/emit/df_kernels.py names the energy

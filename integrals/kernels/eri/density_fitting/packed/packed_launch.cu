@@ -32,12 +32,11 @@ namespace {
 // (m, n) and (n, m) of matrix q, the host's Packing::unpack per function, so
 // a warp reads neighbouring elements of one packed row. The y extent is the
 // grid's, at most kMaxBlocks, and a thread strides by it over the b aux
-// functions: one pass at any b the grid holds. Measured on an RTX A6000 at
-// gly10 / cc-pVDZ (n_ao 734, 270,497 columns, b 64), 1.1 ms a batch against
-// 2.2 ms for one thread per column looping over q (#1737). A diagonal
-// block's column (weight 1) above its diagonal is not read, so no two
-// columns write one element and the mirror is the same bits. T is the
-// element, double or float: a gather moves bits and computes nothing.
+// functions: one pass at any b the grid holds, and half the time of one
+// thread per column looping over q (n_ao 734, b 64, on an RTX A6000). A
+// diagonal block's column (weight 1) above its diagonal is not read, so
+// no two columns write one element and the mirror is the same bits. T is
+// the element, double or float: a gather moves bits and computes nothing.
 template <typename T>
 __global__ void packed_gather_kernel(const int32_t n_ao, const int32_t n_columns, const int32_t b,
                                      const int32_t *rows, const int32_t *cols,

@@ -104,7 +104,7 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
     const NAME: &'static str = "nevpt2_eigenvector_response";
     type Output = Nevpt2EigenvectorResponseOutput;
     // `nevpt2_response` for the order alone: its table of divisions
-    // refuses the QD Hessian before this step's pairs run (#4464).
+    // refuses the QD Hessian before this step's pairs run.
     type Reads = (EriStep, CoreHamiltonianStep, CasscfStep, Nevpt2ResponseStep);
     type Request = PairRequest;
 

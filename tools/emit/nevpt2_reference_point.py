@@ -1,5 +1,5 @@
 """The committed start of a carried NEVPT2 Hessian golden's reference point,
-for fb-mcscf's `common::reference_point` (#4031): the one-root DF-CASSCF's
+for fb-mcscf's `common::reference_point`: the one-root DF-CASSCF's
 orbitals at the golden's geometry, which the test converges again from
 with this tree's own solver and canonicalizes.
 

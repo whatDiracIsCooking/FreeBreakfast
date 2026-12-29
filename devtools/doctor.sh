@@ -353,8 +353,8 @@ if [ -n "${DOCTOR_GPU_VENDORS// /}" ]; then
         # drops on the next device-cgroup regeneration (a daemon-reload, a
         # driver reload, `docker update`): the node stays, open() says EPERM,
         # NVML says "Unknown Error". A --device= path survives it, and
-        # devtools/devcontainer.sh adds one per host card (#190, #1702). Two
-        # halves, one per side, each skipping itself where it cannot look:
+        # devtools/devcontainer.sh adds one per host card. Two halves, one
+        # per side, each skipping itself where it cannot look:
         #
         #   - every /dev/nvidia<N> here must open read-write. Inside a
         #     container this catches a card already dropped; on the host it
@@ -779,13 +779,13 @@ fi
 # --- build trees ------------------------------------------------------------
 # A build*/ tree configured by a C++ compiler that has since changed under it
 # -- the image's clang 20 -> 23 -- fails at configure on a missing libc++
-# module source, naming neither the compiler nor the fix (#1333).
+# module source, naming neither the compiler nor the fix.
 # cross-backend-check.sh reconfigures its own tree with --fresh on its own;
 # this lists every one in the checkout and its worktrees, build-cuda/ and
-# build-hip/ (the trees tier 4 links, #1377) included, so a long-lived worktree is not found
-# out at its next gate. Judged only where
-# cmake is, the side that builds: on a bare host the container's compiler is
-# absent and every tree would look stale.
+# build-hip/ (the trees tier 4 links) included, so a long-lived worktree is
+# not found out at its next gate. Judged only where cmake is, the side that
+# builds: on a bare host the container's compiler is absent and every tree
+# would look stale.
 echo "build trees"
 if ! command -v cmake >/dev/null 2>&1; then
   note "no cmake here: build trees are judged on the side that builds them"
@@ -833,7 +833,7 @@ else
   done <<< "$stale"
 fi
 
-# The nightly's HIP leg (#4105), the same check over its own lines
+# The nightly's HIP leg, the same check over its own lines
 # (preset=hip) and its own timer, over the script's own HIP_HOURS (its timer
 # fires every other day, Sat to Tue the longest gap). A box without a HIP card
 # installs no such timer: no line and no unit is a note.
@@ -853,10 +853,10 @@ else
   done <<< "$stale"
 fi
 
-# The weekly's dead man's switch, the same check (#3912): its newest line
+# The weekly's dead man's switch, the same check: its newest line
 # older than eight days, or none where the nightly runs, is a warning, and
 # so, on the host, is a weekly timer missing beside an installed nightly
-# timer -- the gap that let the weekly never run after #2291.
+# timer -- the gap in which a weekly never runs and says nothing.
 echo "weekly"
 if ! command -v python3 >/dev/null 2>&1; then
   note "no python3: cannot check the weekly"

@@ -1,11 +1,11 @@
 """A hung pytest case fails the night by name (docs/testing.md, "The
-nightly"; #3900): each case's own timeout, its started and finished lines
+nightly"): each case's own timeout, its started and finished lines
 (devtools/pytest_plugins/case_lines.py), and the phase's deadline, after
 which the night still writes its summary line, its record and its issue,
 naming the cases in flight. Each night here is nightly_run over a planted
 suite of seconds-long cases, the cargo half and the rest stood in for;
 the cargo half's own, case_runner.py's per-binary deadline and its
-warning of a binary near it (#7384), over a stand-in libtest binary."""
+warning of a binary near it, over a stand-in libtest binary."""
 
 from __future__ import annotations
 
@@ -230,7 +230,7 @@ def test_each_case_has_its_started_and_finished_line(tmp_path: Path) -> None:
 def test_a_hung_case_fails_at_its_timeout_and_is_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Acceptance 3 of #3900: the hang fails at its own timeout, an
+    """The hang fails at its own timeout, an
     ordinary failure in the record, and is named on the summary line and
     in the issue's body; its child process goes with it."""
     suite = _plant(tmp_path / "suite", timeout=2)
@@ -250,7 +250,7 @@ def test_a_hung_case_fails_at_its_timeout_and_is_named(
 def test_a_phase_past_its_deadline_names_the_cases_in_flight(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Acceptance 4 of #3900, by the deadline: the case's own timeout is a
+    """A hang ended by the phase's deadline: the case's own timeout is a
     minute, the phase's three seconds. The phase is killed, its process
     group with it, and the night still writes its summary line, its record
     (from the lines, since pytest wrote no report) and its issue, naming
@@ -270,14 +270,14 @@ def test_a_phase_past_its_deadline_names_the_cases_in_flight(
     assert status[HANG] == "fail"
     assert status["test_plant.py::test_ok"] == "pass"
     # The group's SIGKILL is sent, but the grandchild's exit and its reap
-    # by whoever inherits it are its own; give them a bounded while (#4356).
+    # by whoever inherits it are its own; give them a bounded while.
     assert _gone(int((suite / "child.pid").read_text()), within=10.0)
 
 
 def test_a_phase_killed_from_outside_names_the_case_in_flight(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Acceptance 4 of #3900, by a SIGKILL from another process before the
+    """A hang ended by a SIGKILL from another process before the
     case's own timeout (a minute): the night goes on and names the case
     from its started line."""
     suite = _plant(tmp_path / "suite", timeout=60, killer=True)
@@ -434,7 +434,7 @@ def test_a_hung_binary_is_killed_at_its_deadline_naming_the_case(
 def test_a_hung_case_past_uncaptured_output_is_the_one_named(
     tmp_path: Path,
 ) -> None:
-    """#4076: a case whose outcome came on a later line, past output
+    """A case whose outcome came on a later line, past output
     libtest does not capture, ended; the case hung after its own logged
     name is the one still running, not every case the list names."""
     exe = tmp_path / _EXE
@@ -464,7 +464,7 @@ def test_a_hung_case_past_uncaptured_output_is_the_one_named(
 def test_a_hung_cargo_case_is_named_by_the_night(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Acceptance 5 of #3900: the cargo half's hung case, its binary killed
+    """The cargo half's hung case, its binary killed
     at its deadline by the runner, is named on the summary line and in the
     issue, and is a `fail` case of the record."""
     exe = _libtest(tmp_path)
@@ -489,7 +489,7 @@ def test_a_hung_cargo_case_is_named_by_the_night(
     assert "`? src/lib.rs::tests::hangs`" in kept["body"]
 
 
-# --- the cargo half: a binary near its deadline (#7384) -----------------------
+# --- the cargo half: a binary near its deadline -----------------------
 
 
 def _ends_after(root: Path, seconds: float) -> Path:

@@ -1,7 +1,7 @@
 """The EOM-CCSD oscillator strengths' generated references, which PySCF's
-EOM-CCSD does not give, written to eom_ccsd_transition.json (#3482).
+EOM-CCSD does not give, written to eom_ccsd_transition.json.
 Generated once and committed; `tests/pytest/test_eom_ccsd_transition_reference.py`
-guards it. Its reader is `fb-steps`' `eom_transition` chain case (#3491).
+guards it. Its reader is `fb-steps`' `eom_transition` chain case.
 
 The route is the definition, with nothing of `docs/eom_ccsd.md`'s
 equations in it: the similarity-transformed Hamiltonian as a dense matrix
@@ -108,7 +108,7 @@ H2 = [("H", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, 1.4))]
 ROOTS = 4
 # `[ccsd] amplitude_tolerance`, and the amplitudes' stop here.
 AMPLITUDE_TOL = 1e-10
-# The chain case's `[eom] tolerance` and `[ccsd_lambda] tolerance` (#3491).
+# The chain case's `[eom] tolerance` and `[ccsd_lambda] tolerance`.
 EOM_TOLERANCE = 1e-9
 LAMBDA_TOLERANCE = 1e-10
 # PySCF's Davidson stop, the change of each ω between iterations, Eh.

@@ -57,7 +57,7 @@ writes them:
 - `e_core`, `h` (h_eff, n_cas x n_cas) and `eri` ((tu|vw), n_cas^4), the
   fitted active-space integrals over those orbitals;
 - `rasci`: per root its `energy`, `ci` (the vector in the block order of
-  `rasci_reference.RasSpace`, #3467), `rdm1` and `rdm2` (`make_rdm12`'s,
+  `rasci_reference.RasSpace`), `rdm1` and `rdm2` (`make_rdm12`'s,
   spin-summed, Gamma[p, q, r, s] = <p+ r+ s q>);
 - `start`: `rdm1` and `rdm2`, the weighted ones, `energy` = E_core +
   h.gamma + 1/2 (tu|vw).Gamma, the weighted energy; `pairs`,
@@ -66,7 +66,7 @@ writes them:
   H's diagonal, signed at `c`; `gradient_norm`, `g_hessian_g` and
   `hessian_g_norm`.
 
-**The minima** (#3541), on the cases marked for one (`CASES`' comment
+**The minima**, on the cases marked for one (`CASES`' comment
 says why ammonia and why not water):
 
 - **The route**: DF `mcscf.CASSCF` over `RasFCI` and the RAS pairs from
@@ -83,23 +83,23 @@ says why ammonia and why not water):
   at or below 1e-5 hartree, PySCF's DF-CASSCF over the same active
   orbitals from the same start (the limits do not bind); the CI's next
   root within 1e-2 hartree.
-- **The uniqueness check** (#4557) refuses, naming the case and the
+- **The uniqueness check** refuses, naming the case and the
   spread, a minimum a converged perturbed start does not reach: the route
   from the SCF's orbitals rotated by t along a seeded unit direction over
   every pair (PERTURBED_STARTS: seeds 1 and 2 at t = 0.05, 3 and 4 at
   0.1); a start converges when its end passes the guard above. Every
   converged end must lie within 1e-7 hartree of the minimum, two decades
   over the 1e-9 the route converges its energy to and three under the
-  2.9e-4 that set #3541's `nh3_631g_ras121`'s minima apart, and at least
+  2.9e-4 that set `nh3_631g_ras121`'s minima apart, and at least
   three of the four starts must converge. An unconverged end is no
   competing minimum: it is printed and counted out, never counted as
   agreement.
 - **The own check**: the same route with limits no determinant violates
   and the CASSCF's pairs alone returns that DF-CASSCF energy at 1e-9.
-- `--check-guard` runs the planted cases instead of generating: #3469's
+- `--check-guard` runs the planted cases instead of generating: the
   water [2, 2, 2] state-specific case at PySCF's DF-CASSCF natural
   orbitals, a saddle, which the guard must refuse naming the least
-  eigenvalue; and #3541's `nh3_631g_ras121` and `nh3_631g_ras121_sa2`
+  eigenvalue; and `nh3_631g_ras121` and `nh3_631g_ras121_sa2`
   over AMMONIA, which the uniqueness check must refuse naming the
   spread.
 
@@ -199,22 +199,22 @@ POLISH_STEPS = 4
 # along a seeded unit direction over every pair, (seed, t) each, must
 # reach the minimum within UNIQUE hartree: two decades over the 1e-9 the
 # route converges its energy to, three under the 2.9e-4 spread that
-# refused #3541's state-specific ammonia (#4557).
-# A start converges when its end passes the guard; an unconverged end is
-# no competing minimum, so it is counted out, and at least
-# UNIQUE_CONVERGED of the starts must converge.
+# refuses the state-specific ammonia. A start converges when its end
+# passes the guard; an unconverged end is no competing minimum, so it is
+# counted out, and at least UNIQUE_CONVERGED of the starts must
+# converge.
 PERTURBED_STARTS = [(1, 0.05), (2, 0.05), (3, 0.1), (4, 0.1)]
 UNIQUE = 1e-7
 UNIQUE_CONVERGED = 3
 
 # Ammonia distorted to no symmetry (C1), Angstrom, one N-H bond stretched
-# to 1.22: #3541's molecule, the doublet's minimum and --check-guard's
-# planted singlets. Water's C2v start sits on a symmetric saddle of every
-# tighter split screened, so which broken-symmetry minimum a loop reaches
-# from it is set by rounding; a near-C3v ammonia still offers three nearly
-# equivalent bonds to the RAS3 electron. One bond set apart still left the
-# singlets minima a route picks between, converged perturbed starts
-# reaching others 2.9e-4 and 3.3e-3 hartree away (#4557).
+# to 1.22: the doublet's minimum and --check-guard's planted singlets.
+# Water's C2v start sits on a symmetric saddle of every tighter split
+# screened, so which broken-symmetry minimum a loop reaches from it is set
+# by rounding; a near-C3v ammonia still offers three nearly equivalent
+# bonds to the RAS3 electron. One bond set apart still left the singlets
+# minima a route picks between, converged perturbed starts reaching others
+# 2.9e-4 and 3.3e-3 hartree away.
 AMMONIA = [
     ["N", 0.0, 0.0, 0.12],
     ["H", 0.0, 1.15, -0.30],
@@ -222,7 +222,7 @@ AMMONIA = [
     ["H", -0.80, -0.50, -0.29],
 ]
 # AMMONIA with two N-H bonds stretched, to 1.50 and 1.80 along their own
-# directions: the singlets' molecule (#4557). The RAS1 and RAS3 orbitals become
+# directions: the singlets' molecule. The RAS1 and RAS3 orbitals become
 # a stretched bond's pair, and every perturbed start reaches one minimum.
 STRETCHED_AMMONIA = [
     ["N", 0.0, 0.0, 0.12],
@@ -234,15 +234,15 @@ STRETCHED_AMMONIA = [
 # CAS(2, 2) or the SOMO in RAS2.
 MINIMUM_SPACE = {"basis": "6-31g", "max_holes": 1, "max_electrons": 1, "minimum": True}
 
-# #3469's: water 6-31G, CAS(6,6) over the frontier orbitals, ras [2, 2, 2]
-# at two holes and two electrons: one singlet; two singlets at [0.5, 0.5];
-# the cation's doublet over DF-ROHF. No minimum (a saddle). The same three
+# Water 6-31G, CAS(6,6) over the frontier orbitals, ras [2, 2, 2] at two
+# holes and two electrons: one singlet; two singlets at [0.5, 0.5]; the
+# cation's doublet over DF-ROHF. No minimum (a saddle). The same three
 # kinds over ammonia, each with its minimum: the singlet and the two at
-# [0.5, 0.5] over STRETCHED_AMMONIA (#4557) and ras [1, 2, 1], four
-# electrons in four frontier orbitals; the cation's doublet over AMMONIA
-# (#3541) and ras [1, 1, 2], three in four (over [1, 2, 1] three electrons
-# leave the relaxed Hessian an exact zero mode, which the guard refuses);
-# and #3541's two-root average over AMMONIA, its start alone.
+# [0.5, 0.5] over STRETCHED_AMMONIA and ras [1, 2, 1], four electrons in
+# four frontier orbitals; the cation's doublet over AMMONIA and ras [1, 1,
+# 2], three in four (over [1, 2, 1] three electrons leave the relaxed
+# Hessian an exact zero mode, which the guard refuses); and a two-root
+# average over AMMONIA, its start alone.
 CASES = [
     {
         "name": "h2o_631g_ras222",
@@ -291,8 +291,8 @@ CASES = [
         **MINIMUM_SPACE,
     },
     {
-        # #3541's two-root average over AMMONIA, kept for its RASCI and
-        # start point (#4556's response at the SCF's orbitals, a triplet
+        # A two-root average over AMMONIA, kept for its RASCI and
+        # start point (the response at the SCF's orbitals, a triplet
         # below root 1); its minimum the uniqueness check refuses.
         "name": "nh3_631g_ras121_sa2",
         "atoms": AMMONIA,
@@ -916,10 +916,10 @@ def reference(spec: dict, molecule) -> dict:
 
 
 def check_guard(molecule) -> None:
-    """The planted cases: #3469's water [2, 2, 2] state-specific case at
+    """The planted cases: the water [2, 2, 2] state-specific case at
     PySCF's DF-CASSCF natural orbitals (descending occupation, so RAS1,
     RAS2 and RAS3 in turn), a saddle of the relaxed energy, which the guard
-    must refuse naming the least eigenvalue; and #3541's singlets
+    must refuse naming the least eigenvalue; and the singlets
     `nh3_631g_ras121` and `nh3_631g_ras121_sa2` over AMMONIA,
     minima the route reaches that converged perturbed starts do not, which
     the uniqueness check must refuse naming the spread."""
@@ -929,7 +929,7 @@ def check_guard(molecule) -> None:
 
 
 def check_route_dependent(molecule, name: str) -> None:
-    """#3541's singlet `name` (this tree's `nh3_str2_` case of the same
+    """The singlet `name` (this tree's `nh3_str2_` case of the same
     weights over AMMONIA) through the route, the guard and the
     uniqueness check, which must refuse it naming the spread."""
     spec = next(s for s in CASES if s["name"] == name.replace("nh3_", "nh3_str2_"))

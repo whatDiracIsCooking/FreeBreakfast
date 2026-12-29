@@ -239,7 +239,7 @@ impl GpuResources {
         let stream = Stream::new(physical);
         let _current = ScopedDevice::new(physical);
         // On HIP, rocBLAS's hipBLASLt routing is off before the first
-        // handle, since rocBLAS reads it at the create (#2231, #2233):
+        // handle, since rocBLAS reads it at the create:
         // `libfb_core_kernels.so` sets `ROCBLAS_USE_HIPBLASLT=0` at load,
         // before `main`, unless the process already names a value. This
         // call is what makes every binary that creates handles need, and so

@@ -1,7 +1,6 @@
 // PC-NEVPT2's Srsi reverse walk, a batch's two host loops on the device: the
 // forward's finish over y (the energy, the live count and the poles) and the
 // multipliers' seed-free terms, written where the seeds' gemms read them.
-// Ported from experimental/srsi_reverse (kernels/finish.cu, kernels/terms.cu);
 // srsi.cu defines them, fb_ci.h includes this, and devtools/rust-bindings.py
 // reads it into fb-ci. Plain C: no templates, no vendor types.
 //

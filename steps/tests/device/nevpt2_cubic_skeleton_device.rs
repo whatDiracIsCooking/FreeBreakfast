@@ -167,8 +167,8 @@ fn the_skeleton_and_k3_at_the_harness_point_are_its_arrays() {
 /// The round trip: the first run writes the two files, a second loads
 /// both steps from them beside the run directory's.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 2.7 s alone on
-/// the GH200, against the bar's 1.5 s;
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): over the bar's 1.5 s
+/// alone on the GH200;
 /// [`k2_over_two_coordinates_is_the_single_builds_and_the_rotations_difference`]
 /// is its fast representative.
 #[test]

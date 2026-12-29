@@ -28,8 +28,7 @@
 # The four Dockerfiles chain by TAG, not by stage (see Dockerfile.base, "WHY THE
 # FOUR FILES CHAIN BY TAG"): a child's `FROM ${PARENT_IMAGE}` needs its parent
 # already built and tagged, so something has to walk the chain in order. This is
-# that something -- the single-Dockerfile `docker build --target cuda` that used
-# to do it does not exist any more.
+# that something.
 #
 # It deliberately does NOT skip a step whose tag already exists. A cached
 # `docker build` of an unchanged image is a second or two, and skipping on tag
@@ -99,7 +98,7 @@ build_args_of() {
 # Three environment knobs, none of which changes what is BUILT except through
 # the build args above. Only an image-publishing workflow would set them (ROUTE
 # B in .github/workflows/ci.yml; not added yet); a local build sets none and
-# behaves exactly as before.
+# builds and tags the local names alone.
 #
 #   IMAGE_TAG_SUFFIX=-ci   free-breakfast:hip        -> free-breakfast:hip-ci
 #   IMAGE_REGISTRY=ghcr.io/owner             also tag ghcr.io/owner/free_breakfast:...

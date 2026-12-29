@@ -178,7 +178,7 @@ fn the_batched_store_gives_the_whole_stores_terms() {
 
 
 def test_the_wrappers_facilities_are_no_second_chain_run(tmp_path: Path) -> None:
-    # #3777: a hand-rolled round trip, a stage report, a host-wait count and
+    # A hand-rolled round trip, a stage report, a host-wait count and
     # a device or host cap are the wrapper's, as doc_check's step_tests.rs
     # reads them; a second real chain run beside them still converts.
     one = _DEVICE.split("#[test]\n#[ignore", 2)

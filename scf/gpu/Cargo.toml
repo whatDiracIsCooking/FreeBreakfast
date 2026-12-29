@@ -49,5 +49,5 @@ fb-io.workspace = true
 # The card held by one case at a time (`scf_model_device.rs`).
 fb-core-gpu = { workspace = true, features = ["test-support"] }
 # `tests/data/ccsd_response.json`, the dense relaxation's z
-# (`cphf_device.rs`, #3783).
+# (`cphf_device.rs`).
 serde_json.workspace = true

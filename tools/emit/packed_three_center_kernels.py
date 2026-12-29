@@ -14,7 +14,7 @@ root is the workspace's (docs/build.md, "Build and test").
 
 One family: FelizJueves's `Target.ERI3` built `packed=True,
 spherical_aux=True, spherical_bra=True` (`eri/density_fit/kernel_eri3.py`,
-"THE PACKED OUTPUT" and "THE SPHERICAL-AUX OUTPUT"; FelizJueves#745):
+"THE PACKED OUTPUT" and "THE SPHERICAL-AUX OUTPUT"):
 `ssperi3<la, lb, lP>`, the three-center `(mu nu|Q)` with the square
 `eri3<la, lb, lP>`'s records and cells and all three indices real solid
 harmonics, so the whole spherical transform is the kernel's,
@@ -31,9 +31,9 @@ limits are this family's own (`FB_THREE_CENTER_MAX_MOMENTUM` and
 three_center_launch.cu checks the table against), above the C++ tree's
 `eri3` ladder (tools/emit/df_kernels.py, f and i), and equal to the
 derivative families' (tools/emit/df_gradient_kernels.py), which reach g and
-l = 8 too (#2385). The top classes' stack frames are large (about 19 KB
+l = 8 too. The top classes' stack frames are large (about 19 KB
 at `<4,4,8>` under nvcc, docs/memory.md, "Caps and margins"). The bra-Cartesian family,
-`speri3`, is no longer carried: nothing called it (#2027).
+`speri3`, is not carried: nothing calls it.
 
 As tools/emit/df_kernels.py does, each class is one explicit specialization
 of the template `ssperi3`, and `ssperi3.h` declares the primary, every

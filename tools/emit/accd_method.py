@@ -2,7 +2,7 @@
 implementation `fb_stamps::accd`'s two references are computed with
 (`accd_reference.py`, the uncontracted pivots; `accd_contraction_reference.py`,
 the contraction). It is no generator: `tools/stamps`' `fbf-accd`
-writes `data/aux_basis/`'s acCD sets (#2141). What it was, a command line
+writes `data/aux_basis/`'s acCD sets. What it was, a command line
 and a set writer around this, lives at the tag `cpp-final:tools/atomic_cd`.
 
 Unscreened and unpruned, as the references take it: every pair of an

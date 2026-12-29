@@ -1,6 +1,6 @@
 """mrpt/gpu/tests/data/nevpt2_gradient/ and qd_nevpt2_gradient/, the NEVPT2
-gradient references carried from the C++ tree (#3308), and nevpt2_hessian/,
-the NEVPT2 Hessian's (#3342): each file held to its pinned bytes (the data is
+gradient references carried from the C++ tree, and nevpt2_hessian/,
+the NEVPT2 Hessian's: each file held to its pinned bytes (the data is
 frozen, its generators not ported), its schema and its error bars; each
 shared case's reference energies to the energy goldens' (nevpt2/,
 qd_nevpt2/) at 1e-7 hartree, their own bar, so the functional differenced is
@@ -10,7 +10,7 @@ gradient case's config fragment under steps/tests/data/nevpt2_gradient/ (but
 NO_FRAGMENT's) to its geometry, basis, space and weights; and each Hessian to
 its own ladder and bars, and each case to its row in the data README.
 
-And nevpt2_gradient/nevpt2_gradient_frozen_core.json (#3531), the one file
+And nevpt2_gradient/nevpt2_gradient_frozen_core.json, the one file
 this tree generates there, by its port tools/emit/nevpt2_gradient_reference.py:
 held to its schema, case list and error bars, its CASSCF gradient to the
 carried file's of the same case, and its README row (fast, the standard
@@ -18,12 +18,12 @@ library alone); and the generator rerun against it (slow, the `tools`
 group).
 
 And qd_nevpt2_nac/, the QD-NEVPT2 coupling's references carried from the
-C++ tree (#3309): brute_force/'s differences of the whole coupling and of
+C++ tree: brute_force/'s differences of the whole coupling and of
 d^PT2 alone with the PT2 transition densities, and coupling/'s differences
 of h_PQ and of d^NEV + d^CAS. Each file held to its pinned bytes, its
 schema, its error bars and its phase rule; each case's reference energies
 (CASSCF roots and H_eff eigenvalues, SC and PC) to qd_nevpt2/'s goldens
-at 1e-7 hartree where #3272 carries the case, and to qd_nevpt2_gradient/'s
+at 1e-7 hartree where it carries the case, and to qd_nevpt2_gradient/'s
 same case, whose directions it differences along.
 """
 
@@ -134,7 +134,7 @@ QD_CASES = [
 CROSS_CHECK = "single_state_h2o_skew_ccpvdz"
 FROZEN_CORE = "qd_nevpt2_frozen_core"
 # Each QD case's qd_nevpt2/ case of the same geometry, space and weights,
-# where #3272 carries one (the H8 cases' polished there).
+# where it carries one (the H8 cases' polished there).
 SHARED = {
     "h2co_ccpvdz_sa2": "h2co_ccpvdz_sa2",
     "h2co_ccpvdz_sa2_weighted": "h2co_ccpvdz_sa2_weighted",
@@ -143,8 +143,8 @@ SHARED = {
     "h8_ring_sto3g_sa3": "h8_ring_sto3g_sa3_polished",
     "h8_sto3g_sa3": "h8_sto3g_sa3_polished",
 }
-# The energy goldens' own bar (#3271, #3272): the gradient's reference
-# energies equal theirs to it, or the functional differenced is another.
+# The energy goldens' own bar: the gradient's reference energies equal
+# theirs to it, or the functional differenced is another.
 ENERGY_BAR = 1e-7
 # Every committed error bar is under this (the references' stated bound,
 # against the consumers' 1e-6 hartree/bohr).
@@ -158,10 +158,10 @@ GEOMETRY = 1e-10
 BOHR_PER_ANGSTROM = 1.0 / 0.529177210903
 AUX_BASIS = "cc-pvdz-jkfit"
 
-# The Hessian's carried cases (#3342), by the generator that wrote each at
-# the tag: the one-root ladders over PySCF's re-converged energies, the QD
-# ladders over the C++ tree's analytic QD gradient, and the degenerate-pair
-# ladders over its analytic PC (and PC-QD) gradient.
+# The Hessian's carried cases, by the generator that wrote each at the tag:
+# the one-root ladders over PySCF's re-converged energies, the QD ladders
+# over the C++ tree's analytic QD gradient, and the degenerate-pair ladders
+# over its analytic PC (and PC-QD) gradient.
 SS_HESSIAN = ["h2co_skew_sto3g", "nh3_cs_sto3g", "h2co_neardeg_sto3g", "hcn_sto3g"]
 QD_HESSIAN = [
     "h2co_skew_ccpvdz_sa3",
@@ -171,8 +171,8 @@ QD_HESSIAN = [
     "h4_631g_sa2",
     "h2nb_sto3g_sa2_hessian",
 ]
-# The coupling case's system beside its Hessian (#4153): C_01's ladders by
-# the same generator, no Hessian of its own.
+# The coupling case's system beside its Hessian: C_01's ladders by the
+# same generator, no Hessian of its own.
 QD_COUPLING = ["h2nb_sto3g_sa2"]
 DEGENERATE_HESSIAN = [
     "nh3_c3v_631g",
@@ -191,8 +191,8 @@ HESSIAN_GENERATORS = {
     tuple(DEGENERATE_HESSIAN): "degenerate_pair_ladder.py",
 }
 HESSIAN_CASES = [*SS_HESSIAN, *QD_HESSIAN, *DEGENERATE_HESSIAN]
-# The coupling's carried cases (#3309), each with its qd_nevpt2/ case of the
-# same geometry, space and weights where #3272 carries one (None: the
+# The coupling's carried cases, each with its qd_nevpt2/ case of the
+# same geometry, space and weights where there is one (None: the
 # weighted skew H2CO has none). Every case is qd_nevpt2_gradient/'s too.
 BRUTE_FORCE = {
     "h6_631g_sa2": "h6_631g_sa2",
@@ -531,9 +531,9 @@ def test_the_frozen_core_energies_are_on_the_energy_goldens_states():
 
 
 # A case whose fragment went with its last fb-steps reader: `h2co_ccpvdz`'s
-# gradient is fb-mcscf's, from scf.json's row (#3792), and so are
+# gradient is fb-mcscf's, from scf.json's row, and so are
 # `h6_631g_sa2`'s and `h2co_skew_ccpvdz_sa3_weighted`'s QD gradients and
-# couplings (#3684, #3754).
+# couplings.
 NO_FRAGMENT = {"h2co_ccpvdz", "h6_631g_sa2", "h2co_skew_ccpvdz_sa3_weighted"}
 
 
@@ -879,7 +879,7 @@ def nac_energies(kind: str, case: dict, scheme: str) -> list[float]:
 )
 def test_a_coupling_cases_energies_are_the_energy_goldens(kind, name, golden_name):
     """Each case's CASSCF roots and SC and PC H_eff eigenvalues against
-    qd_nevpt2/'s at 1e-7 hartree where #3272 carries the case, and against
+    qd_nevpt2/'s at 1e-7 hartree where it carries the case, and against
     qd_nevpt2_gradient/'s same case, whose seed and directions it shares,
     on every case."""
     case = nac(kind, name)

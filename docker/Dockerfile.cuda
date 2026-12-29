@@ -53,7 +53,7 @@ ENV NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
 # Version-independent symlink, so a toolkit bump (13.0 -> 13.1) does not leave
-# these pointing at a directory that no longer exists.
+# these pointing at a directory that is gone.
 ENV CUDAToolkit_ROOT=/usr/local/cuda \
     CUDACXX=/usr/local/cuda/bin/nvcc \
     PATH=/usr/local/cuda/bin:${PATH} \

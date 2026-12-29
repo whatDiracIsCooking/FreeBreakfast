@@ -1,6 +1,5 @@
-"""devtools/nightly_stale.py, the nightly's and the weekly's dead man's switch
-(#1127, #3912), over
-stubbed summary.log files, and with stub systemctl/systemd-escape for the
+"""devtools/nightly_stale.py, the nightly's and the weekly's dead man's switch,
+over stubbed summary.log files, and with stub systemctl/systemd-escape for the
 host's timer report. Nothing here reads this box's own reports or systemd."""
 
 from __future__ import annotations
@@ -75,7 +74,7 @@ def test_fresh_pass_is_ok(tmp_path: Path) -> None:
 
 
 def test_a_night_warning_of_coverage_under_its_marks_is_ok(tmp_path: Path) -> None:
-    """A floor warning is no failure (#4147): the night's verdict is PASS,
+    """A floor warning is no failure: the night's verdict is PASS,
     and `coverage-floor=pass warn(N)` makes it no FAIL here or in doctor."""
     extra = "  coverage=97.2%  coverage-floor=pass warn(5)"
     reports = _reports(tmp_path, _night("PASS", FRESH, extra))
@@ -251,7 +250,7 @@ def test_the_gates_warn_in_one_line(
 def test_the_gates_warn_of_a_weekly_that_never_ran_beside_the_nightly(
     tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
-    # #3912: the nightly ran each night, the weekly never.
+    # The nightly ran each night, the weekly never.
     _reports(tmp_path, _night("PASS", time.strftime("%Y%m%d-%H%M%S")))
     gates.nightly_warning(_cfg(tmp_path, "36"), "push")
     out = capsys.readouterr()
@@ -324,7 +323,7 @@ def test_systemd_report_a_healthy_timer(
 def test_systemd_report_a_failed_service(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The #1120 night: the timer fired, the service exited 127 at once.
+    # The timer fired and the service exited 127 at once.
     _stub_systemd(
         tmp_path,
         monkeypatch,
@@ -385,7 +384,7 @@ def test_the_command_line_prints_tab_separated_levels(
     assert level == "warn" and text.startswith("the last nightly ran")
 
 
-# --- the weekly (#3912) ----------------------------------------------------------
+# --- the weekly ----------------------------------------------------------
 
 
 def _weekly(reports: Path, installed=_never):
@@ -431,8 +430,8 @@ def test_the_weeks_log_mtime_beats_its_stamp(tmp_path: Path) -> None:
 
 
 def test_no_week_beside_a_nightly_on_record_warns(tmp_path: Path) -> None:
-    # The box of #3912, read from the container: nightly lines every night,
-    # no weekly line, and no systemd to ask.
+    # A box with no weekly timer, read from the container: nightly lines
+    # every night, no weekly line, and no systemd to ask.
     reports = _reports(tmp_path, _night("PASS", STALE), _night("PASS", FRESH), PR)
     level, text = _weekly(reports, installed=lambda p, g: False)
     assert level == "warn"
@@ -566,7 +565,7 @@ def _doctor_weekly(
     (repo / "devtools").mkdir(parents=True)
     for name in ("doctor.sh", "lib.sh", "config.sh", "nightly_stale.py"):
         (repo / "devtools" / name).write_bytes((_ROOT / "devtools" / name).read_bytes())
-    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR (#694).
+    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR.
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }
@@ -603,7 +602,7 @@ def _doctor_weekly(
 def test_doctor_warns_of_a_weekly_timer_missing_beside_the_nightlys(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The host of #3912: the nightly's timer installed and running nightly,
+    # That box's host: the nightly's timer installed and running nightly,
     # the weekly's never installed, so no weekly line.
     stub = _stub_two_timers(tmp_path, monkeypatch, "loaded", "not-found")
     now = time.strftime("%Y%m%d-%H%M%S")
@@ -641,7 +640,7 @@ def test_doctor_cannot_check_the_weekly_from_the_container(tmp_path: Path) -> No
     assert "no systemd user manager here" in section, section
 
 
-# --- the nightly's HIP leg (#4105) ---------------------------------------------
+# --- the nightly's HIP leg ---------------------------------------------
 
 
 def _hip_night(verdict: str, stamp: str, extra: str = "") -> str:

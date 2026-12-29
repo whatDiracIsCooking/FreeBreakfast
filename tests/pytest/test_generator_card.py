@@ -1,6 +1,6 @@
 """A reference generator names the card its run used by the run's own
 record, never by a vendor's tool (`docs/testing.md`, "Finite-difference
-references are generated, not recomputed"; #4350).
+references are generated, not recomputed").
 
 The Python generators that run the `fbf` binary
 (`*/tests/data/*.py`, `tools/emit/*.py`) read the card from the run's
@@ -8,7 +8,7 @@ The Python generators that run the `fbf` binary
 naming `nvidia-smi` or `rocm-smi` fails, since on a host with both
 vendors' cards the vendor tool names a card the run did not use. Nor does
 one write its `backend` as a literal: it is the one whose runtime names
-the run's card (#4363).
+the run's card.
 """
 
 from __future__ import annotations

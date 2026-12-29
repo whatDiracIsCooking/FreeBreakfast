@@ -307,10 +307,7 @@ fn check_slow_cases(cases: &BTreeSet<(String, String)>, slow: &str) -> Vec<Strin
 }
 
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn testing_names_every_slow_case() {
     let root = workspace_root();
     let doc = std::fs::read_to_string(root.join("docs/testing.md")).unwrap();
@@ -726,10 +723,7 @@ fn check_ring_list(holders: &BTreeSet<(String, String)>, runtime: &str) -> Vec<S
 }
 
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-09): scans the tree's sources"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn every_ring_of_one_is_listed() {
     let root = workspace_root();
     let doc = std::fs::read_to_string(root.join(GPU_LAYER_DOC)).unwrap();

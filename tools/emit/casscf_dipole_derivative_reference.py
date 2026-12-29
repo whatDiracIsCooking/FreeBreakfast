@@ -44,7 +44,7 @@ solves' rounding over h binds. See FIELD_STEP for the step.
   6-31G / cc-pVDZ-JKFIT CAS(4,4), at (0.5, 0.3, 0.2)
   (`h2o_631g_sa3_unequal`), (0.4, 0.4, 0.2) (`h2o_631g_sa3_mixed`, the
   pair (0, 1) eliminated) and three equal weights (`h2o_631g_sa3`, every
-  pair eliminated: the equal-pair term's control, #3301), every root, and
+  pair eliminated: the equal-pair term's control), every root, and
   state-specific (`h2o_631g`).
   R0 is `casscf_hessian.json`'s (its energies to ENERGY_AGREEMENT); at
   each field point h and h^x gain the field's terms, Newton re-converges
@@ -52,7 +52,7 @@ solves' rounding over h binds. See FIELD_STEP for the step.
   Lagrangian E_I + z . g_SA with its own z there. The dipole's gradient
   integrals are checked against a fourth-order difference of `int1e_r`.
 
-- **The skew H2CO at dynamic weights** (#3298), the dense analytic
+- **The skew H2CO at dynamic weights**, the dense analytic
   dynamically weighted gradient of `casscf_hessian_prototype.py`
   (`relaxed_gradient`, the mix v = e_I + u): CAS(4,3) cc-pVDZ /
   cc-pVDZ-JKFIT, two singlets, sech^2 weights at beta = 3 and 10 Eh^-1,
@@ -66,7 +66,7 @@ solves' rounding over h binds. See FIELD_STEP for the step.
   about 30 s of Python whatever the threads, so the 18 a case run over
   DW_WORKERS forked processes, each on one BLAS thread.
 
-**The relaxed dipole** (`--relaxed`, #3382), written to
+**The relaxed dipole** (`--relaxed`), written to
 mcscf/gpu/tests/data/casscf_dipole_relaxed.json and leaving the file above
 alone: each root's mu_c = sum_A Z_A R_Ac - dE_I / dF_c, the field's
 relaxed density's (gradient::Tenants::lagrangian's d) dipole. For the
@@ -131,12 +131,12 @@ COMMAND = (
 
 # The field's step h, a.u.: the points are +-h, +-2h, +-4h. At 1e-3 the
 # prototype's equal-weight waters stood 2.0e-7 and 3.7e-6 e off by the
-# same estimate (#3113): the roots' transition dipoles over gaps of 0.07
-# and 0.12 Eh turn them into each other within a few 1e-3 a.u., and the
-# estimate falls 16 times a halving. At #3113's 2.5e-4 the (0.4, 0.4, 0.2)
-# water's root 1 stood at 7.0e-8, 70% of the bar; half that step puts the
-# truncation 16 times under it, and the rounding, the re-solves' gradient
-# error over h, stays near 1e-9.
+# same estimate: the roots' transition dipoles over gaps of 0.07 and 0.12 Eh
+# turn them into each other within a few 1e-3 a.u., and the estimate falls
+# 16 times a halving. At a step of 2.5e-4 the (0.4, 0.4, 0.2) water's root 1
+# stood at 7.0e-8, 70% of the bar; half that step puts the truncation 16
+# times under it, and the rounding, the re-solves' gradient error over h,
+# stays near 1e-9.
 FIELD_STEP = 1.25e-4
 OFFSETS = (-4, -2, -1, 1, 2, 4)
 # The most an error estimate, or a sum over atoms less the charge, may be.
@@ -173,7 +173,7 @@ H2CO_CASES = [
     {"name": "h2co_ccpvdz", "weights": [1.0], "descend": True},
     {"name": "h2co_ccpvdz_sa2", "weights": [0.5, 0.5]},
 ]
-# --relaxed's cases: the three equal weights' water (#3301) is no case of
+# --relaxed's cases: the three equal weights' water is no case of
 # casscf_dipole_relaxed.json.
 RELAXED_NAMES = ["h2o_631g", "h2o_631g_sa3_unequal", "h2o_631g_sa3_mixed"]
 NAMES = [c["name"] for c in H2CO_CASES + WATER_CASES] + [

@@ -32,8 +32,8 @@
 //!   **D** is what the share leaves out away from eigenvector roots. Its
 //!   coupled product takes the roots as H's eigenvectors (Θ's image (E_s −
 //!   E_r) c_s, the CI rows P (H − E_r) ξ_r), exact at the point, where the
-//!   library calls it. At the roots turned by t v, N_ru = ⟨c_r|H|c_u⟩ is no
-//!   longer zero off the diagonal, and E_ρ's second derivative gains
+//!   library calls it. At the roots turned by t v, N_ru = ⟨c_r|H|c_u⟩ is
+//!   not zero off the diagonal, and E_ρ's second derivative gains
 //!
 //!   ```text
 //!   D_xy(N) = Σ_r ρ_r [ 2 (A^xᵀ N A^y)_rr

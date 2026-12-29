@@ -1,11 +1,11 @@
 """mrpt/gpu/tests/data/qd_nevpt2/, the SC- and PC-QD-NEVPT2 references
-(`tools/emit/qd_nevpt2_reference.py`, #3272): each case's arrays held to the
+(`tools/emit/qd_nevpt2_reference.py`): each case's arrays held to the
 data README's names, shapes and layout, and the manifest to its generator's
 bars, its dynamic weights to their function of the roots and its H_eff to
 its spectrum, with the standard library alone; and (the `tools` group, so
 CI's fast tier skips it) the generator rerun on the smallest case against
 the committed arrays, every class energy, H_eff and eigenvalue, SC and PC,
-to 1e-8 hartree. The open-shell cases (#3275) the same way, their spin
+to 1e-8 hartree. The open-shell cases the same way, their spin
 among them, and the smaller one regenerated.
 """
 
@@ -255,8 +255,8 @@ def test_each_open_shell_case_met_its_gates(name):
 def test_the_generator_reproduces_the_smaller_open_shell_case(tmp_path):
     """The generator rerun on h2o_skew_cation_sto3g_sa3 (about half a minute)
     against the committed arrays: every class energy, H_eff and
-    eigenvalue, SC and PC; and that it gated the SA-CASSCF at a minimum
-    (#3712), the coupled orbital-CI Hessian's least eigenvalue over
+    eigenvalue, SC and PC; and that it gated the SA-CASSCF at a minimum,
+    the coupled orbital-CI Hessian's least eigenvalue over
     STABLE_CURVATURE."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     pytest.importorskip("block2", reason="needs the `tools` dependency group")

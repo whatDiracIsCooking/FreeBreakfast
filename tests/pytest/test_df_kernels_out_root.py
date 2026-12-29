@@ -1,7 +1,7 @@
 """tools/emit/df_kernels.py: `--out-root` is required, and the limits are read
 from the bridge headers under that root, which it refuses to write without or
-against. The workspace carries neither family (the square eri3 left it in
-#1725, the metric in #2027), so there is no default to compare with the
+against. The workspace carries neither family (the square eri3
+and the metric), so there is no default to compare with the
 workspace's copy, and nothing here emits a tree: the refusals come before
 any kernel is written. It needs only the FelizJueves submodule, which imports
 with the standard library alone.

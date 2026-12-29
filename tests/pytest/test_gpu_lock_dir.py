@@ -1,8 +1,8 @@
 """GPU_LOCK_DIR: a relative path sits under the main checkout, an absolute one
-is used as given, in lib.sh's gpu_lock_dir and test.py's Card alike (#1332).
+is used as given, in lib.sh's gpu_lock_dir and test.py's Card alike.
 
-An absolute value used to be joined under the checkout too, so a run quietly
-locked a stray main/home/... directory and held no shared card lock. No GPU:
+An absolute value joined under the checkout too would quietly lock a stray
+main/home/... directory and hold no shared card lock. No GPU:
 the locks are plain flock(2) files in a temporary directory.
 """
 
@@ -29,7 +29,7 @@ pytestmark = pytest.mark.skipif(shutil.which("flock") is None, reason="needs flo
 
 def _env(**extra: str) -> dict[str, str]:
     # Without the caller's GIT_*: lib.sh runs git at source time, and a
-    # pre-push hook exports GIT_DIR (#694).
+    # pre-push hook exports GIT_DIR.
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }

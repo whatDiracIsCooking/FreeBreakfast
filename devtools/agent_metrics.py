@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The agents, measured per milestone, from GitHub's record (#4528).
+"""The agents, measured per milestone, from GitHub's record.
 
 Prints one Markdown table row per milestone number given: its issues
 closed, its merged PRs, the push gate's first-pass rate over them, its

@@ -1,6 +1,6 @@
 """mrpt/gpu/tests/data/nevpt2_gradient_open_shell/
 nevpt2_gradient_open_shell.json, the open-shell doublet's NEVPT2 gradient
-references (#3761): the file held to its generator's schema and recorded
+references: the file held to its generator's schema and recorded
 checks with the standard library alone. The generator
 (`tools/emit/dw_qd_nevpt2_derivative_reference.py --case open_shell`) runs
 the `fbf` binary on a card, so no test here reruns it.

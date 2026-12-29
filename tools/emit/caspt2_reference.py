@@ -97,7 +97,7 @@ are. `--committed --only <case>` runs that check alone on one
 state-specific case of either single-reference document, no CASSCF: the
 test of a regeneration compares the CASPT2 energies so, since a rerun
 CASSCF stops anywhere within CONV_TOL_GRAD (1e-7) of the minimum, and the
-energies first order in the orbitals move with it (#6433).
+energies first order in the orbitals move with it.
 """
 
 from __future__ import annotations
@@ -254,7 +254,7 @@ MULTI_CASES = {
 MULTI_SMALLEST = "h2o_skew_631g_cas44_sa2"
 MULTI_MANIFEST_FILE = "caspt2_multistate.json"
 
-# The open shells (#4704), docs/caspt2.md "Open shells": spin-free, the
+# The open shells, docs/caspt2.md "Open shells": spin-free, the
 # reference at M_S = S, its RDMs spin-summed, the Fock spin-averaged. Laid
 # out as CASES and MULTI_CASES, each in its own document. NH2 (scf_reference's
 # AMIDOGEN, 2B1) and CH2 (its METHYLENE, 3B1, skewed), C1.
@@ -275,7 +275,7 @@ OPEN_MULTI_CASES = {
     },
 }
 OPEN_MULTI_MANIFEST_FILE = "caspt2_open_shell_multistate.json"
-# The random roots (#6717): a multistate case's committed roots each plus
+# The random roots: a multistate case's committed roots each plus
 # RANDOM_ROOTS_NOISE times a seeded random singlet, orthonormalized, over
 # its committed h1 and b: not eigenstates of its Hamiltonian, near enough
 # to them to meet no intruder. Through XMS unshifted, each class's C_IJ
@@ -370,7 +370,7 @@ XDW_XMS = 1e-10
 XMS_ROTATION = 1e-9
 ONE_STATE = 1e-12
 # The open-shell path on a closed-shell case's committed inputs against its
-# committed energies (#4704): the same arithmetic over the same arrays.
+# committed energies: the same arithmetic over the same arrays.
 CLOSED_PATH = 1e-12
 ROOTS = 1e-8
 WEIGHTS = 1e-9
@@ -1185,7 +1185,7 @@ def random_singlet(ci_shape, nact: int, nelec, rng) -> numpy.ndarray:
     whole space projected onto the singlets, Q Q^T v, Q the S^2 matrix's
     null space (built densely). The projector is the same whichever
     orthonormal basis of that degenerate eigenspace `eigh` returns, which
-    the LAPACK build and its threads choose (#6695), so the vector is the
+    the LAPACK build and its threads choose, so the vector is the
     seed's alone; a combination of Q's columns was not."""
     size = int(numpy.prod(ci_shape))
     s2 = numpy.empty((size, size))

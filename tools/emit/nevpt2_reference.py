@@ -34,7 +34,7 @@ the molecule's spin at M_S = S, `nelecas = (n_alpha, n_beta)`, over a
 polished DF-CASSCF from the DF-ROHF (`casscf_gradient_reference.polish`'s
 Newton steps to |g| < 1e-10), gated at a minimum (`coupled_minimum`: the
 least eigenvalue of `casscf_reference.coupled`'s coupled orbital-CI
-Hessian over its STABLE_CURVATURE, 1e-4, #3712; the orbital Hessian the
+Hessian over its STABLE_CURVATURE, 1e-4; the orbital Hessian the
 polish checks cannot see a saddle along a CI direction), a DFCASCI over
 its orbitals, and from there
 the N2 cases' arrays and gates. The C++ tree never ran an open shell, so
@@ -319,7 +319,7 @@ def canonical(casci, ci, natorb: bool):
 def rotated(casci, state):
     """`state` with its active orbitals mixed by a fixed random rotation u
     (new = old u) and its CI vector carried along (`transform_ci`): the
-    same wave function, the active space no longer natural nor
+    same wave function, the active space neither natural nor
     symmetry-adapted."""
     mo, ci, mo_energy = state
     ncore, ncas = casci.ncore, casci.ncas
@@ -637,7 +637,7 @@ def coupled_minimum(name: str, mc, mo) -> float:
     spin S re-solved densely), over STABLE_CURVATURE or the case refuses:
     `polish`'s orbital Hessian alone cannot see a saddle along a CI
     direction, at which PySCF's (SA-)CASSCF can stop on an open shell
-    (NH2's SA2, #3288)."""
+    (NH2's SA2)."""
     _, h, _ = coupled(casscf_gradient_reference, mc, mo)
     least = float(numpy.linalg.eigvalsh(h)[0])
     print(f"{name}: the coupled Hessian's least eigenvalue {least:.2e}", flush=True)

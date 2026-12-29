@@ -13,7 +13,7 @@
   devtools/test.py link-free
   devtools/test.py cargo-lint [--fmt-only]
 
-The gates test the Rust workspace and the Python tooling. The C++ tree is no longer
+The gates test the Rust workspace and the Python tooling. The C++ tree is not
 tested from here: it lives on at the `cpp-final` tag, whose own test.py
 builds and tests it (docs/build.md, "Building the C++ tree").
 
@@ -73,7 +73,7 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   the night, one under its floor, its high-water mark, warns) and
   appended to `metrics` as coverage/YYYY-MM.jsonl.
   That is the CUDA leg (--preset default). `--preset hip` is the HIP leg,
-  on a timer of its own (#4105): checked out in NIGHTLY_WORKTREE-hip, it
+  on a timer of its own: checked out in NIGHTLY_WORKTREE-hip, it
   runs tier 4 of every crate alone, unskipped, on the HIP card, records it
   (preset=hip) and files under "Nightly fails on origin/main on the HIP
   card"; pytest, tiers 1 to 3, the cross-backend compile, coverage and the
@@ -127,7 +127,7 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   +$FB_RUST_NIGHTLY miri test` over the test binaries of every link-free
   crate with a crate root that does not forbid unsafe_code (fb-core), in
   target/miri, each crate whose every root forbids it left out and its
-  cases listed (#3922), then, built with
+  cases listed, then, built with
   FB_RUST_DOC_ONLY=1, the host-only cases of the crates that link
   MIRI_LINKED names (fb-core-gpu's budget). Every case Miri did not run is
   listed with its reason. Then the mutant round: cargo mutants
@@ -250,8 +250,8 @@ CONFIG_VARS = (
 # What fires the push gate's tier 4. A submodule bump changes no path
 # under these patterns, and its own hooks are its repository's business; the
 # exclude is .pre-commit-config.yaml's, but for vendor/contracts/: the
-# workspace builds the contracts crate from it ([patch.crates-io], #2539),
-# so it is build input and fires tier 4, while pre-commit's format hooks
+# workspace builds the contracts crate from it ([patch.crates-io]), so
+# it is build input and fires tier 4, while pre-commit's format hooks
 # still leave upstream's code alone.
 EXCLUDED = re.compile(
     r"^(vendor/(?!contracts/)|third_party/|deps/WarpWraps/|deps/FelizJueves/)"
@@ -322,9 +322,9 @@ CARGO_RESULT = re.compile(
     r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored"
 )
 
-# The two lock files of a card, held together. Branches from before
-# 2026-10-28 let two runs share a card, each holding one; holding both keeps
-# such a run out. lib.sh's GPU_CARD_LOCKS, which the shell tools take.
+# The two lock files of a card, held together. A branch old enough lets
+# two runs share a card, each holding one; holding both keeps such a run
+# out. lib.sh's GPU_CARD_LOCKS, which the shell tools take.
 CARD_LOCKS = ("0", "1")
 
 
@@ -387,7 +387,7 @@ def auto_preset() -> str:
 
 def tree_rev() -> tuple[str, str]:
     """lib.sh's tree_rev: (HEAD's short sha, +dirty with tracked changes; the
-    hash of `git diff HEAD`, empty on a clean tree) (#694)."""
+    hash of `git diff HEAD`, empty on a clean tree)."""
     out = lib(
         'tree_rev "$REPO_ROOT"; printf "%s\\n%s\\n" "$TREE_REV" "$TREE_DIFF_HASH"'
     )
@@ -426,7 +426,7 @@ def find_pytest(cfg: dict[str, str]) -> str | None:
 def strip_git_env() -> None:
     """pre-commit's pre-push stage exports GIT_DIR, GIT_WORK_TREE and
     GIT_INDEX_FILE for its own dispatch. Every child would inherit them -- a
-    test's `git init` marking this one bare (#694) -- and nothing here needs
+    test's `git init` marking this one bare -- and nothing here needs
     them."""
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         os.environ.pop(name, None)
@@ -450,7 +450,7 @@ class Card:
         self.cfg = cfg
         # lib.sh's gpu_lock_dir, spelled the same way: a relative path under
         # the MAIN checkout, so every worktree sees the same files; an
-        # absolute one as given (#1332), which `/` does by itself.
+        # absolute one as given, which `/` does by itself.
         root = cfg["PRIMARY_ROOT"] or str(REPO_ROOT)
         self.dir = Path(root) / cfg["GPU_LOCK_DIR"]
         self.shared = Path(
@@ -762,7 +762,7 @@ def python_half(tag: str, cfg: dict[str, str], log: Path, junit: Path) -> int:
     cmd += [f"--junitxml={junit}", "-o", "junit_family=xunit1"]
     path = os.environ.get("PYTHONPATH")
     # Each worker's thread pools are at one by pyproject.toml's own
-    # `-p worker_pools`, as in any launch (#3916; docs/testing.md, "The
+    # `-p worker_pools`, as in any launch (docs/testing.md, "The
     # generator reruns").
     env = dict(
         os.environ,
@@ -863,7 +863,7 @@ def cargo_blocks(
     CARGO_RUNNING line, with its [passed, failed, ignored] and its seconds
     summed over every libtest result line under that line until the next:
     a merged doc-test binary prints two, its merged and its standalone
-    doctests (#4079). The counts are None where no result line came
+    doctests. The counts are None where no result line came
     (`harness = false`, or one that died), the seconds None where no result
     line carried libtest's `finished in`."""
     out: list[tuple[str, list[int] | None, float | None]] = []
@@ -965,7 +965,7 @@ def cargo_half(
         (
             "cargo test",
             # --no-fail-fast: a failing binary leaves the rest run, so
-            # every failure is reported (#4317).
+            # every failure is reported.
             cargo_cmd("test", *jflag, "--no-fail-fast")
             + ([CARGO_RECORD_FLAG] if cases is not None else [])
             + [a for c in tested for a in ("-p", c)],
@@ -1043,7 +1043,7 @@ TEST_OUTCOME = re.compile(
 # The outcome alone, starting a line: with one test thread libtest prints
 # `test <name> ... ` before the case runs, and output it does not capture
 # (a child process's, a logger writing to the stream itself) lands after
-# it, so the outcome ends a later line of its own (#4076).
+# it, so the outcome ends a later line of its own.
 TEST_OUTCOME_ALONE = re.compile(r"^(ok|FAILED|ignored)(?:, .*?)?(?: <([0-9.]+)s>)?$")
 
 
@@ -1345,7 +1345,7 @@ def crate_rows(lines: list[str], crates: list[str]) -> list[str]:
     """A recorded cargo test run's counts, one line per crate of `crates`
     over every test binary of it (crate_counts), and for a crate none of
     whose binaries started, a line saying so: a crate the run never
-    reached is named, never a silent nothing (#4317). Empty when a
+    reached is named, never a silent nothing. Empty when a
     binary's package cannot be told (a run not recorded)."""
     counts = crate_counts(lines, crates)
     if counts is None:
@@ -1799,7 +1799,7 @@ def cargo_tier4(
     built (`cargo test --no-run`); a failure runs no test. The run is
     `--no-fail-fast`: a failing binary leaves every later one run, and
     each crate's counts are printed, a crate with no binary started named
-    (crate_rows; #4317). Their clippy
+    (crate_rows). Their clippy
     and rustdoc are CI's, under FB_RUST_DOC_ONLY=1 (cmd_cargo_lint,
     cargo_half); with that switch set here nothing would link, so tier 4
     refuses, exit 2. A device case runs only
@@ -1942,7 +1942,7 @@ def cargo_tier4(
             cmake_seconds, build_seconds, env["RUSTC_WRAPPER"], built_lines
         )
     # --no-fail-fast: cargo stops at the first failing test binary without
-    # it, and every crate after it goes unrun and uncounted (#4317).
+    # it, and every crate after it goes unrun and uncounted.
     run = tier4_tests(
         tag,
         cfg,
@@ -2172,7 +2172,7 @@ class Peaks:
     def start(self) -> list[str]:
         """One reading of each card as tier 4's tests take it, a line a
         card for the log: what another tenant holds is in it, so a night
-        on a contended card names itself (#5467)."""
+        on a contended card names itself."""
         cards = self.metrics.device_memory(self.backend)
         lines = []
         for card in cards:
@@ -2355,7 +2355,7 @@ def build_library(
     `log`. A tree a compiler since changed configured (lib.sh's
     build_tree_compiler_drift) is configured afresh and cleaned: ninja does
     not track the compiler, and one clang's module files are errors to
-    another (#1571)."""
+    another."""
     preset = preset or backend
     build = REPO_ROOT / f"build-{preset}"
     steps = [["cmake", "--build", "--preset", preset] + (["-j", jobs] if jobs else [])]
@@ -2466,7 +2466,7 @@ def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | No
     the same three-dot diff its own `files:` filters read (two dots when the
     two have no merge base); by hand, origin/main...HEAD, and when the tree
     is dirty its staged, unstaged and untracked (non-ignored) files too, with
-    a line saying so (#1502): a hand run before the commit tests the edit. A
+    a line saying so: a hand run before the commit tests the edit. A
     submodule appears as its own path, never the files inside it.
 
     A push of a whole history (its root commit among the pushed) carries no
@@ -2532,7 +2532,7 @@ def range_additions(
     """What the push adds, for the push gate's slow-case check
     (metrics.added_by): the identifiers of its diff's added lines, and the
     module names of the `.rs` files it adds. The range is the pushed head's
-    commits not on origin/main (#5724), origin/main...PRE_COMMIT_TO_REF,
+    commits not on origin/main, origin/main...PRE_COMMIT_TO_REF,
     origin/main fetched first: a rebase's force-push tests main's commits
     too (changed_files), but adds none of their cases. When origin/main
     cannot be read it is the pushed range, PRE_COMMIT_FROM_REF...TO_REF
@@ -3191,10 +3191,10 @@ def _git_env() -> dict[str, str]:
 
 
 # Each git call of the nightly's and the weekly's outer half (the fetch,
-# the checkout, the submodules' update) has a deadline (#3912): a fetch
-# that hangs on the network would otherwise hold the run to the service's
-# 16 h TimeoutStartSec with nothing named. Past it the call's process
-# group is killed, and the run fails at its checkout, filing its issue.
+# the checkout, the submodules' update) has a deadline: a fetch that
+# hangs on the network would otherwise hold the run to the service's 16 h
+# TimeoutStartSec with nothing named. Past it the call's process group is
+# killed, and the run fails at its checkout, filing its issue.
 GIT_DEADLINE = 1800.0
 
 
@@ -3262,7 +3262,7 @@ def nightly_checkout(primary: Path, worktree: Path, rev: str) -> str:
 WEEKLY_TITLE = "Weekly fails on origin/main"
 
 
-# The nightly's HIP leg (#4105; docs/testing.md, "The nightly"): `nightly
+# The nightly's HIP leg (docs/testing.md, "The nightly"): `nightly
 # --preset hip`, from a timer of its own. It files under a title of its own,
 # so its pass never closes the CUDA night's issue, and checks out in a
 # worktree of its own, NIGHTLY_WORKTREE with `-hip` after it: the two legs
@@ -3338,7 +3338,7 @@ def issue_title(args: argparse.Namespace, cfg: dict[str, str]) -> str | None:
 def file_issue(
     title: str | None, passed: bool, night: dict, body, log: Path | None, tag: str
 ) -> str:
-    """The nightly's issue (#986): a failure opens or comments on it, a pass
+    """The nightly's issue: a failure opens or comments on it, a pass
     comments on and closes an open one. `body` makes the failure's body.
     Returns the summary field ('' when nothing was filed), `issue=FAILED`
     when gh could not."""
@@ -3696,13 +3696,13 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """The inner half, in the nightly checkout: pytest, then the cargo half
     (its tier 4 under the card), the other backend's compile
     (nightly_cross_backend), the coverage run (nightly_coverage), then the
-    record and the issue (#986). Under --only, the selected phases alone,
+    record and the issue. Under --only, the selected phases alone,
     then the summary line, marked reduced (run_fields)."""
     tag = "nightly"
     failed: list[str] = []
     preset = args.preset or "default"
     backend = backend_of_preset(preset, cfg)
-    # The HIP leg (#4105): a night on a HIP preset, its timer's own.
+    # The HIP leg: a night on a HIP preset, its timer's own.
     hip = backend == "hip"
 
     def runs(phase: str) -> bool:
@@ -3866,8 +3866,8 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         recorded = False
         sha = None
 
-    # 3. The issue (#986): opened or commented on by a failure, closed by
-    # the next pass. A record that failed after the tests passed fails the
+    # 3. The issue: opened or commented on by a failure, closed by the
+    # next pass. A record that failed after the tests passed fails the
     # night, and so does an issue that could not be filed.
     if rc != 0 and verdict == "PASS":
         summary = summary.replace(" PASS ", f" FAIL(rc={rc}) ", 1)
@@ -4263,7 +4263,7 @@ def nightly_issue_body(
 # --force-synchronization-limit: memcheck holds each launch's record, on the
 # host and the device, until its stream synchronizes, and a case that queues
 # its whole pipeline on one stream grew it by 4.6 GiB in two minutes until
-# the tool could track no launch (#3943); a sync every 1024 launches bounds
+# the tool could track no launch; a sync every 1024 launches bounds
 # it, a bound and no tuning (docs/testing.md, "The weekly run").
 MEMCHECK_SYNC_LIMIT = 1024
 MEMCHECK_FLAGS = (
@@ -4280,8 +4280,8 @@ MEMCHECK_TOOL = "/usr/local/cuda/bin/compute-sanitizer"
 MEMCHECK_SUMMARY = re.compile(r"^=+ ERROR SUMMARY: (\d+) errors?$")
 # The sanitizer's own failure, which its ERROR SUMMARY counts beside the
 # memory errors: a launch it did not track, so its coverage is lost, and no
-# error in the binary's code (#3943). Matched anywhere in a line, since it
-# can land mid-line after a case's name.
+# error in the binary's code. Matched anywhere in a line, since it can
+# land mid-line after a case's name.
 MEMCHECK_INTERNAL = "Internal Sanitizer Error"
 # The leg's self-check: one out-of-bounds device write, in a case only its
 # feature builds, which no gate passes (recipes/gpu/tests/planted_oob.rs).
@@ -4969,12 +4969,12 @@ MIRI_FINDING = re.compile(
 # are enforced by lints"; doc_check/tests/unsafe_code.rs and rustc hold
 # that), so its cases hold no `unsafe` of the tree's and all Miri could
 # find there is in a dependency, for an hour of scanning the tree's
-# sources interpreted (#3922). Each such crate is left out whole, every
-# case of it listed with MIRI_FORBIDS_WHY.
+# sources interpreted. Each such crate is left out whole, every case of
+# it listed with MIRI_FORBIDS_WHY.
 MIRI_FORBID = re.compile(r"^#!\[forbid\([^)\]]*\bunsafe_code\b[^)\]]*\)\]", re.M)
 MIRI_FORBIDS_WHY = "not in the Miri subset: every root of its crate forbids unsafe_code"
 # The crates that link whose host-only cases the leg runs where they are,
-# each as the test selections that reach them (#2448): Miri never links and
+# each as the test selections that reach them: Miri never links and
 # stops only at a foreign call, so they are built with FB_RUST_DOC_ONLY=1,
 # which links nothing. fb-core-gpu's budget on the plain heap
 # (`Backing::Host`) and dry: its unit cases and its property file. Every
@@ -5283,7 +5283,7 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
         (base / crate).mkdir(parents=True, exist_ok=True)
         crc = run_logged(mutants.round_command(crate, base / crate), env, log)
         if crc == 0 and mutants.no_mutants(base / crate):
-            # Nothing to record: no outcomes.json is written (#3912).
+            # Nothing to record: no outcomes.json is written.
             row = f"{crate}: no mutants (cargo mutants found none to test)"
             rows.append(row)
             say(f"{tag}:   mutants {row}", log=log)
@@ -5329,12 +5329,12 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
     return MutantsLeg(rc, counts, rows, sha)
 
 
-# Each weekly leg's deadline (#3912): the seconds its commands may run,
-# summed over the leg, its builds included; a wait on the card lock is no
-# command and is not counted. About three times each leg's measured time
-# ("The weekly run": memcheck 29 min, ASan 5, the properties 2, Miri 8 over
-# the crates that hold unsafe (#3922), the mutant round 3 h 20), room for a
-# cold build; together 13 h.
+# Each weekly leg's deadline: the seconds its commands may run, summed over
+# the leg, its builds included; a wait on the card lock is no command and
+# is not counted. About three times each leg's measured time ("The weekly
+# run": memcheck 29 min, ASan 5, the properties 2, Miri 8 over the crates
+# that hold unsafe, the mutant round 3 h 20), room for a cold build;
+# together 13 h.
 WEEKLY_DEADLINES: dict[str, float] = {
     "memcheck": 3 * 3600.0,
     "asan": 1.5 * 3600.0,
@@ -5342,13 +5342,13 @@ WEEKLY_DEADLINES: dict[str, float] = {
     "miri": 1800.0,
     "mutants": 7 * 3600.0,
 }
-# The week's own deadline (#3912): the wall seconds from the inner half's
+# The week's own deadline: the wall seconds from the inner half's
 # start by which its last command has ended, a wait on the card lock
-# counted. The legs' deadlines bound their commands and not the wait (the
-# week of 2026-12-27 waited 3 h 44 on the nightly's card), so their sum
-# does not bound the week; this does, an hour inside the service's 16 h
-# TimeoutStartSec for the checkout before it and the summary line, the
-# record and the issue after it. The backstop kills the week unread.
+# counted. The legs' deadlines bound their commands and not the wait
+# (hours, when the nightly holds the card), so their sum does not bound
+# the week; this does, an hour inside the service's 16 h TimeoutStartSec
+# for the checkout before it and the summary line, the record and the
+# issue after it. The backstop kills the week unread.
 WEEK_DEADLINE = 15 * 3600.0
 
 
@@ -5389,7 +5389,7 @@ class LegDeadline:
 
 
 # The leg under way, which run_captured holds each command to; None outside
-# the weekly's legs, where a command runs unbounded as before.
+# the weekly's legs, where a command runs unbounded.
 _LEG: LegDeadline | None = None
 
 
@@ -5433,7 +5433,7 @@ def still_running(cmd: list[str], text: str) -> str:
     before it runs the case), else the binary alone, else, between
     binaries or in a build, the command and its last line. A binary whose
     result line came is current again at its next `running N tests` (a
-    merged doc-test binary's standalone block, #4079)."""
+    merged doc-test binary's standalone block)."""
     binary = case = done = None
     last = ""
     for line in text.splitlines():
@@ -5758,11 +5758,11 @@ COVERAGE_EXCLUDE = REPO_ROOT / "devtools" / "coverage_exclude.toml"
 # every test binary run to its end, so one failing case does not leave the
 # rest of the crates unmeasured.
 COVERAGE_TEST = ("test", "--locked", "--no-fail-fast")
-# LLVM's continuous mode (#4471): `%c` in LLVM_PROFILE_FILE has each
-# process map its counters onto its profile as it runs, so a child that
-# ends in abort() (a death test's) leaves the lines it reached, where the
-# default writes the profile only at a clean exit. On Linux it needs the
-# counters relocated at run time, a flag of the instrumented crates' own.
+# LLVM's continuous mode: `%c` in LLVM_PROFILE_FILE has each process map
+# its counters onto its profile as it runs, so a child that ends in
+# abort() (a death test's) leaves the lines it reached, where the default
+# writes the profile only at a clean exit. On Linux it needs the counters
+# relocated at run time, a flag of the instrumented crates' own.
 CONTINUOUS_PROFILE = "%c"
 CONTINUOUS_RUSTFLAGS = "-Cllvm-args=-runtime-counter-relocation"
 # cargo-llvm-cov's wrapper's flags for the instrumented crates, the unit
@@ -6223,8 +6223,8 @@ def coverage_summary(run: CoverageRun) -> str:
 # coverage and the total's high-water mark, at most one decimal and never
 # under LEAST_FLOOR, raised by the PR that raises the number and lowered
 # only with a reason on the entry. A number under LEAST_FLOOR fails the
-# run; one 0.1 % or more under its mark is a warning (#4147). A crate with
-# no line to count is `exempt`, with why, instead of under a floor below
+# run; one 0.1 % or more under its mark is a warning. A crate with no
+# line to count is `exempt`, with why, instead of under a floor below
 # the least.
 COVERAGE_FLOOR = REPO_ROOT / "devtools" / "coverage_floor.toml"
 LEAST_FLOOR = 95.0
@@ -6588,7 +6588,7 @@ def main(argv: list[str]) -> int:
         return cmd_cargo_lint(args.fmt_only)
     os.chdir(REPO_ROOT)
     # No core files: a case that aborts on purpose left `core` in its crate's
-    # directory, untracked, on every run (#2342).
+    # directory, untracked, on every run.
     resource.setrlimit(
         resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1])
     )

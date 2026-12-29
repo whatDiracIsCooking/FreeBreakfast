@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/casscf_nac.json and its .npy orbitals, the
-fixed-weight coupling's references (#3080): the file held to its
+fixed-weight coupling's references: the file held to its
 generator's schema, case list and recorded checks with the standard
 library alone, and (slow, the `tools` group) the generator rerun against
 the committed file.

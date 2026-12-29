@@ -37,7 +37,7 @@ _SHA = "0123456789abcdef0123456789abcdef01234567"
 
 def _clean_env(**extra: str) -> dict[str, str]:
     # The pre-push hook exports GIT_DIR and PRE_COMMIT_*; a test that runs git
-    # under them acts on this checkout's own repository (#694).
+    # under them acts on this checkout's own repository.
     env = {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }
@@ -353,7 +353,7 @@ def test_make_record_refuses(change: dict, why: str) -> None:
         metrics.make_record(**kw)
 
 
-# --- the slow-case bar (#2293) --------------------------------------------------
+# --- the slow-case bar --------------------------------------------------
 
 _SLOW_DOC = """# T
 
@@ -418,8 +418,8 @@ def test_over_bar_names_each_gate_set_case_over_the_bar_but_representatives() ->
 
 def test_over_budget_names_each_binary_whose_gate_set_cases_sum_over_it() -> None:
     """A binary's share is its gate-set cases' sum, representatives in and
-    nightly-only cases out; under the budget, or with its cases no longer
-    defined, it is not named (#3897)."""
+    nightly-only cases out; under the budget, or with its cases defined
+    nowhere, it is not named."""
     big = "cargo fb-x tests/device/main.rs"
     record = {
         "cases": [
@@ -459,8 +459,8 @@ def _binary(package: str, seconds: float) -> dict:
 
 
 def test_a_method_crates_binary_has_its_own_budget() -> None:
-    """A method crate's binary is held to 200 s and every other to 150 s
-    (#3911): fb-mcscf's at 180 s passes and at 210 s fails, and a
+    """A method crate's binary is held to 200 s and every other to 150 s:
+    fb-mcscf's at 180 s passes and at 210 s fails, and a
     non-method binary at 160 s still fails."""
     assert metrics.over_budget(_binary("fb-mcscf", 180.0), _SLOW_DOC) == []
     over = metrics.over_budget(_binary("fb-mcscf", 210.0), _SLOW_DOC)
@@ -482,7 +482,7 @@ def test_a_method_crates_binary_has_its_own_budget() -> None:
 
 def test_the_method_binary_budget_is_two_thirds_of_the_push_gates() -> None:
     """Two-thirds of the push gate's 300 s, the rest the share of fb-steps a
-    method-crate push runs beside it (#3898, #3911)."""
+    method-crate push runs beside it."""
     assert metrics.METHOD_BINARY_BUDGET == 200.0 == metrics.GATE_BUDGET * 2 / 3
     assert metrics.METHOD_BINARY_BUDGET > metrics.BINARY_BUDGET
 
@@ -506,7 +506,7 @@ def test_latest_record_is_the_hosts_newest_nightly(tmp_path: Path) -> None:
         "2026-12.jsonl": [
             {"kind": "nightly", "host": "box", "n": 2},
             {"kind": "manual", "host": "box", "n": 3},
-            # #3611: a push record is never the slow-case check's.
+            # A push record is never the slow-case check's.
             {"kind": "push", "host": "box", "n": 5},
             {"kind": "nightly", "host": "vm", "n": 4},
         ],
@@ -520,7 +520,7 @@ def test_latest_record_is_the_hosts_newest_nightly(tmp_path: Path) -> None:
 
 
 def test_latest_record_of_a_preset_is_that_legs(tmp_path: Path) -> None:
-    # #4105: the nightly's HIP leg records beside the CUDA leg on one host.
+    # The nightly's HIP leg records beside the CUDA leg on one host.
     runs = tmp_path / "runs"
     runs.mkdir()
     records = [
@@ -706,7 +706,7 @@ def test_publish_badge_replaces_one_orphan_commit_and_touches_nothing_on_main(
     assert body["message"] == "97.0%"
 
 
-# --- the coverage report (#3567) -------------------------------------------------
+# --- the coverage report -------------------------------------------------
 
 # Two crates' files, as coverage.lcov carries them: absolute paths, each
 # file's LF and LH counted from its DA lines (test.py's lcov_filter).
@@ -835,7 +835,7 @@ def test_publish_badge_puts_the_report_under_coverage_in_its_one_commit(
     assert body["message"] == "75.0%"
 
 
-# --- the timing page (#3612) -----------------------------------------------------
+# --- the timing page -----------------------------------------------------
 
 _HOST = "Board X"
 # The "Slow cases" list as timing_pages reads it: `slow_case` is nightly-only.
@@ -929,7 +929,7 @@ def test_the_page_shows_the_nights_crates_binaries_and_cases(tmp_path: Path) -> 
     # The tiles: the totals and the build, CMake's and cargo's.
     assert f"<b>{total - 20.0:.1f} s</b><span>gate set" in index
     assert "<b>60.0 s</b><span>build" in index
-    # The selection, against the 300 s budget: a bar, then its figures.
+    # The selection's share of the 300 s budget: a bar, then its figures.
     assert '<td>2</td><td>4.75</td><td class="good">2%</td>' in index
     assert 'title="budget 300 s"' in index
     # The README's badge: the slowest selection against the budget.
@@ -1047,7 +1047,7 @@ def test_a_whole_binary_is_one_line_and_pushes_compare_what_both_ran() -> None:
 
 
 def test_a_push_the_store_answered_whole_is_passed_over_in_what_moved_it() -> None:
-    """#3721: a push whose every crate the store answered ran nothing, so
+    """A push whose every crate the store answered ran nothing, so
     the pushes on either side of it are the pair compared."""
 
     def push(commit: str, started: str, seconds: float | None) -> dict:

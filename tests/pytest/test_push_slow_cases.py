@@ -1,4 +1,4 @@
-"""The push gate's slow-case check (#5505, docs/testing.md "Slow cases"):
+"""The push gate's slow-case check (docs/testing.md "Slow cases"):
 which of a push's cases are new and over the push's threshold
 (metrics.new_over), the re-time that confirms one, the verdict and the
 binary budget's warning, the `tier4` status's count, a missing nightly
@@ -314,7 +314,7 @@ def test_a_case_is_the_pushs_own_only_if_its_range_adds_it() -> None:
 
 
 def _git(repo: Path, *args: str) -> str:
-    # Without the caller's GIT_* (the pre-push hook exports GIT_DIR, #694).
+    # Without the caller's GIT_* (the pre-push hook exports GIT_DIR).
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env |= {
         "GIT_AUTHOR_NAME": "t",
@@ -372,7 +372,7 @@ def test_the_range_adds_its_added_lines_names_and_its_added_files(
 def test_a_rebased_force_push_adds_only_its_commits_not_on_origin_main(
     tmp_path: Path,
 ) -> None:
-    # #5724: the pushed range of a rebase's force-push holds main's commits;
+    # The pushed range of a rebase's force-push holds main's commits;
     # the cases they add are not the push's. origin/main is fetched first.
     origin, work, other = tmp_path / "origin.git", tmp_path / "work", tmp_path / "o"
     _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))

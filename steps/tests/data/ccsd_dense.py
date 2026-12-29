@@ -14,7 +14,7 @@ The page's quantities, in its notation ("The equations"):
 - the start, the MP2 amplitudes, and its energy.
 
 `fitted`, `dress`, `dressed_fock`, `residuals`, `energy` and `solve` are
-imported by the gradient's script (`ccsd_gradient_dense.py`, #3171): each
+imported by the gradient's script (`ccsd_gradient_dense.py`): each
 takes arrays, never a case.
 
 The case: the skew water of `experimental/ccsd/water_skew.xyz`, copied here

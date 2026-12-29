@@ -22,7 +22,7 @@ order written:
 The C++ tree's file (`cpp-final:test/gtest/data/gradient/gradient.json`) also
 held libcint's derivative integrals against fixed matrices, the
 integral-direct RHF gradient and two optimized minima; no Rust test reads
-them, and this script no longer writes them (the tag's
+them, and this script does not write them (the tag's
 `cpp-final:tools/emit/gradient_reference.py` does).
 
 Each Coulomb and exchange term is checked here against a fourth-order central

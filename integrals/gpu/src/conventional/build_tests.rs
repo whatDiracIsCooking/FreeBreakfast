@@ -529,7 +529,7 @@ const ROOMY: u64 = 8 << 30;
 
 /// The plan's bus at `backing`.
 ///
-/// Its caps are the plan's, and 64 GiB of host, resolved against no
+/// Its caps are the plan's, and 64 GiB of host, resolved from no
 /// reading: a cap read from the card is clamped to its free memory, which
 /// moves with every other tenant between two plans, and its `cap used`
 /// line with it, so the tables compared text for text (the dry one and the

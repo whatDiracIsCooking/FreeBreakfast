@@ -87,16 +87,17 @@
 //! - `tests/step_tests.rs`: no file of `steps/tests/` calls a method
 //!   crate's API or runs the chain twice for one target, but today's
 //!   listed offenders, a list that only shrinks.
-//! - `tests/doc_history.rs`: no doc comment's prose holds an issue number
-//!   or says where its code came from, but a `cpp-final:` citation.
+//! - `tests/doc_history.rs`: no comment, in any language of the tree, and
+//!   no lint's or ignored test's reason holds an issue number, a date, a
+//!   past measurement or what the code was, but a `cpp-final:` citation.
 //!
 //! A crate of its own so that it builds and runs without the wwr library:
 //! `cargo test -p fb-doc-check` needs neither card nor library. It finds the
 //! members from the workspace manifest, so a new crate is scanned without
 //! being named here. The checks are its tests; the library holds only what
 //! more than one of them reads: the text scans below (comments and
-//! literals blanked, words, attributes, a doc comment's prose
-//! [`doc_prose`], the bracket matcher [`closing`],
+//! literals blanked, words, attributes, a file's comments
+//! [`comment_lines`], the bracket matcher [`closing`],
 //! the `fn` items, what is test code), the walk of the workspace's files,
 //! `items`, the walk of a crate's modules and exports, and `graph`, the
 //! package graph and the path rules the graph checks read. And
@@ -134,15 +135,25 @@ pub fn without_comments(source: &str) -> String {
 
 /// [`code_only`], keeping the literals when `keep_literals`.
 fn blank(source: &str, keep_literals: bool) -> String {
-    let b = source.as_bytes();
-    let mut out = b.to_vec();
-    let mut clear = |from: usize, to: usize| {
-        for c in &mut out[from..to.min(b.len())] {
-            if *c != b'\n' {
-                *c = b' ';
+    let mut out = source.as_bytes().to_vec();
+    for_each_span(source, |from, to, comment| {
+        if comment || !keep_literals {
+            for c in &mut out[from..to] {
+                if *c != b'\n' {
+                    *c = b' ';
+                }
             }
         }
-    };
+    });
+    // Only ASCII delimiters bound a blanked span, and every byte inside one
+    // became a space, so the bytes are still UTF-8.
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Calls `f` with the start and end of each comment and each literal of
+/// `source` in order, and whether it is a comment.
+fn for_each_span(source: &str, mut f: impl FnMut(usize, usize, bool)) {
+    let b = source.as_bytes();
     let mut i = 0;
     while i < b.len() {
         let end = match b[i] {
@@ -189,15 +200,9 @@ fn blank(source: &str, keep_literals: bool) -> String {
                 continue;
             }
         };
-        let comment = b[i] == b'/';
-        if comment || !keep_literals {
-            clear(i, end);
-        }
+        f(i, end.min(b.len()), b[i] == b'/');
         i = end;
     }
-    // Only ASCII delimiters bound a blanked span, and every byte inside one
-    // became a space, so the bytes are still UTF-8.
-    String::from_utf8(out).unwrap_or_default()
 }
 
 /// Whether `c` can be part of an identifier.
@@ -206,30 +211,133 @@ pub fn is_ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
-/// The prose of `source`'s line doc comments: each `///` (not `////`) or
-/// `//!` line outside a fenced block, as its line number from 1 and its
-/// text after the marker. A line opening with ```` ``` ```` or `~~~` opens
-/// or closes a block and is not prose; a block also ends at the first line
-/// that is no doc line, as rustdoc's does. Block doc comments (`/** */`)
-/// are not read.
+/// How a file kind spells its comments, for [`comment_lines`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Comments {
+    /// `//` to the line's end and `/* */`: Rust and the kernel sources.
+    Slashes,
+    /// `#` to the line's end, at a line's start or after a space and
+    /// outside a one-line string: TOML, YAML, shell, CMake.
+    Hashes,
+    /// `#` to the line's end outside a string, and docstrings.
+    Python,
+}
+
+/// The lines of `source`'s comments, each its line number from 1 and its
+/// text after the marker (`//`, `///`, `//!`, `#`, a block comment's
+/// leading `*`), a comment behind code among them. A fenced block is
+/// code and not returned: a line opening with ```` ``` ```` or `~~~` opens or closes
+/// one, and it also ends at the first line that is no comment, as
+/// rustdoc's does.
 #[must_use]
-pub fn doc_prose(source: &str) -> Vec<(usize, &str)> {
-    let mut fenced = false;
-    let mut out = Vec::new();
-    for (n, line) in source.lines().enumerate() {
-        let t = line.trim_start();
-        let doc = match t.strip_prefix("///").or_else(|| t.strip_prefix("//!")) {
-            Some(d) if !t.starts_with("////") => d,
-            _ => {
-                fenced = false;
-                continue;
+pub fn comment_lines(source: &str, syntax: Comments) -> Vec<(usize, &str)> {
+    let spans = match syntax {
+        Comments::Slashes => slash_comments(source),
+        Comments::Hashes => hash_comments(source),
+        Comments::Python => python_comments(source),
+    };
+    let mut out: Vec<(usize, &str)> = Vec::new();
+    let (mut fenced, mut last, mut line, mut counted) = (false, 0, 1, 0);
+    for (from, to) in spans {
+        line += source[counted..from].matches('\n').count();
+        counted = from;
+        for (k, text) in source[from..to].lines().enumerate() {
+            let n = line + k;
+            let text = comment_text(text, syntax);
+            fenced = fenced && n <= last + 1;
+            last = n;
+            let body = text.trim_start();
+            if body.starts_with("```") || body.starts_with("~~~") {
+                fenced = !fenced;
+            } else if !fenced {
+                out.push((n, text));
             }
-        };
-        let body = doc.trim_start();
-        if body.starts_with("```") || body.starts_with("~~~") {
-            fenced = !fenced;
-        } else if !fenced {
-            out.push((n + 1, doc));
+        }
+    }
+    out
+}
+
+/// One comment line's text without its marker.
+fn comment_text(line: &str, syntax: Comments) -> &str {
+    let t = line.trim_start();
+    match syntax {
+        Comments::Slashes => ["//!", "///", "//", "/**", "/*", "*/", "* ", "*"]
+            .iter()
+            .find_map(|m| t.strip_prefix(m))
+            .unwrap_or(t),
+        Comments::Hashes => t.strip_prefix('#').unwrap_or(t),
+        Comments::Python => {
+            (t.strip_prefix('#')).unwrap_or_else(|| t.trim_start_matches(['"', '\'']))
+        }
+    }
+}
+
+/// The spans of a Rust or C++ source's comments.
+fn slash_comments(source: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for_each_span(source, |from, to, comment| {
+        if comment {
+            out.push((from, to));
+        }
+    });
+    out
+}
+
+/// The spans of a `#` comment in TOML, YAML, shell or CMake: a `#` in a
+/// string is told by the odd count of `"` before it on its line.
+fn hash_comments(source: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for line in source.split_inclusive('\n') {
+        let text = line.trim_end();
+        let at = text.match_indices('#').map(|(at, _)| at).find(|&at| {
+            let before = &text[..at];
+            (before.is_empty() || before.ends_with([' ', '\t']))
+                && before.matches('"').count() % 2 == 0
+        });
+        if let Some(at) = at {
+            out.push((start + at, start + text.len()));
+        }
+        start += line.len();
+    }
+    out
+}
+
+/// The spans of a Python source's `#` comments and docstrings: a string
+/// that opens its line where a statement starts, first in the file or
+/// after a line that ends in `:`.
+fn python_comments(source: &str) -> Vec<(usize, usize)> {
+    let b = source.as_bytes();
+    let mut out = Vec::new();
+    // The last byte of code before `i`, and whether `i` has only space
+    // before it on its line.
+    let (mut last, mut opens, mut i) = (b':', true, 0);
+    while i < b.len() {
+        let rest = &source[i..];
+        match b[i] {
+            b'#' => {
+                let end = rest.find('\n').map_or(b.len(), |e| i + e);
+                out.push((i, end));
+                i = end;
+            }
+            q @ (b'"' | b'\'') => {
+                let triple = b[i..].starts_with(&[q; 3]);
+                let width = if triple { 3 } else { 1 };
+                let mut j = i + width;
+                while j < b.len() && !b[j..].starts_with(&[q; 3][..width]) {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                let end = (j + width).min(b.len());
+                if opens && last == b':' {
+                    out.push((i, end));
+                }
+                (last, opens, i) = (q, false, end);
+            }
+            b'\n' => (opens, i) = (true, i + 1),
+            c if c.is_ascii_whitespace() => i += 1,
+            // A docstring's prefix leaves the line open.
+            b'r' if opens && matches!(b.get(i + 1), Some(b'"' | b'\'')) => i += 1,
+            c => (last, opens, i) = (c, false, i + 1),
         }
     }
     out

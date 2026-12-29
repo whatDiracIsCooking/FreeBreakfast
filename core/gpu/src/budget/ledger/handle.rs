@@ -408,8 +408,8 @@ fn touch<T: Copy + Default>(buf: &mut [T], gap: Range<usize>) {
         // A write with no read before it. A read of a page not yet there
         // maps the kernel's shared zero page, the huge one under the
         // advice, and the write behind it then takes the page 4 KiB at a
-        // time, so the buffer never got a huge page: gly10's 7.27 GiB B
-        // took 5.7 s so, and 0.7 s written first (#2589).
+        // time, so the buffer never gets a huge page and its first touch
+        // is several times slower.
         // SAFETY: `p` is element `i` of `buf`, in range; the write
         // is of the value already there, every element's, volatile so
         // the page is really touched.

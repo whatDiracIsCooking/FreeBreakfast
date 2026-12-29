@@ -1,5 +1,5 @@
-"""mcscf/gpu/tests/data/zeta_terms.json, the zeta term's references
-(#4067): the file held to its generator's schema and bars with the standard
+"""mcscf/gpu/tests/data/zeta_terms.json, the zeta term's references:
+the file held to its generator's schema and bars with the standard
 library alone, and (slow, the `tools` group) the generator rerun against the
 committed file.
 

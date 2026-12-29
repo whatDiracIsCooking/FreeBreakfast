@@ -356,10 +356,7 @@ fn source(path: &str) -> String {
 }
 
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn every_device_call_makes_its_streams_device_current() {
     let mut failures = Vec::new();
     for (types, paths) in GUARDED {
@@ -594,7 +591,7 @@ fn a_solver_call_that_skips_its_size_query_is_found() {
     );
     assert_eq!(bad.len(), 5, "{bad:#?}");
 
-    // Untraced, the same calls fail at the caller's line no longer.
+    // Untraced, the same calls do not fail at the caller's line.
     let untraced = SOLVER_FIXTURE.replace("#[track_caller]", "");
     let (bad, _) = solver_departures("f.rs", &untraced, "GpuResources");
     assert!(

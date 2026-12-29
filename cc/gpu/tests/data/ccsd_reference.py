@@ -1,8 +1,8 @@
 """PySCF's DF-CCSD energy references of the `ccsd` step's cases, written to
 ccsd.json. Generated once and committed; `fb-steps`'
-`tests/host/ccsd_reference_host.rs` guards it. Moved from
-`steps/tests/data/` with its first converting reader, `fb-cc`'s
-`tests/ccsd_device.rs` (#3645); `fb-steps`' generators that import it
+`tests/host/ccsd_reference_host.rs` guards it. It
+sits beside its reader, `fb-cc`'s
+`tests/ccsd_device.rs`; `fb-steps`' generators that import it
 (`ccsd_gradient_reference.py`, `eom_ccsd_reference.py`) find it here.
 
 The cases are `mp2_reference.py`'s first four (`docs/mp2.md`, "The bars"):
@@ -43,7 +43,7 @@ Per case the file carries:
   update's norm. Each case's wall time is printed, not written.
 
 `rhf` and `ccsd` take a geometry and the tolerances, so a finite-difference
-generator (#3172) calls them at displaced points. Usage (from the checkout
+generator calls them at displaced points. Usage (from the checkout
 root; PySCF is in the `tools` dependency group):
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\

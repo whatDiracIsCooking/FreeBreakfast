@@ -1,5 +1,5 @@
 """devtools/agent_metrics.py: each column's arithmetic over a canned record
-of two milestones, and the gathering over a stub `gh` (#4528). Nothing
+of two milestones, and the gathering over a stub `gh`. Nothing
 here reaches GitHub."""
 
 from __future__ import annotations

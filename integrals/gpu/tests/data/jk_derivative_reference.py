@@ -27,7 +27,7 @@ Fortran-order .npy files: `<name>_c` (nao x nocc, the occupied orbitals),
 a slab). `jk_derivative.json` names them and carries the atoms (bohr), the
 sets, nao, naux and nocc.
 
-The water also carries a general density given as two factors (#2711),
+The water also carries a general density given as two factors,
 under `factors`: a seeded symmetric P in the MO basis, `diag(mo_occ)` plus
 0.1 of a symmetrized standard normal (seed 2711), indefinite and full in
 every block, as `D = 2 L R^T` with `L = C` and `R = 1/2 C P` over every
@@ -250,7 +250,7 @@ def case(ref, atoms: list, name: str) -> dict:
     mf = scf.RHF(mol).density_fit(auxbasis=auxmol._basis)
     mf.conv_tol = 1e-12
     # PySCF's default conv_tol_grad, 1e-6, leaves the orbitals off by about
-    # 3e-8 (#2153).
+    # 3e-8.
     mf.conv_tol_grad = 1e-10
     mf.max_cycle = 200
     mf.kernel()

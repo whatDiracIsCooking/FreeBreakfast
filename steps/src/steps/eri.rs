@@ -400,8 +400,8 @@ pub(crate) mod tests {
     use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Layout, Ledger};
     use fb_core_gpu::device::{OP_N, OP_T, Stream, part, part_mut};
     use fb_core_gpu::flow::{Bus, Dag, Executor};
-    // The negative control of the event before the fit: set, the fit no
-    // longer waits for its batch's kernels on the ring buffer's stream
+    // The negative control of the event before the fit: set, the fit does
+    // not wait for its batch's kernels on the ring buffer's stream
     // (`fb-integrals`' `test-support` feature, which this crate's
     // dev-dependency switches on). Only
     // `removing_the_event_before_the_fit_fails_under_the_nan_fill` sets
@@ -1018,7 +1018,7 @@ pub(crate) mod tests {
     /// With `[eri] fp32_copy`, the fp32 passes' J and K against the fp64
     /// passes' over the same densities, each element within its rounding
     /// bound, on a plan that streams every row (the least `mem_per_gpu`)
-    /// and one that holds every row (1 GiB), the fp32 passes the plan's
+    /// and one, at a GiB, that holds every row, the fp32 passes the plan's
     /// first, so the first of them fills both precisions' resident rows
     /// and the fp64 passes after it read the f64 ones. The fp32 passes
     /// are from C, from D and from C as a left factor against itself, the

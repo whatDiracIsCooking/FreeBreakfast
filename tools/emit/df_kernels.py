@@ -9,8 +9,8 @@ the C++ tree or a port to start from; no build of this tree runs it:
 
 `--out-root DIR` is required: the workspace carries neither family (its (mu nu|P)
 is the packed `ssperi3`, tools/emit/packed_three_center_kernels.py's; the
-square `eri3` left it in #1725 and the metric, formed on the host, in
-#2027), so a bare run has nothing of the workspace's to regenerate. DIR is laid out
+square `eri3` has no caller there and the metric is formed on the
+host), so a bare run has nothing of the workspace's to regenerate. DIR is laid out
 as the C++ tree's cpp-final:src/integrals/, and the limits are read
 from the bridge headers under it, which the tool refuses to write without.
 `--family NAME`, which may be repeated, writes only the families named; the
@@ -30,7 +30,7 @@ Two families, one per FelizJueves target, each its module's own directory:
   (i), 70 classes, the top one (ff|i) at L = 12. Each in FelizJueves's
   default form, but for tools/emit/lowstack.py's `eri3<1,2,5>`, `<1,3,3>`,
   `<1,3,4>` and `<2,2,3>`, over the stack target unrolled and so emitted
-  low-stack (#1263).
+  low-stack.
 
 Pair classes are written `la <= lb` (and `lP <= lQ`) only, for the reason
 tools/emit/one_electron_kernels.py gives: each kernel writes every element and

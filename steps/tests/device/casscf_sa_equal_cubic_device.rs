@@ -11,8 +11,8 @@
 //! The harness's arrays at the block are `casscf_sa_cubic_device.rs`'
 //! nightly check, the directional reference's `sa_equal`
 //! `casscf_sa_cubic_directional_device.rs`', and this case too is the
-//! nightly's (`docs/testing.md`, "Slow cases"): its chain is about 6 s on
-//! the GH200 against the bar's 1.5 s. The state-specific
+//! nightly's (`docs/testing.md`, "Slow cases"): its chain is over the
+//! bar's 1.5 s on the GH200. The state-specific
 //! `casscf_cubic_device.rs`' case is the cubic chain's fast
 //! representative.
 

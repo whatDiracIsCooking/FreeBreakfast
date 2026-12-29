@@ -1,4 +1,4 @@
-"""The push gate's record (#3611, docs/testing.md "Metrics"): its fields
+"""The push gate's record (docs/testing.md "Metrics"): its fields
 from a canned tier-4 log, its append to `metrics` in a throwaway repository,
 and a record that cannot be written leaving the gate's verdict alone.
 Nothing here builds, needs a GPU, or touches this checkout's history."""
@@ -223,7 +223,7 @@ def _git(repo: Path, *args: str) -> str:
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A main checkout with one commit, as REPO_ROOT, and no GIT_* or
-    PRE_COMMIT_* from a pre-push hook that runs this suite (#694). The
+    PRE_COMMIT_* from a pre-push hook that runs this suite. The
     gate's commit status is off: test_gate_status.py's."""
     for name in list(os.environ):
         if name.startswith(("GIT_", "PRE_COMMIT")):
@@ -329,7 +329,7 @@ def test_a_push_the_store_answered_whole_leaves_a_record_of_its_cached_crates(
     capsys: pytest.CaptureFixture[str],
     stub_metrics,
 ) -> None:
-    """#3721: a push whose every crate the store answered ran no test and
+    """A push whose every crate the store answered ran no test and
     built nothing, and still leaves a record, naming what answered it."""
     entry = {"commit": "f" * 40, "date": "2026-12-16T09:00:00Z"}
     entry |= {"passed": 21, "ignored": 1}

@@ -2,7 +2,7 @@
 //! read of uninitialised memory, planted on purpose. `devtools/test.py
 //! weekly` runs this case under `cargo miri test` before the leg and
 //! requires Miri to report it as undefined behaviour: a run that did not go
-//! through the interpreter, or an interpreter that no longer catches it,
+//! through the interpreter, or an interpreter that does not catch it,
 //! lets it pass, and the leg is refused.
 //!
 //! Built only with the `planted-ub` feature, which no gate passes, so no

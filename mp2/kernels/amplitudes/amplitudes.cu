@@ -53,7 +53,7 @@ namespace cg = cooperative_groups;
 // coalesced reads and writes, so neither T_ab nor T_ba is touched a column
 // apart a lane. Reading and writing T_ba straight from the tile, a lane a
 // column apart, took a cache line for each double, as it did in
-// pair_energies (#2763, #2770).
+// pair_energies.
 constexpr uint32_t kPiece = 32;
 static_assert(kPiece * kPiece % kFourWarps == 0, "a piece is whole rounds of the block");
 

@@ -28,7 +28,7 @@ bumped with any change to a declaration it reaches (docs/gpu_layer.md,
 "What the port changes"). Its bindings record, beside the version, a digest
 of those declarations: its own, its inlined includes' and its shared
 headers', each as parsed, every comment and the version's own #define left
-out. A header whose declarations no longer match the recorded digest while
+out. A header whose declarations do not match the recorded digest while
 its version has not gone up is refused, in both modes, and nothing is
 written: the tier-3 test fails, and no regeneration gets past it.
 
@@ -392,7 +392,7 @@ class Abi:
 
     def refusal(self, header: Path, old: str) -> str | None:
         """Why the bindings in `old` cannot be replaced: the declarations
-        moved from the digest recorded there while the version did not go
+        differ from the digest recorded there while the version did not go
         up. None when they can, or when `old` records nothing yet."""
         m = STAMP.search(old)
         if not m or m.group(1) != self.name or m.group(3) == self.digest:

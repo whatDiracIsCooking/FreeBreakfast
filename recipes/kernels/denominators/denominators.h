@@ -1,6 +1,5 @@
 // Amplitudes' division by their orbital-energy denominators, a
-// perturbative or Jacobi step's, ported from the CCSD prototype's
-// experimental/ccsd/ccsd.cu and hoisted from the coupled-cluster library.
+// perturbative or Jacobi step's.
 // denominators.cu defines them; fb_recipes.h includes this, and
 // devtools/rust-bindings.py reads it into fb-recipes. Plain C: no
 // templates, no vendor types.

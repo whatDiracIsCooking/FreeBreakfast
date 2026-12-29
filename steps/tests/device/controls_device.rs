@@ -1,6 +1,6 @@
 //! The step-end sync's negative control (tier 4, device 0): the wrapper
 //! made to release a step's locks with its work still in flight, so that
-//! a finished node is no longer finished device work
+//! a finished node is not yet finished device work
 //! (`fb_core_gpu::flow::controls`, fb-core-gpu's `test-support` feature,
 //! which only this crate's dev-dependency turns on).
 //!

@@ -156,12 +156,12 @@ type Built = (Slab, Vec<f64>, Vec<(usize, f64)>);
 /// `threshold`, each read back whole with what the screen dropped, and
 /// the budget's table.
 ///
-/// The caps are fixed, 8 GiB a GPU and 64 GiB of host, resolved against
+/// The caps are fixed, 8 GiB a GPU and 64 GiB of host, resolved from
 /// no reading: a cap read from the card is clamped to its free memory,
 /// which moves with every other tenant between two builds, and its
 /// `cap used` line with it, so two tables compared text for text must
 /// read nothing. The charges are what they would be under a read cap;
-/// only the cap the plan is held to is no longer the card's.
+/// only the cap the plan is held to is not the card's.
 fn built(
     basis: &BasisSet,
     devices: &[i32],

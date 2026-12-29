@@ -817,10 +817,7 @@ fn differences_outside(name: &str, code: &str) -> Vec<String> {
 }
 
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn no_test_takes_a_difference_outside_its_generator() {
     let mut failures = Vec::new();
     let mut seen = 0;
@@ -845,7 +842,7 @@ fn a_difference_outside_its_generator_fails() {
     assert_eq!(differences_outside("t.rs", exempt).len(), 1);
     let check = "fn check() { let d = (a - b) / (2.0 * STEP); }\n";
     assert!(differences_outside("t.rs", check)[0].contains("t.rs:1: `/ (2.0 * STEP)`"));
-    // A step named anything: GDM's `t` (#2643), caught outside its exemption.
+    // A step named anything: GDM's `t`, caught outside its exemption.
     let gdm = "fn the_gradient_is_the_energys_derivative_along_a_rotation() \
                { let d = |t: f64| (at(t).0 - at(-t).0) / (2.0 * t); }\n";
     assert!(differences_outside("orbital_opt/gpu/src/gdm.rs", gdm).is_empty());

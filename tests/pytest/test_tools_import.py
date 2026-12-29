@@ -1,9 +1,8 @@
 """Every module under `tools/` imports.
 
 A generator that fails at import is dead without anyone noticing: nothing on
-the gates runs `tools/`, and the nine C++-era reference scripts #2461 deleted
-had been failing at import, before argparse, since `gradient_reference.py`
-stopped exporting what they took from it. This imports each module the way
+the gates runs `tools/`, so a script that imports a name another stopped
+exporting fails before argparse, unseen. This imports each module the way
 it is run -- its own directory first on `sys.path` (an `emit/` script takes
 its siblings by bare name), then the repo root (`tools.atomic_cd`,
 `tools.emit.accd_method`) -- each in a fresh interpreter, so no two share

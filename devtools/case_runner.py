@@ -23,7 +23,7 @@ For each process it starts it does four things:
   with wait4, whose rusage carries the process's peak resident set and
   that of every child it reaped, and appends one JSON line, `{"binary",
   "maxrss_kib"}`, to the file FB_CASE_RUNNER_LOG names, when it is set.
-- **holds it to a deadline** (DEADLINE, #3900). libtest prints a case's
+- **holds it to a deadline** (DEADLINE). libtest prints a case's
   line when it ends, so a hung binary is otherwise silent. The binary's
   output passes through the runner, which reads off each case that ended;
   past DEADLINE the binary's process group (its own) is killed, and the
@@ -35,7 +35,7 @@ For each process it starts it does four things:
   <binary>: past its deadline of N s, killed; still running <name>`,
   which test.py reads back (CARGO_UNFINISHED). The runner's status is
   then DEADLINE_RC.
-- **warns of a binary near it** (near_deadline, #7384). A binary that
+- **warns of a binary near it** (near_deadline). A binary that
   ended in time but past the share of DEADLINE that FB_CASE_RUNNER_SHARE
   names, the nightly leg's own, gets one line, `case_runner.py: <package>
   <binary>: N s, P % of its deadline of 7200 s`, which test.py reads back
@@ -63,16 +63,16 @@ SHARE_VAR = "FB_CASE_RUNNER_SHARE"
 DOCTEST_VAR = "RUSTDOC_DOCTEST_BIN_PATH"
 TIMED = ["-Z", "unstable-options", "--report-time"]
 # A test binary's deadline: about five times the slowest binary of the
-# last finished night (fb-steps' stability_device, 1,356 s, 2026-12-09),
-# room for a binary whose cases came since and are untimed. A backstop:
-# a case's own slowness is the slow-case check's ("Slow cases").
+# nightly (fb-steps' stability_device, about 1,400 s), room for a binary
+# whose cases came since and are untimed. A backstop: a case's own
+# slowness is the slow-case check's ("Slow cases").
 DEADLINE = 7200.0
 # The runner's status for a binary killed at DEADLINE, as timeout(1)'s.
 DEADLINE_RC = 124
 # libtest's outcome on a case's line, a case's line begun, and the outcome
 # alone on a later line: with one test thread output libtest does not
 # capture (a child process's, a logger's) lands between a case's name and
-# its outcome (#4076).
+# its outcome.
 ENDED = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. (?:ok|FAILED|ignored)")
 STARTED = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. ")
 ALONE = re.compile(r"^(?:ok|FAILED|ignored)(?:, .*?)?(?: <[0-9.]+s>)?$")

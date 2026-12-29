@@ -814,8 +814,8 @@ const FOLDED: [(&str, &str); 13] = [
     ("nevpt2_hessian", "hessian"),
 ];
 
-/// A key that is no longer one, with what replaced it, by table: its
-/// refusal as unknown says why.
+/// A retired key, with what replaced it, by table: its refusal as
+/// unknown says why.
 const RETIRED: [(&str, &str, &str); 1] = [(
     "hessian",
     "first_order_fock",

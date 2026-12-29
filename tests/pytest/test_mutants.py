@@ -35,7 +35,7 @@ gates = _load("devtools_test_py_for_mutants", _ROOT / "devtools" / "test.py")
 
 @pytest.fixture(autouse=True)
 def _no_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The pre-push hook exports GIT_DIR and PRE_COMMIT_* (#694).
+    # The pre-push hook exports GIT_DIR and PRE_COMMIT_*.
     for name in list(os.environ):
         if name.startswith(("GIT_", "PRE_COMMIT")):
             monkeypatch.delenv(name)
@@ -351,7 +351,7 @@ def _leg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, crates, run_logged):
 
 def _no_mutants(out: Path) -> None:
     """What `cargo mutants` 27.1 leaves for a crate it finds no mutant in
-    (fb-device-check, the weeks of 2026-12-13 and 12-27): an empty list
+    (fb-device-check): an empty list
     and no outcomes.json, at exit 0."""
     mo = out / "mutants.out"
     (mo / "log").mkdir(parents=True)

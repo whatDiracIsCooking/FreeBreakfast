@@ -1,9 +1,9 @@
-"""devtools/kernel-compile-watchdog.sh: its summary survives a long list (#838),
-and `--build-dir` times an already-configured build directory (#1387).
+"""devtools/kernel-compile-watchdog.sh: its summary survives a long list,
+and `--build-dir` times an already-configured build directory.
 
-The summary used to take its slowest ten with `sort -gr | head`, and under the
-script's pipefail a list longer than a pipe buffer killed sort with SIGPIPE:
-a 397-kernel run exited 141 with no table. The first cases drive `--summarize`
+The summary takes its slowest ten without `sort -gr | head`: under the
+script's pipefail a list longer than a pipe buffer kills sort with SIGPIPE,
+and the run exits 141 with no table. The first cases drive `--summarize`
 with synthetic results files, so no toolchain and no compile is needed.
 
 `--build-dir` times a build directory that is already configured, the
@@ -13,7 +13,7 @@ commands that succeed, fail or overrun, and stub `ninja` and `cmake` first
 on PATH, the ninja one listing the objects, the cmake one recording that it
 was called, which it never may be: a build directory is taken as configured.
 
-A pattern selects by source path as well as by object path (#2363): an
+A pattern selects by source path as well as by object path: an
 object sits under `CMakeFiles/<target>.dir/`, so the source path a user types
 matched nothing before. An emitted unit's source path is the one from its
 generation cache entry, wherever the cache is.
@@ -222,7 +222,7 @@ def test_a_source_path_selects_its_object(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "kernel-compile-watchdog: 1 kernels" in proc.stdout
     assert "seri_0001" not in proc.stdout
-    # The object path still selects, as before.
+    # The object path selects too.
     proc = watchdog(tmp_path, "--build-dir", "build", "k\\.dir/eri/.*seri_0000")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "kernel-compile-watchdog: 1 kernels" in proc.stdout

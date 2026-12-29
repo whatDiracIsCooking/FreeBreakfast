@@ -94,7 +94,7 @@ _MAY_TRACK = {"deps", "experimental", "tools"}
 
 
 def _env(**extra: str) -> dict[str, str]:
-    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR (#694).
+    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR.
     env = {
         k: v
         for k, v in os.environ.items()

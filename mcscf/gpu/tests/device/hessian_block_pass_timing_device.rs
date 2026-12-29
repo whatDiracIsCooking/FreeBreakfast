@@ -13,7 +13,7 @@
 //! cc-pVDZ-JKFIT, 379 AOs, at `[eri] mem_per_gpu` [`MEM_PER_GPU`], which
 //! leaves a few percent of B's rows resident beside the ERI buffer; the
 //! case refuses to time a run whose resident share is past
-//! [`MOST_RESIDENT`], since that is no longer the regime it measures.
+//! [`MOST_RESIDENT`], since that is not the regime it measures.
 //!
 //! The product's cost does not depend on the values it multiplies, so the
 //! point is no converged state: C is n_ao × n_ao pseudo-random

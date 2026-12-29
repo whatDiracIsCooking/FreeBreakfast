@@ -664,7 +664,7 @@ def test_e1_fit_terms_by_pairs_of_first_orders(model):
     largest element: the Hessian's cross terms differentiated at fixed
     integrals (the paired side the integrals' part of the fit alone, the
     metric whole), and the full first-order fits with the metric whole,
-    which counts each `⟨W_2^{ab}, M^c⟩` twice (#2824).
+    which counts each `⟨W_2^{ab}, M^c⟩` twice.
     """
     pt = Point(model, np.zeros(N_X))
     fo = FirstOrder(pt)

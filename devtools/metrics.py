@@ -21,7 +21,7 @@ run (test.py's cargo_tier4), under the documented field names; append
 writes it. over_bar and over_budget read a record back against
 docs/testing.md's "Slow cases" list (slow_case_list), test.py slow-cases's
 check: a case over the bar, a binary over its budget.
-The nightly (#985) and the push gate (#3611, test.py's push_record) are
+The nightly and the push gate (test.py's push_record) are
 its callers. append_mutants writes a crate's kill
 matrix from the mutant round (devtools/mutants.py) to mutants/YYYY-MM.jsonl
 on the same branch, through the same worktree and lock, and
@@ -48,9 +48,9 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from pathlib import Path
 
-# 2 (#2293): cargo cases carry their time, and the run its peaks. 3 (#3611):
-# a `push` kind, tier 4's build in `build`, and its test run in `tier4`. 4
-# (#3721): `tier4.cached`, the crates the push gate's store answered, and a
+# 2: cargo cases carry their time, and the run its peaks. 3: a `push`
+# kind, tier 4's build in `build`, and its test run in `tier4`. 4:
+# `tier4.cached`, the crates the push gate's store answered, and a
 # push the store answered whole recorded, its `tier4` running no crate.
 SCHEMA = 4
 BRANCH = "metrics"
@@ -102,12 +102,12 @@ SLOW_BAR = 1.5
 # A test binary's share of the gate: the seconds of its gate-set cases, past
 # which the binary is over its budget (docs/testing.md, "Slow cases"), so a
 # crate cannot grow past the push gate's 300 s one case under the bar at a
-# time (#3897).
+# time.
 BINARY_BUDGET = 150.0
-# A method crate's test binary's budget (#3911): its numerics against a
+# A method crate's test binary's budget: its numerics against a
 # reference live in it (docs/step.md, "What the steps crate tests"), and
 # a push that selects it selects fb-steps too. Two-thirds of the push gate's
-# 300 s, leaving 100 s for the share of fb-steps #3898 runs beside it
+# 300 s, leaving 100 s for the share of fb-steps that runs beside it
 # (docs/measured/testing.md, "The method binaries' budget"). A method crate
 # is one the steps' tests may not call (doc_check/tests/step_tests.rs'
 # METHOD_CRATES, the integrals aside), by package name.
@@ -713,7 +713,7 @@ def latest_record(
 ) -> dict | None:
     """The newest `nightly` record in runs/ of the `metrics` worktree, of
     `host` when given (only one host's records are a timing series) and of
-    `preset` when given (the nightly's CUDA and HIP legs, #4105); None when
+    `preset` when given (the nightly's CUDA and HIP legs); None when
     there is none."""
     for path in sorted((Path(worktree) / "runs").glob("*.jsonl"), reverse=True):
         for line in reversed(path.read_text().splitlines()):
@@ -735,7 +735,7 @@ def latest_record(
 
 def _git_env() -> dict[str, str]:
     """No GIT_* (pre-commit's pre-push stage exports GIT_DIR, which would aim
-    every command here at the hook's repository, #694) and no PRE_COMMIT_*."""
+    every command here at the hook's repository) and no PRE_COMMIT_*."""
     return {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }
@@ -933,7 +933,7 @@ def coverage_badge(record: dict) -> dict:
     }
 
 
-# The night's report (#3567), published under COVERAGE_DIR on BADGE_BRANCH
+# The night's report, published under COVERAGE_DIR on BADGE_BRANCH
 # beside the badge and served by docs.yml at the Pages site's /coverage/:
 # a per-crate index, a page per crate listing its files, and a page per
 # file with its lines, all read from the coverage run's coverage.lcov, so
@@ -1377,7 +1377,7 @@ def publish_pages(
     return sha
 
 
-# --- the timing page (#3612) -------------------------------------------------
+# --- the timing page -------------------------------------------------
 
 # Where test and build time goes, and which commits moved it
 # (docs/testing.md, "Metrics"), published under TIMING_DIR on BADGE_BRANCH
@@ -1457,7 +1457,7 @@ def _moved(old: float, new: float) -> bool:
 
 
 def timing_moves(old: dict, new: dict, slow: set[str]) -> dict:
-    """What moved from record `old` to `new`, two of one series (one kind,
+    """What changed between record `old` and `new`, two of one series (one kind,
     one preset): `binaries` and `cases` whose time moved (MOVED_RATIO and
     MOVED_SECONDS), each `(key, old s, new s)`; `new` and `removed`, each
     `(key, seconds, cases)`, a binary that came or went whole as one entry

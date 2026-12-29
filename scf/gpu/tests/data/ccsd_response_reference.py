@@ -2,10 +2,9 @@
 fb-scf's `tests/cphf_device.rs` (z) and fb-steps'
 `tests/device/ccsd_response_device.rs` (`docs/ccsd_gradient.md`, "The
 Z-vector", "The relaxed densities and W"). Generated once and committed:
-no test recomputes it (`docs/testing.md`, "Reference data"). Moved from
-`steps/tests/data/` with its first converting reader (#3783); the
-committed file's `generator` still names that path, which this script
-writes as this one.
+no test recomputes it (`docs/testing.md`, "Reference data"). The
+committed file's `generator` names `steps/tests/data/`, where this
+script writes its own path.
 
 `ccsd_gradient_terms.json`, the dense check's, sits on the skewed water,
 whose SCF has no committed run directory, and keeps z in the MO basis
@@ -46,8 +45,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-# `ccsd_gradient_dense.py` and `molecule.py`, fb-steps' (#3783 moved this
-# generator to fb-scf).
+# `ccsd_gradient_dense.py` and `molecule.py`, fb-steps'.
 STEPS_DATA = ROOT / "steps" / "tests" / "data"
 sys.path.insert(0, str(STEPS_DATA))
 sys.path.insert(0, str(ROOT / "tools" / "emit"))
@@ -57,7 +55,7 @@ import numpy as np  # noqa: E402
 import pyscf  # noqa: E402
 
 OUT = HERE / "ccsd_response.json"
-# fb-cc's (#3677).
+# fb-cc's.
 GEOMETRIES = ROOT / "cc" / "gpu" / "tests" / "data" / "ccsd_gradient.json"
 CASES = [("h2o_ccpvdz", 0), ("h2o_ccpvdz_fc", 1)]
 STATIONARITY_BAR = 1e-9

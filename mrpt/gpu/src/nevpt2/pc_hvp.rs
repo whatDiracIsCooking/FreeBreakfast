@@ -771,7 +771,7 @@ where
     let shifted_len = ket_len + nbra * entry_len;
     let mats_len = matrices_len(class, counts);
     // The base walk's S, K and S₁ and every bra's S^(J,I) and S₁^(J,I),
-    // which each walk at the base inputs reads (#4218).
+    // which each walk at the base inputs reads.
     let base_len = mats_len + nbra * transition_matrices_len(class, counts);
     if base_matrices.len() != base_len {
         return Err(Error::config(format!(
@@ -966,7 +966,7 @@ where
         // they read keeps the difference's rounding at the tangent's own
         // scale, where the line's six rungs at an eighth of it carry about
         // fifteen times that into Ṡ′ = Uᵀ Ṡ U, whose thin modes amplify it
-        // by 1 / kept (#4218).
+        // by 1 / kept.
         if let Some(sm) = metric_step(
             gpu,
             (blocks, inputs),

@@ -1,4 +1,4 @@
-"""The nightly's case times and peaks (#2293): devtools/case_runner.py, the
+"""The nightly's case times and peaks: devtools/case_runner.py, the
 runner each recorded cargo test binary runs under, run on stand-in
 executables; test.py's Peaks reading what it wrote; and `test.py
 slow-cases`, the slow-case check, over a record in a stand-in `metrics`
@@ -103,7 +103,7 @@ def _rss_bar() -> int:
     the interpreter's own pages, faulted across CPUs, may not show at all:
     on a 64-CPU, 64 KiB-page box (the GH200) the batch is 128 pages, 8 MiB,
     a bare interpreter reads 0 and this stand-in reads exactly 65536 KiB,
-    a multiple of the batch (#2476). So the bar is the held size less one
+    a multiple of the batch. So the bar is the held size less one
     batch short of a page; on x86-64 (4 KiB pages) that is at most
     max(64, 2 * CPUs) * 4 KiB under 64 MiB, which the interpreter's ~10 MiB
     covers anyway."""
@@ -227,7 +227,7 @@ def test_slow_cases_passes_over_a_case_the_tree_no_longer_defines(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A case renamed or removed since the record is no case to move: the
-    check names only what this checkout defines (#2615)."""
+    check names only what this checkout defines."""
     assert "a_new_slow_case" not in gates.tree_functions()
     assert "trsm_matches_a_host_solve" in gates.tree_functions()
     assert _slow_cases(tmp_path, _record()) == 0
@@ -256,7 +256,7 @@ def test_slow_cases_names_a_binary_over_its_budget(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A binary whose gate-set cases sum over 150 s, none of them over the
-    bar, exits 1 and is named with its sum; one under is not (#3897)."""
+    bar, exits 1 and is named with its sum; one under is not."""
     assert _slow_cases(tmp_path, _record(cases=_heavy(110, 1.4))) == 1
     out = capsys.readouterr().out
     assert "0 gate-set case(s) over 1.5 s" in out
@@ -274,7 +274,7 @@ def test_slow_cases_holds_a_method_crates_binary_to_its_own_budget(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """fb-mcscf's binary at 180 s is within its 200 s and at 210 s is named
-    with it; fb-steps' at 160 s is over its 150 s (#3911)."""
+    with it; fb-steps' at 160 s is over its 150 s."""
     assert _slow_cases(tmp_path, _record(cases=_heavy(120, 1.5, "fb-mcscf"))) == 0
     assert "cargo fb-mcscf" not in capsys.readouterr().out
     assert _slow_cases(tmp_path, _record(cases=_heavy(140, 1.5, "fb-mcscf"))) == 1

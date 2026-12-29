@@ -1235,7 +1235,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 .copy_device(&mut xc, &part(x_c, 0, l * vectors))?,
         }
         let mut y = part_mut(b, 0, l * vectors);
-        // E_r inside the sigma's constant, a vector at a time (#4286).
+        // E_r inside the sigma's constant, a vector at a time.
         for v in 0..vectors {
             sigma.apply_shifted(
                 gpu,
@@ -2066,7 +2066,7 @@ fn shifted(
     // The extents the BLAS takes, each within `RelaxedHessian::new`'s
     // contracts' i32.
     let (li, ri, ni) = (l as i32, r as i32, n as i32);
-    // E_r inside the sigma's constant, a vector at a time (#4286).
+    // E_r inside the sigma's constant, a vector at a time.
     for i in 0..n {
         sigma.apply_shifted(
             gpu,
@@ -2080,7 +2080,7 @@ fn shifted(
         )?;
     }
     // The solver's spin penalty, which the full layout over a restricted
-    // space needs to stay positive off the roots (#4556).
+    // space needs to stay positive off the roots.
     if penalized {
         penalize(gpu, sigma, (alpha, beta), layout, input, output)?;
     }

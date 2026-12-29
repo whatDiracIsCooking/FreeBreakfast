@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/dw_casscf_derivatives.json and its .npy orbitals,
-the dynamically weighted gradient's and coupling's references (#3079):
+the dynamically weighted gradient's and coupling's references:
 the file held to its generator's schema and recorded checks with the
 standard library alone, and (slow, the `tools` group) the generator rerun
 against the committed file.

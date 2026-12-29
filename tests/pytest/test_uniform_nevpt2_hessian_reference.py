@@ -1,5 +1,5 @@
 """mcscf/gpu/tests/data/nevpt2_hessian_uniform/, the uniform PC-QD-NEVPT2
-Hessian's directional references (#4882): each file's bytes pinned, each
+Hessian's directional references: each file's bytes pinned, each
 held to its generator's schema, and every ladder recomputed from its
 recorded gradients and judged again, with the standard library alone.
 The generators (`dw_qd_nevpt2_hessian_reference.py --uniform`,

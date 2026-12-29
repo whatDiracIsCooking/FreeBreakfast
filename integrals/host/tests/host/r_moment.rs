@@ -71,7 +71,7 @@ fn check(xyz: &str, basis_name: &str, stem: &str) {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): water's moment integrals in cc-pVDZ against PySCF"
+    ignore = "miri: over 60 s interpreted: water's moment integrals in cc-pVDZ against PySCF"
 )]
 fn water_in_cc_pvdz_matches_pyscf() {
     check("h2o.xyz", "cc-pvdz", "h2o_cc-pvdz");
@@ -80,7 +80,7 @@ fn water_in_cc_pvdz_matches_pyscf() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): CO's moment integrals in cc-pVTZ against PySCF"
+    ignore = "miri: over 60 s interpreted: CO's moment integrals in cc-pVTZ against PySCF"
 )]
 fn co_in_cc_pvtz_matches_pyscf() {
     check("co.xyz", "cc-pvtz", "co_cc-pvtz");
@@ -91,7 +91,7 @@ fn co_in_cc_pvtz_matches_pyscf() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): ZnH2's moment integrals in cc-pVTZ against PySCF"
+    ignore = "miri: over 60 s interpreted: ZnH2's moment integrals in cc-pVTZ against PySCF"
 )]
 fn znh2_in_cc_pvtz_through_g_matches_pyscf() {
     if fast_tests() {
@@ -106,7 +106,7 @@ fn znh2_in_cc_pvtz_through_g_matches_pyscf() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the moments about two origins"
+    ignore = "miri: over 60 s interpreted: the moments about two origins"
 )]
 fn moving_the_origin_is_the_binomial_expansion() {
     let basis = basis("co.xyz", "cc-pvtz");
@@ -168,7 +168,7 @@ fn moving_the_origin_is_the_binomial_expansion() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-05): the moment integrals on one thread and on eight"
+    ignore = "miri: over 60 s interpreted: the moment integrals on one thread and on eight"
 )]
 fn the_thread_count_does_not_change_a_bit() {
     let basis = basis("co.xyz", "cc-pvtz");

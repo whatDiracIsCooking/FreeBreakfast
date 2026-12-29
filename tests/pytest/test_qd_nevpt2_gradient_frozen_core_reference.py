@@ -1,5 +1,5 @@
 """mrpt/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json,
-the frozen-core QD-NEVPT2 gradient's reference (#3794): the file held to its
+the frozen-core QD-NEVPT2 gradient's reference: the file held to its
 generator's schema and recorded checks with the standard library alone. The
 generator (`tools/emit/dw_qd_nevpt2_derivative_reference.py --case
 frozen_core`) runs the `fbf` binary on a card, so no test here

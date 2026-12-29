@@ -26,7 +26,7 @@
 //! some column's `‖r‖` is above `ρ ‖b‖`, `ρ = 1e-7`, for at most
 //! half the sweeps allowed.
 //! An fp32 product is not A's: its error, a few `ε_f32` of it, enters
-//! the recurrence's `r` as drift, so `r` no longer tracks `b − A x`
+//! the recurrence's `r` as drift, so `r` stops tracking `b − A x`
 //! below about that error. At the first sweep past the fp32 phase the
 //! recurrence restarts from the x it has, every column, with one fp64
 //! product: `r = b − A x`, `p = s = M r`. Every later product is fp64,

@@ -343,9 +343,8 @@ pub(crate) struct GpuState {
 /// ranges with the first `n_aux % n` one row longer. The share's resident
 /// rows are gathered where they lie; the rest is uploaded through a ring
 /// on every pass, and that host copy and upload are half of a streamed
-/// pass's time (gly20 cc-pVDZ on two A100s, release: 2.28 s a pass
-/// streamed, 1.07 s with every row resident;
-/// `docs/measured/df_rhf.md`, "Resident rows against a streamed pass").
+/// pass's time (`docs/measured/df_rhf.md`, "Resident rows against a streamed
+/// pass").
 ///
 /// # The ERI buffer
 ///
@@ -1370,7 +1369,7 @@ impl EriManager {
         let n2 = dims.n_ao * dims.n_ao;
         let weights: Vec<(&[f64], &[f64])> = sums.iter().map(|s| (s.j, s.k)).collect();
         // The shape the pass runs at: no K's half-transform where no sum
-        // weighs a K, no copies on one GPU (#4379).
+        // weighs a K, no copies on one GPU.
         let shape = PassShape::of_run(dims.n_ao, d, &weights, (self.b.resident.len(), fp32));
         let Some(jk_width) = self.width_of(dims, &shape, fp32) else {
             return Err(Error::unsupported(format!(
@@ -1572,8 +1571,8 @@ mod tests {
     /// made for runs at twice the fp64 pass's aux width at the same
     /// `[eri] mem_per_gpu`: water made for one density and for two, at
     /// four times the least limit (narrow batches, the width the limit's);
-    /// unset (the batches of 2 GiB), where both are capped at the share,
-    /// all of B's rows on one GPU. The fp64 pass's width is the one
+    /// unset (batches of the 2 GiB default), where the share, all of B's
+    /// rows on one GPU, caps both. The fp64 pass's width is the one
     /// without the key.
     #[test]
     fn an_fp32_pass_runs_at_twice_the_fp64_width() {

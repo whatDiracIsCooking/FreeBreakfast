@@ -1,6 +1,6 @@
 """steps/tests/data/rohf_stability.json, the ROHF orbital Hessian's
-generated reference (`rohf_stability_reference.py`, #2513), and the
-ROHF -> UHF check's beside it (#2990): its generator
+generated reference (`rohf_stability_reference.py`), and the
+ROHF -> UHF check's beside it: its generator
 and stops, its tie to the committed runs whose SCF the device case loads,
 and the bar's quantities, with the standard library alone. Nothing here
 recomputes a Hessian.

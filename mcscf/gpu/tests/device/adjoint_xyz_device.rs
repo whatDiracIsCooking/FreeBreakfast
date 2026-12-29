@@ -683,8 +683,8 @@ fn directions() -> [Vec<f64>; 2] {
 /// committed Richardson value, each element within twice its error bar;
 /// f at the skew water is its guard (module docs).
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 4.5 s alone
-/// on the GH200, against the bar's 1.5 s; `adjoint_xy_device.rs`'
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): over the bar's
+/// 1.5 s alone on the GH200; `adjoint_xy_device.rs`'
 /// `at_the_casscf_adjoint_the_skeleton_is_e_xy_less_its_curvature` is its
 /// fast representative.
 #[test]

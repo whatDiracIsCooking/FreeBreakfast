@@ -4,7 +4,7 @@ tests (`docs/hessian.md`, "Intensities"). A port of
 `cpp-final:tools/emit/dipole_derivative_reference.py`'s `rhf` cases onto
 fb-steps' reference helpers (`steps/tests/data/molecule.py`) and this
 directory's `hessian_response_reference.py`; moved here from
-`steps/tests/data/` (#4398).
+`steps/tests/data/`.
 
 At PySCF's converged DF-RHF orbitals (`conv_tol` 1e-12, `conv_tol_grad`
 1e-10) and its CPHF solved column by column to 1e-12

@@ -51,7 +51,7 @@ them. Each root's <S^2> is S(S+1) and its spin-summed RDMs the M_S = S - 1
 component's
 (`nevpt2_reference.spin_gate`), and the polished SA-CASSCF is a minimum:
 the coupled orbital-CI Hessian's least eigenvalue is over 1e-4
-(`nevpt2_reference.coupled_minimum`, #3712), where the polish's orbital
+(`nevpt2_reference.coupled_minimum`), where the polish's orbital
 Hessian alone cannot see a saddle along a CI direction. The C++ tree never
 ran an open shell: these are the only check the open-shell QD path has.
 

@@ -1,6 +1,6 @@
 """The shell half of docs/style.md: which scripts shellcheck lints, strict
 mode in every script that is run, and a reason on every `shellcheck
-disable` (#7294).
+disable`.
 
 shellcheck's findings over the tree are CI's `lint` job's, not this
 module's: it holds the rules shellcheck has no finding for, and that the
@@ -30,7 +30,7 @@ _DISABLE_WITH_REASON = re.compile(r"# shellcheck disable=SC\d{4}(,SC\d{4})*\s+# 
 
 
 def _env() -> dict[str, str]:
-    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR (#694).
+    # Without the caller's GIT_*: a pre-push hook exports GIT_DIR.
     return {
         k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT"))
     }

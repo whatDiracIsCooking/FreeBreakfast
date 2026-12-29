@@ -1,5 +1,5 @@
 """steps/tests/data/mp2_hessian.json, the DF-MP2 Hessian's generated
-references (`mp2_hessian_reference.py`, #2624): its shape, its keys and the
+references (`mp2_hessian_reference.py`): its shape, its keys and the
 bars its generator recorded, with the standard library alone. Nothing here
 recomputes a difference.
 """

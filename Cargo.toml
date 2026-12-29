@@ -130,9 +130,8 @@ missing_panics_doc = "deny"
 # clippy flags every contract. fb-doc-check's tests/contracts.rs holds that
 # rule instead.
 disallowed_macros = "deny"
-# A suppression is an #[expect] with a reason, so one that no longer
-# suppresses anything is a warning (docs/style.md, "An allowed lint's
-# reason").
+# A suppression is an #[expect] with a reason, so one that suppresses
+# nothing is a warning (docs/style.md, "An allowed lint's reason").
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 # A function over 100 lines says why it is one function, in an #[expect]
@@ -170,12 +169,12 @@ opt-level = 3
 
 # The method crates at opt-level 1 in the debug build, contracts still on
 # (debug-assertions and overflow-checks are the profile's, untouched): their
-# host-side numerics run on every push gate, and tier 4 over fb-steps'
-# selection on the RTX 3080 ran in 539 s against 779 s unoptimized, every
-# case passing at its unedited bar (#3610). fb-steps and its test binaries
-# stay at 0: a one-crate edit's rebuild is mostly their relinking, which the
-# setting leaves alone, and opt-level 3 showed no gain over 1. As fb-stamps'
-# comment says, no bar moves (docs/build.md, "Build and test").
+# host-side numerics run on every push gate, and unoptimized
+# tier 4 over fb-steps' selection takes about 1.4 times as long; every case
+# passes at its bar. fb-steps and its test binaries stay at 0: a one-crate edit's rebuild
+# is mostly their relinking, which the setting leaves alone, and opt-level 3
+# showed no gain over 1. As fb-stamps' comment says, no bar moves
+# (docs/build.md, "Build and test").
 [profile.dev.package.fb-scf]
 opt-level = 1
 

@@ -196,7 +196,7 @@ pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
     // Parallel tests of one binary write this file with the same bytes; a
     // write in place truncates it under a reader, so each writes its own
     // file, named by its process and thread, and renames it over the target,
-    // which is atomic (#2210).
+    // which is atomic.
     let writer = (std::process::id(), std::thread::current().id());
     let own = dir.join(format!("{file}.{writer:?}.tmp"));
     std::fs::write(&own, xyz).unwrap();

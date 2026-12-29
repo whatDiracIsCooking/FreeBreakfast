@@ -2,7 +2,7 @@
 // element (orient.h) is negative. One source for both backends -- nvcc under
 // CUDA, clang -x hip under HIP.
 //
-// The workspace's own, with no C++ ancestor (#1144): an eigensolver's vector
+// The workspace's own, with no C++ ancestor: an eigensolver's vector
 // is defined only up to its sign, and syevd's follows the round-off of its
 // input, so the SCF's orbitals changed sign from run to run. One block a
 // column, each column read for its largest magnitude, again for its sign

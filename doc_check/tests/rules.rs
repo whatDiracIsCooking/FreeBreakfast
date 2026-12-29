@@ -337,10 +337,7 @@ fn defines_type_at(path: &[&str], crates: &Crates) -> bool {
 }
 
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn every_check_the_register_names_exists() {
     let root = workspace_root();
     let register = split_doc("rules");
@@ -572,10 +569,7 @@ fn each_split_documents_index_links_its_every_area_file() {
 /// sealed modules each define a `Launch` (a row once passed on a
 /// same-named type of another crate), read from the tree.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): scans the tree's sources"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_same_named_type_elsewhere_does_not_satisfy_a_row() {
     let crates = items::crates();
     let at = |p: &str| defines_type_at(&p.split("::").collect::<Vec<_>>(), &crates);

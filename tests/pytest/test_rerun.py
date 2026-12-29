@@ -90,7 +90,7 @@ def test_a_failing_child_fails_the_case(tmp_path: Path) -> None:
 
 def test_every_pyscf_test_reruns_its_generator_through_the_runner() -> None:
     """A test module that needs PySCF starts no child process of its own:
-    its generator runs through rerun(), bounded and timed (#3900)."""
+    its generator runs through rerun(), bounded and timed."""
     offenders = []
     for path in sorted(HERE.glob("test_*.py")):
         text = path.read_text()

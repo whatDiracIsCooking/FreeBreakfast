@@ -24,7 +24,7 @@ nuclear attraction V (its operator's centre-nucleus and nucleus-nucleus terms
 included). The `d2v` form is FelizJueves's own choice per class: low-stack
 from la + lb = 4 (`kernel_h1e.h1e_lowstack`), unrolled below; `d2s` and `d2t`
 are unrolled. tools/emit/lowstack.py's classes, over the stack target in that
-form, are emitted low-stack instead (#1263): `d2v_03`, `d2v_12`, `d2t_22`,
+form, are emitted low-stack instead: `d2v_03`, `d2v_12`, `d2t_22`,
 `d2t_23`, `d2t_33` and `d2s_33`.
 
 As tools/emit/one_electron_gradient_kernels.py does, each class is one

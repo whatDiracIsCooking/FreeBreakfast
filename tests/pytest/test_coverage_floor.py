@@ -1,7 +1,7 @@
 """The coverage floors (docs/testing.md, "Coverage"): devtools/coverage_floor.toml
 read and checked, a run's table held to it, the nightly failing and filing
-a number under the least (95, #2308) and warning of one under its floor,
-its high-water mark (#4147), and a floor lowered without a stated reason
+a number under the least (95) and warning of one under its floor,
+its high-water mark, and a floor lowered without a stated reason
 refused against the file's last version, and no floor under the least, a
 crate with no line to count exempt instead. Nothing here runs
 cargo-llvm-cov, builds, or needs a GPU."""
@@ -33,7 +33,7 @@ gates = _load("devtools_test_py_for_coverage_floor", _ROOT / "devtools" / "test.
 
 @pytest.fixture(autouse=True)
 def _no_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The pre-push hook exports GIT_DIR and PRE_COMMIT_* (#694).
+    # The pre-push hook exports GIT_DIR and PRE_COMMIT_*.
     for name in list(os.environ):
         if name.startswith(("GIT_", "PRE_COMMIT")):
             monkeypatch.delenv(name)
@@ -250,10 +250,9 @@ def test_the_check_names_each_failure_each_warning_and_each_floor_to_raise() -> 
     ]
 
 
-# The night of 2026-12-15 (#4147, rev 83e94cb53): five numbers under their
-# marks, none under the least. The four crates have 1000 lines each, and
-# fb-other, at its mark of 100 %, brings the total to 97.2 % against its
-# mark of 98.0.
+# A night's numbers: five under their marks, none under the least. The
+# four crates have 1000 lines each, and fb-other, at its mark of 100 %,
+# brings the total to 97.2 % against its mark of 98.0.
 _TODAY = {
     "fb-core-gpu": (957, 96.3),
     "fb-mcscf": (971, 97.4),
@@ -432,7 +431,7 @@ def test_a_record_under_the_least_fails_the_night_and_files_it(
 def test_todays_night_passes_warning_of_each_number_under_its_mark(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
-    """The acceptance of #4147: the night at 2026-12-15's numbers passes,
+    """The night at `_today`'s numbers passes,
     files nothing, and names the five as warnings, none as UNDER."""
     crates, text = _today()
     rc, filed = _night(monkeypatch, tmp_path, crates, text)
@@ -468,7 +467,7 @@ def test_a_slow_case_fails_the_night_and_is_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A gate-set case over the bar, or a binary over its budget, fails the
-    night (#2615, #3897), the record written first."""
+    night, the record written first."""
     rc, filed = _night(
         monkeypatch,
         tmp_path,

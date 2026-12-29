@@ -352,7 +352,7 @@ fn singles<'a>(shells: &'a [Shell], first: &[usize]) -> Vec<[(usize, &'a [Primit
     not(test),
     expect(
         dead_code,
-        reason = "the atomic SCF builds its Fock matrix from radial integrals (#2139); the tests hold that build to this tensor"
+        reason = "the atomic SCF builds its Fock matrix from radial integrals; the tests hold that build to this tensor"
     )
 )]
 pub(crate) fn four_center(shells: &[Shell]) -> Vec<f64> {

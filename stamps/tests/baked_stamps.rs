@@ -117,7 +117,7 @@ fn is_a_sad_stamp_lookup() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+    ignore = "miri: over 60 s interpreted: an atomic SCF or an acCD contraction"
 )]
 fn every_element_of_every_compiled_in_set_is_baked() {
     for name in COMPILED_IN_SETS {
@@ -138,7 +138,7 @@ fn every_element_of_every_compiled_in_set_is_baked() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
+    ignore = "miri: over 60 s interpreted: an atomic SCF or an acCD contraction"
 )]
 fn baked_matches_computed_for_hco() {
     // The one check of the stamps' values, the check a data/basis or

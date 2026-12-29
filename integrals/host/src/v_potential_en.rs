@@ -685,7 +685,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "miri: over 60 s interpreted (2026-12-03): V of every momentum through i against a far point charge"
+        ignore = "miri: over 60 s interpreted: V of every momentum through i against a far point charge"
     )]
     fn a_far_nucleus_sees_a_unit_charge() {
         let distance = 400.0;
@@ -722,7 +722,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "miri: over 60 s interpreted (2026-12-03): V's two routes on every pair of momenta through i"
+        ignore = "miri: over 60 s interpreted: V's two routes on every pair of momenta through i"
     )]
     fn the_routes_agree_through_i() {
         let charges = three_nuclei();
@@ -748,7 +748,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "miri: over 60 s interpreted (2026-12-03): V's full block of every pair of momenta through i"
+        ignore = "miri: over 60 s interpreted: V's full block of every pair of momenta through i"
     )]
     fn negligible_pairs_are_below_1e_15() {
         let (ea, eb) = ([0.8, 2.1], [1.3, 0.5]);

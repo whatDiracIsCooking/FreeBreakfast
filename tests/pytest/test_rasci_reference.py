@@ -1,5 +1,5 @@
 """tools/emit/rasci_reference.py and ci/gpu/tests/data/ras_direct_spin1.json
-(#3467, docs/rasscf.md "The bars"): the committed fixture held to its
+(docs/rasscf.md "The bars"): the committed fixture held to its
 layout and its roots with the standard library alone, and (the `tools`
 group's PySCF) the masked solver against `fci.direct_spin1` where no
 determinant violates the limits.

@@ -1759,7 +1759,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
             // zero (QD at a coupling's W^PQ, tr W^PQ = R_P · R_Q = 0) the
             // batch adds nothing past its norm and energy. Walked, its 1 × 1
             // batched products at α = 0 are a cuBLAS memset a batch, n_core²
-            // n_virt² host launches: 24 s of decapentaene's 32 s walk (#3802).
+            // n_virt² host launches: 24 s of decapentaene's 32 s walk.
             if silent {
                 b0 = b1;
                 continue;

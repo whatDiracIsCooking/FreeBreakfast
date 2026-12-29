@@ -73,7 +73,7 @@ pub fn line_len(f: &Functional, n_det: usize, n: usize) -> usize {
 /// The line t_a + `sign` t_b's weight tangent (t_a alone where a = b) from
 /// `w_dot`, `roots` a coordinate. A line's Σ_r ẇ_r is 0 as each
 /// coordinate's is; where t_a and t_b nearly cancel, the sum's round-off is
-/// no longer small beside the line's ẇ, and the largest entry takes it.
+/// not small beside the line's ẇ, and the largest entry takes it.
 fn weight_line(w_dot: &[f64], roots: usize, (a, b, sign): (usize, usize, f64)) -> Vec<f64> {
     let of = |x: usize| &w_dot[x * roots..(x + 1) * roots];
     if a == b {

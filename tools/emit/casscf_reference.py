@@ -27,12 +27,12 @@ Fortran-order .npy, nao x nmo, `casscf_start_<case>_c.npy`, and
 Beside them, cases of no fixture (`FAMILY`): HF in cc-pVDZ with CAS(4,3),
 3sigma, one orbital of the 1pi pair and sigma* active, the other 1pi core
 (`cpp-final:test/gtest/df_sacasscf_hessian_gpu.cpp`'s
-`ContinuousFamilyIsRefused`, #1188), whose two-root average fb-mcscf's
+`ContinuousFamilyIsRefused`), whose two-root average fb-mcscf's
 `zvectors_device` test solves and refuses as singular. Its check is its
 own: the exact RHF converged, and the DF-CASCI over the start below it.
 `--only <case>` writes that case alone into the existing manifest.
 
-`--open-shell` writes `casscf_open_shell.json` instead (#3288): the
+`--open-shell` writes `casscf_open_shell.json` instead: the
 state averages of `casscf_df.json`'s two ROHF cases' molecules, NH2's
 doublet CAS(5,5) and CH2's triplet, CAS(4,4) over two core orbitals,
 each at two roots of the molecule's spin (`OPEN_SHELL`): equal weights,

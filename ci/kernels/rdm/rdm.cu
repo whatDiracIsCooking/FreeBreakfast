@@ -24,16 +24,16 @@
 // K is <J| E_pq |K> = s and also <K| E_qp |J> = s, so R reads K's own lists
 // and no reverse table exists.
 //
-// The adjoints run the build backwards over the pair wedge (#4668, the port
+// The adjoints run the build backwards over the pair wedge (the port
 // of experimental/rdm3_digests' adjoint_combined.cu, lever 2): each n⁶
 // bar once through the rebuild's transpose onto Out's bar and y's, dm2's
 // through the trace's onto Out's and dm1's, and dm1's onto the vectors by
 // the one-body product; the fdm2s' transpose onto dm3 and the bar on
 // (tu|vw) from the fdm2s' and the consume's (forked from the same file's
 // *_adjoint kernels). Without the f3 bars the tiles are the two-hop gather
-// over the wedge, run backwards over the tile's own links (#4233, the port
+// over the wedge, run backwards over the tile's own links (the port
 // of adjoint_gather.cu); with them the one-hop gathers of Φ, B and L2
-// (#4667, lever 3). Every transposed gather adds by fp64 atomics, so its
+// (lever 3). Every transposed gather adds by fp64 atomics, so its
 // sum's order follows the schedule. The wedge kernels, PySCF's
 // reconstruction and its transpose, stay for the prototypes alone.
 //
@@ -46,21 +46,21 @@
 // space does not hold read as zero. The full layout keeps its own path, so a
 // CAS's numbers do not move.
 //
-// The gather of R and L2 folds the same way, as a template on Folded (#4234,
-// the port of experimental/rdm3_digests' spin_fold.cu): over one set for both
+// The gather of R and L2 folds the same way, as a template on Folded
+// (the port of experimental/rdm3_digests' spin_fold.cu): over one set for both
 // spins and vectors of one declared swap parity, a column is a triangle
 // element, each off-diagonal one scaled by sqrt(2), while the vectors stay in
 // the full layout; the one-hop gathers' Φ and Φ̃ hold the triangle's rows
 // alone, a row below it read at its mirror's times the parity.
 //
-// The forward builds run one hop at a time (#4235, the port of
+// The forward builds run one hop at a time (the port of
 // experimental/rdm3_digests' fused.cu and combined.cu): Φ[J, pq] =
 // <c| E_pq |J> of every determinant over its own links once, then per tile
 // B = [R | W_ca | W_ac] (or R alone) over a column's own links, one warp a
 // column summing in shared memory, each W term a row of Φ̃ = Φ consume^T,
 // and L2 from a column's alpha and beta link of each pair, found through
 // a pair index, each a row of Φ, over the pair wedge's rows (pq) >= (rs)
-// alone (#4236, the port of experimental/rdm3_digests' pair_wedge.cu); after
+// alone (the port of experimental/rdm3_digests' pair_wedge.cu); after
 // the tiles dm2 is traced from the one gemm's Out and every n⁶ tensor is
 // rebuilt from Out, the rows (pq) < (rs) from the commutator. The two-hop
 // gather stays for the adjoints of dm3 alone.
@@ -297,8 +297,8 @@ __device__ int64_t l2_row(const int64_t nn, const int64_t pq, const int64_t rs) 
 // determinant's mirror has R and L2 equal to its own times the parity, so
 // the sum over every K of a product of two of them is the triangle's with
 // weight 2 off the diagonal. The vectors stay in the full layout. With
-// Wedge, L2 holds the pair wedge's rows (pq) >= (rs) alone (wedge_row,
-// #4668), and a term of a row below it is not taken.
+// Wedge, L2 holds the pair wedge's rows (pq) >= (rs) alone (wedge_row),
+// and a term of a row below it is not taken.
 template <bool Alpha, bool Folded, bool Wedge>
 __global__ void __launch_bounds__(kFourWarps)
     rdm3_gather_kernel(const int32_t n, const int32_t n_alpha, const int32_t n_beta,
@@ -394,7 +394,7 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
-// The most orbitals the one-hop kernels take (#4235): B's row of one
+// The most orbitals the one-hop kernels take: B's row of one
 // determinant, 3 n² doubles, four warps' of it in shared memory, 24 KiB at
 // the bound.
 constexpr int32_t kMaxOneHopOrbitals = 16;
@@ -436,7 +436,7 @@ __device__ int64_t phi_row(const int32_t a, const int32_t b, const int32_t n_bet
   }
 }
 
-// The one-hop gather of columns [begin, begin + width) (#4235, the port of
+// The one-hop gather of columns [begin, begin + width) (the port of
 // experimental/rdm3_digests' fused.cu and combined.cu): one warp a column,
 // walking its K's alpha links then its beta links, each link a+_p a_q |K> =
 // s |J> adding its terms one lane each,
@@ -599,9 +599,9 @@ __device__ int64_t indexed(const double entry, const int32_t count, double &sign
 }
 
 // L2[k, w(pq, rs)] = <c| E_pq E_rs |K> of column begin + k, times its
-// weight, over the wedge's rows alone, pq >= rs (#4236), n² (n² + 1) / 2
+// weight, over the wedge's rows alone, pq >= rs, n² (n² + 1) / 2
 // doubles a column, rs-major (wedge_row), or over every pair, n⁴ a column,
-// pq-major (the adjoint's, #4667): from K's alpha and then its beta link of
+// pq-major (the adjoint's): from K's alpha and then its beta link of
 // pair rs (the pair indices), each adding s Φ[J, pq], J's row as phi_row
 // reads it. One thread an element; over the wedge a warp reads a
 // contiguous run of one of Φ's rows and writes one of L2's, over every pair
@@ -1223,7 +1223,7 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
-// The transposes of the pair wedge's rebuild and trace (#4668, the port of
+// The transposes of the pair wedge's rebuild and trace (the port of
 // experimental/rdm3_digests' adjoint_combined.cu, lever 2), each writing an
 // element in one thread alone.
 

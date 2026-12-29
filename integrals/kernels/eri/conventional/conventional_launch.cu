@@ -1,6 +1,6 @@
 // The conventional ERI's launch wrappers over the generated seri<la, lb, lc,
-// ld> kernels (FelizJueves#768, #770), the A pass, and sxeri<la, lb, lc, ld>
-// (FelizJueves#772), the scatter passes of G and X. One source for both
+// ld> kernels, the A pass, and sxeri<la, lb, lc, ld>,
+// the scatter passes of G and X. One source for both
 // backends -- nvcc under CUDA, clang -x hip under HIP.
 //
 // The workspace's own, with no C++ launcher to fork (conventional.h has

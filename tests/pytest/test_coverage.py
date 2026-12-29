@@ -33,7 +33,7 @@ metrics = _load("devtools_metrics_for_coverage", _ROOT / "devtools" / "metrics.p
 
 @pytest.fixture(autouse=True)
 def _no_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The pre-push hook exports GIT_DIR and PRE_COMMIT_* (#694).
+    # The pre-push hook exports GIT_DIR and PRE_COMMIT_*.
     for name in list(os.environ):
         if name.startswith(("GIT_", "PRE_COMMIT")):
             monkeypatch.delenv(name)
@@ -109,7 +109,7 @@ def test_the_generated_bindings_are_every_bindings_file() -> None:
 
 
 # The crates whose unit tests are all in files, so no test line is in their
-# count (docs/testing.md, "Coverage"; #2470, #4472).
+# count (docs/testing.md, "Coverage").
 _TESTS_IN_FILES = ("basis/src", "core/host/src")
 
 
@@ -181,7 +181,7 @@ def _line_patterns() -> list[str]:
     ],
 )
 def test_a_line_of_only_a_question_mark_is_left_out(code: str, left_out: bool) -> None:
-    """The line exclusions (#2862): a line made only of closing delimiters
+    """The line exclusions: a line made only of closing delimiters
     and a `?` is out, whatever its indentation; a line with anything else
     on it counts."""
     pats = _line_patterns()
@@ -396,7 +396,7 @@ def test_the_run_instruments_both_tiers_and_merges_one_report(
     # Tier 4 alone under the card.
     assert [h for _c, _e, h in ran] == [False, False, False, True, False, False]
     # One target directory, the instrumented builds' own; every case, the
-    # slow ones unskipped (docs/testing.md, "Coverage", #4451).
+    # slow ones unskipped (docs/testing.md, "Coverage").
     for _c, env, _h in ran:
         assert env["CARGO_TARGET_DIR"] == str(tmp_path / "tree/target/coverage-cuda")
         assert "FREE_BREAKFAST_FAST_TESTS" not in env
@@ -466,8 +466,8 @@ def test_every_test_run_is_in_continuous_mode(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A child that ends in abort() writes no profile at exit, so the run
-    has LLVM map each process's counters onto its profile as it runs
-    (#4471): show-env's environment under every cargo call after it, with
+    has LLVM map each process's counters onto its profile as it runs:
+    show-env's environment under every cargo call after it, with
     `%c` in the profile's name and the counters relocated at run time, a
     flag of the instrumented crates' alone (docs/testing.md, "Coverage")."""
     ran = _fake_run(monkeypatch, tmp_path)

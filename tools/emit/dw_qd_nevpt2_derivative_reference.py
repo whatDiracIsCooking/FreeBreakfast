@@ -3,12 +3,12 @@
 differences of this tree's own energy (docs/nevpt2_gradient.md): per case
 (`CASES`, `--case`) one file under mcscf/gpu/tests/data/,
 
-- `dw` (the default; #3310): `dw_qd_nevpt2/dw_qd_nevpt2.json`, the
+- `dw` (the default): `dw_qd_nevpt2/dw_qd_nevpt2.json`, the
   dynamically weighted QD-NEVPT2's. The skew H2CO SA-3 of
   `qd_nevpt2.json`'s `h2co_skew_ccpvdz_sa3_dw` (its `atoms_bohr`),
   CAS(4,3), cc-pVDZ over cc-pVDZ-JKFIT, `[casscf] dynamic_weights_beta`
   under `[nevpt2] quasi_degenerate = true`, at beta = 3 and 10 Eh^-1.
-- `open_shell` (#3761): `nevpt2_gradient_open_shell/
+- `open_shell`: `nevpt2_gradient_open_shell/
   nevpt2_gradient_open_shell.json`, an open-shell doublet's. The skew
   water cation of `qd_nevpt2_open_shell.json`'s `h2o_skew_cation_sto3g_sa3`
   (its `atoms_bohr`), CAS(5,4) at N_alpha = 3, N_beta = 2 from the DF-ROHF,
@@ -18,16 +18,15 @@ differences of this tree's own energy (docs/nevpt2_gradient.md): per case
   two doublets are of different ones, H_eff_01 vanishes, and a QD over
   them alone would difference two state-specific energies; the third
   root shares the second's, and their coupling is ~2e-3 Eh. The binary
-  refuses `[gradient]` beside an open-shell `[nevpt2]` until #3335; this
-  tool runs the energy alone.
-- `frozen_core` (#3794): `qd_nevpt2_gradient/
+  runs the energy alone here, without `[gradient]`.
+- `frozen_core`: `qd_nevpt2_gradient/
   h2co_skew_ccpvdz_sa3_frozen_core.json`, the QD-NEVPT2's with a frozen
   core. The skew H2CO SA-3 of `qd_nevpt2.json`'s `h2co_skew_ccpvdz_sa3`
   (its `atoms_bohr`), CAS(4,3), cc-pVDZ over cc-pVDZ-JKFIT, three roots
   at equal weights under `[nevpt2] quasi_degenerate = true` and
   `frozen_core = true`, the C and O 1s frozen; R0's QD energies are
   `qd_nevpt2_frozen_core.json`'s at that count (`auto`).
-- `uniform`, `uniform_open_shell`, `uniform_psb3` (#4870):
+- `uniform`, `uniform_open_shell`, `uniform_psb3`:
   `qd_nevpt2_uniform_gradient/<molecule>.json`, the uniform PC-QD-NEVPT2's
   (`[nevpt2] perturbers = "uniform"`, docs/nevpt2.md "The uniform
   perturber space"), the physical points the uniform gradient and coupling
@@ -132,7 +131,7 @@ either backend), the binary built release:
         tools/emit/dw_qd_nevpt2_derivative_reference.py \\
         [--case <case> | --fixed-point]
 
-**The fixed point** (`--fixed-point`, the `dw` case alone; #4397):
+**The fixed point** (`--fixed-point`, the `dw` case alone):
 `dw_qd_nevpt2/dw_qd_nevpt2_fixed_point.json` and the arrays beside it,
 R0's converged CASSCF at beta = 3 from one SC run as above, so that a
 test reads the CASSCF the references were differenced around rather than
@@ -466,7 +465,7 @@ def moved(atoms: list, step: numpy.ndarray) -> list:
 def backend(card: str) -> str:
     """The backend that ran on `card`, the runtime's name of it (the run's
     `timing.json` `cards[0]`): CUDA's runtime names an NVIDIA card, and the
-    tree's HIP build (ROCm) an AMD one (#4363)."""
+    tree's HIP build (ROCm) an AMD one."""
     for vendor, name in (("NVIDIA", "CUDA"), ("AMD", "HIP")):
         if vendor in card:
             return name
@@ -487,7 +486,7 @@ class Runner:
 
     def saw(self, out: pathlib.Path) -> pathlib.Path:
         """`out`, the card its run used kept: its `timing.json` `cards[0]`,
-        the runtime's name (a run kept from before #4350 records none)."""
+        the runtime's name (an older kept run records none)."""
         timing = out / "timing.json"
         cards = json.loads(timing.read_text()).get("cards") if timing.exists() else None
         if cards:
