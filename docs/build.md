@@ -225,6 +225,21 @@ generators that have it, it writes the C++ tree's layout.
 `--workspace-root` on a scratch directory and compares what they write
 with every emitted unit here.
 
+`devtools/emit-kernels.py` is the one entry point over them: it runs every
+generator above with `--workspace-root`, side by side up to `--jobs`, into a
+generation cache every worktree shares, and prints the entry's path,
+`<cache>/<key>/`, holding `integrals/kernels/…`. The cache is the primary
+checkout's `.build-object-cache/emit/`, which every worktree's container
+already mounts, or `FB_EMIT_CACHE_DIR`. The key is the sha256 of the bytes
+of every Python source the generators import, from `tools/emit/` and from
+`deps/FelizJueves`, and of the generator list with its arguments, never the
+submodule's revision: a checkout ahead of its pointer misses. A hit runs
+nothing. A miss emits into a temporary directory beside the entry and
+renames it into place, so an entry that exists is complete and a process
+that loses the rename uses the winner's; it then keeps the four most
+recently used entries. stderr says `hit` or `miss` with the key and the
+seconds. No build calls it yet.
+
 `fb-doc-check`'s checks are listed in one place, its crate doc
 (`doc_check/src/lib.rs`), a line per test file, and each rule they hold is
 a row of [`rules.md`](rules.md) naming its test. Its crate links
