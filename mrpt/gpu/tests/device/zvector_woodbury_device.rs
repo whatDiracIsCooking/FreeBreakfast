@@ -46,7 +46,7 @@ use std::sync::OnceLock;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
@@ -68,7 +68,7 @@ const COLUMNS: [usize; 2] = [0, 1];
 
 /// Each column's unreduced residual and products, and the tolerance, of
 /// the transposed solve and then of the CP orientation's.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Got {
     residuals: Vec<f64>,
     products: Vec<usize>,
@@ -295,10 +295,11 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
     }
 }
 
-/// The probe's plan, run once for the file's tests.
-fn plan() -> &'static Plan<Run<ProbeOutput, ()>> {
-    static PLAN: OnceLock<Plan<Run<ProbeOutput, ()>>> = OnceLock::new();
-    PLAN.get_or_init(|| water::run(Probe, ()))
+/// What the probe's plan found, run once for the file's tests: the host
+/// results alone, the plan and its device memory dropped.
+fn got() -> &'static Got {
+    static GOT: OnceLock<Got> = OnceLock::new();
+    GOT.get_or_init(|| water::run(Probe, ()).output(Probe).got.clone())
 }
 
 /// The transposed orientation's block solve under a coupling's gap-scaled
@@ -310,7 +311,7 @@ fn reaches_the_gap_scaled_bar_past_the_roots_z_vectors() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let got = &plan().output(Probe).got;
+    let got = got();
     assert_eq!(got.residuals.len(), COLUMNS.len());
     for ((root, residual), products) in COLUMNS.iter().zip(&got.residuals).zip(&got.products) {
         println!(
@@ -329,7 +330,7 @@ fn reaches_the_gap_scaled_bar_past_the_roots_z_vectors() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors() {
-    let (residuals, products) = &plan().output(Probe).got.cp;
+    let (residuals, products) = &got().cp;
     assert_eq!(residuals.len(), COLUMNS.len());
     for ((root, residual), products) in COLUMNS.iter().zip(residuals).zip(products) {
         println!(

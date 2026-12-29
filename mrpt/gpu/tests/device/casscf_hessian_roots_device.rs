@@ -1452,17 +1452,66 @@ fn matches(plan: &Plan<Run>) {
 /// The job of [`third_root`].
 const THIRD_ROOT: (&str, usize) = ("h2o_631g_sa3_unequal", 2);
 
+/// A run's host side: what a case reads of it, the plan and its device
+/// memory dropped.
+struct Kept {
+    shared: Shared,
+    body: Body,
+    cp: Cp,
+}
+
+impl Kept {
+    /// # Panics
+    /// If the bus outlives `plan`.
+    fn of(plan: Plan<Run>) -> Kept {
+        let (body, cp) = {
+            let (body, cp) = (plan.output(BodyS), plan.output(CpS));
+            let body = Body {
+                stacks: body.stacks.clone(),
+                hamiltonian: body.hamiltonian.clone(),
+                field_connection: body.field_connection.clone(),
+                pieces: body.pieces.clone(),
+                w_pq: body.w_pq.clone(),
+                densities: body.densities.clone(),
+                zeta: body.zeta.clone(),
+                spans: None,
+                snapshots: body.snapshots.clone(),
+            };
+            let cp = Cp {
+                lambda: cp.lambda.clone(),
+                response: cp.response.clone(),
+                field: cp.field.clone(),
+                field_terms: cp.field_terms.clone(),
+                terms: cp.terms.clone(),
+                products: cp.products.clone(),
+                residuals: cp.residuals.clone(),
+                rho: cp.rho,
+                spans: None,
+                share: cp.share.clone(),
+                share_bufs: None,
+            };
+            (body, cp)
+        };
+        let bus = Arc::clone(plan.bus());
+        drop(plan);
+        let run = Arc::into_inner(bus).expect("the plan held the bus's other counts");
+        let shared = run.shared;
+        Kept { shared, body, cp }
+    }
+}
+
 /// (0.5, 0.3, 0.2)'s third root, run once for the binary.
-fn third_root() -> &'static Plan<Run> {
-    static PLAN: OnceLock<Plan<Run>> = OnceLock::new();
-    PLAN.get_or_init(|| run(THIRD_ROOT))
+fn third_root() -> &'static Kept {
+    static KEPT: OnceLock<Kept> = OnceLock::new();
+    KEPT.get_or_init(|| Kept::of(run(THIRD_ROOT)))
 }
 
 /// (0.5, 0.3, 0.2)'s third root: the fast tier's (the module's list).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_state_averages_root_matches_the_fixture() {
-    matches(third_root());
+    let Kept { shared, body, cp } = third_root();
+    check(shared, body, cp, &hessian(shared, body, cp));
 }
 
 /// Three equal weights' second root, with the controls: the fast tier's
@@ -1774,7 +1823,7 @@ fn the_body_takes_zetas_shares_and_nothing_else_sees_zeta() {
 fn the_cp_columns_alone_are_the_responses_columns() {
     let whole = third_root();
     let alone = run_with(THIRD_ROOT, |job| job.columns_only = true);
-    let (w, a) = (whole.output(CpS), alone.output(CpS));
+    let (w, a) = (&whole.cp, alone.output(CpS));
     same("λ^x", &a.lambda, &w.lambda, FLOOR_BAR);
     let worst = a.residuals.iter().fold(0.0_f64, |l, r| l.max(*r));
     println!("cp_columns: λ^x within {FLOOR_BAR:e} of cp_response's, worst residual {worst:.1e}");

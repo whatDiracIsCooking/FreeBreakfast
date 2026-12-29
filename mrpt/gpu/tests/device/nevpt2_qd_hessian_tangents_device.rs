@@ -91,7 +91,7 @@ use fb_core::primitives::max_abs;
 use fb_core::testing::{fast_tests, relative_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::zvector::{BlockSpans, Lambda, rotating_pairs};
 use fb_mrpt::nevpt2::adjoint::Functional;
@@ -468,7 +468,7 @@ impl Case {
 type Refused = Option<(ErrorKind, String)>;
 
 /// What a state average's run found.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SaGot {
     energies: Vec<f64>,
     /// Each column's unreduced residual and products (unequal weights).
@@ -1180,16 +1180,16 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
     }
 }
 
-/// The state average's plan, run once for the file's tests.
-fn sa_plan(case: Case) -> &'static Plan<Run<SaOutput, Case>> {
-    static PLANS: [OnceLock<Plan<Run<SaOutput, Case>>>; 3] =
-        [OnceLock::new(), OnceLock::new(), OnceLock::new()];
-    PLANS[case as usize].get_or_init(|| water::run(SaProbe, case))
+/// What the state average's plan found, run once for the file's tests:
+/// the host results alone, the plan and its device memory dropped.
+fn sa_got(case: Case) -> &'static SaGot {
+    static GOT: [OnceLock<SaGot>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    GOT[case as usize].get_or_init(|| water::run(SaProbe, case).output(SaProbe).got.clone())
 }
 
 /// The defining conditions of `case`'s run, at the C++ file's bars.
 fn expect_conditions(case: Case) {
-    let got = &sa_plan(case).output(SaProbe).got;
+    let got = sa_got(case);
     let response = &got.response;
     let pairs = ROOTS * (ROOTS - 1) / 2;
     let rotates: Vec<bool> = rotating_pairs(case.weights()).collect();
@@ -1300,7 +1300,7 @@ fn refusals() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let got = &sa_plan(Case::Equal).output(SaProbe).got;
+    let got = sa_got(Case::Equal);
     let expected: [(&str, ErrorKind, &[&str]); 4] = [
         (
             "roots 1e-9 Eh apart",

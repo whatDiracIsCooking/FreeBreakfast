@@ -74,7 +74,7 @@ use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::download_at;
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::nac::Combination;
@@ -118,6 +118,7 @@ const ROOT_GAP: f64 = 1e-2;
 
 /// One ordered pair's nuclear gradients: h_PQ, d^NEV, d^CAS and d^PT2,
 /// each `n_atom × 3`; and at P < Q its solves.
+#[derive(Clone)]
 struct Got {
     states: (usize, usize),
     pieces: [Vec<f64>; 4],
@@ -128,6 +129,7 @@ struct Got {
 /// tolerance and each combination's results; d^PT2's right-hand side,
 /// and D^PT2's antisymmetric part packed; and T^PQ at the identity's R
 /// beside the one-pair T.
+#[derive(Clone)]
 struct Solves {
     root_gap: f64,
     tolerance: f64,
@@ -664,23 +666,23 @@ fn norm(x: &[f64]) -> f64 {
     x.iter().map(|v| v * v).sum::<f64>().sqrt()
 }
 
-/// The plan at `contraction`, built once for the binary: the SA3 point's
-/// solve and every ordered pair's pieces are the cost, and both checks
-/// read them.
-fn plan(contraction: Contraction) -> &'static Plan<Run<ProbeOutput, Contraction>> {
-    static PLANS: [OnceLock<Plan<Run<ProbeOutput, Contraction>>>; 2] =
-        [OnceLock::new(), OnceLock::new()];
+/// What the plan at `contraction` found, built once for the binary: the
+/// SA3 point's solve and every ordered pair's pieces are the cost, and
+/// both checks read them, on the host alone, the plan and its device
+/// memory dropped.
+fn got(contraction: Contraction) -> &'static [Got] {
+    static GOT: [OnceLock<Vec<Got>>; 2] = [OnceLock::new(), OnceLock::new()];
     let at = match contraction {
         Contraction::Sc => 0,
         Contraction::Pc => 1,
     };
-    PLANS[at].get_or_init(|| water::run(Probe, contraction))
+    GOT[at].get_or_init(|| water::run(Probe, contraction).output(Probe).got.clone())
 }
 
 /// Each piece at (P, Q) against minus (or, h, plus) its (Q, P), within
 /// [`BAR`] of its scale (the module's doc).
 fn antisymmetric(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = got(contraction);
     assert_eq!(got.len(), PAIRS.len() * 2);
     let find = |states: (usize, usize)| {
         got.iter()
@@ -736,7 +738,7 @@ fn antisymmetric(contraction: Contraction) {
 /// d^CAS's and d^PT2's solves at each pair P < Q (the module's doc,
 /// "The solves"), `nevpt2_nac_device.rs`'s cases.
 pub(crate) fn solves(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = got(contraction);
     let solved: Vec<_> = got
         .iter()
         .filter_map(|g| g.solves.as_ref().map(|x| (g.states, x)))
