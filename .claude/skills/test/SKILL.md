@@ -162,9 +162,9 @@ The container runs *more* tests than the host, and that is the whole point
 here: cases that need a tool only the image has skip on a laptop, so a clean
 host run routinely has that coverage missing rather than passing.
 
-## The third marker: `gpu`, and `no_sanitizer`
+## The second marker: `gpu`
 
-`pyproject.toml` declares three markers, and only one of them is part of the
+`pyproject.toml` declares two markers, and only one of them is part of the
 tier split:
 
 - `slow` — the tier boundary. Minutes-long, big machine, compiler, GPU or
@@ -172,8 +172,6 @@ tier split:
 - `gpu` — needs a device. These skip on any host without `nvidia-smi`, silently
   unless you passed `-rs`. **This is the marker that makes a laptop run look
   green.**
-- `no_sanitizer` — was deselected by the C++ tree's compute-sanitizer run,
-  which went with it (#2075). It changes nothing about a normal run.
 
 ## After the run: audit the skips, then the workers
 

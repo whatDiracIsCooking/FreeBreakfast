@@ -16,8 +16,6 @@ IndentWidth: 2
 TabWidth: 2
 UseTab: Never
 
-# `.cu` and `.cuh` are not in clang-format's default extension list; they are
-# handled because the CUDA sources here are ordinary C++ to the formatter.
 Standard: c++20
 
 AllowShortFunctionsOnASingleLine: Inline
@@ -29,7 +27,6 @@ ReferenceAlignment: Right
 # Doxygen banners in these files are hand-wrapped; leave them alone.
 ReflowComments: false
 
-# Keep `module;`, `export module X;`, and the import block stable rather than
-# letting the sorter reorder module declarations.
+# Includes are sorted within a block, and the blocks stay as written.
 SortIncludes: CaseSensitive
 IncludeBlocks: Preserve

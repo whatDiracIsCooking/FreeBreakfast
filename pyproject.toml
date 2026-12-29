@@ -9,7 +9,7 @@
 [project]
 name = "free-breakfast"
 version = "0.1.0"
-description = "GPU-first scientific computing in C++23 named modules, CUDA or HIP."
+description = "The Python tooling around a GPU-first Rust workspace, CUDA or HIP."
 requires-python = ">=3.11"
 dependencies = []
 
@@ -38,7 +38,7 @@ dev = [
     # only because pre-commit happens to pull pyyaml in -- drop pre-commit and
     # the CI lint step breaks for a reason that points nowhere near here.
     "cmakelang[yaml]>=0.6.13",
-    # The C++ formatter, as the PyPI wheel rather than the image's apt package,
+    # The kernel sources' formatter, as the PyPI wheel rather than the image's apt package,
     # so the lock pins it and host and container format byte-identically (two
     # clang-format minors can disagree on the same file). Exact, not >=: a bump
     # can reformat the tree, so it is a deliberate commit of its own. Keep the
@@ -124,10 +124,6 @@ markers = [
     # kernel launch is `gpu` but not `slow`; a long host-side sweep is `slow`
     # but not `gpu`. Mark both when both are true.
     "gpu: needs a live GPU device, either vendor (skipped, with a reason, when absent)",
-    # compute-sanitizer serialises and instruments every access, so a case that
-    # is merely slow under it becomes hours. The C++ tree's compute-sanitizer
-    # run deselected it; nothing does today.
-    "no_sanitizer: excluded from the compute-sanitizer run",
 ]
 
 [tool.ruff]
