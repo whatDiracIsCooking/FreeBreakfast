@@ -52,7 +52,7 @@
 # gpu-vm-setup.sh runs under `ssh -t`, so its output (the image build, the
 # devcontainer CLI) reaches a terminal rather than a pipe.
 # The remote scripts are single-quoted on purpose: they expand on the VM.
-# shellcheck disable=SC2016,SC2029
+# shellcheck disable=SC2016,SC2029 # the remote scripts expand on the VM
 set -euo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"

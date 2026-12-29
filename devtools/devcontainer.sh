@@ -389,7 +389,7 @@ host_mount_args() {
     fi
     case "$src" in
       '~')   src=$HOME ;;
-      '~/'*) src=$HOME/${src#'~/'} ;;
+      \~/*)  src=$HOME/${src#'~/'} ;;
       /*)    ;;
       *)     src=$root/$src ;;
     esac
@@ -679,7 +679,8 @@ require_running() {
   # login from before you were added to the docker group.
   if ! docker info >/dev/null 2>&1; then
     echo "error: cannot reach the docker daemon as $(id -un)." >&2
-    if getent group docker | cut -d: -f4 | tr ',' '\n' | grep -qx "$(id -un)"; then
+    if getent group docker | cut -d: -f4 | tr ',' '\n' |
+      grep -x "$(id -un)" >/dev/null; then
       echo "       you are in the docker group, but not in this login: log in again" >&2
       echo "       (or \`newgrp docker\` for this shell)" >&2
     fi

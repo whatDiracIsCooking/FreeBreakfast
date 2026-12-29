@@ -99,9 +99,10 @@ say "driver: CUDA <= $ceiling (image: $image)"
 command -v docker >/dev/null 2>&1 ||
   die "docker is not installed; use a VM image that ships it (Lambda Stack, GPU Base)"
 if ! docker info >/dev/null 2>&1; then
-  if ! id -nG | tr ' ' '\n' | grep -qx docker; then
+  if ! id -nG | tr ' ' '\n' | grep -x docker >/dev/null; then
     getent group docker >/dev/null || die "docker info fails and there is no docker group"
-    if ! getent group docker | cut -d: -f4 | tr ',' '\n' | grep -qx "$USER"; then
+    if ! getent group docker | cut -d: -f4 | tr ',' '\n' |
+      grep -x "$USER" >/dev/null; then
       say "adding $USER to the docker group"
       sudo usermod -aG docker "$USER"
     fi

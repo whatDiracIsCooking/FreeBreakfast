@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# sourced, not run
+#
 # Per-project settings for everything in devtools/. EDIT THIS FILE, not the
 # scripts -- the scripts are meant to survive being copied into the next repo
 # unchanged, and this is the one place that knows what the project is called

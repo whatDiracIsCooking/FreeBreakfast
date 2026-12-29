@@ -449,8 +449,8 @@ table:
   no native library, and needs none: its clippy runs over every member
   under `FB_RUST_DOC_ONLY=1`, under which no build script links
   (`capi_dir.rs`), and a check build never links ("Gates", below).
-  rustfmt's defaults are the style; `docs/style.md` gains a Rust section the
-  first time a rule is needed that rustfmt does not hold.
+  `rustfmt.toml` states the format, and `docs/style.md`'s Rust half the
+  rules rustfmt does not hold.
 - **The lock is the build's, and a stale one fails.** `Cargo.lock` is
   tracked, and every cargo call of the gates and of `cargo-lint` passes
   `--locked` (`cargo fmt` alone resolves nothing), so a `Cargo.toml` change
@@ -492,7 +492,7 @@ being minutes. A `DIR` that is no directory is exit 2.
 
 | Check | commit hook | push gate (`test.py push`) | CI (`ci.yml`) |
 | --- | --- | --- | --- |
-| ruff check, the format check (ruff format, clang-format), cmake-lint, int-types, shared-mem, ceil-div | mirror | | ✓ `lint` |
+| ruff check, shellcheck, the format check (ruff format, clang-format), cmake-lint, int-types, shared-mem, ceil-div | mirror | | ✓ `lint` |
 | `cargo fmt --check` | mirror (`cargo-lint --fmt-only`) | | ✓ `lint` (`cargo-lint`) |
 | clippy over every member, the crates that link included (`FB_RUST_DOC_ONLY=1`) | | | ✓ `lint` (`cargo-lint`) |
 | whitespace, end of file, YAML, TOML, merge markers, large files (pre-commit's own hooks) | mirror | | ✓ `lint` (each hook over every tracked file) |

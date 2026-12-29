@@ -864,6 +864,7 @@ def test_tier4_skips_without_cargo(
 # Each commit hook, and what CI's `lint` job runs as its one enforcing home.
 _COMMIT_HOOKS = {
     "ruff-check": "ruff check",
+    "shellcheck": "pre-commit run shellcheck --all-files",
     "format": "format.sh --check",
     "cmake-lint": "cmake-lint",
     "cargo-fmt": "devtools/test.py cargo-lint\n",
