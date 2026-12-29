@@ -41,7 +41,13 @@ pub fn symmetrize(
     a: &impl DeviceSlice<f64>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let (ni, ld) = (n as i32, n.max(1) as i32);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "symmetrize's contract"
+    )]
+    let ni = n as i32;
+    let ld = ni.max(1);
     let beta = match parity {
         Parity::Symmetric => alpha,
         Parity::Antisymmetric => -alpha,
@@ -93,8 +99,13 @@ pub fn transpose(
     a: &impl DeviceSlice<f64>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "transpose's contract"
+    )]
     let (ri, ci) = (rows as i32, cols as i32);
-    let (lda, ldo) = (rows.max(1) as i32, cols.max(1) as i32);
+    let (lda, ldo) = (ri.max(1), ci.max(1));
     let size = rows * cols;
     for k in 0..batch {
         let from = part(a, k * size, size);

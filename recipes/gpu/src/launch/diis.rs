@@ -54,8 +54,8 @@ pub fn diis_solve(
     // Past the system's largest order the launcher refuses before
     // reading anything; clamped so each fits the C ABI's i32, and so
     // the extent the contract checked bounds the one the kernel reads.
-    let bound = FB_DIIS_SOLVE_MAX_DIM as usize;
-    let (m, ld, newest) = (m.min(bound), ld.min(bound), newest.min(bound));
+    let bound = FB_DIIS_SOLVE_MAX_DIM;
+    let [m, ld, newest] = [m, ld, newest].map(|x| i32::try_from(x).map_or(bound, |x| x.min(bound)));
     let stream = gpu.stream();
     let _current = ScopedDevice::new(stream.physical());
     let (coeff, singular) = (write_address(coeff), write_address(singular));
@@ -65,17 +65,8 @@ pub fn diis_solve(
     // memory's only users (DeviceSliceMut's promise); m, ld and newest
     // are at most the bound, an i32, and the launcher refuses any the
     // kernel cannot take before it reads a pointer.
-    let launch = || unsafe {
-        fb_diis_solve(
-            stream.raw(),
-            m as i32,
-            ld as i32,
-            newest as i32,
-            gram.as_ptr(),
-            coeff,
-            singular,
-        )
-    };
+    let launch =
+        || unsafe { fb_diis_solve(stream.raw(), m, ld, newest, gram.as_ptr(), coeff, singular) };
     launch_status("fb_diis_solve", launch)
 }
 
@@ -127,8 +118,8 @@ pub fn ediis_solve(
     // One past the largest history the launcher refuses before reading
     // anything; clamped so each fits the C ABI's i32, and so the extents
     // the contracts checked bound the ones the kernel reads.
-    let bound = FB_EDIIS_SOLVE_MAX_HISTORY as usize + 1;
-    let (m, ld, newest) = (m.min(bound), ld.min(bound), newest.min(bound));
+    let bound = FB_EDIIS_SOLVE_MAX_HISTORY + 1;
+    let [m, ld, newest] = [m, ld, newest].map(|x| i32::try_from(x).map_or(bound, |x| x.min(bound)));
     let stream = gpu.stream();
     let _current = ScopedDevice::new(stream.physical());
     let (coeff, ediis, model) = (
@@ -146,9 +137,9 @@ pub fn ediis_solve(
     let launch = || unsafe {
         fb_ediis_solve(
             stream.raw(),
-            m as i32,
-            ld as i32,
-            newest as i32,
+            m,
+            ld,
+            newest,
             energies.as_ptr(),
             traces.as_ptr(),
             gram.as_ptr(),

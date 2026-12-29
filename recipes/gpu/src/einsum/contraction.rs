@@ -238,7 +238,12 @@ pub fn contract(
         part(b.0, plan.b.offset(), k * n)
     };
     // Row-major [M, N] = [M, K] [K, N] is column-major Cᵀ = Bᵀ Aᵀ, each
-    // operand as it lies. The extents fit an i32 (`Plan::new`).
+    // operand as it lies.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "Plan::new refuses an extent past an i32"
+    )]
     let (gm, gn, gk) = (n as i32, m as i32, k as i32);
     let (ld_b, ld_a) = (gm.max(1), gk.max(1));
     let (data, target) = out;

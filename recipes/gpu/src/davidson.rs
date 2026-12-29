@@ -121,6 +121,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 use crate::JACOBI_MAX_ORDER;
+use crate::pcg::dots;
 use fb_core_gpu::device::{LEFT, OP_N, OP_T, RIGHT};
 
 mod nonsymmetric;
@@ -237,7 +238,11 @@ impl Start<'_> {
             (Start::Vectors(_), _) => return Ok(None),
         };
         let k = self.width(n);
-        // In range: `new` refused an n × subspace past i32.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Davidson::new's contracts, or Davidson::nonsymmetric's"
+        )]
         let ni = n as i32;
         gpu.stream().zero(&mut part_mut(v, 0, n * k))?;
         for (j, &i) in units.iter().enumerate() {
@@ -410,7 +415,7 @@ impl Davidson {
     /// # Errors
     /// `lwork`'s failure.
     #[requires(fits_i32!(n.checked_mul(subspace)), "the subspace's vectors fit a 32-bit index")]
-    #[debug_requires(
+    #[requires(
         le!(1, k) && le!(k, subspace) && le!(subspace, n),
         "a pair, a subspace that holds k, an operator that holds the subspace"
     )]
@@ -564,7 +569,7 @@ impl Eigensolver<'_> {
     ///
     /// # Panics
     /// If an earlier solve's read failed, which took a host end with it.
-    #[debug_requires(
+    #[requires(
         le!(1, values.len())
             && le!(values.len(), start.width(self.n))
             && le!(start.width(self.n), self.k)
@@ -641,9 +646,12 @@ impl Eigensolver<'_> {
                 .take()
                 .expect("the flag's host end is home: no earlier read failed")
         });
-        // In range: `new` refused an n × subspace past i32, and k, m and the
-        // new block are at most the subspace.
-        let ni = n as i32;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Davidson::new's contracts, and solve's on the start's width"
+        )]
+        let (ni, ki0) = (n as i32, start.width(n) as i32);
         let (mut gram, mut basis) = (vec![0.0; lk * lk], vec![0.0; lk * lk]);
 
         // The 1.0 goes up at the run's first solve from a tenant nothing
@@ -676,7 +684,7 @@ impl Eigensolver<'_> {
                 // kept ones' products, so the loop's first step appends
                 // them to the empty V.
                 let k0 = block.len() / n;
-                let (ki0, nk0) = (k0 as i32, n * k0);
+                let nk0 = n * k0;
                 gpu.stream()
                     .copy_device(&mut part_mut(t, 0, nk0), &part(&block, 0, nk0))?;
                 let tk = part(&*t, 0, nk0);
@@ -731,7 +739,7 @@ impl Eigensolver<'_> {
                 (kept, 0, c, kept)
             }
         };
-        let (ki, nk) = (k as i32, n * k);
+        let nk = n * k;
         let (mut lambda, mut r2, mut t2, mut norms) =
             (vec![0.0; k], vec![0.0; k], vec![0.0; k], vec![0.0; k]);
 
@@ -740,10 +748,16 @@ impl Eigensolver<'_> {
             // 1. Z up and the new block appended, V's next columns T Z and
             // AV's (A T) Z; G = Vᵀ AV, diagonalized on gpu0, its
             // eigenvalues ascending.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "Davidson::new's contracts: each is at most the subspace"
+            )]
+            let (ki, ci, bi, mi) = (k as i32, c as i32, b as i32, (m + b) as i32);
             let gpu = &*held.gpu(GPU0);
             let staged = gpu.stream().upload(&mut part_mut(z, 0, c * b), h_z)?;
             if b > 0 {
-                let (bi, ci, nb) = (b as i32, c as i32, n * b);
+                let nb = n * b;
                 let z_dev = part(&*z, 0, c * b);
                 for (from, to) in [(&*t, &mut *v), (&*ax, &mut *av)] {
                     gpu.gemm(
@@ -764,7 +778,7 @@ impl Eigensolver<'_> {
                 }
                 m += b;
             }
-            let (mi, mm) = (m as i32, m * m);
+            let mm = m * m;
             gpu.gemm(
                 OP_T,
                 OP_N,
@@ -842,7 +856,7 @@ impl Eigensolver<'_> {
                 &mut part_mut(t, 0, nk),
                 ni,
             )?;
-            dots(gpu, n, k, &*t, &mut part_mut(scalars, 0, k))?;
+            dots(gpu, n, k, (&*t, &*t), &mut part_mut(scalars, 0, k))?;
             // A shifted preconditioner waits for θ: its corrections are
             // formed after the read, in a turn of their own.
             if let Preconditioner::Fixed(diagonal) = diagonal {
@@ -1096,7 +1110,11 @@ impl Eigensolver<'_> {
     pub fn read_projected(&mut self, gpu: &GpuResources) -> Status {
         let (n, m) = (self.n, self.m);
         let mm = m * m;
-        // In range: `new` refused an n × subspace past i32.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Davidson::new's contracts, and m is at most the subspace"
+        )]
         let (ni, mi) = (n as i32, m as i32);
         let h = self
             .h
@@ -1160,7 +1178,11 @@ impl Eigensolver<'_> {
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
         let n = self.n;
-        // In range: `new` refused an n × subspace past i32.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Davidson::new's contracts"
+        )]
         let ni = n as i32;
         let out = &mut part_mut(out, 0, n);
         gpu.stream().zero(out)?;
@@ -1232,22 +1254,6 @@ fn new_block(
     (candidates, b)
 }
 
-/// `into[i] = u_i · u_i` for the `m` columns of order `n` of `u`, side by
-/// side: one batched GEMM of `1 × 1` products.
-fn dots(
-    gpu: &GpuResources,
-    n: usize,
-    m: usize,
-    u: &impl DeviceSlice<f64>,
-    into: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    // In range: `new` refused an n × subspace past i32, and m is at most k.
-    let (ni, mi, stride) = (n as i32, m as i32, n as i64);
-    gpu.gemm_strided_batched(
-        OP_T, OP_N, 1, 1, ni, 1.0, u, ni, stride, u, ni, stride, 0.0, into, 1, 1, mi,
-    )
-}
-
 /// The corrections `w = P r` (`n × k`, P applied) projected off V (`n × m`)
 /// twice, their squared norms before the projection into `scalars` at
 /// `at_t` and their Gram matrix after it at `at_s`: step 2's tail, for
@@ -1261,10 +1267,14 @@ fn corrections(
     scalars: &mut impl DeviceSliceMut<f64>,
     (at_t, at_s): (usize, usize),
 ) -> Status {
-    // In range: `new` refused an n × subspace past i32, and k and m are at
-    // most the subspace.
-    let (ni, mi, ki, nk) = (n as i32, m as i32, k as i32, n * k);
-    dots(gpu, n, k, &*w, &mut part_mut(scalars, at_t, k))?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "Davidson::new's contracts, or Davidson::nonsymmetric's: k and m are within the subspace"
+    )]
+    let (ni, mi, ki) = (n as i32, m as i32, k as i32);
+    let nk = n * k;
+    dots(gpu, n, k, (&*w, &*w), &mut part_mut(scalars, at_t, k))?;
     for _ in 0..2 {
         gpu.gemm(
             OP_T,

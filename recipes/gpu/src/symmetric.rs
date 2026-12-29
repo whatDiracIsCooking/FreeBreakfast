@@ -171,8 +171,7 @@ impl Eigensolver<'_> {
                 if r == 0 {
                     return Ok(0);
                 }
-                // In range: r ≤ n, which fits an i32.
-                let ri = r as i32;
+                let ri = order(r)?;
                 // The eigenvalues ascend, so the kept ones are the tail.
                 let tail = n - r;
                 let mut values = part_mut(&mut self.values, tail, r);

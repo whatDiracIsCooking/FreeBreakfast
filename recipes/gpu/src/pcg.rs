@@ -222,7 +222,7 @@ impl Pcg {
     /// `4 n k + 2 k + 1` doubles of gpu0's device scratch and `2 k + 1` of
     /// its pinned.
     #[requires(fits_i32!(n.checked_mul(k)), "a block of k columns of order n fits a 32-bit index")]
-    #[debug_requires(le!(1, n) && le!(1, k), "a column, and an unknown")]
+    #[requires(le!(1, n) && le!(1, k), "a column, and an unknown")]
     pub fn new(device: &mut Layout, pinned: &mut Layout, n: usize, k: usize) -> Pcg {
         Pcg {
             n,
@@ -246,7 +246,7 @@ impl Pcg {
     /// + 2)` doubles of gpu0's device scratch and `m² max(groups, 6)` of
     /// its pinned (the module's "Deflation" and "Harvest").
     #[requires(
-        fits_i32!(self.n.checked_mul(WINDOW * m)),
+        fits_i32!(m.checked_mul(WINDOW).and_then(|w| w.checked_mul(self.n))),
         "a group's window of n × 3m vectors fits a 32-bit index"
     )]
     #[debug_requires(le!(1, m) && le!(1, groups), "a vector, and a group")]
@@ -326,7 +326,7 @@ impl Solver<'_> {
     /// # Panics
     /// If an earlier solve's read failed, which took the scalars' host end
     /// with it.
-    #[debug_requires(
+    #[requires(
         le!(1, residuals.len())
             && le!(residuals.len(), self.k)
             && le!(self.n * residuals.len(), b.len())
@@ -393,7 +393,7 @@ impl Solver<'_> {
     /// # Panics
     /// If an earlier solve's read failed, which took the scalars' host end
     /// with it.
-    #[debug_requires(
+    #[requires(
         le!(1, residuals.len())
             && le!(residuals.len(), self.k)
             && le!(self.n * residuals.len(), b.len())
@@ -500,8 +500,13 @@ impl Solver<'_> {
         let h_one = home_one
             .take()
             .expect("the 1.0's host end is home: no earlier read failed");
-        // In range: `new` refused an n k past i32, and k is at most its.
-        let (ni, ki, nk) = (n as i32, k as i32, n * k);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Pcg::new's contracts, and the entry's: k is at most its"
+        )]
+        let (ni, ki) = (n as i32, k as i32);
+        let nk = n * k;
         let (mut norm, mut rs) = (vec![0.0; k], vec![0.0; k]);
         let mut active = Vec::with_capacity(k);
         active.extend(0..k);
@@ -929,7 +934,11 @@ impl Harvest<'_, '_, '_> {
         let order = WINDOW * m;
         let at = window.size;
         let column = (g * order + at) * n;
-        // In range: `deflating` refused an n 3m past i32.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Pcg::new's contracts"
+        )]
         let ni = n as i32;
         gpu.geam(
             OP_N,
@@ -1107,8 +1116,11 @@ fn combine(
     staged[..order * columns].copy_from_slice(c);
     let mut to = part_mut(tenant, 0, order * columns);
     *home = Some(turn_read!(gpu.stream().upload(&mut to, staged)?)?);
-    // In range: `deflating` refused an n 3m past i32, and order and
-    // columns are at most 3m.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "Pcg::deflating's contract, order and columns at most 3m"
+    )]
     let (ni, oi, ci) = (n as i32, order as i32, columns as i32);
     gpu.gemm(OP_N, OP_N, ni, ci, oi, 1.0, v, ni, &to, oi, 0.0, into, ni)
 }
@@ -1148,7 +1160,11 @@ fn invert(
     present: &dyn Fn(usize) -> bool,
 ) -> Status {
     let (m, mm) = (d.m, d.m * d.m);
-    // In range: `deflating` refused an n m past i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "Pcg::deflating's contract"
+    )]
     let (ni, mi) = (n as i32, m as i32);
     for g in 0..d.groups {
         gpu.gemm(
@@ -1195,7 +1211,11 @@ fn start(
     (x, r): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
 ) -> Status {
     let (m, mm) = (d.m, d.m * d.m);
-    // In range: `deflating` refused an n m past i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "Pcg::deflating's contract"
+    )]
     let (ni, mi) = (n as i32, m as i32);
     let (wg, awg) = (part(w, g * n * m, n * m), part(aw, g * n * m, n * m));
     let inverse = part(&d.inverse, g * mm, mm);
@@ -1218,7 +1238,11 @@ fn deflate(
     p: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let (m, mm) = (d.m, d.m * d.m);
-    // In range: `deflating` refused an n m past i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "Pcg::deflating's contract"
+    )]
     let (ni, mi) = (n as i32, m as i32);
     let inverse = part(&d.inverse, g * mm, mm);
     let (mut t, mut mu) = split_at_mut(&mut d.t, m);
@@ -1322,14 +1346,18 @@ fn ritz_values(alphas: &[f64], betas: &[f64]) -> Vec<f64> {
 
 /// `into[i] = u_i · v_i` for the `m` columns of order `n` of `u` and `v`,
 /// side by side: one batched GEMM of `1 × 1` products.
-fn dots(
+pub(crate) fn dots(
     gpu: &GpuResources,
     n: usize,
     m: usize,
     (u, v): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     into: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: `new` refused an n k past i32, and m is at most k.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "Pcg::new's contracts or Davidson::new's, m within the block"
+    )]
     let (ni, mi, stride) = (n as i32, m as i32, n as i64);
     gpu.gemm_strided_batched(
         OP_T, OP_N, 1, 1, ni, 1.0, u, ni, stride, v, ni, stride, 0.0, into, 1, 1, mi,
@@ -1346,7 +1374,11 @@ fn axpy(
     one: &DeviceScratch<'_, f64>,
     (beta, y): (f64, &mut impl DeviceSliceMut<f64>),
 ) -> Status {
-    // In range: `new` refused an n k past i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "Pcg::new's contracts"
+    )]
     let ni = n as i32;
     gpu.gemm(OP_N, OP_N, ni, 1, 1, alpha, u, ni, one, 1, beta, y, ni)
 }
@@ -1362,7 +1394,11 @@ fn precondition(
     from: &impl DeviceSlice<f64>,
     into: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: `new` refused an n k past i32, and a run is at most k.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "Pcg::new's contracts"
+    )]
     let ni = n as i32;
     let mut begin = 0;
     while begin < columns.len() {
@@ -1371,10 +1407,16 @@ fn precondition(
             .find(|&i| of(columns[i]) != d)
             .unwrap_or(columns.len());
         let (at, len) = (begin * n, (end - begin) * n);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Pcg::new's contracts, and a run is at most k"
+        )]
+        let run = (end - begin) as i32;
         gpu.dgmm(
             LEFT,
             ni,
-            (end - begin) as i32,
+            run,
             &part(from, at, len),
             ni,
             &part(diagonal, d * n, n),

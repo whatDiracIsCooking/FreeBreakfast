@@ -1,7 +1,7 @@
 //! The flexible solve ([`Solver::solve_flexible`], the module's
 //! "Flexible"): its tenants, its two loops and what it counts.
 
-use contracts::debug_requires;
+use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
@@ -127,7 +127,7 @@ impl Solver<'_> {
     /// # Panics
     /// If an earlier solve's read failed, which took the scalars' host end
     /// with it.
-    #[debug_requires(
+    #[requires(
         le!(1, residuals.len())
             && le!(residuals.len(), self.k)
             && le!(self.n * residuals.len(), b.len())
@@ -187,8 +187,13 @@ impl Solver<'_> {
         f: &mut Carved<'_>,
     ) -> Result<FlexibleCounts> {
         let (n, k) = (self.n, residuals.len());
-        // In range: `new` refused an n k past i32, and k is at most its.
-        let (ni, nk) = (n as i32, n * k);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Pcg::new's contracts, and solve_flexible's: k is at most its"
+        )]
+        let (ni, ki) = (n as i32, k as i32);
+        let nk = n * k;
         let mut counts = FlexibleCounts::default();
         let (mut norm, mut rs, mut inner_norm) = (vec![0.0; k], vec![0.0; k], vec![0.0; k]);
         let (mut active, mut going, mut original) = (
@@ -364,7 +369,11 @@ impl Solver<'_> {
                 let gpu = held.gpu(GPU0);
                 gather(gpu, n, &going, &f.r, &mut self.gathered)?;
                 gather(gpu, n, &going, &f.r_old, &mut self.product)?;
-                // In range: g is at most k.
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "Pcg::new's contracts, and g is at most k"
+                )]
                 let gi = g as i32;
                 gpu.geam(
                     OP_N,
@@ -425,8 +434,6 @@ impl Solver<'_> {
         )?;
         counts.exact += k;
         let gpu = held.gpu(GPU0);
-        // In range: k is at most the layout's.
-        let ki = k as i32;
         gpu.geam(
             OP_N,
             OP_N,
@@ -478,7 +485,11 @@ impl Solver<'_> {
         counts: &mut FlexibleCounts,
     ) -> Status {
         let n = self.n;
-        // In range: `new` refused an n k past i32.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Pcg::new's contracts"
+        )]
         let ni = n as i32;
         let gpu = held.gpu(GPU0);
         for (i, &j) in columns.iter().enumerate() {

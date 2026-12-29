@@ -254,7 +254,11 @@ impl Harmonic {
         // step-end sync, and nothing rewrites it, so its leak costs nothing.
         drop(gpu.stream().upload(&mut d_h, h)?);
         drop(gpu.stream().upload(&mut d_q, hq)?);
-        // In range: `new` refused a 3 n_atom past i32, and k is at most 6.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Harmonic::new's contract holds n to an i32, and k is at most RIGID"
+        )]
         let (ni, ki) = (n as i32, k as i32);
         let (t_nk, s_kk) = (
             &mut part_mut(&mut d_t, 0, n * k),

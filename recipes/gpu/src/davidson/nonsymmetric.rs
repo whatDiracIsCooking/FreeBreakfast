@@ -37,7 +37,7 @@
 //! there is no host solver and no vendor path, since neither backend has a
 //! portable `geev`.
 
-use contracts::{debug_requires, requires};
+use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::Layout;
@@ -48,9 +48,9 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 use super::{
-    Davidson, Eigensolver, GPU0, LEFT, OP_N, OP_T, Preconditioner, Start, corrections, dots,
-    new_block,
+    Davidson, Eigensolver, GPU0, LEFT, OP_N, OP_T, Preconditioner, Start, corrections, new_block,
 };
+use crate::pcg::dots;
 use crate::{
     FB_DEVICE_ALIGNMENT, FB_HESSENBERG_QR_MAX_ORDER, hessenberg_qr, hessenberg_qr_workspace_bytes,
 };
@@ -76,7 +76,7 @@ impl Davidson {
     /// `InvalidConfig` for a subspace past the kernel's order,
     /// [`FB_HESSENBERG_QR_MAX_ORDER`], naming it.
     #[requires(fits_i32!(n.checked_mul(subspace)), "the subspace's vectors fit a 32-bit index")]
-    #[debug_requires(
+    #[requires(
         le!(1, k) && le!(k, subspace) && le!(subspace, n),
         "a pair, a subspace that holds k, an operator that holds the subspace"
     )]
@@ -88,13 +88,13 @@ impl Davidson {
         subspace: usize,
     ) -> Result<Davidson> {
         let s = subspace;
-        let cap = FB_HESSENBERG_QR_MAX_ORDER as usize;
-        if s > cap {
+        let cap = FB_HESSENBERG_QR_MAX_ORDER;
+        let Some(order) = i32::try_from(s).ok().filter(|&order| order <= cap) else {
             return Err(Error::config(format!(
                 "a nonsymmetric Davidson's subspace of {s} vectors passes its projected \
                  problem's device solver, of order at most FB_HESSENBERG_QR_MAX_ORDER = {cap}"
             )));
-        }
+        };
         // The read: the norms, S, the Ritz values' two parts and YᵀY.
         let read = 4 * k + 2 * k * k;
         let (v, av) = (device.span(n * s), device.span(n * s));
@@ -103,8 +103,7 @@ impl Davidson {
         let (g, y) = (device.span(s * s + s), device.span(s * k));
         let scalars = device.span(read);
         let (z, one) = (device.span(2 * k * k), device.span(1));
-        // s is at most the cap, an i32.
-        let bytes = hessenberg_qr_workspace_bytes(s as i32) + FB_DEVICE_ALIGNMENT;
+        let bytes = hessenberg_qr_workspace_bytes(order) + FB_DEVICE_ALIGNMENT;
         let work = device.span(bytes.div_ceil(size_of::<f64>()));
         let hessenberg = Some((work, device.span(1), pinned.span(1)));
         Ok(Davidson {
@@ -161,7 +160,7 @@ impl Eigensolver<'_> {
     ///
     /// # Panics
     /// If an earlier solve's read failed, which took a host end with it.
-    #[debug_requires(
+    #[requires(
         le!(1, values.len())
             && le!(values.len(), start.width(self.n))
             && le!(start.width(self.n), self.k)
@@ -253,9 +252,12 @@ impl Eigensolver<'_> {
                 $e
             }};
         }
-        // In range: `new` refused an n × subspace past i32, and k, m and the
-        // new block are at most the subspace.
-        let ni = n as i32;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Davidson::nonsymmetric's contracts, and solve_nonsymmetric's on the start's width"
+        )]
+        let (ni, ki0) = (n as i32, start.width(n) as i32);
         let (mut gram, mut basis, mut ritz, mut transform) = (
             vec![0.0; lk * lk],
             vec![0.0; lk * lk],
@@ -280,7 +282,7 @@ impl Eigensolver<'_> {
             }
             Start::Vectors(block) => {
                 let k0 = block.len() / n;
-                let (ki0, nk0) = (k0 as i32, n * k0);
+                let nk0 = n * k0;
                 gpu.stream()
                     .copy_device(&mut part_mut(t, 0, nk0), &part(&block, 0, nk0))?;
                 let tk = part(&*t, 0, nk0);
@@ -330,7 +332,7 @@ impl Eigensolver<'_> {
                 (kept, 0, c, kept)
             }
         };
-        let (ki, nk) = (k as i32, n * k);
+        let nk = n * k;
         let (mut lambda, mut eta, mut r2, mut t2, mut norms) = (
             vec![0.0; k],
             vec![0.0; k],
@@ -347,6 +349,18 @@ impl Eigensolver<'_> {
             // 1. Z (and C) up; V and AV collapsed by C; the new block
             // appended; G = Vᵀ AV and its k eigenpairs of least real part
             // by the kernel, on gpu0.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "Davidson::nonsymmetric's contracts: each is at most the subspace"
+            )]
+            let (ki, kc, ci, bi, mi) = (
+                k as i32,
+                collapsed as i32,
+                c as i32,
+                b as i32,
+                (m + b) as i32,
+            );
             let gpu = &*held.gpu(GPU0);
             let up = if collapsed > 0 {
                 k * k + k * collapsed
@@ -355,7 +369,7 @@ impl Eigensolver<'_> {
             };
             let staged = gpu.stream().upload(&mut part_mut(z, 0, up), h_z)?;
             if collapsed > 0 {
-                let (kc, nc) = (collapsed as i32, n * collapsed);
+                let nc = n * collapsed;
                 let c_dev = part(&*z, k * k, k * collapsed);
                 for to in [&mut *v, &mut *av] {
                     gpu.gemm(
@@ -379,7 +393,7 @@ impl Eigensolver<'_> {
                 collapsed = 0;
             }
             if b > 0 {
-                let (bi, ci, nb) = (b as i32, c as i32, n * b);
+                let nb = n * b;
                 let z_dev = part(&*z, 0, c * b);
                 for (from, to) in [(&*t, &mut *v), (&*ax, &mut *av)] {
                     gpu.gemm(
@@ -400,7 +414,7 @@ impl Eigensolver<'_> {
                 }
                 m += b;
             }
-            let (mi, mm) = (m as i32, m * m);
+            let mm = m * m;
             let (v_m, av_m) = (part(&*v, 0, n * m), part(&*av, 0, n * m));
             gpu.gemm(
                 OP_T,
@@ -486,7 +500,7 @@ impl Eigensolver<'_> {
                 &mut part_mut(t, 0, nk),
                 ni,
             )?;
-            dots(gpu, n, k, &*t, &mut part_mut(scalars, 0, k))?;
+            dots(gpu, n, k, (&*t, &*t), &mut part_mut(scalars, 0, k))?;
             gpu.gemm(
                 OP_T,
                 OP_N,

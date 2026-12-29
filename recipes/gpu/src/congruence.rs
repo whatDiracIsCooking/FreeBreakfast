@@ -15,18 +15,18 @@
 #![forbid(unsafe_code)]
 
 use contracts::requires;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Error, Status};
 use fb_core::fits_i32;
 use fb_core_gpu::device::OP_N;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, wwr_blas_operation};
 
 /// The leading dimension of a matrix of `rows` rows, the gemm's least.
-fn ld(rows: usize) -> i32 {
-    rows.max(1) as i32
+fn ld(rows: i32) -> i32 {
+    rows.max(1)
 }
 
 /// The leading dimension of a factor whose `op` is `rows × cols`.
-fn stored(op: wwr_blas_operation, rows: usize, cols: usize) -> i32 {
+fn stored(op: wwr_blas_operation, rows: i32, cols: i32) -> i32 {
     ld(if op == OP_N { rows } else { cols })
 }
 
@@ -56,9 +56,14 @@ pub fn congruence(
     half: &mut impl DeviceSliceMut<f64>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "congruence's contract"
+    )]
     let (mi, pi, qi, ni) = (m as i32, p as i32, q as i32, n as i32);
-    let (ldl, ldr) = (stored(op_l, m, p), stored(op_r, q, n));
-    let (ldp, ldm) = (ld(p), ld(m));
+    let (ldl, ldr) = (stored(op_l, mi, pi), stored(op_r, qi, ni));
+    let (ldp, ldm) = (ld(pi), ld(mi));
     gpu.gemm(OP_N, op_r, pi, ni, qi, 1.0, a, ldp, r, ldr, 0.0, half, ldp)?;
     gpu.gemm(
         op_l, OP_N, mi, ni, pi, alpha, l, ldl, &*half, ldp, beta, out, ldm,
@@ -98,28 +103,24 @@ pub fn congruence_strided(
     half: &mut impl DeviceSliceMut<f64>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let stride = i64::try_from(stride)
+        .map_err(|_| Error::unsupported(format!("a stride of {stride} is past the gemm's i64")))?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "congruence_strided's contracts"
+    )]
     let (mi, pi, qi, ni) = (m as i32, p as i32, q as i32, n as i32);
-    let (ldl, ldr) = (stored(op_l, m, p), stored(op_r, q, n));
-    let (ldp, ldm) = (ld(p), ld(m));
-    let (pn, columns) = ((p * n) as i64, (n * batch) as i32);
+    let (ldl, ldr) = (stored(op_l, mi, pi), stored(op_r, qi, ni));
+    let (ldp, ldm) = (ld(pi), ld(mi));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "congruence_strided's contracts"
+    )]
+    let (pn, columns, batch) = ((p * n) as i64, (n * batch) as i32, batch as i32);
     gpu.gemm_strided_batched(
-        OP_N,
-        op_r,
-        pi,
-        ni,
-        qi,
-        1.0,
-        a,
-        ldp,
-        stride as i64,
-        r,
-        ldr,
-        0,
-        0.0,
-        half,
-        ldp,
-        pn,
-        batch as i32,
+        OP_N, op_r, pi, ni, qi, 1.0, a, ldp, stride, r, ldr, 0, 0.0, half, ldp, pn, batch,
     )?;
     gpu.gemm(
         op_l, OP_N, mi, columns, pi, alpha, l, ldl, &*half, ldp, beta, out, ldm,

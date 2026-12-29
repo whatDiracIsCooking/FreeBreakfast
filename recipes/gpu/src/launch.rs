@@ -2,7 +2,7 @@
 //! (`docs/gpu_layer.md`, "The runtime"): the recipes library's kernel
 //! launches ([`inverse_sqrt`], [`mirror_triangle`], [`cast`], [`axpy`],
 //! [`axpby`], [`dot`], [`column_dots`], [`identity`], [`jacobi`],
-//! [`hessenberg_qr`], [`orient_columns`], [`divide_t1`], [`divide_t2`]) and the tree's blocked [`trsm`] and [`cholesky`] drivers
+//! [`hessenberg_qr`], [`orient_columns`]) and the tree's blocked [`trsm`] and [`cholesky`] drivers
 //! over its diagonal kernels and the guard's BLAS. A new recipe lands here.
 
 use contracts::requires;
@@ -14,6 +14,7 @@ use fb_core_gpu::device::{
     wwr_blas_side_mode, wwr_half,
 };
 
+pub mod denominators;
 pub mod diis;
 pub mod einsum;
 
@@ -21,7 +22,7 @@ use crate::{
     FB_CHOLESKY_TILE, FB_HESSENBERG_QR_MAX_ORDER, FB_JACOBI_MAX_ORDER, FB_TRSM_TILE,
     fb_cholesky_diagonal, fb_column_dots_f64, fb_hessenberg_qr, fb_hessenberg_qr_workspace_bytes,
     fb_identity_f64, fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_orient_columns,
-    fb_recipes_divide_t1, fb_recipes_divide_t2, fb_trsm_diagonal_f64,
+    fb_trsm_diagonal_f64,
 };
 use fb_core_gpu::device::{OP_N, OP_T};
 
@@ -95,6 +96,7 @@ cast!(
 #[track_caller]
 pub fn inverse_sqrt(gpu: &GpuResources, data: &mut impl DeviceSliceMut<f64>, floor: f64) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
+    #[expect(clippy::cast_possible_truncation, reason = "inverse_sqrt's contract")]
     let count = data.len() as u32;
     let data = write_address(data);
     // SAFETY: `data` is `count` doubles of device memory with no other
@@ -140,6 +142,7 @@ pub fn cast<S: Cast<D>, D>(
     dst: &mut impl DeviceSliceMut<D>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
+    #[expect(clippy::cast_possible_truncation, reason = "cast's contract")]
     let count = src.len() as u32;
     let dst = write_address(dst);
     // SAFETY: `src` and `dst` are `count` elements of device memory
@@ -351,8 +354,10 @@ fn launch_column_dots(
 pub fn identity(gpu: &GpuResources, n: usize, into: &mut impl DeviceSliceMut<f64>) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let into = write_address(into);
-    // In range: n² is into's length, by the contract, so n is at most
-    // 2³², far inside an i64.
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "identity's contract: n² is into's length"
+    )]
     let n = n as i64;
     // SAFETY: `into` is `n²` doubles of device memory, by the contract,
     // with no other user until the work enqueued here finishes
@@ -429,7 +434,7 @@ pub fn mirror_triangle(
     le!(extent(n, n, lda), a.len() as u64),
     "a holds the n × n matrix at lda"
 )]
-#[requires(le!(n as i64, values.len() as i64), "values holds n eigenvalues")]
+#[requires(le!(extent(n, 1, n), values.len() as u64), "values holds n eigenvalues")]
 #[requires(
     le!(extent(n, n, ldv), vectors.len() as u64),
     "vectors holds the n × n matrix at ldv"
@@ -511,7 +516,7 @@ pub fn hessenberg_qr_workspace_bytes(m: i32) -> usize {
     le!(extent(m, m, lda), a.len() as u64),
     "a holds the m × m matrix at lda"
 )]
-#[requires(le!(2 * k as i64, values.len() as i64), "values holds 2k doubles")]
+#[requires(le!(extent(k, 2, k), values.len() as u64), "values holds 2k doubles")]
 #[requires(
     le!(extent(m, k, ldv), vectors.len() as u64),
     "vectors holds the m × k block at ldv"
@@ -712,8 +717,10 @@ pub fn trsm(
     let a_trans = if left { trans } else { !trans };
     let unit = diag == wwr_blas_diag_type::WWR_BLAS_DIAG_UNIT;
     let a_op = if trans { OP_T } else { OP_N };
-    // The contracts hold every count non-negative, so each is its own
-    // usize.
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "trsm's contracts hold no count negative"
+    )]
     let (block, order, la, lb) = (
         FB_TRSM_TILE as usize,
         order(side, m, n) as usize,
@@ -726,6 +733,16 @@ pub fn trsm(
     for step in 0..blocks {
         let k0 = block * if lower { step } else { blocks - 1 - step };
         let jb = block.min(order - k0);
+        // The rows still to come: below the block for a lower M, above
+        // it for an upper one.
+        let r0 = if lower { k0 + jb } else { 0 };
+        let rows = if lower { order - r0 } else { k0 };
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "each is at most the order, an i32"
+        )]
+        let (jbi, rowsi) = (jb as i32, rows as i32);
         // alpha is applied once per row of C: the first diagonal block
         // takes it, and the first gemm scales every other row by its
         // beta. alpha = 0 keeps s = 0 on every block, which zeroes it
@@ -750,7 +767,7 @@ pub fn trsm(
             let launch = || unsafe {
                 fb_trsm_diagonal_f64(
                     gpu.stream().raw(),
-                    jb as i32,
+                    jbi,
                     ncols,
                     scale,
                     triangle,
@@ -770,10 +787,6 @@ pub fn trsm(
         if zero {
             continue;
         }
-        // The rows still to come: below the block for a lower M, above
-        // it for an upper one.
-        let r0 = if lower { k0 + jb } else { 0 };
-        let rows = if lower { order - r0 } else { k0 };
         if rows == 0 {
             continue;
         }
@@ -788,8 +801,6 @@ pub fn trsm(
             k0 + r0 * la
         });
         let beta = if first { alpha } else { 1.0 };
-        // Each count is at most k, an i32.
-        let (jb, rows) = (jb as i32, rows as i32);
         let status = if left {
             // B(rest, :) = beta B(rest, :) - op(A)(rest, block) B(block, :)
             let (solved, rest) = (pb.wrapping_add(k0), pb.wrapping_add(r0));
@@ -798,7 +809,7 @@ pub fn trsm(
             // apart, rows of the same columns.
             unsafe {
                 gpu.gemm_raw(
-                    a_op, OP_N, rows, n, jb, -1.0, off, lda, solved, ldb, beta, rest, ldb,
+                    a_op, OP_N, rowsi, n, jbi, -1.0, off, lda, solved, ldb, beta, rest, ldb,
                 )
             }
         } else {
@@ -807,7 +818,7 @@ pub fn trsm(
             // SAFETY: as on the left, the two sets of B's columns apart.
             unsafe {
                 gpu.gemm_raw(
-                    OP_N, a_op, m, rows, jb, -1.0, solved, ldb, off, lda, beta, rest, ldb,
+                    OP_N, a_op, m, rowsi, jbi, -1.0, solved, ldb, off, lda, beta, rest, ldb,
                 )
             }
         };
@@ -849,11 +860,22 @@ pub fn cholesky(
     flag: &mut impl DeviceSliceMut<i32>,
 ) -> Status {
     gpu.stream().zero(flag)?;
-    // n² fits an i32, so every count and offset below does.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "cholesky's contract"
+    )]
     let ni = n as i32;
     let span = |rows: usize, cols: usize| n * (cols - 1) + rows;
     for j in (0..n).step_by(CHOLESKY_TILE) {
         let jb = CHOLESKY_TILE.min(n - j);
+        let rest = n - j - jb;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "cholesky's contract: each is at most n"
+        )]
+        let (ji, jbi, resti) = (j as i32, jb as i32, rest as i32);
         {
             let mut diagonal = part_mut(a, j * (n + 1), span(jb, jb));
             let _current = ScopedDevice::new(gpu.physical());
@@ -866,12 +888,10 @@ pub fn cholesky(
             // `tile` a whole tile and `flag` one int (the cut and the
             // contracts), each its memory's only user until the enqueued
             // work finishes, so the three are apart.
-            let launch = || unsafe {
-                fb_cholesky_diagonal(gpu.stream().raw(), jb as i32, j as i32, d, ni, t, f)
-            };
+            let launch =
+                || unsafe { fb_cholesky_diagonal(gpu.stream().raw(), jbi, ji, d, ni, t, f) };
             launch_status("fb_cholesky_diagonal", launch)?;
         }
-        let rest = n - j - jb;
         if rest == 0 {
             break;
         }
@@ -881,7 +901,6 @@ pub fn cholesky(
         let mut panel = part_mut(&mut head, j * n + j + jb, span(rest, jb));
         let mut trailing = part_mut(&mut tail, j + jb, span(rest, rest));
         let l11 = part(tile, 0, jb * jb);
-        let (jbi, resti) = (jb as i32, rest as i32);
         // The panel: X L11ᵀ = A21.
         trsm(
             gpu,
@@ -914,108 +933,4 @@ pub fn cholesky(
         )?;
     }
     Ok(())
-}
-
-/// The singles divided in place by their denominators, on `gpu`'s stream:
-/// the library's [`fb_recipes_divide_t1`], one thread an amplitude. With `n_occ`
-/// active occupied energies `eps_occ` and `n_vir` virtual ones `eps_vir`,
-/// over `t1`, `n_occ × n_vir` row-major,
-///
-/// ```text
-/// t1[i, a] ← t1[i, a] / (eps_occ[i] − eps_vir[a])
-/// ```
-///
-/// A zero denominator is not detected, and gives an Inf or a NaN.
-/// Enqueue-only.
-///
-/// # Errors
-/// The launch's failure, or its refusal of an empty `eps_occ` or
-/// `eps_vir`; a fault inside the kernel surfaces at the next sync.
-#[requires(
-    fits_i32!(eps_occ.len()) && fits_i32!(eps_vir.len()),
-    "the orbital counts fit the kernel's 32-bit ones"
-)]
-#[requires(
-    eq!(Some(t1.len()), eps_occ.len().checked_mul(eps_vir.len())),
-    "t1 holds an amplitude a pair of an occupied and a virtual orbital"
-)]
-#[track_caller]
-pub fn divide_t1(
-    gpu: &GpuResources,
-    eps_occ: &impl DeviceSlice<f64>,
-    eps_vir: &impl DeviceSlice<f64>,
-    t1: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let _current = ScopedDevice::new(gpu.physical());
-    let t1 = write_address(t1);
-    // SAFETY: `t1` holds n_occ n_vir doubles, `eps_occ` n_occ and `eps_vir`
-    // n_vir (the contracts); `t1` has no other user until the work enqueued
-    // here finishes (DeviceSliceMut's promise), so it is apart from the two
-    // it reads, on the guard's live stream.
-    let launch = || unsafe {
-        fb_recipes_divide_t1(
-            gpu.stream().raw(),
-            eps_occ.len() as i32,
-            eps_vir.len() as i32,
-            eps_occ.as_ptr(),
-            eps_vir.as_ptr(),
-            t1,
-        )
-    };
-    launch_status("fb_recipes_divide_t1", launch)
-}
-
-/// The doubles divided in place by their denominators, on `gpu`'s stream:
-/// the library's [`fb_recipes_divide_t2`], one thread an amplitude. With the
-/// energies as [`divide_t1`]'s, over `t2`, `n_occ × n_occ × n_vir × n_vir`
-/// row-major,
-///
-/// ```text
-/// t2[i, j, a, b] ← t2[i, j, a, b] / (eps_occ[i] + eps_occ[j] − eps_vir[a] − eps_vir[b])
-/// ```
-///
-/// A zero denominator is not detected, and gives an Inf or a NaN.
-/// Enqueue-only.
-///
-/// # Errors
-/// The launch's failure, or its refusal of an empty `eps_occ` or
-/// `eps_vir`, or of more amplitudes than `2³¹ − 1` blocks of threads hold;
-/// a fault inside the kernel surfaces at the next sync.
-#[requires(
-    fits_i32!(eps_occ.len()) && fits_i32!(eps_vir.len()),
-    "the orbital counts fit the kernel's 32-bit ones"
-)]
-#[requires(
-    eq!(Some(t2.len()), pairs(eps_occ.len(), eps_vir.len())),
-    "t2 holds an amplitude a pair of occupied and a pair of virtual orbitals"
-)]
-#[track_caller]
-pub fn divide_t2(
-    gpu: &GpuResources,
-    eps_occ: &impl DeviceSlice<f64>,
-    eps_vir: &impl DeviceSlice<f64>,
-    t2: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let _current = ScopedDevice::new(gpu.physical());
-    let t2 = write_address(t2);
-    // SAFETY: `t2` holds n_occ² n_vir² doubles, `eps_occ` n_occ and
-    // `eps_vir` n_vir (the contracts); `t2` has no other user until the work
-    // enqueued here finishes (DeviceSliceMut's promise), so it is apart from
-    // the two it reads, on the guard's live stream.
-    let launch = || unsafe {
-        fb_recipes_divide_t2(
-            gpu.stream().raw(),
-            eps_occ.len() as i32,
-            eps_vir.len() as i32,
-            eps_occ.as_ptr(),
-            eps_vir.as_ptr(),
-            t2,
-        )
-    };
-    launch_status("fb_recipes_divide_t2", launch)
-}
-
-/// `(n_occ n_vir)²`, `None` past a `usize`.
-fn pairs(n_occ: usize, n_vir: usize) -> Option<usize> {
-    n_occ.checked_mul(n_vir).and_then(|ov| ov.checked_mul(ov))
 }
