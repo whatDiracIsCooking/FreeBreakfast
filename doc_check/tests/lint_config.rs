@@ -294,10 +294,7 @@ fn cast_failures(files: &[(String, String)], listed: &[&str]) -> Vec<String> {
 /// The workspace denies the cast lints, and only the listed crate roots
 /// still suppress them.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "miri: over 60 s interpreted (2026-12-29): scans the tree's sources"
-)]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn only_the_listed_crate_roots_suppress_the_cast_lints() {
     let manifest = toml_at("Cargo.toml");
     for lint in CAST_LINTS {
