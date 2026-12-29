@@ -458,9 +458,12 @@ hook: a full ladder is minutes of compiler time, the slow tier's budget.
   --check` (ruff format and, for the kernel sources, clang-format, pinned by
   `uv.lock`) runs at commit and in CI's `lint` job, and `cargo fmt --check`
   with it; `devtools/format.sh` fixes. `cmake-lint` holds CMake to 80 columns.
-- **`docs/style.md` is the kernel sources' style**, kept from the C++ tree:
-  its integer types, launch shape and shared-memory rules are checked over
-  the `.cu` and headers of the kernel libraries.
+- **`docs/style.md` is the style of the code**, a half each for Rust, the
+  kernel sources, Python and shell, each opening with what a tool
+  enforces. Its Rust half (`docs/style.md`, "Rust") holds the review rules
+  for how the crates' code reads; the kernel half is kept from the C++
+  tree, its integer types, launch shape and shared-memory rules checked
+  over the `.cu` and headers of the kernel libraries.
 - **The auxiliary basis's angular-momentum limit is its own, and higher than
   the orbital one.** The density-fitted energy takes orbital shells through g
   and aux shells through l = 8 (`tools/emit/packed_three_center_kernels.py`'s
