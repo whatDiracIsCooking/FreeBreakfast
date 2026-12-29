@@ -66,7 +66,7 @@ def aux_basis(name: str) -> str:
 
 def cmd_sets(_args) -> None:
     SETS_DIR.mkdir(exist_ok=True)
-    tool = ws.binary_of(CARD).with_name("free-breakfast-accd")
+    tool = ws.binary_of(CARD).with_name("fbf-accd")
     for name, tau in GENERATED.items():
         path = aux_basis(name)
         command = [str(tool), "cc-pvdz", f"cc-pVDZ-{name}", "-o", path]

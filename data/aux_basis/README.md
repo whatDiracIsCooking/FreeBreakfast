@@ -1,6 +1,6 @@
 # `data/aux_basis/`
 
-The density-fitting (auxiliary) basis sets compiled into the `free-breakfast`
+The density-fitting (auxiliary) basis sets compiled into the `fbf`
 binary, as [Basis Set Exchange](https://www.basissetexchange.org/) (BSE) JSON,
 the same format as `data/basis/` and read by the same reader (`fb_io::basis`).
 
@@ -152,7 +152,7 @@ Park's SI ethylene geometries, from libcint's `int2c2e` over these files
 The diffuse functions cost the JKFIT sets one to two decades, to 6e7 and
 1.6e8. That is still one to three decades better conditioned than the aug
 acCD-6-6 sets the tree already carried for the same orbital sets.
-**Cholesky holds its 1e-10 over all of them.** `free-breakfast`'s GPU DF-RHF
+**Cholesky holds its 1e-10 over all of them.** `fbf`'s GPU DF-RHF
 (CUDA, RTX 3080, `--preset default`, 2026-11-04) matched PySCF's DF-RHF over
 the same files (`conv_tol` 1e-12) to the 1e-10 Eh it prints: ethylene at S0
 in aug-cc-pVDZ / aug-cc-pVDZ-JKFIT (-78.0425992057) and aug-cc-pVTZ /
@@ -174,7 +174,7 @@ carries but the minimal two and the five Pople sets that put only s
 functions on H ([below](#the-diffuse-sets-and-the-three-left-out)): Lehtola's
 automatic acCD with SVD contraction (JCTC 17, 6886 (2021) and 19, 6242
 (2023)) over this tree's own `data/basis/` file, not PySCF's, by `tools/stamps`'
-`free-breakfast-accd` at its defaults, which are this family's setting:
+`fbf-accd` at its defaults, which are this family's setting:
 Cholesky and contraction thresholds both 1e-6 (the `6-6`), and the target l
 through twice the element's highest orbital l, capped at the energy
 kernels' l = 8 (`fb_stamps::accd::MAX_L`, read from
@@ -284,7 +284,7 @@ holds each file to its orbital set's elements and to l <= 8; `fb-stamps`'
 `fb_stamps::accd::contracted_shells` at the defaults, function for function;
 `fb-tools-stamps`' `tests/accd.rs` the bin's cc-pVDZ output to its file; and
 `tests/pytest/test_atomic_cd.py` each set, through PySCF, to Coulomb-orthogonal
-functions per l and to the CO and CH4 fit. By hand, `free-breakfast`'s
+functions per l and to the CO and CH4 fit. By hand, `fbf`'s
 GPU DF-RHF on H2O over each of the seven, and over def2-TZVP /
 def2-universal-JKFIT, matched PySCF's DF-RHF over the same files to the 1e-10
 Eh it prints (CUDA, 2026-10-27); no ctest case pins that yet.
@@ -295,16 +295,16 @@ Eh it prints (CUDA, 2026-10-27); no ctest case pins that yet.
 UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools tools/jkfit_from_pyscf.py
 for b in cc-pVDZ cc-pVTZ cc-pCVDZ cc-pCVTZ aug-cc-pVDZ aug-cc-pVTZ \
          def2-SVP def2-TZVP; do
-  cargo run --release -p fb-tools-stamps --bin free-breakfast-accd -- \
+  cargo run --release -p fb-tools-stamps --bin fbf-accd -- \
       $b $b-acCD-6-6 -o data/aux_basis/$b-acCD-6-6.json
 done
-cargo run --release -p fb-tools-stamps --bin free-breakfast-accd -- \
+cargo run --release -p fb-tools-stamps --bin fbf-accd -- \
     '6-31G**' '6-31G**-acCD-6-6' -o data/aux_basis/6-31gstarstar-acCD-6-6.json
 for b in def2-SVPD d-aug-cc-pVDZ; do
-  cargo run --release -p fb-tools-stamps --bin free-breakfast-accd -- \
+  cargo run --release -p fb-tools-stamps --bin fbf-accd -- \
       $b $b-acCD-6-6 -o data/aux_basis/$b-acCD-6-6.json
 done
-cargo run --release -p fb-tools-stamps --bin free-breakfast-accd -- \
+cargo run --release -p fb-tools-stamps --bin fbf-accd -- \
     '6-311++G**' '6-311++G**-acCD-6-6' \
     -o data/aux_basis/6-311plusplusgstarstar-acCD-6-6.json
 ```

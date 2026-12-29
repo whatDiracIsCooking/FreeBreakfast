@@ -3,7 +3,7 @@
 What is left of the Python acCD generator: the PySCF side of the checks on
 the acCD sets it used to write. **The generator is Rust now**:
 `fb_stamps::accd` (`stamps/src/accd.rs`, its module doc the method at
-length) computes one element's set, and `tools/stamps`' `free-breakfast-accd`
+length) computes one element's set, and `tools/stamps`' `fbf-accd`
 writes every element of an orbital set as one BSE document
 (`data/aux_basis/README.md`, "Regenerating", has the commands; `README.md`'s
 `fb_tools_stamps` row, the options). The Python modules that generated

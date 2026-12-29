@@ -1,6 +1,6 @@
 """The active space's character at a PSB3 run: natural occupations and pi weights.
 
-Issue #4354. For a `free-breakfast` run directory (its `casscf_orbitals.npy` and
+Issue #4354. For an `fbf` run directory (its `casscf_orbitals.npy` and
 `casscf_rdm1.npy`) and the geometry it ran at, prints and returns:
 
 - the natural occupations of the state-averaged active 1-RDM (equal weights over

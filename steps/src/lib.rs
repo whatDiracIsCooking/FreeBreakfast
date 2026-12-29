@@ -21,7 +21,7 @@
 //!   and the config's and the xyz file's copies before execute mode, and
 //!   `timing.json` after it, each step marked `loaded` or not
 //!   ([`Run::loaded`]); no step's files.
-//! - The `free-breakfast` binary (`src/main.rs`): `free-breakfast
+//! - The `fbf` binary (`src/main.rs`): `fbf
 //!   <config.toml>`, a config through [`run`] and [`Run::write`].
 //!
 //! ```text

@@ -1,10 +1,10 @@
-//! `tools/stamps` (`free-breakfast-sad-stamps`): compute the SAD atomic
+//! `tools/stamps` (`fbf-sad-stamps`): compute the SAD atomic
 //! density of every element of the compiled-in basis sets it is asked for,
 //! and write each one as `<data>/sad/<basis>/<Z>.npy`.
 //! `cpp-final:tools/sad/main.cpp`.
 //!
 //! ```text
-//! free-breakfast-sad-stamps <repo>/data (<basis>... | --all)
+//! fbf-sad-stamps <repo>/data (<basis>... | --all)
 //! ```
 //!
 //! The generator behind the baked stamps `fb_io::sad` compiles in, and the C++
@@ -161,9 +161,7 @@ fn every_set(basis_dir: &Path) -> Result<Vec<String>> {
 
 fn run(args: &[String]) -> Status {
     if args.len() < 3 {
-        let program = args
-            .first()
-            .map_or("free-breakfast-sad-stamps", String::as_str);
+        let program = args.first().map_or("fbf-sad-stamps", String::as_str);
         return Err(Error::config(format!(
             "usage: {program} <repo>/data (<basis>... | --all)"
         )));

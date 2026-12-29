@@ -265,9 +265,9 @@ and writes the operand of each call listed in `FB_DUMP_K_CALLS`: the
 
 ```bash
 git apply experimental/ozaki2_int8/capture.patch
-cargo build --release --locked -p fb-steps --bin free-breakfast
+cargo build --release --locked -p fb-steps --bin fbf
 FB_DUMP_K=$DIR FB_DUMP_K_CALLS=0,29,59,88,1062,1091,1102,1120 \
-  target/release/free-breakfast steps/examples/gly10.toml --output $OUT
+  target/release/fbf steps/examples/gly10.toml --output $OUT
 git checkout integrals/gpu/src/df_eri/pass.rs
 experimental/ozaki2_int8/target/release/ozaki2-int8 replay $DIR 59 0 29 59 88 1062 1091 1102 1120
 ```

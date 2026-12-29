@@ -1,4 +1,4 @@
-//! `free-breakfast <config.toml>`: read the config, run it through the
+//! `fbf <config.toml>`: read the config, run it through the
 //! steps ([`fb_steps::run`]: setup, budget mode, execute mode), and write
 //! the run's record ([`fb_steps::Run::write`]; each step writes its own
 //! files at its end), then print what
@@ -9,8 +9,8 @@
 //! code (`docs/diagnostics.md`, "The one boundary").
 //!
 //! ```sh
-//! cargo run -p fb-steps --release --bin free-breakfast -- examples/rhf.toml
-//! cargo run -p fb-steps --release --bin free-breakfast -- steps/examples/gly10.toml --budget-only
+//! cargo run -p fb-steps --release --bin fbf -- examples/rhf.toml
+//! cargo run -p fb-steps --release --bin fbf -- steps/examples/gly10.toml --budget-only
 //! ```
 //!
 //! The run writes into the config's `output` directory (default
@@ -81,7 +81,7 @@ fn args() -> Option<Args> {
 }
 
 /// The usage line, an `InvalidConfig` refusal.
-const USAGE: &str = "usage: free-breakfast <config.toml> [--budget-only]";
+const USAGE: &str = "usage: fbf <config.toml> [--budget-only]";
 
 /// The run of the command line's config, its record and products written.
 fn go() -> Status {

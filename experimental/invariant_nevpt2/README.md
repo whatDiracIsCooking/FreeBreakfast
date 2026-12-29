@@ -31,7 +31,7 @@ OMP_NUM_THREADS=8 uv run --frozen --group tools python experimental/invariant_ne
 | [`uniform.py`](uniform.py) | The uniform PC-QD-NEVPT2 from RDMs (note, section 3.2): per class the pairs' S, S1 and off-root K stacked to n d x n d, A = K + S (h x 1) cut at `pc_cut(n d)` and solved as one pencil, each bra's right-hand side stacked over the span, C_MN and H_eff = h + (C + C^T) / 2, with the generator's refusals and a per-class kept-count report. A full h gives the frame-covariant form; `block=True` is the conventional theory (`pc_qd`). `test_uniform.py` checks it against the union brute force, `pc_qd` with one root and with the block switch (every miss under 2e-14), and the frame form on H8 (`pytest -rs -s`, 2 minutes on 4 threads). |
 | [`frame.py`](frame.py) | The frame-covariant form (note, Eq. `frame`) over `uniform.py`'s solve: `effective_hamiltonian` with a pole check that skips a mode whose beta^N is at round-off (section 12.4), a per-class report of the union's kept count and smallest kept metric eigenvalue beside each root's own, each root's smallest denominator, and `rotate` (a frame with every transition RDM rebuilt from the rotated CI vectors). `test_frame.py` checks the frame rotation on H8 (eigenvalues 1.8e-15 apart) and the pole check; `test_properties.py` the ordering (Eq. `order`, against `brute_force.whole_space`), the metric bound (Eq. `weyl`) and separability on two non-interacting H4 (`pytest -rs -s`, 1 minute on 2 threads). |
 | [`artifact.py`](artifact.py) | PSB3 at its CASSCF S1/S0 intersection (#4354's point, loops and cuts) from its own PySCF DF-SA3-CASSCF: the rotation test (both theories' eigenvalues as the degenerate pair turns 0 to 90 degrees), both theories at every loop and cut point beside the Rust code's conventional energies, and the report (`systems/fit.py`'s measure per theory, the plots). `results/rotation.*`, `results/loop*.csv`, `results/cut*.csv`, `results/summary.json`. See "The answer (#4331)". |
-| [`binary.py`](binary.py) | The same loops and cuts from the tree's own `free-breakfast` binary, both theories at every point (`perturbers = "uniform"` beside the default), beside the prototype's and #4354's energies, and `systems/fit.py`'s measure per theory. `results/binary/`, `results/fit/binary_*/`. See "From the binary (#4686)". |
+| [`binary.py`](binary.py) | The same loops and cuts from the tree's own `fbf` binary, both theories at every point (`perturbers = "uniform"` beside the default), beside the prototype's and #4354's energies, and `systems/fit.py`'s measure per theory. `results/binary/`, `results/fit/binary_*/`. See "From the binary (#4686)". |
 | [`scan.py`](scan.py) | LiF SA-2 CAS(2,2) from 4 to 14 bohr, both theories (`results/lif.csv`); the theories' per-class difference on the brute-force cases and LiF's end points (`results/classes.json`); and the uniform theory's cost per class (`results/cost.json`). Seconds to minutes on one thread. |
 
 ### `checks/`
@@ -464,7 +464,7 @@ the SA-CASSCF itself does not converge.
 
 ## From the binary (#4686)
 
-`binary.py` runs the tree's `free-breakfast` at #4354's point, then at every
+`binary.py` runs the tree's `fbf` at #4354's point, then at every
 point of both loops and both cuts, twice per point, each run under the
 card's lock:
 
@@ -476,7 +476,7 @@ card's lock:
 
 ```bash
 uv run --frozen --group tools python experimental/invariant_nevpt2/binary.py \
-    run --binary target/cuda/release/free-breakfast --runs RUNS_DIR
+    run --binary target/cuda/release/fbf --runs RUNS_DIR
 uv run --frozen --group tools python experimental/invariant_nevpt2/binary.py \
     report --runs RUNS_DIR
 ```

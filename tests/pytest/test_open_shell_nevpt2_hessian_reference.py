@@ -2,7 +2,7 @@
 the doublet's NEVPT2 Hessian references (#4157): the file's bytes pinned,
 the file held to its generator's schema, and every ladder recomputed from
 its recorded gradients and judged again, with the standard library alone.
-The generator runs the `free-breakfast` binary on a card, so no test here
+The generator runs the `fbf` binary on a card, so no test here
 reruns it.
 
 Per variant: the skew water cation of #3335's references, R0's weights

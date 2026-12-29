@@ -7,7 +7,7 @@ a page hold").
 ## The Hessians' unbudgeted heap row
 
 2026-12-22, main 012785d4e, the gfx1200 (HIP, one card, under its lock),
-a release `free-breakfast` with a throwaway mark at every step's start
+a release `fbf` with a throwaway mark at every step's start
 and end, every `HostPool::install` and every scope's open and close,
 each printing the live Rust heap's peak above the last mark. Skew H₂CO
 (`steps/tests/data/runs/h2co_skew_ccpvdz.xyz`) in cc-pVTZ /

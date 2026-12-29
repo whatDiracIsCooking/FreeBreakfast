@@ -6371,7 +6371,7 @@
    "data/basis/sto-3g.json",
    "steps/tests/data/nevpt2_hessian_light/h4_skew_sto3g.toml"
   ],
-  "hash": "4279d7642cf8ae21"
+  "hash": "a13ef965cbd5fedf"
  },
  "stencil": {
   "offsets": [

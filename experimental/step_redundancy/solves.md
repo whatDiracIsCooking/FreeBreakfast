@@ -120,7 +120,7 @@ this change.
 
 `perf` cannot sample on this box: no `perf` binary is installed,
 `kernel.perf_event_paranoid` is 4, and there is no root. In its place
-`threads.py record` read each `free-breakfast` thread's
+`threads.py record` read each `fbf` thread's
 `/proc/<pid>/task/<tid>/stat` every 20 ms beside the same two runs: it
 reads another process's files, so it interrupts nothing in the run. Its
 windows are the debug log's: a Z-vector from its solve's first line to

@@ -3,7 +3,7 @@
 //! the plain heap is asked for. A test binary installs it; the step
 //! wrapper watches each body and `write` and fails a step that made one
 //! allocation past [`RECORD_THRESHOLD`], and an execute's peak heap growth
-//! is the budget table's unbudgeted line. The `free-breakfast` binary
+//! is the budget table's unbudgeted line. The `fbf` binary
 //! installs it to measure alone ([`AllocationRecord::report_only`]).
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -97,7 +97,7 @@ impl AllocationRecord {
     /// allocation past [`RECORD_THRESHOLD`], and an execute's peak heap
     /// growth is still the table's unbudgeted line
     /// ([`Ledger::measure_execute`](crate::budget::Ledger::measure_execute)).
-    /// The `free-breakfast` binary calls it first thing, so a run past the
+    /// The `fbf` binary calls it first thing, so a run past the
     /// small-scratch policy the test tiers hold still finishes, its growth
     /// measured; [`watch`](Self::watch) reports as before. A step that
     /// makes 2 MiB on the plain heap, which fails a test binary's execute

@@ -54,7 +54,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 EXPERIMENT = HERE.parent
 REPO = EXPERIMENT.parents[1]
-BINARY = REPO / "target" / "release" / "free-breakfast"
+BINARY = REPO / "target" / "release" / "fbf"
 
 # CODATA 2018, the tree's (`fb_core::constants`).
 BOHR_ANGSTROM = 0.529177210903
@@ -115,7 +115,7 @@ def run(out: Path, name: str, body: str) -> Path:
     done = free_breakfast(config, d / "run.log")
     if done.returncode != 0:
         log = d / "run.log"
-        sys.exit(f"{name}: free-breakfast exited {done.returncode}; see {log}")
+        sys.exit(f"{name}: fbf exited {done.returncode}; see {log}")
     print(f"{name}: {time.monotonic() - start:.1f} s", flush=True)
     return result
 

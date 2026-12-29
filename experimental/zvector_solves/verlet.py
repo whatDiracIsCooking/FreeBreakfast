@@ -7,7 +7,7 @@ Usage (stdlib only, from the repository root)::
     python experimental/zvector_solves/verlet.py \
         --x0 x0.xyz --x1 x1.xyz --gradient gradient.npy --out x2.xyz [--dt-fs 0.5]
 
-Units: the xyz files are in Ångström; the gradient is `free-breakfast`'s
+Units: the xyz files are in Ångström; the gradient is `fbf`'s
 `gradient.npy`, n_atom × 3 in hartree/bohr, in the xyz's atom order; the
 masses are the tree's (`fb_core::constants::ISOTOPE_MASSES`, PySCF's common
 isotope masses, in daltons), times `ELECTRON_MASSES_PER_DALTON`; Δt is in

@@ -1,7 +1,7 @@
 # The SCF of fb-mcscf's nevpt2_hessian/h2nb_sto3g_sa2.json's H2N-B and its
 # SA-2 CASSCF(4e,3o) at equal weights, frontier, written into
 # h2nb_sto3g_sa2/ by
-#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2nb_sto3g_sa2.toml
+#   cargo run -p fb-steps --release --bin fbf -- steps/tests/data/runs/h2nb_sto3g_sa2.toml
 # (provenance.json beside it has the card and the revision).
 output = "h2nb_sto3g_sa2"
 [molecule]

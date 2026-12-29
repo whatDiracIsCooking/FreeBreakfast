@@ -103,7 +103,7 @@ From the repository root, on the host. Each point takes about 60 s of CPU.
         experimental/invariant_nevpt2/systems/ethylene_meci/cut/cut.py --tree RUNS
 
 `RUNS` holds the tree's `loop0.02_<p>.energy/` outputs. These are the
-`free-breakfast` runs of `../cas44/runs/` (chain `close0` → `close2` → the loop
+`fbf` runs of `../cas44/runs/` (chain `close0` → `close2` → the loop
 points, all with `input` carried). The cut sweep on the tree used a probe build
 of `mcscf/gpu/src/nevpt2/pc.rs`. That probe is not committed: `relative_cut`
 takes `max(…, FB_PROBE_FLOOR)`, and the Sir solve prints σ/σ₁.

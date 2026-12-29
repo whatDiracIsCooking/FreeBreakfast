@@ -37,7 +37,7 @@
 //! **The defaults.** [`contracted_shells`] at
 //! [`PRIMITIVE_CANDIDATE_THRESHOLD`] and [`CONTRACTION_THRESHOLD`], with no
 //! `max_l` and no `prune_l`, is the one per-element generator of the
-//! `*-acCD-6-6` sets: `tools/stamps`' `free-breakfast-accd` writes each
+//! `*-acCD-6-6` sets: `tools/stamps`' `fbf-accd` writes each
 //! committed set with it, so a carried orbital set's generated aux set is
 //! its committed one, shell for shell.
 //!
@@ -72,7 +72,7 @@
 //! | `cli.build_aux_shells(..., contract_threshold)`, unscreened | [`contracted_shells`], `--contract-threshold` named `contraction_threshold` |
 //! | `cli.THRESHOLD`, `cli.CONTRACT_THRESHOLD` (1e-7 and 1e-5) | [`PRIMITIVE_CANDIDATE_THRESHOLD`] and [`CONTRACTION_THRESHOLD`], both 1e-6, the `*-acCD-6-6` sets' setting |
 //! | `aux_set.py`'s `--max-l 6` | [`MAX_L`], the default cap, l = 8, read from the energy kernels' header |
-//! | `aux_set.aux_set`, every element of a document | `tools/stamps`' `free-breakfast-accd` |
+//! | `aux_set.aux_set`, every element of a document | `tools/stamps`' `fbf-accd` |
 //! | `contract.contract` | `contraction`, with `V` scaled to unit diagonal before its eigendecomposition and the sign fixed |
 //! | `contract._inverse_sqrt` (`numpy.linalg.eigh`), `numpy.linalg.svd` | `atomic_scf::svd`'s `jacobi_eigen` (the atomic SCF's) and `jacobi_svd` |
 //! | `--screen` (`eri_quartet.screen_pairs`, aCD) | not ported: it never shrank the contracted set and cost accuracy (`tools/atomic_cd/README.md`) |
@@ -197,7 +197,7 @@ pub fn uncontracted_shells(
 /// falls below `contraction_threshold` gives no shell.
 ///
 /// At the defaults this is the element's `*-acCD-6-6` set, the one
-/// `tools/stamps`' `free-breakfast-accd` writes, function for function
+/// `tools/stamps`' `fbf-accd` writes, function for function
 /// within 1e-8 in the Coulomb norm ([`coulomb_distance`]; the same bytes on
 /// the machine that wrote it):
 ///

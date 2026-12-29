@@ -2,7 +2,7 @@
 
     uv run python experimental/device_lambda/sizing.py [--binary B]
 
-Runs `free-breakfast <config> --budget-only` with no card visible
+Runs `fbf <config> --budget-only` with no card visible
 (`CUDA_VISIBLE_DEVICES=""`, so `Backing::Dry`: nothing allocated, nothing
 run) on the carried step's config for L-RSB
 (`../step_tolerances/carried_step.toml`) and decapentaene
@@ -308,7 +308,7 @@ def section(
 
     out = [f"### {title}", ""]
     out += [
-        f"The plan: `free-breakfast {source.relative_to(ROOT)} --budget-only`, "
+        f"The plan: `fbf {source.relative_to(ROOT)} --budget-only`, "
         f"memory budget {t['state']}; cards: {t['cards']}. "
         f"{n} AOs (= orbitals), {q} aux functions, {t['gpus']} GPU; the frame "
         f"{nc} core, {a} active, {nv} virtual; {k} seeds "
@@ -599,9 +599,7 @@ def acceptance(data: dict) -> list[str]:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument(
-        "--binary", default=str(ROOT / "target" / "release" / "free-breakfast")
-    )
+    p.add_argument("--binary", default=str(ROOT / "target" / "release" / "fbf"))
     p.add_argument(
         "--into", required=True, help="scratch directory for the staged configs"
     )
@@ -617,7 +615,7 @@ def main() -> None:
     head = [
         "# Λ and B on the device: sized against 80 and 96 GB",
         "",
-        "Written by `sizing.py` from the carried step's plan, `free-breakfast "
+        "Written by `sizing.py` from the carried step's plan, `fbf "
         "--budget-only` with no card (`README.md` says how). Bytes are the plan's "
         "printed cells (two decimals, `fb_core_gpu::budget::bytes`) or products of "
         "the counts it printed; none typed in. Card: none read; each cap is the "

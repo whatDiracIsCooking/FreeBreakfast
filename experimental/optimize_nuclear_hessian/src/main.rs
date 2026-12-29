@@ -1,5 +1,5 @@
 //! `harness RUN_DIR XYZ [options]`: the closed-shell DF-RHF Hessian's
-//! CPHF alone, on gpu0, from a `free-breakfast` run's files (the README's
+//! CPHF alone, on gpu0, from an `fbf` run's files (the README's
 //! "Harness").
 //!
 //! It reads the SCF's `orbitals.npy` and `orbital_energies.npy` (the files

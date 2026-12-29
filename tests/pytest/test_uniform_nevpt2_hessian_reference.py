@@ -4,7 +4,7 @@ held to its generator's schema, and every ladder recomputed from its
 recorded gradients and judged again, with the standard library alone.
 The generators (`dw_qd_nevpt2_hessian_reference.py --uniform`,
 `open_shell_nevpt2_hessian_reference.py --uniform`) run the
-`free-breakfast` binary on a card, so no test here reruns them.
+`fbf` binary on a card, so no test here reruns them.
 
 Per case: the uniform space, PC alone, every QD state K = 0, 1, 2 along
 six seeded orthonormal directions; R0's weights equal or the sech^2

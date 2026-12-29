@@ -2,7 +2,7 @@
 """Write the CASSCF cubic's end-to-end references
 (`docs/casscf_cubic.md`, "The bars": the total, each case, against
 these), Richardson central differences of this tree's own analytic
-DF-CASSCF Hessian, the `free-breakfast` binary's `[casscf]` with
+DF-CASSCF Hessian, the `fbf` binary's `[casscf]` with
 `[hessian]` at displaced geometries, the CASSCF reconverged from the
 SCF's orbitals at every one.
 
@@ -64,10 +64,10 @@ the stored `xyz` and `config` is held to first, within `epsilon`.
 Run on a card holding its lock, the binary built release against that
 backend's library, here CUDA's (the HIP build's: `hip`'s preset,
 `FB_RUST_BUILD_DIR=build-hip`, `--target-dir target/hip` and this
-script's `--binary target/hip/release/free-breakfast`):
+script's `--binary target/hip/release/fbf`):
 
     cmake --preset cuda && cmake --build --preset cuda
-    cargo build --release --locked -p fb-steps --bin free-breakfast
+    cargo build --release --locked -p fb-steps --bin fbf
     bash -c '. devtools/lib.sh && with_gpu_card cuda \\
         uv run --frozen --group tools python tools/emit/casscf_cubic_reference.py'
 
@@ -307,7 +307,7 @@ def inputs_hash(cases: dict) -> tuple[list[str], str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "--binary", type=pathlib.Path, default=ROOT / "target/release/free-breakfast"
+        "--binary", type=pathlib.Path, default=ROOT / "target/release/fbf"
     )
     parser.add_argument(
         "--time",

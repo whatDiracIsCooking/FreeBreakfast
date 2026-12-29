@@ -1,7 +1,7 @@
 """mcscf/gpu/tests/data/dw_qd_nevpt2/dw_qd_nevpt2.json, the dynamically
 weighted QD-NEVPT2 gradient's and coupling's references (#3310): the file
 held to its generator's schema and recorded checks with the standard
-library alone. The generator runs the `free-breakfast` binary on a card,
+library alone. The generator runs the `fbf` binary on a card,
 so no test here reruns it.
 
 Per beta: R0's weights are the sech^2 weights of its CASSCF energies, the

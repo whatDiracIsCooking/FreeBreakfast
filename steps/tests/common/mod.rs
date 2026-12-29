@@ -439,7 +439,7 @@ pub fn ccsd_gradient(case: &str, frozen: usize) -> Config {
 pub fn rewrite_command(case: &str) -> String {
     format!(
         "rm -r steps/tests/data/runs/{case} && cargo run --locked -p fb-steps --release --bin \
-         free-breakfast -- steps/tests/data/runs/{case}.toml"
+         fbf -- steps/tests/data/runs/{case}.toml"
     )
 }
 

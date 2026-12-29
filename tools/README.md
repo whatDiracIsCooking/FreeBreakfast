@@ -53,7 +53,7 @@ jkfit_from_pyscf.py
 atomic_cd/        The PySCF side of the acCD sets' checks: a BSE document's
                   shells as PySCF's (eri_quartet.basis_from_bse) and how
                   well an aux set fits (df_check). The generator is Rust
-                  now, tools/stamps' free-breakfast-accd; the Python one
+                  now, tools/stamps' fbf-accd; the Python one
                   was retired (#2141). atomic_cd/README.md has the measured
                   accuracy and the references.
 emit/one_electron_kernels.py, emit/coulomb_kernels.py, emit/exchange_kernels.py
@@ -74,7 +74,7 @@ emit/df_kernels.py and the *_gradient_kernels.py, *_hessian_kernels.py
                   cpp-final:src/integrals/ under the required --out-root.
                   Standard library only.
 scf_hard_cases.py
-                  Run the release free-breakfast binary over the SCF's paths
+                  Run the release fbf binary over the SCF's paths
                   (cdiis, ediis+cdiis, gdm, diis+gdm, trah, diis+trah,
                   cdiis with follow_instability) and the hard cases
                   (tests/data/'s water, benzene, gly10, stretched F2, N2
@@ -229,7 +229,7 @@ emit/dw_qd_nevpt2_derivative_reference.py
                   and couplings at beta = 3 and 10, and
                   nevpt2_gradient_open_shell/ (open_shell), the skew
                   water cation doublet's state-specific and QD ones.
-                  Drives the free-breakfast binary at six displaced
+                  Drives the fbf binary at six displaced
                   geometries along a random direction, so it holds the
                   card. Needs PySCF.
 emit/frozen_core_reference.py
@@ -307,7 +307,7 @@ emit/casscf_cubic_reference.py
                   references, the skew H2CO CAS(4,3) state-specific, at
                   unequal and equal weights and at dynamic weights, each
                   E^xyz along one seeded direction by a Richardson
-                  difference of the free-breakfast binary's analytic
+                  difference of the fbf binary's analytic
                   DF-CASSCF Hessian, reconverged at each point, with its
                   ratio check and bound. Needs the binary built and a GPU.
 emit/accd_reference.py
@@ -322,7 +322,7 @@ emit/accd_contraction_reference.py
 emit/accd_method.py
                   The retired Python acCD generator's method, which the two
                   above run: the independent implementation, not a
-                  generator (tools/stamps' free-breakfast-accd is).
+                  generator (tools/stamps' fbf-accd is).
 ```
 
 After bumping `deps/FelizJueves` or editing an `emit/*_kernels.py` that writes
@@ -363,7 +363,7 @@ orbital set or a BSE document's path, `bse_download.py`'s output among them
 (`data/aux_basis/README.md`, "Regenerating"):
 
 ```sh
-cargo run --release -p fb-tools-stamps --bin free-breakfast-accd -- \
+cargo run --release -p fb-tools-stamps --bin fbf-accd -- \
     cc-pVDZ cc-pVDZ-acCD-6-6 -o data/aux_basis/cc-pVDZ-acCD-6-6.json
 ```
 

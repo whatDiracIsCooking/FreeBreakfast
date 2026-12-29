@@ -14,7 +14,7 @@ order written:
 - `df_rhf`: PySCF's DF-RHF gradient (`df.grad.rhf`, auxbasis response on),
   total and each term, for H2O and NH4+ in cc-pVDZ / cc-pVDZ-JKFIT, a
   distorted H2O in the same, H2O in cc-pVTZ / cc-pVTZ-JKFIT and H2O in
-  cc-pVDZ / cc-pVDZ-acCD-6-6 (the set `free-breakfast-accd` writes, so
+  cc-pVDZ / cc-pVDZ-acCD-6-6 (the set `fbf-accd` writes, so
   regenerate this after regenerating it), and a skew ZnH2 in cc-pVTZ /
   cc-pVTZ-acCD-6-6, the first case with g orbitals (on Zn) and aux shells
   at l = 7 and 8 (Zn's in that set).

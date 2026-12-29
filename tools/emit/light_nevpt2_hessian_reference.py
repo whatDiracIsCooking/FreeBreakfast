@@ -63,10 +63,10 @@ Run on one CUDA card holding its lock, the binary built release:
 
     cmake --preset cuda && cmake --build --preset cuda
     FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked \\
-        --target-dir target/cuda -p fb-steps --bin free-breakfast
+        --target-dir target/cuda -p fb-steps --bin fbf
     OMP_NUM_THREADS=16 uv run --frozen --group tools python \\
         tools/emit/light_nevpt2_hessian_reference.py \\
-        --binary target/cuda/release/free-breakfast
+        --binary target/cuda/release/fbf
 
 `--time` times R0 and one displaced point of each case and writes nothing;
 `--runs DIR` keeps each run's output there and reuses one already there.
@@ -592,7 +592,7 @@ def case_file(runner: Runner, name: str, case: dict) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "--binary", type=pathlib.Path, default=ROOT / "target/release/free-breakfast"
+        "--binary", type=pathlib.Path, default=ROOT / "target/release/fbf"
     )
     parser.add_argument("--runs", type=pathlib.Path, help="keep and reuse the runs")
     parser.add_argument(

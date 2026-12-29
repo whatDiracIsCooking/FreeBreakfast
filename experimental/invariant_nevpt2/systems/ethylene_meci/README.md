@@ -3,7 +3,7 @@
 This directory checks the conventional PC-QD-NEVPT2 at a real conical intersection
 of its reference states. The reference is ethylene's DF-SA3-CASSCF/cc-pVDZ, with
 cc-pVDZ-JKFIT and three singlets at equal weights. Every energy here was computed
-by this tree's `free-breakfast` binary. All runs used one release build at
+by this tree's `fbf` binary. All runs used one release build at
 c30739dbb, CUDA, on one RTX 3080 (driver 580.126.20), in a single locked session
 (`run_all.sh`).
 
@@ -95,7 +95,7 @@ The plots are `plots/cut{g,h}.svg` and `cas44/plots/cut{g,h}.svg`.
 
 ## How it was run
 
-Every point is one `free-breakfast` run of `[nevpt2] contraction = "pc"`,
+Every point is one `fbf` run of `[nevpt2] contraction = "pc"`,
 `quasi_degenerate = true` and `frozen_core = false`, over `[casscf] nroots = 3`.
 The weights are equal (the default), with `conv_tol_grad = 1e-8`. The CASSCF
 starts from the intersection point's own CASSCF (`[casscf] start = "input"`,
@@ -106,7 +106,7 @@ the 3080, and the whole set took two minutes.
 
 ```bash
 cmake --preset cuda && cmake --build --preset cuda -j 8
-FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked -j 8 -p fb-steps --bin free-breakfast
+FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked -j 8 -p fb-steps --bin fbf
 bash -c 'source devtools/lib.sh && with_gpu_card cuda \
     experimental/invariant_nevpt2/systems/ethylene_meci/run_all.sh'
 ```

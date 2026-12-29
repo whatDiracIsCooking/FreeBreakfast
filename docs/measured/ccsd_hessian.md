@@ -51,8 +51,8 @@ terms = true
 
 ```bash
 FB_RUST_BUILD_DIR=$PWD/build-cuda CARGO_TARGET_DIR=$PWD/target/cuda-release \
-  cargo build --locked --release -p fb-steps --bin free-breakfast
-B=$PWD/target/cuda-release/release/free-breakfast
+  cargo build --locked --release -p fb-steps --bin fbf
+B=$PWD/target/cuda-release/release/fbf
 source devtools/config.sh && source devtools/lib.sh
 $B benzene.toml --budget-only            # the bytes
 with_gpu_card cuda $B benzene.toml

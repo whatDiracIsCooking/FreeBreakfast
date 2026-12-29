@@ -6,7 +6,7 @@ append-only and not spec ([`documentation.md`](../documentation.md),
 
 ## What a run measured
 
-2026-12-23, one run a case of the CUDA release `free-breakfast` binary
+2026-12-23, one run a case of the CUDA release `fbf` binary
 built at 5097e8f39, under the card's lock with no other process on the
 card. The examples ran as committed, in a copy of `examples/`; the
 decapentaene configs are below. `[resources]` and `[eri]` are the
@@ -31,21 +31,21 @@ command the one named.
 
 | Case; commit, card, command | Execute | `casscf`; `casscf_response` | `df_hessian`; `casscf_hessian_response` | `df_cubic`, k = 3 | `casscf_cubic_response`: z^x and k = 2, 1, 0 | `casscf_cubic_roots` | `cubic` |
 |---|---|---|---|---|---|---|---|
-| Water, one root; 5097e8f39, GH200 480GB, `free-breakfast examples/casscf_cubic.toml` | 3.6 s | 0.08 s; — | 1.11 s; 0.18 s | 0.92 s | 1.22 s | — | 4 ms |
-| Skew water, (0.7, 0.3), root 1; 5097e8f39, GH200 480GB, `free-breakfast examples/casscf_sa_cubic.toml` | 17.0 s | 0.57 s; 0.14 s | 1.20 s; 0.76 s | 1.13 s | 13.10 s | — | 4 ms |
-| Skew water, (0.4, 0.4, 0.2), root 0; 5097e8f39, GH200 480GB, `free-breakfast examples/casscf_sa_equal_cubic.toml` | 17.1 s | 0.11 s; 0.07 s | 1.20 s; 0.56 s | 1.12 s | 13.96 s | — | 4 ms |
-| Skew water, β = 3, root 0; 5097e8f39, GH200 480GB, `free-breakfast examples/casscf_dw_cubic.toml` | 28.9 s | 0.80 s; 0.25 s | 1.20 s; 0.83 s | 1.13 s | 12.88 s | 11.73 s | 4 ms |
-| Decapentaene, one root, the cubic; 5097e8f39, GH200 480GB, `free-breakfast decapentaene_cubic.toml` | 2392.6 s | 0.53 s; — | 4.95 s; 5.93 s | 26.33 s | 2354.46 s | — | 4 ms |
-| Decapentaene, one root, the Hessian; 5097e8f39, GH200 480GB, `free-breakfast decapentaene_hessian.toml` | 11.6 s | 0.53 s; — | 4.88 s; 5.89 s | — | — | — | — |
+| Water, one root; 5097e8f39, GH200 480GB, `fbf examples/casscf_cubic.toml` | 3.6 s | 0.08 s; — | 1.11 s; 0.18 s | 0.92 s | 1.22 s | — | 4 ms |
+| Skew water, (0.7, 0.3), root 1; 5097e8f39, GH200 480GB, `fbf examples/casscf_sa_cubic.toml` | 17.0 s | 0.57 s; 0.14 s | 1.20 s; 0.76 s | 1.13 s | 13.10 s | — | 4 ms |
+| Skew water, (0.4, 0.4, 0.2), root 0; 5097e8f39, GH200 480GB, `fbf examples/casscf_sa_equal_cubic.toml` | 17.1 s | 0.11 s; 0.07 s | 1.20 s; 0.56 s | 1.12 s | 13.96 s | — | 4 ms |
+| Skew water, β = 3, root 0; 5097e8f39, GH200 480GB, `fbf examples/casscf_dw_cubic.toml` | 28.9 s | 0.80 s; 0.25 s | 1.20 s; 0.83 s | 1.13 s | 12.88 s | 11.73 s | 4 ms |
+| Decapentaene, one root, the cubic; 5097e8f39, GH200 480GB, `fbf decapentaene_cubic.toml` | 2392.6 s | 0.53 s; — | 4.95 s; 5.93 s | 26.33 s | 2354.46 s | — | 4 ms |
+| Decapentaene, one root, the Hessian; 5097e8f39, GH200 480GB, `fbf decapentaene_hessian.toml` | 11.6 s | 0.53 s; — | 4.88 s; 5.89 s | — | — | — | — |
 
 | Case; commit, card, command | Device charge | Step scratch on gpu0, device: `df_cubic`; `casscf_cubic_response`; `casscf_cubic_roots`; packed | Process peak |
 |---|---|---|---|
-| Water, one root; 5097e8f39, GH200 480GB, `free-breakfast examples/casscf_cubic.toml` | 137.35 MiB | 7.22 MiB; 7.94 MiB; —; 7.94 MiB | 3558 MiB |
-| Skew water, (0.7, 0.3), root 1; 5097e8f39, GH200 480GB, `free-breakfast examples/casscf_sa_cubic.toml` | 142.13 MiB | 11.94 MiB; 12.71 MiB; —; 12.71 MiB | 3564 MiB |
-| Skew water, (0.4, 0.4, 0.2), root 0; 5097e8f39, GH200 480GB, `free-breakfast examples/casscf_sa_equal_cubic.toml` | 148.89 MiB | 11.94 MiB; 19.47 MiB; —; 19.47 MiB | 3570 MiB |
-| Skew water, β = 3, root 0; 5097e8f39, GH200 480GB, `free-breakfast examples/casscf_dw_cubic.toml` | 183.42 MiB | 11.94 MiB; 12.71 MiB; 54.00 MiB; 54.00 MiB | 3606 MiB |
-| Decapentaene, one root, the cubic; 5097e8f39, GH200 480GB, `free-breakfast decapentaene_cubic.toml` | 27.55 GiB | 26.27 GiB; 3.92 GiB; —; 26.27 GiB | 32750 MiB |
-| Decapentaene, one root, the Hessian; 5097e8f39, GH200 480GB, `free-breakfast decapentaene_hessian.toml` | 4.13 GiB | —; —; —; 2.85 GiB (`df_hessian`) | 8064 MiB |
+| Water, one root; 5097e8f39, GH200 480GB, `fbf examples/casscf_cubic.toml` | 137.35 MiB | 7.22 MiB; 7.94 MiB; —; 7.94 MiB | 3558 MiB |
+| Skew water, (0.7, 0.3), root 1; 5097e8f39, GH200 480GB, `fbf examples/casscf_sa_cubic.toml` | 142.13 MiB | 11.94 MiB; 12.71 MiB; —; 12.71 MiB | 3564 MiB |
+| Skew water, (0.4, 0.4, 0.2), root 0; 5097e8f39, GH200 480GB, `fbf examples/casscf_sa_equal_cubic.toml` | 148.89 MiB | 11.94 MiB; 19.47 MiB; —; 19.47 MiB | 3570 MiB |
+| Skew water, β = 3, root 0; 5097e8f39, GH200 480GB, `fbf examples/casscf_dw_cubic.toml` | 183.42 MiB | 11.94 MiB; 12.71 MiB; 54.00 MiB; 54.00 MiB | 3606 MiB |
+| Decapentaene, one root, the cubic; 5097e8f39, GH200 480GB, `fbf decapentaene_cubic.toml` | 27.55 GiB | 26.27 GiB; 3.92 GiB; —; 26.27 GiB | 32750 MiB |
+| Decapentaene, one root, the Hessian; 5097e8f39, GH200 480GB, `fbf decapentaene_hessian.toml` | 4.13 GiB | —; —; —; 2.85 GiB (`df_hessian`) | 8064 MiB |
 
 What the peak holds past the charge, 3.4 GiB on water, is the context,
 the handles and the derivative and cubic kernels' stack, which
@@ -84,7 +84,7 @@ Where the time goes:
 rotated densities' two-factor walk beside it (#5943): the push gate's
 `casscf_sa_cubic_device` case, LiH at 3.2 bohr, STO-3G /
 def2-universal-JKFIT (6 AOs), SA-2 CAS(2,2) at (0.7, 0.3), root 1, run
-once by the debug `free-breakfast` binary at `log_level = "debug"`,
+once by the debug `fbf` binary at `log_level = "debug"`,
 under the card's lock, and once under `nsys profile -t cuda`.
 
 | | 8b39bfe0d | two-factor walk |

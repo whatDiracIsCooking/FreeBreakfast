@@ -20,7 +20,7 @@
     ]
   },
   "inputs": {
-    "tests/data/nevpt2_cubic/directional.json": "22b98ee3f633ac8c5000643b4f6f7167bedf1c0b41bd603a89bb9ebb7600dfad",
+    "tests/data/nevpt2_cubic/directional.json": "69796ed67f46dcf733c90a3164f2b3f3ed40cb52618e9c5202bc6dbc935c921b",
     "tests/data/nevpt2_cubic_point/doublet_point.json": "9287fcbc5aabfcfa4a6cd6adc49e0b0c2deb678bf99c294df635c8e0c4c4b82c",
     "tests/data/nevpt2_cubic_point/doublet_skeleton_adjoint_pc.npy": "58091b3b9fd4335de74a7a53d35ea57f408741b4a8c8e019c43480b62f73f807",
     "tests/data/nevpt2_cubic_point/doublet_skeleton_adjoint_sc.npy": "4a66e5b8c085b07cf39434a6ae34b17876a8689bfcaa9d5c3b7b7e7267885769",

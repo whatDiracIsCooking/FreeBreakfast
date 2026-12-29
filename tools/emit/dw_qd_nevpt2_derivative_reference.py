@@ -40,7 +40,7 @@ differences of this tree's own energy (docs/nevpt2_gradient.md): per case
   CASSCF gap ~3e-7 Eh), `gradient` alone. The uniform space is PC's, so
   each point is one PC run, no SC.
 
-**The runs.** The `free-breakfast` binary at R0 and at R0 + k h d, k = -4,
+**The runs.** The `fbf` binary at R0 and at R0 + k h d, k = -4,
 -2, -1, 1, 2, 4, unscreened (`[eri] schwarz_threshold = 0`, so no shell
 pair enters or leaves between points), the CASSCF converged to
 ||g|| < 1e-10 (`CONV_TOL_GRAD`; PSB3's 5e-10, `PSB3_TOL_GRAD`, past which
@@ -127,7 +127,7 @@ Run on one card holding its locks (CUDA for the sets; the fixed point on
 either backend), the binary built release:
 
     cmake --preset cuda && cmake --build --preset cuda
-    cargo build --release --locked -p fb-steps --bin free-breakfast
+    cargo build --release --locked -p fb-steps --bin fbf
     OMP_NUM_THREADS=6 uv run --frozen --group tools python \\
         tools/emit/dw_qd_nevpt2_derivative_reference.py \\
         [--case <case> | --fixed-point]
@@ -799,7 +799,7 @@ def fixed_point(runner: Runner, case: dict, atoms: list) -> None:
     doc = {
         "description": (
             "R0's converged dynamically weighted CASSCF of dw_qd_nevpt2.json "
-            "at beta, from this tree's own `free-breakfast` run (its SC config "
+            "at beta, from this tree's own `fbf` run (its SC config "
             "there): the orbitals C, n_ao x n_mo in the tree's AO order, and the "
             "roots, a CI vector of the full determinant space (alpha strings "
             "major) a column, '<f8' Fortran-order .npy beside this file; the "
@@ -866,7 +866,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--case", choices=sorted(CASES), default="dw")
     parser.add_argument(
-        "--binary", type=pathlib.Path, default=ROOT / "target/release/free-breakfast"
+        "--binary", type=pathlib.Path, default=ROOT / "target/release/fbf"
     )
     parser.add_argument("--runs", type=pathlib.Path, help="keep and reuse the runs")
     parser.add_argument("--variant", help="run one variant's points alone, by dir")

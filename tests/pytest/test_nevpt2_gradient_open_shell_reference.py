@@ -3,7 +3,7 @@ nevpt2_gradient_open_shell.json, the open-shell doublet's NEVPT2 gradient
 references (#3761): the file held to its generator's schema and recorded
 checks with the standard library alone. The generator
 (`tools/emit/dw_qd_nevpt2_derivative_reference.py --case open_shell`) runs
-the `free-breakfast` binary on a card, so no test here reruns it.
+the `fbf` binary on a card, so no test here reruns it.
 
 The skew water cation of `qd_nevpt2_open_shell.json`'s
 `h2o_skew_cation_sto3g_sa3`, CAS(5,4) at N_alpha = 3, N_beta = 2: SS over

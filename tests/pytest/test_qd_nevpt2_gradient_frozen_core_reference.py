@@ -2,7 +2,7 @@
 the frozen-core QD-NEVPT2 gradient's reference (#3794): the file held to its
 generator's schema and recorded checks with the standard library alone. The
 generator (`tools/emit/dw_qd_nevpt2_derivative_reference.py --case
-frozen_core`) runs the `free-breakfast` binary on a card, so no test here
+frozen_core`) runs the `fbf` binary on a card, so no test here
 reruns it.
 
 The skew H2CO SA-3 of `qd_nevpt2.json`'s `h2co_skew_ccpvdz_sa3`, CAS(4,3),

@@ -3,7 +3,7 @@
 ## Running one
 
 A calculation is one TOML config, and `examples/` holds one for each
-calculation the `free-breakfast` binary can run. Each opens with a comment
+calculation the `fbf` binary can run. Each opens with a comment
 saying what it computes and which files it writes, and carries its keys with
 their defaults and what each one does. `fb-steps`' tests plan every one of
 them, and run `rhf.toml` and `qd_nevpt2_dw_nac.toml` on the push gate and the
@@ -11,7 +11,7 @@ rest in the nightly ([`testing.md`](testing.md), "Levels: how much of the DAG
 a test covers").
 
 ```sh
-cargo run -p fb-steps --release --bin free-breakfast -- examples/<config>.toml
+cargo run -p fb-steps --release --bin fbf -- examples/<config>.toml
 ```
 
 A run writes its files into `fbf_output`, beside the config.

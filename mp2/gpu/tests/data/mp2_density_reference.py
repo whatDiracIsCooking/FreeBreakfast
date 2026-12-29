@@ -17,7 +17,7 @@ The arrays are not PySCF's: this script writes a config for each case
 into a scratch directory, `[mp2]` with `[gradient]` and
 `[mp2_response] write = true`, runs the tree's own binary on it
 
-    cargo run --locked -p fb-steps --release --bin free-breakfast -- <config>
+    cargo run --locked -p fb-steps --release --bin fbf -- <config>
 
 and copies the SCF step's two files and the response step's z
 (`docs/step_files.md`, "What each step writes") into this directory under
@@ -136,7 +136,7 @@ BINARY = [
     "fb-steps",
     "--release",
     "--bin",
-    "free-breakfast",
+    "fbf",
     "--",
 ]
 

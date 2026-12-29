@@ -52,12 +52,12 @@ the gfx1200, in short holds, with a release build at 27c1c461d.
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \
         experimental/invariant_nevpt2/systems/ethylene_meci/solutions/solutions.py \
         loop0.02_03 <tree run output dir> <out dir>
-    free-breakfast <out dir>/from_pyscf.toml   # loop0.02_03.energy.toml with
+    fbf <out dir>/from_pyscf.toml   # loop0.02_03.energy.toml with
         # input = "pyscf_start", conv_tol_grad = 1e-10
-    free-breakfast default.toml                # loop0.02_03.energy.toml with no
+    fbf default.toml                # loop0.02_03.energy.toml with no
         # input and no start, conv_tol_grad = 1e-10
 
-The tree run output directory is the `free-breakfast` output of
+The tree run output directory is the `fbf` output of
 `../cas44/runs/loop0.02_03.energy.toml`, after its chain. The natural orbitals'
 RHF characters (the table's last column) come from projecting each solution's
 SA natural orbitals on the RHF's canonical orbitals.

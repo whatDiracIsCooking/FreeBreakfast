@@ -231,7 +231,7 @@ the Z-vectors' as state 0's, state 1's and the coupling's products:
 
 ## Running it
 
-After the CMake build with preset `hip` and a release `free-breakfast` in
+After the CMake build with preset `hip` and a release `fbf` in
 `target/hip`:
 
 ```bash

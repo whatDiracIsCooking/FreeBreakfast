@@ -4,7 +4,7 @@ beside the state-specific default (#4686).
 
 The geometries are #4354's (`systems/psb3_meci/geoms/`), the theory and its
 host answer `artifact.py`'s (`results/<set>.csv`). Every point is two
-`free-breakfast` runs, in turn, each under the card's lock
+`fbf` runs, in turn, each under the card's lock
 (`devtools/lib.sh`'s `with_gpu_card`):
 
 - `<label>.ss`: DF-SA3-CASSCF(6,6)/cc-pVDZ over cc-pVDZ-JKFIT, charge +1,
@@ -18,7 +18,7 @@ host answer `artifact.py`'s (`results/<set>.csv`). Every point is two
 Subcommands, run from the repository root:
 
     uv run --frozen --group tools python experimental/invariant_nevpt2/binary.py \\
-        run --binary target/cuda/release/free-breakfast --runs DIR [--only SET ...]
+        run --binary target/cuda/release/fbf --runs DIR [--only SET ...]
     ... binary.py report --runs DIR
 
 - `run`: the seed, then every point of each set (default all four), skipping

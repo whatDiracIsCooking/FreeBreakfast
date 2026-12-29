@@ -223,9 +223,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     if args.system:
         workstation().cmd_run(args)
         return
-    binary = Path(
-        args.binary or ROOT / "target" / "release" / "free-breakfast"
-    ).resolve()
+    binary = Path(args.binary or ROOT / "target" / "release" / "fbf").resolve()
     RUNS.mkdir(exist_ok=True)
     if not (RUNS / "converged").exists():
         run_one(binary, HERE / "converged.toml", RUNS / "converged.log")
@@ -3129,7 +3127,7 @@ no prototype issue is filed."""
 
 SOLVES_THREADS = """`perf` cannot sample on this box: no `perf` binary is installed,
 `kernel.perf_event_paranoid` is 4, and there is no root. In its place
-`threads.py record` read each `free-breakfast` thread's
+`threads.py record` read each `fbf` thread's
 `/proc/<pid>/task/<tid>/stat` every 20 ms beside the same two runs: it
 reads another process's files, so it interrupts nothing in the run. Its
 windows are the debug log's: a Z-vector from its solve's first line to
@@ -3183,8 +3181,8 @@ def main() -> None:
     run = sub.add_parser("run", help="run the path, the step and its two references")
     run.add_argument(
         "--binary",
-        help="default target/release/free-breakfast, or with --system the "
-        "card's target/<card>/release/free-breakfast",
+        help="default target/release/fbf, or with --system the "
+        "card's target/<card>/release/fbf",
     )
     run.add_argument("--system", choices=STAND_INS, help="a workstation stand-in")
     run.add_argument("--card", choices=("cuda", "hip"), default="cuda")

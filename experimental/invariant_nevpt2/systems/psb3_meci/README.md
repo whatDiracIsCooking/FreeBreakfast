@@ -8,7 +8,7 @@ is PSB3, penta-2,4-dieniminium (charge +1), near its CASSCF intersection (Park
 
 The reference is DF-SA3-CASSCF(6,6)/cc-pVDZ with cc-pVDZ-JKFIT, over the π space,
 with three singlets at equal weights. Every energy here is from this tree's
-`free-breakfast` binary: one release build at ce5649b05, HIP, on one AMD Radeon
+`fbf` binary: one release build at ce5649b05, HIP, on one AMD Radeon
 RX 9060 XT (gfx1200). The method and the driver are #4332's
 (`../ethylene_meci/driver.py --system psb3`).
 
@@ -113,7 +113,7 @@ active space (the six frontier orbitals of the SCF) is the π space here, so no
 
 ## How it was run
 
-Every point is one `free-breakfast` run: `[nevpt2] contraction = "pc"`,
+Every point is one `fbf` run: `[nevpt2] contraction = "pc"`,
 `quasi_degenerate = true` and `frozen_core = false`, over `[casscf] nroots = 3`
 at equal weights, with `conv_tol_grad = 1e-8`. Each CASSCF starts from the
 point's own (`[casscf] start = "input"`).
@@ -128,7 +128,7 @@ The whole set ran in short holds of the card's lock, one per command of
 
 ```bash
 cmake --preset hip && cmake --build --preset hip -j 8
-FB_RUST_BUILD_DIR=$PWD/build-hip cargo build --release --locked -j 8 -p fb-steps --bin free-breakfast
+FB_RUST_BUILD_DIR=$PWD/build-hip cargo build --release --locked -j 8 -p fb-steps --bin fbf
 experimental/invariant_nevpt2/systems/psb3_meci/run_all.sh
 ```
 

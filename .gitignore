@@ -31,7 +31,7 @@ compile_commands.json
 # --- Run artifacts ---------------------------------------------------------
 # devtools/test.py writes timestamped run logs here.
 .slow-tier-reports/
-# free-breakfast's default output directory (-o), for a run from the repo.
+# fbf's default output directory (-o), for a run from the repo.
 fbf_output/
 # examples/hexs_ground.toml's output, examples/hexs.toml's input.
 /examples/hexs_ground/

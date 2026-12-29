@@ -284,7 +284,7 @@ each.
 ## Every example on one card
 
 2026-12-29 (#5259), one run of each NEVPT2 cubic example with the CUDA
-release `free-breakfast` binary on one RTX 3080 (sm_86, 10 GB), each
+release `fbf` binary on one RTX 3080 (sm_86, 10 GB), each
 under the card's lock with no other process on the card, other builds
 on the box during some. The binary is 8de869ffb's but for the last column, the
 dynamically weighted PC-QD example, which is 9927e55ca's, the commit that

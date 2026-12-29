@@ -1,7 +1,7 @@
 """The retired Python acCD generator's method, kept as the independent
 implementation `fb_stamps::accd`'s two references are computed with
 (`accd_reference.py`, the uncontracted pivots; `accd_contraction_reference.py`,
-the contraction). It is no generator: `tools/stamps`' `free-breakfast-accd`
+the contraction). It is no generator: `tools/stamps`' `fbf-accd`
 writes `data/aux_basis/`'s acCD sets (#2141). What it was, a command line
 and a set writer around this, lives at the tag `cpp-final:tools/atomic_cd`.
 

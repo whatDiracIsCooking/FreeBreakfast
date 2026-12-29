@@ -128,7 +128,7 @@ fn contraction_matches_the_scaled_reference() {
 }
 
 /// Each committed acCD set and its orbital set: `data/aux_basis/README.md`'s
-/// commands, `free-breakfast-accd` at its defaults.
+/// commands, `fbf-accd` at its defaults.
 const COMMITTED_SETS: [(&str, &str); 12] = [
     ("cc-pVDZ-acCD-6-6", "cc-pVDZ"),
     ("cc-pVTZ-acCD-6-6", "cc-pVTZ"),
@@ -145,7 +145,7 @@ const COMMITTED_SETS: [(&str, &str); 12] = [
 ];
 
 /// Every element of every committed acCD set is [`contracted_shells`] at the
-/// defaults, the generator `free-breakfast-accd` wrote it with: per
+/// defaults, the generator `fbf-accd` wrote it with: per
 /// (element, l) the committed function count, every exponent within 1e-12
 /// relative and every function within 1e-8 of the committed one in the
 /// Coulomb norm, [`contraction_matches_the_scaled_reference`]'s bar and by

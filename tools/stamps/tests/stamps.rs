@@ -1,4 +1,4 @@
-//! `free-breakfast-sad-stamps` run as a process (tier 3: it links no
+//! `fbf-sad-stamps` run as a process (tier 3: it links no
 //! library): its STO-3G stamps against the committed `data/sad/STO-3G/`,
 //! element by element, and its refusals, each its kind's pinned exit code and a
 //! message naming the cause, with no panic and nothing written.
@@ -33,12 +33,12 @@ fn workdir(name: &str) -> PathBuf {
     dir
 }
 
-/// `free-breakfast-sad-stamps <args>`, its output printed.
+/// `fbf-sad-stamps <args>`, its output printed.
 fn stamps(args: &[&str]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast-sad-stamps"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fbf-sad-stamps"))
         .args(args)
         .output()
-        .expect("free-breakfast-sad-stamps starts");
+        .expect("fbf-sad-stamps starts");
     println!("{}", String::from_utf8_lossy(&out.stdout));
     eprintln!("{}", String::from_utf8_lossy(&out.stderr));
     out

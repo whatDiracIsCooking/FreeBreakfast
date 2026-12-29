@@ -1,6 +1,6 @@
 # Λ and B on the device: sized against 80 and 96 GB
 
-Written by `sizing.py` from the carried step's plan, `free-breakfast --budget-only` with no card (`README.md` says how). Bytes are the plan's printed cells (two decimals, `fb_core_gpu::budget::bytes`) or products of the counts it printed; none typed in. Card: none read; each cap is the defaulted rule's, at an 80 GB card as this box's H100 PCIe (x86) reads (81559 MiB) and at a 96 GiB one.
+Written by `sizing.py` from the carried step's plan, `fbf --budget-only` with no card (`README.md` says how). Bytes are the plan's printed cells (two decimals, `fb_core_gpu::budget::bytes`) or products of the counts it printed; none typed in. Card: none read; each cap is the defaulted rule's, at an 80 GB card as this box's H100 PCIe (x86) reads (81559 MiB) and at a 96 GiB one.
 
 ## The verdict
 
@@ -19,7 +19,7 @@ Acceptance:
 
 ### L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT
 
-The plan: `free-breakfast experimental/step_tolerances/carried_step.toml --budget-only`, memory budget accepted; cards: none read, a defaulted device cap none and a solver work buffer 0. 530 AOs (= orbitals), 2578 aux functions, 1 GPU; the frame 87 core, 12 active, 431 virtual; 3 seeds (`[gradient] roots` and `[nac]`), tile cap 256 MiB.
+The plan: `fbf experimental/step_tolerances/carried_step.toml --budget-only`, memory budget accepted; cards: none read, a defaulted device cap none and a solver work buffer 0. 530 AOs (= orbitals), 2578 aux functions, 1 GPU; the frame 87 core, 12 active, 431 virtual; 3 seeds (`[gradient] roots` and `[nac]`), tile cap 256 MiB.
 
 #### The tensors
 
@@ -107,7 +107,7 @@ The order a card that cannot hold every claim gives them up in, fewest seconds s
 
 ### Decapentaene π SA(2)-CAS(10,10), cc-pVDZ / cc-pVDZ-JKFIT
 
-The plan: `free-breakfast experimental/step_redundancy/step.toml --budget-only`, memory budget accepted; cards: none read, a defaulted device cap none and a solver work buffer 0. 200 AOs (= orbitals), 976 aux functions, 1 GPU; the frame 31 core, 10 active, 159 virtual; 3 seeds (`[gradient] roots` and `[nac]`), tile cap 256 MiB.
+The plan: `fbf experimental/step_redundancy/step.toml --budget-only`, memory budget accepted; cards: none read, a defaulted device cap none and a solver work buffer 0. 200 AOs (= orbitals), 976 aux functions, 1 GPU; the frame 31 core, 10 active, 159 virtual; 3 seeds (`[gradient] roots` and `[nac]`), tile cap 256 MiB.
 
 #### The tensors
 

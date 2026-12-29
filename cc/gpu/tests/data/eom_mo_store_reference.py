@@ -32,7 +32,7 @@ cc-pVDZ-JKFIT, `[eri] schwarz_threshold = 0`), its `orbitals.npy` and
 normalisation) and `eps`, with the SCF loaded, `[ccsd]` planning the MO
 store and `[mo_store] write = true`:
 
-    cargo run --locked -p fb-steps --bin free-breakfast -- <config>
+    cargo run --locked -p fb-steps --bin fbf -- <config>
 
 and this script copies its three blocks, as written (`docs/step_files.md`,
 "What each step writes"), into this directory:
@@ -93,7 +93,7 @@ COMMAND = (
     "CUDA_VISIBLE_DEVICES=<k> uv run --frozen "
     "python cc/gpu/tests/data/eom_mo_store_reference.py"
 )
-BINARY = ["cargo", "run", "--locked", "-p", "fb-steps", "--bin", "free-breakfast", "--"]
+BINARY = ["cargo", "run", "--locked", "-p", "fb-steps", "--bin", "fbf", "--"]
 
 
 def config(

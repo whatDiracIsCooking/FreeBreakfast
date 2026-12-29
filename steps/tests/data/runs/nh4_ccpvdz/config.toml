@@ -1,5 +1,5 @@
 # The SCF of gradient.json's nh4_ccpvdz, written into nh4_ccpvdz/ by
-#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/nh4_ccpvdz.toml
+#   cargo run -p fb-steps --release --bin fbf -- steps/tests/data/runs/nh4_ccpvdz.toml
 # (provenance.json beside it has the card and the revision).
 output = "nh4_ccpvdz"
 [molecule]

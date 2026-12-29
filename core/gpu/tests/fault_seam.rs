@@ -4,7 +4,7 @@
 //! seam symbol exactly when it compiles fb-core-gpu under `cfg(test)`,
 //! which only this crate's own test targets do, or with `test-support`.
 //! This test holds the second: in the build of every workspace member
-//! without its dev-dependencies, the `free-breakfast` binary's release
+//! without its dev-dependencies, the `fbf` binary's release
 //! build among them, nothing turns `test-support` on. It reads
 //! `cargo tree`'s feature graph, and runs no device.
 

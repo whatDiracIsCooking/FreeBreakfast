@@ -3,7 +3,7 @@
 
 The source of `docs/measured/scf.md`'s hard-case table (#2425): for
 each case and each path, a config is written under ``--out``, the
-``free-breakfast`` binary runs it, and the row is read back from the run's
+``fbf`` binary runs it, and the row is read back from the run's
 own files: the turns (``scf.json``'s ``iterations``, the Fock builds), its
 ``jk_passes``, the loop's wall time (off the log's stamps, from the
 guess's factor to convergence), the converged energy and the stability
@@ -19,7 +19,7 @@ every ``[scf]`` key at its default but the path's. ``--sweep`` runs
 instead of the paths, the thresholds' calibration. One card, one run at a
 time; the release binary first:
 
-    cargo build --locked --release -p fb-steps --bin free-breakfast
+    cargo build --locked --release -p fb-steps --bin fbf
     tools/scf_hard_cases.py --out .temp/hard_cases
     tools/scf_hard_cases.py --out .temp/sweep --cases f2,ethylene \\
         --sweep 1e-4:1e-1,1e-5:1e-1,1e-4:1
@@ -230,8 +230,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--binary",
         type=Path,
-        default=ROOT / "target" / "release" / "free-breakfast",
-        help="the free-breakfast binary (default: the release build)",
+        default=ROOT / "target" / "release" / "fbf",
+        help="the fbf binary (default: the release build)",
     )
     parser.add_argument("--cases", default=",".join(CASES), help="comma-separated")
     parser.add_argument("--paths", default=",".join(PATHS), help="comma-separated")

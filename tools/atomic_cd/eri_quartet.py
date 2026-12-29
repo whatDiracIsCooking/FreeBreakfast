@@ -81,7 +81,7 @@ class PackedSymmetric:
 
 def basis_from_bse(document: dict, element: str) -> list:
     """One element's electron shells out of a Basis Set Exchange document --
-    the same shape ``free-breakfast-accd`` writes, or
+    the same shape ``fbf-accd`` writes, or
     ``basis_set_exchange.get_basis()`` returns -- converted to PySCF's own
     internal basis format (see module docstring's BASIS INPUT section),
     directly usable as `basis` above.

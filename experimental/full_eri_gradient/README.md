@@ -224,7 +224,7 @@ kernel time is 1.36 to 1.5 times A's.
 
 Benzene in cc-pVDZ (114 AOs, 6,555 packed pairs), the reference's
 density, its atoms. The gradient is `examples/two_electron.rs` at 1 GiB,
-the best budget of each layout below. The slab build is `free-breakfast`
+the best budget of each layout below. The slab build is `fbf`
 with `[eri] mode = "conventional"` and `schwarz_threshold = 0`, its
 `eri` step's `run` from `timing.json`: `G` built whole and resident, in
 two row batches.

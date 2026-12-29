@@ -24,7 +24,7 @@ the DF-ROHF, STO-3G over cc-pVDZ-JKFIT, SC and PC.
   state-specific gradients; the third root shares the second's irrep and
   couples to it by ~2e-3 Eh, as #3335's references take it.
 
-**The runs** are `stencil`'s: the `free-breakfast` binary unscreened, the
+**The runs** are `stencil`'s: the `fbf` binary unscreened, the
 CASSCF to ||g|| < CONV_TOL_GRAD, every Z-vector to RESPONSE_TOLERANCE
 (1e-11, `stencil`'s 3e-12 out of the solve's reach here); at
 each point the first quantity's run is the whole chain, its CASSCF
@@ -62,10 +62,10 @@ Run on one CUDA card holding its lock, the binary built release:
 
     cmake --preset cuda && cmake --build --preset cuda
     FB_RUST_BUILD_DIR=$PWD/build-cuda cargo build --release --locked \\
-        --target-dir target/cuda -p fb-steps --bin free-breakfast
+        --target-dir target/cuda -p fb-steps --bin fbf
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/open_shell_nevpt2_hessian_reference.py \\
-        --binary target/cuda/release/free-breakfast
+        --binary target/cuda/release/fbf
 
 **The uniform space** (`--uniform`, #4882; docs/nevpt2.md, "The uniform
 perturber space") writes nevpt2_hessian_uniform/h2o_skew_cation_sto3g_sa3.json
@@ -83,7 +83,7 @@ anything is written. No frozen core: the Hessian refuses it.
 
     OMP_NUM_THREADS=6 uv run --frozen --group tools python \\
         tools/emit/open_shell_nevpt2_hessian_reference.py --uniform \\
-        --binary target/cuda/release/free-breakfast
+        --binary target/cuda/release/fbf
 
 `--time` times R0 and one displaced point's runs and writes nothing;
 `--runs DIR` keeps each run's output there and reuses one already there.
@@ -592,7 +592,7 @@ def variant_case(runner: Runner, name: str, atoms, variants=VARIANTS) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "--binary", type=pathlib.Path, default=ROOT / "target/release/free-breakfast"
+        "--binary", type=pathlib.Path, default=ROOT / "target/release/fbf"
     )
     parser.add_argument("--runs", type=pathlib.Path, help="keep and reuse the runs")
     parser.add_argument(

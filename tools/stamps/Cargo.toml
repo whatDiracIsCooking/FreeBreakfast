@@ -1,6 +1,6 @@
 [package]
 name = "fb-tools-stamps"
-description = "tools/stamps: free-breakfast-sad-stamps and free-breakfast-accd, the generators of data/sad/'s baked SAD densities and data/aux_basis/'s acCD sets"
+description = "tools/stamps: fbf-sad-stamps and fbf-accd, the generators of data/sad/'s baked SAD densities and data/aux_basis/'s acCD sets"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -9,11 +9,11 @@ publish.workspace = true
 workspace = true
 
 [[bin]]
-name = "free-breakfast-sad-stamps"
+name = "fbf-sad-stamps"
 path = "src/main.rs"
 
 [[bin]]
-name = "free-breakfast-accd"
+name = "fbf-accd"
 path = "src/accd.rs"
 
 # fb-io links the stamps in, but the generator never reads them: it calls

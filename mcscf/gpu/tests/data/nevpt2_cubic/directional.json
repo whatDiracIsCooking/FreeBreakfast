@@ -2807,11 +2807,11 @@
       "data/basis/cc-pVDZ.json",
       "data/aux_basis/cc-pVDZ-JKFIT.json"
     ],
-    "hash": "801b0d7f4c81eaa6"
+    "hash": "29b7a0ab092e1ede"
   },
   "provenance": {
     "card": "NVIDIA GH200 480GB",
-    "command": "bash -c '. devtools/lib.sh && with_gpu_card cuda uv run --frozen --group tools python tools/emit/nevpt2_cubic_reference.py --binary target/cuda/release/free-breakfast'",
+    "command": "bash -c '. devtools/lib.sh && with_gpu_card cuda uv run --frozen --group tools python tools/emit/nevpt2_cubic_reference.py --binary target/cuda/release/fbf'",
     "revision": "d8051d9f9ce8",
     "seconds": 1376.7
   }
