@@ -15,8 +15,8 @@ use fb_ci::rdm::{Parity, rdm3_adjoint_scratch_len, rdm3_scratch_len};
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::StringSet;
 use fb_core_gpu::budget::Layout;
+use fb_mrpt::integrals::{Counts, streamed_scratch};
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::integrals::{Counts, streamed_scratch};
 use fb_mrpt::nevpt2::{qd_adjoint, zc};
 
 /// The caps the declarations are held at: the default and an override.

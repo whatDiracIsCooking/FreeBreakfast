@@ -81,7 +81,7 @@ use fb_mrpt::caspt2::{
     Canonical, Shift, Space, average_dm1, block_diagonal, fock, fock_host_len, fock_scratch,
     model_dm1, model_dm1_len, model_fock, rotation,
 };
-use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::integrals::Counts;
 
 use crate::caspt2_classes_device::{blocks_match, uncoupled_energies_match};
 use crate::caspt2_fixture::{

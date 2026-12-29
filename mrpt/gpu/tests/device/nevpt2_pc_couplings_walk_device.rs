@@ -26,13 +26,13 @@ use common::qd_point::{Bars, OnCard, Point, RDMS, bar_buffers, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
-use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{
     self, class_couplings_walk, matrices_len, pc_effective_hamiltonian_adjoint,
     pc_effective_hamiltonian_adjoint_scratch,
 };
-use fb_mrpt::nevpt2::sc::{Batch, Class};
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 
 /// The case.

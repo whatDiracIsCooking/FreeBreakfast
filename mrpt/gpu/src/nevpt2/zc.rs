@@ -117,7 +117,7 @@ pub struct Multipliers {
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::zc::multipliers;
 ///
 /// // Two core orbitals, one active, no virtual.
@@ -202,7 +202,7 @@ pub fn multipliers(
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::zc::adjoint_scratch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
@@ -1012,7 +1012,7 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::zc::{adjoint_batched_scratch, adjoint_scratch};
 ///
 /// let set = StringSet::new(4, 2).unwrap();

@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::intermediates`' off-root derivatives on GPU 0 (tier
+//! `fb_mrpt::intermediates`' off-root derivatives on GPU 0 (tier
 //! 4): `make_transition_tangent` and `make_transition_adjoint` over each
 //! class's chain, the intermediates its uniform solve builds of a pair,
 //! the Dyall block K^(I,J) last but Si's (`pc`'s "The uniform solve"), at
@@ -29,7 +29,7 @@
 
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut, split_at_mut};
-use fb_mrpt::nevpt2::intermediates::{
+use fb_mrpt::intermediates::{
     Intermediate as I, make_transition, make_transition_adjoint, make_transition_tangent,
     transition_derivative_scratch,
 };

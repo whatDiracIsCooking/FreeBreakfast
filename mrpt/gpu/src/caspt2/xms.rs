@@ -60,10 +60,11 @@ use fb_core_gpu::turn_read;
 
 use super::classes::{fill_rows, front_len, rows_len, rows_scratch, zeros_len};
 use super::{CLASSES, Canonical, Inputs, Solution, Space};
-use crate::nevpt2::integrals::Counts;
+use crate::class::{self, Batch, Class};
+use crate::integrals::Counts;
 use crate::nevpt2::pc;
 use crate::nevpt2::qd::{heff as heff_eigen, pc_effective_hamiltonian};
-use crate::nevpt2::sc::{Batch, Class, EnergyInputs};
+use crate::nevpt2::sc::EnergyInputs;
 use fb_core::primitives::triangle_len;
 use fb_core_gpu::device::{OP_N, OP_T};
 
@@ -312,7 +313,7 @@ where
 /// ```
 /// use fb_ci::rdm::Parity;
 /// use fb_mrpt::caspt2::{Space, couplings_scratch};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let space = Space { counts: Counts { aux: 10, core: 2, act: 2, virt: 3 }, frozen: 0 };
 /// let (device, pinned) = couplings_scratch(&space, 4, Parity::None, 64).unwrap();
@@ -404,7 +405,7 @@ where
     }
     let largest = CLASSES
         .iter()
-        .map(|&k| pc::sizes(k, &c).0)
+        .map(|&k| class::sizes(k, &c).0)
         .max()
         .unwrap_or(1);
     let lwork = syevd_lwork(1..=largest, |k| gpu.syevd_lwork(k))?;
@@ -519,10 +520,10 @@ fn ket(solution: &Solution, c: &Counts) -> pc::ClassEnergies {
         let s = &solution.classes[k];
         let class = s.class;
         let x = &solution.amplitudes[s.at..s.at + s.len];
-        let (d, extent) = pc::sizes(class, c);
+        let (d, extent) = class::sizes(class, c);
         let (u, g) = match &s.paired {
             _ if class == Class::Sijrs => (Vec::new(), Vec::new()),
-            _ if s.len == 0 => (vec![0.0; d], vec![0.0; pc::tuples(class, c, extent)]),
+            _ if s.len == 0 => (vec![0.0; d], vec![0.0; class::tuples(class, c, extent)]),
             Some(pm) => {
                 let plus = pm.pairs(0) * pm.lambda[0].len();
                 let w = pm.to_tuples([&x[..plus], &x[plus..]]);

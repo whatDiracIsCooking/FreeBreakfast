@@ -55,13 +55,14 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_io::npy::read_npy;
-use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::pc::ClassEnergy;
 use fb_mrpt::nevpt2::pc_adjoint::{
     Held, adjoint_scratch, class_energy_adjoint, class_energy_walk, matrices_len,
 };
 use fb_mrpt::nevpt2::pc_hvp::{class_energy_hvp, hvp_scratch};
-use fb_mrpt::nevpt2::sc::{Batch, Class, EnergyInputs};
+use fb_mrpt::nevpt2::sc::EnergyInputs;
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 
 const TEST: &str = "nevpt2_pc_hvp_device";

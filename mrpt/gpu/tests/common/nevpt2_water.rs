@@ -15,8 +15,8 @@ use fb_core_gpu::testing::upload_at;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::integrals::Counts;
 
 pub use fb_mcscf::testing::water::*;
 
@@ -53,7 +53,7 @@ pub enum Contraction {
 }
 
 /// Every walk at its whole extent.
-pub const BATCH: fb_mrpt::nevpt2::sc::Batch = fb_mrpt::nevpt2::sc::Batch::Width(0);
+pub const BATCH: fb_mrpt::class::Batch = fb_mrpt::class::Batch::Width(0);
 /// PC's floor at this point, of S's largest eigenvalue: 1e-5, not the
 /// energy's round-off cut. Three classes' metrics carry near-null modes,
 /// 1e-7 to 2e-6 of their largest, which a move of the root lifts linearly:
@@ -941,8 +941,9 @@ impl QdMoved {
         b_rows: &[f64],
         (c, roots): (&[f64], &[f64]),
     ) -> Result<Vec<f64>> {
+        use fb_mrpt::class::Class;
         use fb_mrpt::nevpt2::qd_adjoint;
-        use fb_mrpt::nevpt2::sc::{Class, perturbers, transition_norms};
+        use fb_mrpt::nevpt2::sc::{perturbers, transition_norms};
         let f = s.functional();
         let (m, q) = (f.n_mo(), f.counts.aux);
         let (dim, nr) = (s.dim(), self.roots);

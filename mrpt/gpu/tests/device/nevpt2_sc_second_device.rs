@@ -56,8 +56,9 @@ use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::GpuResources;
-use fb_mrpt::nevpt2::integrals::Counts;
-use fb_mrpt::nevpt2::sc::{Batch, Class, ClassEnergy};
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::Counts;
+use fb_mrpt::nevpt2::sc::ClassEnergy;
 use fb_mrpt::nevpt2::sc_second::{class_energy_second, second_scratch};
 
 use super::nevpt2_sc_hvp_device::{

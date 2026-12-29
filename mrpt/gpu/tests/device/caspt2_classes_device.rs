@@ -58,8 +58,8 @@ use fb_mrpt::caspt2::Inputs;
 use fb_mrpt::caspt2::classes::{
     Paired, block_scratch, class_block, class_energy, class_scratch, paired,
 };
+use fb_mrpt::class::{Batch, Class};
 use fb_mrpt::nevpt2::pc::ClassEnergy;
-use fb_mrpt::nevpt2::sc::{Batch, Class};
 
 use crate::caspt2_fixture::{CASES, Case, OnCard, ledger, read, relabel};
 use crate::nevpt2_reference::npy;

@@ -65,8 +65,8 @@ use fb_mrpt::caspt2::{
     Canonical, Inputs, Refilling, Shift, average_dm1, block_diagonal, fock, fock_host_len,
     fock_scratch, model_fock, rotation,
 };
+use fb_mrpt::class::{Batch, Class};
 use fb_mrpt::nevpt2::pc::ClassEnergy;
-use fb_mrpt::nevpt2::sc::{Batch, Class};
 
 use crate::caspt2_classes_device::{blocks_match, uncoupled_energies_match};
 use crate::caspt2_fixture::{

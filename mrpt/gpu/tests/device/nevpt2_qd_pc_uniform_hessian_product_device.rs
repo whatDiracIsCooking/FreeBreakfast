@@ -60,19 +60,19 @@ use fb_core::error_handling::Result;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mrpt::nevpt2::hessian_product::{
     product_len, qd_pc_uniform_hessian_product, qd_pc_uniform_hessian_product_pool,
     qd_pc_uniform_hessian_product_scratch,
 };
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{HeldPool, uniform_adjoint_scratch};
 use fb_mrpt::nevpt2::qd_adjoint::{
     QdAdjoint, active_hamiltonian, arrays_len, builders, pc_effective_hamiltonian_uniform_adjoint,
     qd_adjoint_uniform_streamed, streamed_lens, uniform_streamed_scratch,
 };
-use fb_mrpt::nevpt2::sc::{Batch, Class};
 use fb_mrpt::nevpt2::zc;
 
 use crate::common::qd_point::{case_dir, ledger, must};
@@ -524,7 +524,7 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
      -> Result<(Vec<pc::ClassEnergies>, Gradient)> {
         let (dev, pinned) =
             uniform_streamed_scratch(&f, n, (n_det, Parity::None), (walk_dev, walk_pinned))?;
-        let slot = fb_mrpt::nevpt2::integrals::streamed_scratch(&counts, f.tile_bytes);
+        let slot = fb_mrpt::integrals::streamed_scratch(&counts, f.tile_bytes);
         let (qa, qb) = streamed_lens(&f, n);
         let at_dev: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, 0, stream, x).unwrap());
         let mut b_end = Some(budget.pinned::<f64>(0, bq));

@@ -2,14 +2,10 @@
 //! over the SCF's `EriManager` and its aux set, on gpu0: the port of
 //! `cpp-final:src/nevpt2`, `docs/nevpt2/nevpt2.tex` its derivation.
 //!
-//! - **The integrals** ([`integrals`]): the MO blocks of the fitted B
-//!   that the classes read, the active `h2e`, and the ten external
-//!   four-index slabs, each built over a batch of its batch axis so no
-//!   whole external block need exist.
-//! - **The intermediates** ([`intermediates`]): the strongly contracted
-//!   classes' RDM-only blocks, each the C++'s einsum strings lowered onto
-//!   `fb_recipes::einsum`'s pairwise contraction, its slice-adds permutes
-//!   into a strided block.
+//! Its integrals and intermediates are the crate's
+//! ([`crate::integrals`], [`crate::intermediates`]), CASPT2's too, and
+//! its classes [`crate::class`]'s.
+//!
 //! - **Strongly contracted NEVPT2** ([`sc`]): a state's inputs, and its
 //!   eight classes and their total, each walked over its slabs in batches,
 //!   a given width or the widest its scratch holds, and finished on the
@@ -134,8 +130,6 @@ pub mod hessian;
 pub mod hessian_product;
 pub mod hessian_share;
 pub mod hessian_tangents;
-pub mod integrals;
-pub mod intermediates;
 pub mod lagrangian;
 pub mod nac;
 pub mod pc;

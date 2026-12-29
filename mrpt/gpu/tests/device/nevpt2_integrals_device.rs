@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::integrals`' `h2e` and ten slabs on GPU 0 (tier 4),
+//! `fb_mrpt::integrals`' `h2e` and ten slabs on GPU 0 (tier 4),
 //! from each `nevpt2/` case's golden B blocks
 //! (`mcscf/gpu/tests/data/README.md`, "`nevpt2/`"), B_vc the host's swap
 //! of B_cv:
@@ -30,7 +30,7 @@ use fb_core_gpu::budget::Ledger;
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::testing::{download, upload};
 use fb_io::npy::read_npy;
-use fb_mrpt::nevpt2::integrals::{Counts, ExtBlock, MoBlocks, h2e, h2e_scratch, slab};
+use fb_mrpt::integrals::{Counts, ExtBlock, MoBlocks, h2e, h2e_scratch, slab};
 
 /// Every case of `nevpt2/`.
 const CASES: [&str; 5] = [

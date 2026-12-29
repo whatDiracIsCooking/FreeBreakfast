@@ -16,6 +16,7 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span, widest};
 use fb_integrals::df_eri::EriDims;
 
+use crate::class::Batch;
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::cubic::one_root;
 use crate::nevpt2::cubic_product::{pc_cubic_product_scratch, sc_cubic_product_scratch};
@@ -24,7 +25,6 @@ use crate::nevpt2::cubic_response::z_share::z_share_scratch;
 use crate::nevpt2::hessian_product::{
     pc_hessian_product_scratch, product_len, sc_hessian_product_scratch,
 };
-use crate::nevpt2::sc::Batch;
 use crate::nevpt2::zc;
 use crate::nevpt2::{pc_adjoint, sc_adjoint};
 use fb_mcscf::adjoint_xy;

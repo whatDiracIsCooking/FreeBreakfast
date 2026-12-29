@@ -165,9 +165,9 @@ use super::adjoint::{
     BUILDS, Built, Field, From, Functional, Shape, Space, builders, capped, cut, read, split,
     tile_of,
 };
-use super::intermediates::{einsum, einsum_scratch, quadratic, reversed_f3, reversed_f3_scratch};
 use super::qd_adjoint::{self, QdBuilt, off_diagonal, own_len, traces};
 use super::sc_adjoint::transition_len;
+use crate::intermediates::{einsum, einsum_scratch, quadratic, reversed_f3, reversed_f3_scratch};
 
 use Field as F;
 
@@ -299,7 +299,7 @@ impl Functional {
     ///
     /// ```
     /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -326,7 +326,7 @@ impl Functional {
     ///
     /// ```
     /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -1570,7 +1570,7 @@ pub fn builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_adjoint::arrays_len;
 /// use fb_mrpt::nevpt2::tangent::qd_outputs_len;
 ///
@@ -1595,7 +1595,7 @@ pub fn qd_outputs_len(f: &Functional, roots: usize) -> usize {
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::tangent::{qd_outputs_len, qd_uniform_outputs_len};
 ///
 /// let f = Functional {

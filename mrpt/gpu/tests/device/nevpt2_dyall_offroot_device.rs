@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::intermediates::make_transition`'s Dyall blocks
+//! `fb_mrpt::intermediates::make_transition`'s Dyall blocks
 //! K^(I,J) = ⟨I|μ† [H_act, ν]|J⟩ on GPU 0 (tier 4), against
 //! `dyall_offroot/`'s plain inner products in the active space
 //! (`mcscf/gpu/tests/data/README.md`, its `dyall_offroot/` row):
@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut};
-use fb_mrpt::nevpt2::intermediates::{Intermediate as I, make, make_transition};
+use fb_mrpt::intermediates::{Intermediate as I, make, make_transition};
 use fb_mrpt::nevpt2::sc::EnergyInputs;
 
 use crate::common::qd_point::{ledger, must};

@@ -89,7 +89,7 @@
 //! under one row): from B's pinned owner in one copy where its rows of Y
 //! are one aux row apart ([`BHost::Owned`]), else gathered into the
 //! pinned end first; a run whose rows all lie in B's corners store on gpu0
-//! ([`super::adjoint::BPieces`]) is copied from it there instead. The gemm
+//! ([`crate::nevpt2::adjoint::BPieces`]) is copied from it there instead. The gemm
 //! then writes C's block of rows and columns at C's leading dimension, or
 //! adds the bars' share of them through the [`LambdaTarget`], at
 //! `beta = 1`.
@@ -197,7 +197,7 @@ impl Counts {
     /// Each block's length in doubles: `n_aux n_x n_y`.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
     /// let lens = counts.lens();
@@ -260,7 +260,7 @@ impl<T> MoBlocks<T> {
 ///
 /// ```
 /// use fb_core_gpu::budget::DeviceBuf;
-/// use fb_mrpt::nevpt2::integrals::{BlockSource, MoBlocks};
+/// use fb_mrpt::integrals::{BlockSource, MoBlocks};
 ///
 /// fn walk(_: &impl BlockSource) {}
 /// fn resident(blocks: &MoBlocks<DeviceBuf<f64>>) {
@@ -382,7 +382,7 @@ struct Stage<'a, H> {
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
-/// use fb_mrpt::nevpt2::integrals::{Counts, streamed_scratch};
+/// use fb_mrpt::integrals::{Counts, streamed_scratch};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// assert_eq!(streamed_scratch(&counts, TILE_BYTES), counts.lens().cv);
@@ -397,7 +397,7 @@ pub fn streamed_scratch(counts: &Counts, cap: usize) -> usize {
     let whole = counts.lens().cv;
     let row = counts.aux * nc.max(nv);
     // Aux rows of which two, one a slot, are under the cap.
-    let half = super::adjoint::rows(cap, 2 * counts.aux, nc * nv) * counts.aux;
+    let half = crate::nevpt2::adjoint::rows(cap, 2 * counts.aux, nc * nv) * counts.aux;
     whole.min(half.max(row)).max(row)
 }
 
@@ -447,11 +447,11 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
     }
 
     /// The source with B's corners store on gpu0 beside its host blocks
-    /// ([`super::adjoint::BPieces`]' first piece): a run whose rows all lie
+    /// ([`crate::nevpt2::adjoint::BPieces`]' first piece): a run whose rows all lie
     /// in it is copied from it on gpu0, the same doubles the host route
     /// uploads; any other takes the host route.
     #[must_use]
-    pub(super) fn with_corners(self, corners: Option<Part<'a, f64>>) -> Self {
+    pub(crate) fn with_corners(self, corners: Option<Part<'a, f64>>) -> Self {
         self.stage.borrow_mut().corners = corners;
         self
     }
@@ -679,7 +679,7 @@ use seat::Mo;
 ///
 /// ```
 /// use fb_core_gpu::budget::DeviceBuf;
-/// use fb_mrpt::nevpt2::integrals::{LambdaTarget, MoBlocks};
+/// use fb_mrpt::integrals::{LambdaTarget, MoBlocks};
 ///
 /// fn onto(_: impl LambdaTarget) {}
 /// fn both(lambda: &mut DeviceBuf<f64>, bars: &mut MoBlocks<DeviceBuf<f64>>) {
@@ -788,7 +788,7 @@ impl<T: LambdaTarget> LambdaTarget for &mut T {
 /// piece it is the all-host Λ, a `&mut [f64]`'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::LambdaRows;
+/// use fb_mrpt::integrals::LambdaRows;
 ///
 /// let mut host = [0.0; 8];
 /// let lambda = LambdaRows::from(&mut host[..]);
@@ -834,7 +834,7 @@ impl<'a> LambdaRows<'a> {
     }
 
     /// The same Λ, reborrowed.
-    pub(super) fn reborrow(&mut self) -> LambdaRows<'_> {
+    pub(crate) fn reborrow(&mut self) -> LambdaRows<'_> {
         let [d0, d1] = &mut self.device;
         LambdaRows {
             device: [d0.as_mut().map(whole_mut), d1.as_mut().map(whole_mut)],
@@ -843,7 +843,7 @@ impl<'a> LambdaRows<'a> {
     }
 
     /// The rows on gpu0 of `row` doubles each, `k1 + k2`.
-    pub(super) fn on_device(&self, row: usize) -> usize {
+    pub(crate) fn on_device(&self, row: usize) -> usize {
         self.device
             .iter()
             .flatten()
@@ -853,7 +853,7 @@ impl<'a> LambdaRows<'a> {
     }
 
     /// Device piece `j`'s rows of `row` doubles, and the piece.
-    pub(super) fn piece(
+    pub(crate) fn piece(
         &mut self,
         j: usize,
         row: usize,
@@ -870,12 +870,12 @@ impl<'a> LambdaRows<'a> {
 
     /// The host Λ, the whole of its length: only its rows past
     /// [`Self::on_device`]'s are Λ's.
-    pub(super) fn host(&mut self) -> &mut [f64] {
+    pub(crate) fn host(&mut self) -> &mut [f64] {
         self.host
     }
 
     /// Λ to read: each device piece and the host.
-    pub(super) fn read(&self) -> ([Option<Part<'_, f64>>; 2], &[f64]) {
+    pub(crate) fn read(&self) -> ([Option<Part<'_, f64>>; 2], &[f64]) {
         let [d0, d1] = &self.device;
         ([d0.as_ref().map(whole), d1.as_ref().map(whole)], self.host)
     }
@@ -885,7 +885,7 @@ impl<'a> LambdaRows<'a> {
     ///
     /// # Errors
     /// A zero's failure.
-    pub(super) fn zero(&mut self, gpu: &GpuResources, row: usize) -> Status {
+    pub(crate) fn zero(&mut self, gpu: &GpuResources, row: usize) -> Status {
         for d in self.device.iter_mut().flatten() {
             gpu.stream().zero(d)?;
         }
@@ -904,7 +904,7 @@ impl<'a> LambdaRows<'a> {
     /// # Errors
     /// `InvalidConfig` for an end away or under the host rows' run; a
     /// permute's or a read's failure.
-    pub(super) fn add_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    pub(crate) fn add_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut self,
         gpu: &GpuResources,
         (m, q): (usize, usize),
@@ -987,7 +987,7 @@ fn whole<'s>(d: &'s PartMut<'_, f64>) -> Part<'s, f64> {
 }
 
 /// The rows two runs share.
-pub(super) fn meet(a: &Range<usize>, b: &Range<usize>) -> Range<usize> {
+pub(crate) fn meet(a: &Range<usize>, b: &Range<usize>) -> Range<usize> {
     let start = a.start.max(b.start);
     start..a.end.min(b.end).max(start)
 }
@@ -1015,7 +1015,7 @@ pub(super) fn meet(a: &Range<usize>, b: &Range<usize>) -> Range<usize> {
 ///
 /// ```
 /// use fb_core_gpu::budget::PinnedBuf;
-/// use fb_mrpt::nevpt2::integrals::{LambdaTarget, StreamedBars};
+/// use fb_mrpt::integrals::{LambdaTarget, StreamedBars};
 ///
 /// fn onto(_: impl LambdaTarget) {}
 /// fn walk(bars: &mut StreamedBars<'_, PinnedBuf<f64>>) {
@@ -1352,7 +1352,7 @@ impl ExtBlock {
     /// X's pair. 0, but Si's and Sij's 2 and SrsiT's 1.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::integrals::ExtBlock;
+    /// use fb_mrpt::integrals::ExtBlock;
     ///
     /// assert_eq!(ExtBlock::Sr.batch_axis(), 0);
     /// assert_eq!(ExtBlock::SrsiT.batch_axis(), 1);
@@ -1368,7 +1368,7 @@ impl ExtBlock {
     /// same with its [`Self::batch_axis`] the batch's length.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::integrals::{Counts, ExtBlock};
+    /// use fb_mrpt::integrals::{Counts, ExtBlock};
     ///
     /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
     /// assert_eq!(ExtBlock::Sijr.shape(&counts), [4, 3, 2, 2]);
@@ -1385,7 +1385,7 @@ impl ExtBlock {
     /// slab.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::integrals::{Counts, ExtBlock};
+    /// use fb_mrpt::integrals::{Counts, ExtBlock};
     ///
     /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
     /// assert_eq!(ExtBlock::Sr.scratch(&counts, 2), 2 * 3 * 3 * 3);

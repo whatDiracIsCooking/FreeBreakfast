@@ -344,8 +344,6 @@ use super::adjoint::{
     BUILDS, Built, Dims, Field, From, Functional, Shape, Term, cut, put, read, read_write,
     sc_adjoint, symmetrize, tile_of, whole,
 };
-use super::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
-use super::pc::{shares, sizes, tuples};
 use super::pc_adjoint::{
     Held, HeldPool, Pooled, Report as Lender, class_couplings_walk_pooled, matrices_len,
     pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len, uniform_adjoint_scratch,
@@ -365,7 +363,7 @@ use super::qd_hvp::{
     pc_effective_hamiltonian_uniform_lifts_scratch, sc_effective_hamiltonian_hvp_pool,
     sc_effective_hamiltonian_hvp_pooled, sc_effective_hamiltonian_hvp_scratch,
 };
-use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs};
+use super::sc::{ClassEnergies, ClassEnergy, EnergyInputs};
 use super::sc_adjoint::{
     EnergyBars, Seed, class_energies_adjoint, class_energies_adjoint_scratch, einsum_adjoint,
     joined, reverse as sc_reverse, sc_effective_hamiltonian_adjoint_scratch,
@@ -379,6 +377,8 @@ use super::tangent::{
 };
 use super::zc;
 use super::{pc, pc_adjoint, pc_hvp, sc_hvp};
+use crate::class::{Batch, Class, shares, sizes, tuples};
+use crate::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
 
 use Field as F;
 
@@ -409,7 +409,7 @@ impl Functional {
     ///
     /// ```
     /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -475,7 +475,8 @@ impl Functional {
 /// # use fb_ci::strings::DeviceStringSet;
 /// # use fb_mrpt::nevpt2::adjoint::Functional;
 /// # use fb_mrpt::nevpt2::hessian_product::adjoint_tangent;
-/// # use fb_mrpt::nevpt2::sc::{Batch, ClassEnergies};
+/// # use fb_mrpt::class::Batch;
+/// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::class_energies_adjoint;
 /// # use fb_mrpt::nevpt2::sc_hvp::{EmptyReport, class_energies_hvp_partnered};
 /// # #[allow(clippy::too_many_arguments)]
@@ -1229,7 +1230,7 @@ fn qd_held_len(s: &Shape, roots: usize, n_det: usize) -> usize {
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian_product::qd_adjoint_tangent_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional {
 ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -1304,7 +1305,8 @@ pub fn qd_adjoint_tangent_scratch(
 /// # use fb_mrpt::nevpt2::hessian_product::qd_adjoint_tangent;
 /// # use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 /// # use fb_mrpt::nevpt2::qd_hvp::{QdEmptyReport, sc_effective_hamiltonian_hvp_partnered};
-/// # use fb_mrpt::nevpt2::sc::{Batch, ClassEnergies};
+/// # use fb_mrpt::class::Batch;
+/// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint;
 /// # #[allow(clippy::too_many_arguments)]
 /// # fn run(
@@ -2302,7 +2304,7 @@ const UNIFORM_WHO: &str = "nevpt2::qd_uniform_adjoint_tangent";
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian_product::qd_uniform_adjoint_tangent_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional {
 ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -3111,7 +3113,7 @@ fn qd_roots_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// use fb_core_gpu::budget::Layout;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian_product::phi_tangent_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::zc::adjoint_scratch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
@@ -3215,7 +3217,7 @@ pub fn phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// use fb_core_gpu::budget::Layout;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian_product::{phi_tangent_scratch, qd_phi_tangent_scratch};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -3506,7 +3508,7 @@ const UNIT: f64 = 1e-10;
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian_product::product_len;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// assert_eq!(product_len(&f, 36), 3 * 121 + 10 * 121 + 36);
@@ -3547,8 +3549,8 @@ pub struct ScHessianProduct {
 /// use fb_core_gpu::budget::Layout;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian_product::{phi_tangent_scratch, sc_hessian_product_scratch};
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -4113,8 +4115,8 @@ const QD_SC_WHO: &str = "nevpt2::qd_sc_hessian_product";
 /// use fb_core_gpu::budget::Layout;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian_product::{qd_sc_hessian_product_scratch, sc_hessian_product_scratch};
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -5006,8 +5008,8 @@ fn qd_pc_product_work(
 /// use fb_core_gpu::budget::Layout;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian_product::{pc_hessian_product_scratch, qd_pc_hessian_product_scratch};
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -5704,8 +5706,8 @@ fn qd_uniform_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
 /// use fb_mrpt::nevpt2::hessian_product::{
 ///     qd_pc_hessian_product_scratch, qd_pc_uniform_hessian_product_scratch,
 /// };
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -5750,7 +5752,7 @@ pub fn qd_pc_uniform_hessian_product_scratch(
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian_product::qd_pc_uniform_hessian_product_pool;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_hvp_pool;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -6494,8 +6496,8 @@ fn pc_product_work(
 /// use fb_core_gpu::budget::Layout;
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian_product::{pc_hessian_product_scratch, phi_tangent_scratch};
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -6533,7 +6535,7 @@ pub fn pc_hessian_product_scratch(
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_pool;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_pool;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -6567,7 +6569,7 @@ pub fn qd_sc_hessian_product_pool(counts: &Counts, roots: usize) -> impl Iterato
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian_product::pc_hessian_product_pool;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
 /// // Seven classes with a solve, per root four slabs and three of rows

@@ -174,15 +174,14 @@ use fb_core_gpu::device::{
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{Counts, MoBlocks};
 use super::qd::eight;
-use super::sc::{
-    Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, perturbers, walked,
-};
+use super::sc::{ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, perturbers, walked};
 use super::sc_adjoint::{
     EnergyBars, Report, Seed, adjoint_scratch, fixed, fixed_into, reverse, sijrs_along,
     sijrs_along_scratch, takes_one_function,
 };
+use crate::class::{Batch, Class};
+use crate::integrals::{Counts, MoBlocks};
 
 /// The rungs k and their weights w_k: Σ_k w_k (A(k s) − A(−k s)) / 2ks is
 /// A's derivative, exact for A a polynomial of degree at most six.
@@ -227,8 +226,8 @@ pub(super) fn shifted_lens(c: &Counts) -> [usize; 15] {
 /// doubles the step's sizes are read through.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::{Batch, Class};
 /// use fb_mrpt::nevpt2::sc_adjoint::adjoint_scratch;
 /// use fb_mrpt::nevpt2::sc_hvp::hvp_scratch;
 ///
@@ -380,7 +379,7 @@ pub struct EmptyReport {
 /// amplitudes do not read N, take none.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::sc::Class;
+/// use fb_mrpt::class::Class;
 /// use fb_mrpt::nevpt2::sc_hvp::Rounding;
 ///
 /// let si = Rounding::of(Class::Si, 7, 2.9e-11);
@@ -533,8 +532,8 @@ pub fn class_energies_hvp_partnered<
 /// [`hvp_scratch`], since each class takes the one scratch in turn.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::{Batch, Class};
 /// use fb_mrpt::nevpt2::sc_hvp::{class_energies_hvp_scratch, hvp_scratch};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -1963,7 +1962,8 @@ mod tests {
         LINE, Line, Multipliers, Pair, STEP_DIVISOR, class_energies_hvp_scratch, partner_scores,
         partner_scores_into, rungs, rungs_into,
     };
-    use crate::nevpt2::sc::{Batch, Class, perturbers, walked};
+    use crate::class::{Batch, Class};
+    use crate::nevpt2::sc::{perturbers, walked};
     use crate::nevpt2::sc_adjoint::tests::{COUNTS, Point, with_bars};
     use crate::nevpt2::sc_adjoint::{Report, Seed, fixed};
     use crate::nevpt2::sc_second::Stencil;

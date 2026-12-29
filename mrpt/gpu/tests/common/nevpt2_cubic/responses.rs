@@ -51,8 +51,8 @@ use fb_core_gpu::budget::{DeviceBuf, Kind, Layout, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_core_gpu::testing::download_at;
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::zc;
 
 use super::super::nevpt2_water::Contraction;

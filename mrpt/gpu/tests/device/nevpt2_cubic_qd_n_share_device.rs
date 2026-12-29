@@ -36,6 +36,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mrpt::nevpt2::cubic_response::qd_n_share::{QdNShare, qd_n_share};
 use fb_mrpt::nevpt2::cubic_response::rho_share::{QdRhoShare, rho_share, rho_share_scratch};
@@ -43,7 +44,6 @@ use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product_pool, product_len, qd_pc_hessian_product, qd_pc_hessian_product_scratch,
     qd_sc_hessian_product, qd_sc_hessian_product_pool, qd_sc_hessian_product_scratch,
 };
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint, zc};
 

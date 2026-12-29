@@ -80,15 +80,16 @@ use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::nac::Combination;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::mo_blocks_least;
 use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
-use fb_mrpt::nevpt2::integrals::mo_blocks_least;
 use fb_mrpt::nevpt2::lagrangian::Spans;
 use fb_mrpt::nevpt2::nac::{
     self, pc_pt2_transition_density_into, pc_scratch, sc_pt2_transition_density, sc_scratch,
 };
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::qd::{pc_effective_hamiltonian_host, sc_effective_hamiltonian};
-use fb_mrpt::nevpt2::sc::{Batch, class_energies_scratch};
+use fb_mrpt::nevpt2::sc::class_energies_scratch;
 use fb_mrpt::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
 
 use crate::common;

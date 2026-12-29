@@ -163,15 +163,16 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{
-    BHost, Counts, HostBlock, LambdaRows, MoBlocks, Streamed, StreamedBars, h2e, h2e_adjoint,
-    h2e_scratch, meet, mo_blocks_adjoint, mo_blocks_adjoint_rows, streamed_scratch,
-};
-use super::intermediates::{einsum, einsum_scratch, quadratic, quadratic_scratch};
-use super::sc::{Batch, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch};
+use super::sc::{ClassEnergies, EnergyInputs, class_energies, class_energies_scratch};
 use super::sc_adjoint::{
     EnergyBars, einsum_adjoint, einsum_adjoint_scratch, term_adjoint, term_adjoint_scratch,
 };
+use crate::class::Batch;
+use crate::integrals::{
+    BHost, Counts, HostBlock, LambdaRows, MoBlocks, Streamed, StreamedBars, h2e, h2e_adjoint,
+    h2e_scratch, meet, mo_blocks_adjoint, mo_blocks_adjoint_rows, streamed_scratch,
+};
+use crate::intermediates::{einsum, einsum_scratch, quadratic, quadratic_scratch};
 
 /// The compiled default of the tile cap, `[nevpt2] tile_mib` unset: the
 /// most bytes of a tile a declared scratch holds, of determinants for
@@ -203,7 +204,7 @@ pub(super) fn capped(cap: usize, n_det: usize, len: impl Fn(usize) -> usize) -> 
 /// The widest batch of `total` rows of `per` doubles each whose bytes are
 /// under `cap`, at most `total` and at least one: an `n_aux n_mo²`
 /// tensor's batch of aux rows or orbital columns.
-pub(super) fn rows(cap: usize, per: usize, total: usize) -> usize {
+pub(crate) fn rows(cap: usize, per: usize, total: usize) -> usize {
     rows_under(cap, per.max(1) * size_of::<f64>(), total)
 }
 
@@ -226,7 +227,7 @@ pub(super) fn tile_of<'s>(
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional {
 ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -265,7 +266,7 @@ impl Functional {
     ///
     /// ```
     /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
     /// let f = |frozen| Functional { counts, frozen, electrons: 4, tile_bytes: TILE_BYTES };
@@ -285,7 +286,7 @@ impl Functional {
     ///
     /// ```
     /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// use fb_ci::rdm::{Parity, rdm3_scratch_len};
     ///
@@ -350,7 +351,7 @@ impl Functional {
     ///
     /// ```
     /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -404,7 +405,7 @@ impl Functional {
     ///
     /// ```
     /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -436,7 +437,7 @@ impl Functional {
     ///
     /// ```
     /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// let (q, c, v) = (10, 2, 5);
     /// let counts = Counts { aux: q, core: c, act: 4, virt: v };
@@ -469,7 +470,7 @@ impl Functional {
     /// ```
     /// use fb_ci::rdm::Parity;
     /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -2713,7 +2714,8 @@ pub(super) fn symmetrize(
 /// # use fb_ci::rdm::Parity;
 /// # use fb_ci::strings::DeviceStringSet;
 /// # use fb_mrpt::nevpt2::adjoint::{Functional, sc_adjoint};
-/// # use fb_mrpt::nevpt2::sc::{Batch, ClassEnergies};
+/// # use fb_mrpt::class::Batch;
+/// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::class_energies_adjoint;
 /// # #[allow(clippy::too_many_arguments)]
 /// # fn run(
@@ -2822,7 +2824,7 @@ pub fn sc_adjoint<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
 /// [`sc_adjoint`] with Λ on the host, never whole on gpu0
 /// (`docs/nevpt2_gradient.md`, "What it holds"): the walk adds onto the
-/// builders' block bars over the frame ([`LambdaTarget`](super::integrals::LambdaTarget),
+/// builders' block bars over the frame ([`LambdaTarget`](crate::integrals::LambdaTarget),
 /// a [`MoBlocks`] of them: B_aa's, B_va's and the walk's B_vc's whole,
 /// B_ca's and B_cv's rows past the frozen core), and so does h2e's
 /// adjoint; then every bar reaches `lambda`, `n_aux n_mo²` on the host in

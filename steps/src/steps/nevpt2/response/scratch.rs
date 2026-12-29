@@ -5,9 +5,9 @@
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::Result;
 use fb_core_gpu::device::syevd_lwork;
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::integrals::Counts;
-use fb_mrpt::nevpt2::sc::Batch;
 use fb_mrpt::nevpt2::{nac, pc, pc_adjoint, qd_adjoint, sc, sc_adjoint};
 
 /// The most bytes, of each kind, a class walk's scratch takes backwards: the

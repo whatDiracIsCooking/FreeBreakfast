@@ -54,8 +54,8 @@ use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_mrpt::caspt2::state::Reference;
 use fb_mrpt::caspt2::{CLASSES, Options, Shift, Space, multistate, state};
-use fb_mrpt::nevpt2::integrals::Counts;
-use fb_mrpt::nevpt2::sc::Class;
+use fb_mrpt::class::Class;
+use fb_mrpt::integrals::Counts;
 
 use crate::caspt2_fixture::{Case, Raw, ledger, state};
 use crate::nevpt2_reference::{json, npy};

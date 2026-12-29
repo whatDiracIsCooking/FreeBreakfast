@@ -60,12 +60,12 @@ use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
-use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc::ClassEnergy;
 use fb_mrpt::nevpt2::pc_adjoint::{Held, class_energy_walk, matrices_len};
 use fb_mrpt::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at, hvp_scratch};
 use fb_mrpt::nevpt2::pc_second::class_energy_second;
-use fb_mrpt::nevpt2::sc::{Batch, Class};
 
 use super::nevpt2_pc_hvp_device::{
     OnCard, Point, VARIANT, direction, ledger, load, lwork, with_bars,

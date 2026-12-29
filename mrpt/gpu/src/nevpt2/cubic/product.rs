@@ -59,7 +59,7 @@ const WHO: &str = "nevpt2::cubic::product_terms";
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::cubic::product::line_len;
 /// use fb_mrpt::nevpt2::hessian_product::product_len;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// assert_eq!(line_len(&f, 36, 9), 121 + 1210 + 36 + product_len(&f, 36) + 2 * 9);

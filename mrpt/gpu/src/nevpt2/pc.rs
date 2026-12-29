@@ -4,8 +4,8 @@
 //! derivation. One class's energy, its cut and its amplitudes are
 //! [`class_energy`], over the scratch [`scratch`] sizes; the eight and
 //! their total are [`class_energies`], over [`class_energies_scratch`]'s.
-//! A state's inputs are SC's [`EnergyInputs`], its classes SC's [`Class`]
-//! and its widths SC's [`Batch`]; Sijrs has no active index, so its PC
+//! A state's inputs are SC's [`EnergyInputs`], its classes the crate's
+//! [`Class`] and its widths its [`Batch`]; Sijrs has no active index, so its PC
 //! energy is SC's, and [`class_energy`] of it is `sc::class_energy`'s.
 //!
 //! # The solve
@@ -163,9 +163,12 @@ use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 use fb_recipes::{Parity, congruence, symmetrize, transpose};
 
-use super::integrals::{BlockSource, Counts, ExtBlock, slab};
-use super::intermediates::{Intermediate, einsum, einsum_scratch, make, make_transition};
-use super::sc::{self, Batch, Class, EnergyInputs, without_overlap};
+use super::sc::{self, EnergyInputs, without_overlap};
+use crate::class::{
+    Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
+};
+use crate::integrals::{BlockSource, Counts, slab};
+use crate::intermediates::{Intermediate, einsum, einsum_scratch, make, make_transition};
 
 /// The cut's floor, relative to S's largest eigenvalue: the C++'s
 /// `kPcTau`.
@@ -262,30 +265,6 @@ struct Plan {
     pinned: usize,
 }
 
-/// The class's basis size `d` and the extent of its batch axis; Sijrs,
-/// SC's, has none.
-pub(crate) fn sizes(class: Class, counts: &Counts) -> (usize, usize) {
-    let n = counts.act;
-    let d = match class {
-        Class::Sr | Class::Si => n.pow(3),
-        Class::Sijr | Class::Srsi => n,
-        Class::Srs | Class::Sij => n * n,
-        Class::Sir => 2 * n * n,
-        Class::Sijrs => 0,
-    };
-    let first = walked(class)[0].0;
-    (d, first.shape(counts)[first.batch_axis()])
-}
-
-/// The columns of a class's S₁, `d × n1` row-major: 0 with none.
-pub(crate) fn n1(class: Class, n: usize) -> usize {
-    match class {
-        Class::Sr | Class::Si => n,
-        Class::Sir => 1,
-        _ => 0,
-    }
-}
-
 /// The intermediates a class's S, K and S₁ are, or are built from, in
 /// order.
 pub(super) fn matrices(class: Class) -> &'static [Intermediate] {
@@ -328,47 +307,6 @@ pub(super) fn dispatch(class: Class, x: usize) -> Result<i32> {
     })
 }
 
-/// One slab of a class's walk: its block, the C++'s string contracting it
-/// with T into `y`, the share of `y` it writes (Srsi's exchange rows the
-/// second) and the block of T it reads (Sir's second spin coupling the
-/// second).
-pub(crate) type Walked = (ExtBlock, &'static str, usize, usize);
-
-/// The slabs a class walks.
-pub(crate) fn walked(class: Class) -> &'static [Walked] {
-    match class {
-        Class::Sr => &[(ExtBlock::Sr, "ipqr,pqrk->ik", 0, 0)],
-        Class::Si => &[(ExtBlock::Si, "qpir,pqrk->ik", 0, 0)],
-        Class::Sijr => &[(ExtBlock::Sijr, "rpji,pk->rjik", 0, 0)],
-        Class::Srsi => &[
-            (ExtBlock::Srsi, "rsip,pk->rsik", 0, 0),
-            (ExtBlock::SrsiT, "srip,pk->rsik", 1, 0),
-        ],
-        Class::Srs => &[(ExtBlock::Srs, "rsqp,pqk->rsk", 0, 0)],
-        Class::Sij => &[(ExtBlock::Sij, "qpij,pqk->ijk", 0, 0)],
-        Class::Sir => &[
-            (ExtBlock::Sir1, "rpiq,pqk->rik", 0, 0),
-            (ExtBlock::Sir2, "rpqi,pqk->rik", 0, 1),
-        ],
-        Class::Sijrs => &[(ExtBlock::Sijrs, "", 0, 0)],
-    }
-}
-
-/// The shares of `y` a class's walk writes.
-pub(crate) fn shares(class: Class) -> usize {
-    if class == Class::Srsi { 2 } else { 1 }
-}
-
-/// The C++'s string contracting a batch's `h1e_v` with t1 into `y`.
-pub(crate) fn one_body(class: Class) -> Option<&'static str> {
-    match class {
-        Class::Sr => Some("ia,ak->ik"),
-        Class::Si => Some("ai,ak->ik"),
-        Class::Sir => Some("ri,k->rik"),
-        _ => None,
-    }
-}
-
 /// A batch's `h1e_v`'s extents at a batch of `nb`, and the doubles of
 /// Si's dense copy of its columns.
 pub(super) fn h1e_v_dims(class: Class, c: &Counts, nb: usize) -> ([usize; 2], usize) {
@@ -376,50 +314,6 @@ pub(super) fn h1e_v_dims(class: Class, c: &Counts, nb: usize) -> ([usize; 2], us
         Class::Sr => ([nb, c.act], 0),
         Class::Si => ([c.act, nb], c.act * nb),
         _ => ([nb, c.core], 0),
-    }
-}
-
-/// A slab's extents over a batch of `nb`.
-pub(crate) fn slab_dims(block: ExtBlock, counts: &Counts, nb: usize) -> [usize; 4] {
-    let mut shape = block.shape(counts);
-    shape[block.batch_axis()] = nb;
-    shape
-}
-
-/// `y`'s extents at a batch of `nb` and `m` kept modes: the tuples', then
-/// `m`.
-pub(crate) fn y_dims(class: Class, c: &Counts, nb: usize, m: usize) -> Vec<usize> {
-    match class {
-        Class::Sijr => [nb, c.core, c.core, m].to_vec(),
-        Class::Srsi => [nb, c.virt, c.core, m].to_vec(),
-        Class::Srs => [nb, c.virt, m].to_vec(),
-        Class::Sij => [nb, c.core, m].to_vec(),
-        Class::Sir => [nb, c.core, m].to_vec(),
-        _ => [nb, m].to_vec(),
-    }
-}
-
-/// The tuples of a batch of `nb`.
-pub(crate) fn tuples(class: Class, c: &Counts, nb: usize) -> usize {
-    y_dims(class, c, nb, 1).iter().product()
-}
-
-/// The extents of one block of T, row-major: its active indices, then
-/// `m`.
-pub(crate) fn t_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
-    match class {
-        Class::Sijr | Class::Srsi => [n, m].to_vec(),
-        Class::Sr | Class::Si => [n, n, n, m].to_vec(),
-        _ => [n, n, m].to_vec(),
-    }
-}
-
-/// t1's extents, row-major `n1 × m`: Sir's a vector.
-pub(crate) fn t1_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
-    if class == Class::Sir {
-        [m].to_vec()
-    } else {
-        [n1(class, n), m].to_vec()
     }
 }
 
@@ -473,9 +367,10 @@ pub(crate) fn regroup_scratch(class: Class, n: usize) -> Result<usize> {
 /// one pinned, the eigensolves' flag. Sijrs's is `sc::scratch`'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc::scratch;
-/// use fb_mrpt::nevpt2::sc::{self, Batch, Class};
+/// use fb_mrpt::class::{Batch, Class};
+/// use fb_mrpt::nevpt2::sc;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (whole, _) = scratch(Class::Sr, &counts, Batch::Width(0), 64).unwrap();
@@ -516,9 +411,9 @@ pub fn scratch(
 /// every order up to the largest basis, `max(n_act³, 2 n_act²)`.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc::{class_energies_scratch, scratch};
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::class::{Batch, Class};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let all = class_energies_scratch(&counts, Batch::Width(0), 64).unwrap();
@@ -2377,9 +2272,9 @@ fn uniform_plan(
 /// larger of `roots d` and every root's `y`. Sijrs's is `sc::scratch`'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc::{class_energies_scratch, uniform_scratch};
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::class::Batch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let one = uniform_scratch(&counts, 1, Batch::Width(0), 64).unwrap();

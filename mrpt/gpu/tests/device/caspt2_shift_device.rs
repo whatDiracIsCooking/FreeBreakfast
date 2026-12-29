@@ -26,8 +26,8 @@ use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{GpuResources, syevd_lwork};
 use fb_mrpt::caspt2::classes::{class_energy, class_scratch, shifted_class_energy};
 use fb_mrpt::caspt2::{Inputs, Shift};
+use fb_mrpt::class::{Batch, Class};
 use fb_mrpt::nevpt2::pc::ClassEnergy;
-use fb_mrpt::nevpt2::sc::{Batch, Class};
 
 use crate::caspt2_fixture::{CASES, Case, OnCard, ledger};
 

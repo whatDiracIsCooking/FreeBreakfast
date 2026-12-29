@@ -110,16 +110,16 @@ use fb_recipes::einsum::{Block, permute};
 use fb_core::error_handling::{Error, Result, Status};
 
 use super::adjoint::{put, read};
-use super::integrals::{Counts, ExtBlock, MoBlocks, slab, slab_adjoint};
 use super::sc::{
-    Batch, Class, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Plan, extent, fit, perturbers,
-    slab_dims, walked,
+    ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Plan, extent, fit, perturbers, slab_dims, walked,
 };
 use super::sc_adjoint::{
     EnergyBars, Report, Seed, fixed, fixed_into, onto_energies, reverse, sijrs_along,
     takes_one_function,
 };
 use super::sc_hvp::{LINE, hvp_scratch, line_step, moved, shift, shifted_lens};
+use crate::class::{Batch, Class};
+use crate::integrals::{Counts, ExtBlock, MoBlocks, slab, slab_adjoint};
 
 /// The second derivative of `class`'s bars at the state `inputs` over the MO
 /// blocks `blocks` on gpu0 along the line whose first and second tangents
@@ -695,8 +695,8 @@ pub(super) fn combine(
 /// the walk.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::{Batch, Class};
 /// use fb_mrpt::nevpt2::sc_hvp::hvp_scratch;
 /// use fb_mrpt::nevpt2::sc_second::second_scratch;
 ///

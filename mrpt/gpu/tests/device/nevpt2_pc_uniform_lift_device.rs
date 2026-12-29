@@ -57,12 +57,13 @@ use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut, syevd_lwork};
-use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc_adjoint::{adjoint_scratch, class_energy_walk};
 use fb_mrpt::nevpt2::pc_lift::{
     LIFT_STEP, Lift, class_lift, class_uniform_lift, lift_scratch, uniform_lift_scratch,
 };
-use fb_mrpt::nevpt2::sc::{Batch, Class, EnergyInputs};
+use fb_mrpt::nevpt2::sc::EnergyInputs;
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common::fd::direction;

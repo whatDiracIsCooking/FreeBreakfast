@@ -88,14 +88,15 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_io::npy::read_npy;
-use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::nac::{
     pc_pt2_transition_density, pc_pt2_transition_density_into, pc_scratch,
     sc_pt2_transition_density, sc_scratch, uniform_pt2_transition_density,
 };
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::qd::{pc_effective_hamiltonian_host, sc_effective_hamiltonian};
-use fb_mrpt::nevpt2::sc::{Batch, EnergyInputs, class_energies_scratch};
+use fb_mrpt::nevpt2::sc::{EnergyInputs, class_energies_scratch};
 
 use crate::common::nevpt2_water::Contraction;
 use crate::nevpt2_nac_antisymmetry_device::solves;

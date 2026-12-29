@@ -38,8 +38,7 @@ use fb_core_gpu::turn_read;
 use super::Inputs;
 use super::classes::labels;
 
-use crate::nevpt2::pc;
-use crate::nevpt2::sc::Class;
+use crate::class::{self, Class};
 
 /// The IPEA term of `class`'s A over `n` active orbitals at `eps`, as
 /// `(P, Q, value)` over its basis, `dm1` the state's (`n²`, row-major) and
@@ -106,7 +105,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
     let c = inputs.space.counts;
-    let d = pc::sizes(class, &c).0;
+    let d = class::sizes(class, &c).0;
     if eps == 0.0 || labels(class).is_empty() || c.act == 0 || d == 0 {
         return Ok(Vec::new());
     }
@@ -181,9 +180,9 @@ where
     "dm1 is n_act²"
 )]
 #[debug_requires(
-    le!(pc::sizes(class, &inputs.space.counts).0.pow(2), s.len())
-        && le!(pc::sizes(class, &inputs.space.counts).0.pow(2), a.len())
-        && le!(pc::sizes(class, &inputs.space.counts).0.pow(2), host.as_ref().map_or(0, |h| h.len())),
+    le!(class::sizes(class, &inputs.space.counts).0.pow(2), s.len())
+        && le!(class::sizes(class, &inputs.space.counts).0.pow(2), a.len())
+        && le!(class::sizes(class, &inputs.space.counts).0.pow(2), host.as_ref().map_or(0, |h| h.len())),
     "S, A and the host end hold d²"
 )]
 #[track_caller]
@@ -199,7 +198,7 @@ pub fn add<H>(
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
-    let d = pc::sizes(class, &inputs.space.counts).0;
+    let d = class::sizes(class, &inputs.space.counts).0;
     let terms = term_of(gpu, class, inputs, eps, host, s)?;
     apply(gpu, &terms, host, &mut part_mut(a, 0, d * d))
 }

@@ -4,7 +4,7 @@
 //! ([`paired`]), over a state's [`Inputs`].
 //!
 //! **S, b and the walk are PC-NEVPT2's** (`nevpt2::pc`, "The solve"): the
-//! metric's intermediates by `nevpt2::intermediates::make`, its regrouping,
+//! metric's intermediates by `crate::intermediates::make`, its regrouping,
 //! cut and eigenbasis by PC's solve, and the right-hand side walked over
 //! the external slabs a batch at a time into `y_t = Tᵀ x_t + t1ᵀ h1_t`
 //! and finished by PC's finish, so a class's basis, its tuples' order and
@@ -132,10 +132,11 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
 use super::{FockBlock, Inputs, Refilling, Shift};
-use crate::nevpt2::integrals::{Counts, ExtBlock, MoBlocks, slab};
-use crate::nevpt2::intermediates::{Intermediate, make, make_transition};
+use crate::class::{self, Batch, Class};
+use crate::integrals::{Counts, ExtBlock, MoBlocks, slab};
+use crate::intermediates::{Intermediate, make, make_transition};
 use crate::nevpt2::pc::{self, ClassEnergy, Cut, Poles, Walk, finish_shifted};
-use crate::nevpt2::sc::{self, Batch, Class, EnergyInputs};
+use crate::nevpt2::sc::{self, EnergyInputs};
 use fb_core_gpu::device::{OP_N, OP_T};
 
 /// The metric's intermediates of a class, each after those it reads: the
@@ -198,7 +199,7 @@ fn struck(class: Class, inputs: &Inputs<'_>) -> Option<Vec<bool>> {
         });
         fewer > 0.0
     };
-    let out: Vec<bool> = (0..pc::sizes(class, &inputs.space.counts).0)
+    let out: Vec<bool> = (0..class::sizes(class, &inputs.space.counts).0)
         .map(refills)
         .collect();
     out.contains(&true).then_some(out)
@@ -340,10 +341,10 @@ fn build_len(class: Class, c: &Counts) -> Result<usize> {
     let most = metric(class)
         .iter()
         .try_fold(0, |most, m| Ok::<_, Error>(most.max(m.scratch(n)?)))?;
-    let regroup = if pc::one_body(class).is_some() {
-        let d = pc::sizes(class, c).0;
+    let regroup = if class::one_body(class).is_some() {
+        let d = class::sizes(class, c).0;
         let s22 = usize::from(class == Class::Sir) * n.pow(4);
-        d * pc::n1(class, n) + s22 + pc::regroup_scratch(class, n)?
+        d * class::n1(class, n) + s22 + pc::regroup_scratch(class, n)?
     } else {
         0
     };
@@ -356,8 +357,8 @@ fn build_len(class: Class, c: &Counts) -> Result<usize> {
 ///
 /// ```
 /// use fb_mrpt::caspt2::classes::block_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Class;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Class;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
 /// assert_eq!(block_scratch(Class::Sijrs, &counts).unwrap(), 0);
@@ -385,8 +386,8 @@ struct Plan {
 /// Whether `class` has no perturber over `c`, or (Sijrs) none but its
 /// own.
 fn empty(class: Class, c: &Counts) -> bool {
-    let (d, extent) = pc::sizes(class, c);
-    class != Class::Sijrs && (d == 0 || pc::tuples(class, c, extent) == 0)
+    let (d, extent) = class::sizes(class, c);
+    class != Class::Sijrs && (d == 0 || class::tuples(class, c, extent) == 0)
 }
 
 /// The one-body rows of a batch `[b0, b0 + nb)` of `class`'s batch axis,
@@ -403,7 +404,7 @@ fn rows_block(class: Class, c: &Counts, b0: usize, nb: usize) -> Block {
 /// `lwork` syevd's work at every order up to its basis.
 fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
     let n = c.act;
-    let (d, extent) = pc::sizes(class, c);
+    let (d, extent) = class::sizes(class, c);
     let front = front_len(class, c);
     if class == Class::Sijrs {
         let (device, pinned) = sc::scratch(class, c, Batch::Width(width))?;
@@ -426,22 +427,22 @@ fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
             pinned: 0,
         });
     }
-    let n1 = pc::n1(class, n);
+    let n1 = class::n1(class, n);
     let solve = 7 * d * d + 3 * d + d * n1 + lwork.max(pc::regroup_scratch(class, n)?);
-    let y = pc::shares(class) * pc::tuples(class, c, step) * d;
-    let out = Block::whole(&pc::y_dims(class, c, step, d));
-    let t = Block::whole(&pc::t_dims(class, n, d));
+    let y = class::shares(class) * class::tuples(class, c, step) * d;
+    let out = Block::whole(&class::y_dims(class, c, step, d));
+    let t = Block::whole(&class::t_dims(class, n, d));
     let (mut slabs, mut most) = (0, 0);
-    for &(block, spec, _, _) in pc::walked(class) {
-        let dims = pc::slab_dims(block, c, step);
+    for &(block, spec, _, _) in class::walked(class) {
+        let dims = class::slab_dims(block, c, step);
         slabs += dims.iter().product::<usize>();
         let bytes = contract_bytes(spec, &Block::whole(&dims), &t, &out)?;
         most = most
             .max(block.scratch(c, step))
             .max(bytes.div_ceil(size_of::<f64>()));
     }
-    if let Some(spec) = pc::one_body(class) {
-        let t1 = Block::whole(&pc::t1_dims(class, n, d));
+    if let Some(spec) = class::one_body(class) {
+        let t1 = Block::whole(&class::t1_dims(class, n, d));
         let bytes = contract_bytes(spec, &rows_block(class, c, 0, step), &t1, &out)?;
         most = most.max(bytes.div_ceil(size_of::<f64>()));
     }
@@ -473,8 +474,8 @@ fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
 ///
 /// ```
 /// use fb_mrpt::caspt2::classes::class_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::{Batch, Class};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (whole, _) = class_scratch(Class::Srs, &counts, Batch::Width(0), 64).unwrap();
@@ -509,7 +510,7 @@ fn fit(class: Class, c: &Counts, batch: Batch, lwork: usize, room: (usize, usize
     let width = match batch {
         Batch::Width(w) => w,
         Batch::Budget => {
-            let extent = pc::sizes(class, c).1;
+            let extent = class::sizes(class, c).1;
             let widths: Vec<usize> = (1..=extent.max(1)).collect();
             let bytes = |d: usize| d.saturating_mul(size_of::<f64>());
             let room = (bytes(room.0) as u64, bytes(room.1) as u64);
@@ -882,10 +883,10 @@ fn regroup(
     work: &mut impl DeviceSliceMut<f64>,
 ) -> Result<()> {
     let n = counts.act;
-    let d = pc::sizes(class, counts).0;
+    let d = class::sizes(class, counts).0;
     let s22 = usize::from(class == Class::Sir) * n.pow(4);
     let (mut empty, mut rest) = split_at_mut(work, 0);
-    let (mut s1, mut rest) = split_at_mut(&mut rest, d * pc::n1(class, n));
+    let (mut s1, mut rest) = split_at_mut(&mut rest, d * class::n1(class, n));
     let (mut tmp, mut rest) = split_at_mut(&mut rest, s22);
     let (mut no_host, mut no_info) = (None::<PinnedBuf<f64>>, None::<PinnedBuf<i32>>);
     let walk = Walk {
@@ -928,8 +929,8 @@ fn regroup(
     "dm1 is n_act², dm2 n_act⁴, and dm3, where the class reads it, and dm4f n_act⁶"
 )]
 #[debug_requires(
-    le!(pc::sizes(class, &inputs.space.counts).0.pow(2), s.len())
-        && le!(pc::sizes(class, &inputs.space.counts).0.pow(2), a.len()),
+    le!(class::sizes(class, &inputs.space.counts).0.pow(2), s.len())
+        && le!(class::sizes(class, &inputs.space.counts).0.pow(2), a.len()),
     "S and A hold d²"
 )]
 #[track_caller]
@@ -957,7 +958,7 @@ where
             scratch.len()
         )));
     }
-    let (n, d) = (c.act, pc::sizes(class, &c).0);
+    let (n, d) = (c.act, class::sizes(class, &c).0);
     let (mut front, mut rest) = split_at_mut(scratch, front_len(class, &c));
     let (mut made, mut work) = split_at_mut(&mut rest, made_len(class, n));
     fill_front(gpu, class, inputs, host, &mut front)?;
@@ -1125,7 +1126,7 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     let c = inputs.space.counts;
-    let (n, (d, extent)) = (c.act, pc::sizes(class, &c));
+    let (n, (d, extent)) = (c.act, class::sizes(class, &c));
     let zero = || ClassEnergy {
         energy: 0.0,
         dropped: 0,
@@ -1205,7 +1206,7 @@ where
             )?;
         }
     }
-    let mut t1 = part_mut(&mut t1, 0, d * pc::n1(class, n));
+    let mut t1 = part_mut(&mut t1, 0, d * class::n1(class, n));
 
     // PC's solve, A read where it reads K: its metric from the made
     // intermediates or the state, its K from A, Sir's from Z and W.
@@ -1259,14 +1260,14 @@ where
     // The walk: each batch's slabs contracted against T, and its one-body
     // rows against t1, into y, read back and finished.
     let m = solved.lambda.len();
-    let td = pc::t_dims(class, n, m);
+    let td = class::t_dims(class, n, m);
     let t_len = td.iter().product();
     let tb = Block::whole(&td);
     let t1b = (
-        part(&t1, 0, pc::n1(class, n) * m),
-        Block::whole(&pc::t1_dims(class, n, m)),
+        part(&t1, 0, class::n1(class, n) * m),
+        Block::whole(&class::t1_dims(class, n, m)),
     );
-    let shares = pc::shares(class);
+    let shares = class::shares(class);
     let energies = (of.e_core, of.e_virt);
     let mut energy = 0.0;
     let mut correction = 0.0;
@@ -1276,17 +1277,17 @@ where
         clippy::disallowed_methods,
         reason = "the class's amplitudes, returned whole; sized once"
     )]
-    let mut g = Vec::with_capacity(pc::tuples(class, &c, extent) * m);
+    let mut g = Vec::with_capacity(class::tuples(class, &c, extent) * m);
     let mut b0 = 0;
     while b0 < extent {
         let b1 = (b0 + plan.step).min(extent);
         let nb = b1 - b0;
-        let count = pc::tuples(class, &c, nb) * m;
-        let out = Block::whole(&pc::y_dims(class, &c, nb, m));
+        let count = class::tuples(class, &c, nb) * m;
+        let out = Block::whole(&class::y_dims(class, &c, nb, m));
         let (mut y, mut rest) = split_at_mut(&mut region, shares * count);
         gpu.stream().zero(&mut y)?;
-        for &(block, spec, share, half) in pc::walked(class) {
-            let dims = pc::slab_dims(block, &c, nb);
+        for &(block, spec, share, half) in class::walked(class) {
+            let dims = class::slab_dims(block, &c, nb);
             let len = dims.iter().product();
             let (mut x, mut work) = split_at_mut(&mut rest, len);
             slab(gpu, &c, &inputs.blocks, block, b0..b1, &mut x, &mut work)?;
@@ -1305,7 +1306,7 @@ where
                 &mut work,
             )?;
         }
-        if let Some(spec) = pc::one_body(class) {
+        if let Some(spec) = class::one_body(class) {
             let rows = match class {
                 Class::Sr => of.h1e_v_sr,
                 Class::Si => of.h1e_v_si,
@@ -1734,7 +1735,7 @@ where
         gpu, class, inputs, batch, shift, ipea, host, host_info, scratch, info,
     )?;
     let c = inputs.space.counts;
-    let (n, d) = (c.act, pc::sizes(class, &c).0);
+    let (n, d) = (c.act, class::sizes(class, &c).0);
     let mut out = Paired {
         class,
         m: if class == Class::Sijrs {

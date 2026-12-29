@@ -10,8 +10,8 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMu
 use super::super::pc::dispatch;
 use super::super::pc_adjoint::Rows;
 use super::super::pc_hvp::{Span, put_with, span_turn, with_read};
-use super::super::sc::Class;
 use super::span_turn_second;
+use crate::class::Class;
 use fb_core_gpu::device::{OP_N, OP_T};
 
 /// What the kept span's turn leaves on the host for the span bar's terms,

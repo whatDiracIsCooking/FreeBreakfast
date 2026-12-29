@@ -106,8 +106,8 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES, builders};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::tangent::{
     Outputs, QdOutputs, builders_tangent, qd_builders_tangent, qd_outputs_len,
 };

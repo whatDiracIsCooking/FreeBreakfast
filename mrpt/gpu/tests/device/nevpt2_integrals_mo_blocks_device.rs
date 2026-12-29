@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::integrals::mo_blocks` (tier 4) over a real
+//! `fb_mrpt::integrals::mo_blocks` (tier 4) over a real
 //! `EriManager`: `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, at
 //! its converged orbitals, 3 core, 4 active and 17 virtual. The run is a
 //! plan of two steps, as `fock_device`'s: one builds the manager's B, and
@@ -42,7 +42,7 @@ use fb_core_gpu::flow::{
     staging,
 };
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
-use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks, mo_blocks, mo_blocks_least, mo_blocks_scratch};
+use fb_mrpt::integrals::{Counts, MoBlocks, mo_blocks, mo_blocks_least, mo_blocks_scratch};
 
 /// The bar against the host's transform, of each block's largest element.
 const BAR: f64 = 1e-12;

@@ -47,8 +47,8 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part};
 use fb_core_gpu::testing::{download, upload};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::tangent::{
     Outputs, QdOutputs, builders_second, builders_tangent, qd_builders_second, qd_builders_tangent,
     qd_outputs_len,

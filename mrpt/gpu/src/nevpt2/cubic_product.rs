@@ -192,7 +192,6 @@ use super::hessian_product::{
     phi_tangent_scratch, product_len, qd_adjoint_tangent, qd_adjoint_tangent_scratch,
     qd_orthonormal, source_tangent, store_len,
 };
-use super::integrals::{Counts, MoBlocks};
 use super::pc_adjoint::{
     Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len,
     pc_effective_hamiltonian_adjoint_scratch,
@@ -209,7 +208,7 @@ use super::qd_second::{
     QdSecondEmpty, pc_effective_hamiltonian_second, pc_effective_hamiltonian_second_scratch,
     sc_effective_hamiltonian_second, sc_effective_hamiltonian_second_scratch,
 };
-use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs};
+use super::sc::{ClassEnergies, ClassEnergy, EnergyInputs};
 use super::sc_adjoint::{
     EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch,
     sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch, transition_len,
@@ -220,6 +219,8 @@ use super::tangent::{
     builders_second, builders_tangent, qd_builders_second, qd_builders_tangent, qd_outputs_len,
 };
 use super::{pc, pc_adjoint, pc_second, sc_hvp, zc};
+use crate::class::{Batch, Class};
+use crate::integrals::{Counts, MoBlocks};
 
 /// [`sc_cubic_product`]'s name in its errors.
 const WHO: &str = "nevpt2::sc_cubic_product";
@@ -336,8 +337,8 @@ fn line_scratch(
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::cubic_product::sc_cubic_product_scratch;
 /// use fb_mrpt::nevpt2::hessian_product::sc_hessian_product_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -551,8 +552,8 @@ const PC_WHO: &str = "nevpt2::pc_cubic_product";
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::cubic_product::pc_cubic_product_scratch;
 /// use fb_mrpt::nevpt2::hessian_product::pc_hessian_product_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -588,7 +589,7 @@ pub fn pc_cubic_product_scratch(
 /// ```
 /// use fb_mrpt::nevpt2::cubic_product::pc_cubic_product_pool;
 /// use fb_mrpt::nevpt2::hessian_product::pc_hessian_product_pool;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
 /// let hessian: Vec<usize> = pc_hessian_product_pool(&counts, 1).collect();
@@ -1522,8 +1523,8 @@ fn qd_line_scratch(
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::cubic_product::qd_sc_cubic_product_scratch;
 /// use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -1783,8 +1784,8 @@ const QD_PC_WHO: &str = "nevpt2::qd_pc_cubic_product";
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::cubic_product::qd_pc_cubic_product_scratch;
 /// use fb_mrpt::nevpt2::hessian_product::qd_pc_hessian_product_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -1824,7 +1825,7 @@ pub fn qd_pc_cubic_product_scratch(
 /// ```
 /// use fb_mrpt::nevpt2::cubic_product::{pc_cubic_product_pool, qd_pc_cubic_product_pool};
 /// use fb_mrpt::nevpt2::hessian_product::pc_hessian_product_pool;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
 /// let hessian: Vec<usize> = pc_hessian_product_pool(&counts, 2).collect();

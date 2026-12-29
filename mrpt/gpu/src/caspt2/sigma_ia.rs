@@ -49,9 +49,8 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, contract, most_bytes};
 
 use super::{FockBlock, Inputs, Space};
-use crate::nevpt2::integrals::Counts;
-use crate::nevpt2::pc;
-use crate::nevpt2::sc::Class;
+use crate::class::{self, Class};
+use crate::integrals::Counts;
 
 /// An operand of a step: the state's, the caller's or a held
 /// intermediate's.
@@ -119,7 +118,7 @@ fn y_block(class: Class, c: &Counts, m: usize) -> Block {
 /// The modes of `class` over a U of `u_len` doubles: 1 for Sijrs, which
 /// has none.
 fn modes(class: Class, c: &Counts, u_len: usize) -> usize {
-    let d = pc::sizes(class, c).0;
+    let d = class::sizes(class, c).0;
     if class == Class::Sijrs {
         1
     } else {
@@ -263,8 +262,8 @@ fn place(op: Op, held: &[usize; 3]) -> (usize, usize) {
 /// ```
 /// use fb_mrpt::caspt2::Space;
 /// use fb_mrpt::caspt2::sigma_ia::sigma_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Class;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Class;
 ///
 /// let space = Space { counts: Counts { aux: 10, core: 2, act: 3, virt: 4 }, frozen: 1 };
 /// let up = sigma_scratch(&space, Class::Si, Class::Sijr).unwrap();
@@ -278,7 +277,7 @@ fn place(op: Op, held: &[usize; 3]) -> (usize, usize) {
 pub fn sigma_scratch(space: &Space, from: Class, to: Class) -> Result<usize> {
     let (small, up) = refuse(from, to)?;
     let c = &space.counts;
-    let d = |class| pc::sizes(class, c).0;
+    let d = |class| class::sizes(class, c).0;
     if d(small) == 0 {
         return Ok(0);
     }

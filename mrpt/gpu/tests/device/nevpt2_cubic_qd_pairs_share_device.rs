@@ -26,11 +26,11 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part_mut};
 use fb_mcscf::zvector::rotating_pairs;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mrpt::nevpt2::cubic_response::qd_pairs_share::{
     QdPairsShare, qd_pairs_share, qd_pairs_share_scratch,
 };
-use fb_mrpt::nevpt2::integrals::Counts;
 
 use crate::common;
 use crate::nevpt2_cubic_qd_n_share_device::at_point;

@@ -10,7 +10,7 @@
 //! - **F̂′** ([`block_diagonal`]): over a RAS reference, f_tu zeroed
 //!   between the RAS subspaces.
 //! - **A state's inputs** ([`Inputs`]): everything a class reads, the
-//!   MO blocks of B as `nevpt2::integrals` lays them out, the canonical
+//!   MO blocks of B as `crate::integrals` lays them out, the canonical
 //!   Fock and its energies, F^I, the RDMs and dm4f, and a RAS
 //!   reference's spec.
 //! - **The classes** ([`classes`]): the eight, each one's metric and Fock
@@ -61,7 +61,7 @@
 //! ```
 //!
 //! (`docs/caspt2.md`, "Conventions and layouts"). B is `[p][q][Q]` over
-//! every orbital, `nevpt2::integrals`' Λ layout, `n_mo × n_mo × n_aux`;
+//! every orbital, `crate::integrals`' Λ layout, `n_mo × n_mo × n_aux`;
 //! h and f are `n_mo × n_mo`, symmetric. The Coulomb term is two gemvs
 //! over B through the Coulomb density `d_Q = Σ_rs D_rs B_Q,rs`; the
 //! exchange is walked over a batch of f's rows at a time, `Y_p = B_p D`
@@ -101,7 +101,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::Block;
 
-use crate::nevpt2::integrals::{Counts, MoBlocks};
+use crate::integrals::{Counts, MoBlocks};
 use fb_core_gpu::device::{OP_N, OP_T};
 use fb_mcscf::{canonical, ras};
 
@@ -129,7 +129,7 @@ pub use xms::{
 ///
 /// ```
 /// use fb_mrpt::caspt2::Space;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let space = Space { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 1 };
 /// assert_eq!((space.n_core(), space.n_mo()), (3, 12));
@@ -163,7 +163,7 @@ impl Space {
     ///
     /// ```
     /// use fb_mrpt::caspt2::{FockBlock, Space};
-    /// use fb_mrpt::nevpt2::integrals::Counts;
+    /// use fb_mrpt::integrals::Counts;
     ///
     /// let space = Space { counts: Counts { aux: 10, core: 2, act: 3, virt: 4 }, frozen: 1 };
     /// let it = space.block(FockBlock::CoreActive);
@@ -211,7 +211,7 @@ pub enum FockBlock {
 ///
 /// ```
 /// use fb_mrpt::caspt2::{Space, fock_scratch};
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let space = Space { counts: Counts { aux: 10, core: 2, act: 3, virt: 4 }, frozen: 0 };
 /// assert_eq!(fock_scratch(&space, 2) - fock_scratch(&space, 1), 5 * 10);
@@ -583,7 +583,7 @@ pub struct Inputs<'a> {
     /// The orbital spaces.
     pub space: Space,
     /// B's MO blocks over the canonical orbitals' correlated frame, as
-    /// [`crate::nevpt2::integrals::mo_blocks`] writes them.
+    /// [`crate::integrals::mo_blocks`] writes them.
     pub blocks: MoBlocks<Part<'a, f64>>,
     /// f over the canonical orbitals, `n_mo²`, its blocks
     /// [`Space::block`]'s.

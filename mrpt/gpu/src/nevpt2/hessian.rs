@@ -187,8 +187,8 @@ use super::hessian_product::{
 };
 use super::hessian_tangents::{CLUSTER, Degenerate, weight_floor};
 use super::pc_adjoint::HeldPool;
-use super::sc::Batch;
 use super::sc_hvp::{EmptyReport, POPULATED};
+use crate::class::Batch;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::root_rotation::GAP_FLOOR as ROOT_GAP_FLOOR;
 
@@ -559,8 +559,8 @@ pub fn sc_product_terms_scratch(
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian::sc_product_terms_direction;
 /// use fb_mrpt::nevpt2::hessian_product::sc_hessian_product_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -841,7 +841,7 @@ pub struct RotationTerms {
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian::rotation_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// assert_eq!(rotation_scratch(&f, 3), (2 * 121 + 4 * 3 * 121 + 10 * 121 + 9, 9));
@@ -1121,7 +1121,7 @@ pub struct DegenerateTerms {
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 /// use fb_mrpt::nevpt2::hessian::degenerate_scratch;
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// assert_eq!(degenerate_scratch(&f, 36, 9), (7 * 121 + 3 * 10 * 121 + 3 * 36 + 9, 2 * 121));

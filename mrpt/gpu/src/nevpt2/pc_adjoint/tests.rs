@@ -25,9 +25,9 @@ use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
 
 use super::{Terms, deltas};
-use crate::nevpt2::integrals::Counts;
+use crate::class::Class;
+use crate::integrals::Counts;
 use crate::nevpt2::pc::{Poles, finish_over};
-use crate::nevpt2::sc::Class;
 
 /// The unit round-off.
 const U: f64 = f64::EPSILON / 2.0;

@@ -10,8 +10,8 @@
 )]
 
 use fb_core::error_handling::ErrorKind;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::zc::multipliers;
 
 /// Three core orbitals, the first frozen, one active and three virtuals.

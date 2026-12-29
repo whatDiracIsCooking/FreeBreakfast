@@ -127,14 +127,15 @@ use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
-use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{
     self, pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,
     pc_effective_hamiltonian_adjoint_seeds, pc_effective_hamiltonian_adjoint_seeds_scratch,
 };
 use fb_mrpt::nevpt2::qd::pc_effective_hamiltonian;
-use fb_mrpt::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
+use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
 use fb_mrpt::nevpt2::sc_adjoint::{
     EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch,
     sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
@@ -1419,7 +1420,7 @@ fn writes_the_difference_references() {
 }
 
 /// The streamed QD adjoint (`fb_mrpt::nevpt2::qd_adjoint::qd_adjoint_streamed`)
-/// onto Λ by its rows (`fb_mrpt::nevpt2::integrals::LambdaRows`) at each
+/// onto Λ by its rows (`fb_mrpt::integrals::LambdaRows`) at each
 /// of `nevpt2_adjoint_device.rs`' four splits, as its streamed SC case:
 /// two roots at weights 0.6 and 0.4 and a state's W̄, SC's walk, at the
 /// same random inputs, all electron and with the lowest core orbital
@@ -1429,8 +1430,8 @@ fn writes_the_difference_references() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_streamed_qd_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits() {
+    use fb_mrpt::integrals::{LambdaRows, streamed_scratch};
     use fb_mrpt::nevpt2::adjoint::Functional;
-    use fb_mrpt::nevpt2::integrals::{LambdaRows, streamed_scratch};
     use fb_mrpt::nevpt2::qd_adjoint::{self, qd_adjoint_streamed};
 
     use crate::nevpt2_adjoint_device::{lambda_splits, same_split, split_inputs};

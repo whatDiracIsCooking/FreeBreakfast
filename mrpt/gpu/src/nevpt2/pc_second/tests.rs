@@ -54,8 +54,8 @@ use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{GpuResources, Stream, part, syevd_lwork};
 
 use super::{span_bar_second, span_turn_second};
+use crate::class::Class;
 use crate::nevpt2::pc_hvp::{put, span_bar_dot, span_turn, with_read};
-use crate::nevpt2::sc::Class;
 
 /// The metric's order.
 const D: usize = 12;

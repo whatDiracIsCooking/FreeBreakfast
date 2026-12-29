@@ -95,8 +95,9 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES, sc_adjoint};
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{
     self, pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,
@@ -108,9 +109,7 @@ use fb_mrpt::nevpt2::qd_adjoint::{
     qd_adjoint_seeds, qd_adjoint_streamed, qd_adjoint_streamed_seeds, streamed_lens,
     streamed_scratch,
 };
-use fb_mrpt::nevpt2::sc::{
-    Batch, ClassEnergies, ClassEnergy, EnergyInputs, class_energies_scratch,
-};
+use fb_mrpt::nevpt2::sc::{ClassEnergies, ClassEnergy, EnergyInputs, class_energies_scratch};
 use fb_mrpt::nevpt2::sc_adjoint::{
     class_energies_adjoint, class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint,
     sc_effective_hamiltonian_adjoint_scratch, sc_effective_hamiltonian_adjoint_seeds,
@@ -1112,7 +1111,7 @@ fn seeded(
                 .zip(hosts.iter_mut())
                 .map(|((h, y), l)| (h, l.as_mut_slice(), y))
                 .collect();
-            let slot = fb_mrpt::nevpt2::integrals::streamed_scratch(&counts, streamed_cap(f));
+            let slot = fb_mrpt::integrals::streamed_scratch(&counts, streamed_cap(f));
             // Each seed's bar sub-slot, half a slot, holds fewer rows than
             // B_cv or B_vc has, so the bars' runs move and flush.
             let sub = slot / ws.len();
@@ -1196,7 +1195,7 @@ fn streamed_one(
     let vectors = part(&out.vectors, 0, vl);
     let mut lambda = vec![0.0; bq];
     let (host_info, info) = (&mut out.host_info, &mut out.info);
-    let slot = fb_mrpt::nevpt2::integrals::streamed_scratch(&counts, streamed_cap(f));
+    let slot = fb_mrpt::integrals::streamed_scratch(&counts, streamed_cap(f));
     let [end, bars_end] = &mut out.ends;
     let got = {
         let f = &Functional {
@@ -1419,10 +1418,7 @@ impl Step<Run> for Probe {
                         )?,
                     )?);
                 }
-                slot = slot.max(fb_mrpt::nevpt2::integrals::streamed_scratch(
-                    c,
-                    streamed_cap(&f),
-                ));
+                slot = slot.max(fb_mrpt::integrals::streamed_scratch(c, streamed_cap(&f)));
             }
             let (sa, sb) = streamed_lens(&f, ROOTS);
             arrays = arrays.max(sa);

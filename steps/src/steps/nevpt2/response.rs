@@ -30,8 +30,8 @@ mod walks;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{budget::Budget, budget::Lease, device::part, scope};
+use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::adjoint::Built;
-use fb_mrpt::nevpt2::intermediates::Lowerings;
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 pub(in crate::steps::nevpt2) use qd::derivative_state;
 

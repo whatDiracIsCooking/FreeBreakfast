@@ -60,12 +60,13 @@ use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
-use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::qd_hvp::{
     QdEmptyReport, sc_effective_hamiltonian_hvp, sc_effective_hamiltonian_hvp_partnered,
     sc_effective_hamiltonian_hvp_scratch,
 };
-use fb_mrpt::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
+use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
 use fb_mrpt::nevpt2::sc_adjoint::{
     EnergyBars, sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
 };

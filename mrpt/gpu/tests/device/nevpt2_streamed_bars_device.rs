@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::integrals::StreamedBars` on GPU 0 (tier 4): SC's and
+//! `fb_mrpt::integrals::StreamedBars` on GPU 0 (tier 4): SC's and
 //! PC's eight classes of the first state walked backwards, and h2e's
 //! adjoint of a random bar, onto the streamed bars, B_cv's and B_vc's
 //! flushed onto Λ's host rows and the resident three added after by
@@ -49,13 +49,13 @@ use common::qd_point::{OnCard, Point, bar_buffers, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
-use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
-use fb_mrpt::nevpt2::integrals::{
+use fb_mrpt::class::Batch;
+use fb_mrpt::integrals::{
     BHost, BlockSource, Counts, ExtBlock, HostBlock, LambdaTarget, MoBlocks, Streamed,
     StreamedBars, h2e_adjoint, h2e_scratch, mo_blocks_adjoint, slab_adjoint, streamed_scratch,
 };
+use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
 use fb_mrpt::nevpt2::pc_adjoint;
-use fb_mrpt::nevpt2::sc::Batch;
 use fb_mrpt::nevpt2::sc_adjoint::{self, EnergyBars};
 
 /// The streamed bars against the whole Λ, relative to its largest

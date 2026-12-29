@@ -51,13 +51,14 @@ use fb_core::primitives::symmetrize;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
-use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc::{ClassEnergies, class_energies, class_energies_scratch, uniform_scratch};
 use fb_mrpt::nevpt2::pc_adjoint::{
     adjoint_scratch, class_energy_adjoint, uniform_adjoint_scratch, uniform_class_adjoint,
 };
 use fb_mrpt::nevpt2::qd::pc_effective_hamiltonian_uniform;
-use fb_mrpt::nevpt2::sc::{Batch, Class, EnergyInputs};
+use fb_mrpt::nevpt2::sc::EnergyInputs;
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common::fd;
@@ -692,7 +693,7 @@ fn at_one_root_the_uniform_reverse_is_the_conventional_one_to_its_metrics_condit
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_one_root_make_and_make_transition_move_alike_along_h() {
-    use fb_mrpt::nevpt2::intermediates::{Intermediate as I, make, make_transition};
+    use fb_mrpt::intermediates::{Intermediate as I, make, make_transition};
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

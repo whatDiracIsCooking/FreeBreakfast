@@ -59,6 +59,7 @@ use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_mrpt::class::Class;
 use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mrpt::nevpt2::hessian_product::{
     product_len, qd_sc_hessian_product, qd_sc_hessian_product_scratch,
@@ -66,7 +67,6 @@ use fb_mrpt::nevpt2::hessian_product::{
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::qd_adjoint::{adjoint_scratch, arrays_len};
 use fb_mrpt::nevpt2::qd_hvp::QdEmptyReport;
-use fb_mrpt::nevpt2::sc::Class;
 use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_scratch;
 use fb_mrpt::nevpt2::zc;
 

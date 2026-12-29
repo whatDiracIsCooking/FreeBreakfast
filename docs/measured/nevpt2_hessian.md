@@ -138,7 +138,7 @@ Where the time goes:
 
 Each case's config, run through the gate-profile (debug) `free-breakfast`
 binary on the RTX 3080 at a71be31c2, once with
-`fb_mrpt::nevpt2::intermediates`' lowering cache and once with it removed.
+`fb_mrpt::intermediates`' lowering cache and once with it removed.
 The table gives `nevpt2_hessian_response`'s `product` scope:
 
 | Case | Kept | Lowered at each call |

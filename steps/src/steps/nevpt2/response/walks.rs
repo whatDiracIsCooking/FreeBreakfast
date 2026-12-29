@@ -9,12 +9,12 @@ use std::ops::DerefMut;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
-use fb_mrpt::nevpt2::adjoint::Built;
-use fb_mrpt::nevpt2::integrals::{BlockSource, Counts, LambdaTarget};
-use fb_mrpt::nevpt2::pc_lift::KEPT;
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::{BlockSource, Counts, LambdaTarget};
 use fb_mrpt::nevpt2::qd_adjoint::{QdBuilt, SeedHandoff};
-use fb_mrpt::nevpt2::sc::{Batch, Class, ClassEnergies, ClassEnergy};
+use fb_mrpt::nevpt2::sc::{ClassEnergies, ClassEnergy};
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
+use fb_mrpt::nevpt2::{adjoint::Built, pc_lift::KEPT};
 use fb_mrpt::nevpt2::{pc, pc_adjoint, qd, sc_adjoint};
 
 /// The class walk backwards over `built`'s inputs and the blocks `blocks`
@@ -41,7 +41,7 @@ pub(super) fn walk_back<'a>(
     (pc, floor, hessian): (bool, f64, bool),
     (gpu, counts, (built, blocks), bars): (
         &fb_core_gpu::device::GpuResources,
-        &fb_mrpt::nevpt2::integrals::Counts,
+        &fb_mrpt::integrals::Counts,
         (&Built<'_>, &impl BlockSource),
         &mut EnergyBars<'_>,
     ),

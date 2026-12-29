@@ -108,7 +108,6 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{Counts, MoBlocks};
 use super::pc_adjoint::{Held, HeldField, matrices_len, transition_matrices_len};
 use super::pc_hvp::{Rotation, couplings_hvp_scratch};
 use super::pc_lift::kept_refusal;
@@ -116,7 +115,7 @@ use super::pc_second::class_couplings_second;
 use super::qd::{eight, states};
 use super::qd_adjoint::off_diagonal;
 use super::qd_hvp::{ZERO, pair_rungs_into, with_pair};
-use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, perturbers, walked};
+use super::sc::{ClassEnergies, ClassEnergy, EnergyInputs, perturbers, walked};
 use super::sc_adjoint::{
     EnergyBars, Report, Seed, fixed, joined, reverse_into, transition_len, whole_mut,
 };
@@ -125,6 +124,8 @@ use super::sc_second::{
     Jet, Multipliers, Stencil, class_energy_second, combine, guarded, inv, lin, mul,
     second_scratch, walk,
 };
+use crate::class::{Batch, Class};
+use crate::integrals::{Counts, MoBlocks};
 
 const WHO: &str = "nevpt2::sc_effective_hamiltonian_second";
 const PC_WHO: &str = "nevpt2::pc_effective_hamiltonian_second";
@@ -139,10 +140,10 @@ const PC_WHO: &str = "nevpt2::pc_effective_hamiltonian_second";
 /// bars land on before they are taken at tr W.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_scratch;
 /// use fb_mrpt::nevpt2::qd_second::sc_effective_hamiltonian_second_scratch;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::class::{Batch, Class};
 /// use fb_mrpt::nevpt2::sc_second::second_scratch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -807,10 +808,10 @@ where
 /// beside a Λ of its own, `n_aux n_mo²`.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::pc_hvp::couplings_hvp_scratch;
 /// use fb_mrpt::nevpt2::qd_second::pc_effective_hamiltonian_second_scratch;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class};
+/// use fb_mrpt::class::{Batch, Class};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (three, _) =

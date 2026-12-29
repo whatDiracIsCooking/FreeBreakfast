@@ -46,17 +46,17 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, syevd_lwork};
+use fb_mrpt::class::Class;
+use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::cubic_product::{
     pc_cubic_product, pc_cubic_product_pool, pc_cubic_product_scratch,
 };
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
 };
-use fb_mrpt::nevpt2::integrals::Counts;
 use fb_mrpt::nevpt2::pc::ClassEnergies;
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::pc_lift::Lift;
-use fb_mrpt::nevpt2::sc::Class;
 
 use crate::common::fd;
 use crate::nevpt2_sc_cubic_product_device::{

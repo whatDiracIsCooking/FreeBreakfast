@@ -65,10 +65,10 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
 use fb_io::npy::read_npy;
-use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::sc::{
-    Batch, Class, ClassEnergy, EnergyInputs, class_energies, class_energies_scratch, class_energy,
-    scratch,
+    ClassEnergy, EnergyInputs, class_energies, class_energies_scratch, class_energy, scratch,
 };
 use fb_mrpt::nevpt2::sc_adjoint::{
     EnergyBars, adjoint_scratch, class_energies_adjoint, class_energies_adjoint_scratch,

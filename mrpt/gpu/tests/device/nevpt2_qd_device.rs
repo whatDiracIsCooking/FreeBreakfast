@@ -191,7 +191,8 @@ use fb_core_gpu::device::{GpuResources, Part, part, syevd_lwork};
 use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 use fb_mcscf::dynamic_weights::DynamicWeights;
-use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::qd::{
     heff, pc_effective_hamiltonian, pc_effective_hamiltonian_host,
@@ -200,9 +201,7 @@ use fb_mrpt::nevpt2::qd::{
     sc_effective_hamiltonian_host, sc_effective_hamiltonian_with_denominator,
     sc_effective_hamiltonian_with_denominator_into,
 };
-use fb_mrpt::nevpt2::sc::{
-    Batch, Class, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch,
-};
+use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs, class_energies, class_energies_scratch};
 use nevpt2_reference::{Ask, Reference, System, Variant, gradient};
 
 /// Every case of `qd_nevpt2/`, the skew water cation's SA-3 doublet and

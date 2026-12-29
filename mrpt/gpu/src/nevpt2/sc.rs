@@ -82,8 +82,9 @@ use fb_core_gpu::turn_read;
 use fb_recipes::divide_t1;
 use fb_recipes::einsum::{Block, permute};
 
-use super::integrals::{BlockSource, Counts, ExtBlock, slab};
-use super::intermediates::{Intermediate, make, quadratic, quadratic_scratch};
+use crate::class::{Batch, Class};
+use crate::integrals::{BlockSource, Counts, ExtBlock, slab};
+use crate::intermediates::{Intermediate, make, quadratic, quadratic_scratch};
 
 /// PySCF's `NUMERICAL_ZERO`: a perturber whose norm is at most this is
 /// dropped, and a one-function class whose ⟨Y, Y⟩ is falls back to it.
@@ -100,7 +101,7 @@ pub struct EnergyInputs<'a> {
     /// The active `h1eff`, `n_act²`.
     pub h1e: Part<'a, f64>,
     /// `h2e[t, u, v, w] = (tv|uw)`, `n_act⁴`, as
-    /// [`h2e`](super::integrals::h2e) writes it.
+    /// [`h2e`](crate::integrals::h2e) writes it.
     pub h2e: Part<'a, f64>,
     /// `h1eff[v, a] − Σ_b (vb|ba)`, `n_virt × n_act`: Sr's.
     pub h1e_v_sr: Part<'a, f64>,
@@ -124,61 +125,6 @@ pub struct EnergyInputs<'a> {
     pub e_core: &'a [f64],
     /// The canonical virtual orbital energies, `n_virt`, host.
     pub e_virt: &'a [f64],
-}
-
-/// A strongly contracted class, PySCF's name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Class {
-    /// S(−1)′, an active to a virtual and two active.
-    Sr,
-    /// S(+1)′, a core and two active to an active.
-    Si,
-    /// S(0), two core to two virtual: no RDM.
-    Sijrs,
-    /// S(+1), two core and an active to a virtual.
-    Sijr,
-    /// S(−1), a core to two virtual and an active.
-    Srsi,
-    /// S(−2), two active to two virtual.
-    Srs,
-    /// S(+2), two core to two active.
-    Sij,
-    /// S(0)′, a core and an active to a virtual and an active.
-    Sir,
-}
-
-impl Class {
-    /// The eight, in PySCF's order.
-    pub const ALL: [Class; 8] = [
-        Class::Sr,
-        Class::Si,
-        Class::Sijrs,
-        Class::Sijr,
-        Class::Srsi,
-        Class::Srs,
-        Class::Sij,
-        Class::Sir,
-    ];
-}
-
-/// How much of a class's batch axis one slab takes.
-///
-/// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class, scratch};
-///
-/// // The budget's least is a batch of one.
-/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
-/// let one = scratch(Class::Sir, &counts, Batch::Width(1)).unwrap();
-/// assert_eq!(scratch(Class::Sir, &counts, Batch::Budget).unwrap(), one);
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Batch {
-    /// At most this many a slab, 0 the whole extent.
-    Width(usize),
-    /// The widest the scratch and the host end hold, each class's fitted
-    /// when its walk starts; [`scratch`]'s is a batch of one.
-    Budget,
 }
 
 /// One class's answer for one state.
@@ -232,8 +178,9 @@ pub(super) struct Plan {
 /// reads.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class, scratch};
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::{Batch, Class};
+/// use fb_mrpt::nevpt2::sc::scratch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (whole, _) = scratch(Class::Srs, &counts, Batch::Width(0)).unwrap();
@@ -256,8 +203,9 @@ pub fn scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize, us
 /// since each class takes the one scratch in turn.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::{Batch, Class, class_energies_scratch, scratch};
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::{Batch, Class};
+/// use fb_mrpt::nevpt2::sc::{class_energies_scratch, scratch};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let all = class_energies_scratch(&counts, Batch::Width(0)).unwrap();
@@ -288,8 +236,9 @@ pub(super) fn walked(class: Class, c: &Counts) -> bool {
 /// for a class with none.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
-/// use fb_mrpt::nevpt2::sc::{Class, perturbers};
+/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::class::Class;
+/// use fb_mrpt::nevpt2::sc::perturbers;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// assert_eq!(perturbers(Class::Srsi, &counts), 4 * 5 / 2 * 2);

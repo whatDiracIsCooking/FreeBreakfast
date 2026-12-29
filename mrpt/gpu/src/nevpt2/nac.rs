@@ -152,12 +152,13 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{put, read};
-use super::integrals::{BlockSource, Counts, slab};
-use super::intermediates::{einsum, einsum_scratch};
 use super::lagrangian::state;
 use super::pc;
 use super::qd::states;
-use super::sc::{self, Batch, Class, EnergyInputs, Plan, fit, slab_dims};
+use super::sc::{self, EnergyInputs, Plan, fit, slab_dims};
+use crate::class::{self, Batch, Class};
+use crate::integrals::{BlockSource, Counts, slab};
+use crate::intermediates::{einsum, einsum_scratch};
 
 /// Two CASSCF roots T^PQ couples are refused under this gap, hartree:
 /// `fb_mcscf::nac`'s.
@@ -444,9 +445,9 @@ fn has(class: Class, c: &Counts) -> bool {
 /// Hamiltonian's, are the caller's.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::nac::sc_scratch;
-/// use fb_mrpt::nevpt2::sc::Batch;
+/// use fb_mrpt::class::Batch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
 /// let (whole, pinned) = sc_scratch(&counts, 2, Batch::Width(0)).unwrap();
@@ -494,9 +495,10 @@ pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize
 /// ```no_run
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::GpuResources;
-/// use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::nac::sc_pt2_transition_density;
-/// use fb_mrpt::nevpt2::sc::{Batch, EnergyInputs};
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::nevpt2::sc::EnergyInputs;
 ///
 /// // Two states' coupling density at T = ½ (e_0 e_1ᵀ − e_1 e_0ᵀ).
 /// fn two_states(
@@ -766,14 +768,14 @@ fn sc_walk<'s>(
 /// A PC class's basis size `d`, its S₁'s columns and its tuples, from
 /// `pc`'s tables.
 fn pc_shape(class: Class, c: &Counts) -> (usize, usize, usize) {
-    let (d, extent) = pc::sizes(class, c);
+    let (d, extent) = class::sizes(class, c);
     let (rows, cols) = block(class, c);
     let tuples = if class == Class::Sir {
         rows * cols
     } else {
         extent
     };
-    (d, pc::n1(class, c.act), tuples)
+    (d, class::n1(class, c.act), tuples)
 }
 
 /// The `(device, pinned)` doubles of scratch [`pc_pt2_transition_density`]
@@ -785,7 +787,7 @@ fn pc_shape(class: Class, c: &Counts) -> (usize, usize, usize) {
 /// [`pc::scratch`]'s at the walk's batch, are the caller's beside it.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::integrals::Counts;
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::nac::pc_scratch;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -838,9 +840,10 @@ fn s1_len(class: Class, c: &Counts) -> Result<usize> {
 /// ```no_run
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::GpuResources;
-/// use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::nac::pc_pt2_transition_density;
-/// use fb_mrpt::nevpt2::sc::{Batch, EnergyInputs};
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::nevpt2::sc::EnergyInputs;
 ///
 /// // Two states' coupling density at T = ½ (e_0 e_1ᵀ − e_1 e_0ᵀ).
 /// fn two_states(
@@ -1151,9 +1154,10 @@ fn s1_of(
 /// ```no_run
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::GpuResources;
-/// use fb_mrpt::nevpt2::integrals::{Counts, MoBlocks};
+/// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::nac::uniform_pt2_transition_density;
-/// use fb_mrpt::nevpt2::sc::{Batch, EnergyInputs};
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::nevpt2::sc::EnergyInputs;
 ///
 /// // Two states' coupling density at T = ½ (e_0 e_1ᵀ − e_1 e_0ᵀ), h their energies.
 /// fn two_states(
