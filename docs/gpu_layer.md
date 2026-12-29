@@ -1058,8 +1058,10 @@ C ABI library, `libwwr_capi_runtime_api.so`, and the kernel shared objects,
 from the launchers and kernels forked into the workspace and the device headers
 in `device_headers/`. It configures nothing of the C++ tree, and no
 change to the C++ tree's CMake precedes a port. Its only inputs from outside
-the workspace are `deps/WarpWraps` and FelizJueves' `include/` from
-`deps/FelizJueves` ([`crates.md`](crates.md), "What it depends on").
+the workspace are `deps/WarpWraps` and, from `deps/FelizJueves`, its
+`include/` and the generator behind the emitted units, which the configure
+runs through `devtools/emit-kernels.py`
+([`crates.md`](crates.md), "What it depends on").
 
 **The backend is chosen once.** The project's two presets, `cuda` and `hip`,
 build into `build-cuda/` and `build-hip/`, and
@@ -1166,8 +1168,8 @@ struct`s, prototypes and `///` comments) as text, as WarpWraps' C ABI
 generator does, and anything outside that grammar is an error, not a guess.
 Two precedents in the tree made the same choice: WarpWraps' C ABI commits
 its `gen/` snapshot "so the PR is reviewable without running anything", and
-FelizJueves' kernels are committed. A reviewer then sees a changed signature
-in the diff.
+FelizJueves' kernels are held by a committed manifest of their hashes. A
+reviewer then sees a changed signature in the diff.
 
 **The emitted units are emitted again, not copied by hand.** A bare run of
 a `tools/emit` generator writes exactly the families the workspace carries from
@@ -1180,12 +1182,19 @@ spherical `ssperi3`, which the C++ tree does not have) and the gradient's
 spherical Γ, the C++ tree's `geri3` directory), and the conventional ERI's
 `seri` and its scatter passes' `sxeri` (`conventional_kernels.py`,
 FelizJueves #768's and #770's row batches of the spherical packed
-triangle and #772's passes, which the C++ tree does not have). After a
-`deps/FelizJueves` bump a bare run of each regenerates the workspace's copy
-([`build.md`](build.md), "Build and test", has the commands), and
-`tests/pytest/test_emit_defaults.py` runs them in a scratch tree and
-compares what they write with every emitted unit of the workspace, byte for
-byte, both ways. `--out-root DIR` writes a generator's whole tree under
+triangle and #772's passes, which the C++ tree does not have).
+`devtools/emit-kernels.py` runs them all with `--workspace-root`, into a
+generation cache every worktree shares, and
+`integrals/kernels/emitted.sha256` is the committed manifest of what they
+write, a hash per file ([`build.md`](build.md), "Build and test"). The
+families under `integrals/kernels/eri/` are no files of the checkout: the
+CMake configure runs the driver with `--verify`, which holds the cache
+entry to the manifest, takes the manifest's units from the entry's path,
+the same in every worktree, and stops with the driver's message when it
+fails. The dressed record bound and the Boys routine are still tracked,
+the manifest their hashes too, and after a `deps/FelizJueves` bump a bare
+run of their generators writes them again. CI's `lint` runs `--verify` on
+every PR. `--out-root DIR` writes a generator's whole tree under
 `DIR` in that layout, the families the workspace does not carry yet among them;
 the generators that write only such families (the DF and Hessian ones)
 have no default and require it. A port that carries a family into

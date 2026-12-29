@@ -8,10 +8,12 @@
 //! warp or wavefront, so no wrapper takes a block size and no Rust caller
 //! can learn the warp width from a declaration.
 //!
-//! That the emitted units are the generator's is not checked here: a bare
-//! run of each `tools/emit` generator with a default writes exactly what
-//! the workspace carries, and `tests/pytest/test_emit_defaults.py` runs them and
-//! compares byte for byte (`docs/gpu_layer.md`, "Build").
+//! That the emitted units are the generator's is not checked here:
+//! `devtools/emit-kernels.py --verify` runs every `tools/emit` generator with
+//! `--workspace-root` and holds what they write to the committed manifest,
+//! `integrals/kernels/emitted.sha256` (`docs/gpu_layer.md`, "Build"). The
+//! emitted headers under `integrals/kernels/eri/` are no files of the
+//! checkout, and none is reached from an `fb_<module>.h`.
 
 use std::path::{Path, PathBuf};
 

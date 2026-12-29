@@ -50,7 +50,13 @@
 # builds it. Unless set, the probe (hipconfig or nvcc) and the image
 # (<PROJECT_NAME>:hip or :cuda) follow the backend, and a CUDA run builds into
 # CROSS_CHECK_BUILD_DIR with -cuda appended, so the two backends never
-# reconfigure one cache back and forth. After configuring, the backend in the
+# reconfigure one cache back and forth. The configure emits the FelizJueves
+# units through devtools/emit-kernels.py (docs/build.md, "Build and test"),
+# so it needs a python3 that is 3.12 or later and the deps/FelizJueves
+# submodule: without them the run stops with exit 2 before any cmake. In the
+# image the generation cache is the host's, mounted, so a worktree's run
+# hits the entry the primary checkout already holds. After configuring, the
+# backend in the
 # tree's CMakeCache.txt is checked against the one resolved here, and a
 # mismatch stops the run with exit 2.
 #
@@ -136,6 +142,12 @@ run_here() {
   # The root's CMake project, configured from the root, where its presets are.
   local tree=$build_dir drift="" cached
   case "$tree" in /*) ;; *) tree=$REPO_ROOT/$tree ;; esac
+  # The key runs no generator: it fails where the configure's emit would,
+  # and that is a check that could not run, not a backend that does not
+  # compile.
+  python3 devtools/emit-kernels.py --key >/dev/null ||
+    refuse "devtools/emit-kernels.py cannot run here, and the configure" \
+      "calls it: it needs python3 >= 3.12 and deps/FelizJueves"
   local -a cfg=(cmake --preset "$rust_preset" -B "$tree")
   # A tree configured by a compiler that has since changed cannot configure
   # again (#1333; the nightly's build-cross-check failed every night after
@@ -209,12 +221,19 @@ fi
 # bind-mounted at /workspace; .git is deliberately NOT mounted, since configure
 # and build read none of it and a worktree's .git points outside the workspace.
 # Running as the caller's uid keeps the build directory host-owned.
+# The generation cache is mounted for the same reason: with no .git the
+# driver inside takes /workspace for the primary checkout, and a worktree
+# would emit an entry of its own.
+emit_cache=${FB_EMIT_CACHE_DIR:-${PRIMARY_ROOT:-$REPO_ROOT}/.build-object-cache/emit}
+mkdir -p "$emit_cache"
 echo "cross-backend-check: no '$probe' here -- running in $image"
 declare -a docker_args=(
   run --rm
   -u "$(id -u):$(id -g)"
   -v "$REPO_ROOT:/workspace"
+  -v "$emit_cache:/emit-cache"
   -w /workspace
+  -e FB_EMIT_CACHE_DIR=/emit-cache
   -e "CROSS_CHECK_BACKEND=$backend"
   -e "CROSS_CHECK_BUILD_DIR=$build_dir"
   "$image"
