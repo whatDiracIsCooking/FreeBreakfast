@@ -21,7 +21,7 @@
 //! `h2o_631g_sa2_unequal` one-hot 3.1e-11 of 0.016 (bar 2.1e-9) and at
 //! (0.7, 0.3) 8.2e-12 of 0.026 (bar 1.9e-9); the swap under 3e-15; 0.1 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

@@ -19,11 +19,6 @@
 //! - **The coupling's total within 1e-8 / |E_1 − E_0|**, the numerator's
 //!   error over the gap it divides by.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

@@ -44,7 +44,7 @@
 //! each under its bar. Warm, the gate's case 1.5 s, the whole table 4.1 s
 //! at one root and 4.3 s at two.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -391,7 +391,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the two points, then the calls")]
+    #[expect(clippy::too_many_lines, reason = "the two points, then the calls")]
     fn compute(
         out: &mut Probe,
         view: &View<'_, Run, Self>,
@@ -631,10 +631,6 @@ fn pack(
 
 /// The case's point, its vectors by `calls` (from the case and the point's
 /// sizes), on gpu0, budgeted and run.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the point, its integrals and the plan"
-)]
 fn run(
     (case, point): (&serde_json::Value, &serde_json::Value),
     calls: impl FnOnce(&[f64], usize) -> Vec<Call>,

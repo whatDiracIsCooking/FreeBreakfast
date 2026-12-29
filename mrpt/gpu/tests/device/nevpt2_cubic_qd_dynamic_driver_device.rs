@@ -21,7 +21,7 @@
 //! Slow (`docs/testing.md`, "Slow cases"): the harness's fixtures' fast
 //! cases are this set's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own host arrays, outside any step's body"
 )]

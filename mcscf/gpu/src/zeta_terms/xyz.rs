@@ -190,7 +190,7 @@ impl Share<'_> {
         fits_i32!(dims.n_ao.checked_mul(dims.n_ao)) && fits_i32!(dims.n_ao.checked_mul(self.shape.m)),
         "n_ao² and n_ao n_mo are 32-bit extents"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, k3's spans and host derivatives, the three parts' tenants, \
                   the integrals, the fit, the polarized halves, lxy's pieces and out"
@@ -253,7 +253,7 @@ impl Share<'_> {
             && eq!(out.len(), (3 * self.shape.n_atom).pow(3)),
         "the spans were laid out for this manager and molecule, and out (3 n_atom)³"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "k3's spans and host derivatives, the integrals, the metric, the polarized \
                   halves, lxy's pieces and out"
@@ -326,7 +326,7 @@ impl Share<'_> {
         fits_i32!(dims.n_ao.checked_mul(dims.n_ao)) && fits_i32!(dims.n_ao.checked_mul(self.shape.m)),
         "n_ao² and n_ao n_mo are 32-bit extents"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the passes' tenants, the integrals, the fit, the overlaps and charges, and out"
     )]

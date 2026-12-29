@@ -62,7 +62,7 @@ use crate::{
     le!(2 * (n_occ as u64) * (n_occ as u64), pairs.len() as u64),
     "pairs holds the two n_occ × n_occ blocks"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub fn pair_energies(
     gpu: &GpuResources,
@@ -137,7 +137,7 @@ pub fn pair_energies(
     le!(n_occ as usize, eps_occ.len()) && le!(n_vir as usize, eps_vir.len()),
     "the orbital energies hold every orbital"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub fn amplitudes(
     gpu: &GpuResources,
@@ -211,7 +211,7 @@ pub fn amplitudes(
         && le!(n_vir as usize, energies.map_or(usize::MAX, |(_, eps_vir)| eps_vir.len())),
     "the orbital energies, when given, hold every orbital"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub fn combine_tiles<E: DeviceSlice<f64>>(
     gpu: &GpuResources,

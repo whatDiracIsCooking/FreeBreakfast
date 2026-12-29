@@ -27,11 +27,6 @@
 //! coupling are the joint run's within the bars above (the derivative
 //! passes' reduction order alone).
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

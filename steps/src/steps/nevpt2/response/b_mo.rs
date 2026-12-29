@@ -21,7 +21,7 @@ use crate::steps::GPU0;
 /// one unit, B `[p][q][Q]`. No unit makes an element of the step's heap
 /// buffers resident, and none is asked for where Λ's claims ask for none
 /// (`host`): B is one tensor for every seed.
-#[allow(clippy::disallowed_macros, reason = "a unit a row, in mem_budget")]
+#[expect(clippy::disallowed_macros, reason = "a unit a row, in mem_budget")]
 pub(super) fn claim(budget: &Budget<'_>, f: &Functional, host: bool) -> [Claim; 2] {
     let (c, m) = (&f.counts, f.n_mo());
     let pieces = if host { 0 } else { pieces_cap() };

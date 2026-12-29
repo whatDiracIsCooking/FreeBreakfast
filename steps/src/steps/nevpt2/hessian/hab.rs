@@ -82,7 +82,7 @@ pub(super) fn couplings(
     for (at, total_at) in into.chunks_exact_mut(xx).enumerate() {
         // The whole terms at the pair's D, W and W_PQ, d²V_nn zero.
         let densities = of(kept[2], at);
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "the five host terms, 3 n_atom × 3 n_atom each, as Hessian<Casscf>'s"
         )]

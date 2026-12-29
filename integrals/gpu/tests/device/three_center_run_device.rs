@@ -37,7 +37,7 @@
 //! inside the bar of `‖Δg‖_∞ ≤ 1e-10 ‖g‖_∞` the device store's
 //! prototype set.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

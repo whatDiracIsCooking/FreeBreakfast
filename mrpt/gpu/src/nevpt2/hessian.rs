@@ -227,7 +227,6 @@ impl Coordinates {
     /// The `n_x` Cartesian coordinates, Q the identity.
     #[must_use]
     pub fn cartesian(n_x: usize) -> Coordinates {
-        #[allow(clippy::disallowed_methods, reason = "Q, n_x² doubles on the host")]
         let rows = (0..n_x * n_x)
             .map(|k| f64::from(u8::from(k / n_x == k % n_x)))
             .collect();
@@ -284,7 +283,7 @@ impl Coordinates {
     pub fn to_coordinates(&self, p: &[f64]) -> Vec<f64> {
         let (k, n) = (self.k(), self.n_x);
         let q = &self.rows;
-        #[allow(clippy::disallowed_macros, reason = "two k-sized products on the host")]
+        #[expect(clippy::disallowed_macros, reason = "two k-sized products on the host")]
         let mut qp = vec![0.0; k * n];
         for y in 0..n {
             for x in 0..n {
@@ -294,7 +293,7 @@ impl Coordinates {
                 }
             }
         }
-        #[allow(clippy::disallowed_macros, reason = "two k-sized products on the host")]
+        #[expect(clippy::disallowed_macros, reason = "two k-sized products on the host")]
         let mut out = vec![0.0; k * k];
         for j in 0..k {
             for y in 0..n {
@@ -327,7 +326,7 @@ impl Coordinates {
     pub fn to_cartesian(&self, h: &[f64]) -> Vec<f64> {
         let (k, n) = (self.k(), self.n_x);
         let q = &self.rows;
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "two n_x-sized products on the host"
         )]
@@ -340,7 +339,7 @@ impl Coordinates {
                 }
             }
         }
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "two n_x-sized products on the host"
         )]
@@ -499,7 +498,6 @@ pub fn breaking_pairs(reports: &[EmptyReport]) -> Vec<(usize, usize)> {
         .iter()
         .map(|r| r.population > POPULATED * scale)
         .collect();
-    #[allow(clippy::disallowed_methods, reason = "a pair of coordinates each")]
     let mut pairs = Vec::new();
     for j in 0..reports.len() {
         for i in 0..j {
@@ -602,11 +600,11 @@ fn terms_held(f: &Functional, n_det: usize, k: usize) -> usize {
         && eq!(stacks.2.len() * f.n_mo() * f.n_mo(), stacks.0.len() * vector.len()),
     "the stacks are whole coordinates"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "sc_hessian_product's, the stacks in place of the directions"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the products, their pairing, and the pairs, in order"
 )]
@@ -676,7 +674,7 @@ pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (&mut *host, &mut *work),
         &mut work_d,
     )?;
-    #[allow(clippy::disallowed_macros, reason = "the k × k pairing on the host")]
+    #[expect(clippy::disallowed_macros, reason = "the k × k pairing on the host")]
     let mut hvp = vec![0.0; k * k];
     for j in 0..k {
         let mut column = part_mut(&mut paired, 0, k);
@@ -773,7 +771,7 @@ pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// `column` = ⟨t_i, P_j⟩ over every coordinate i: three gemvs over the
 /// `stacks` of ḣ, Ḃ and ċ against direction `j`'s h̄, Λ and y of a product
 /// of `count` directions laid out field by field.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the stacks, their sizes and the product, each spelled out once"
 )]
@@ -885,11 +883,10 @@ pub fn rotation_scratch(f: &Functional, k: usize) -> (usize, usize) {
         && eq!(stacks.3.len(), stacks.0.len()),
     "the stacks are whole coordinates"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "X_N, the per-coordinate stacks, and the three Gram matrices, in order"
 )]
-#[allow(clippy::type_complexity, reason = "the four stacks, spelled out once")]
 #[track_caller]
 pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -1029,7 +1026,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// ```
 #[must_use]
 pub fn clusters(pairs: &[[usize; 2]]) -> Vec<Vec<usize>> {
-    #[allow(clippy::disallowed_macros, reason = "a flag a pair on the host")]
+    #[expect(clippy::disallowed_macros, reason = "a flag a pair on the host")]
     let mut seen = vec![false; pairs.len()];
     let mut out = Vec::new();
     for start in 0..pairs.len() {
@@ -1213,15 +1210,15 @@ fn identity(m: usize) -> Vec<f64> {
         && eq!(stacks.2.len() * h_mo.len(), stacks.0.len() * vector.len()),
     "the stacks are whole coordinates"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc_hessian_product's, with the pairs, the stacks and the call's own scratch"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the turned product, then each pair's three readings, the partners' and the sum"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
 )]
@@ -1248,7 +1245,7 @@ where
     let (m2, bq) = (m * m, q * m * m);
     let k = stacks.0.len() / m2;
     let np = pairs.len();
-    #[allow(clippy::disallowed_macros, reason = "the part, k² on the host")]
+    #[expect(clippy::disallowed_macros, reason = "the part, k² on the host")]
     let mut out = DegenerateTerms {
         part: vec![0.0; k * k],
         rotation_shift: 0.0,
@@ -1467,13 +1464,13 @@ where
     };
     let split_in = |diagonal: &[f64], [p, q]: [usize; 2]| diagonal[p] - diagonal[q];
     let split_of = |[p, q]: [usize; 2]| {
-        #[allow(clippy::disallowed_macros, reason = "n_mo doubles on the host")]
+        #[expect(clippy::disallowed_macros, reason = "n_mo doubles on the host")]
         let mut along = vec![0.0; m];
         (along[p], along[q]) = (1.0, -1.0);
         along
     };
 
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "np², np and np k doubles on the host"
     )]
@@ -1494,7 +1491,7 @@ where
     let shared = |a: usize, b: usize| (pairs[a].iter()).find(|o| pairs[b].contains(o)).copied();
     // M_PP' of disjoint pairs: P with as many of its partners not yet read
     // as are disjoint from each other, turned by π/4 at once.
-    #[allow(clippy::disallowed_macros, reason = "np² flags on the host")]
+    #[expect(clippy::disallowed_macros, reason = "np² flags on the host")]
     let mut known = vec![false; np * np];
     for at in 0..np {
         loop {
@@ -1545,7 +1542,7 @@ where
             ] {
                 (u[a + m * col], u[s + m * col], u[b + m * col]) = (va, vs, vb);
             }
-            #[allow(clippy::disallowed_macros, reason = "n_mo doubles on the host")]
+            #[expect(clippy::disallowed_macros, reason = "n_mo doubles on the host")]
             let mut along = vec![0.0; m];
             (along[a], along[b]) = (root, -root);
             let diagonal = product_in(&u, &along, false)?.0;
@@ -1653,9 +1650,9 @@ pub fn eigenvector_response(
     }
     // Pair (lo, hi)'s place in row order.
     let pair = |a: usize, b: usize| strict_index(n, a.min(b), a.max(b));
-    #[allow(clippy::disallowed_macros, reason = "k² and n k doubles on the host")]
+    #[expect(clippy::disallowed_macros, reason = "k² and n k doubles on the host")]
     let (mut term, mut dr, mut sum) = (vec![0.0; k * k], vec![0.0; n * k], vec![0.0; k * k]);
-    #[allow(clippy::disallowed_macros, reason = "one state's k² on the host")]
+    #[expect(clippy::disallowed_macros, reason = "one state's k² on the host")]
     let mut other = vec![0.0; k * k];
     for p in 0..n {
         let into: &mut [f64] = if p == state { &mut term } else { &mut other };

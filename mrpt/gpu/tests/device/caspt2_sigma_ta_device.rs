@@ -29,7 +29,7 @@
 //! "Acceptance criteria: one run, a bar from analysis"). The cases and
 //! their inputs are `caspt2_fixture.rs`'s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
@@ -364,7 +364,7 @@ fn coordinates(c: &Counts, b: &Solved, pm: bool) -> usize {
 
 /// `σ_P += U_Pᵀ C U_Q y` of `pair` `toward` a class on GPU 0 from zero,
 /// read back.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the pair, its way and both bases"
 )]

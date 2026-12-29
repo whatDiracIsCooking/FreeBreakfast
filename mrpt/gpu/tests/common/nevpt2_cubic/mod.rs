@@ -13,7 +13,7 @@
 //! their sets are [`qd`]'s; the one-root assembly and the probes it sums,
 //! which more than one device binary runs, are [`assembly`]'s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

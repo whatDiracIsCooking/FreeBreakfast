@@ -21,9 +21,8 @@
 //!   chain against ⟨bars, v⟩ over the inputs. Both are the same sum of
 //!   a few thousand products taken in two orders. Bar: 1e-12 relative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
@@ -115,7 +114,6 @@ fn inputs<'a>(fields: &'a DeviceBuf<f64>, delta: Part<'a, f64>) -> EnergyInputs<
 
 /// The chain's intermediates of the pair at `fields`, laid one after
 /// another, by `make_transition` off a root.
-#[allow(clippy::too_many_arguments, reason = "the harness and the chain")]
 fn forward(
     gpu: &GpuResources,
     budget: &Budget<'_>,

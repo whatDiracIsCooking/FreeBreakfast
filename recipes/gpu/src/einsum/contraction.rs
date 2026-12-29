@@ -188,7 +188,7 @@ pub fn most_bytes<'s>(
     le!(a.1.reach(), a.0.len()) && le!(b.1.reach(), b.0.len()) && le!(out.1.reach(), out.0.len()),
     "each block lies inside its slice"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "einsum's terms, its scalars and its scratch"
 )]

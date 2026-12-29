@@ -292,7 +292,7 @@ impl Physical {
     ///
     /// # Panics
     /// If called after a run: its tenants are carved once.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the walk, the W′ term, the solve, then the weight slot"
     )]
@@ -454,10 +454,6 @@ impl Physical {
     ///
     /// # Errors
     /// `tangents`' or `qd_tangents`', and an upload's or a read's.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the point, the inputs, the rows and the scratch"
-    )]
     pub fn along<E>(
         &mut self,
         s: &Shared<E>,

@@ -32,9 +32,8 @@
 //!
 //! Slow: the point's plan, the root paths' and the probe's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -268,7 +267,7 @@ pub(crate) fn dynamic_side(p: &Point, k: usize) -> (Side, Vec<f64>) {
 /// Check (a) and the controls (the module's doc), SC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the inputs, then each triple's sum and controls"
 )]

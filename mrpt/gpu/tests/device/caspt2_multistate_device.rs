@@ -13,7 +13,7 @@
 //! 1e-8, RMS's the identity exactly; U within 1e-10, one eigensolve of
 //! F_IJ, whose oracle is 1e-10 off the entry's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \

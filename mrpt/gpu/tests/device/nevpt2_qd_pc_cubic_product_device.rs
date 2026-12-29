@@ -32,7 +32,7 @@
 //! check (a) with no block refused, is its representative on the push
 //! gate.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
@@ -162,7 +162,7 @@ fn energy(elements: &[ClassEnergies], w: &[f64]) -> f64 {
 
 /// `ask` at `at` and the weights `weights` along `d` and `w_dot`, the
 /// weight slot (the Hessian's lifts take none).
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the harness, then one of three calls"
 )]

@@ -230,7 +230,7 @@ pub(super) fn atom_blocks(basis: &BasisSet) -> Vec<(Range<usize>, Range<usize>)>
 /// (the J/K call's first region, written by the build), the gather tables,
 /// a batch's packed rows and its squares; the tables' and the packed rows'
 /// host ends.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the pass's inputs and its regions spelled out"
 )]
@@ -462,8 +462,7 @@ pub(super) fn kept_on(kept: &[Vec<[i32; 4]>], rows: &Range<usize>) -> Vec<Vec<[i
 /// rows.len() n_ao nb` at `P + nb (n + n_ao (m − rows.start + rows.len()
 /// k))`, the kernel's row window, so a block over many more aux functions
 /// fits the same room; `rows` must then cut no shell.
-#[allow(clippy::too_many_arguments, reason = "the block's inputs spelled out")]
-#[allow(clippy::type_complexity, reason = "the records and the aux's three")]
+#[expect(clippy::too_many_arguments, reason = "the block's inputs spelled out")]
 pub(super) fn derivative_block(
     gpu: &GpuResources,
     ring: &ForkStream,
@@ -654,11 +653,7 @@ fn run_fits(
 /// `dm`, `dv` and `cf` are gpu0's tenants of D, d and c, density `i`'s
 /// of its group, whose regions every other GPU carves its own at, and
 /// `per_run` the call's run, which sizes the host end of what crosses.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the fit's inputs and its regions spelled out"
-)]
-#[allow(clippy::type_complexity, reason = "the pass's reads and the shares")]
+#[expect(clippy::type_complexity, reason = "the pass's reads and the shares")]
 fn fit_block(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],
@@ -840,17 +835,13 @@ fn fit_block(
 /// term is the same gemm with `k` columns where it had `n_ao`, and `kh`'s
 /// slabs are `n_ao × k`, `K R`, coordinate `xl` at `n_ao k xl`. J's half
 /// stays `n_ao²` a coordinate.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the block's inputs and its regions spelled out"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the block's three kinds of term, step for step"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the two optional terms' inputs and outputs"
 )]
 fn contract_block(
     gpu: &GpuResources,
@@ -1461,11 +1452,10 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, step for step")]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -1507,7 +1497,7 @@ impl EriManager {
         most: usize,
         mut carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
     ) -> Status {
-        #[allow(clippy::type_complexity, reason = "no rider: its carry's type")]
+        #[expect(clippy::type_complexity, reason = "no rider: its carry's type")]
         let alone: Option<
             &mut Rider<'_, fn(&GpuResources, Range<usize>, Part<'_, f64>) -> Status>,
         > = None;
@@ -1563,11 +1553,11 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::type_complexity, reason = "the densities' factors")]
+    #[expect(clippy::type_complexity, reason = "the densities' factors")]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -1616,7 +1606,7 @@ impl EriManager {
             Part<'_, f64>,
         ) -> Status,
     ) -> Status {
-        #[allow(clippy::type_complexity, reason = "no rider: its carry's type")]
+        #[expect(clippy::type_complexity, reason = "no rider: its carry's type")]
         let alone: Option<
             &mut Rider<'_, fn(&GpuResources, Range<usize>, Part<'_, f64>) -> Status>,
         > = None;
@@ -1667,11 +1657,11 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::type_complexity, reason = "the factors, M¹ and the run")]
+    #[expect(clippy::type_complexity, reason = "the factors, M¹ and the run")]
     #[requires(
         le!(1, n_left) && le!(n_left, dims.n_ao) && eq!(left.len(), dims.n_ao * n_left),
         "the left block is n_ao × n_left, n_left at least 1 and at most n_ao"
@@ -1815,12 +1805,12 @@ impl EriManager {
     /// [`Self::jk_derivative_densities`], [`Self::jk_derivative`] at one
     /// density, and with `rider` (one density alone) the fitted derivative
     /// transform on its walk ([`Self::jk_derivative_and_transform`]).
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, step for step")]
-    #[allow(clippy::type_complexity, reason = "the densities, M¹ and the run")]
+    #[expect(clippy::too_many_lines, reason = "the call, step for step")]
+    #[expect(clippy::type_complexity, reason = "the densities, M¹ and the run")]
     #[track_caller]
     pub(super) fn jk_walk<F>(
         &self,
@@ -2439,11 +2429,11 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, step for step")]
+    #[expect(clippy::too_many_lines, reason = "the call, step for step")]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -2792,11 +2782,11 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::too_many_lines, reason = "the walk, step for step")]
+    #[expect(clippy::too_many_lines, reason = "the walk, step for step")]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"

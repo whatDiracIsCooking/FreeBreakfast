@@ -611,7 +611,7 @@ pub fn transition_derivative_scratch(chain: &[Intermediate], n_act: usize) -> Re
     "made is the chain's intermediates"
 )]
 #[debug_requires(eq!(out.len(), made.len()), "out is made's layout")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "make_transition's arguments over a chain"
 )]
@@ -676,7 +676,7 @@ pub fn make_transition_tangent(
     "made is the chain's intermediates"
 )]
 #[debug_requires(eq!(made_bar.len(), made.len()), "made_bar is made's layout")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "make_transition's arguments over a chain, and the bars"
 )]
@@ -796,11 +796,11 @@ pub fn make_transition_adjoint(
 
 /// [`make`]'s body, or [`make_transition`]'s at `Some` overlap; at
 /// `Some` `along`, a direction of `inputs` and of `built`, the tangent.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "make's arguments and the direction"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the direction: the inputs and the intermediates read"
 )]
@@ -881,11 +881,11 @@ fn operand<'p>(
 /// output names, by `einsum`; at `Some` `along`, its tangent: the row once
 /// for each operand but δ, that operand along the direction and the others
 /// at `inputs` and `built`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "make's arguments, the row and the direction"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the direction: the inputs and the intermediates read"
 )]
@@ -940,7 +940,7 @@ fn run(
 /// each value of `d`, one permute from `src`, whole, into the block of
 /// `out` that value fixes: each run of `out`'s letters after an
 /// occurrence of `d` is one axis, `d` folded into it as an offset.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the add's bookkeeping, a few letters a term, never an array's elements"
 )]
@@ -1049,10 +1049,6 @@ pub(crate) const F3AC_REVERSED: &[Row] = &[
         && eq!(to.0.len(), n_act.pow(6))
         && eq!(to.1.len(), n_act.pow(6)),
     "dm3, the f3s and their reversals are n_act⁶"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "(I, J)'s three n⁶ tensors beside (J, I)'s two"
 )]
 #[track_caller]
 pub fn reversed_f3<T: DeviceSliceMut<f64>>(
@@ -1294,7 +1290,7 @@ fn replay(lowered: &Lowered, alpha: f64, device: &mut Device<'_, '_>) -> Status 
         }
         let scale = if call.last { alpha } else { 1.0 };
         let total: usize = call.loop_extents.iter().product();
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "a looped letter's index, a few a call"
         )]
@@ -1342,7 +1338,7 @@ fn block_at(g: &[(u8, usize)], looped: &[u8], at: &[usize]) -> Block {
 }
 
 /// The lowering, its need and its calls.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the lowering's bookkeeping, a few letters and extents a term, never an array's elements"
 )]
@@ -1476,7 +1472,7 @@ fn extent_of(list: &[Term], c: u8) -> usize {
 /// as many `contract` or `permute` calls as its looped letters' points
 /// (the module's step 3), its intermediate unzeroed and not the last; and
 /// the doubles of scratch one contraction takes.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the lowering's bookkeeping, a few letters and extents a term, never an array's elements"
 )]
@@ -1668,10 +1664,6 @@ impl Device<'_, '_> {
 /// `InvalidConfig`, before anything is enqueued, for a string of another
 /// shape, extents past the BLAS's 32-bit dispatch, or `scratch` under its
 /// need; the einsum's or the gemm's failure.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the operands, the identity, the scale and the two tenants"
-)]
 #[track_caller]
 pub(crate) fn quadratic(
     gpu: &GpuResources,

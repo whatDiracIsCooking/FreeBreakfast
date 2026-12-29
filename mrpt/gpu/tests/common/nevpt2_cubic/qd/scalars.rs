@@ -8,7 +8,7 @@
 //! along (A, x^A) and the straight set's direction pairs into D_A E_s,
 //! D_AB E_s, D_A a_r and D_AB a_r at the converged z, and ẇ^A = D_A w(E).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

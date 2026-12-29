@@ -22,11 +22,11 @@
 //!
 //! [`gradient`] runs the NEVPT2 nuclear gradient over the same reference.
 
-#![allow(
+#![expect(
     dead_code,
     reason = "each test binary uses its own part of the shared plan"
 )]
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

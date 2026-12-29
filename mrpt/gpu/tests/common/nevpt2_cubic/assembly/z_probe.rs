@@ -195,7 +195,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the two checks' runs and the Ĝ, in order"
     )]

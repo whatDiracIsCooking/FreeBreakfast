@@ -37,7 +37,7 @@
 //! same over its narrowest and widest row blocks. Every scratch and result
 //! starts as NaN bytes.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
@@ -229,7 +229,7 @@ type Amplitudes<'a> = [&'a [f64]; 6];
 /// and pinned buffer and every host result NaN first. `tangent` none runs
 /// [`DensityPhase::run_share`] over `b`'s blocks and `lad`; otherwise
 /// [`Tangent::run_share`] with `lad_x` too.
-#[allow(clippy::too_many_arguments, reason = "a run's operands")]
+#[expect(clippy::too_many_arguments, reason = "a run's operands")]
 fn run(
     budget: &Budget<'_>,
     held: &mut [std::sync::MutexGuard<'_, GpuResources>],
@@ -339,7 +339,7 @@ fn dressed_vv(dims: Dims, b: &[f64], t1: &[f64], plain: bool) -> Vec<f64> {
 /// [`DensityPhase::run_ladder_share`] at `b_vv`, otherwise
 /// [`DensityPhase::run_ladder_x_share`] at `b_vv` as the first-order block
 /// with `x`'s `(B̃_vv, t2^x)` as its tangent half where given.
-#[allow(clippy::too_many_arguments, reason = "a run's operands")]
+#[expect(clippy::too_many_arguments, reason = "a run's operands")]
 fn ladder(
     budget: &Budget<'_>,
     held: &mut [std::sync::MutexGuard<'_, GpuResources>],

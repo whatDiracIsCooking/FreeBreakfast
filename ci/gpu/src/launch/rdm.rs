@@ -47,7 +47,7 @@ use crate::{
     "c holds the vector"
 )]
 #[requires(le!(row_count * n * n, d.len()), "d holds the rows' D")]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_pairs(
     gpu: &GpuResources,
@@ -159,7 +159,7 @@ pub(crate) fn assemble(
     le!(width * n * n, r.len()) && le!(width * wedge_rows(n), l2.len()),
     "r and l2 hold the tile's R and L2"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_r_l2(
     gpu: &GpuResources,
@@ -348,7 +348,7 @@ pub(crate) fn pair_index(
     le!(width * n * n * if with_w { 3 } else { 1 }, b.len()),
     "b holds the tile's B"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_b(
     gpu: &GpuResources,
@@ -427,7 +427,7 @@ pub(crate) fn gather_b(
     "phi holds Φ"
 )]
 #[requires(le!(width * l2_rows(n, wedge), l2.len()), "l2 holds the tile's L2")]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_l2(
     gpu: &GpuResources,
@@ -761,7 +761,7 @@ pub(crate) fn eri_adjoint(
     le!(width * n * n, r_bar.len()) && le!(width * wedge_rows(n), l2_bar.len()),
     "r_bar and l2_bar hold the tile's bars"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_adjoint<Y: DeviceSliceMut<f64>>(
     gpu: &GpuResources,
@@ -917,7 +917,7 @@ pub(crate) fn gather_phi_adjoint(
     le!(width * n * n * if with_w { 3 } else { 1 }, b_bar.len()),
     "b_bar holds the tile's bar"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_b_adjoint(
     gpu: &GpuResources,
@@ -992,7 +992,7 @@ pub(crate) fn gather_b_adjoint(
     le!(width * l2_rows(n, wedge), l2_bar.len()),
     "l2_bar holds the tile's bar"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_l2_adjoint(
     gpu: &GpuResources,

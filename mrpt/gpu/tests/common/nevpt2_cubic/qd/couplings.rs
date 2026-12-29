@@ -39,7 +39,7 @@
 //!
 //! Each geometry is one plan.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -495,7 +495,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "H_eff, then each pair's Lagrangian and pass, step by step"
     )]

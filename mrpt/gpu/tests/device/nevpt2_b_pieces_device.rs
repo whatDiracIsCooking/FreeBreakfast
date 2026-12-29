@@ -24,7 +24,7 @@
 //! on 14 orbitals (5 core, 4 active, 5 virtual) and 10 aux functions: a
 //! copy is exact whatever its values.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
@@ -93,7 +93,7 @@ fn bitwise(case: &str, want: &[(&str, Vec<f64>)], got: &[(&str, Vec<f64>)]) {
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the inputs, then SC's and QD's runs at each set of pieces, in order"
 )]

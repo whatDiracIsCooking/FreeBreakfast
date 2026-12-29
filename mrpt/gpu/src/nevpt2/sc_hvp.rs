@@ -298,7 +298,7 @@ pub fn hvp_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize
         && direction.0.vc.len() == blocks.vc.len(),
     "each of the direction's blocks is its block's length"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the direction"
 )]
@@ -468,11 +468,11 @@ pub(super) const DEFECT: f64 = 1e-6;
 ///
 /// # Panics
 /// [`class_energy_hvp`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energies_hvp's and the partners"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "eight class energies and their lines' reads, a double a perturber"
 )]
@@ -562,7 +562,7 @@ pub fn class_energies_hvp_scratch(counts: &Counts, batch: Batch) -> Result<(usiz
 ///
 /// # Panics
 /// [`class_energy_hvp`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_hvp's but the class"
 )]
@@ -621,7 +621,7 @@ impl<B: Deref<Target = [f64]>> Line<B> {
     }
 
     /// The second derivatives along the line, (N's, H's), every perturber.
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "a table a perturber, as the reverse's own finish"
     )]
@@ -717,20 +717,19 @@ pub(super) fn population_scale(lines: &[(Class, Line)], n: &[Vec<f64>], s: f64) 
 /// (the module's "Empty perturbers"): the population, each partner's
 /// score and refusal, then the ray's limit's six shifted passes of each
 /// class with a populated one, onto `bars` and Λ.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the walk's point, its direction and partners, and the reverse's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the population, the partners' scores and the ray's limit, in the order they gate"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "the tables and the multipliers, a double a perturber, as the reverse's own finish"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the direction and its partners, as the walk takes them"
 )]
@@ -889,16 +888,15 @@ pub(super) struct Score {
 /// the walk's inputs. `n_u` and `h_u` are the direction's second tables and
 /// `scale` its population scale. [`partner_scores_into`] over rows of its
 /// own.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the walk's point, the pair and the direction's tables, and the reverse's"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "the tables and the scores, a double a perturber, as the reverse's own finish"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the direction's tables and its population scale, as the walk reads them"
 )]
@@ -986,11 +984,11 @@ pub(super) fn partner_scores<
 /// `InvalidConfig` for rows not one set a line, a row of `tables` or
 /// `scores` not its class's perturbers, or `rung` not a read a rung of the
 /// longest class's at least; then [`partner_scores`]'.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the walk's point, the pair and the direction's tables, the rows, and the reverse's"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the direction's tables and its population scale, and the rows, as the walk reads them"
 )]
@@ -1160,16 +1158,15 @@ pub(super) fn partner_scores_into<
 /// weights, onto `bars` and Λ), or at none (the reads alone). It returns
 /// each rung's reads in [`LINE`]'s order, + then −. [`rungs_into`] over
 /// rows of its own.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the reverse's, the line and the multipliers"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the multipliers as the fixed seed takes them"
 )]
-#[allow(
-    clippy::disallowed_methods,
+#[expect(
     clippy::disallowed_macros,
     reason = "six reads and the rung's multipliers, a double a perturber, as the reverse's own finish"
 )]
@@ -1224,11 +1221,11 @@ pub(super) fn rungs<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target 
 /// `InvalidConfig` for `reads` not a read a rung or a `seed` row under its
 /// multiplier; then [`rungs`]', and [`fixed_into`]'s for a row of `reads`
 /// not `class`'s perturbers.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the reverse's, the line, the multipliers and the rows"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the multipliers as the fixed seed takes them, and the rows"
 )]
@@ -1329,8 +1326,8 @@ pub(super) fn rungs_into<
 /// the class's line (its reads, for the empty perturbers), none for Sijrs,
 /// a class not walked, or a direction that moves nothing. Its errors are
 /// [`class_energy_hvp`]'s.
-#[allow(clippy::too_many_arguments, reason = "class_energy_hvp's")]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "class_energy_hvp's")]
+#[expect(
     clippy::disallowed_macros,
     reason = "the multipliers and the reads' tangents, a double a perturber, as the reverse's own finish"
 )]
@@ -1519,7 +1516,7 @@ fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]
 /// passes of its reverse along Ḃ at fixed ε at the step `step`, none when
 /// the direction moves no B, then its bars' tangent along ε̇, analytic,
 /// which gives its norm and energy. The shifted inputs go into `held`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_hvp's, the step and the shifted inputs"
 )]
@@ -1768,10 +1765,6 @@ fn fields<'a>(b: &'a MoBlocks<impl DeviceSlice<f64>>, i: &EnergyInputs<'a>) -> [
 /// `along`'s directions and coefficients, into `held` (laid as `lens`,
 /// each field at its whole length, the input's own length used), with the
 /// moved orbital energies `e`; δ is the inputs'.
-#[allow(
-    clippy::type_complexity,
-    reason = "the moved inputs and the moved blocks, as the reverse takes them"
-)]
 #[track_caller]
 pub(super) fn shift<'h, 'i, D: DeviceSlice<f64>>(
     gpu: &GpuResources,

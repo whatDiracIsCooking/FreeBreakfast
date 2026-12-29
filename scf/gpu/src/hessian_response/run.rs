@@ -214,7 +214,7 @@ pub struct Options {
 /// [`EriManager::mo_occupied_product`]: fb_integrals::df_eri::EriManager::mo_occupied_product
 /// [`EriManager::mo_rotation_product`]: fb_integrals::df_eri::EriManager::mo_rotation_product
 /// [`EriManager::orbital_hessian_product`]: fb_integrals::df_eri::EriManager::orbital_hessian_product
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "the three phases, in order, and what each is handed"

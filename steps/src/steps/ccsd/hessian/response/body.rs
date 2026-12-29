@@ -84,7 +84,7 @@ fn rows(n: usize, m: &[f64], out: &mut [f64]) {
 ///
 /// # Errors
 /// As [`CcsdHessianResponseStep`]'s `compute`.
-#[allow(clippy::too_many_lines, reason = "the steps, in their order")]
+#[expect(clippy::too_many_lines, reason = "the steps, in their order")]
 pub(super) fn compute(
     out: &mut CcsdHessianResponseOutput,
     view: &View<'_, MainBus, CcsdHessianResponseStep>,

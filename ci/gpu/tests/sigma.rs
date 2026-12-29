@@ -2,11 +2,6 @@
 //! sizes it and `restricted` lay out in their caller's `mem_budget`, and
 //! the symmetric layout refused over a space of several blocks.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test builds its ledger on the plain heap: the harness allocates, not a step's body"
-)]
-
 use fb_ci::sigma::{Layout, SigmaSpans};
 use fb_ci::strings::{Space, StringSet};
 use fb_core::error_handling::ErrorKind;

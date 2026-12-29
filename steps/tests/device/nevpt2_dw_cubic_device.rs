@@ -18,12 +18,6 @@
 //!   started from the control's CASSCF, within the two runs' summed
 //!   `residual_estimate`, each under 1e-7; the dynamic-only terms are zero.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own host checks, outside any step's body"
-)]
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 

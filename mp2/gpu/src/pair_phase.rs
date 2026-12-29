@@ -216,7 +216,7 @@ impl PairPhase {
     ///
     /// # Errors
     /// [`run_share`](PairPhase::run_share)'s.
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         gpu: &GpuResources,
@@ -300,7 +300,7 @@ impl PairPhase {
             && le!(2 * self.n_occ * self.n_occ, pairs.len()),
         "the scratch, the staging and the pair energies hold what the phase declared"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),

@@ -41,7 +41,7 @@
 //! set, every launch whole and under the budget, to compare two builds
 //! class by class.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a probe's own ledger, host arrays and printout, outside any step's body"
@@ -381,7 +381,7 @@ impl Geometry {
 
     /// One launch of `family` for class `c` against momentum `lp` (and
     /// aux atom `atom` for `ssxeri3`) under `split`; `None` with no cell.
-    #[allow(clippy::too_many_arguments, reason = "a probe's one launch")]
+    #[expect(clippy::too_many_arguments, reason = "a probe's one launch")]
     fn launch(
         &self,
         stream: &Stream,

@@ -389,10 +389,6 @@ pub struct K10Inputs<'a> {
         && coordinates.clone().all(|x| x < 3 * tenants.shape.atoms),
     "the coordinates are increasing and the molecule's"
 )]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the manager, the guards, the tenants and strings, the inputs, the set and the tensor"
-)]
 #[track_caller]
 pub fn k1(
     manager: &EriManager,
@@ -624,10 +620,6 @@ fn one(
     coordinates.clone().is_sorted_by(|a, b| a < b)
         && coordinates.clone().all(|x| x < 3 * tenants.shape.atoms),
     "the coordinates are increasing and the molecule's"
-)]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the manager, the guards, the tenants and strings, the inputs, the set and the tensor"
 )]
 #[track_caller]
 pub fn k0(

@@ -201,7 +201,7 @@ impl<'a> BraRecords<'a> {
     /// walk over `basis`' `n_shell` shells of `n_prim` primitives; each
     /// class's records, formed on the device from its tables, on `s0`;
     /// then the screen at `threshold`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a step's inner task, spelled out"
     )]
@@ -277,7 +277,7 @@ impl<'a> BraRecords<'a> {
         (bounds, h_bounds): (Vec<Span<f64>>, Vec<Span<f64>>),
     ) -> Result<(Vec<bool>, f64, Vec<f64>)> {
         let n_shell_pair = classes.iter().map(|c| c.n_pair).sum();
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "small scratch: one flag per shell pair, a byte each, the size of the records' tables beside it"
         )]
@@ -285,7 +285,7 @@ impl<'a> BraRecords<'a> {
         let mut dropped_bound = 0.0;
         let mut sums = Vec::new();
         if threshold > 0.0 {
-            #[allow(
+            #[expect(
                 clippy::disallowed_macros,
                 reason = "small scratch: one bound per shell pair, beside the flags"
             )]
@@ -309,7 +309,7 @@ impl<'a> BraRecords<'a> {
             let mut downs = downs.into_iter();
             let bounds: Vec<_> = match downs.next() {
                 Some(first) => {
-                    #[allow(
+                    #[expect(
                         clippy::disallowed_methods,
                         reason = "the eri build's screen reads its record bounds through their downloads' joined `Pending`, on the first ring stream, before its first batch (docs/gpu_layer.md, \"The runtime\")"
                     )]

@@ -20,11 +20,9 @@ pub(super) fn refusal<'r>(
     keyed: bool,
 ) -> Status {
     let kets = reports.clone().map(<[_]>::len).max().unwrap_or(0);
-    #[allow(clippy::disallowed_methods, reason = "a scale a root")]
     let scales: Vec<f64> = (0..kets)
         .map(|k| (reports.clone().filter_map(|r| r.get(k))).fold(0.0_f64, |s, r| s.max(r.scale)))
         .collect();
-    #[allow(clippy::disallowed_methods, reason = "the refused coordinates' names")]
     let refused: Vec<String> = (reports.enumerate())
         .filter_map(|(i, r)| {
             (r.iter().zip(&scales))

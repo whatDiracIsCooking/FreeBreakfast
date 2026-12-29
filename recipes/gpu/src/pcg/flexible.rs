@@ -136,7 +136,7 @@ impl Solver<'_> {
         "a column and at most k, b and x hold them, diagonal one"
     )]
     #[debug_requires(self.flexible.is_some(), "the layout is Pcg::flexible's")]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, both stops, its result and both operators"
     )]
@@ -169,11 +169,11 @@ impl Solver<'_> {
 
     /// [`Solver::solve_flexible`]'s outer loop, in its tenants `f`; its
     /// contracts are the entry's.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, both stops, its result and both operators"
     )]
-    #[allow(clippy::too_many_lines, reason = "the outer loop, turn for turn")]
+    #[expect(clippy::too_many_lines, reason = "the outer loop, turn for turn")]
     fn outer(
         &mut self,
         held: &mut Held<'_>,
@@ -190,15 +190,7 @@ impl Solver<'_> {
         // In range: `new` refused an n k past i32, and k is at most its.
         let (ni, nk) = (n as i32, n * k);
         let mut counts = FlexibleCounts::default();
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "per column of the batch, ‖r‖, r·s and the inner's ‖r‖: 3 k doubles"
-        )]
         let (mut norm, mut rs, mut inner_norm) = (vec![0.0; k], vec![0.0; k], vec![0.0; k]);
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the batch's column indices, k of them, three ways"
-        )]
         let (mut active, mut going, mut original) = (
             Vec::with_capacity(k),
             Vec::with_capacity(k),
@@ -470,7 +462,7 @@ impl Solver<'_> {
     /// `relative`, no closing product, its solution into `f.s`'s head
     /// and its `‖r‖` into `inner_norm`. `original` is the outer's indices
     /// of the inner's columns, handed to `inner`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the columns, the inner's stop and operator, the tenants and the counts"
     )]

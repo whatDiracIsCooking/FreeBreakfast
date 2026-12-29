@@ -152,11 +152,10 @@ impl Step<MainBus> for DfGradient<Casscf> {
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, and the manager calls'.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the solution's pieces, then the pass"
     )]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     fn compute(
         out: &mut DfGradientOutput,
         view: &View<'_, MainBus, Self>,

@@ -34,7 +34,7 @@
 //!
 //! Every run is well under a second on an RTX 3080.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plan and host arrays; it reads its results back, the harness waits"

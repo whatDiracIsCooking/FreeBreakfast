@@ -22,7 +22,7 @@
 //! Measured on the RTX A6000 (CUDA): duality within 3e-16, the sums and
 //! the batches within 3e-16 of Λ's largest element; 2 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
@@ -240,7 +240,7 @@ fn forward_dot(
 
 /// Λ for `bar` on h2e (`None`) or on `block` over `range`, added onto
 /// `lambda`.
-#[allow(clippy::too_many_arguments, reason = "a test's helper")]
+#[expect(clippy::too_many_arguments, reason = "a test's helper")]
 fn add_adjoint(
     gpu: &GpuResources,
     budget: &Budget<'_>,

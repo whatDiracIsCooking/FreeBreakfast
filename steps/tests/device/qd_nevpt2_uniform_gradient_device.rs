@@ -31,11 +31,6 @@
 //!   and adjoint read back at full precision, the derivative pass's
 //!   reduction order on the card its only difference.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

@@ -162,7 +162,7 @@ pub fn one_electron_tenants(
     "S^x and F^[x] hold every coordinate"
 )]
 #[debug_requires(le!(1, width), "a run holds a coordinate")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the body's inputs, each a group of what its step read or carved"
 )]

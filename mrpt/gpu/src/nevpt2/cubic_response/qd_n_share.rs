@@ -80,7 +80,7 @@ pub struct QdNShare {
         ),
     "the product and ċ are whole coordinates"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "b^A and the roots' small overlaps are held on the host"
 )]

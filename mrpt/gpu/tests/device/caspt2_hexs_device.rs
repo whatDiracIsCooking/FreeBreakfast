@@ -48,8 +48,7 @@
 //!
 //! One run each, the bars `docs/caspt2.md`'s.
 
-#![allow(
-    clippy::disallowed_macros,
+#![expect(
     clippy::disallowed_methods,
     reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
               not a task"

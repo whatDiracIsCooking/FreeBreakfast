@@ -8,7 +8,7 @@
 //! `cubic_response_device::the_block_b_and_zx_match_the_harness_at_equal_weights`.
 //! No device: it reads files.
 
-#![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use std::path::PathBuf;
 

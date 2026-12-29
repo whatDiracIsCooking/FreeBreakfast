@@ -9,7 +9,7 @@
 //! `[eri] write` or `load` the slabs whole on the host, on one GPU and
 //! two.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's small host arrays, outside any step's body"
 )]

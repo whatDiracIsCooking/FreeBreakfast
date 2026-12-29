@@ -77,7 +77,6 @@ pub fn line_len(f: &Functional, n_det: usize, n: usize) -> usize {
 fn weight_line(w_dot: &[f64], roots: usize, (a, b, sign): (usize, usize, f64)) -> Vec<f64> {
     let of = |x: usize| &w_dot[x * roots..(x + 1) * roots];
     if a == b {
-        #[allow(clippy::disallowed_methods, reason = "a line's ẇ, a number a root")]
         return of(a).to_vec();
     }
     let mut line: Vec<f64> = (of(a).iter().zip(of(b)))
@@ -92,7 +91,6 @@ fn weight_line(w_dot: &[f64], roots: usize, (a, b, sign): (usize, usize, f64)) -
 
 /// The lines, in order: each t_A, then each pair's t_A + t_B and t_A − t_B.
 fn lines(n: usize) -> Vec<(usize, usize, f64)> {
-    #[allow(clippy::disallowed_methods, reason = "n² line labels on the host")]
     let pairs: Vec<(usize, usize, f64)> = (0..n)
         .flat_map(|a| (a + 1..n).flat_map(move |b| [(a, b, 1.0), (a, b, -1.0)]))
         .collect();
@@ -104,7 +102,6 @@ fn lines(n: usize) -> Vec<(usize, usize, f64)> {
 /// population scale, refused (the module's).
 fn refusal(empty: &[EmptyReport]) -> Status {
     let scale = empty.iter().fold(0.0_f64, |s, r| s.max(r.scale));
-    #[allow(clippy::disallowed_methods, reason = "the refused coordinates' names")]
     let refused: Vec<String> = (empty.iter().enumerate())
         .filter(|(_, r)| scale > 0.0 && r.population > POPULATED * scale)
         .map(|(a, r)| format!("coordinate {a} ({:.3e} of {scale:.3e})", r.population))
@@ -166,11 +163,11 @@ fn refusal(empty: &[EmptyReport]) -> Status {
     eq!(raw.len(), (stacks.0.len() / (f.n_mo() * f.n_mo())).pow(3)) && eq!(into.len(), raw.len()),
     "raw and into are n³"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the stacks with their weight slot, as qd_sc_cubic_product's line"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the chunk's lines, products and pairing, in order"
 )]
@@ -223,7 +220,7 @@ where
         (width * row, width * (row + plen), width * (row + plen + n));
     let w_dot = stacks.3;
     let roots = w_dot.map_or(0, |d| d.len() / n);
-    #[allow(clippy::disallowed_macros, reason = "p̈, a number a root and line")]
+    #[expect(clippy::disallowed_macros, reason = "p̈, a number a root and line")]
     let mut p_ddot = vec![0.0; width * roots];
     raw.fill(0.0);
     for chunk in all.chunks(width) {

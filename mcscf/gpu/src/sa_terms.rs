@@ -685,7 +685,7 @@ impl Tenants<'_> {
         }),
         "the right-hand side is every coordinate's stacks at v, a weight a root"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's walk, the operator, the integrals, C, the right-hand side and out"
     )]
@@ -915,7 +915,7 @@ impl Tenants<'_> {
             && eq!(h_x.len(), s_x.len()),
         "S^x and h^x are every coordinate's AO blocks"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the three parts, the integrals, the fit, the point, z, the base and where the pieces go"
     )]
@@ -1072,7 +1072,7 @@ impl Tenants<'_> {
             ),
         "γ_T is n_act², Γ_T n_act⁴ and F^[x]_T 3 n_atom n_mo²"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the walk and the CI, the integrals, the point, the active space, z and where the densities go"
     )]
@@ -1227,11 +1227,11 @@ impl Tenants<'_> {
             ),
         "γ_T is n_act², Γ_T n_act⁴ and F^[x]_T 3 n_atom n_mo²"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the walk and the CI, the integrals, the point, the orbitals, the vectors and where the densities go"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the active space, then each sign's RDMs, Fock and walk"
     )]
@@ -1505,7 +1505,7 @@ impl Tenants<'_> {
             .is_none_or(|l| l.n_atom == bases.0.natoms() as usize),
         "the spans' L_xy host ends are for every atom"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the walk and the CI, the two parts, the integrals, the fit, the point, the active space, z and out"
     )]
@@ -1666,7 +1666,7 @@ impl Tenants<'_> {
         eq!(columns.orbital.len(), 3 * bases.0.natoms() as usize * columns.count),
         "a column a coordinate"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "lxy's and lxl's: the manager's passes, the walk and the CI, the parts, the operator, the integrals, the fit, the point, the active space, the columns, z and out"
     )]

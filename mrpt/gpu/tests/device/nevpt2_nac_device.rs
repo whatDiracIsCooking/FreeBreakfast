@@ -73,8 +73,7 @@
 //! force: `h6_631g_sa2` 9.8e-15, `h8_sto3g_sa3_polished` 1.6e-14,
 //! `h8_ring_sto3g_sa3_polished` 2.7e-13.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -398,7 +397,7 @@ enum Scheme {
 }
 
 /// The density of `scheme` at T `t` over `pairs`, read back.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the case, its kets and the call's"
 )]

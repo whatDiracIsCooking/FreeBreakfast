@@ -3,7 +3,7 @@
 //! nothing enqueued, and the symmetric products and the fp64 emulation
 //! against host references; and [`blas_extent`]'s bound, on the host.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

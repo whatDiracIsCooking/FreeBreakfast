@@ -107,11 +107,11 @@ pub struct ResponseBuffers {
 /// # Panics
 /// If a pinned host end is held by a copy, which the sequence never
 /// leaves.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the part's manager, guards, lease and arrays"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the calls and products, in their order"
 )]

@@ -24,9 +24,8 @@
 //! Hessian's response.
 
 #![cfg(test)]
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own configs, plans and host checks; the harness waits"
 )]
 

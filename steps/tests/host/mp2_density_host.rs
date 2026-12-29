@@ -19,11 +19,6 @@
 //!   bytes and the cap's in the message; and under 5 GiB, which holds the
 //!   two, `mp2_lagrangian`'s refuses the transposed Γ the same way.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's own configs, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};

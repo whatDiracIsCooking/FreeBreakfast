@@ -74,7 +74,6 @@ impl ResponseTenants<'_> {
     ///
     /// # Panics
     /// If a staging slot is empty: a phase kept its block.
-    #[allow(clippy::too_many_lines, reason = "an order's carry and the field's")]
     pub fn moments(
         &mut self,
         held: &mut Held<'_>,
@@ -228,7 +227,7 @@ impl ResponseTenants<'_> {
     /// If a staging slot is empty: a phase kept its block.
     ///
     /// [`System::products`]: crate::System::products
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "a batch's right-hand sides, its solve and its carries, in order"
@@ -571,7 +570,7 @@ impl ResponseTenants<'_> {
     ///
     /// # Panics
     /// If a staging slot is empty: a phase kept its block.
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the heap's stacks the block reads and fills, apart"
     )]

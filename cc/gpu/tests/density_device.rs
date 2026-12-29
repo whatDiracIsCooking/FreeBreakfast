@@ -22,7 +22,7 @@
 //! order in Λ's error, ten times its tolerance); and `tr D`, the electron
 //! count, within 1e-10 (exact at any t and λ, so rounding alone).
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"

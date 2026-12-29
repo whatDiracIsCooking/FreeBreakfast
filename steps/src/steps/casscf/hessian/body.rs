@@ -111,10 +111,6 @@ pub(super) fn compute(
 ///
 /// # Errors
 /// [`compute`]'s.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the inputs off the bus, one root's, a state average's root's or a QD state's"
-)]
 pub(super) fn pass(
     out: &mut DfHessianOutput,
     view: &View<'_, MainBus, DfHessian<Casscf>>,

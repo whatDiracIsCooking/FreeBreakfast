@@ -36,9 +36,8 @@
 //!
 //! Slow: `the_guard_fails_on_a_changed_point` is its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -399,7 +398,7 @@ pub(crate) mod generator {
     ///
     /// # Panics
     /// If a check fails or a file cannot be written.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the ladder, check (a), then the files, in order"
     )]

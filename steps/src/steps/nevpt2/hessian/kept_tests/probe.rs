@@ -3,12 +3,6 @@
 //! paired with them on the host and brought back to Cartesians at the
 //! kept Q.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own probe and host pairing; the harness waits"
-)]
-
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::StringSpans;
 use fb_core::error_handling::{Result, Status};

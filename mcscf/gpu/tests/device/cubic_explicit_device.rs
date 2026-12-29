@@ -77,7 +77,7 @@
 //! within 2e-3 and its two evaluations 1.1e-12 apart against ε_f 2.1e-11.
 //! One evaluation is 0.2 s in release, the generator's 14 a few seconds.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

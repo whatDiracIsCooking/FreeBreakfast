@@ -42,7 +42,7 @@ pub(crate) struct Localizing {
 /// # Errors
 /// An enqueue's, a copy's or the localization's failure
 /// (`MaxIterationsExceeded` past its sweeps).
-#[allow(clippy::too_many_lines, reason = "the localization, step for step")]
+#[expect(clippy::too_many_lines, reason = "the localization, step for step")]
 pub(crate) fn localize<'l>(
     gpu: &GpuResources,
     shared: &Shared,

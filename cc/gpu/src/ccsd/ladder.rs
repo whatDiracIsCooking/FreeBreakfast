@@ -504,7 +504,7 @@ impl LadderPhase {
         eq!(tasks.len(), self.block_pairs().filter(|(p, ..)| p % share.1 == share.0).count()),
         "tasks holds the share's tasks, as deal cut them"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_share<S, L>(
         &self,
         share: (usize, usize),
@@ -598,7 +598,7 @@ impl LadderPhase {
         eq!(tasks.len(), self.block_pairs().filter(|(p, ..)| p % share.1 == share.0).count()),
         "tasks holds the share's tasks, as deal cut them"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_mixed_share<S, L>(
         &self,
         share: (usize, usize),
@@ -668,7 +668,7 @@ impl LadderPhase {
         eq!(tasks.len(), self.block_pairs().filter(|(p, ..)| p % share.1 == share.0).count()),
         "tasks holds the share's tasks, as deal cut them"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_sigma_share<S, L>(
         &self,
         share: (usize, usize),
@@ -721,7 +721,7 @@ impl LadderPhase {
         le!(self.device_len(), scratch.len()) && le!(self.staging_len(), HostSlice::len(&staging)),
         "the scratch and the staging hold what the phase declared"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_sigma_share_into<S>(
         &self,
         share: (usize, usize),
@@ -771,7 +771,7 @@ impl LadderPhase {
         le!(self.device_len(), scratch.len()) && le!(self.staging_len(), HostSlice::len(&staging)),
         "the scratch and the staging hold what the phase declared"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_share_into<S>(
         &self,
         share: (usize, usize),
@@ -865,7 +865,7 @@ impl LadderPhase {
     /// lie, slab by slab: resident, slab `s` whole from `s q v²`, `q` a
     /// slab's rows; streamed, block A's rows of slab `s` from `s q v w` and
     /// block B's from `(n + s) q v w`, `n` the slabs.
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     fn run<S, L>(
         &self,
         share: (usize, usize),

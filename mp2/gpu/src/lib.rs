@@ -103,7 +103,6 @@
 //! and two regimes are [`PairPhase::run`]'s, and its host reduction of
 //! every `(ia|jb)` is what the kernel replaces.
 
-#![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 
 #[rustfmt::skip]
 mod bindings;

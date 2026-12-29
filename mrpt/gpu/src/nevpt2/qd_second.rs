@@ -258,19 +258,19 @@ pub struct QdSecondEmpty {
     }),
     "each tangent's blocks and entries are the point's lengths"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "sc_effective_hamiltonian_hvp's, the line in the directions' place"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the base reads, the kets' jets, the pairs, the kets' tangents and Sijrs, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the line's two tangents, each as sc_effective_hamiltonian_hvp's direction"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "the call's few n- and class-long lists of reads, jets and multipliers, a double a \
@@ -714,16 +714,15 @@ pub fn sc_effective_hamiltonian_second<
 /// no RDM: [`class_energy_second`]'s bars onto a Λ and orbital energies of
 /// its own in `work`, then taken at the trace onto `shared`'s and
 /// `lambda`; none where the class has no perturber.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_second's, the trace and the shared set in its bars' place"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the line's two tangents, as class_energy_second takes them"
 )]
-#[allow(
-    clippy::disallowed_methods,
+#[expect(
     clippy::disallowed_macros,
     reason = "the orbital energies' bars at tr W, a double an orbital"
 )]
@@ -913,15 +912,15 @@ pub fn pc_effective_hamiltonian_second_scratch(
     }),
     "each tangent's blocks and entries are the point's lengths"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc_effective_hamiltonian_hvp's, the line in the directions' place"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the line's two tangents, each as pc_effective_hamiltonian_hvp's direction"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the checks, then each ket's classes and its row's hand-off, and Sijrs"
 )]
@@ -1133,7 +1132,7 @@ fn denominator(jets: &[Report; 3], t: usize) -> Jet {
 /// tangents along the line (the module's "The three terms"), from its
 /// tables' `[F, Ḟ, F̈]`, τ's jet `tau` and its own weight `w`: P, Q, R and a
 /// one-function class's (a, b); zero on a guarded perturber.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the multipliers, a double a perturber, as the reverse's own finish"
 )]
@@ -1189,13 +1188,9 @@ fn finish(jets: &[Report; 3], tau: &[Jet], w: f64) -> [Multipliers; 3] {
 /// (the module's "The three terms"), over the pair's `entry` at `blocks`,
 /// its seed scaled into `scaled` (at least `bar`'s length); the stencil's
 /// centre is the caller's.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the walk, the pair, the line, the seed and the reverse's"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the seed beside the row it is scaled into"
 )]
 #[track_caller]
 fn pair_even<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(

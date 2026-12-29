@@ -40,8 +40,7 @@
 //! Slow: each class's line is twenty reverse walks, and the case sits in
 //! the nightly with `sc_hvp`'s.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -89,7 +88,7 @@ const ENERGY: f64 = 1e-13;
 /// classes, each with check (c)'s step h₃: where the generator's ladder
 /// from 2⁻³ to 2⁻¹¹ is tightest, between the mixed point's radius of
 /// convergence (past about 2⁻⁶) and the rounding (under about 2⁻⁹).
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "a table: the point, its key, and each class with its step"
 )]

@@ -34,7 +34,7 @@ pub(super) struct Turned {
 /// and K: U̇ = V_n Θ′ into `u_dot` and Ü = V_n Ẍ into `u_ddot` (`d × m`
 /// each), E, Θ and Θ′ through `e`, `theta` and `theta_u`, over the four
 /// `d²` tiles `t`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "span_turn's and span_turn_second's, the base walk's M and K beside them"
 )]
@@ -116,7 +116,7 @@ where
 /// (`d × d`), and with U turning (`moving`, U̇ and Ü) their shares `U̇ᵀ A
 /// U + Uᵀ A U̇` onto A′₁ and `2 (U̇ᵀ Ȧ U + Uᵀ Ȧ U̇) + 2 U̇ᵀ A U̇ + Üᵀ A U +
 /// Uᵀ A Ü` onto A′₂ (A symmetric), through the four `d × m` tiles `t`.
-#[allow(clippy::type_complexity, reason = "U and, turning, U̇ and Ü")]
+#[expect(clippy::type_complexity, reason = "U and, turning, U̇ and Ü")]
 #[track_caller]
 pub(super) fn sandwich<T: DeviceSliceMut<f64>>(
     gpu: &GpuResources,
@@ -157,7 +157,7 @@ pub(super) fn sandwich<T: DeviceSliceMut<f64>>(
 /// sink's `d × m` on the device, ȳ the sink's two, the ket's rows laid as
 /// the base walk's `y_bar` and the bras' as its `ys_bar`, `d` rows at a
 /// time through `tile`. `dims` is `(d, m, count)`.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "each sink's ȳ, the ket's and the bras'"
 )]

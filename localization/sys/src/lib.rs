@@ -15,7 +15,6 @@
 //! comment has why each launch may trust the indices it follows
 //! (`docs/gpu_layer.md`, "The safe wrapper").
 
-#![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 
 #[rustfmt::skip]
 mod bindings;

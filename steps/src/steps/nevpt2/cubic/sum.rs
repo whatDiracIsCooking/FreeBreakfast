@@ -129,10 +129,6 @@ fn eigen(view: CubicView<'_, '_>) -> Result<Option<EigenvalueThird>> {
         let (p, q) = (p.min(q), p.max(q));
         p * (2 * m - p - 1) / 2 + q - p - 1
     };
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "h^A of every pair, m² a coordinate"
-    )]
     let first: Vec<f64> = (0..m * m * x)
         .map(|i| {
             let (q, r, a) = (i % m, i / m % m, i / (m * m));
@@ -142,7 +138,6 @@ fn eigen(view: CubicView<'_, '_>) -> Result<Option<EigenvalueThird>> {
             }
         })
         .collect();
-    #[allow(clippy::disallowed_methods, reason = "h^AB_PQ, x² a state")]
     let second: Vec<f64> = (0..m)
         .flat_map(|q| {
             let block = (q != state).then(|| &second[row(state, q) * x * x..][..x * x]);
@@ -172,7 +167,7 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
     };
     let k3 = view.read(DfCubic::<Casscf>(PhantomData));
     let pi = projector(shared);
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "k = 3's two groups and the projection's next, (3 n_atom)³ each on the host"
     )]

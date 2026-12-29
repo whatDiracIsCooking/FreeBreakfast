@@ -11,7 +11,7 @@ mod canonical_device;
 mod casci_device;
 mod casscf_dw_hessian_device;
 // `fb-mrpt`'s device binary compiles this file too, by path.
-#[allow(
+#[expect(
     dead_code,
     reason = "each of the two binaries uses its own part of the plan"
 )]

@@ -151,7 +151,7 @@ use crate::integrals::{BlockSource, Counts};
     }),
     "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
 )]
-#[allow(clippy::too_many_arguments, reason = "class_energies' and the kets")]
+#[expect(clippy::too_many_arguments, reason = "class_energies' and the kets")]
 #[track_caller]
 pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -196,7 +196,7 @@ pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
     }),
     "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
 )]
-#[allow(clippy::too_many_arguments, reason = "class_energies' and the kets")]
+#[expect(clippy::too_many_arguments, reason = "class_energies' and the kets")]
 #[track_caller]
 pub fn sc_effective_hamiltonian_with_denominator<
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -237,7 +237,7 @@ pub fn sc_effective_hamiltonian_with_denominator<
     }),
     "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
 )]
-#[allow(clippy::too_many_arguments, reason = "class_energies' and the span")]
+#[expect(clippy::too_many_arguments, reason = "class_energies' and the span")]
 #[track_caller]
 pub fn sc_effective_hamiltonian_with_denominator_into<
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -287,11 +287,11 @@ pub fn sc_effective_hamiltonian_host(counts: &Counts, states: usize) -> usize {
 
 /// [`sc_effective_hamiltonian_with_denominator`]'s body, the kets and the
 /// norms in `span` when it is given ([`sc_effective_hamiltonian_with_denominator_into`]).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energies' and the kets, or the span"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "n² elements of eight classes' sums, the call's answer: a few hundred bytes; and \
               without a span one class's two norm runs, a double a perturber"
@@ -504,7 +504,7 @@ pub(super) fn eight(classes: Vec<ClassEnergy>) -> Result<ClassEnergies> {
     "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc::class_energies' and the kets"
 )]
@@ -560,7 +560,7 @@ where
     "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc::class_energies' and the kets"
 )]
@@ -613,7 +613,7 @@ where
     "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc::class_energies' and the span"
 )]
@@ -670,11 +670,10 @@ pub fn pc_effective_hamiltonian_host(counts: &Counts) -> usize {
 
 /// [`pc_effective_hamiltonian_with_denominator`]'s body, each class's U in
 /// `span` when it is given ([`pc_effective_hamiltonian_with_denominator_into`]).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc::class_energies' and the kets, or the span"
 )]
-#[allow(clippy::type_complexity, reason = "the walks' four tenants")]
 #[track_caller]
 fn pc_effective<H, I, S, F>(
     gpu: &GpuResources,
@@ -707,7 +706,7 @@ where
         }
     }
     let of_state = |j: usize| move |e: Error| e.with_context(format!("{who}: state {j}"));
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "n² elements of eight classes' sums and the diagonal's kets, the call's answer"
     )]
@@ -819,7 +818,7 @@ where
     "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc_effective_hamiltonian's, h and the block switch for the kets"
 )]

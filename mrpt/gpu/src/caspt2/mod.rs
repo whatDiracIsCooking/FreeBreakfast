@@ -254,7 +254,7 @@ pub fn fock_host_len(space: &Space) -> usize {
         && fits_i32!(space.n_mo().checked_mul(space.counts.aux)),
     "every extent within the BLAS's i32"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the Fock's operands, each its own"
 )]
@@ -448,7 +448,7 @@ pub fn canonicalize_scratch(
     le!(space.n_mo().pow(2), scratch.len()),
     "the scratch holds f R"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "canonicalize's operands and the rotated Fock"
 )]
@@ -470,7 +470,7 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     let (m, nc, a) = (space.n_mo(), space.n_core(), space.counts.act);
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "n_mo orbital energies, the canonicalization's host result"
     )]

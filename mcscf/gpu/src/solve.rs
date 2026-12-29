@@ -382,7 +382,7 @@ pub fn resolved(
         )));
     }
     if weights.is_empty() {
-        #[allow(clippy::cast_precision_loss, reason = "a root count")]
+        #[expect(clippy::cast_precision_loss, reason = "a root count")]
         let equal = 1.0 / n_roots as f64;
         return Ok(std::iter::repeat_n(equal, n_roots).collect());
     }
@@ -406,7 +406,7 @@ pub fn resolved(
 /// they and H′ took, the step's J/K calls, and the seconds.
 fn log_step(cycle: usize, record: &Iteration) {
     let r = record.response;
-    #[allow(clippy::cast_precision_loss, reason = "counts")]
+    #[expect(clippy::cast_precision_loss, reason = "counts")]
     let mean = r.sweeps as f64 / r.solves.max(1) as f64;
     log::info!(
         "mcscf: macro {cycle:3}  step: micro {}  Hx {}  response to {:.1e}: solves {}  sweeps {} \
@@ -907,11 +907,11 @@ impl<'t> Tenants<'t> {
         fits_i32!(self.shape.n_ao.checked_mul(self.shape.n_mo)),
         "C is a 32-bit extent"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager, the orbitals, the CI's sigmas and sets, the weights and the outputs"
     )]
-    #[allow(clippy::too_many_lines, reason = "the loop, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the loop, step by step")]
     pub fn solve(
         &mut self,
         manager: &EriManager,
@@ -939,7 +939,7 @@ impl<'t> Tenants<'t> {
         let pairs = s.pairs;
         let (n, m) = (s.n_ao, s.n_mo);
 
-        #[allow(clippy::disallowed_macros, reason = "one record a macro iteration")]
+        #[expect(clippy::disallowed_macros, reason = "one record a macro iteration")]
         let mut iterations: Vec<Iteration> = vec![];
         // The last accepted iteration's energy, and the step from it with
         // the Davidson's eigenpair, which a rejection searches again.
@@ -1198,7 +1198,7 @@ impl<'t> Tenants<'t> {
     /// [`Self::evaluate`]. [`Start::Last`] copies the roots in `vectors`
     /// into the start's tenant first; [`Start::Guess`] sets dynamic
     /// weights from the CI's energies.
-    #[allow(clippy::too_many_arguments, reason = "the point and its CI")]
+    #[expect(clippy::too_many_arguments, reason = "the point and its CI")]
     fn point(
         &mut self,
         over: &mut Over<'_>,
@@ -1506,7 +1506,7 @@ impl<'t> Tenants<'t> {
 
     /// The solution at a converged point: each root's γ, and the weighted
     /// γ and Γ, read in one wait.
-    #[allow(clippy::too_many_arguments, reason = "the point and its record")]
+    #[expect(clippy::too_many_arguments, reason = "the point and its record")]
     fn solution(
         &mut self,
         held: &mut Held<'_>,

@@ -10,12 +10,6 @@
 //! Slow: `the_doublets_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use crate::common;
 use crate::nevpt2_cubic_b_shares_device::{
     generator, the_parts_sum_to_the_gradient_and_hold_the_guard_at,

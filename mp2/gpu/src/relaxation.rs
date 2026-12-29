@@ -125,7 +125,7 @@ pub fn relaxed_mo(
 /// # Errors
 /// `Unsupported`, naming `step`, for a dimension past a gemm's; a gemm's
 /// failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the guard, the step, the dimensions, C, z's two, X⁰'s three, the outputs and the work"
 )]

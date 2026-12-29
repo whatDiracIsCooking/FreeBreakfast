@@ -15,12 +15,6 @@
 //! the second's distance from the first, which is 0.08 to 1.7 here. The
 //! second run's pieces differ from the first's, so the rerun is no copy.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 

@@ -23,8 +23,7 @@
 //! about 1e-14 of the bars' size times what the multipliers amplify, and
 //! under a seventh-degree term's 36 ρ⁶, 1.4e-4 at the step ρ = 1/8.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]

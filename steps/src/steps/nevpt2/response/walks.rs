@@ -33,10 +33,6 @@ use fb_mrpt::nevpt2::{pc, pc_adjoint, qd, sc_adjoint};
 /// The walk's; in a Hessian's or a cubic's run under PC, `Numerical` naming every
 /// class kept below [`KEPT`], its kept, and the `[hessian] pc_floor` of
 /// [`KEPT`] that cuts it.
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's operands, as the Lagrangian hands them"
-)]
 pub(super) fn walk_back<'a>(
     (pc, floor, hessian): (bool, f64, bool),
     (gpu, counts, (built, blocks), bars): (
@@ -182,10 +178,6 @@ pub(in crate::steps::nevpt2) struct Elements {
 ///
 /// # Errors
 /// The walk's: a PC refusal naming the class and the state among them.
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's operands, as the Lagrangian hands them"
-)]
 pub(super) fn forward<H, I>(
     pc: Option<f64>,
     (gpu, counts, built, blocks): (&GpuResources, &Counts, &QdBuilt<'_>, &impl BlockSource),
@@ -255,10 +247,6 @@ where
 ///
 /// # Errors
 /// The walk's.
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's operands, as the Lagrangian hands them"
-)]
 pub(super) fn backwards<'a, L: LambdaTarget>(
     pc: Option<f64>,
     ws: &[&[f64]],
@@ -329,10 +317,6 @@ pub(super) fn backwards<'a, L: LambdaTarget>(
 ///
 /// # Errors
 /// The walks'.
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's operands, as the Lagrangian hands them"
-)]
 pub(super) fn density<H, I>(
     pc: Option<f64>,
     (gpu, counts, (built, blocks), t): (

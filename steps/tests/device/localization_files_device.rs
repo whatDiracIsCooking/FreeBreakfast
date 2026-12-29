@@ -26,11 +26,6 @@
 //! the virtuals' valence characters and the LIVVOs' populations among its
 //! doubles, so bitwise too, and `localization_livvo.molden` the same bytes.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core::error_handling::ErrorKind;

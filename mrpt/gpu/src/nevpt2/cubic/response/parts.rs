@@ -83,11 +83,11 @@ pub(super) struct Inputs<'a> {
 /// # Errors
 /// An upload's, a download's or a read's failure, the adjoint's,
 /// [`zc::adjoint`]'s and [`one_root`]'s.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the host stacks, N's adjoint, the body's inputs and the call, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the multipliers, the parts and the host arrays"
 )]

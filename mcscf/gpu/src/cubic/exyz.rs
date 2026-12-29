@@ -382,7 +382,6 @@ fn products_gram(
 /// `out[x + n3 y] = ⟨τ^xy, Φ⟩ = −½ ⟨S^xy, C Φ Cᵀ⟩ + ¾ tr(Φ S^x S^y)` for
 /// the symmetric `m × m` Φ at C, `n × m`, and the S stack `s`, through
 /// `scratch` and the host end `io`, which it gives back.
-#[allow(clippy::too_many_arguments, reason = "the pieces' shared operands")]
 fn pair_connection<'h>(
     gpu: &GpuResources,
     basis: &BasisSet,
@@ -571,11 +570,11 @@ impl Tenants<'_> {
             && coordinates.clone().all(|x| x < 3 * self.shape.atoms),
         "the coordinates are increasing and the molecule's"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the point, the density, the integrals and the pieces"
     )]
-    #[allow(clippy::too_many_lines, reason = "the pieces, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the pieces, step by step")]
     #[track_caller]
     pub fn build(
         &mut self,
@@ -1016,11 +1015,11 @@ impl Tenants<'_> {
             && coordinates.clone().all(|x| x < 3 * self.shape.atoms),
         "the coordinates are increasing and the molecule's"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the point and its rotation, the density, the integrals and the pieces"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the inputs at each t, then the build"
     )]

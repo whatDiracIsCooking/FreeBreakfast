@@ -27,7 +27,7 @@
 //! Slow: `the_committed_qd_dynamic_responses_hold_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -180,7 +180,7 @@ fn the_qd_dynamic_operator_is_the_hessian_and_the_solve_holds() {
 /// `qd_dynamic_responses.json`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(clippy::too_many_lines, reason = "the checks, then the files")]
+#[expect(clippy::too_many_lines, reason = "the checks, then the files")]
 fn writes_the_difference_references() {
     if !fd::writing() {
         eprintln!("skipped: writes its references only under {}=1", fd::WRITE);

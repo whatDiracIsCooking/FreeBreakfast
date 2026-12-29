@@ -3,8 +3,7 @@
 //! block of a larger tensor, as the phase lays its batch, against the
 //! host's unpack, exactly.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]

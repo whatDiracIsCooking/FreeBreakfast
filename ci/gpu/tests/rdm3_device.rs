@@ -60,7 +60,7 @@
 //! in the same order, held at 1e-13 of the largest element (`rdm3`'s
 //! tiled bar), which an operation-for-operation build meets at zero.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
@@ -1145,7 +1145,7 @@ type AdjointRun = (Result<usize, ErrorKind>, Vec<f64>, Vec<f64>);
 /// `dm3_bar` and, when given, the f3 bars with or without the built dm3,
 /// at a scratch of `scratch` doubles, the outputs filled with NaN's bytes
 /// first, so a refusal shows them untouched.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::type_complexity,
     reason = "the call's own arguments, on the host"
@@ -1895,7 +1895,7 @@ type TransF3AdjointRun = (Result<usize, ErrorKind>, [Vec<f64>; 3]);
 /// f3ac's) and the built dm3 when given, at a scratch of `scratch` doubles,
 /// the outputs filled with NaN's bytes first, so a refusal shows them
 /// untouched.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the call's own arguments, on the host"
 )]

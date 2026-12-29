@@ -27,9 +27,8 @@
 //!   (`docs/nevpt2_gradient.md`, "Perturbers empty by symmetry"): a count
 //!   by irreps, so exact.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

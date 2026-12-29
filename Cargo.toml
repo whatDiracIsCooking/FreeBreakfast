@@ -130,6 +130,11 @@ missing_panics_doc = "deny"
 # clippy flags every contract. fb-doc-check's tests/contracts.rs holds that
 # rule instead.
 disallowed_macros = "deny"
+# A suppression is an #[expect] with a reason, so one that no longer
+# suppresses anything is a warning (docs/style.md, "An allowed lint's
+# reason").
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 
 # A release build aborts on a panic; dev and test unwind, which
 # #[should_panic] needs (docs/diagnostics.md, "Panics and profiles"). Cargo

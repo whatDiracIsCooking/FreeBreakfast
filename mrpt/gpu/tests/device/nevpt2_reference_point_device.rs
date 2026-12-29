@@ -29,7 +29,7 @@
 //!   against fixed random weights within 1e-7: the CP columns are solved
 //!   to 1e-10 of a residual, and the projections are O(10²).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -157,7 +157,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Extra>, Self>,

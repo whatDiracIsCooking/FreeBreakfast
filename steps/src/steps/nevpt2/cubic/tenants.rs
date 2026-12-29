@@ -35,7 +35,7 @@ pub(super) struct Tenants {
 
 /// The method crate's body and its parts' one: one root's, or a QD
 /// state's.
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "one is laid out a call and moved into its body; it is never stored"
 )]

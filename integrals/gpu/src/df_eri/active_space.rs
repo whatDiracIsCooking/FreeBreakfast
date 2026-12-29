@@ -280,11 +280,11 @@ impl EriManager {
             && le!(Self::active_space_least(dims, (n_mo, n_act), self.depth).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the orbitals, the outputs and their scratch"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, quantity by quantity")]
+    #[expect(clippy::too_many_lines, reason = "the call, quantity by quantity")]
     #[track_caller]
     pub fn active_space(
         &self,

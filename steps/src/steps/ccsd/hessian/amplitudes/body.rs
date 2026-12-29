@@ -39,7 +39,7 @@ use crate::steps::{GPU0, aux_basis};
 ///
 /// # Errors
 /// As [`CcsdHessianAmplitudesStep`]'s `compute`.
-#[allow(clippy::too_many_lines, reason = "the loop, in its order")]
+#[expect(clippy::too_many_lines, reason = "the loop, in its order")]
 pub(super) fn compute(
     out: &mut CcsdHessianAmplitudesOutput,
     view: &View<'_, MainBus, CcsdHessianAmplitudesStep>,

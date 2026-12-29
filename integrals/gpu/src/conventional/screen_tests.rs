@@ -16,11 +16,7 @@
 //! [`ConventionalManager`], at the least `[eri] mem_per_gpu`, on one GPU
 //! and on two logical GPUs sharing device 0's card.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
-)]
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's small host arrays, outside any step's body"
 )]

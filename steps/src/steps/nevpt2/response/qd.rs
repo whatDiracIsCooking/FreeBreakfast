@@ -60,11 +60,11 @@ use seeds::backwards;
 /// the edge, under 1e-8 Eh), [`state`]'s (`Numerical` for a state within
 /// 1e-8 of another), [`Roots::solve`](super::dynamic::Roots::solve)'s and [`Tenants::qd_lagrangian`]'s or
 /// [`Tenants::qd_lagrangian_dynamic`]'s; beside a coupling [`backwards`]'.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the Lagrangian's call, the point, the walk and its ends"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
@@ -201,7 +201,7 @@ pub(super) fn solve<'a: 'r, 'r>(
 ///
 /// # Errors
 /// The walk's.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's fields, as the walk takes them"
 )]

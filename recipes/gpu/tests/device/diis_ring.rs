@@ -3,7 +3,7 @@
 //! summed over the spins, and the open shell's pair refused at a half that
 //! holds no spin Fock matrices.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

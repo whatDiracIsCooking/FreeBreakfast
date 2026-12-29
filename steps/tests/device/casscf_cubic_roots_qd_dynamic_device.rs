@@ -29,9 +29,8 @@
 //! beside a QD `[nevpt2]` is refused. Slow (`docs/testing.md`, "Slow
 //! cases").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own configs, plans and host checks, outside any step's body"
 )]
 

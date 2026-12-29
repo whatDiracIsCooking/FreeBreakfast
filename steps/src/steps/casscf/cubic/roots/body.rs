@@ -38,7 +38,7 @@ use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{GPU0, aux_basis};
 
 /// The step's `compute`, which its doc on the `Step` impl specifies.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the three passes a root, each its inputs off the bus"
 )]

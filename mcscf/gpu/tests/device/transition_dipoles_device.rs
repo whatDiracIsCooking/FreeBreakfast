@@ -7,7 +7,7 @@
 //! 1e-10 of the first. Without the overlap-weighted core and nuclear term
 //! the second moves by `10 N_act |⟨J|I⟩|`, up to 6e-2.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own host arrays; it reads its results back, the harness waits"

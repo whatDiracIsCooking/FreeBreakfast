@@ -193,7 +193,7 @@ impl StringSet {
     /// orbitals, RAS1 and RAS3 together past the orbitals, or more strings,
     /// or links in all, than an `int32_t` counts, which the device tables
     /// index with; no CI vector over such a set would fit a card.
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         clippy::disallowed_methods,
         reason = "a StringSet is made where its device copy is sized, in a step's mem_budget, never in its run (docs/memory.md, \"The budget\")"
@@ -297,7 +297,7 @@ impl StringSet {
     }
 
     /// Every string's list, by address, as the module orders it.
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "a StringSet is made where its device copy is sized, in a step's mem_budget, never in its run (docs/memory.md, \"The budget\")"
     )]
@@ -451,7 +451,7 @@ fn below(k: usize) -> u64 {
 /// The first `count` integers of popcount `n_e`, ascending, by Gosper's
 /// hack: the next larger integer of the same popcount. The step past the
 /// last can overflow, so it is never taken.
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "a StringSet is made where its device copy is sized, in a step's mem_budget, never in its run (docs/memory.md, \"The budget\")"
 )]
@@ -551,10 +551,6 @@ impl Space {
             && le!(max_electrons.min(alpha.n_ras3), alpha.max_electrons)
             && le!(max_electrons.min(beta.n_ras3), beta.max_electrons),
         "each set holds every class a determinant of the space takes"
-    )]
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "a Space is made where its vectors are sized, in a step's mem_budget, never in its run (docs/memory.md, \"The budget\")"
     )]
     pub fn new(
         alpha: &StringSet,

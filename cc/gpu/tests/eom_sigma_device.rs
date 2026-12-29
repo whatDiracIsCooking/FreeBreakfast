@@ -32,8 +32,7 @@
 //! Not gated, implied by sums by task index and never by GPU: σ's
 //! equality across GPU counts beyond these two placements.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own bus and host data: it builds its inputs on the plain heap and reads its results back, the harness waits"
 )]

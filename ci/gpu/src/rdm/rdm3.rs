@@ -467,7 +467,7 @@ pub fn trans_rdm3_counts(
         && eq!(f3ac.len(), alpha.n_orbitals().pow(6)),
     "dm3, f3ca and f3ac are n⁶"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sets, the vector and its parity, the integrals, the three outputs and the \
               scratch"
@@ -511,7 +511,7 @@ fn not_over_a_space(what: &str, alpha: &DeviceStringSet) -> Status {
 /// transition, the ket's Φ̃ and R and the bra's Φ and L2, dm1 and dm2 into
 /// the caller's and the ca order's fdm2 over dm3 as it stands; without, one
 /// vector's, the bra, dm1 and dm2 in the scratch.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the transition's dm1 and dm2 beside the three n⁶ outputs"
 )]
@@ -733,14 +733,10 @@ fn build(
         && eq!(f3ac.len(), alpha.n_orbitals().pow(6)),
     "dm1 and dm2 are n² and n⁴, dm3, f3ca and f3ac n⁶"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sets, the vectors and their parities, the integrals, the five outputs and \
               the scratch"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the five outputs, the three RDMs' and the two f3s"
 )]
 pub fn trans_rdm3_f3(
     gpu: &GpuResources,
@@ -1104,12 +1100,12 @@ pub fn rdm3_adjoint_scratch_len(
     "the f3 bars and the built dm3 are n⁶"
 )]
 #[debug_requires(eq!(vector_bar.len(), vector.len()), "vector_bar is the vector's")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sets, the vector and its parity, the integrals, the three bars, the two \
               outputs and the scratch"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the f3 bars with the built dm3 the integrals' bar reads"
 )]
@@ -1251,14 +1247,10 @@ pub fn rdm3_adjoint(
     eq!(bra_bar.len(), bra.len()) && eq!(ket_bar.len(), ket.len()),
     "bra_bar and ket_bar are the bra's and the ket's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sets, the vectors and their parities, the integrals, the three bars, the \
               three outputs and the scratch"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the f3 bars with the built dm3 the integrals' bar reads"
 )]
 pub fn trans_rdm3_f3_adjoint(
     gpu: &GpuResources,
@@ -1323,17 +1315,17 @@ pub fn trans_rdm3_f3_adjoint(
 /// each bar zeroed first and, with `folded`, mirrored at swap parity
 /// `sigma` after the last tile. With `bra_bar` the ca order's fdm2 is the
 /// transition's, which reads dm3 as it stands.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sets, the vectors with their fold, the integrals, the bars, the vectors' \
               bars, the integrals' and the scratch"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the vectors with their fold, the bars with the built dm3, and the ket's bar with \
               the bra's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the build backwards, region by region, in the order it ran"
 )]
@@ -1807,10 +1799,6 @@ pub fn trans_rdm3_adjoint(
 /// gather run backwards, R̄ onto `ket_bar` and L2̄ onto `bra_bar`, or onto
 /// `ket_bar` too when there is none; each bar zeroed first and, with
 /// `folded`, mirrored at swap parity `sigma` after the last tile.
-#[allow(
-    clippy::type_complexity,
-    reason = "the vectors with their fold, and the ket's bar with the bra's"
-)]
 fn two_hop_adjoint<'y>(
     gpu: &GpuResources,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
@@ -1941,12 +1929,12 @@ mod tests {
     //! prototype's eleven checks, worst 1.6e-16); 1e-12 leaves room for
     //! the sizes and fails any transposed index, which is O(1).
 
-    #![allow(
+    #![expect(
         clippy::disallowed_methods,
         reason = "a test builds its inputs on the host and reads its result back: the harness \
                   waits, not a step's body"
     )]
-    #![allow(
+    #![expect(
         clippy::disallowed_macros,
         reason = "a test's small host vectors, outside any step's body"
     )]

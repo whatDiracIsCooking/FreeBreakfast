@@ -189,7 +189,7 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
     };
     let term_ii = view.read_optional(Nevpt2EigenvectorResponseStep);
     let stage = scope!("one-electron terms");
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the five host terms, 3 n_atom × 3 n_atom each, as Hessian<Casscf>'s"
     )]

@@ -352,7 +352,7 @@ impl TransitionPhase {
             && le!(self.staging_len(), staging.len()),
         "D is n_mo × n_mo, r0 one double, the scratch and staging the phase's"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the root's inputs and its two results"
     )]

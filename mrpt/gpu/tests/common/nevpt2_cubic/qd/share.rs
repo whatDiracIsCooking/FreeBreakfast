@@ -34,7 +34,7 @@
 //!   `df_cubic::mixture` at the point, at x as its λ ([`lambda`]), which
 //!   the share's difference along a parameter direction is compared with.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -845,7 +845,7 @@ impl Step<Run<MixOutput, MixJob>> for MixProbe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "each root's point, then the calls")]
+    #[expect(clippy::too_many_lines, reason = "each root's point, then the calls")]
     fn compute(
         out: &mut MixOutput,
         view: &View<'_, Run<MixOutput, MixJob>, Self>,

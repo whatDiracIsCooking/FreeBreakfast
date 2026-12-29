@@ -22,13 +22,6 @@
 //! One run each, the bars by that analysis (`docs/testing.md`,
 //! "Acceptance criteria: one run, a bar from analysis").
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
-              not a task"
-)]
-
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{GpuResources, syevd_lwork};

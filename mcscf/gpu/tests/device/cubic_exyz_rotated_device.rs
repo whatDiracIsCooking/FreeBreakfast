@@ -25,7 +25,7 @@
 //! this side's, so twice this side's bounds both. Each piece is held to
 //! it and must have an element over ten times its bar.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -429,7 +429,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, point by point")]
+    #[expect(clippy::too_many_lines, reason = "the probe, point by point")]
     fn compute(
         out: &mut Probe,
         view: &View<'_, Run, Self>,

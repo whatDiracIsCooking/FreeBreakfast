@@ -40,11 +40,6 @@
 //!   units, the corners run's `BMoCorners` all and no `BMoWhole`, and the
 //!   host run's neither.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

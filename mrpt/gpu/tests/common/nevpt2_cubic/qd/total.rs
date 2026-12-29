@@ -35,9 +35,8 @@
 //! - **The W‴ term** ([`weight_third`]): eq. dw3's Σ_r b_r Σ_stu W‴_rstu
 //!   D_A E_s D_B E_t D_C E_u, b = −μ, from the point's scalars alone.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

@@ -98,7 +98,7 @@ impl Space {
                 format!("names {} orbitals, not ncas = {ncas}", chosen.len()),
             ));
         }
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "setup's flags, one an orbital, made by the table's check and mem_budget"
         )]

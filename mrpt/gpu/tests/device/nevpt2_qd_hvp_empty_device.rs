@@ -36,8 +36,7 @@
 //!   the report bitwise equal, the one arithmetic in the one order, and
 //!   every slab back in the pool after the call.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]

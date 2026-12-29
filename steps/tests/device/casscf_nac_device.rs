@@ -34,11 +34,6 @@
 //! over `fb_mcscf::nac`'s `numerator`, `csf_term` and `combine`, and the
 //! four combinations of `mult_ediff` and `use_etfs` its unit test's.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

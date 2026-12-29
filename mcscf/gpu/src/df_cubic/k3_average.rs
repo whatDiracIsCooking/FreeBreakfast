@@ -284,12 +284,7 @@ pub struct K3AverageInto<'a> {
         && eq!(into.kappa.len(), spans.shape.m * spans.shape.m),
     "each F[I^(x)] stack is 3 n_atom n_mo² and K n_mo²"
 )]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
-              the point and where z's share goes"
-)]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the point, the walk, z_c and ζ, then K and the rotation"
 )]
@@ -510,7 +505,7 @@ pub fn k3_average(
             (*p, *m) = (*p + 0.5 * *m, *p - 0.5 * *m);
         }
         h_weights.fill(1.0 / r as f64);
-        #[allow(clippy::disallowed_macros, reason = "ζ's γ and Γ, a few n_act⁴")]
+        #[expect(clippy::disallowed_macros, reason = "ζ's γ and Γ, a few n_act⁴")]
         let mut own = vec![0.0; a * a + a.pow(4)];
         let (gamma, gamma2) = own.split_at_mut(a * a);
         terms.transition(

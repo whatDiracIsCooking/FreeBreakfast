@@ -41,7 +41,7 @@
 //! seeds; the solver's eigendecomposition and the gemms are the card's,
 //! within the bar on any card.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
@@ -201,7 +201,7 @@ fn on_card(
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the one case: its point, its three gauges and its differences"
 )]
@@ -428,7 +428,7 @@ fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the one case: its point, its four Ū and U, its differences and the clusters' turn"
 )]

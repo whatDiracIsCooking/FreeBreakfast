@@ -207,7 +207,7 @@ pub type Roots<'a> = (&'a mut [f64], &'a mut [f64]);
 /// its `Numerical` when it stagnates or its syevd reports a flag, each
 /// naming the step; `Unsupported` at an open shell with no Roothaan
 /// matrix.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "the check's system, orbitals, tenants, weights, options and results, in order"

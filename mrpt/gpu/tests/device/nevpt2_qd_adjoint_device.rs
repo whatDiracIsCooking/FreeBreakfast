@@ -106,7 +106,7 @@
 //!   scaled per seed (SC's, one rounding); 1e-10 is the split's bar,
 //!   far past that.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"

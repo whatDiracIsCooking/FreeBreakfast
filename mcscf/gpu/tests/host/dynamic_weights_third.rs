@@ -27,7 +27,7 @@
 //! Not gated (implied: the differences): each order's sum over the roots
 //! is 0, and W‴'s symmetry in its energy indices.
 
-#![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::primitives::max_abs;
 use fb_core::testing::fd::extrapolated;

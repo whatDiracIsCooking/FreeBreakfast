@@ -285,11 +285,11 @@ pub(super) fn lens(
     eq!(vectors.len(), weights.len() * sigma.dim(CiLayout::Full)) && eq!(y.len(), vectors.len()),
     "a vector a weight, and y the vectors'"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the integrals, the sigma, the roots, z, the four adjoints and the three scratches"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the module's table, quantity by quantity"
 )]
@@ -594,11 +594,11 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     eq!(vectors.len(), weights.len() * sigma.dim(CiLayout::Full)) && eq!(y.len(), vectors.len()),
     "a vector a weight, and y the vectors'"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the integrals, the sigma, the roots, z, the four adjoints and the three scratches"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the module's table, quantity by quantity"
 )]

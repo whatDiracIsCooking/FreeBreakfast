@@ -21,9 +21,8 @@
 //! - **A25 refused**: Si's one-body block has no transition form,
 //!   `InvalidConfig`.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 

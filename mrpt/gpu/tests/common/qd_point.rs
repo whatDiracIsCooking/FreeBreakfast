@@ -18,7 +18,7 @@
 //! [`SKEW`] of each one's largest element. Every amount is host-seeded, so
 //! nothing depends on a backend.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"

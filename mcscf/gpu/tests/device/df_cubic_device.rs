@@ -18,7 +18,7 @@
 //! - **Not gated**, printed: the total's largest asymmetry and its largest
 //!   sum over the atoms on an index (translational invariance).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -823,7 +823,7 @@ impl Step<Run> for ResponseS {
 }
 
 /// The harness's case as a plan, budgeted and run.
-#[allow(clippy::too_many_lines, reason = "the case's inputs, then the plan")]
+#[expect(clippy::too_many_lines, reason = "the case's inputs, then the plan")]
 fn run() -> Plan<Run> {
     let hessian = json("casscf_hessian.json");
     let cubic = json("casscf_cubic.json");

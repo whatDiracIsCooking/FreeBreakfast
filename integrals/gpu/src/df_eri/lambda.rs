@@ -520,7 +520,7 @@ fn permute(
 /// which each batch's rows of the device part come: permuted into gpu0's
 /// rows of the slab on its stream, down into its pinned end and up into
 /// this GPU's, exact copies of the rows gpu0 permutes for its own.
-#[allow(clippy::too_many_lines, reason = "the pass, step for step")]
+#[expect(clippy::too_many_lines, reason = "the pass, step for step")]
 fn gpu_lambda(
     (d, basis): (&EriDims, &BasisSet),
     (l, rows_max): (&LambdaLayout, usize),

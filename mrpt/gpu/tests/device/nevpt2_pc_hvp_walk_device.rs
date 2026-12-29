@@ -61,7 +61,7 @@
 //! contracted bars and the correlation energy, are invariant to every
 //! eigenvector's phase and gauge.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
@@ -191,7 +191,6 @@ fn strings<'a>(
 /// `trans_rdm3`'s dm1, dm2 and dm3 of each `(bra, ket)` of `pairs` summed,
 /// and `rdm3`'s f3ca and f3ac of each `(vector, eri, weight)` of `f3s`
 /// summed at its weight.
-#[allow(clippy::type_complexity, reason = "the two lists of the RDMs' sources")]
 fn rdms(
     budget: &Budget<'_>,
     gpu: &GpuResources,

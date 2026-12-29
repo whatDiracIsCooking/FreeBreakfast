@@ -62,7 +62,7 @@ struct Records<'a> {
 /// screen dropped, of all of them, and their bound
 /// (`BraRecords::dropped_bound`), and the factor's pivots
 /// ([`weights_and_flag`]).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::type_complexity,
     reason = "a step's inner task, spelled out"
@@ -155,7 +155,7 @@ pub(crate) fn gpu_build(
 /// on its first build or load; the metric's factor into `l`; the gather
 /// weights a J/K call reads; the factor's flag; its pivots
 /// ([`weights_and_flag`]), returned.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "a step's inner task, spelled out"
 )]
@@ -201,7 +201,6 @@ fn fork_streams(gpu: &GpuResources, st: &mut GpuState, depth: usize) {
 /// matrix at leading dimension `n_aux + 1` that starts at `L[0][0]`,
 /// which is L's diagonal. Returns the three, the flag and the diagonal
 /// for [`weights_and_flag`] to read.
-#[allow(clippy::type_complexity, reason = "the factor's three scratch tenants")]
 fn factor<'l>(
     d: &EriDims,
     metric: &DeviceBuf<f64>,
@@ -233,7 +232,7 @@ fn factor<'l>(
 /// definite is `Numerical`, naming the GPU `g` and the leading minor.
 /// Returns the least and the greatest pivot `L_ii²`
 /// ([`EriManager::metric_pivots`](super::EriManager::metric_pivots)).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "a step's inner task, spelled out"
 )]
@@ -265,7 +264,7 @@ fn weights_and_flag(
     let both = s
         .download(h_flag, flag)?
         .join(s.download(h_pivots, pivots)?)?;
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
     )]
@@ -286,7 +285,7 @@ fn weights_and_flag(
 /// exponent and weight, uploaded on `s0`. Returns the device end, and
 /// each aux shell's record range and first function, and the shells of
 /// each momentum: O(aux shells) of setup-sized host scratch.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the four fields of `Records` it fills"
 )]
@@ -373,7 +372,7 @@ type Staging<'l> = (
 /// each staging's cast), the streamed rows' cast is downloaded behind
 /// them and landed in the copy's rows, and the resident rows are cast
 /// once, after the last batch.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the fp32 copy's rows, spelled out beside B's"
 )]
@@ -697,10 +696,6 @@ fn launch<'s>(
 /// fp32 copy's staging, when given. Then the ring
 /// buffer is forked from the GPU's stream behind them, so its download
 /// comes after.
-#[allow(
-    clippy::type_complexity,
-    reason = "the resident rows' place and the staging, spelled out"
-)]
 fn fit(
     (gpu, l): (&GpuResources, &DeviceBuf<f64>),
     fork: &ForkStream,

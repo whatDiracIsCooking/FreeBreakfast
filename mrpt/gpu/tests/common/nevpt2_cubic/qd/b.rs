@@ -14,9 +14,8 @@
 //! part ([`in_plane`]) and the rows across the irreps ([`cross_irrep`])
 //! zeroed.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -60,7 +59,7 @@ pub fn evaluate(
 
 /// [`displaced`] at the dynamic weights, ω there too: the point's w(E)
 /// moved by s ẇ^d, the CP's weight slot (`Tangent::w_dot`).
-#[allow(clippy::type_complexity, reason = "R, then the inputs and ω there")]
+#[expect(clippy::type_complexity, reason = "R, then the inputs and ω there")]
 pub fn displaced_dynamic(
     p: &Point,
     (s, d): (f64, &[f64]),

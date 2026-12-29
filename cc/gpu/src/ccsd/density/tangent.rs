@@ -53,7 +53,7 @@ fn dot(at: At, live: &Live) -> Option<At> {
 /// [`ErrorKind::InvalidConfig`](fb_core::error_handling::ErrorKind) when an
 /// op overwrites a live slot from operands with no tangent, whose twin's
 /// block this form cannot zero.
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "a list of at most three times a family's few dozen ops, small host scratch"
 )]
@@ -146,10 +146,6 @@ impl DensityPhase {
     /// slot that may be live where it begins: the setup's from none, the
     /// batch's blocks and commutator, and the one-electron term the first
     /// batch adds after them.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a list of a family's few dozen ops, small host scratch"
-    )]
     fn lambda_lists(&self, nr: usize) -> Result<[Vec<Op>; 3]> {
         let mut live = [false; SLOTS];
         let setup = tangent(&self.setup_ops(), &mut live)?;
@@ -230,7 +226,7 @@ impl DensityPhase {
     /// each batch's ladder rows from `lad` and its first-order ones from
     /// `lad_x`, D's tangent into `d` and each batch's rows of Γ3's into
     /// its task. The twins are zeroed once, first.
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub(crate) fn tangent_share<S, L>(
         &self,
         share: (usize, usize),
@@ -256,7 +252,7 @@ impl DensityPhase {
     /// [`tangent_share`](DensityPhase::tangent_share)'s body, and with `h`
     /// g1's tangent's: each batch's share of it into its task, as
     /// [`densities`](DensityPhase::densities)' with `h`, `d` none.
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub(super) fn twins<S, L>(
         &self,
         (k, n_gpus): (usize, usize),

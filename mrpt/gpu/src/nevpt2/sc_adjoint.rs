@@ -337,7 +337,7 @@ fn reverse_plan(class: Class, counts: &Counts, width: usize, seeds: usize) -> Re
         && bars.e_virt.len() == inputs.e_virt.len(),
     "each bar is its field's length"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy's, and the bars and Λ"
 )]
@@ -362,11 +362,11 @@ pub fn class_energy_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// [`class_energy_adjoint`]'s body, from `seed`: the state's own entry at
 /// a weight and with its denominators' bars, or a transition entry's
 /// norms against their bars. Its errors are [`class_energy_adjoint`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seed"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the amplitudes it hands back, a double a perturber, as the forward's"
 )]
@@ -407,7 +407,7 @@ pub(super) fn reverse<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// written into `amplitudes`, the class's [`perturbers`] long or empty and
 /// then not written, and none in the energy it returns. Its errors are
 /// [`reverse`]'s, and `InvalidConfig` for `amplitudes` neither.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seed"
 )]
@@ -454,7 +454,7 @@ pub(super) fn reverse_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// come back once for each, the same, their amplitudes empty. Its errors
 /// are [`class_energy_adjoint`]'s, and `InvalidConfig` for no seed, seeds
 /// of two kinds, or `bars` or `lambdas` not one a seed.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seeds"
 )]
@@ -491,11 +491,11 @@ where
 /// [`reverse`] of any class but Sijrs at the fixed multipliers `seed`
 /// ([`Seed::Fixed`]), and what its finish read. Its errors are
 /// [`fixed_into`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seed"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the report it hands back, three doubles a perturber"
 )]
@@ -542,7 +542,7 @@ pub(super) fn fixed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// any other class). Its errors are [`class_energy_adjoint`]'s, and
 /// `InvalidConfig` for Sijrs, another seed, or a row of `read` another
 /// length.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seed"
 )]
@@ -602,7 +602,7 @@ pub(super) fn fixed_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// (i, a, b) (the module's "The walk backwards"). `scratch` and `host` hold
 /// [`sijrs_along_scratch`]'s doubles. Its errors are
 /// [`class_energy_adjoint`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the direction"
 )]
@@ -685,11 +685,11 @@ fn along_plan(counts: &Counts, width: usize) -> Result<Plan> {
 /// and then not written, and each seed's one-function ⟨X, Y⟩ and ⟨Y, Y⟩
 /// (a fixed seed's alone). Its errors are [`reverse_seeds`]', and
 /// `InvalidConfig` for `amplitudes` or a row of `read` neither.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's and the seeds"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "each seed's energy beside its one-function reads"
 )]
@@ -832,7 +832,7 @@ pub fn class_energies_adjoint_scratch(counts: &Counts, batch: Batch) -> Result<(
 ///
 /// # Panics
 /// [`class_energy_adjoint`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's but the class"
 )]
@@ -1103,7 +1103,7 @@ pub fn sc_effective_hamiltonian_adjoint_seeds_host(
     }),
     "every state's RDM bars are its RDMs' lengths, and the first's shared bars their fields'"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energies_adjoint's, W̄ and the pairs' hand-off"
 )]
@@ -1122,7 +1122,7 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Vec<ClassEnergies>> {
     let len = sc_effective_hamiltonian_adjoint_seeds_host(counts, pairs.len().isqrt(), 1);
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the perturbers' span the one-seed caller does not give, a double a perturber"
     )]
@@ -1201,15 +1201,15 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
     "every seed's states' RDM bars are their RDMs' lengths, and its first's shared bars their \
      fields'"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energies_adjoint's, the seeds' W̄ and the pairs' hand-off"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the kets, the pairs and the states' own walks, in order"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "n² elements of eight classes' sums, the call's answer: a few hundred bytes"
 )]
@@ -1646,7 +1646,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
     /// slab once, each seed's bar onto its Λ but at a weight of zero, and
     /// the orbital energies' sums once at weight one, each seed's its
     /// weight's multiple on the host. `along` takes one.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "one slab's forward, its bar and the four orbital energies' sums, in order"
     )]
@@ -1933,15 +1933,11 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
     /// once; each seed's multipliers, terms backwards and slab bars onto
     /// its Λ are taken in turn over the one walk's room, its intermediates'
     /// bars and Srsi's whole multipliers its own.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the class's intermediates, its walk or two and the sweep, in order"
     )]
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "the host's multipliers, a double a table entry, as the forward's tables and amplitudes"
-    )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "each seed's energy beside its one-function reads"
     )]
@@ -2439,7 +2435,7 @@ struct Finish<'s, 'o> {
 }
 
 impl<'s, 'o> Finish<'s, 'o> {
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the orbital energies' bars, a double an orbital"
     )]
@@ -2787,7 +2783,7 @@ pub(crate) fn offsets(lens: &[usize]) -> Vec<usize> {
 /// module's "The walk backwards"): each row of each one's table against
 /// its bar, onto `bars`' `h1e`, `h2e` and RDMs and the intermediates'
 /// bars `made_bars` it reads. Enqueue-only.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the intermediates and their bars, the state's bars and the scratch"
 )]
@@ -2904,10 +2900,6 @@ pub(super) fn builds_adjoint(
 
 /// A slice-add's adjoint string: its add (`"prab->pirabi"`) read back, the
 /// diagonal gathered by a trace (`"pirabi->prab"`).
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the string's bookkeeping, a few letters, never an array's elements"
-)]
 fn gather(add: &str) -> Result<String> {
     let (ins, out) = terms(add)?;
     let s = |l: &[u8]| String::from_utf8_lossy(l).into_owned();
@@ -2956,10 +2948,6 @@ struct Swap {
     scatter: Option<(String, Vec<usize>)>,
 }
 
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the strings' bookkeeping, a few letters a term, never an array's elements"
-)]
 fn swap(spec: &str, k: usize) -> Result<Swap> {
     let fail = |why: &str| Error::config(format!("einsum adjoint {spec}: {why}"));
     let (ins, out) = terms(spec)?;
@@ -3046,7 +3034,7 @@ fn letter_dims(letters: &[u8], ins: &[Vec<u8>], dims: &[&[usize]]) -> Vec<usize>
 /// # Errors
 /// `InvalidConfig` for a string whose adjoint is not lowered, or
 /// `scratch` under its need; the einsum's failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the term, its operand, the bars and the scratch"
 )]
@@ -3168,10 +3156,6 @@ struct TermPlan {
     v: usize,
 }
 
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the strings' bookkeeping, a few letters a term, never an array's elements"
-)]
 fn term_plan(spec: &str, dims: &[&[usize]]) -> Result<TermPlan> {
     let fail = |why: &str| Error::config(format!("nevpt2 {spec} adjoint: {why}"));
     let (ins, t) = terms(spec)?;
@@ -3264,7 +3248,7 @@ pub(super) fn term_adjoint_scratch(spec: &str, dims: &[&[usize]]) -> Result<usiz
 /// `InvalidConfig` for a string of another shape, extents past the BLAS's
 /// 32-bit dispatch, or `scratch` under [`term_adjoint_scratch`]'s; an
 /// einsum's or the gemm's failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the term, its operand, the bars and the scratch"
 )]

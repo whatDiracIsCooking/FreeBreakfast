@@ -31,7 +31,7 @@
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own configs, outside any step's body"
 )]

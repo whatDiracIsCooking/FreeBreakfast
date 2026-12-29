@@ -16,15 +16,15 @@
 //! installed in every test binary of the steps, so the wrapper fails a step
 //! whose body makes one allocation past its threshold on the plain heap (`docs/memory.md`, "The budget").
 
-#![allow(
+#![expect(
     dead_code,
     reason = "each test binary uses its own part of what the tests share"
 )]
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's host buffers, outside any step's body"
 )]

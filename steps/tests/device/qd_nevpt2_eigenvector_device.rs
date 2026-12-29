@@ -38,11 +38,6 @@
 //! `qd_nevpt2_term_p_device.rs`; its
 //! closed forms are `fb_mrpt::nevpt2::hessian::eigenvector_response`'s.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::Path;

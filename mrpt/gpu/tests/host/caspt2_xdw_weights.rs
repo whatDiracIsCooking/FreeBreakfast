@@ -9,7 +9,7 @@
 //!   the ladder (every off-diagonal term falls, the own term stays 1), and
 //!   at ζ = ∞, RMS, ω is the identity exactly.
 
-#![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::testing::Seeded;
 use fb_mrpt::caspt2::xdw::weights;

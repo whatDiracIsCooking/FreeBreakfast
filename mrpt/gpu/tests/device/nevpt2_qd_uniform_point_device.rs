@@ -29,7 +29,7 @@
 //! PSB3's case is slow (`docs/testing.md`, "Slow cases"): its SA-CASSCF
 //! solved from the SCF, 3.5 s; the H₂CO and cation cases are the gate's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its asks on the plain heap"
 )]

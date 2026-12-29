@@ -25,9 +25,8 @@
 //! Both bars are rounding's: the two calls' base walks differ by the
 //! builders' atomics times a solve's 1 / kept, at most 1e5 at the floors.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

@@ -240,11 +240,11 @@ impl Tenants<'_> {
         eq!(tolerances.len(), into.products.len()) && tolerances.iter().all(|t| *t > 0.0),
         "a positive tolerance a column"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, the point's roots and diagonals, its stops and its results"
     )]
-    #[allow(clippy::too_many_lines, reason = "the solve, block by block")]
+    #[expect(clippy::too_many_lines, reason = "the solve, block by block")]
     pub fn solve(
         &mut self,
         held: &mut Held<'_>,

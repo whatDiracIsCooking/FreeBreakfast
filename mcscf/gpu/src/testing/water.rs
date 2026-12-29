@@ -24,7 +24,7 @@
 //! `response_tolerance_for(TOLERANCE)`, handed to the test's closure as a
 //! [`Point`].
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -759,7 +759,7 @@ impl Cas {
     ///
     /// # Panics
     /// If called a second time: the point's tenants are carved once.
-    #[allow(clippy::too_many_lines, reason = "the point, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the point, step by step")]
     pub fn run<E, T>(
         &mut self,
         s: &Shared<E>,
@@ -1307,7 +1307,7 @@ impl Sa {
     ///
     /// # Panics
     /// If called a second time: the point's tenants are carved once.
-    #[allow(clippy::too_many_lines, reason = "the point, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the point, step by step")]
     pub fn run<E, T>(
         &mut self,
         s: &Shared<E>,

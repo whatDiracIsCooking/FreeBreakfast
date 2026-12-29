@@ -16,7 +16,7 @@
 //! (`cubic_exyz_device.rs`). The tensor's asymmetry, which the array's
 //! symmetry implies, is printed and not gated.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

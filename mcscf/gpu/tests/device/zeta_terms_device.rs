@@ -47,7 +47,7 @@
 //! polarized RDMs within 1.1e-15 of `pair_rdms`, the eight lines under
 //! 3e-14; 3.3 s for both.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -407,7 +407,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point, then the share once an evaluation"
     )]

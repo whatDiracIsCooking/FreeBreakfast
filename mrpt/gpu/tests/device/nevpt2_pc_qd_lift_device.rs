@@ -45,9 +45,8 @@
 //! is an eigenvalue and an overlap a norm, and everything is compared
 //! within the run.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -268,7 +267,7 @@ fn add(a: &[f64], b: &[f64]) -> Vec<f64> {
 
 /// The n² entries' tangents along ċ (u_r = ċ_r here, each ⊥ the roots):
 /// entry (N, M)'s `Γ(u_N, c_M) + Γ(c_N, u_M)`, up into `tangents`.
-#[allow(clippy::type_complexity, reason = "the probe's tenants")]
+#[expect(clippy::type_complexity, reason = "the probe's tenants")]
 fn tangents(
     held: &mut Held<'_>,
     sets: (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
@@ -422,7 +421,7 @@ enum Outcome {
 /// pairs' transition RDMs by `trans_rdm3`, state 1's own RDMs and f3 by
 /// the builders), each ket's base walks at `floor` (`class_couplings_walk`
 /// at [`W`] with its bra, or at 1 with none for one state), then `action`.
-#[allow(clippy::too_many_lines, reason = "the entries, the bases, the action")]
+#[expect(clippy::too_many_lines, reason = "the entries, the bases, the action")]
 fn model(
     held: &mut Held<'_>,
     (f, p): (&Functional, &SaPoint<'_, '_, '_>),

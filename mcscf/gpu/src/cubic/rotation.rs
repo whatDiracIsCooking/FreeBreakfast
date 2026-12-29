@@ -475,11 +475,7 @@ pub struct Inputs<'a> {
         && eq!(into.len(), (3 * tenants.shape.atoms).pow(3)),
     "λ^x is a column a coordinate, φ^x R² a coordinate and the accumulator (3 n_atom)³"
 )]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the manager, the guards, the tenants and the CI, the inputs and the accumulator"
-)]
-#[allow(clippy::too_many_lines, reason = "the columns, then the three pieces")]
+#[expect(clippy::too_many_lines, reason = "the columns, then the three pieces")]
 #[track_caller]
 pub fn second(
     manager: &EriManager,
@@ -683,11 +679,7 @@ pub fn second(
         && eq!(into.len(), tenants.shape.roots * (3 * tenants.shape.atoms).pow(2)),
     "λ^x is a column a coordinate and ℍ^xy (3 n_atom)² a root"
 )]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the manager, the guards, the tenants and the CI, the inputs, the weights and the rows"
-)]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the columns, then the three pieces a pair"
 )]

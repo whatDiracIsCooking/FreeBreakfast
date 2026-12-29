@@ -37,7 +37,7 @@
 //! `mixture` at [`rho`]'s seeded ρ. [`one_coordinate`] is the plan the
 //! dynamic cubic's cases share, built once for the binary.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -596,7 +596,7 @@ impl Step<Run> for ZS {
     /// roots from the file's, the weights at their energies, each root's
     /// g_r at its own RDMs, H and H̃ at the weights, every root's
     /// Z-vector, then each root's correction and mix.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "casscf_response's solve, step by step"
     )]
@@ -1817,7 +1817,7 @@ fn cubic_budget(s: &Shared, budget: &Budget<'_>, root: usize) -> Result<RootCubi
 /// [`RootCubicS`]' and [`ZCubicS`]' `compute` at root `root`, z and z^x
 /// `multipliers` (z one column and z^x one a coordinate, in the
 /// operator's layout at the weights), else zero.
-#[allow(clippy::too_many_lines, reason = "the two points, then the calls")]
+#[expect(clippy::too_many_lines, reason = "the two points, then the calls")]
 fn cubic_groups(
     out: &mut RootCubic,
     (s, eri, z, cp): (&Shared, &Eri, &Roots, &Cp),
@@ -2151,7 +2151,7 @@ impl Step<Run> for ERhoS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "each root's point, then the call")]
+    #[expect(clippy::too_many_lines, reason = "each root's point, then the call")]
     fn compute(
         out: &mut ERho,
         view: &View<'_, Run, Self>,

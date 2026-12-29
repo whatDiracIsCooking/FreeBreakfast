@@ -6,7 +6,7 @@
 //! or a dry budget, twice in a row against one config; and the tests'
 //! configs writing nothing.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's paths, outside any step's body"
 )]

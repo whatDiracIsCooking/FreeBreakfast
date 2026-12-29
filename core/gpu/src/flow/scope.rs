@@ -300,7 +300,7 @@ impl Scope {
     pub fn end<'s>(self, streams: impl IntoIterator<Item = &'s Stream>) -> Status {
         if self.record.as_ref().is_some_and(|r| r.sync) {
             for stream in streams {
-                #[allow(
+                #[expect(
                     clippy::disallowed_methods,
                     reason = "sync_stages, a measurement off by default, syncs the streams a stage ran on where it ends, so its time is the device's (docs/diagnostics.md, \"Scopes\")"
                 )]

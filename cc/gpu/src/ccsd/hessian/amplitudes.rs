@@ -229,7 +229,7 @@ pub struct Solver<'l> {
     eq!(xi.len(), t.len()) && eq!(xi.len() % ctx.cut.column(), 0),
     "ξ and t are whole columns of o² v² + o v, as many of each"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the orbital energies' upload and a column's turn, in order"
 )]

@@ -583,7 +583,7 @@ fn reverse_plan(
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the forward's, and the bars and Λ"
 )]
@@ -1080,7 +1080,7 @@ impl Report for bool {
         *self
     }
 
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the Vec report of the layer's own callers; a step's report is a HeldPool's"
     )]
@@ -1182,7 +1182,7 @@ pub fn transition_matrices_len(class: Class, counts: &Counts) -> usize {
 #[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's, and the held set, the kept matrices and the report"
 )]
@@ -1259,13 +1259,9 @@ where
 #[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_walk's, and the bras and their bars"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "each bra's entry and weight, as the reverse takes them"
 )]
 #[track_caller]
 pub fn class_couplings_walk<H, I>(
@@ -1325,13 +1321,9 @@ where
 #[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_couplings_walk's, its report the pool"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "each bra's entry and weight, as the reverse takes them"
 )]
 #[track_caller]
 pub fn class_couplings_walk_pooled<B, H, I>(
@@ -1377,8 +1369,8 @@ where
 
 /// [`class_couplings_walk`]'s body, its report `report`'s, its held set
 /// `B`'s.
-#[allow(clippy::too_many_arguments, reason = "class_couplings_walk's")]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "class_couplings_walk's")]
+#[expect(
     clippy::type_complexity,
     reason = "each bra's entry and weight, as the reverse takes them"
 )]
@@ -1527,7 +1519,7 @@ fn build(
 /// seed's bras' couplings. Its errors are [`class_energy_adjoint`]'s, and
 /// `InvalidConfig` for `bars`, `lambdas` or a bra's weights not one a
 /// seed.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's, the ket's bras and their bars"
 )]
@@ -1579,19 +1571,19 @@ where
 /// matrices go into `keep` (an own walk's, [`matrices_len`] doubles), and
 /// with `report` what it ran at and read comes back filled; else the
 /// returned [`Held`] is empty.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's, the ket's bras and their bars, and the held set"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the class's intermediates, its solve, its bras' T, its walk backwards and the bars after it, in order"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the couplings, the orbital energies' bars and a report's rows"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the ket's class energy, each seed's bras' couplings and the held set"
 )]
@@ -2972,13 +2964,9 @@ where
 /// span's rotation at the held V and σ, `span_bar`'s with no eigensolve,
 /// over the held S, K and S₁ `mats` or the class's own, into `y` (`d²`),
 /// `z` and `kb` two `d²` temporaries, `region` the rest.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "span_bar's, the held set and the tenants"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the coefficients on the host, a double a dropped and kept pair"
 )]
 #[track_caller]
 fn span_at<'m, B, H, I>(
@@ -3116,7 +3104,7 @@ fn matrix_bars(
 /// built them from `inputs`' RDMs and the intermediates `built` (`made`,
 /// of `lens`): onto `made_bar`'s and `bars`' RDMs'. `z` holds `d²`
 /// doubles, `work` the einsums' scratch. Enqueue-only.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, its bars, its intermediates and their bars, the state's bars and the scratch"
 )]
@@ -3324,13 +3312,9 @@ where
 ///
 /// # Errors
 /// A gemm's or a copy's failure.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the class, its eigenbasis, the walk's bars, the bras' and the tenants"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the coefficients on the host, a double a dropped and kept pair"
 )]
 #[track_caller]
 fn span_bar<H, I>(
@@ -3402,10 +3386,6 @@ where
 ///
 /// # Errors
 /// A gemm's or a copy's failure.
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the coefficients on the host, a double a dropped and kept pair"
-)]
 #[track_caller]
 fn span_rotation<H, I>(
     walk: &mut Walk<'_, '_, H, I>,
@@ -3508,7 +3488,7 @@ pub fn class_energies_adjoint_scratch(
 ///
 /// # Panics
 /// [`class_energy_adjoint`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_adjoint's but the class"
 )]
@@ -3761,7 +3741,7 @@ pub fn pc_effective_hamiltonian_adjoint_seeds_scratch(
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energies_adjoint's, W̄ and the pairs' hand-off"
 )]
@@ -3859,15 +3839,15 @@ where
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energies_adjoint's, the seeds' W̄ and the pairs' hand-off"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "each ket's classes with its bras, its row's hand-off, then Sijrs"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the n² elements of eight classes, the call's answer, as the forward's"
 )]
@@ -4460,7 +4440,7 @@ pub fn uniform_adjoint_scratch(
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the forward's, W̄, and the bars, h̄ and Λ"
 )]
@@ -4541,7 +4521,7 @@ where
 )]
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "uniform_class_adjoint's, and the held set and the report"
 )]
@@ -4594,15 +4574,15 @@ pub(super) type UniformRows<'r> = &'r mut dyn FnMut(Range<usize>, &[f64], &mut [
 /// [`uniform_class_walk`]'s body, its held ȳ through `rows` when given,
 /// its report where `rep` is on ([`Report`]: a `Vec` each field, or a
 /// [`HeldPool`]'s slabs).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "uniform_class_walk's, and the rows' hook"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the stack, the pencil, the walk backwards and the bars after it, in order"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "C, the frame's matrices, a batch's multipliers, h̄ and the report on the host, n² or a batch's rows"
 )]

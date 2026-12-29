@@ -85,13 +85,12 @@ pub struct Moving<'a> {
     "z is every root's full layout and Θ every pair"
 )]
 #[debug_requires(eq!(b_dot.len(), b_mo.len()), "[B, K(Z)] is B's size")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "rho_share's, the shares, the weights' and the multipliers"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "b^A's rows are held on the host, as rho_share's"
 )]
 #[track_caller]

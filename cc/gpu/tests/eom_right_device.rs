@@ -54,8 +54,7 @@
 //! against the residual phase at scaled amplitudes and slabs and across
 //! placements, are the `tests/eom_right_device.rs`'.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -426,7 +425,6 @@ const BAR: f64 = 1e-10;
 /// JSON's `sigma1` and `rest` at [`BAR`].
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(clippy::too_many_lines, reason = "one fixture's inputs, in order")]
 fn the_right_phase_matches_the_dense_scripts() {
     let case = case();
     let (f, o, v, q) = dims(&case);

@@ -665,11 +665,11 @@ impl Tenants<'_> {
             && eq!(into.w.len(), dims.n_aux * dims.n_aux),
         "each piece is 3 n_atom × 3 n_atom and W n_aux²"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the orbitals, the functional, the fit and where each piece goes"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[expect(clippy::too_many_lines, reason = "the call, piece by piece")]
     #[track_caller]
     pub fn build(
         &mut self,
@@ -1088,11 +1088,11 @@ impl Tenants<'_> {
             && eq!(into.w.len(), dims.n_aux * dims.n_aux),
         "each piece is 3 n_atom × 3 n_atom and W n_aux²"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the orbitals, the RDMs, the fit, the rotation and where each piece goes"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[expect(clippy::too_many_lines, reason = "the call, piece by piece")]
     #[track_caller]
     pub fn rotated(
         &mut self,
@@ -1821,7 +1821,7 @@ fn fitted<'a>(
 /// B^[x] − ½ L⁻¹ M^x c`, c the same factors' pairs fitted on gpu0, M^x
 /// from M¹'s rows on the coordinate's atom by two gemms, and one trsm
 /// against `factor`, the metric's lower factor.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager's walk, its factors, the fit and the tenants it runs in"
 )]

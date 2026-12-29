@@ -337,7 +337,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
         && eq!(l2.len(), right.2.len()),
     "d is a vector's, ω, R1, R2, L1 and L2 a root's each"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the solve's GPUs, tenants, host buffers, h's operands, start, results and stopping rule"
 )]

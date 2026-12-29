@@ -42,9 +42,8 @@
 //! Slow: `the_qd_unequal_b_guard_fails_on_a_changed_point` is its fast
 //! representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -401,7 +400,7 @@ pub(crate) fn check_a(
 /// at the check coordinates, and the manifest into `qd_unequal_b.json`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the widths, the ladder, check (a), then the files, in order"
 )]

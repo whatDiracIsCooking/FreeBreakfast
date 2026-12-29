@@ -24,7 +24,7 @@
 //! run: the same sums in other gemm shapes. Every scratch and result
 //! starts as NaN bytes.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"

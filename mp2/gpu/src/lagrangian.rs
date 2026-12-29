@@ -101,7 +101,7 @@ impl Lagrangian {
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
     /// is carved twice in one run.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the guard, the scratch, the manager, the orbitals, the density, the Lagrangian and its work arrays"
     )]
@@ -235,7 +235,7 @@ impl Lagrangian {
             .download(scratch.pinned(GPU0, self.h_p_ao), &p_ao)?
             .join(stream.download(scratch.pinned(GPU0, self.h_g_ao), &g_ao)?)?
             .join(stream.download(scratch.pinned(GPU0, self.h_g_vo), &g_vo)?)?;
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the mp2_lagrangian step reads P⁰_AO, G and its virtual-occupied block on the host, to form ℓ and hold them for the response, after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]

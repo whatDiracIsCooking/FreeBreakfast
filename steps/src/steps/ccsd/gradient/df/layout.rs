@@ -55,7 +55,7 @@ pub(super) fn partner_of(
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "a unit test's own small arrays, outside any step's body"
 )]

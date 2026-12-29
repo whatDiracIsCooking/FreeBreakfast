@@ -11,7 +11,7 @@
 //! `16 κ n ε` (times `‖F‖_F` for the eigenvalues), the constant
 //! `fb_recipes::jacobi`'s case takes for the same backward error.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

@@ -19,7 +19,7 @@
 //!   1e-10 of the largest element (`docs/testing.md`, "Acceptance
 //!   criteria").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

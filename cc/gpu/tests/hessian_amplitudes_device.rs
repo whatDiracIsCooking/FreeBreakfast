@@ -25,8 +25,7 @@
 //! And a column past `max_iterations` is `MaxIterationsExceeded` naming
 //! it.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own bus and host data: it builds its inputs on the plain heap and reads its results back, the harness waits"
 )]

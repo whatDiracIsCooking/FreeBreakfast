@@ -51,7 +51,7 @@
 /// body's last enqueue (`docs/gpu_layer.md`, "The runtime").
 macro_rules! solver_flag {
     ($e:expr) => {{
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "a body reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]
@@ -257,7 +257,7 @@ where
 /// [`localize_block`] over the populations of `over`'s `C_IAO` (`m_min ×
 /// m`, a function per function of its basis, orthonormal) where it is
 /// given, the IBOs, and over Mulliken's in `basis` where it is not.
-#[allow(clippy::too_many_arguments, reason = "localize_block's, and the IAOs")]
+#[expect(clippy::too_many_arguments, reason = "localize_block's, and the IAOs")]
 #[requires(le!(block.n * block.m, c_host.len()), "localize_over: c_host holds n × m")]
 #[requires(le!(block.n * block.m, block.c.len()), "localize_over: c holds n × m")]
 #[requires(le!(block.m, block.epsilon.len()), "localize_over: epsilon holds m")]

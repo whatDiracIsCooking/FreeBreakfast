@@ -12,7 +12,7 @@
 //!   refused before anything is enqueued, naming the kernel: the batch and
 //!   the device cells still hold the bytes they were filled with.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

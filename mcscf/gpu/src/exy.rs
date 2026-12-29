@@ -544,7 +544,7 @@ impl Tenants<'_> {
             && eq!(into.weight.len(), dims.n_ao * dims.n_ao),
         "each piece is 3 n_atom × 3 n_atom, D^AO and W n_ao²"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's transform, the orbitals, the functional, the first derivatives and where each piece goes"
     )]
@@ -641,7 +641,7 @@ impl Tenants<'_> {
             && eq!(into.weight.len(), dims.n_ao * dims.n_ao),
         "each piece is 3 n_atom × 3 n_atom, D^AO and W n_ao²"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's transform, the orbitals, the functional, the first derivatives, the rotation and where each piece goes"
     )]
@@ -675,11 +675,11 @@ impl Tenants<'_> {
 
     /// [`Self::build`] and [`Self::rotated`]: the connection terms, at
     /// `kappa` their derivative along C → C (1 + ε K).
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's transform, the orbitals, the functional, the first derivatives, the rotation and where each piece goes"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[expect(clippy::too_many_lines, reason = "the call, piece by piece")]
     #[track_caller]
     fn connection(
         &mut self,

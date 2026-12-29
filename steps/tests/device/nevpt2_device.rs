@@ -28,11 +28,6 @@
 //! hartree over seven runs on an A6000. So SC's Srs and total are not
 //! held.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

@@ -33,9 +33,8 @@
 //!
 //! Slow (`docs/testing.md`, "Slow cases"): n² product lines a contraction.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

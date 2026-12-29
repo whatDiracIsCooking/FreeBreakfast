@@ -202,10 +202,6 @@ impl Tenants<'_> {
         eq!(sets.0.dimensions(), self.spans.state.dimensions()),
         "the sets carry the RAS space's tables exactly when the spans are over one"
     )]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the reference, its form and the solve's"
-    )]
     pub fn states(
         self,
         gpu: &GpuResources,
@@ -265,7 +261,7 @@ impl Tenants<'_> {
         stage.end([gpu.stream()])?;
 
         // 2: each rotated state in its own frame, then its column of C.
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "n states' results, the multistate answer's host rows"
         )]

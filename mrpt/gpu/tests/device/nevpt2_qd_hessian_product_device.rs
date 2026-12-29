@@ -109,9 +109,8 @@
 //! The C++'s `A1B2FixtureRefusesTheExpectedBlocks` needs a converged C2v
 //! point at the chain.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -413,7 +412,7 @@ pub(super) fn projected(y_dot: &[f64], c: &[f64], dim: usize) -> Vec<f64> {
 /// (`roots` on the host) and `weights`: h̄, Λ and every root's ȳ left in `bufs`; it
 /// returns every pair walk element's class energies, Φ^SA and N_r =
 /// ⟨γ̄_SA, γ_r⟩ + ⟨c_r, y^c_r⟩ / 2 w_r a root.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the weights and the buffers"
 )]
@@ -780,7 +779,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Write>, Self>,
@@ -1168,7 +1167,7 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Write>, Self>,

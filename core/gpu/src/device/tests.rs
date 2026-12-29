@@ -1,7 +1,7 @@
 //! The module's tests: the copies and the event on a card (tier 4), and the
 //! cuts' contracts on the host.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
@@ -21,16 +21,12 @@ pub(crate) struct DeviceBuf<T> {
 }
 
 impl<T> DeviceBuf<T> {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a test's own buffer, outside any plan: allocating is the budget's, and the test checks what is under it"
-    )]
     pub(crate) fn new(len: usize) -> DeviceBuf<T> {
         DeviceBuf::on(0, len)
     }
 
     /// `len` elements on device `physical`.
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "a test's own buffer, outside any plan: allocating is the budget's, and the test checks what is under it"
     )]
@@ -85,7 +81,7 @@ pub(crate) struct Pinned<T> {
 }
 
 impl<T: Copy> Pinned<T> {
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "a test's own buffer, outside any plan: allocating is the budget's, and the test checks what is under it"
     )]

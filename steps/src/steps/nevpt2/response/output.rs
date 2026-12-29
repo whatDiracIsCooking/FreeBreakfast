@@ -247,7 +247,7 @@ impl Nevpt2ResponseOutput {
     /// (h_PQ's, d^CAS's, d^PT2's; with `[nac] pieces = false` the folded
     /// solve's, the others zero); none otherwise.
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the report's fields, as its record names them"
     )]
@@ -296,7 +296,7 @@ impl Nevpt2ResponseOutput {
         self.qd.as_ref().is_none_or(|q| weights.len() == q.mix.len() / q.states.len()),
         "a weight a root"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "ρ and each column's start, as the entries take them"
     )]

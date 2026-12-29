@@ -20,7 +20,7 @@
 //!   X is built once for the three. The seconds of the call and of the
 //!   three calls are printed, not gated.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

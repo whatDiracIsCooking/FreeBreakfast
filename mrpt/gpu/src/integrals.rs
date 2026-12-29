@@ -1486,7 +1486,7 @@ pub fn mo_blocks_least(dims: &EriDims, counts: &Counts) -> (usize, usize) {
             || (out.cv.is_empty() && out.vc.is_empty())),
     "the blocks are Counts::lens' lengths, B_cv's and B_vc's or empty"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager's call and the module's three tenants"
 )]
@@ -1831,7 +1831,7 @@ pub fn h2e_adjoint(
     lambda.fits(counts),
     "Λ is n_aux n_mo² over every orbital, or each bar Counts::lens' length"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "slab's, and the bar and Λ in place of its output"
 )]
@@ -1860,7 +1860,7 @@ pub fn slab_adjoint(
 
 /// The two gemms of [`slab_adjoint`] and [`h2e_adjoint`], over X and Y and
 /// the axes, `x` in `range`.
-#[allow(clippy::too_many_arguments, reason = "slab_adjoint's")]
+#[expect(clippy::too_many_arguments, reason = "slab_adjoint's")]
 #[track_caller]
 fn reverse(
     gpu: &GpuResources,

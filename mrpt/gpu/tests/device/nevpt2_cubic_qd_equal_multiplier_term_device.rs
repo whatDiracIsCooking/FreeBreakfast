@@ -30,9 +30,8 @@
 //!
 //! Slow: the point's plan and this one.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -80,7 +79,7 @@ const SHARES: std::ops::Range<usize> = 1..4;
 /// Check (a) (the module's doc), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the fixtures, then each triple's ζ^C share and whole term"
 )]

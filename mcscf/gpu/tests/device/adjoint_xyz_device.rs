@@ -38,7 +38,7 @@
 //! largest sum over atoms 1.4e-9 of max|Φ| 3.8e4, the asymmetry 2.9e-11,
 //! G's asymmetry 1.0 of its largest.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

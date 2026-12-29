@@ -36,9 +36,8 @@
 //! Every run is in one process on the same point, so the checks hold on
 //! any card and need no committed reference.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -263,7 +262,7 @@ fn walks(s: &Shared<()>) -> Result<(usize, usize)> {
 
 /// `qd_adjoint_tangent` at `weights` and `w` over `vectors`' head along
 /// the first `count` directions, SC's walks, its tangents read back.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the call and the buffers"
 )]
@@ -414,7 +413,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, ()>, Self>,

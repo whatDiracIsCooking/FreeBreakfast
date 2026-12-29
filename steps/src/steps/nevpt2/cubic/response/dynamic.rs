@@ -48,7 +48,6 @@ impl<'a> Scalars<'a> {
             ))
         })?;
         let [p, a, _, _] = lagrangian.weight_terms();
-        #[allow(clippy::disallowed_methods, reason = "a number a root")]
         let b = p.iter().zip(a).map(|(p, a)| p + a).collect();
         Ok(Some(Scalars {
             weights,

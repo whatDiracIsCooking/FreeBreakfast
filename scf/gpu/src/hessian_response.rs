@@ -92,7 +92,7 @@ impl ResponseTenants<'_> {
     ///
     /// # Panics
     /// [`mo_stacks`]'.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "mo_stacks' arguments but the tenants"
     )]
@@ -161,7 +161,7 @@ pub use fb_integrals::df_eri::FirstDerivatives;
 ///
 /// # Panics
 /// If a staging slot is empty: a caller's earlier phase kept its block.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "the run's guards, bases, sources, device blocks, staging and stacks"
@@ -402,7 +402,7 @@ pub fn mo_stacks<'s>(
 ///
 /// # Panics
 /// If a staging slot is empty: a caller's earlier phase kept its block.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "the batch's guards, orbitals, device blocks, staging and stacks"

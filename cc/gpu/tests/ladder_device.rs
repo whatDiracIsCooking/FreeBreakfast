@@ -13,7 +13,7 @@
 //! placement; and, with no device, a grant a byte under the least refused
 //! and a deal covering every element once.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"

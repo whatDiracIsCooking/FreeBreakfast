@@ -501,7 +501,7 @@ pub struct K3Average<'a> {
         && coordinates.clone().all(|x| x < 3 * spans.shape.atoms),
     "the coordinates are increasing and the molecule's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
               the inputs and the accumulator"
@@ -579,7 +579,7 @@ pub fn k3(
         && coordinates.clone().all(|x| x < 3 * spans.shape.atoms),
     "the coordinates are increasing and the molecule's"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
               the inputs, z's share and the accumulator"
@@ -661,12 +661,12 @@ impl<'s, 'z> Averaged<'s, 'z> {
 }
 
 /// [`k3`] and, with `average`, [`k3_averaged`].
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
               the inputs and the accumulator"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the inputs, then the passes in order"
 )]
@@ -1093,7 +1093,7 @@ fn body(
 /// `(Q, r)` at `Q + n_aux r` and column q at `n_aux n_occ q` are a matrix,
 /// and L's symmetry makes `Σ_(Q,r) L_Q,pr G_Q,rq` one gemm of L's first
 /// `n_aux n_occ` rows transposed.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "K, the work along it and F′, together or not at all"
 )]

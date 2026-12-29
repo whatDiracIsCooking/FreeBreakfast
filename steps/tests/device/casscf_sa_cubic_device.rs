@@ -34,9 +34,8 @@
 //! representative. `casscf_sa_cubic_directional_device.rs` holds the
 //! total against the directional reference.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own configs, runs and host sums, outside any step's body"
 )]
 

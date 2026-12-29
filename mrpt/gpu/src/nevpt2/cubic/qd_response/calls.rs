@@ -144,10 +144,6 @@ pub(super) fn qd_hessian_product(
 ///
 /// # Errors
 /// The product's.
-#[allow(
-    clippy::type_complexity,
-    reason = "the closure's arguments, spelled out as qd_body hands them"
-)]
 pub(super) fn qd_cubic_product(
     gpu: &GpuResources,
     at: At<'_>,

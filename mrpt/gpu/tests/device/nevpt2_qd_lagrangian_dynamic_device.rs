@@ -63,7 +63,7 @@
 //! `_pc` case and its `_sc_and_pc` case, which adds SC's plan; the
 //! orientation reads no contraction, and PC's plan holds it.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -273,7 +273,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Contraction>, Self>,

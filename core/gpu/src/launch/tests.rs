@@ -7,7 +7,7 @@
 //! and the safe calls' length contracts, refused before anything is
 //! enqueued.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

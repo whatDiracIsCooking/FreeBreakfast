@@ -40,9 +40,8 @@
 //! Slow (`docs/testing.md`, "Slow cases"): the harness's fixtures' fast
 //! cases are this set's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -105,7 +104,7 @@ fn tag(c: Contraction) -> &'static str {
 /// Check (a) (the module's doc), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the sides' plans, then each row's sum, reference and bar"
 )]
@@ -297,7 +296,7 @@ fn harness_term(record: &Value, t: &str, row: usize, name: &str) -> (f64, f64) {
 /// group"), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the plans, then each row's four comparisons"
 )]

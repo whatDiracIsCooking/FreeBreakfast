@@ -126,11 +126,11 @@ impl Field<'_> {
     ///
     /// # Panics
     /// If a host end is not home: an earlier call failed partway.
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the walk's tenants, the sigma, the strings and the runs"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the walk's targets and tenants, S^x, the orbitals and the fold"
     )]

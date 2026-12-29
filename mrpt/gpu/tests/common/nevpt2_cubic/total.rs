@@ -24,9 +24,8 @@
 //!   ‖(Z, z)‖) max|H|, τ the CP columns' tolerance plus the point's ‖g‖,
 //!   ‖A⁻¹‖ `responses.json`'s and max|H| the reference's centre Hessian's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

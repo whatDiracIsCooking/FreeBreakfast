@@ -37,12 +37,6 @@
 //! Each β is a slow case, which returns at once under
 //! `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::flow::Plan;

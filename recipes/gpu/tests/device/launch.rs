@@ -3,11 +3,6 @@
 //! mixed-precision `axpy` against the host's rounding, bit for bit, and
 //! `mirror_triangle` over a `syrk`'s result.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
-)]
-
 use crate::common;
 
 use common::{device, gpu0, host, ledger};

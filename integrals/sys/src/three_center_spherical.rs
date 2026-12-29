@@ -67,7 +67,7 @@ const KERNEL: &str = "fb_three_center_spherical_class";
 /// If a cell's bra record range is not inside `[0, n_rec]`, its aux record
 /// range not inside `[0, n_aux_rec]`, or its block not inside `eri3`,
 /// naming the kernel and the cell, before anything is enqueued.
-#[allow(clippy::too_many_arguments, reason = "the kernel's arguments")]
+#[expect(clippy::too_many_arguments, reason = "the kernel's arguments")]
 #[requires(
     le!(1, n_rec) && fits_i32!(n_rec),
     "fb_three_center_spherical_class: n_rec is a positive i32"

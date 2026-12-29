@@ -45,8 +45,7 @@
 //! fixed seeds; the differenced quantity, the contracted bars, is a
 //! gradient no eigenvector's phase or gauge moves.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -285,7 +284,7 @@ impl Setup<'_> {
     }
 
     /// [`couplings_hvp_scratch`]'s device and host ends at two bras.
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the scratch's device and host ends and the flag's, as the walks take them"
     )]

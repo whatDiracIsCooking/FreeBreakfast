@@ -230,12 +230,12 @@ impl Share<'_> {
         fits_i32!(dims.n_ao.checked_mul(dims.n_ao)) && fits_i32!(dims.n_ao.checked_mul(self.shape.m)),
         "n_ao² and n_ao n_mo are 32-bit extents"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the walk and the CI, the three parts' tenants, the \
                   integrals, the fit, the point, the active space, the columns and the accumulator"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "a coordinate's direction, transition and stacks, then the group's pass"
     )]

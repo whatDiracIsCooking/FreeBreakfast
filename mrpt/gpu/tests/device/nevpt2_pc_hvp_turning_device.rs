@@ -30,9 +30,8 @@
 //! Sij's and Sir's differ from it at first or second order, so its second
 //! difference is another function's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
@@ -260,10 +259,6 @@ fn product(
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the lines and their stencils, then per class its base walk, its two products and the checks"
-)]
 fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_lines() {
     let ledger = ledger();
     let budget = ledger.budget("test");

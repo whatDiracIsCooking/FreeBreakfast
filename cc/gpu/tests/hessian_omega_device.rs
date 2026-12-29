@@ -29,8 +29,7 @@
 //! place over two, against the widest run on one GPU: the same sums in
 //! other gemm shapes. Every scratch and result starts as NaN bytes.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -217,7 +216,7 @@ enum Run<'a> {
 /// ξ `[ξ2, ξ1]`, or EOM's σ at `R = [x, r2]`, at t2 and `x` along `dx`:
 /// `phase` and `ladder` dealt over the first `n` of `gpus`, each share run
 /// in turn, gathered on the host and summed on GPU 0.
-#[allow(clippy::too_many_lines, reason = "one sigma's stages, in order")]
+#[expect(clippy::too_many_lines, reason = "one sigma's stages, in order")]
 fn sigma(
     budget: &Budget<'_>,
     gpus: &[&GpuResources],

@@ -6,7 +6,7 @@
 //! logical GPUs of one card against the one-GPU run; and, with no device,
 //! how the phase is cut from its grant and how a deal covers the tasks.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"

@@ -49,9 +49,8 @@
 //!   residual under `[casscf] response_tolerance`, the asymmetry under
 //!   `residual_estimate`, and max |Θ^A| or max |ζ^A| by the pairs' kind.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own host checks, outside any step's body"
 )]
 

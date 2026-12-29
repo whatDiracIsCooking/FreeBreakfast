@@ -5,11 +5,6 @@
 //! tests a skew water, its atoms moved, a random symmetric `Γ`, and their
 //! finite-difference references ([`fd`]).
 
-#![allow(
-    dead_code,
-    reason = "each test binary uses its own part of what the tests share"
-)]
-
 use std::path::{Path, PathBuf};
 
 use fb_core::primitives::{lower_index, max_abs};

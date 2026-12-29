@@ -24,7 +24,6 @@ impl ERho<'_, '_> {
     ///
     /// # Errors
     /// [`Self::places`]'.
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     pub(super) fn piece(
         &mut self,
         (manager, shared): (&EriManager, &Shared),
@@ -128,7 +127,7 @@ impl ERho<'_, '_> {
             &mut self.responding,
         )?
         .at_weights(at);
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "a zero right-hand side and one piece's k × k share on the host"
         )]

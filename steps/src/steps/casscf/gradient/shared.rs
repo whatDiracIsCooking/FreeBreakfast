@@ -32,7 +32,7 @@ use super::tenants::extra;
 /// ([`on_host`]). No unit makes an element of the step's heap buffers
 /// resident: the stores and the partner stay whole on the heap, the
 /// rows past the grant the pass's host part.
-#[allow(clippy::disallowed_macros, reason = "a unit a row, in mem_budget")]
+#[expect(clippy::disallowed_macros, reason = "a unit a row, in mem_budget")]
 pub(super) fn claim(
     shared: &Shared,
     budget: &Budget<'_>,
@@ -88,13 +88,9 @@ pub(super) fn rows(
 ///
 /// # Errors
 /// The pass's, [`download`]'s.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the solution and the Fock's, as the step's first pass takes them"
-)]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the adjoints, the pass, then the pieces"
 )]
 pub(super) fn adjoint_passes<'s>(
     (body, manager, at, held): (

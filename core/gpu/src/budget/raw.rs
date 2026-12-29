@@ -40,7 +40,7 @@ impl RawBuf {
     /// the allocator refuses: the budget already accepted them, so a
     /// refusal here is the machine's, past the margin. Pinned memory is
     /// filled with `0xFF`, so the host never reads it uninitialised.
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "the one site of the raw allocators: a Budget's buffer, a scratch pool or a workspace, made in budget mode (docs/memory.md, \"The budget\")"
     )]

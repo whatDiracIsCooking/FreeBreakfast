@@ -46,9 +46,8 @@
 //! residual and the Z-vector's under the response tolerance 1e-10, and the
 //! gate's six blocks under 1e-8 are its own preconditions, checked first.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -387,7 +386,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the chain at one root, in order")]
+    #[expect(clippy::too_many_lines, reason = "the chain at one root, in order")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Extra>, Self>,

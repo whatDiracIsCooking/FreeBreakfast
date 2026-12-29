@@ -36,7 +36,7 @@
 //! A loaded step builds them again on the host, so its file is the run's
 //! bytes, and a load reads no matrices, so it runs with the file gone.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's host checks, outside any step's body"
 )]

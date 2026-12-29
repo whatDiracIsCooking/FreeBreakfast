@@ -40,8 +40,7 @@
 //! Slow: the line is nineteen walks and more of every class a ket, and the
 //! case sits in the nightly with `qd_hvp`'s.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -299,10 +298,6 @@ enum Call<'a> {
 
 /// The call at `p` and `w` over the base walks there: its bars and what
 /// the base walks gave.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the base walks, the inputs on the card, the two calls and the bars read back"
-)]
 fn bars(
     budget: &Budget<'_>,
     gpu: &GpuResources,

@@ -19,11 +19,6 @@
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 use fb_steps::Scf;
 use std::marker::PhantomData;

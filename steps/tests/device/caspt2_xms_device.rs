@@ -23,11 +23,6 @@
 //! eigenvalues are invariant to each root's CI phase, which is the
 //! solver's, so no vector is held.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::Path;

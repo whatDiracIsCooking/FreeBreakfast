@@ -33,9 +33,8 @@
 //! (23, 19) and (23, 18) gave |a| under 1e-16, (23, 20), (23, 17) and
 //! (23, 16) 1e-7 to 8e-6).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -247,7 +246,7 @@ impl Step<Run<Output, ()>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point, the two parts, then the other way round"
     )]

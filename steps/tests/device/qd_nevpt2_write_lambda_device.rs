@@ -29,7 +29,7 @@
 //!   of one process on one card differ in the last bits (`docs/testing.md`,
 //!   "Acceptance criteria: one run, a bar from analysis").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's host checks, outside any step's body"
 )]

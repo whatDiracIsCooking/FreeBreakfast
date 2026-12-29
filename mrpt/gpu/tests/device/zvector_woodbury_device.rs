@@ -35,7 +35,7 @@
 //!   its bar by. With the roots at 1e-7 it was 7.1e-9 before the solve
 //!   refined, 71 bars.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

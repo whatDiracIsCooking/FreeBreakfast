@@ -38,7 +38,7 @@
 //!
 //! Each call is one ledger and one set of buffers on gpu0, as `qd::zc`'s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own buffers and host arrays; it reads its results back"
@@ -198,7 +198,7 @@ fn inputs_at(p: &Point, terms: &[(f64, &Line)]) -> (Vec<f64>, Vec<f64>, Vec<f64>
 ///
 /// # Panics
 /// If a library call fails.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the buffers, then the evaluation, in order"
 )]

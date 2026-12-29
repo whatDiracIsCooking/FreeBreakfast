@@ -254,11 +254,11 @@ pub struct Tenants<'a> {
     into.iter().all(|t| t.len() == tenants.shape.n.pow(3)),
     "each part is (3 n_atom)³"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "groups' and the Z terms': the manager's, the tenants and the operator, the point, the multipliers, the stacks and the parts"
 )]
-#[allow(clippy::type_complexity, reason = "the host stacks, spelled out once")]
+#[expect(clippy::type_complexity, reason = "the host stacks, spelled out once")]
 #[track_caller]
 pub fn casscf(
     manager: &EriManager,
@@ -294,7 +294,7 @@ pub fn casscf(
     let (count, dim) = (pairs.count(), size - pairs.count());
     let [cas, z_terms, koo, mz] = into;
 
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the null z^x groups takes, λ^x's shape"
     )]
@@ -317,7 +317,7 @@ pub fn casscf(
     *host = Some(end);
 
     // W^A's operator rows at λ^A, the coupled product's orbital rows.
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "a packed-pairs column a coordinate"
     )]
@@ -358,7 +358,7 @@ pub fn casscf(
     let point = input.point;
     let bases = (dims, input.basis);
     let (s_x, h_x) = input.first;
-    #[allow(clippy::disallowed_macros, reason = "one coordinate's n² block")]
+    #[expect(clippy::disallowed_macros, reason = "one coordinate's n² block")]
     let mut block = vec![0.0; n * n];
     multiplier_z(
         0..n,

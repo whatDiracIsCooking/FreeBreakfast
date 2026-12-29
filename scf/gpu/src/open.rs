@@ -182,7 +182,7 @@ pub(crate) enum Pass {
 /// `gb` their two-electron parts (after [`Pass::Spinless`] `ga` alone,
 /// the two being one); and `tr(D H + Da Fa + Db Fb)/2` into `energy[0]`,
 /// on the GPU's stream.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the build's operands, each its own"
 )]
@@ -288,7 +288,7 @@ pub(crate) fn roothaan_fock<'a, M: DeviceSliceMut<f64> + 'a, S: DeviceSlice<f64>
 
 /// `z = alpha op(x) y + beta z` for `n × n` matrices, `op` the transpose
 /// or not: the Roothaan matrix's one shape of product.
-#[allow(clippy::too_many_arguments, reason = "the gemm's own operands")]
+#[expect(clippy::too_many_arguments, reason = "the gemm's own operands")]
 fn square(
     gpu: &GpuResources,
     n: i32,
@@ -364,7 +364,7 @@ pub fn spin_densities(
 /// eigenvalues: `C_oᵀ Fc C_o = U diag(w) Uᵀ` by syevd at `m` into
 /// `o.block` and `o.w`, its flag into `o.info`, then `C_o U` and `w` into
 /// place (the C++ `canonicalize_open`).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the published orbitals' operands"
 )]

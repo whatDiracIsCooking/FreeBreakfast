@@ -34,7 +34,7 @@
 //! One run each, the bars by that analysis (`docs/testing.md`,
 //! "Acceptance criteria: one run, a bar from analysis").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
@@ -115,7 +115,7 @@ struct Form {
 /// The multistate H_eff of case `name` (record `c`) at `zeta`, XDW's
 /// exponent (`f64::INFINITY` RMS's), or with none XMS, at each of `at`:
 /// the module's path.
-#[allow(clippy::too_many_lines, reason = "the module's path, in order")]
+#[expect(clippy::too_many_lines, reason = "the module's path, in order")]
 fn form(
     budget: &Budget<'_>,
     gpu: &GpuResources,

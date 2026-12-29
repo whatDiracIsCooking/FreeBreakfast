@@ -55,7 +55,7 @@
 //! derivatives along `t1ˣ` are formed on the host, the same formulas at
 //! both ends.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
@@ -257,7 +257,6 @@ fn g2_at(
 /// g2's tangent at the amplitudes and `x` along `dx`: `phase` and
 /// `ladder` dealt over the first `n` of `gpus`, each share run in turn,
 /// gathered and summed on the host.
-#[allow(clippy::too_many_lines, reason = "one tangent's stages, in order")]
 fn tangent(
     budget: &Budget<'_>,
     gpus: &[&GpuResources],
@@ -810,7 +809,6 @@ fn case1() -> Case1 {
 /// the store of `b`, `t1`, `lad` and `h`, or with `first` (`B̃ˣ`'s rows,
 /// the ladder's first-order rows and 𝒯(h)ˣ) its tangent there; every
 /// share gathered.
-#[allow(clippy::too_many_arguments, reason = "a run's operands")]
 fn g1_run(
     budget: &Budget<'_>,
     gpus: &[&GpuResources],

@@ -11,7 +11,7 @@
 //! `I_0 = 2^{1/4} π^{-1/4} ζ^{1/4}`, a handful of roundings: the bar is
 //! 1e-14 relative.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

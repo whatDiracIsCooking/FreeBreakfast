@@ -13,9 +13,8 @@
 //! Beside them, the step's placement (`docs/cubic.md`, "Steps"): the
 //! manager's lock. NaN-filled, under the allocation record (`tests/common`).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

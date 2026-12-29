@@ -261,7 +261,7 @@ impl Step<MainBus> for PopulationStep {
         let read = (on.download(scratch.pinned(GPU0, spans.h_c_iao), &c_iao)?)
             .join(on.download(scratch.pinned(GPU0, spans.h_values), &values)?)?
             .join(on.download(scratch.pinned(GPU0, spans.h_info), &info)?)?;
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the population step reads C_IAO, the d blocks' eigenvalues and their solver flags on the host after its last enqueue, the solver-flag site (docs/gpu_layer.md, \"The runtime\")"
         )]

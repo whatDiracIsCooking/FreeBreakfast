@@ -33,8 +33,7 @@
 //! class's line is about thirty fixed walks, and the case sits in the
 //! nightly with `pc_hvp`'s.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]

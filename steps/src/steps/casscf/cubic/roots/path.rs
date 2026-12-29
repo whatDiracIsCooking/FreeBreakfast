@@ -155,7 +155,7 @@ fn explicit(
 /// which this body then overwrites, with `fock` and the field's
 /// connection; then the body at e_s with z, `root_path` and
 /// `path_hessian`.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     clippy::too_many_arguments,
     reason = "a root's two passes and its sum, each its inputs off the bus"

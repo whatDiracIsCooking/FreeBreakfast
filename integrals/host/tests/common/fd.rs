@@ -6,7 +6,7 @@
 //! the code the differences were taken from fails the check naming the
 //! command.
 
-#![allow(
+#![expect(
     dead_code,
     reason = "each test binary uses its own part of the references' helper"
 )]

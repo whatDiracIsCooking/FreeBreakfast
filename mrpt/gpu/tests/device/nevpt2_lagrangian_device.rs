@@ -34,7 +34,7 @@
 //!   for that A, unrefused, and the run's log holds the line saying the
 //!   gate is off.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -93,7 +93,7 @@ fn as_sc(e: &pc::ClassEnergies) -> ClassEnergies {
 }
 
 /// `walk` over the builders' `built`, `sc_adjoint`'s walk.
-#[allow(clippy::too_many_arguments, reason = "sc_adjoint's walk and PC's ends")]
+#[expect(clippy::too_many_arguments, reason = "sc_adjoint's walk and PC's ends")]
 fn walk_with<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     walk: Walk,
     gpu: &GpuResources,
@@ -211,8 +211,7 @@ fn walks_scratch(s: &Shared<()>) -> Result<(usize, usize)> {
 /// E_corr's and Φ's adjoints apart, at the point and `walk`, z^c from
 /// the apart A^corr: into `got`'s `corr`, `phi`, `zc`, `phi_value` and
 /// `energies`.
-#[allow(clippy::too_many_lines, reason = "the module's steps, apart")]
-#[allow(clippy::type_complexity, reason = "Got's apart fields, in their order")]
+#[expect(clippy::type_complexity, reason = "Got's apart fields, in their order")]
 fn apart(
     s: &Shared<()>,
     manager: &fb_integrals::df_eri::EriManager,

@@ -4,7 +4,7 @@
 //! (`docs/nevpt2_gradient.md`, "The inactive multipliers z^c"). On the
 //! host: nothing here needs a GPU.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's host arrays, a few dozen doubles"
 )]

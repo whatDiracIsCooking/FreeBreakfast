@@ -13,8 +13,7 @@
 //! The case is the library's unit test, not one of `tests/device/`: the
 //! host loops are the module's own, not the crate's API.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]

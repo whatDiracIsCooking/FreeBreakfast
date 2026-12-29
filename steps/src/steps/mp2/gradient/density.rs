@@ -293,7 +293,7 @@ impl Step<MainBus> for Mp2DensityStep {
             let read = gpu
                 .stream()
                 .download(scratch.pinned(k, t.h_pairs), &on_device)?;
-            #[allow(
+            #[expect(
                 clippy::disallowed_methods,
                 reason = "the mp2_density step reads each GPU's pair energies on the host, to gather, sum and write them, after that GPU's last enqueue (docs/gpu_layer.md, \"The runtime\")"
             )]

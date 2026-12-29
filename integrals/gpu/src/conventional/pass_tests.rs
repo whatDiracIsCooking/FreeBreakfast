@@ -23,11 +23,11 @@
 //! several batches through a ring of two, half resident, and all resident,
 //! for one vector and for three in one pass.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's small host arrays, outside any step's body"
 )]

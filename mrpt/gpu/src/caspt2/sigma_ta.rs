@@ -401,7 +401,7 @@ pub fn sigma_ta_scratch(
     inputs.dm2.len() == inputs.space.counts.act.pow(4),
     "dm2 is n_act⁴"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the pair, its way, the metric, two bases, the amplitudes, σ and the scratch"
 )]
@@ -605,7 +605,7 @@ pub fn sigma_ta(
 /// The lower class's covariant `out` of its raw amplitudes `z` over its
 /// whole per-tuple metric: `S z` a tuple, or a paired lower class's
 /// `S (α z_t + β z_t′)` ([`lower_paired`]), the sum formed in `v`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the pair, its counts, the metric, the amplitudes, the covariant and two buffers"
 )]

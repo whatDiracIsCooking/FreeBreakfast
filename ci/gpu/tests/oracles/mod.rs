@@ -9,7 +9,7 @@
 //! `(t, u, v, w)`, chemists' order; a vector is alpha-major, element
 //! `I_α n_β + I_β`.
 
-#![allow(dead_code, reason = "each test binary uses the oracles it needs")]
+#![expect(dead_code, reason = "each test binary uses the oracles it needs")]
 
 use fb_ci::strings::StringSet;
 

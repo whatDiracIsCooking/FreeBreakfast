@@ -470,10 +470,6 @@ impl Tenants<'_> {
         "H̃ is over the layout's roots, and theta holds a rotation a pair"
     )]
     #[debug_requires(tolerance > 0.0, "a positive tolerance")]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the system, its stop and its three results"
-    )]
     pub fn solve(
         &mut self,
         held: &mut Held<'_>,
@@ -1044,7 +1040,7 @@ impl BlockTenants<'_> {
             && t.len() == rhs.2.len()),
         "a start is laid out as the right-hand side"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, its stop, the dynamic weights' term, the start and the results"
     )]
@@ -1112,7 +1108,7 @@ impl BlockTenants<'_> {
             && t.len() == rhs.2.len()),
         "a start is laid out as the right-hand side"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, its stop, the dynamic weights' term, the start and the results"
     )]
@@ -1142,8 +1138,8 @@ impl BlockTenants<'_> {
     /// [`Self::solve`]'s and [`Self::solve_transposed`]'s body, the
     /// dynamic weights' term W′ᵀ in W′'s place when `dynamic`'s flag is
     /// set, from `start` when given.
-    #[allow(clippy::too_many_lines, reason = "the solve, step by step")]
-    #[allow(
+    #[expect(clippy::too_many_lines, reason = "the solve, step by step")]
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, its stop, the dynamic weights' term, the start and the results"
     )]

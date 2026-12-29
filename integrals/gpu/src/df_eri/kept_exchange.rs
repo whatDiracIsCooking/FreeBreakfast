@@ -328,10 +328,6 @@ impl EriManager {
             && le!(Self::kept_exchange_least(n_aux, (o, v)).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the store, the rotation and the blocks"
-    )]
     #[track_caller]
     pub fn kept_exchange_blocks(
         &self,
@@ -417,10 +413,6 @@ impl EriManager {
         le!(Self::kept_exchange_least(n_aux, (o, v)).0, self.least.0)
             && le!(Self::kept_exchange_least(n_aux, (o, v)).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
-    )]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the blocks, the columns and the product"
     )]
     #[track_caller]
     pub fn kept_exchange_product(
@@ -543,7 +535,7 @@ fn norms(
     let stream = gpu.stream();
     h_u.copy_from_slice(u);
     let up_u = stream.upload(&mut d_u, h_u)?;
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the pair norms, n_occ (n_occ + 1) / 2 doubles, returned to the caller"
     )]
@@ -619,8 +611,8 @@ fn unpack_squares(o: usize, rows: &[f64], squares: &mut [f64]) {
 ///
 /// # Errors
 /// A copy's, a launch's or the library's failure.
-#[allow(clippy::too_many_arguments, reason = "a manager's inner task")]
-#[allow(clippy::too_many_lines, reason = "the build, step for step")]
+#[expect(clippy::too_many_arguments, reason = "a manager's inner task")]
+#[expect(clippy::too_many_lines, reason = "the build, step for step")]
 fn gpu_build(
     gpu: &GpuResources,
     st: &mut GpuState,
@@ -635,7 +627,7 @@ fn gpu_build(
     let l = build_layout((o, v), (pb_max, rows_max));
     let GpuState { buf, pinned, .. } = st;
     let stream = gpu.stream();
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "the product holds U and (ai|Q) in f32"
     )]
@@ -865,7 +857,6 @@ pub(super) fn product(
 ///
 /// # Errors
 /// A launch's or the library's failure.
-#[allow(clippy::too_many_lines, reason = "the product, term by term")]
 fn gpu_product(
     gpu: &GpuResources,
     st: &mut GpuState,

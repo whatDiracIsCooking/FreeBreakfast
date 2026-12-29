@@ -338,7 +338,7 @@ fn a_spaces_blocks_at_six_orbitals_are_the_determinants_meeting_both_limits() {
 }
 
 /// One space against the brute force over every pattern pair.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "a test marks the elements it has seen on the plain heap: the harness allocates, not a step's body"
 )]

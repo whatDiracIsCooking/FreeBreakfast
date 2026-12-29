@@ -24,7 +24,7 @@
 //!   another `ras` over files of this space's shapes, naming the key; over
 //!   one of other limits or roots it takes the orbitals and asks for no CI.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own input files, outside any step's body"
 )]

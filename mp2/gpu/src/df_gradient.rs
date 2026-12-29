@@ -171,7 +171,7 @@ impl DfGradient {
     #[debug_requires(le!(frozen, o), "no more frozen orbitals than occupied ones")]
     #[debug_requires(le!(o, self.n), "no more occupied orbitals than AOs")]
     #[debug_requires(eq!(kept.is_some(), self.lent), "C D̄ is lent where the layout was cut for it")]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the guard, the scratch, the step, the manager, the orbitals, the SCF, the relaxed densities, the stores, the terms and C D̄"
     )]

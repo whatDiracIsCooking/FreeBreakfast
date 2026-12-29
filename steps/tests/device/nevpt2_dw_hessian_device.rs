@@ -70,11 +70,6 @@
 //! Every case is a cc-pVDZ chain to the Hessian, slow
 //! (`docs/testing.md`, "Slow cases").
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

@@ -40,7 +40,7 @@
 //! combination of transition functionals to the coupling at a one-hot pair
 //! and to the sum of the calls at two.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -571,7 +571,7 @@ impl Step<Run> for GradientS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the solve, the rebuild and the gradient"
     )]
@@ -1125,7 +1125,7 @@ impl Step<Run> for AdjointS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "E_x, its adjoint and three Lagrangians"
     )]
@@ -1617,7 +1617,7 @@ impl Step<Run> for PairsS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the roots, τ and ζ, the fold and six Lagrangians"
     )]

@@ -29,9 +29,8 @@
 //!
 //! Slow (`docs/testing.md`, "Slow cases"): the assembly's plans and this.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -309,7 +308,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the two sides' inputs, the body, then the bar's groups, in order"
     )]

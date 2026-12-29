@@ -8,7 +8,7 @@
 //! second rotates the virtual pair (3, 4) by κ_oo = 4, t_mix 0.125. Both
 //! carry the same non-redundant κ_nr, which the rule subtracts.
 
-#![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::error_handling::ErrorKind;
 use fb_mrpt::nevpt2::hessian::{MIX_STEP, breaking_pairs, mixing_step};

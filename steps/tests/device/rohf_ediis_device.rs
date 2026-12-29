@@ -16,11 +16,6 @@
 //! on CDIIS's below `cdiis_below`. NaN-filled, so a half that reads a
 //! column before it is filed fails here.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core_gpu::budget::Backing;

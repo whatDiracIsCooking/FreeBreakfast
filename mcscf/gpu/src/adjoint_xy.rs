@@ -507,11 +507,11 @@ impl Tenants<'_> {
             && eq!(into.w.len(), dims.n_aux * dims.n_aux),
         "Φ is 3 n_atom × 3 n_atom, D^AO and the weight n_ao², W n_aux²"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the orbitals, the integrals, the fit, the adjoint and where each piece goes"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, term by term")]
+    #[expect(clippy::too_many_lines, reason = "the call, term by term")]
     #[track_caller]
     pub fn build(
         &mut self,

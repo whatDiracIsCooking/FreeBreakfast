@@ -37,12 +37,6 @@
 //!   multipliers, and the right-hand side linear in ρ, so the two differ
 //!   by a sum's round-off (`casscf_hessian_roots_device`'s `LINEAR_BAR`).
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

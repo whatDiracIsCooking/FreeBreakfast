@@ -377,13 +377,9 @@ pub fn sc_effective_hamiltonian_hvp_scratch(
 ///
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "sc_effective_hamiltonian_adjoint's and the directions"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "each direction's blocks and entries, as the walks take them"
 )]
 #[track_caller]
 pub fn sc_effective_hamiltonian_hvp<
@@ -502,13 +498,9 @@ pub struct QdEmptyReport {
     }),
     "each direction's blocks and entries are the point's lengths"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "sc_effective_hamiltonian_adjoint's and the directions"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "each direction's blocks and entries, as the walks take them"
 )]
 #[track_caller]
 pub fn sc_effective_hamiltonian_hvp_partnered<
@@ -592,13 +584,9 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
     }),
     "each direction's blocks and entries are the point's lengths"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "sc_effective_hamiltonian_adjoint's, the directions and the pool"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "each direction's blocks and entries, as the walks take them"
 )]
 #[track_caller]
 pub fn sc_effective_hamiltonian_hvp_pooled<
@@ -706,20 +694,20 @@ fn view<B: Deref<Target = [f64]>>(read: &Report<B>) -> Report<&[f64]> {
 /// [`sc_effective_hamiltonian_hvp_pooled`]'s walk, its rows lent from
 /// `store` (a `Vec` each, or a pool's slab), the diagonal elements'
 /// amplitudes kept where `keep`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the directions, the bars, the host end and scratch, and the rows' store"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the base reads, then per direction the kets, the pairs, the kets' tangents and Sijrs, in order"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "the call's few n- and class-long lists of rows, and the reports' defects, one a partner"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "each direction's blocks and entries, as the walks take them"
 )]
@@ -1595,15 +1583,11 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
     }),
     "each direction's blocks and entries are the point's lengths"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc_effective_hamiltonian_adjoint's, the base walks and the directions"
 )]
-#[allow(
-    clippy::type_complexity,
-    reason = "each direction's blocks and entries, as the walks take them"
-)]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the checks, then per direction each ket's classes and its row's hand-off, and Sijrs"
 )]
@@ -1875,19 +1859,11 @@ pub fn pc_effective_hamiltonian_uniform_hvp_scratch(
     }),
     "each direction's blocks and entries are the point's lengths"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the uniform reverse's, the base walks and the directions"
 )]
-#[allow(
-    clippy::type_complexity,
-    reason = "each direction's blocks and entries, as the walks take them"
-)]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the checks, then per direction h's tangent, the classes, Sijrs and h̄ through h"
-)]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "h and its tangent's diagonals and h̄'s tangent, n² doubles on the host"
 )]
@@ -2064,7 +2040,7 @@ pub fn pc_effective_hamiltonian_uniform_hvp_pool(
 ///
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "K and Σ h̄ dm1, n_act² doubles on the host"
 )]
@@ -2297,15 +2273,15 @@ pub fn pc_effective_hamiltonian_lifts_scratch(
 /// If `host` or `host_info` is not home: an earlier read failed and took
 /// it.
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, its base walks, the roots, the directions and the tenants"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the generators, then per ket its path and its classes"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "small scratch: the report, a lift and an overlap per state, class and direction"
@@ -2578,16 +2554,15 @@ pub fn pc_effective_hamiltonian_uniform_lifts_scratch(
 /// If `host` or `host_info` is not home: an earlier read failed and took
 /// it.
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the roots, the directions and the tenants"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the checks, then per direction the generators, every pair's Γ″ and the classes"
 )]
-#[allow(
-    clippy::disallowed_macros,
+#[expect(
     clippy::disallowed_methods,
     reason = "small scratch: the report and the n × n coefficient blocks per direction"
 )]
@@ -2826,11 +2801,11 @@ pub(super) fn with_pair<R>(
 /// weights, the rungs in [`LINE`]'s order, + then −). Each rung's T is
 /// read into `read` and its seed scaled into `scaled`, each row the
 /// class's perturbers long (`scaled` at least `bar`'s).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the walk, the pair, the line, the seed, the rows and the reverse's"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the tangent and the second table's row beside the point's"
 )]
@@ -2959,13 +2934,9 @@ fn refusal(couplings: &[String], kets: &[String]) -> Option<Error> {
 /// degree; along ε̇ analytically, at `trace` ε̇. `work` holds
 /// [`super::sc_hvp::hvp_scratch`]'s for Sijrs. It returns Sijrs's energy at
 /// `inputs`, as the forward's.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the line, the weight and the reverse's"
-)]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the orbital energies' tangent at tr W, a double an orbital"
 )]
 #[track_caller]
 fn sijrs_at_trace<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -3239,10 +3210,6 @@ impl<B: DerefMut<Target = [f64]>> Fixed<B> {
     #[debug_requires(
         rows.iter().all(|r| r.len() == read.norm.len()),
         "each row is a perturber's"
-    )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the reads, the amplitudes and τ, each with its tangent"
     )]
     fn tangent(
         (read, dot): (

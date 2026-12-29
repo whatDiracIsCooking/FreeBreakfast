@@ -454,7 +454,7 @@ pub(super) const ENTRY: usize = 10;
         && direction.0.vc.len() == blocks.vc.len(),
     "each of the direction's blocks is its block's length"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_walk's, the direction and the base walk"
 )]
@@ -549,13 +549,9 @@ where
         && direction.0.vc.len() == blocks.vc.len(),
     "each of the direction's blocks is its block's length"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_energy_walk's, the direction and the base walk"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the rungs' reads and the multipliers' tangent on the host, a double a tuple and mode"
 )]
 #[track_caller]
 pub fn class_energy_hvp_at<B, H, I>(
@@ -658,19 +654,15 @@ where
         && direction.0.vc.len() == blocks.vc.len(),
     "each of the direction's blocks is its block's length"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "class_couplings_walk's, the direction and the base walk"
 )]
-#[allow(
-    clippy::type_complexity,
-    reason = "the ket and its bras, and their directions, as the walk takes them"
-)]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the rungs' reads and the multipliers' tangent on the host, a double a tuple and mode"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the one body: the rungs, the kept span's rotation and the multipliers' walk"
 )]
@@ -1419,7 +1411,7 @@ fn lend(pool: &HeldPool, what: &str, len: usize) -> Result<Pooled> {
 /// A uniform held set on `pool`'s slabs over `counts` at `roots` roots:
 /// U, V, and M and M_Δ each, of the lengths given, zero, ω `lambda`, σ
 /// `sigma`, and every bar zero.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the orbital energies' and H̄′'s zero bars, n_core, n_virt and n² doubles"
 )]
@@ -1510,19 +1502,15 @@ fn lent(
         && direction.0.vc.len() == blocks.vc.len(),
     "each of the direction's blocks is its block's length"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "uniform_class_walk's, the direction and the base walk"
 )]
-#[allow(
-    clippy::type_complexity,
-    reason = "the blocks', every pair's and h's directions, as the walk takes their points"
-)]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the refusals, the rungs, the polarization, the kept span's rotation, the multipliers' tangent and the walks, in order"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the rungs' ẏ, a batch's multipliers and their tangent, and the tangent's held set on the host"
 )]
@@ -2387,7 +2375,7 @@ impl FrameTurn {
     /// `InvalidConfig`, its message from `what`, for a pair of h′'s
     /// eigenvalues within round-off of each other, `100 ε √n` of h′'s
     /// largest, that ḣ turns the frame between: V̇ divides by their gap.
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "the frame's n × n matrices on the host"
     )]
@@ -2453,7 +2441,7 @@ impl FrameTurn {
 
     /// `R = Vᵀ V_t`, V_t the frame of `h_t`: `V_t = V R`, R orthogonal,
     /// whatever order and signs [`frame`] gives V_t's columns.
-    #[allow(clippy::disallowed_macros, reason = "R, n × n on the host")]
+    #[expect(clippy::disallowed_macros, reason = "R, n × n on the host")]
     fn to(&self, h_t: &[f64]) -> Vec<f64> {
         let n = self.n;
         let v_t = frame(h_t, n).2;
@@ -2522,7 +2510,7 @@ impl Span {
 /// eigenvalues `sigma` and U (`d × m`): `E = Vᵀ Ṡ V` into `e`, `Θ = E_nk ⊘
 /// Γ` into `theta`, `Θ′ = Θ V_kᵀ U` into `theta_u` and `U̇ = V_n Θ′` into
 /// `u_dot`, through the tiles `t`; it returns the gaps and Θ′ on the host.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the gaps, Θ and Θ′ on the host, nd × m each"
 )]
@@ -2585,11 +2573,11 @@ pub(super) fn span_turn<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// E and Θ as [`span_turn`] left them: `Ẏ = V_n [(E_nn Ψ − Ψ E_kk − Θ
 /// R_kk) ⊘ Γ] V_kᵀ + V_n Ψ Θᵀ V_nᵀ − V_k Θᵀ Ψ V_kᵀ` into `out` (`d × d`),
 /// through six tiles of `d²`.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "Ψ and the divided differences on the host, nd × m each"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the span, its matrices, the tiles and the result"
 )]
@@ -2758,10 +2746,6 @@ struct Probe<'r, V, T> {
     tile: &'r mut T,
 }
 
-#[allow(
-    clippy::disallowed_macros,
-    reason = "the span's share of a batch's rows on the host, nd × m a row"
-)]
 impl<H, V, T> Rows<H> for Probe<'_, V, T>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -2973,7 +2957,7 @@ impl<H> Rows<H> for Tangent<'_> {
 /// A held set at `base`'s λ and σ over the device's `u`, `v`, `m` and
 /// `m_delta`, its orbital-energy bars zero and its rows `none`, empty:
 /// its walk takes them a batch at a time.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the orbital-energy bars on the host, n_core and n_virt long"
 )]
@@ -3139,15 +3123,15 @@ fn pair_closed(class: Class, c: &Counts, width: usize) -> impl Iterator<Item = R
 /// of `out`, `m × m`, as gemms over `tiles`, seven tiles of `tile ≥ m`
 /// doubles, a run of tuples at a time; and the core and virtual orbital
 /// energies' bars, which the one fixed walk that takes it holds.
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the orbital energies' bars and a run's R, n_core, n_virt and a tile long"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the base walk's reads, the rungs', the device's matrices and the tiles"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the solve's tangent, then M's and R's"
 )]

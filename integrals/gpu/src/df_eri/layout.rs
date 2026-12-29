@@ -423,7 +423,7 @@ pub(crate) fn scratch_layout_past(d: &EriDims, past: (usize, usize)) -> ScratchL
 /// `EriManager::new` and carved by the build, so the ERI buffer and the
 /// batch widths are those without it, and it is the same whichever rows
 /// are resident.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "a ring buffer's three spans, spelled out"
 )]

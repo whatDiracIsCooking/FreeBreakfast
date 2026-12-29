@@ -52,9 +52,8 @@
 //!
 //! Slow: the point's plan, the share's and the mixture's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

@@ -77,7 +77,7 @@ pub fn n_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let inactive = |p: usize| p < c.core || p >= c.core + c.act;
     let same = |p: usize, q: usize| (p < c.core) == (q < c.core);
     let per = pairs.count() + n_det;
-    #[allow(clippy::disallowed_macros, reason = "b^A is held on the host")]
+    #[expect(clippy::disallowed_macros, reason = "b^A is held on the host")]
     let (mut rows, mut koo) = (vec![0.0; k * per], vec![0.0; k * m2]);
     for x in 0..k {
         let a_dot = read(gpu, host, &part(&product, a_at + x * m2, m2))?;

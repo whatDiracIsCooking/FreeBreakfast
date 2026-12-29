@@ -37,9 +37,8 @@
 //!   by a second plan, bit for bit (`docs/step_files.md`, "The round-trip
 //!   tests").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own configs and host reads, outside any step's body"
 )]
 

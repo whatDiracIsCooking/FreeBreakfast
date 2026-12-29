@@ -65,15 +65,11 @@ pub fn qd_weight_rows_scratch(sizing: &SigmaSpans, n_act: usize, roots: usize) -
     le!(f.counts.core + f.counts.act, f.n_mo()),
     "the active space within the orbitals"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "rho_share's, the product's ṗ and the multipliers"
 )]
-#[allow(
-    clippy::type_complexity,
-    reason = "rho_share's directions and the multipliers' two parts"
-)]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "b^A's rows are held on the host, as rho_share's"
 )]

@@ -71,9 +71,8 @@
 //!   every per-direction report's `populated` is empty, so the product is
 //!   the derivative the difference takes.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -426,7 +425,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Write>, Self>,
@@ -994,7 +993,7 @@ impl Step<Run<SphereOutput, Write>> for Sphere {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut SphereOutput,
         view: &View<'_, Run<SphereOutput, Write>, Self>,
@@ -1571,7 +1570,7 @@ impl Step<Run<AssemblyOutput, Write>> for Assembly {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut AssemblyOutput,
         view: &View<'_, Run<AssemblyOutput, Write>, Self>,

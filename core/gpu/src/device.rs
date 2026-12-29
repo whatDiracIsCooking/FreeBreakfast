@@ -202,7 +202,7 @@ pub fn device_count() -> Result<i32> {
 pub fn memory(physical: i32) -> Result<(u64, u64)> {
     let _current = ScopedDevice::new(physical);
     let (mut free, mut total) = (0usize, 0usize);
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "free memory read for the budget's cap, before anything runs: admission, not a width at run time"
     )]

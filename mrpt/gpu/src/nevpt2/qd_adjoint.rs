@@ -510,10 +510,6 @@ pub(super) fn reverse_dm3_onto(
         && eq!(to.1.len(), n_act.pow(6)),
     "eri's direction is n_act⁴, the rest and the reversals' n_act⁶"
 )]
-#[allow(
-    clippy::type_complexity,
-    reason = "the four inputs' directions beside the two outputs"
-)]
 #[track_caller]
 pub fn reversed_f3_tangent<T: DeviceSliceMut<f64>>(
     gpu: &GpuResources,
@@ -593,10 +589,6 @@ pub fn reversed_f3_tangent<T: DeviceSliceMut<f64>>(
         && eq!(onto.2.len(), n_act.pow(6))
         && eq!(onto.3.len(), n_act.pow(6)),
     "the reversals' bars are n_act⁶, eri's n_act⁴ and the rest n_act⁶"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the two outputs' bars beside the four inputs'"
 )]
 #[track_caller]
 pub fn reversed_f3_adjoint<T: DeviceSliceMut<f64>>(
@@ -726,7 +718,7 @@ pub(super) fn traces(
 
 /// The traces backwards: `dm2_bar += ∂⟨dm1_bar, dm1⟩/∂dm2`, then `dm3_bar
 /// += ∂⟨dm2_bar, dm2⟩/∂dm3`, each over the forward's operand.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the sizes, δ, the two operands and the three bars"
 )]
@@ -950,7 +942,7 @@ fn build_forward(
     eq!(Into::<BMo<'_>>::into(b_mo).len(), f.n_mo() * f.n_mo() * f.counts.aux),
     "b_mo is n_mo² n_aux"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the shared builders' arguments and the weights"
 )]
@@ -1002,7 +994,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     eq!(b_mo.len(), f.n_mo() * f.n_mo() * f.counts.aux),
     "b_mo is n_mo² n_aux"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the shared builders' arguments and the weights"
 )]
@@ -1033,11 +1025,11 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
 /// [`builders`]' and [`builders_streamed`]' body, the streamed layout
 /// with `streamed`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the shared builders' arguments and the weights"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the shared arrays, the roots' RDMs, the pairs', γ_SA and ε, in order"
 )]
@@ -1381,13 +1373,9 @@ pub type Handoff<'h> = dyn FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status + '
     eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux),
     "Λ is n_aux n_mo²"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the three adjoints"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub fn qd_adjoint<'b, H, T>(
@@ -1457,13 +1445,9 @@ where
     eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux),
     "Λ is n_aux n_mo²"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the three adjoints"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub fn qd_adjoint_rows<'b, H, T>(
@@ -1536,13 +1520,9 @@ where
         && l.len() == f.n_mo() * f.n_mo() * f.counts.aux),
     "each seed's h̄ is n_mo² and its Λ n_aux n_mo²"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the seeds' outputs"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub fn qd_adjoint_seeds<'b, H, T: Clone>(
@@ -1622,13 +1602,9 @@ where
         && l.len() == f.n_mo() * f.n_mo() * f.counts.aux),
     "each seed's h̄ is n_mo² and its Λ n_aux n_mo²"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the seeds' outputs"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub fn qd_adjoint_rows_seeds<'b, H, T: Clone>(
@@ -1743,13 +1719,9 @@ fn each_seed<T: Clone>((walked, epsilon, each): Seeded<T>) -> Vec<QdAdjoint<T>> 
         && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars, the three adjoints and the stage"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub fn qd_adjoint_streamed<'r, 'b, H, T>(
@@ -1837,13 +1809,9 @@ where
         && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars, the seeds' outputs and the stage"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub fn qd_adjoint_streamed_seeds<'r, 'b, H, T: Clone, L: LambdaMo>(
@@ -1908,13 +1876,9 @@ where
 
 /// [`qd_adjoint`]'s and [`qd_adjoint_rows`]' body: the walk onto the whole
 /// Λ where Λ is on gpu0, else onto the block bars.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the three adjoints"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub(super) fn adjoint_at<'b, H, T>(
@@ -1967,13 +1931,9 @@ where
 /// [`builders_streamed`]) call that left `arrays` as they are, over these
 /// integrals, strings, vectors and weights, the arrays are read as that
 /// call left them and not built again. [`adjoint_in_seeds`] at one seed.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars, the three adjoints, the stage and the forward's"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
 pub(super) fn adjoint_in<H, T>(
@@ -2061,15 +2021,11 @@ pub type SeedHandoff<'h> = dyn FnMut(usize, usize, usize, [Part<'_, f64>; 3]) ->
 /// [`arrays_len`]'s second count (streamed, [`streamed_lens`]'), one
 /// seed's after another. Streamed, each of the stage's two bar slots is
 /// carved into a sub-slot a seed and the source's runs capped at one.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars, the seeds' outputs, the stage and the forward's"
 )]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
-)]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the checks, the zeroing, the builders and the seeds' runs, in order"
 )]
@@ -2264,13 +2220,9 @@ impl Reverse<'_, '_, '_> {
     /// Streamed, seed i's B_cv and B_vc bars take sub-slot i of each of the
     /// stage's two bar slots, a k-th of it. It returns the walk's result
     /// and each seed's γ̄_SA and ⟨γ̄_SA, γ_r⟩ a root.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "each seed's bars and target, the hand-off, the walk and the streamed fold, in order"
-    )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the walk's closure, its arguments spelled out once"
     )]
     fn reverse<H, T>(
         &self,
@@ -2319,7 +2271,7 @@ impl Reverse<'_, '_, '_> {
 
         // The walk backwards onto each seed's bars, each transition pair
         // handed over onto that seed's ȳ_bra and ȳ_ket.
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "the orbital energies' bars, a double an orbital"
         )]
@@ -2861,13 +2813,9 @@ pub fn uniform_pair_fold_scratch(f: &Functional, n_det: usize, parity: Parity) -
         && eq!(onto.2.len(), f.counts.act.pow(4)),
     "the vectors' bars are theirs and (tu|vw)'s n_act⁴"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the strings, the vectors, the point, both orders' bars, the three outputs and the work"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "(J, I)'s consumed dm3 bar beside its two read f3 bars, and the three outputs"
 )]
 #[track_caller]
 pub fn uniform_pair_fold(
@@ -3164,7 +3112,7 @@ fn exchange(h2e: &[f64], a: usize) -> Vec<f64> {
 /// it.
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "pc_effective_hamiltonian_adjoint's but the hand-off"
 )]
@@ -3198,7 +3146,7 @@ where
     }
     let h = active_hamiltonian(gpu, pairs, host)?;
     let given: Vec<&EnergyInputs<'_>> = pairs.iter().collect();
-    #[allow(clippy::disallowed_macros, reason = "h̄, n² doubles on the host")]
+    #[expect(clippy::disallowed_macros, reason = "h̄, n² doubles on the host")]
     let mut h_bar = vec![0.0; n * n];
     let mut columns: Vec<Vec<pc::ClassEnergy>> = Vec::new();
     for &class in &Class::ALL {
@@ -3229,7 +3177,7 @@ where
     let four = Block::whole(&[a; 4]);
     let swapped = four.permuted(&[0, 2, 1, 3]);
     // Σ_rs weight_rs dm1_rs, the K term's onto h2e's bar.
-    #[allow(clippy::disallowed_macros, reason = "n_act² doubles on the host")]
+    #[expect(clippy::disallowed_macros, reason = "n_act² doubles on the host")]
     let mut dm1_sum = vec![0.0; a * a];
     for (at, pair) in pairs.iter().enumerate() {
         let e_bar = 0.5 * (h_bar[at] + h_bar[(at % n) * n + at / n]);
@@ -3322,12 +3270,8 @@ where
 /// [`qd_adjoint`]'s.
 #[debug_requires(eq!(h_bar.len(), f.n_mo() * f.n_mo()), "h̄ is n_mo²")]
 #[debug_requires(eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux), "Λ is n_aux n_mo²")]
-#[allow(clippy::too_many_arguments, reason = "qd_adjoint_streamed's")]
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
-)]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "qd_adjoint_streamed's")]
+#[expect(
     clippy::too_many_lines,
     reason = "the front, the walk over every pair's bars, then the pairs' fold, in order"
 )]

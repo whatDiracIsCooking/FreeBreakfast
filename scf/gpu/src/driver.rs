@@ -221,7 +221,7 @@ impl<'a> Loop<'a> {
     /// search or TRAH's trust region finding no lower energy, or TRAH's
     /// Davidson stagnating; `MaxIterationsExceeded` at `[scf]
     /// max_iterations`.
-    #[allow(clippy::too_many_arguments, reason = "the loop's inputs, each its own")]
+    #[expect(clippy::too_many_arguments, reason = "the loop's inputs, each its own")]
     pub fn run<F>(
         self,
         held: &mut Held<'_>,
@@ -1214,7 +1214,7 @@ fn publish(
 /// # Errors
 /// The sync's failure.
 fn read_loaded<H>(read: Pending<'_, H, false>) -> Result<H> {
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "a loaded SCF reads its rebuilt D on the host after the step's last enqueue (docs/gpu_layer.md, \"The runtime\")"
     )]
@@ -1247,10 +1247,6 @@ fn radius_after(radius: f64, step: &Scaled, change: f64, noise: f64) -> f64 {
 }
 
 /// `jk`, each call counted into `passes`.
-#[allow(
-    clippy::type_complexity,
-    reason = "the J/K call's shape, `Eri::build_jk`'s"
-)]
 fn counted<'c, F>(
     mut jk: F,
     passes: &'c Cell<usize>,

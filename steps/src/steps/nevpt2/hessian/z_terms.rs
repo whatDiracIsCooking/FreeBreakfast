@@ -46,7 +46,7 @@ pub(super) enum Multipliers<'a> {
 pub(super) struct At<'a> {
     pub(super) x: usize,
     pub(super) op: (&'a EriManager, &'a EriDims, (&'a BasisSet, &'a BasisSet)),
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "C and h, the strings, the roots, the rotations"
     )]

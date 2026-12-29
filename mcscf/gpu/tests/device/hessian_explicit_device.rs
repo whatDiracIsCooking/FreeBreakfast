@@ -20,7 +20,7 @@
 //!   same call at the same sides, the stores fitted by two factorizations
 //!   of one metric.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

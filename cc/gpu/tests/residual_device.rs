@@ -24,7 +24,7 @@
 //! sign, factor or index on any term moves an element by the term's size,
 //! `1e-1` and more on these numbers, against bars near `1e-13`.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
@@ -144,7 +144,6 @@ fn inputs() -> Inputs {
 /// with `m` applied to every operand and coefficient: the identity gives
 /// the residuals, `f64::abs` the sums of the products' magnitudes the bar
 /// is taken from.
-#[allow(clippy::too_many_lines, reason = "every term of the page, in order")]
 fn host(x: &Inputs, m: fn(f64) -> f64) -> (Vec<f64>, Vec<f64>) {
     let (q, o, v) = DIMS;
     let t4 = |t: &[f64], i, j, a, b| m(t[at(o, v, i, j, a, b)]);

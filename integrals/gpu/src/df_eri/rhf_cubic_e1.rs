@@ -82,7 +82,7 @@ impl EriManager {
     ///
     /// # Panics
     /// If `stage` is empty: a caller's earlier phase kept its block.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the pass's guards, bases, orbitals, store, buffers and term"
     )]

@@ -166,10 +166,6 @@ pub struct Report {
     "a root a weight, and c_dot every root's a coordinate"
 )]
 #[must_use]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a number an equal pair and coordinate"
-)]
 pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[f64]) -> Vec<f64> {
     let r = weights.len();
     c_dot
@@ -249,11 +245,11 @@ pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[
 /// `InvalidConfig` with no coordinate. At dynamic weights `Unsupported`
 /// where two converged weights agree and `Numerical` for one under the
 /// floor, both before any device work, and [`qd_dynamic_solve`]'s.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the integrals, the adjoint, the product, the shares, the solve and the parts, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point, the outputs and the caller's closures, as the step holds them"
 )]
@@ -508,10 +504,6 @@ pub fn qd_response(
         strings,
     };
     let mut products = dev(products);
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the reports, the library's host vectors, a run after another"
-    )]
     let mut reports: Vec<QdEmptyReport> = Vec::new();
     let mut n_share: Option<QdNShare> = None;
     let mut omega = Vec::new();
@@ -532,7 +524,6 @@ pub fn qd_response(
             (&mut end, &mut *host_work, pool),
             (&mut part_mut(&mut work, 0, work_len), ends.as_mut()),
         )?;
-        #[allow(clippy::disallowed_methods, reason = "a run's reports and ṗ")]
         {
             reports.extend(got.0);
             omega.extend(got.1);
@@ -557,7 +548,6 @@ pub fn qd_response(
             &mut end,
         )?;
         match n_share.as_mut() {
-            #[allow(clippy::disallowed_methods, reason = "a run's share onto the others'")]
             Some(all) => {
                 all.rows.extend(share.rows);
                 all.koo.extend(share.koo);
@@ -614,7 +604,6 @@ pub fn qd_response(
         &mut part_mut(&mut work, 0, work_len),
         &mut end,
     )?;
-    #[allow(clippy::disallowed_methods, reason = "a number a root and a pair")]
     let (rho, p): (Vec<f64>, Vec<f64>) = (
         (0..r).map(|s| i.w[s * r + s]).collect(),
         (0..r)
@@ -715,7 +704,6 @@ pub fn qd_response(
             )?;
             mu = got.mu;
             let mut responses = got.responses;
-            #[allow(clippy::disallowed_methods, reason = "a number a root")]
             responses.residuals.extend(got.residuals);
             responses
         }

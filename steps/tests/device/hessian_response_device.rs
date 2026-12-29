@@ -46,11 +46,6 @@
 //!   at most V's `dropped_bound`, both far under the bar. Its subject is
 //!   the step's host cap, `hessian_shell`'s store against its limit.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core::primitives::max_abs;

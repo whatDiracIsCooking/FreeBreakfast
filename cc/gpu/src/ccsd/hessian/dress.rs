@@ -119,7 +119,7 @@ impl FirstOrderDress {
         vv.as_ref().is_none_or(|vv| vv.len() == self.0.host_lens()[3]),
         "a device vv block is n_aux × n_vir × n_vir"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),

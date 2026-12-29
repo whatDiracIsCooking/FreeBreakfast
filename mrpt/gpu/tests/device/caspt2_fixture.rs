@@ -11,7 +11,7 @@
 //! device copy of an array or a string set (`device`, `strings`) and the
 //! coupled solve (`solved`).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \

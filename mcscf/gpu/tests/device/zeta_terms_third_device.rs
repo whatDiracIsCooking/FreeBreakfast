@@ -24,7 +24,7 @@
 //! |element| of that sum: the covector is the same operator's other
 //! contraction, so the bar is round-off.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -555,7 +555,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point, lxy, the assembly, the groups apart, the covectors and xx's blocks"
     )]
@@ -922,7 +922,7 @@ struct Fixture {
 /// scaled by its square root.
 fn draws(seed: u64, len: usize) -> Vec<f64> {
     let v = fd::direction(seed, len + 1);
-    #[allow(clippy::cast_precision_loss, reason = "a short length")]
+    #[expect(clippy::cast_precision_loss, reason = "a short length")]
     let scale = ((len + 1) as f64).sqrt();
     v[..len].iter().map(|x| x * scale).collect()
 }

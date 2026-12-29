@@ -498,7 +498,7 @@ fn lagrangian_spans(
 /// class walks' backwards and forward), which holds the forward's pairs'
 /// f3s beside the forward's own; the gate's active-space scratch it is
 /// lent, and B's host end.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the layout and the two tenants it lends"
 )]
@@ -789,7 +789,7 @@ impl<const GRADIENT: bool, const COUPLING: bool> Step<Run> for UniformS<GRADIENT
 /// ([`turned_eigenvalues`]), and
 /// each state's pass and sum; with `coupling`, after the roots' Z-vectors,
 /// each pair P < Q's Lagrangian at W^PQ, its pass and its numerator.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the reference, the point, the forward, each state, then the passes"
 )]
@@ -1039,10 +1039,6 @@ fn uniform_body(
 /// E\[W\]'s elements over the uniform tenants at `at_roots`, the
 /// orbitals' h `h_mo` and B on its host end `b`: `qd_forward_rows` over
 /// [`uniform_forward`].
-#[allow(
-    clippy::type_complexity,
-    reason = "the forward's operands, as qd_forward_rows takes them"
-)]
 fn uniform_elements<'a>(
     gpu: &GpuResources,
     tenants: &mut nevpt2_lagrangian::Tenants<'a>,
@@ -1111,11 +1107,11 @@ fn turned_eigenvalues(
 /// pc_effective_hamiltonian_uniform_adjoint` at H̄ = W and the energy's
 /// floor, 0, with `dynamic`'s weights term; packed as [`qd_multipliers`]'
 /// ([`packed`]), Λ on the host and h̄ and X down through `end`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the Lagrangian's call, spelled out"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's fields, the sums' tenants, their host end and the walk's flags"
 )]
@@ -1211,10 +1207,6 @@ fn uniform_multipliers<'a>(
 /// then `qd::pc_effective_hamiltonian_uniform` over `source`'s blocks at
 /// the model space's h whole (`qd_adjoint::active_hamiltonian`) and the
 /// energy's floor, 0, in the rest. Its elements n × n row-major.
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's operands, as qd_forward_rows hands them"
-)]
 fn uniform_forward<H>(
     gpu: &GpuResources,
     f: &Functional,
@@ -1271,7 +1263,7 @@ fn least(s: &Shared, gpus: usize) -> (usize, usize) {
 /// `coupling`): the pass's tenants first, where its manager calls take
 /// them, then the tables, the solve's, H̃'s response, the Lagrangian's, the
 /// roots' at dynamic weights and a coupling's combination.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the step's layout and buffers, in order"
 )]
@@ -1417,7 +1409,7 @@ fn laid_out(s: &Shared, budget: &Budget<'_>, (coupling, uniform): (bool, bool)) 
 /// The step's body (the module's doc) over the manager: the reference,
 /// then a coupling run's every pair ([`couple`]), a QD run's every state,
 /// or the state-specific gradient, q and u dropped at `without_q_and_u`.
-#[allow(clippy::too_many_lines, reason = "the stages, in order, of each arm")]
+#[expect(clippy::too_many_lines, reason = "the stages, in order, of each arm")]
 fn body(
     out: &mut Out,
     (s, manager): (&Shared, &EriManager),
@@ -1775,8 +1767,8 @@ fn upload(
 
 /// Stage 2, the point (the module's doc), at the canonical `c` and the
 /// roots `vectors` of `energies` and `weights`; then `then` over it.
-#[allow(clippy::too_many_arguments, reason = "the point's inputs and tenants")]
-#[allow(clippy::too_many_lines, reason = "the point, step by step")]
+#[expect(clippy::too_many_arguments, reason = "the point's inputs and tenants")]
+#[expect(clippy::too_many_lines, reason = "the point, step by step")]
 fn point<'a, T>(
     s: &Shared,
     (manager, held): (&EriManager, &mut Held<'_>),
@@ -1913,7 +1905,7 @@ fn point<'a, T>(
 /// orbitals `c`, the AO core Hamiltonian `h` and the root `vector`, the
 /// walk's flags through `walk_info`. Its sums h̄, Λ and X are left in
 /// `adjoint` on gpu0, which the body reads down into the multipliers.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the sums' tenants and the walk's flags, as the walk takes them"
 )]
@@ -1982,10 +1974,6 @@ fn lagrangian(
 /// E\[W\]'s elements' totals `C_MN` at `M n + N`, `contraction`'s QD
 /// walk forward over `built`'s pairs at the energy's floor, 0, as
 /// `nevpt2_response` runs it: the qd_forward's walk.
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's operands, as qd_forward hands them"
-)]
 fn forward<H>(
     contraction: Contraction,
     gpu: &GpuResources,
@@ -2044,7 +2032,7 @@ where
 /// into `b`'s G, then `dynamic_response::Tenants::solve` on `relaxed` at G,
 /// H's diagonal over the pairs `diagonal`, to [`TOLERANCE`]; the roots' Θ
 /// and each solve's true residual.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's fields, as the calls take them"
 )]
@@ -2120,15 +2108,11 @@ fn roots_solve(
 /// at its W ([`qd_multipliers`]). With `dynamic`, the roots' tenants and
 /// buffers at β, G and the roots' Z-vectors first ([`roots_solve`]) and
 /// each state's `qd_lagrangian_dynamic` over them.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the sums' tenants, their host end and the walk's flags"
 )]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the roots' solve, the forward, then each state"
-)]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the walk and the weights"
 )]
@@ -2202,7 +2186,7 @@ fn qd_lagrangians(
 /// At dynamic weights (`dynamic`, the roots' tenants and buffers at β),
 /// G and the roots' Z-vectors at the point ([`roots_solve`]): the roots'
 /// tenants, their buffers, Θ and β's weights; none at fixed weights.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's fields and the roots' tenants, as roots_solve takes them"
 )]
@@ -2271,11 +2255,11 @@ fn contraction_of(v: Variant) -> Contraction {
 /// r < s) and Θ every pair r < s (0 at a pair of equal weights) as the
 /// pass takes them. The report's residual, products and gate are the
 /// solve's; its energy and eigenvalues the caller's.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the Lagrangian's call, spelled out"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point's fields, the sums' tenants, their host end and the walk's flags"
 )]
@@ -2464,10 +2448,6 @@ struct Solved {
 /// coupling"): `contraction`'s QD walk forward over `built`'s diagonal
 /// pairs alone at the energy's floor, 0, whose first-order kets
 /// `nevpt2::nac`'s SC or PC transition density then takes over every pair.
-#[allow(
-    clippy::type_complexity,
-    reason = "the walk's operands, as qd_forward hands them"
-)]
 fn density<H>(
     (contraction, gpu, f, built, t): (
         Contraction,
@@ -2534,12 +2514,12 @@ where
 /// residual under the tolerance and its basis motion the pieces' sum
 /// within 1e-12 of their largest element. With
 /// `reversed`, each pair (P, Q) followed by (Q, P).
-#[allow(clippy::too_many_arguments, reason = "the QD stage's, and the pieces'")]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "the QD stage's, and the pieces'")]
+#[expect(
     clippy::type_complexity,
     reason = "the sums' tenants, their host end and the walk's flags"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the forward, then each pair's three solves"
 )]
@@ -2791,8 +2771,8 @@ fn couple(
 /// (`gradient::Tenants::combination`) at its multipliers `mult`, P its
 /// pair coefficients and u its mix, as the CASSCF's `df_gradient` runs it past
 /// h_PQ's; every other argument [`pass`]'s.
-#[allow(clippy::too_many_arguments, reason = "the pass's inputs and tenants")]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "the pass's inputs and tenants")]
+#[expect(
     clippy::type_complexity,
     reason = "the solution, as combination takes it"
 )]
@@ -2861,8 +2841,8 @@ fn piece_pass(
 /// orbitals `c` and the roots `vectors` at `weights` on `sets`, the Fock
 /// the point's (`b`): `common::point_lagrangian::pass`, Z and z up through
 /// `staging` into `z_o` and `z_c`, D and W into `d` and `w` and down.
-#[allow(clippy::too_many_arguments, reason = "the pass's inputs and tenants")]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "the pass's inputs and tenants")]
+#[expect(
     clippy::type_complexity,
     reason = "the solution, as with_adjoint takes it"
 )]

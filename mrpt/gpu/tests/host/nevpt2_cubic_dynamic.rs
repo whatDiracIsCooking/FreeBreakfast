@@ -12,11 +12,7 @@
 //! converged energy at twice the ladder's spread plus its rounding bound;
 //! without W‴ ten bars off. No device.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own small host arrays"
-)]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::testing::fd::extrapolated;
 use fb_core::{dense, testing};
@@ -342,7 +338,7 @@ impl Scalars {
 /// The model's analytic pieces at R = 0: the fixed-weight cubic with the
 /// W′ term at the mix, `dynamic_first` at each z^C and the function's
 /// products, and the function's inputs.
-#[allow(clippy::too_many_lines, reason = "the pytest's check_dw3, in order")]
+#[expect(clippy::too_many_lines, reason = "the pytest's check_dw3, in order")]
 fn assemble(model: &Model) -> (Assembled, Scalars) {
     let sub = xv();
     let roots = &model.roots;

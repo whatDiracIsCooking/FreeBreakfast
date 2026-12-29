@@ -6,7 +6,7 @@
 //! themselves are the chain's, checked against the carried references by
 //! `fb-steps`' `nevpt2_hessian_device.rs`.
 
-#![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::error_handling::ErrorKind;
 use fb_mrpt::nevpt2::hessian::{clusters, degenerate_pairs};

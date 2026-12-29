@@ -36,9 +36,8 @@
 //! Slow: `the_committed_n_adjoint_holds_and_the_guard_fails_on_a_changed_point`
 //! is its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -254,10 +253,6 @@ fn guarded(grid: &mut Grid<'_, '_>, n: usize) -> BTreeMap<String, Vec<f64>> {
 /// into `qd_unequal_invariant_n_adjoint_<sc|pc>.npy`, and the manifest.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
-    clippy::too_many_lines,
-    reason = "each contraction's σ, then each row's step, ladder and record"
-)]
 fn writes_the_difference_references() {
     if !fd::writing() {
         eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
@@ -374,10 +369,6 @@ fn harness(record: &Value, t: &str, row: usize) -> (f64, f64) {
 /// Check (a) (the module's doc), SC and PC, and the guard.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the plan, then each row's sides, bar and report"
-)]
 fn the_n_side_meets_the_harnesss_e_corr_and_phi_sc_and_pc() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

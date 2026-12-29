@@ -2,7 +2,7 @@
 //! the virtuals canonicalized over a given symmetric Fock, R block
 //! diagonal and orthogonal, the active block untouched.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \

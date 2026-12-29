@@ -81,7 +81,7 @@ pub(super) struct At<'a> {
     pub(super) point_mo: (Part<'a, f64>, Part<'a, f64>),
     pub(super) strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
     pub(super) roots: (&'a [f64], Part<'a, f64>),
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the product's stacks and the rotation's"
     )]
@@ -99,10 +99,6 @@ pub(super) struct At<'a> {
 ///
 /// # Errors
 /// [`qd_state`]'s.
-#[allow(
-    clippy::type_complexity,
-    reason = "the product's operands, as it takes them"
-)]
 pub(super) fn product<'h, D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     at: &At<'_>,
@@ -146,13 +142,9 @@ pub(super) type Of<'a> = (&'a [f64], &'a [f64], MoAdjoint<'a>, Option<&'a [f64]>
 /// # Errors
 /// `InvalidConfig` where `ev` keeps no pair; [`one`]'s and
 /// [`Keep::after`]'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the sigma, the pairs, their buffers, the tenants, the ends and into"
-)]
-#[allow(
-    clippy::type_complexity,
-    reason = "the buffers and ends, as the calls take them"
 )]
 pub(super) fn each_pair<'h, D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
@@ -226,7 +218,7 @@ pub(super) fn each_pair<'h, D: DeviceSliceMut<f64>>(
 /// # Panics
 /// If the copies' host end is not home: an earlier copy failed and took
 /// it.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the buffers and ends, as the calls take them"
 )]

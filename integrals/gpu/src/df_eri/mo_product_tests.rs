@@ -23,11 +23,7 @@
 //!
 //! [`EriManager::mo_product_least`]: super::EriManager::mo_product_least
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
-)]
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's small host arrays, outside any step's body"
 )]
@@ -56,7 +52,7 @@ fn tri(p: usize, q: usize) -> usize {
 
 /// The products of the seeded blocks on `n_gpus` logical GPUs of device 0
 /// at `room` bytes of ERI buffer and staging a GPU, against the host.
-#[allow(clippy::too_many_lines, reason = "two products and their checks")]
+#[expect(clippy::too_many_lines, reason = "two products and their checks")]
 fn against_the_host(n_gpus: usize, room: (usize, usize)) {
     let (o, v) = (OCC, VIR);
     let (n_vo, o2) = (o * v, o * o);

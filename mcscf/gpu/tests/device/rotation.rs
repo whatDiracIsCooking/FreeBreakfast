@@ -1,7 +1,7 @@
 //! `fb_mcscf::rotation::exp` on GPU 0 (tier 4): `exp(κ)` of a full real
 //! antisymmetric κ, orthogonal and equal to its Taylor series.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \

@@ -11,12 +11,6 @@
 //! Slow: `the_doublets_committed_responses_hold_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use crate::common;
 use crate::nevpt2_cubic_responses_device::{
     generator, the_committed_responses_hold_and_the_guard_fails_on_a_changed_input_of,

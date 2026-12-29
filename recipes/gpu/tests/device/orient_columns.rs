@@ -3,11 +3,6 @@
 //! symmetry-blocked matrix whose symmetry zeros carry round-off, where
 //! syevd's own signs follow that round-off.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
-)]
-
 use crate::common;
 
 use std::collections::BTreeSet;

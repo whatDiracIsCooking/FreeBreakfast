@@ -18,9 +18,8 @@
 //! Slow: `the_qd_doublet_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -213,7 +212,7 @@ fn the_qd_doublet_shares_sum_to_b_and_the_guard_fails_on_a_changed_input() {
 /// check geometries, and the manifest into `qd_doublet_b_shares.json`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the ladder, the sums, check (a), then the files, in order"
 )]

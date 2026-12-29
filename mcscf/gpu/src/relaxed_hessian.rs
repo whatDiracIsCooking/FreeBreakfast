@@ -527,7 +527,7 @@ impl Response {
             sigma_scratch: dev(self.sigma_scratch),
             rdm_scratch: dev(self.rdm_scratch),
             solver: self.pcg.carve(scratch),
-            #[allow(
+            #[expect(
                 clippy::disallowed_macros,
                 reason = "the harvest's counts, a root each"
             )]
@@ -653,10 +653,6 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     #[debug_requires(
         fits_i32!(t.shape.length.checked_mul(t.shape.roots * t.shape.k)),
         "a block's CI vectors fit a 32-bit index"
-    )]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "H, the two sigmas and their sets, the roots and the integrals"
     )]
     pub fn new(
         hessian: Hessian<'a>,
@@ -1005,7 +1001,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             )?;
         }
         gpu.stream().zero(&mut part_mut(delta, 0, l * vectors))?;
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the block's vectors of the roots of weight, at most R k"
         )]
@@ -1143,11 +1139,10 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             && eq!(y_theta.len(), theta.len()),
         "theta and y_theta hold a rotation a pair of slots a column"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the three blocks of rows, step by step"
     )]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     pub fn apply_coupled_with(
         &mut self,
         held: &mut Held<'_>,
@@ -1170,10 +1165,6 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 .zip(slots.pairs(weights))
                 .filter_map(|(pair, rotates)| rotates.then_some(pair))
         };
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "the block's column indices, as LinearOperator::apply takes them"
-        )]
         let columns: Vec<usize> = (0..k).collect();
         // x_o on the host, for H′ below; a block whose orbital rows are all
         // zero takes no J/K call, H x_o being zero (the block solve's w and
@@ -1473,8 +1464,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
     /// `output = H̃ input`: H's product, then each column's CI response
     /// (the module's four steps), one solve over the block's roots; there
     /// is no fp32 product.
-    #[allow(clippy::too_many_lines, reason = "the product, step by step")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[expect(clippy::too_many_lines, reason = "the product, step by step")]
     fn apply(
         &mut self,
         held: &mut Held<'_>,
@@ -1683,7 +1673,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                 false => tolerance / stop,
             }
         };
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the block's vectors that take a solve, at most R k"
         )]
@@ -2049,7 +2039,7 @@ impl Solve<'_> {
 /// the solver's spin penalty λ (S² − S(S+1)) joins H₀ after the sigma
 /// ([`penalize`]), as it joins the roots' residuals. `projection` is the
 /// roots' overlaps' place.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "H₀, its tenants, E_r and the extents"
 )]
@@ -2338,7 +2328,7 @@ impl Integrals<'_> {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "a test's host arrays, a few thousand doubles at its shapes"
 )]

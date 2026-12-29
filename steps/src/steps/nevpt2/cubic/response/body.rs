@@ -40,7 +40,7 @@ use crate::steps::nevpt2::tenants::space;
 use crate::steps::{GPU0, aux_basis};
 
 /// The step's `compute` (its doc).
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the reads, then one root's call or a QD state's, each its inputs off the bus"
 )]
@@ -90,10 +90,6 @@ pub(super) fn compute(
     if pc.is_none() {
         mixing_step(stacks[3], stacks[4], eps, (space.n_core, space.n_act))?;
     }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the nuclei's charges, n_atom of them"
-    )]
     let charges = point_charges(&shared.molecule);
     let (z_o, z_c) = lagrangian.multipliers();
     let (cp_o, cp_c, cp_theta) = cp.lambda();
@@ -104,7 +100,6 @@ pub(super) fn compute(
     let w = eigenvector.as_deref().map(|e| {
         let (_, vectors) = e.spectrum();
         let p = &vectors[derivative_state(&shared.config) * r..][..r];
-        #[allow(clippy::disallowed_methods, reason = "W, the roots squared")]
         let w: Vec<f64> = (0..r * r).map(|ij| p[ij / r] * p[ij % r]).collect();
         w
     });

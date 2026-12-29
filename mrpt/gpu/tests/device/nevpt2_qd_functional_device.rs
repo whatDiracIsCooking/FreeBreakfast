@@ -64,7 +64,7 @@
 //!   doc. E[W] is linear in w at fixed (h, B, c) but for the walks'
 //!   denominators, so its difference in w is near exact, and 1e-8 holds it.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -744,7 +744,7 @@ type Sets<'s, 'a> = (&'s DeviceStringSet<'a>, &'s DeviceStringSet<'a>);
 
 /// E[W]'s elements' totals, n² row-major, then PC's dropped counts,
 /// eight an element, by `builders` and the forward walk at `weights` over the point's integrals and roots, or `moved`'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the functional, its walk, its weights and where its inputs lie"
 )]
@@ -819,7 +819,7 @@ fn forward(
 
 /// E[W] at `(h, b, v)` on the host, the integrals and the roots, at
 /// `weights`, and the forward's elements and PC's dropped counts.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the functional, its walk, its weights and its inputs"
 )]
@@ -843,7 +843,7 @@ fn energy_at(
 /// `qd_adjoint` over the first `roots` roots at `weights` and `w`, its
 /// h̄, Λ and ȳ left in the probe's buffers: the elements' totals and the
 /// weight bars.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the functional, its walk, its weights and W, and the buffers"
 )]
@@ -957,11 +957,11 @@ fn traceless() -> Vec<f64> {
 /// [`streamed_cap`], `qd_adjoint_streamed_seeds`, by `target`, over every
 /// root at `WEIGHTS` and the seeds `ws`, two: each seed's h̄, Λ, ȳ,
 /// weight bars and elements' totals.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the functional, its walk, its seeds and the buffers"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the buffers, the walk over either source, and the three targets' calls"
 )]
@@ -1463,7 +1463,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run, Self>,

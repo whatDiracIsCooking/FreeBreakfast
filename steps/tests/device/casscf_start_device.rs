@@ -17,11 +17,6 @@
 //!   carried start's 1.3e-2 and 2.1e-2, `experimental/zvector_solves`'
 //!   `casscf_start.md`): under 1e-3 and fewer macro iterations.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

@@ -36,8 +36,7 @@
 //! both slabs streamed and every phase at its narrowest. **ξ2 exactly
 //! symmetric**, by the sum. Every result starts as NaN bytes.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own bus and host data: it builds its inputs on the plain heap and reads its results back, the harness waits"
 )]
@@ -283,7 +282,6 @@ fn largest(a: &[f64], b: &[f64]) -> f64 {
 
 /// Ω `[Ω2, Ω1]` at `case`'s t, the store `B + s Bˣ` and `h + s hˣ`
 /// (the module doc), on GPU 0 of card 0.
-#[allow(clippy::too_many_lines, reason = "the dress, then Ω's two phases")]
 fn omega_at(case: &Case, (b_x, h_x): (&[Vec<f64>; 3], &[f64]), s: f64) -> Vec<f64> {
     let c = case.cut;
     let (q, f, o, v) = (c.q, c.f, c.o, c.v);

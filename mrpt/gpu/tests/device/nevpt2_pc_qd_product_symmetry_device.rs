@@ -18,9 +18,8 @@
 //! the largest over three runs on the gfx1200; summed from the line's six
 //! rungs, 2.6e-12 to 5.9e-12.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

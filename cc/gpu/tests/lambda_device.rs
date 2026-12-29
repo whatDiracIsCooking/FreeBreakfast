@@ -29,7 +29,7 @@
 //! wrong sign, factor or index on any term moves an element by the term's
 //! size, `1e-2` and more on these numbers, against a bar near `1e-13`.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
@@ -196,7 +196,7 @@ fn inputs() -> Inputs {
 /// `ccsd_gradient_dense.py`, einsum by einsum, over the slabs in their
 /// device layouts (`B̃_Q,ki` as `[i, k, Q]`, `B_Q,ia` and `B̃_Q,ai` as
 /// `[i, a, Q]`, `B̃_Q,ac` as `[a, c, Q]`, `(ia|jb)` as `[i, j, a, b]`).
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "every einsum of the script, in order"
 )]
@@ -435,7 +435,7 @@ fn within(what: &str, got: &[f64], expected: &[f64], bar: f64) {
 /// wrong GPU's result fails. Then the start, `λ = t`, bit for bit.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(clippy::too_many_lines, reason = "one run over every placement")]
+#[expect(clippy::too_many_lines, reason = "one run over every placement")]
 fn every_placements_lambda_residual_matches_the_hosts_dense_terms() {
     let (q, o, v) = DIMS;
     let x = inputs();
@@ -749,7 +749,7 @@ fn inputs1() -> Inputs1 {
 /// `ccsd_gradient_dense.py`, einsum by einsum, Γ̃3 every block but the
 /// active-virtual one, which the commutator's virtual-occupied element
 /// does not read.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "every einsum of the script, in order"
 )]
@@ -1114,7 +1114,6 @@ fn lambda_one(
 /// elements, `𝒯(h)` with D̃ twice and B̃ with Γ̃3 twice.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(clippy::too_many_lines, reason = "one run over every placement")]
 fn lambda_ones_residual_matches_the_hosts_dense_terms() {
     use fb_cc::ccsd::density::DensityPhase;
     let (q, f, o, v) = DIMS1;

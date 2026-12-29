@@ -50,7 +50,7 @@
 //! sides, `max_k |w_k| max|f_k|` over every value's weight w_k (path
 //! agreement, `docs/testing.md`, "Acceptance criteria").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -196,7 +196,7 @@ struct Shared {
     rows: [(Vec<f64>, Vec<f64>); 2],
 }
 
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the fixture, then the seeded directions"
 )]
@@ -679,7 +679,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the RDMs, the runs, then the references"
     )]

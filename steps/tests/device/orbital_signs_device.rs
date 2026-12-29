@@ -18,11 +18,6 @@
 //! hydrogens' coefficients at magnitudes equal but for round-off and of
 //! opposite signs, the tie the convention resolves to the earlier row.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_steps::ScfStep;

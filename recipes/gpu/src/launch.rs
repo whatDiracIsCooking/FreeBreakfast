@@ -501,7 +501,7 @@ pub fn hessenberg_qr_workspace_bytes(m: i32) -> usize {
 /// aligned to [`FB_DEVICE_ALIGNMENT`](crate::FB_DEVICE_ALIGNMENT), before
 /// anything is enqueued. A fault inside the kernel surfaces at the next
 /// sync.
-#[allow(clippy::too_many_arguments, reason = "the C ABI's signature")]
+#[expect(clippy::too_many_arguments, reason = "the C ABI's signature")]
 #[requires(
     le!(1, k) && le!(k, m) && le!(m, FB_HESSENBERG_QR_MAX_ORDER),
     "k is 1 to m, and m at most FB_HESSENBERG_QR_MAX_ORDER"
@@ -663,7 +663,7 @@ pub fn orient_columns(
 /// # Errors
 /// The first launch's or gemm's failure; what was enqueued before it
 /// stays enqueued.
-#[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+#[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
 #[requires(le!(0, m) && le!(0, n), "m and n are not negative")]
 #[requires(
     le!(order(side, m, n).max(1), lda),

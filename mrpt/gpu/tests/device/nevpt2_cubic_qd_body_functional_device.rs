@@ -60,7 +60,7 @@
 //! Slow (`docs/testing.md`, "Slow cases"): the harness's fixtures' fast
 //! cases are this set's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -371,7 +371,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the adjoints, then the body, in order"
     )]
@@ -575,7 +575,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let [skeleton, rotation, product, zc_part] = &mut parts;
             let sets = p.sets;
             let line_host = &mut bufs.line_host;
-            #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
+            #[expect(clippy::type_complexity, reason = "the line, as functional hands it")]
             let mut cubic = |gpu: &GpuResources,
                              (spare, work): (&mut Sigma<'_>, &mut [f64]),
                              l: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
@@ -715,7 +715,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 (&mut raw_3, &mut slot.product),
             )?;
             first_order!(None);
-            #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
+            #[expect(clippy::type_complexity, reason = "the line, as functional hands it")]
             let no_lines = |gpu: &GpuResources,
                             _: (&mut Sigma<'_>, &mut [f64]),
                             _: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
@@ -756,7 +756,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 /// N's adjoint `(h̄, Λ, y)` into `out` at `inputs` (h, B, the roots):
 /// E^corr\[W^P\]'s by the QD walk at the contraction's floor, then Φ^SA's
 /// at the point's z^c onto it.
-#[allow(
+#[expect(
     clippy::type_complexity,
     clippy::too_many_arguments,
     reason = "the point, the ends and the scratch, spelled out once"

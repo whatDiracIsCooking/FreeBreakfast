@@ -22,9 +22,8 @@
 //!   files, and its tensor and its two checks are the writer's bitwise;
 //!   its modes are its own transform's, the same count.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own configs, runs and host sums, outside any step's body"
 )]
 

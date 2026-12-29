@@ -1,6 +1,6 @@
 //! The fault seam's tests: each kind of call it stands in for, failed.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

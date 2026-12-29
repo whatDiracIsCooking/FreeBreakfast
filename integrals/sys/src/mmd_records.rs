@@ -146,7 +146,7 @@ pub const fn ket_at(n_shell: usize, n_pairs: usize) -> usize {
 ///
 /// [`three_center_spherical_class`]: crate::three_center_spherical_class
 /// [`three_center_gradient_class`]: crate::three_center_gradient_class
-#[allow(clippy::too_many_arguments, reason = "the kernel's arguments")]
+#[expect(clippy::too_many_arguments, reason = "the kernel's arguments")]
 #[requires(
     le!(1, n_shell) && fits_i32!(n_shell),
     "fb_mmd_records: n_shell is a positive i32"

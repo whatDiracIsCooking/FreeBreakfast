@@ -136,11 +136,11 @@ pub(super) fn hold(w: DynamicWeights, energies: &[f64], weights: &[f64]) -> Stat
         && eq!(into[0].len() * z.len().pow(3), lambdas.len().pow(3)),
     "each part is (3 n_atom)³"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "qd_body::casscf's, and the weights' rates"
 )]
-#[allow(clippy::type_complexity, reason = "qd_body::casscf's stacks")]
+#[expect(clippy::type_complexity, reason = "qd_body::casscf's stacks")]
 #[track_caller]
 pub fn casscf(
     manager: &EriManager,
@@ -168,7 +168,7 @@ pub fn casscf(
     let w_dot = rates.slot();
 
     // diag v, v = ρ + W′ᵀ b.
-    #[allow(clippy::disallowed_macros, reason = "n_roots² on the host")]
+    #[expect(clippy::disallowed_macros, reason = "n_roots² on the host")]
     let mut mix = vec![0.0; r * r];
     for s in 0..r {
         let q: f64 = (0..r).map(|p| w1[p + r * s] * scalars.b[p]).sum();
@@ -187,7 +187,7 @@ pub fn casscf(
     }
 
     let [e2, e1, e0, z_terms, koo, mz, cross, third] = into;
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "ζ^C, its part and λ̃^C on the host"
     )]
@@ -251,11 +251,11 @@ pub fn casscf(
     eq!(average.0.point.weights, point.1.0),
     "the two sides are at one state average"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sides' arguments, each once, then k = 3 and the sums"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the sides' stacks, spelled out as they take them"
 )]
@@ -367,10 +367,6 @@ where
         [e2, e1, e0, z_terms, koo, mz, cross, third],
     )?;
     let n = stacks.0.len() / (f.n_mo() * f.n_mo());
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the parts' slices, a handful of pointers"
-    )]
     let all: Vec<&[f64]> = (k3.iter().copied())
         .chain(parts.iter().map(|part| &**part))
         .collect();
@@ -397,7 +393,7 @@ fn cross_terms(
     let n = w_dot.len() / r;
     let size = turned.len() / n;
     // Σ_r ẇ^A_r D_B g_r at one B, a row an A: the orbital and CI rows.
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "n coordinates' rows and n_mo² works on the host"
     )]

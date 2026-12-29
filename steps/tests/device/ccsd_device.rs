@@ -33,11 +33,6 @@
 //!   then loaded by a second run with no iteration, its energy the first's
 //!   bit for bit.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's own configs and host reads, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core::testing::bits;

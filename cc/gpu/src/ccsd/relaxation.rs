@@ -292,7 +292,7 @@ pub fn occupied_scaled(n: usize, c: &[f64], eps: &[f64], out: &mut [f64]) {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "a unit test's own small arrays, outside any step's body"
 )]

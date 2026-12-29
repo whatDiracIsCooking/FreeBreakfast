@@ -357,7 +357,7 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
@@ -446,7 +446,7 @@ impl EriManager {
     ///
     /// # Panics
     /// As [`Self::transform_derivative`]'s.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
@@ -521,11 +521,11 @@ impl EriManager {
     /// [`Self::transform_derivative`]'s body at the metric term's
     /// coefficient `alpha`, `−½` in the half gauge and `−1` for the fit's
     /// whole response; its callers' contracts are its arguments'.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, step for step")]
+    #[expect(clippy::too_many_lines, reason = "the call, step for step")]
     #[track_caller]
     fn derivative_transform(
         &self,
@@ -738,11 +738,11 @@ pub(super) struct Rider<'r, F> {
 /// layout's: of `r` the gather weights, the tables, a batch's packed rows,
 /// its squares, its half-transform, c and the two blocks' copies; of `p`
 /// the tables', the packed rows' and the crossing's host ends.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the fit's inputs and its regions spelled out"
 )]
-#[allow(clippy::type_complexity, reason = "the pass's reads and the shares")]
+#[expect(clippy::type_complexity, reason = "the pass's reads and the shares")]
 fn fit(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],
@@ -1019,7 +1019,7 @@ pub(super) fn solve(
 /// `−W` over each run atom's rows off its own. `g` is W's scratch, at
 /// least `n_ao` times the narrower block's width: a block too wide for
 /// it is taken a run of its functions at a time.
-#[allow(clippy::type_complexity, reason = "the two blocks and their widths")]
+#[expect(clippy::type_complexity, reason = "the two blocks and their widths")]
 pub(super) fn w_block(
     gpu: &GpuResources,
     (d, orbital, run): (&EriDims, &[Range<usize>], &Range<usize>),
@@ -1076,7 +1076,7 @@ pub(super) fn w_block(
 /// `Σ_n Z_q L_np`, `g` holding Y then Z. G and Z are one gemm at
 /// `P + nb (n + n_ao j)` when `ld` is `nb`, else a batch over the orbitals
 /// n at `P + nb (j + cols n)`, each C apart from the next.
-#[allow(clippy::too_many_lines, reason = "the two orders, gemm by gemm")]
+#[expect(clippy::too_many_lines, reason = "the two orders, gemm by gemm")]
 fn w_rows(
     gpu: &GpuResources,
     (n, q, (nb, ld), n_left, n_right): (usize, usize, (usize, usize), usize, usize),

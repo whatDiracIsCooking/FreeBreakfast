@@ -86,7 +86,6 @@ pub fn eigenvalue_third(
     let phi = mixing(energies, p, n, |q, a| h(p, q, a))?;
     let others: Vec<usize> = (0..m).filter(|&q| q != p).collect();
     // u^A_Q at Q + m A, zero at Q = P.
-    #[allow(clippy::disallowed_methods, reason = "m n doubles on the host")]
     let u: Vec<f64> = (0..m * n)
         .map(|e| {
             let (q, a) = (e % m, e / m);
@@ -122,7 +121,6 @@ pub fn eigenvalue_third(
         }
         s
     };
-    #[allow(clippy::disallowed_methods, reason = "the n³ result on the host")]
     let terms = (0..n * n * n)
         .map(|e| {
             let (a, b, c) = (e / (n * n), (e / n) % n, e % n);

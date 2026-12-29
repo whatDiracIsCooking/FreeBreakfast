@@ -170,7 +170,7 @@ impl PointCasscfHessian {
     ///
     /// # Panics
     /// If it was run before.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the point, the manager and its guards, the lease, the CP columns and the pool"
     )]

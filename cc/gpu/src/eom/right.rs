@@ -502,13 +502,9 @@ impl RightPhase {
             && le!(self.out_len(), out.len()),
         "the scratch, the staging and the result hold what the phase declared"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the phase's operands and buffers"
-    )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the operands grouped as the page groups them"
     )]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
@@ -572,15 +568,11 @@ impl RightPhase {
     /// blocks' each term's in the ov block, `Bˣ_ov` in `Z`, `(ki|lc)` and
     /// `(ai|kc)`, `(ia|jb)ˣ` in W, X and Y's L (Φ's is the caller's, in
     /// F′ˣ).
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the phase's operands and buffers"
     )]
-    #[allow(
-        clippy::type_complexity,
-        reason = "the operands grouped as the page groups them"
-    )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "every term of the page, each in its two families"
     )]

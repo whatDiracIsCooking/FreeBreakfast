@@ -29,7 +29,7 @@
 //! that range over.
 
 #![forbid(unsafe_code)]
-#![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
+#![expect(non_camel_case_types, reason = "the C header's names, kept as written")]
 
 #[rustfmt::skip]
 mod bindings;

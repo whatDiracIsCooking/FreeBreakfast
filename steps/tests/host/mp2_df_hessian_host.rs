@@ -13,11 +13,6 @@
 //!   a 16 GiB host cap, which holds them without, naming the cross sides
 //!   and the bytes.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's own configs, outside any step's body"
-)]
-
 use crate::common;
 use std::marker::PhantomData;
 

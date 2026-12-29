@@ -59,9 +59,8 @@
 //! Slow (`docs/testing.md`, "Slow cases"): the harness's fixtures' fast
 //! cases are this set's.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -301,7 +300,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         on.bytes(EriS, device, pinned);
     }
 
-    #[allow(clippy::too_many_lines, reason = "the two sides' tenants and buffers")]
+    #[expect(clippy::too_many_lines, reason = "the two sides' tenants and buffers")]
     fn mem_budget(s: &Shared<Extra>, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let e = &s.extra;
         let f = s.functional();
@@ -458,7 +457,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the two sides' inputs, the body, the sides again, then the bar's groups, in order"
     )]
@@ -715,7 +714,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 &mut bufs.host_info,
                 &mut bufs.info,
             );
-            #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
+            #[expect(clippy::type_complexity, reason = "the line, as functional hands it")]
             let mut cubic = |gpu: &GpuResources,
                              (spare, work): (&mut Sigma<'_>, &mut [f64]),
                              l: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
@@ -796,7 +795,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             );
             let zcs = part(&bufs.zcs, 0, k * m2);
             // A kept line handed again, `at` the next one's place.
-            #[allow(
+            #[expect(
                 clippy::type_complexity,
                 reason = "the lines and an end, spelled out once"
             )]
@@ -857,7 +856,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     (empty(), empty());
                 let line_end = &mut bufs.line_end;
                 let mut at = 0;
-                #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
+                #[expect(clippy::type_complexity, reason = "the line, as functional hands it")]
                 let kept = |gpu: &GpuResources,
                             _: (&mut Sigma<'_>, &mut [f64]),
                             _: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
@@ -945,7 +944,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             let clock = Instant::now();
             let mut at = 0;
             let line_end = &mut bufs.line_end;
-            #[allow(clippy::type_complexity, reason = "the line, as functional hands it")]
+            #[expect(clippy::type_complexity, reason = "the line, as functional hands it")]
             let kept =
                 |gpu: &GpuResources,
                  _: (&mut Sigma<'_>, &mut [f64]),
@@ -1510,7 +1509,7 @@ fn the_qd_body_is_the_energies_term_i_and_its_sides_sum_at_equal_weights_pc() {
 /// module's "At dynamic weights"), SC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the inputs, zero rates, then each row's sum"
 )]

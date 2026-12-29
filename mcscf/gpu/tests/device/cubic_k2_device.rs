@@ -22,7 +22,7 @@
 //! Measured on the A100 (CUDA): within 3.1e-10 of `g_xy_a_root`'s largest
 //! 0.14 (bar 1.3e-8), 1.6e-13 of `lxy`; 1.1 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -377,7 +377,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the point, then the two routes")]
+    #[expect(clippy::too_many_lines, reason = "the point, then the two routes")]
     fn compute(
         out: &mut Probe,
         view: &View<'_, Run, Self>,

@@ -220,11 +220,10 @@ impl Tenants<'_> {
             && eq!(into.total.len(), into.orbital.len()),
         "each block and the sum are 3 n_atom k²"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, k1's tenants, the point, the roots, the integrals, ζ and the columns, and where the blocks go"
     )]
-    #[allow(clippy::many_single_char_names, reason = "the module's names")]
     #[track_caller]
     pub fn blocks(
         &mut self,
@@ -372,7 +371,7 @@ pub(super) fn eigenbasis(
         h_z[s + nr * r] = *value;
     }
     jacobi(&mut h_z[..nr * nr], &mut vectors[..nr * nr], nr);
-    #[allow(clippy::cast_precision_loss, reason = "a few roots")]
+    #[expect(clippy::cast_precision_loss, reason = "a few roots")]
     let n = nr as f64;
     let lambda = |j: usize| h_z[j + nr * j];
     let mean = (0..nr).map(lambda).sum::<f64>() / n;

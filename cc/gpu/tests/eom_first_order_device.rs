@@ -20,9 +20,8 @@
 //! dressing's central difference and the host's commutator, are
 //! this crate's `tests/dress_device.rs`'.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own fixture and host arrays; it reads its results back, the harness waits"
 )]
 

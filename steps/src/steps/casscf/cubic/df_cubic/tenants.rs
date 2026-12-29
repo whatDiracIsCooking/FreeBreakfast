@@ -214,7 +214,7 @@ pub(super) fn mixed<'s>(
     }
     let dim = roots.len() / rho.len();
     let mut ends = into;
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "γ and Γ of the active orbitals, small host scratch"
     )]

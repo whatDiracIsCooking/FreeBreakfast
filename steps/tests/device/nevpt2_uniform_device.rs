@@ -34,11 +34,6 @@
 //!   arithmetic over another slice of the same loaded orbitals, apart by
 //!   rounding at a class energy of 0.1 hartree.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::Path;

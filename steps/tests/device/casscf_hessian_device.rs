@@ -79,9 +79,8 @@
 //!   `the_stretched_waters_hessian_matches_the_fixture` and the equal
 //!   pairs' water are its fast representatives.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own configs, plans and host sums, outside any step's body; the harness waits"
 )]
 

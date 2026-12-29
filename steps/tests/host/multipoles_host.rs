@@ -6,7 +6,7 @@
 //! and under `[mp2]` the MP2 record alone, its load refusing a file
 //! without it (`docs/step_files.md`, "Files").
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's configs, outside any step's body"
 )]

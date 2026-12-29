@@ -58,9 +58,8 @@
 //! runs them over PC's, and `nevpt2_qd_coupling_hessian_product_fd_device.rs`
 //! at a coupling's trace-0 W^PQ, each into its own reference.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -487,7 +486,7 @@ type Write = (bool, Contraction, [f64; 4], Option<[f64; 4]>);
 /// `(h_mo, b_mo)` and the raw roots `vectors`: h̄, Λ and every root's ȳ
 /// left in `bufs`; it returns every pair walk element's class energies,
 /// their dropped counts (PC's; none for SC) and Φ^SA.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the walk and W, the point, the roots, the buffers and the scratch"
 )]
@@ -678,7 +677,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Write>, Self>,

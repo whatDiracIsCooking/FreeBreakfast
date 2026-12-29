@@ -41,11 +41,6 @@
 //! is slow (`docs/testing.md`, "Slow cases") past its dry budgets; the
 //! generator, `writes_the_difference_references`, is seven energy chains.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 use crate::qd_nevpt2_term_p_device as term_p;
 

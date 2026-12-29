@@ -31,7 +31,7 @@
 //! case asserts it above 1e-4, two orders under that and eight past the
 //! bar.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"

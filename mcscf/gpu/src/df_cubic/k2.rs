@@ -368,7 +368,7 @@ impl K2Spans {
         let count = Pairs::new(m, n_core, a)?.count();
         let dim = sets.0.count() * sets.1.count();
         let roots = weights.len();
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "root I's one-hot weights, n_roots numbers, once at layout"
         )]
@@ -618,10 +618,6 @@ pub struct K2Average<'a> {
     fits_i32!(dims.n_ao.checked_mul(tenants.shape.m)),
     "n_ao n_mo is a 32-bit extent"
 )]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the manager, the guards, the tenants and the CI, the inputs, the run and the accumulator"
-)]
 #[track_caller]
 #[debug_requires(tenants.average.is_none(), "the spans are state-specific")]
 pub fn k2(
@@ -686,7 +682,7 @@ pub fn k2(
     fits_i32!(dims.n_ao.checked_mul(tenants.shape.m)),
     "n_ao n_mo is a 32-bit extent"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the tenants and the CI, the inputs, the run and the accumulator"
 )]
@@ -766,7 +762,7 @@ pub fn k2_averaged(
     fits_i32!(dims.n_ao.checked_mul(tenants.shape.m)),
     "n_ao n_mo is a 32-bit extent"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the tenants and the CI, the inputs, the run and the accumulator"
 )]
@@ -845,7 +841,7 @@ pub fn k2_z(
     fits_i32!(dims.n_ao.checked_mul(tenants.shape.m)),
     "n_ao n_mo is a 32-bit extent"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the tenants and the CI, the inputs, the run and the accumulator"
 )]
@@ -888,11 +884,11 @@ pub fn k2_z_magnitude(
 /// [`k2`]'s, [`k2_averaged`]'s, [`k2_z`]'s and [`k2_z_magnitude`]'s body,
 /// `average` the latter three's, root I's own values with `own`, the
 /// stencil's magnitudes alone with `magnitude`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the tenants and the CI, the inputs, the run and the accumulator"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "a coordinate's values, then the group's pass"
 )]
@@ -1250,7 +1246,7 @@ fn body(
 ///
 /// # Errors
 /// `fock_rotated`'s.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager's passes, the walk, the runs, the integrals, the point and the stack"
 )]
@@ -1294,11 +1290,11 @@ fn fock_along(
 ///
 /// # Errors
 /// The passes', an enqueue's and a read's.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager's passes, the walk and the CI, the tenants, the inputs, the coordinate and the step"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the CI side, the product, then the stencil's points"
 )]

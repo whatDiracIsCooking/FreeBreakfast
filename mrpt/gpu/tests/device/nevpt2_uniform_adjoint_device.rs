@@ -41,9 +41,8 @@
 //!   h2e in their symmetry groups, within 1e-12 of its largest element:
 //!   the two are one function of h at a root's RDMs.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
@@ -265,10 +264,6 @@ struct PairBars {
 
 /// `uniform_class_adjoint` of `class` at `p` over `h` and `w`: its
 /// energies, the bars laid as `Point`'s fields, Λ and h̄.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the buffers, the call and the read back"
-)]
 fn uniform(
     budget: &Budget<'_>,
     gpu: &GpuResources,

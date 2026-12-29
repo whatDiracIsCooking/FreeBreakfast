@@ -278,7 +278,7 @@ impl Step<ModelBus> for ModelProbe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "the model's matrices uploaded before the loop it tests"
     )]

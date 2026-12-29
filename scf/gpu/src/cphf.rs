@@ -247,7 +247,7 @@ impl System<'_> {
     ///
     /// # Panics
     /// If an earlier solve's read failed ([`Solver::solve`]).
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, its right-hand sides, its stop and its result"
     )]
@@ -288,7 +288,7 @@ impl System<'_> {
     ///
     /// # Panics
     /// [`System::solve`]'s.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, its right-hand sides, its stop and its result"
     )]
@@ -405,7 +405,7 @@ impl System<'_> {
     /// # Panics
     /// If an earlier solve's read failed ([`Solver::solve_flexible`]), or
     /// the layout was not [`Cphf::flexible`]'s.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the system, both operators' data, its right-hand sides, its stop and its result"
     )]

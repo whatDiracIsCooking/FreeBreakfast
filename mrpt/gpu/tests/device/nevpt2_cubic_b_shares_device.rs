@@ -34,9 +34,8 @@
 //! Slow: `the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input` is
 //! its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -299,10 +298,6 @@ struct Ladder {
 /// manifest into `b_shares.json`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the ladder, the checks and the record"
-)]
 fn writes_the_difference_references() {
     if !fd::writing() {
         return;
@@ -328,7 +323,7 @@ pub(crate) mod generator {
     ///
     /// # Panics
     /// If a check fails or a file cannot be written.
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the ladder, the checks and the record"
     )]

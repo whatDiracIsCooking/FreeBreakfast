@@ -72,7 +72,7 @@ pub(crate) trait Element: Blas + Gathered + Plain {
     /// One aux batch's contraction into the sums ([`contract`] or
     /// [`contract32`]); `cast` the densities cast to `f32` and the batch's
     /// J or K, for the fp32 pass alone.
-    #[allow(clippy::too_many_arguments, reason = "a pass's inner task")]
+    #[expect(clippy::too_many_arguments, reason = "a pass's inner task")]
     fn contract(
         gpu: &GpuResources,
         n: usize,
@@ -180,7 +180,7 @@ impl Element for f32 {
 /// buffer's gather tables are checked and uploaded once, at its first
 /// batch, on its stream, and every gather on it reads them
 /// ([`GatherTables`]).
-#[allow(clippy::too_many_arguments, reason = "a manager's inner task")]
+#[expect(clippy::too_many_arguments, reason = "a manager's inner task")]
 pub(crate) fn gpu_pass<T: Element>(
     d: &EriDims,
     basis: &BasisSet,
@@ -514,7 +514,7 @@ pub(crate) fn row_batches(
 ///
 /// # Errors
 /// The upload's failure.
-#[allow(clippy::type_complexity, reason = "a batch's rows and its copy")]
+#[expect(clippy::type_complexity, reason = "a batch's rows and its copy")]
 fn stage_rows<'a, 's, T: Plain>(
     up: &'s Stream,
     (host, on_device): (&[T], &'a DeviceBuf<T>),
@@ -674,7 +674,7 @@ fn contract(
 /// each sum that weighs it by the mixed-precision axpy
 /// ([`fb_recipes::axpy`]), so a sum is fp64 and an fp32 sum spans one
 /// batch at most. `dms` gives each density's kind and columns.
-#[allow(clippy::too_many_arguments, reason = "a pass's inner task")]
+#[expect(clippy::too_many_arguments, reason = "a pass's inner task")]
 fn contract32(
     gpu: &GpuResources,
     n: usize,
@@ -814,11 +814,11 @@ mod tests {
     //! A pass's gather over squares full of NaN (tier 4): its tables stand
     //! on every element, so no zero goes before it.
 
-    #![allow(
+    #![expect(
         clippy::disallowed_methods,
         reason = "a test reads its result back on the host: the harness waits, not a task"
     )]
-    #![allow(
+    #![expect(
         clippy::disallowed_macros,
         reason = "a test's small host tables, outside any step's body"
     )]

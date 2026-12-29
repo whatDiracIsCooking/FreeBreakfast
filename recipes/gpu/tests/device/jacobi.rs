@@ -1,11 +1,6 @@
 //! `fb_recipes::jacobi` on GPU 0 (tier 4): the eigenpairs of a symmetric
 //! matrix against Jacobi's rounding bound.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
-)]
-
 use crate::common;
 
 use common::{device, gpu0, host, ledger};

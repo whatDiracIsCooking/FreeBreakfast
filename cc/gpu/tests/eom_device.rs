@@ -20,8 +20,7 @@
 //! at the default subspace collapse, which an antisymmetric direction
 //! stalled before σ2 was made exactly symmetric.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own bus and host data: it builds its inputs on the plain heap and reads its results back, the harness waits"
 )]

@@ -31,7 +31,7 @@
 //! The checks are in one process on the same point: they hold on any card
 //! and need no committed reference.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"

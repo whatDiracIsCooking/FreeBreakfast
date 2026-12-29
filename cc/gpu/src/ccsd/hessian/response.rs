@@ -115,7 +115,7 @@ fn product(n: usize, a: &[f64], b: &[f64], out: &mut [f64]) {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "a unit test's own small arrays, outside any step's body"
 )]

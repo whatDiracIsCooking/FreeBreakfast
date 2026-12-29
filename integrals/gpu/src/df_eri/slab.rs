@@ -318,7 +318,7 @@ impl Slab {
     /// Every row of the host copy and of its fp32 copy's cut at the GPUs'
     /// column boundaries, `widths` each GPU's columns in order: each GPU's
     /// slices are its own columns of every row, so each writes them alone.
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "each GPU's rows in both precisions, spelled out"
     )]

@@ -20,11 +20,7 @@
 //! 4 ε 11 / h³ = 8e-8, so the misses, 2e-9 to 2e-7 of terms up to 1.2,
 //! reach 6e-7 of it on a line whose terms are 0.1. No device.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own small host arrays"
-)]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::testing::fd::extrapolated;
 use fb_core::{dense, testing};

@@ -124,7 +124,7 @@ pub(super) fn claim(
         core.min(rows),
         rows.saturating_sub(core).min(m - core.min(m)),
     );
-    #[allow(clippy::disallowed_macros, reason = "a unit a row, in mem_budget")]
+    #[expect(clippy::disallowed_macros, reason = "a unit a row, in mem_budget")]
     [
         budget.claim(GPU0, Rank::LambdaCore, 0, vec![unit; core]),
         budget.claim(GPU0, Rank::LambdaRest, core * q * m, vec![unit; rest]),

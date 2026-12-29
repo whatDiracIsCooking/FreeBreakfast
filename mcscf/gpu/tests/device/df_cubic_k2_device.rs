@@ -19,7 +19,7 @@
 //! 3.3e-9), runs of one within 8.8e-14 of the one run; 2.7 s a run of
 //! every coordinate, 5.6 s the case.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -334,7 +334,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the point, then the two runs")]
+    #[expect(clippy::too_many_lines, reason = "the point, then the two runs")]
     fn compute(
         out: &mut Probe,
         view: &View<'_, Run, Self>,

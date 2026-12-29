@@ -154,7 +154,7 @@ fn over(alpha: &DeviceStringSet, rows: usize) -> Option<(usize, usize)> {
 /// `γ += w Dᵀ x` a chunk of `chunk` rows at a time in `d`, D of `c`
 /// gathered over the vector's own `rows`, the space's over a restricted
 /// one: γ's half of the module's, which reads D on the space's rows alone.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sets, the rows, the two vectors, D's room and gamma"
 )]
@@ -260,7 +260,7 @@ pub fn scratch_len(n: usize, rows: usize) -> usize {
     le!(scratch_len(alpha.n_orbitals(), spans(layout == Layout::Symmetric, alpha, beta)[1]), scratch.len()),
     "the scratch holds M and D"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sets, the vectors and their weights, the two outputs and the scratch"
 )]
@@ -441,7 +441,7 @@ pub fn trans_rdm1(
     le!(scratch_len(alpha.n_orbitals(), spans(layout == Layout::Symmetric, alpha, beta)[1]), scratch.len()),
     "the scratch holds M and D"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sets, the two vectors, the two outputs and the scratch"
 )]

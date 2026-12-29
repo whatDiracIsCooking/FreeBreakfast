@@ -11,12 +11,6 @@
 //! Slow: `the_doublets_guard_fails_on_a_changed_point` is its fast
 //! representative.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use crate::common;
 use crate::nevpt2_cubic_straight_device::{
     generator, the_guard_fails_on_a_changed_point_of, the_thirds_are_the_difference_at,

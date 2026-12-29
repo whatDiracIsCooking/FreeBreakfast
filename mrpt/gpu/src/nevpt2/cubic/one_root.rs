@@ -140,11 +140,11 @@ pub struct Tenants<'a> {
     parts.iter().all(|p| p.len() == total.len()),
     "every part is total's size"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the two sides' arguments, each once, then k = 3 and the sums"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the sides' stacks, spelled out as they take them"
 )]

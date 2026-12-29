@@ -11,11 +11,6 @@
 //! reference's uniqueness check, `docs/rasscf.md`, "The bars"), not on
 //! where the loop began.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStart, RasscfStep, run};
 

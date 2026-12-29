@@ -793,11 +793,11 @@ impl MoAdjoint<'_> {
     eq!(d.len(), dims.n_ao * dims.n_ao) && eq!(w.len(), dims.n_ao * dims.n_ao),
     "D and W are n_ao × n_ao"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the manager's pass, the orbitals, the functional and where each piece goes"
 )]
-#[allow(clippy::too_many_lines, reason = "the call, quantity by quantity")]
+#[expect(clippy::too_many_lines, reason = "the call, quantity by quantity")]
 #[track_caller]
 pub fn build(
     manager: &EriManager,
@@ -1111,12 +1111,10 @@ impl Tenants<'_> {
         eq!(d.len(), dims.n_ao * dims.n_ao) && eq!(w.len(), dims.n_ao * dims.n_ao),
         "D and W are n_ao × n_ao"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's pass, the solution, the mix, its multipliers and where each piece goes"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     #[track_caller]
     pub fn lagrangian(
         &mut self,
@@ -1219,12 +1217,10 @@ impl Tenants<'_> {
         eq!(d.len(), dims.n_ao * dims.n_ao) && eq!(w.len(), dims.n_ao * dims.n_ao),
         "D and W are n_ao × n_ao"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's pass, the solution, the pair, its multipliers and where each piece goes"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     #[track_caller]
     pub fn coupling(
         &mut self,
@@ -1328,12 +1324,10 @@ impl Tenants<'_> {
         eq!(d.len(), dims.n_ao * dims.n_ao) && eq!(w.len(), dims.n_ao * dims.n_ao),
         "D and W are n_ao × n_ao"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's pass, the solution, the pairs, their multipliers and where each piece goes"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     #[track_caller]
     pub fn combination(
         &mut self,
@@ -1465,11 +1459,10 @@ impl Tenants<'_> {
         eq!(d.len(), dims.n_ao * dims.n_ao) && eq!(w.len(), dims.n_ao * dims.n_ao),
         "D and W are n_ao × n_ao"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's pass, the solution, the functional, its multipliers, the extra adjoint and where each piece goes"
     )]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     #[track_caller]
     pub fn with_adjoint(
         &mut self,
@@ -1590,11 +1583,11 @@ impl Tenants<'_> {
             && into.exchange.is_none(),
         "the term is n_atom × 3 and W_PQ n_aux × n_aux an adjoint, the terms fused"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's pass, the solution, the adjoints and where each piece goes"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "each adjoint's with_adjoint arguments, as it takes them"
     )]
@@ -1867,11 +1860,10 @@ impl Tenants<'_> {
     /// the mix's RDMs, plus the pairs' symmetrized transition RDMs when there
     /// are any, plus the extra
     /// adjoint's terms when there is one.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's pass, the solution, the functional, its multipliers and where each piece goes"
     )]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     #[track_caller]
     fn functional(
         &mut self,
@@ -1955,16 +1947,16 @@ impl Tenants<'_> {
     /// the fit and pass two. The store and its partner are
     /// [`Self::with_adjoints`]' two parts, the same leading rows of each on
     /// gpu0.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager, the orbitals, the functional and where each piece goes"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "a pass's arguments, as functional takes them"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[expect(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[expect(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     #[track_caller]
     fn assemble(
         &mut self,
@@ -2650,10 +2642,6 @@ impl Tenants<'_> {
 /// shared and adjoint `j`'s `D_a^L + D_aL` and D_cL of `n2` each, and its
 /// six fitted vectors at the head of `work`: d_{D_c}, d_L, d_{D_cL},
 /// d_{D_a^SA}, then `ω d_{D_c} + d_L + d_{D_cL}` and `d_{D_c} + d_{D_a^SA}`.
-#[allow(
-    clippy::type_complexity,
-    reason = "the four tenants and the pairs, spelled out once"
-)]
 fn pairs_of<'b>(
     (n2, q): (usize, usize),
     (d_core, d_act, d_response, d_average): (
@@ -2908,7 +2896,7 @@ fn stage_fock(
 /// Lagrangian"): the occupied block `S⁰(T; ω, γ_L, Γ_L) + S⁰(T_L; 1, γ̄, Γ̄)`,
 /// then `Σ_y (S̄⁰_xy + S̄⁰_yx) κ_py` into every column p, `tmp` holding T_L
 /// and then S̄⁰.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the functional's RDMs and ω, and the average's"
 )]
@@ -2949,12 +2937,11 @@ pub(crate) fn widened_store(
 /// `unit` (`n_occ²` at least) takes; T's occupied block comes down into
 /// `tmp` first. Only the order of the sums moves: every term is the
 /// host's double.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the two parts of T and the store, the functional's RDMs and ω, and the average's"
 )]
-#[allow(clippy::too_many_arguments, reason = "widened_rows' and the tenants")]
-#[allow(clippy::too_many_lines, reason = "the products, then the S⁰ terms")]
+#[expect(clippy::too_many_lines, reason = "the products, then the S⁰ terms")]
 fn widened_on_device<'e>(
     gpu: &GpuResources,
     ((t_dev, t), (mut store_dev, store), rows): (
@@ -3233,7 +3220,7 @@ fn store_up<'e>(
 /// over Λ's two parts ([`MoAdjoint::lambda`]), its device pieces read
 /// where they lie by one `geam` each and its host rows among them up
 /// through `end`, or zero with no Λ; it returns the end.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "Λ's two parts, as MoAdjoint holds them"
 )]
@@ -3336,7 +3323,7 @@ fn up<'e>(
 /// and `store` hold `(Q, x, p)` at `Q + n_aux (x + rows p)`, the store's
 /// rows past `n_occ` left as they are; `tmp` is `n_aux × n_occ × n_occ`
 /// whatever `rows` is.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the functional's RDMs and ω, and the average's"
 )]

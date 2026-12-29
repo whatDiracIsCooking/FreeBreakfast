@@ -2,11 +2,6 @@
 //! real part of a nonsymmetric matrix against the QR's rounding bound, and a
 //! complex pair against its hand-written value.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test reads its result back on the host: the harness waits, not a task"
-)]
-
 use crate::common;
 
 use common::{device, gpu0, host, ledger};
@@ -25,7 +20,7 @@ struct Solved {
 
 /// `hessenberg_qr` of the m × m `a` at `lda`, its k vectors at `ldv`, the
 /// rows of `vectors` past m set to `sentinel` first.
-#[allow(clippy::too_many_arguments, reason = "the call's own arguments")]
+#[expect(clippy::too_many_arguments, reason = "the call's own arguments")]
 fn solve(
     budget: &Budget<'_>,
     held: &GpuResources,

@@ -50,7 +50,7 @@
 //!   is E_SA at each move at ρ = w, for check (c)'s second difference, and
 //!   E_r at ρ one-hot, for G's first.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans, buffers and host arrays; it reads its results back"
@@ -360,7 +360,7 @@ fn reduced_transpose(dense: &Dense) -> Vec<f64> {
 ///
 /// # Panics
 /// If a library call fails.
-#[allow(clippy::too_many_lines, reason = "the buffers, then the evaluation")]
+#[expect(clippy::too_many_lines, reason = "the buffers, then the evaluation")]
 pub fn phi_gradient(p: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);

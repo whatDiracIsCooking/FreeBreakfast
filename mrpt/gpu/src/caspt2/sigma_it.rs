@@ -465,7 +465,7 @@ pub fn scratch(pair: (Class, Class), counts: &Counts) -> Result<usize> {
         && le!(kept.1, basis(pair.1, inputs.space.counts.act)),
     "each class keeps at most its basis"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the pair, the state, the two bases, and the three tenants"
 )]
@@ -658,7 +658,7 @@ fn add(
         && sigma.len() == tuples(pair.0, &inputs.space.counts) * kept.0,
     "y and σ are each class's tuples times its modes"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the pair, the state, the factors and modes, the two vectors and the scratch"
 )]

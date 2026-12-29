@@ -26,11 +26,6 @@
 //!   `pieces = false` row: one solve at the tighter tolerance against three
 //!   at theirs, each at most 1e-10 of its right-hand side.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

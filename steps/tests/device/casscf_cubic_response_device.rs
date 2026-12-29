@@ -21,9 +21,8 @@
 //!   second plan loads the step, the CASSCF and the Hessian's steps from
 //!   them, and the loaded groups are the writer's bitwise.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own configs, plans and host sums, outside any step's body; the harness waits"
 )]
 

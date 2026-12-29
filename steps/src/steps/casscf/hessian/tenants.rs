@@ -83,7 +83,7 @@ pub(crate) fn layout_weights(shared: &Shared) -> Result<(Vec<f64>, bool)> {
         return Ok((resolved(&casscf.weights, casscf.nroots, None)?, false));
     };
     let r = casscf.nroots;
-    #[allow(clippy::cast_precision_loss, reason = "a root count")]
+    #[expect(clippy::cast_precision_loss, reason = "a root count")]
     let weight = |s: usize| (2 * (s + 1)) as f64 / (r * (r + 1)) as f64;
     Ok(((0..r).map(weight).collect(), true))
 }

@@ -13,8 +13,7 @@
 //!   couplings are the adjoint's elements within 1e-13. Measured on the
 //!   gfx1200: 4.4e-17 of the largest at both floors.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -149,7 +148,7 @@ fn laid(
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the adjoint, then each ket's walks, then Sijrs"
 )]

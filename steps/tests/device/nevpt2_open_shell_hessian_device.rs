@@ -29,11 +29,6 @@
 //! gate's ~1.5 s for a case of its own, and each case names its fast
 //! representative in `nevpt2_hessian_device.rs`.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

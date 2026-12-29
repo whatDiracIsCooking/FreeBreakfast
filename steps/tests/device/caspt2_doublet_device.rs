@@ -21,11 +21,6 @@
 //! an O(1) derivative; the root energies are quadratic in it. The
 //! eigenvalues are invariant to each root's CI phase, so no vector is held.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::Path;

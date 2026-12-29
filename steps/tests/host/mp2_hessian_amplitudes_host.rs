@@ -21,11 +21,6 @@
 //!   calls, the fitted derivative transform's among them: `Unsupported`
 //!   from `eri`'s budget naming the key, its value and the bytes.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's own configs, outside any step's body"
-)]
-
 use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};

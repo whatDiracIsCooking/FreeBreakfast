@@ -12,7 +12,7 @@
 //! `conv_tol` 1e-13), and 1e-10 on its 1-RDM, which is the vector's own and
 //! so roundoff alone.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
@@ -125,7 +125,7 @@ struct Run {
 /// whole scratch, or with `width` in a scratch of string blocks that
 /// many strings wide (`SigmaSpans::block_scratch_len`), which the 1-RDM's D chunk takes
 /// too.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the sets, the integrals, the block and its scratch"
 )]

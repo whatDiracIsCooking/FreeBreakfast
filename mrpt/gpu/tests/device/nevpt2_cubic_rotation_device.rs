@@ -35,9 +35,8 @@
 //! sum and the difference's by its stencil; the difference's is printed
 //! and not gated.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 

@@ -77,9 +77,8 @@
 //! half of `at_one_root_the_gate_is_the_single_states` is
 //! `at_one_root_it_is_the_single_state_lagrangian_sc_and_pc`'s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -285,11 +284,11 @@ fn sums(held: &mut Held<'_>, s: &Shared<Pass>, b: &mut Bufs) -> Result<[Vec<f64>
 
 /// `qd_lagrangian` at `w` over a point's fields, its outputs and residual;
 /// with the extra right-hand side and the start the call takes.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point's fields, W and the walk"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the extra and the start, as `qd_lagrangian` takes them"
 )]
@@ -383,7 +382,7 @@ fn qd_at(
 
 /// `qd_lagrangian_dynamic`'s refusal on coupled tenants: the call at W₁
 /// with `Dynamic` over `b`'s Λ as scratch, refused before it reads it.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point's fields, W and the walk"
 )]
@@ -570,7 +569,7 @@ impl Step<Run<ProbeOutput, Pass>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Pass>, Self>,

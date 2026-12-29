@@ -15,7 +15,7 @@
 //! F^x `n_mo²`, ξ^x and t^x `o v + o² v²` over the active orbitals; and
 //! its found values under the json's bars, as the generator asserted.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test reads its fixture onto the plain heap: the harness allocates, not a step's body"
 )]

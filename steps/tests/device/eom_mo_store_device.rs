@@ -19,9 +19,8 @@
 //! it by orders, naming the command that
 //! writes the blocks again.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own config, its run directory and its host arrays; it reads its results back, the harness waits"
 )]
 

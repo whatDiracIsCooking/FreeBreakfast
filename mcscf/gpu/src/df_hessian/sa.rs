@@ -135,10 +135,6 @@ impl SaSpans {
     /// # Errors
     /// The third derivative's, [`sa_terms::Spans::new`]'s and
     /// [`root_rotation::Spans::new`]'s.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the layouts, the fit, the orbitals, the strings, the CI space, the batches and the pairs"
-    )]
     pub fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         dims: &EriDims,
@@ -367,12 +363,12 @@ impl Sa<'_> {
     ///
     /// # Panics
     /// If an earlier call failed partway, which took a host end with it.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         clippy::type_complexity,
         reason = "the manager's passes, the point, z, Λ, the stacks and the two terms"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the integrals, z, then the two terms"
     )]

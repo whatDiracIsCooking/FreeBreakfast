@@ -31,7 +31,7 @@
 //!   κ, the total κ_nr + κ_oo, and ċ), so f's inactive blocks stay
 //!   diagonal to first order.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

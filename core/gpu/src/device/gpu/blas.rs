@@ -259,7 +259,7 @@ fn column_at(op: wwr_blas_operation, j: i32, ld: i32) -> usize {
 /// `i · stride` elements past the first, fit `len` elements; `stride` is
 /// non-negative, and at least one operand's extent when `apart`, an operand
 /// the call writes.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "one operand's shape and its batch"
 )]
@@ -325,7 +325,7 @@ impl GpuResources {
     /// If an operand is no matrix (a negative dimension, or a leading
     /// dimension under its rows or 1) or its slice is shorter than its
     /// extent, naming it; before anything is enqueued.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn gemm<T: Blas>(
         &self,
@@ -393,7 +393,7 @@ impl GpuResources {
     /// # Safety
     /// Each operand's slice covers its extent at its leading dimension, as
     /// [`check_matrix`] holds it.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     unsafe fn library_gemm<T: Blas>(
         &self,
@@ -446,7 +446,7 @@ impl GpuResources {
     /// Each pointer is device memory of this GPU covering its operand at
     /// its leading dimension until the work enqueued here finishes, and no
     /// element of C is an element of A or B.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub unsafe fn gemm_raw(
         &self,
@@ -492,7 +492,7 @@ impl GpuResources {
     /// count), a stride is negative, C's is under one C, or a slice is
     /// shorter than its batch's extent, naming it; before anything is
     /// enqueued.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn gemm_strided_batched<T: Blas>(
         &self,
@@ -607,7 +607,7 @@ impl GpuResources {
     /// # Panics
     /// If an operand is no matrix or its slice is shorter than its extent,
     /// naming it; before anything is enqueued.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn gemv<T: Blas>(
         &self,
@@ -656,7 +656,7 @@ impl GpuResources {
     /// # Panics
     /// If an operand is no matrix or its slice is shorter than its extent,
     /// naming it; before anything is enqueued.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn symv<T: Blas>(
         &self,
@@ -703,7 +703,7 @@ impl GpuResources {
     /// # Panics
     /// If an operand is no matrix or its slice is shorter than its extent,
     /// naming it; before anything is enqueued.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn symm<T: Blas>(
         &self,
@@ -755,7 +755,7 @@ impl GpuResources {
     /// # Panics
     /// If an operand is no matrix or its slice is shorter than its extent,
     /// naming it; before anything is enqueued.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn geam(
         &self,
@@ -809,7 +809,7 @@ impl GpuResources {
     /// # Panics
     /// If an operand is no matrix or its slice is shorter than its extent,
     /// naming it; before anything is enqueued.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn dgmm(
         &self,
@@ -859,7 +859,7 @@ impl GpuResources {
     /// # Panics
     /// If an operand is no matrix or its slice is shorter than its extent,
     /// naming it; before anything is enqueued.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn syrk<T: Blas>(
         &self,
@@ -898,7 +898,7 @@ impl GpuResources {
     /// math mode, so C's other triangle is neither read nor written: the
     /// Cholesky's trailing update, whose strict upper triangle is not the
     /// caller's to lose.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn native_syrk<T: Blas>(
         &self,
@@ -949,7 +949,7 @@ impl GpuResources {
     /// # Panics
     /// If an operand is no matrix or its slice is shorter than its extent,
     /// naming it; before anything is enqueued.
-    #[allow(clippy::too_many_arguments, reason = "the BLAS signature")]
+    #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn syr2k<T: Blas>(
         &self,

@@ -79,7 +79,7 @@ pub struct Inputs<'a> {
     /// Cartesians'.
     pub kept: ([&'a [f64]; 5], &'a [f64], &'a [Degenerate]),
     /// The Lagrangian's z^c on the host, (Z, z) on gpu0 and X.
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the Lagrangian's three reads, as it holds them"
     )]
@@ -155,11 +155,11 @@ pub(in crate::nevpt2::cubic) fn up<'l>(
 /// product's, `refuse`'s, Z's share's and the solve's (a degenerate
 /// inactive pair, a column past its tolerance), N's adjoint's and the
 /// parts'; `InvalidConfig` with no coordinate.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the integrals, the product, Z's share, the solve and the parts, in order"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point, the outputs and the caller's closures, as the step holds them"
 )]
@@ -311,10 +311,6 @@ pub fn response(
 
     let stage = scope!(info, "product");
     let mut products = dev(products);
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the reports and N's share, the library's host vectors, a run after another"
-    )]
     let (reports, n_share_all) = {
         let mut reports = Vec::new();
         let mut n: Option<NShare> = None;

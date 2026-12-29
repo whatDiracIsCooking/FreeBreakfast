@@ -17,8 +17,7 @@
 //! Measured on the RTX A6000 (CUDA): every array within 4e-16 of its
 //! golden, every batched slab within the bar of itself whole; 5 s.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]

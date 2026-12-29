@@ -17,7 +17,7 @@
 //! and 1e-10 of the largest element, the bar ([`BAR`]), holds with decades
 //! of margin, Jacobi's own error, `ε κ₂`-sized too, inside it.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's host reference, outside any step's body"
 )]

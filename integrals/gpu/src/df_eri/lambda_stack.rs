@@ -339,7 +339,7 @@ impl EriManager {
 /// slab's rows into the GPU's Λ by two gemms; Λ is brought down into this
 /// GPU's pinned staging at the end, where the caller reads it. gpu0 reads
 /// the caller's stack, every other GPU its copy in `l`.
-#[allow(clippy::too_many_lines, reason = "the pass, step for step")]
+#[expect(clippy::too_many_lines, reason = "the pass, step for step")]
 fn gpu_lambda_stack(
     (d, basis): (&EriDims, &BasisSet),
     (l, rows_max): (&StackLayout, usize),

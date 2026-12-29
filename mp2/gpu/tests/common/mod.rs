@@ -12,11 +12,11 @@
 //!
 //! NaN-filled: the ledger fills every buffer and tenant with NaN bytes.
 
-#![allow(
+#![expect(
     dead_code,
     reason = "each test binary uses its own part of the shared helpers"
 )]
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plan and host arrays; it reads its results back, the harness waits"

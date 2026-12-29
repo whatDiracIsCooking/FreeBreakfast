@@ -405,7 +405,7 @@ impl DensityPhase {
         eq!(blocks.len(), (self.blocks() + share.1 - 1 - share.0) / share.1),
         "blocks holds the share's blocks, as deal cut them"
     )]
-    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),

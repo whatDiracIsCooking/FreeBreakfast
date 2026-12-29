@@ -9,7 +9,7 @@
 //! degenerate (ε 0.3 and 0.3), and along the coordinate f^(x) = 1e-3 on
 //! that pair and on one split pair of each block.
 
-#![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::error_handling::ErrorKind;
 use fb_mrpt::integrals::Counts;

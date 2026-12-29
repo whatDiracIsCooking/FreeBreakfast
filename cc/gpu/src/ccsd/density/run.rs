@@ -46,7 +46,7 @@ const GPU0: usize = 0;
 #[debug_requires(!gpus.is_empty(), "the densities run on a device")]
 #[debug_requires(eq!(rings.len(), gpus.len()), "a ring stream a GPU")]
 #[debug_requires(eq!(on.len(), gpus.len()), "a GPU's tenants a GPU")]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the densities' GPUs, buffers, store, h's operands, amplitudes, multipliers and results"
 )]

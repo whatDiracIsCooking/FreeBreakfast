@@ -21,7 +21,7 @@
 //!
 //! Printed, not gated: ρ at both points, and `‖λ − T(λ₁)‖ / ‖λ‖` a column.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -392,7 +392,7 @@ impl Step<Run> for Point {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the point, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the point, step by step")]
     fn compute(
         out: &mut PointOutput,
         view: &View<'_, Run, Self>,

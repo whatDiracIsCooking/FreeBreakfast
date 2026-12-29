@@ -27,7 +27,7 @@
 //!   are zero, to 1e-10 of the largest element of G^x, the case's
 //!   right-hand sides, and no product is taken.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

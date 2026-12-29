@@ -37,9 +37,8 @@
 //! reaches them. A lift is an eigenvalue of L, invariant to the gauge of
 //! V_n and U, and every check is made within the run: nothing committed.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -229,7 +228,6 @@ fn transition(
 }
 
 /// `class`'s walk at `at` at [`FLOOR`], its report on: its V, σ and U.
-#[allow(clippy::type_complexity, reason = "the walk's tenants")]
 fn walk(
     held: &mut Held<'_>,
     (class, counts): (Class, &Counts),
@@ -349,7 +347,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Golden>, Self>,

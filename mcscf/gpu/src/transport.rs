@@ -178,7 +178,7 @@ pub fn transport(
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_macros, reason = "a test's own host arrays")]
+#[expect(clippy::disallowed_macros, reason = "a test's own host arrays")]
 mod tests {
     use super::*;
 

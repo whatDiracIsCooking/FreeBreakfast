@@ -254,10 +254,6 @@ pub fn sum<const N: usize>(terms: [&[&[f64]]; N], total: &mut [f64], table: Opti
     "into is 3 n_atom × n_c"
 )]
 #[debug_requires(eq!(response.len(), into.len()), "response is laid out as into")]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the orbitals, the order, its scratch and its terms"
-)]
 pub fn moment_derivative(
     (basis, molecule): (&BasisSet, &Molecule),
     pool: &HostPool,

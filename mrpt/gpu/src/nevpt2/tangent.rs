@@ -391,7 +391,7 @@ fn start(
 /// call per operand, that operand's tangent in its place and the others'
 /// values. A batched dot (`quadratic`) when `batched`, an einsum otherwise,
 /// a trace through `delta`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "a term's string, kind, operands, identity and scale, the output and the scratch"
 )]
@@ -657,7 +657,7 @@ fn dm3_tangent(
 /// perturber space"): `trans_rdm3_f3` at (ḃ, k) and (b, k̇) over the
 /// value's `eri`, then at (b, k) over its tangent `eri_t`, that call's dm3
 /// dropped.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the strings, the bra and the ket with their directions, (tu|vw) and its tangent, the three outputs, the spare and the work"
 )]
@@ -722,7 +722,7 @@ fn pair_tangent(
 /// [`dm3_tangent`], f3's share of ċ by `rdm3`'s polarization at
 /// `s ‖ċ‖ = 1` over the value's `eri`, then f3 at `eri_t`, (tu|vw)'s
 /// tangent. It waits on the stream for ‖ċ‖.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the strings, the vector and its direction, (tu|vw) and its tangent, the three outputs, the spare, the host end and the work"
 )]
@@ -809,7 +809,7 @@ fn linear(field: Field) -> bool {
 /// that operand's second tangent in its place, and one per pair of
 /// operands at their `firsts`, at twice the scale, the others the
 /// `values`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "a term's string, kind, operands at three orders, identity and scale, the output and the scratch"
 )]
@@ -905,10 +905,6 @@ fn integrals_second(
 /// line"): `rdm3` at ċ over the value's `eri`, twice; `trans_rdm3_f3` at
 /// (ċ, c) and (c, ċ) over its tangent `eri_t`, twice, their dm3 dropped;
 /// `rdm3` at c over its second tangent `eri_s`, f3 kept.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the strings, the vector and its direction, (tu|vw) at three orders, the three outputs, the spare and the work"
-)]
 fn own_second(
     gpu: &GpuResources,
     (sets, a): ((&DeviceStringSet, &DeviceStringSet), usize),
@@ -1163,10 +1159,6 @@ fn correlated_columns(gpu: &GpuResources, s: &Shape, runs: &mut [PartMut<'_, f64
 /// f's blocks' tangents into `f_t`, `(f_core, f_virt)` back to back, from
 /// `hd`, the value's arrays `get` with B_vv `vv`, and the tangents in
 /// `runs` with B_vv's `vv_dot`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the shape, ḣ, the values and the tangents, each with B_vv, the output and the work"
-)]
 fn f_tangent<'p>(
     gpu: &GpuResources,
     s: &Shape,
@@ -1273,7 +1265,7 @@ fn f_value(
     le!(h_dot.len() / (f.n_mo() * f.n_mo()) * f.outputs_len(), tangents.len()),
     "tangents holds the outputs of every direction"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "builders' arguments, the directions and the two outputs"
 )]
@@ -1336,7 +1328,7 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
     };
 
     // Each direction's tangent.
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "each direction's ε, a double an inactive orbital"
     )]
@@ -1459,7 +1451,7 @@ fn outputs<'a>(
     le!(tangents.len() * f.outputs_len(), seconds.len()),
     "seconds holds the outputs of every direction"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the directions, the value and its tangents, and the output"
 )]
@@ -1500,7 +1492,7 @@ pub fn builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     vv_out(gpu, &s, &b_mo, &mut vv)?;
     let get = |field: Field| value.built.get(field);
 
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "each direction's ε, a double an inactive orbital"
     )]
@@ -1725,7 +1717,7 @@ fn qd_outputs<'a>(
     ),
     "tangents holds the outputs of every direction"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the QD builders' arguments, the directions and the two outputs"
 )]
@@ -1802,7 +1794,7 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
     ),
     "tangents holds the outputs of every direction"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the QD builders' arguments, the directions and the two outputs"
 )]
@@ -1840,11 +1832,11 @@ pub fn qd_builders_tangent_uniform<'v, 't, H: HostSliceMut<f64> + DerefMut<Targe
 /// The body of [`qd_builders_tangent`], and with `uniform` of
 /// [`qd_builders_tangent_uniform`]: the state-specific outputs by the same
 /// calls either way, the pairs' f3s besides when `uniform`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the QD builders' arguments, the directions and the two outputs"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the value, then per direction the integrals, the roots', the pairs', γ_SA, the table, f and ε, in order"
 )]
@@ -1962,7 +1954,7 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     };
 
     // Each direction's tangent.
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "each direction's ε, a double an inactive orbital"
     )]
@@ -2168,11 +2160,11 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     le!(tangents.len() * qd_outputs_len(f, weights.len()), seconds.len()),
     "seconds holds the outputs of every direction"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the directions, the value and its tangents, and the output"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "per direction the integrals, the roots', the pairs', γ_SA, the table, f and ε, in order"
 )]
@@ -2223,7 +2215,7 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     vv_out(gpu, &s, &b_mo, &mut vv)?;
     let get = |field: Field| value.shared.built.get(field);
 
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "each direction's ε, a double an inactive orbital"
     )]

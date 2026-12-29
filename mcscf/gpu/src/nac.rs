@@ -194,10 +194,6 @@ pub fn scratch_len(n_ao: usize, n_act: usize, dim: usize) -> usize {
     "two vectors of one length, and the scratch holds the RDM's and the products"
 )]
 #[debug_requires(eq!(into.len(), n_ao * n_ao), "the matrix is n_ao × n_ao")]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the sets, the pair, the active orbitals, the scratch and the result"
-)]
 pub fn csf_matrix(
     gpu: &GpuResources,
     sets: (&DeviceStringSet, &DeviceStringSet),
@@ -220,10 +216,6 @@ pub fn csf_matrix(
 /// `into ← β into + coefficient · C_a (γᵀ − γ) C_aᵀ` at γ =
 /// `trans_rdm1(bra, ket)`, the scratch [`scratch_len`]'s: γ and `γᵀ − γ`
 /// (`n_act²` each), `C_a (γᵀ − γ)` (`n_ao × n_act`), then the RDM's.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the sets, the pair, its coefficient, the active orbitals, the scratch and the result"
-)]
 fn add_pair(
     gpu: &GpuResources,
     sets: (&DeviceStringSet, &DeviceStringSet),
@@ -309,7 +301,7 @@ pub fn numerator(
         && t.iter().flatten().all(|x| x.len() * passes.len() == into.len())),
     "three one-electron terms a pass, each n_atom × 3"
 )]
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "each pass's four arrays, as a derivative pass hands them"
 )]
@@ -587,10 +579,6 @@ pub fn motion_scratch_len(n_ao: usize, n_mo: usize, n_act: usize, dim: usize) ->
     "the scratch holds a pair's products and C (D^Xᵀ − D^X)"
 )]
 #[debug_requires(eq!(into.len(), n_ao * n_ao), "the matrix is n_ao × n_ao")]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the sets, the roots and T, D^X, the orbitals, the scratch and the result"
-)]
 pub fn motion_matrix(
     gpu: &GpuResources,
     sets: (&DeviceStringSet, &DeviceStringSet),
@@ -812,11 +800,11 @@ impl Tenants<'_> {
         "D^X is n_mo × n_mo"
     )]
     #[debug_requires(eq!(motion.len(), self.shape.0 * self.shape.0), "the matrix is n_ao²")]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "fock::build's point, the roots, T and D^X and the matrix"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the roots over their strings beside their energies, spelled out once"
     )]
@@ -839,7 +827,7 @@ impl Tenants<'_> {
         let (n_roots, dim) = self.roots;
         let (n_ao, count) = (self.shape.0, self.count);
         let (m, a) = (n_mo, n_act);
-        #[allow(
+        #[expect(
             clippy::disallowed_macros,
             reason = "P is n_roots² doubles, the caller's to keep for the functional"
         )]
@@ -994,11 +982,11 @@ impl Tenants<'_> {
             && eq!(motion.len(), self.shape.0 * self.shape.0),
         "Z over the pairs, z every root's, Θ a pair each and the matrix n_ao²"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "fock::build's point, the roots, T and D^X, the solve and the results"
     )]
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the roots over their strings beside their energies, spelled out once"
     )]

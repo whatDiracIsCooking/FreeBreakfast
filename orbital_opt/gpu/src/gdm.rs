@@ -656,7 +656,7 @@ impl<'a> GdmTenants<'a> {
     ///
     /// # Errors
     /// An enqueue's failure.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the rotation's inputs, each its own"
     )]
@@ -1374,7 +1374,7 @@ fn cap(ring: &mut [f64], (v, o): (usize, usize), vectors: &mut [f64]) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
+    #![expect(
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         reason = "a test's own host arrays, read back on the host: the harness waits, not a task"

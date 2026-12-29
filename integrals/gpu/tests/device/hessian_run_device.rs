@@ -16,7 +16,7 @@
 //! "Acceptance criteria: one run, a bar from analysis"). The ERI buffer
 //! is the unset key's, 2 GiB, which holds six of these densities a batch.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

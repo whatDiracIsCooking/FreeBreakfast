@@ -24,7 +24,7 @@
 //! (`cubic_explicit_device.rs`, "Why nothing is fitted"). Symmetry in (x,
 //! y, z) is implied by the arrays and not gated.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -393,7 +393,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, case by case")]
+    #[expect(clippy::too_many_lines, reason = "the probe, case by case")]
     fn compute(
         out: &mut Probe,
         view: &View<'_, Run, Self>,

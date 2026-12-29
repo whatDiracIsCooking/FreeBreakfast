@@ -50,8 +50,7 @@
 //! sums are amplitude-sized. Their identities over any pair are the
 //! `tests/eom_transition_device.rs`'.
 
-#![allow(
-    clippy::disallowed_methods,
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
@@ -122,7 +121,7 @@ fn trace_and_norm(d: &[f64], n: usize) -> (f64, f64) {
 /// and the frozen orbital's row and column.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(clippy::too_many_lines, reason = "one fixture's inputs, in order")]
+#[expect(clippy::too_many_lines, reason = "one fixture's inputs, in order")]
 fn the_traces_are_the_reference_coefficients() {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();

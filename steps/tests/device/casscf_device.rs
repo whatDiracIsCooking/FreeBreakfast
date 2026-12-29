@@ -25,11 +25,6 @@
 //!
 //! Each run is well under a second on an RTX 3080.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::{Path, PathBuf};

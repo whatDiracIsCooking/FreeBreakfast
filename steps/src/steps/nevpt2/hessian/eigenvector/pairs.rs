@@ -125,8 +125,8 @@ pub(super) fn layout(
 /// # Errors
 /// The preludes', [`numerator`]'s, the pass's, a copy's or a read's
 /// failure.
-#[allow(clippy::too_many_lines, reason = "the preludes, then the pair loop")]
-#[allow(
+#[expect(clippy::too_many_lines, reason = "the preludes, then the pair loop")]
+#[expect(
     clippy::similar_names,
     reason = "the device and host ends of h̄, Λ and X"
 )]

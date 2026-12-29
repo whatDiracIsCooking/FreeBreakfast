@@ -75,7 +75,7 @@ const KERNEL: &str = "fb_three_center_gradient_class";
 /// range not inside `[0, n_aux_rec]`, a shell's spherical block not inside
 /// `Γ`'s `n_ao` or `n_aux`, or an atom not inside `[0, n_atom)`, naming the
 /// kernel and the cell, before anything is enqueued.
-#[allow(clippy::too_many_arguments, reason = "the kernel's arguments")]
+#[expect(clippy::too_many_arguments, reason = "the kernel's arguments")]
 #[requires(
     le!(1, n_rec) && fits_i32!(n_rec),
     "fb_three_center_gradient_class: n_rec is a positive i32"

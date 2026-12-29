@@ -22,7 +22,7 @@
 //!
 //! Slow: `qd_n_share_packs_the_products_rows` is its fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own buffers and host arrays; it reads its results back"

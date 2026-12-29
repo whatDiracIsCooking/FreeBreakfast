@@ -28,7 +28,6 @@
 //! are the two modules that hold `unsafe` (`docs/programming_model.md`,
 //! "Capabilities are enforced by lints"); every other forbids it.
 
-#![allow(non_camel_case_types, reason = "the C header's names, kept as written")]
 
 #[rustfmt::skip]
 mod bindings;

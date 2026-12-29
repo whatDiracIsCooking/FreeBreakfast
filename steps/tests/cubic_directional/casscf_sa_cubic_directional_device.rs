@@ -16,12 +16,6 @@
 //! `the_planned_cubic_is_the_harnesss_and_round_trips` is its fast
 //! representative.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own config, run and host sums, outside any step's body"
-)]
-
 use crate::common;
 
 use std::marker::PhantomData;

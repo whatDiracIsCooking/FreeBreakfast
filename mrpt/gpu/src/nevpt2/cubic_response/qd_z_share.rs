@@ -140,12 +140,12 @@ pub fn qd_z_share_scratch(
     le!(n_core + n_act, n_mo) && eq!(n_act, sets.0.n_orbitals()),
     "the spaces within n_mo, the strings over the active ones"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the operators, the spare sigma, the point's λ, the coordinates and the scratch"
 )]
-#[allow(clippy::too_many_lines, reason = "the two parts, step by step")]
-#[allow(
+#[expect(clippy::too_many_lines, reason = "the two parts, step by step")]
+#[expect(
     clippy::disallowed_macros,
     reason = "b^A, Ĝ and a one-body table are held on the host, O(n_mo² + L R) a coordinate"
 )]

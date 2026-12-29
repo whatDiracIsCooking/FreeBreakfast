@@ -24,7 +24,7 @@
 //! - **fixed weights**: one root's W′, W″ and W‴ are exactly 0, and so is
 //!   P, the path agreement the dynamic cubic rests on.
 
-#![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
+#![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use std::path::PathBuf;
 

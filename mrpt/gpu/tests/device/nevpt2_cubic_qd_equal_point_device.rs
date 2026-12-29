@@ -44,9 +44,8 @@
 //! Slow: `the_qd_equal_guard_fails_on_a_changed_input` is its fast
 //! representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

@@ -34,7 +34,7 @@
 //! Taken on the GH200 (CUDA, debug): within 2.4e-12 of a largest 2.9e-2,
 //! 3.6e-4 without the rotation's correction, the asymmetry 3.6e-15; 4.7 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -497,7 +497,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point, the share, then at the center its third share and F^ζ"
     )]
@@ -736,7 +736,7 @@ struct Fixture {
 /// scaled by its square root.
 fn draws(seed: u64, len: usize) -> Vec<f64> {
     let v = fd::direction(seed, len + 1);
-    #[allow(clippy::cast_precision_loss, reason = "a short length")]
+    #[expect(clippy::cast_precision_loss, reason = "a short length")]
     let scale = ((len + 1) as f64).sqrt();
     v[..len].iter().map(|x| x * scale).collect()
 }
@@ -897,10 +897,6 @@ fn run(f: &Fixture, zeta: &[f64], by: &[f64], center: bool) -> Plan<Run> {
 /// the share it differences.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the difference, the correction, then the line"
-)]
 fn lxyz_is_the_five_point_difference_of_lxy_on_the_lowdin_path() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

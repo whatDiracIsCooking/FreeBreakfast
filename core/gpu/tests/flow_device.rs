@@ -5,7 +5,7 @@
 //! and never before the body. The allocation record is installed, as in the steps' test binaries,
 //! so the wrapper watches each body here too (`docs/memory.md`, "The budget").
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

@@ -553,11 +553,11 @@ impl Body<'_> {
     ///
     /// # Panics
     /// If an earlier read failed, which took a host end with it.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the integrals, the state, its sets, its density and the solve's settings"
     )]
-    #[allow(clippy::too_many_lines, reason = "the module's stages, in order")]
+    #[expect(clippy::too_many_lines, reason = "the module's stages, in order")]
     pub(super) fn state(
         &mut self,
         gpu: &GpuResources,

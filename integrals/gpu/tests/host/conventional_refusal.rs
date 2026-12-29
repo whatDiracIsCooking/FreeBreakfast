@@ -7,7 +7,7 @@
 //! placed on the hydrogen molecule (`tests/data/h2.xyz`), so the first h
 //! is shell 1. A dry budget: nothing reaches a device.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's one-device list, outside any step's body"
 )]

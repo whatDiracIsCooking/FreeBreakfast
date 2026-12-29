@@ -95,7 +95,7 @@ pub(crate) fn per(set: &DeviceStringSet) -> i32 {
     "c holds the vector"
 )]
 #[requires(le!(row_count * triangle_len(n), d.len()), "d holds the rows' D")]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_d(
     gpu: &GpuResources,
@@ -167,7 +167,7 @@ pub(crate) fn gather_d(
     le!(rows_over(symmetric, alpha, beta, space.map(|s| s.1)) * (triangle_len(n) + 1), g.len()),
     "g holds every row's G"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn sigma_from_g(
     gpu: &GpuResources,
@@ -242,7 +242,7 @@ pub(crate) fn block_rows(
 )]
 #[requires(le!(rows(symmetric, alpha, beta), c.len()), "c holds the vector")]
 #[requires(le!(row_count * triangle_len(n), d.len()), "d holds the rows' D")]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_d_strings(
     gpu: &GpuResources,
@@ -308,7 +308,7 @@ pub(crate) fn gather_d_strings(
     le!(block_rows(alpha, beta, beta_major, count) * (triangle_len(n) + 1), g.len()),
     "g holds the block's G"
 )]
-#[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn sigma_from_g_strings(
     gpu: &GpuResources,

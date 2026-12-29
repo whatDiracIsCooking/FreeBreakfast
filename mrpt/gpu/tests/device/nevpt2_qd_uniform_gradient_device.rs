@@ -27,7 +27,7 @@
 //!   `vectors` (Σ_r R_Pr R_Qr R′_Pr R′_Qr, which a root's phase leaves
 //!   alone), its Z-vector's residual within its gap-scaled tolerance.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its asks on the plain heap"
 )]

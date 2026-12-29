@@ -191,7 +191,7 @@ impl Harmonic {
         modes.as_ref().is_none_or(|(_, l)| l.len() >= self.n * self.n),
         "the modes hold 3 n_atom values a coordinate"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the analysis's inputs and its three optional outputs"
     )]
@@ -324,7 +324,7 @@ impl Harmonic {
             ),
             None => (None, None),
         };
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "a step reading a solver's flag after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
         )]
@@ -350,7 +350,7 @@ impl Harmonic {
             .fold(0.0_f64, |l, &j| l.max(lambda[j].abs()));
         // V, enqueued before the first wait, so this one finds it landed.
         let vectors = match vectors {
-            #[allow(
+            #[expect(
                 clippy::disallowed_methods,
                 reason = "the eigenvectors, enqueued before the flag's read (docs/gpu_layer.md, \"The runtime\")"
             )]

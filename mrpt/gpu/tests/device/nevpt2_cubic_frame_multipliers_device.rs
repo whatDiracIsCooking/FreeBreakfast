@@ -27,9 +27,8 @@
 //! Slow: `cas_parts`' `at_one_root_the_ci_rows_are_the_excitation` is its
 //! fast representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -96,7 +95,7 @@ fn commutator(kappa: &[f64], zk: &[f64], m: usize) -> Vec<f64> {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the inputs, one plan, then the two checks"
 )]

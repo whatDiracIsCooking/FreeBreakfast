@@ -54,7 +54,7 @@
 //! (0.5, 0.3, 0.2)'s root 2 and three equal's root 1 are the fast tier's;
 //! the rest slow.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -1092,7 +1092,7 @@ fn dipole_case(file: &str, name: &str) -> Option<serde_json::Value> {
 }
 
 /// Every check of the module's list on one job.
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the module's list, one check a block"
 )]

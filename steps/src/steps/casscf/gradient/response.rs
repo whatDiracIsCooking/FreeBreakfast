@@ -156,8 +156,8 @@ impl Step<MainBus> for CasscfResponseStep {
     /// probe's `Divergence` for a saddle (naming its `p·Ap`) and the
     /// solve's (`Divergence`, `MaxIterationsExceeded`); with dynamic
     /// weights `Numerical` naming β for a singular `1 + M W′ᵀ`.
-    #[allow(clippy::too_many_lines, reason = "the point's pieces, then the solve")]
-    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[expect(clippy::too_many_lines, reason = "the point's pieces, then the solve")]
+    #[expect(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     fn compute(
         out: &mut CasscfResponseOutput,
         view: &View<'_, MainBus, Self>,

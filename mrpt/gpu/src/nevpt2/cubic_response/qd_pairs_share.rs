@@ -135,21 +135,13 @@ struct Rows {
     le!(f.counts.core + f.counts.act, f.n_mo()) && eq!(f.counts.act, sets.0.n_orbitals()),
     "the strings over the active orbitals"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the integrals, the roots and p, the directions, the CI, the scratch, the line's B and the host end"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "b^A and the Fock matrices are held on the host"
-)]
-#[allow(
-    clippy::needless_range_loop,
-    reason = "the Fock sums index B and the fitted vectors by one auxiliary index"
-)]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the Fock matrices, the RDMs and the sigmas at a point, then the stencil"
 )]
 #[track_caller]
 pub fn qd_pairs_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -265,7 +257,7 @@ fn room<H: HostSliceMut<f64>>(
 
 /// The pairs' coefficients `p` (a value a pair r < s, s inner) as an
 /// `n × n` symmetric with a zero diagonal.
-#[allow(clippy::disallowed_macros, reason = "n² coefficients on the host")]
+#[expect(clippy::disallowed_macros, reason = "n² coefficients on the host")]
 fn symmetric(p: &[f64], n: usize) -> Vec<f64> {
     let mut coefficient = vec![0.0; n * n];
     let mut at = 0;
@@ -290,19 +282,19 @@ fn symmetric(p: &[f64], n: usize) -> Vec<f64> {
 ///
 /// # Panics
 /// If the host end is not home: an earlier read failed and took it.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the point, the CI and the buffers, as both callers carve them"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the Fock matrices, the RDMs and the sigmas at one input"
 )]
-#[allow(
+#[expect(
     clippy::needless_range_loop,
     reason = "the Fock sums index B and the fitted vectors by one auxiliary index"
 )]
-#[allow(
+#[expect(
     clippy::disallowed_macros,
     reason = "the Fock matrices and the rows are held on the host"
 )]

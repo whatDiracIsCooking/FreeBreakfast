@@ -16,9 +16,8 @@
 //! `casscf_cubic_device.rs`' case is the cubic chain's fast
 //! representative.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own config, run and host sums, outside any step's body"
 )]
 

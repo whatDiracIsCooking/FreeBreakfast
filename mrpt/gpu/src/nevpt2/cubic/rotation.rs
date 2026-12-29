@@ -143,15 +143,14 @@ pub fn rotation_scratch(f: &Functional, k: usize, roots: usize) -> (usize, usize
         && eq!(first_order.2.len(), stacks.2.len()),
     "a first-order adjoint a coordinate"
 )]
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the orbital lines per coordinate, the CI Grams and the sum, in order"
 )]
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the point, the two adjoints, the stacks and the scratch, each once"
 )]
-#[allow(clippy::type_complexity, reason = "the four stacks, spelled out once")]
 #[track_caller]
 pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -224,7 +223,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         read(gpu, host, &out)
     };
     // T1 and T2 at (A k + B) k + C, before the orderings' sum.
-    #[allow(clippy::disallowed_macros, reason = "two k³ tensors on the host")]
+    #[expect(clippy::disallowed_macros, reason = "two k³ tensors on the host")]
     let (mut t1, mut t2) = (vec![0.0; k * k * k], vec![0.0; k * k * k]);
     for a in 0..k {
         let ka = part(&kappa, a * m2, m2);
@@ -356,7 +355,6 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         ]
     };
     let at3 = |(a, b, cc): (usize, usize, usize)| (a * k + b) * k + cc;
-    #[allow(clippy::disallowed_methods, reason = "the k³ result on the host")]
     let out = (0..k * k * k)
         .map(|e| {
             (orderings(e / (k * k), (e / k) % k, e % k).iter())
@@ -438,7 +436,7 @@ fn ci_line(k: usize, r: usize, grams: [&[f64]; 6]) -> Vec<f64> {
             .map(|e| terms.iter().map(|(s, x)| s * x[e]).sum())
             .collect()
     };
-    #[allow(clippy::disallowed_macros, reason = "the k³ ordered terms on the host")]
+    #[expect(clippy::disallowed_macros, reason = "the k³ ordered terms on the host")]
     let mut out = vec![0.0; k * k * k];
     for a in 0..k {
         for b in 0..k {

@@ -28,9 +28,8 @@
 //! the solver's; and each root's CASSCF energy the golden's at 1e-8,
 //! `casscf_device.rs`' bar.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

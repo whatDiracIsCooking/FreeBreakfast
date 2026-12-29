@@ -36,9 +36,8 @@
 //! point's arrays come either as the whole tensor (the water's generator)
 //! or along chosen triples alone ([`Grid::along`], the doublet's).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

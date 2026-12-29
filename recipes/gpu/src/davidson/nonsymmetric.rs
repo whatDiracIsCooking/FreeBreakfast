@@ -179,11 +179,11 @@ impl Eigensolver<'_> {
          caller's column"
     )]
     #[debug_requires(self.hessenberg.is_some(), "the layout is Davidson::nonsymmetric's")]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the problem, its start, its stop, its results and its operator"
     )]
-    #[allow(clippy::too_many_lines, reason = "the iteration, turn for turn")]
+    #[expect(clippy::too_many_lines, reason = "the iteration, turn for turn")]
     pub fn solve_nonsymmetric<'p>(
         &mut self,
         held: &mut Held<'_>,
@@ -256,11 +256,6 @@ impl Eigensolver<'_> {
         // In range: `new` refused an n × subspace past i32, and k, m and the
         // new block are at most the subspace.
         let ni = n as i32;
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "the corrections' and the Ritz vectors' Gram matrices and their transforms, \
-                      at most k² doubles each"
-        )]
         let (mut gram, mut basis, mut ritz, mut transform) = (
             vec![0.0; lk * lk],
             vec![0.0; lk * lk],
@@ -310,10 +305,6 @@ impl Eigensolver<'_> {
                 h = turn_read!(read)?;
                 gram[..k0 * k0].copy_from_slice(&h[at_s..at_s + k0 * k0]);
                 let diagonal: Vec<f64> = (0..k0).map(|j| gram[j + k0 * j]).collect();
-                #[allow(
-                    clippy::disallowed_macros,
-                    reason = "the start's open residuals, k doubles"
-                )]
                 let open = vec![f64::INFINITY; k0];
                 let (candidates, kept) = new_block(
                     (&gram[..k0 * k0], &diagonal, &open),
@@ -340,10 +331,6 @@ impl Eigensolver<'_> {
             }
         };
         let (ki, nk) = (k as i32, n * k);
-        #[allow(
-            clippy::disallowed_macros,
-            reason = "per pair, its θ, η, ‖r‖², ‖t‖² and ‖r‖: 5 k doubles"
-        )]
         let (mut lambda, mut eta, mut r2, mut t2, mut norms) = (
             vec![0.0; k],
             vec![0.0; k],
@@ -704,10 +691,6 @@ impl Eigensolver<'_> {
                 gpu.stream()
                     .copy_device(&mut part_mut(av, 0, nk), &part(&*ax, 0, nk))?;
                 let lengths: Vec<f64> = (0..k).map(|j| ritz[j + k * j]).collect();
-                #[allow(
-                    clippy::disallowed_macros,
-                    reason = "the Ritz vectors as open candidates, k doubles"
-                )]
                 let open = vec![f64::INFINITY; k];
                 let (columns, kc) = new_block(
                     (&ritz, &lengths, &open),

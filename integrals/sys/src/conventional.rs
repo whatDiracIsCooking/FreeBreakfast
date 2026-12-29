@@ -464,7 +464,7 @@ pub fn pass_tasks(
 /// If a pair's record range is not inside its class's records or a shell's
 /// block not inside `n_ao`, or a task names a pair outside its table,
 /// naming the kernel and the entry, before anything is enqueued.
-#[allow(clippy::too_many_arguments, reason = "the kernel's arguments")]
+#[expect(clippy::too_many_arguments, reason = "the kernel's arguments")]
 #[requires(
     le!(1, n_brec) && fits_i32!(n_brec),
     "fb_conventional_eri_class: the bra's n_rec is a positive i32"
@@ -608,7 +608,7 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
 /// As [`conventional_eri_class`], naming `fb_conventional_eri_pass`, and if
 /// a task's roles are not four block positions in `0..4` and a `diag` of 0
 /// or 1, before anything is enqueued.
-#[allow(clippy::too_many_arguments, reason = "the kernel's arguments")]
+#[expect(clippy::too_many_arguments, reason = "the kernel's arguments")]
 #[requires(
     le!(1, n_brec) && fits_i32!(n_brec),
     "fb_conventional_eri_pass: the bra's n_rec is a positive i32"

@@ -23,11 +23,6 @@
 //!   to the canonicalization's error, a few ε ‖F‖; and the walks' sums in
 //!   another order, ~1e-13.
 
-#![allow(
-    clippy::disallowed_macros,
-    reason = "a test's reference and host checks, outside any step's body"
-)]
-
 use crate::common;
 
 use std::path::Path;

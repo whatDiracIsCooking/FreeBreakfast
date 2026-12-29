@@ -55,7 +55,7 @@
 //! exp(t κ) Φ is a trigonometric polynomial of frequency at most two, so
 //! the truncation is `h⁴ 2⁵ |Φ| / 30`, 1e-12 relative at h = 2⁻¹⁰.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -908,7 +908,7 @@ impl Host<'_> {
 /// `zc::adjoint` at h, B and the first `weights.len()` roots, the adjoints
 /// zeroed first, and its Φ; with a `cap`, `zc::adjoint_batched` under
 /// `with_tile_cap(cap)`, B by its route.
-#[allow(clippy::too_many_arguments, reason = "the probe's buffers")]
+#[expect(clippy::too_many_arguments, reason = "the probe's buffers")]
 fn adjoint_at(
     held: &mut Held<'_>,
     s: &Shared,
@@ -1094,7 +1094,7 @@ impl Step<Run> for Probe {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
+    #[expect(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run, Self>,

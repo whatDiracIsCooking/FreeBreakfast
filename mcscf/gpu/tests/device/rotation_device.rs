@@ -64,7 +64,7 @@
 //! largest (`three_center`), the rest under 5e-13; `exy_z` within 4.0e-11
 //! of a largest 2.0e-2, its z_o part as large as the whole; 10 s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
@@ -509,7 +509,7 @@ impl Step<Run> for ProbeS {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the probe, case by case")]
+    #[expect(clippy::too_many_lines, reason = "the probe, case by case")]
     fn compute(
         out: &mut Probe,
         view: &View<'_, Run, Self>,
@@ -855,10 +855,6 @@ impl Step<Run> for ProbeS {
 
 /// `hessian_explicit`'s five pieces at C and the averaged or shifted RDMs
 /// `(γ, Γ)` with the core's own part, or rotated by `kappa`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the call's tenants, the manager, the orbitals, the fit, the RDMs and the rotation"
-)]
 fn explicit_pieces(
     explicit: &mut hessian_explicit::Tenants<'_>,
     (manager, s): (&EriManager, &Shared),
@@ -917,7 +913,7 @@ fn explicit_pieces(
 
 /// `sa_terms`' z_o pieces at `point` and z, with `base` folded into the
 /// explicit pass or not.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "the four tenants, the integrals and the fit, the point and z, the base"
 )]

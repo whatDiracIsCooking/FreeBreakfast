@@ -388,15 +388,14 @@ impl Tenants<'_> {
             && eq!(into.total.len(), self.shape.k * self.shape.k),
         "each block and the sum are k × k"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the manager's passes, the CI, the point, the active space, ζ and its RDMs, the columns and where the blocks go"
     )]
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the CI block's X and P, its sigmas and Gram matrices, the orbital–CI block's RDMs and gradients, then the orbital block's two operators"
     )]
-    #[allow(clippy::many_single_char_names, reason = "the README's names")]
     #[track_caller]
     pub fn blocks(
         &mut self,

@@ -25,9 +25,8 @@
 //!
 //! The pass and the sum are `nevpt2_reference`'s gradient's too.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -260,8 +259,8 @@ pub struct Passed {
 ///
 /// # Errors
 /// `with_adjoint`'s, an upload's or a read's.
-#[allow(clippy::too_many_arguments, reason = "the pass's inputs and tenants")]
-#[allow(
+#[expect(clippy::too_many_arguments, reason = "the pass's inputs and tenants")]
+#[expect(
     clippy::type_complexity,
     reason = "the solution and the multipliers, as with_adjoint takes them"
 )]

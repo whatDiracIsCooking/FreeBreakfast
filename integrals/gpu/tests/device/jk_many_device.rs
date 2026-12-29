@@ -44,7 +44,7 @@
 //!   fp64 (`EriManager`, "The fp32 pass"). Catches the fold of a shared
 //!   pass's K (`Y Xᵀ` then its transpose) wrong in the fp32 pass alone.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

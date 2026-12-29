@@ -139,10 +139,6 @@ impl Tenants<'_> {
         "the gradients and z_o hold the pairs a root, z_c a block a root and theta a \
          rotation a pair of roots a root"
     )]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the Z-vector's system, its stop and its three results"
-    )]
     pub fn solve(
         &mut self,
         held: &mut Held<'_>,
@@ -310,10 +306,6 @@ impl Tenants<'_> {
             && eq!(into.2.len(), self.roots * (self.roots - 1) / 2),
         "the gradients and z_o hold the pairs a root, b the pairs, an energy a root, z_c's \
          blocks a root, and Θ a rotation a pair of roots a root"
-    )]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the correction's system, the roots' multipliers and the functional's"
     )]
     pub fn correct(
         &mut self,

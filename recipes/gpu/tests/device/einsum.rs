@@ -9,9 +9,8 @@
 //! `contract_bytes` refused; and `most_bytes` over seeded lists of
 //! contractions, the most of their `contract_bytes` or the first refusal.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
-    clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 

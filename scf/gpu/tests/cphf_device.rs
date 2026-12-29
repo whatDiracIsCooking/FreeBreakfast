@@ -117,7 +117,7 @@
 //! integrals, normalization or AO order moved fails it, naming the
 //! command that writes the arrays again.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plan and host arrays; it reads its results back, the harness waits"
@@ -2356,7 +2356,7 @@ impl Step<Run> for Screening {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "the case's steps, in order")]
+    #[expect(clippy::too_many_lines, reason = "the case's steps, in order")]
     fn compute(
         out: &mut Screened,
         view: &View<'_, Run, Self>,

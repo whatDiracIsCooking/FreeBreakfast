@@ -43,9 +43,8 @@
 //! "Acceptance criteria: one run, a bar from analysis"). The cases, their
 //! inputs and `relabel` are `caspt2_fixture.rs`'s.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
               not a task"
 )]

@@ -18,7 +18,7 @@
 //! Measured on the RTX A6000 (CUDA): every block within 3.4e-16 of a
 //! largest element of 0.15 to 0.37, with and without the frozen orbital.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

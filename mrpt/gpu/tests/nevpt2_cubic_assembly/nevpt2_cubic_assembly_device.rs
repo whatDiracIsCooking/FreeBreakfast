@@ -29,12 +29,6 @@
 //!
 //! Slow (`docs/testing.md`, "Slow cases"): the four probes' plans.
 
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
 use std::time::Instant;
 
 use crate::common;

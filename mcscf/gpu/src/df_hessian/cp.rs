@@ -223,7 +223,6 @@ impl CpTenants {
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
 /// [`SigmaSpans::new`]'s.
-#[allow(clippy::too_many_lines, reason = "one tenant a line")]
 pub fn cp_layout(
     layouts: (&mut Layout, &mut Layout),
     dims: &EriDims,
@@ -490,11 +489,10 @@ pub(crate) struct Cubic<'s> {
 /// (the control, W′ = W″ = 0) by the fixed-weight solve.
 ///
 /// [`BlockTenants::solve_transposed`]: crate::zvector::BlockTenants::solve_transposed
-#[allow(
+#[expect(
     clippy::too_many_lines,
     reason = "the point's pieces, the solve, then a state average's root's terms"
 )]
-#[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
 pub(crate) fn cp_pass(
     x: CpInputs<'_>,
     held: &mut Held<'_>,

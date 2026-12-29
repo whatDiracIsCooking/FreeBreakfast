@@ -254,7 +254,6 @@ pub fn frame_multipliers(
     let rotating: Vec<bool> = rotating_pairs(weights).collect();
     let size = count + lr + rotating.iter().filter(|&&r| r).count();
     let k = kappa.len().checked_div(m2).unwrap_or(0);
-    #[allow(clippy::disallowed_methods, reason = "K(Z), n_mo² on the host")]
     let zk: Vec<f64> = (0..m2)
         .map(|e| {
             let (p, q) = (e % m, e / m);
@@ -267,11 +266,11 @@ pub fn frame_multipliers(
         .collect();
     let root = |r: usize| &roots[r * dim..][..dim];
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    #[allow(clippy::disallowed_macros, reason = "the k columns on the host")]
+    #[expect(clippy::disallowed_macros, reason = "the k columns on the host")]
     let mut out = vec![0.0; k * size];
-    #[allow(clippy::disallowed_macros, reason = "an n_act² block on the host")]
+    #[expect(clippy::disallowed_macros, reason = "an n_act² block on the host")]
     let mut x = vec![0.0; n_act * n_act];
-    #[allow(
+    #[expect(
         clippy::disallowed_macros,
         reason = "each root's ⟨c_s|X̂|c_r⟩ on the host"
     )]
@@ -370,7 +369,7 @@ pub fn chart_multipliers(
     let ordered = || (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));
     // A column's Θ whole, Θ_sr at `s + nr r`.
     let whole = |column: &[f64]| {
-        #[allow(clippy::disallowed_macros, reason = "an n_roots² block on the host")]
+        #[expect(clippy::disallowed_macros, reason = "an n_roots² block on the host")]
         let mut theta = vec![0.0; nr * nr];
         for ((r, s), &v) in ordered().zip(&column[count + lr..]) {
             theta[s + nr * r] = v;
@@ -384,7 +383,7 @@ pub fn chart_multipliers(
             (theta[s + nr * r], theta[r + nr * s]) = (0.0, 0.0);
         }
     }
-    #[allow(clippy::disallowed_macros, reason = "the k columns on the host")]
+    #[expect(clippy::disallowed_macros, reason = "the k columns on the host")]
     let mut out = vec![0.0; columns.len()];
     for (column, into) in columns.chunks(size).zip(out.chunks_mut(size)) {
         let theta_c = whole(column);
@@ -567,7 +566,7 @@ pub fn rows(
             .map(|r| at(p, r) * g(r, q) - g(p, r) * at(r, q))
             .sum::<f64>()
     };
-    #[allow(clippy::disallowed_macros, reason = "the k W^A on the host")]
+    #[expect(clippy::disallowed_macros, reason = "the k W^A on the host")]
     let mut w = vec![0.0; kappa.0.len()];
     for (a, block) in w.chunks_mut(m * m).enumerate() {
         for q in 0..m {
@@ -584,7 +583,7 @@ pub fn rows(
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_macros, reason = "the tests' host arrays")]
+#[expect(clippy::disallowed_macros, reason = "the tests' host arrays")]
 mod tests {
     use fb_ci::strings::StringSet;
     use fb_core::dense::{ascending, jacobi, matmul};

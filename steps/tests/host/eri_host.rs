@@ -20,7 +20,7 @@
 //! its value and the bytes, and that least plans: the DF-MP2 gradient's
 //! three-center derivatives and the DF-MP2 Hessian's cross terms, on water.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own ledger, outside any step's body"
 )]

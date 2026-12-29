@@ -28,7 +28,7 @@
 //!   4) and two devices (tier 5): the call runs on gpu0 alone, so the
 //!   other GPUs change nothing.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

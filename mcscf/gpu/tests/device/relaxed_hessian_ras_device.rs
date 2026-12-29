@@ -38,9 +38,8 @@
 //! indefinite operator, and that path is the loop's to check
 //! (`fb_mcscf::solve`).
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 

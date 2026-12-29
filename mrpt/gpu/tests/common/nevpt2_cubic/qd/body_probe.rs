@@ -11,9 +11,8 @@
 //! where every pair rotates; and b^A's shares,
 //! `<point>_b_shares_<sc|pc>.npy`'s orbital rows.
 
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
@@ -234,7 +233,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         })
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_lines,
         reason = "the point, each root's, then the calls"
     )]
