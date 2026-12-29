@@ -2771,8 +2771,21 @@ fn degenerate_pairs(weights: &[f64], energies: &[f64]) -> Status {
 }
 
 /// τ and ζ of [`Tenants::root_pairs`] from the overlaps `M_ij = c_i·ȳ_j`
-/// at `i + R j`, after [`degenerate_pairs`]' refusal.
-pub(crate) fn split_pairs(
+/// at `i + R j`, each a pair's in [`rotating_pairs`]' order.
+///
+/// # Errors
+/// `Numerical` naming both roots of a pair of equal weights under
+/// [`GAP_FLOOR`] apart, or whose gap is not finite.
+#[debug_requires(
+    eq!(energies.len(), weights.len()) && le!(weights.len() * weights.len(), overlaps.len()),
+    "an energy a root, and the overlaps hold R × R"
+)]
+#[debug_requires(
+    le!(rotating_pairs(weights).count(), tau.len())
+        && le!(rotating_pairs(weights).count(), zeta.len()),
+    "τ and ζ hold a slot a pair r < s"
+)]
+pub fn split_pairs(
     overlaps: &[f64],
     (weights, energies): (&[f64], &[f64]),
     (tau, zeta): (&mut [f64], &mut [f64]),

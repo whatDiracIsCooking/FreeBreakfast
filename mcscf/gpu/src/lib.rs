@@ -89,16 +89,19 @@ pub mod zvector;
 
 use fb_core_gpu::device::{OP_N, OP_T, PartMut, RIGHT, split_at_mut};
 
-/// Take a host end home, or panic naming it: a tenants' host end is
-/// `None` once a read has failed, which took it with it.
-pub(crate) fn home<T>(end: &mut Option<T>, what: &str) -> T {
+/// Take a host end home: a tenants' host end is `None` once a read has
+/// failed, which took it with it.
+///
+/// # Panics
+/// On an end that is not home, naming it as `what`.
+pub fn home<T>(end: &mut Option<T>, what: &str) -> T {
     end.take()
         .unwrap_or_else(|| panic!("the {what}'s host end is home: no earlier read failed"))
 }
 
 /// `of` cut into runs of `lens`, one after another from its start, handed
-/// to `go` as one slice.
-pub(crate) fn cut<'a, R>(
+/// to `go` as one slice, after `done`'s, which a first call passes empty.
+pub fn cut<'a, R>(
     mut of: PartMut<'a, f64>,
     lens: &[usize],
     done: Vec<PartMut<'a, f64>>,

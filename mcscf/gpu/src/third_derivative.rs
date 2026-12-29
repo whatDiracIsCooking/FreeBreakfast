@@ -768,7 +768,8 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
     }
 
     /// The average's weights the operator was made at.
-    pub(crate) fn weights(&self) -> &[f64] {
+    #[must_use]
+    pub fn weights(&self) -> &[f64] {
         self.weights
     }
 

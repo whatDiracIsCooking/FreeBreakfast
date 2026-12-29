@@ -468,10 +468,14 @@ pub(crate) fn woodbury(
 
 /// x ← A⁻¹ x for the `n × n` column-major `a`, by Gaussian elimination
 /// with partial pivoting, `a` overwritten; false when a pivot is at or
-/// under [`SINGULAR`] of A's largest element.
+/// under 1e-12 of A's largest element.
 // Not `fb_core::dense::solve`: its singular floor is n ε of A's largest, this
 // one SINGULAR of it.
-pub(crate) fn lu_solve(a: &mut [f64], x: &mut [f64], n: usize) -> bool {
+#[debug_requires(
+    eq!(a.len(), n * n) && eq!(x.len(), n),
+    "A is n × n and x one column of it"
+)]
+pub fn lu_solve(a: &mut [f64], x: &mut [f64], n: usize) -> bool {
     let floor = SINGULAR * max_abs(a);
     for k in 0..n {
         let pivot = (k..n).fold(k, |p, i| {
