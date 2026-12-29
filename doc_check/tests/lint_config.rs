@@ -30,6 +30,8 @@
 //!   `clippy.toml`'s `disallowed-*` lists is found in its crate's sources,
 //!   a workspace member's or a path dependency's ([`resolves`]), or is a
 //!   std item `rustc` resolves ([`std_item`]).
+//! - **The format is stated, not rustfmt's by omission**: `rustfmt.toml`
+//!   sets `max_width`, and `style_edition` to the workspace's edition.
 //!
 //! Tier 3: it reads files and nothing else. That a banned call fails
 //! clippy is clippy's; this holds the lists and the lint levels.
@@ -154,6 +156,24 @@ fn the_workspace_bans_the_raw_allocators_and_the_v004_syncs() {
         .filter(|m| !methods.contains(**m))
         .collect();
     assert!(missing.is_empty(), "clippy.toml does not ban {missing:?}");
+}
+
+#[test]
+fn rustfmt_states_the_width_and_the_style_edition() {
+    let rustfmt = toml_at("rustfmt.toml");
+    let width = rustfmt.get("max_width").and_then(toml::Value::as_integer);
+    assert_eq!(width, Some(100), "rustfmt.toml's max_width");
+    let manifest = toml_at("Cargo.toml");
+    let edition = manifest
+        .get("workspace")
+        .and_then(|w| w.get("package"))
+        .and_then(|p| p.get("edition"));
+    assert!(edition.is_some(), "the workspace's edition");
+    assert_eq!(
+        rustfmt.get("style_edition"),
+        edition,
+        "rustfmt.toml's style_edition is the workspace's edition"
+    );
 }
 
 /// The `disallowed-*` lists whose entries are paths.

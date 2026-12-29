@@ -1,0 +1,10 @@
+# The format of every `.rs` of the workspace, stated rather than left to
+# rustfmt's defaults. Stable options only: `cargo fmt --all --check` on the
+# stable toolchain is the check (CI's `lint`, mirrored by the commit hook).
+# `style_edition` is the workspace's edition, which
+# `doc_check/tests/lint_config.rs` holds.
+max_width = 100
+style_edition = "2024"
+use_field_init_shorthand = true
+use_try_shorthand = true
+newline_style = "Unix"
