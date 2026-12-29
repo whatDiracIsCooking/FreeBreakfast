@@ -774,6 +774,10 @@ fn the_kept_spans_rotation_matches_the_difference_at_a_raised_floor() {
 /// class's dropped count asserted constant over the stencils.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the generator's differences and refusals, then the file that records them"
+)]
 fn writes_the_difference_references() {
     if !fd::writing() {
         eprintln!("skipped: writes its references only under {}=1", fd::WRITE);

@@ -179,6 +179,10 @@ fn run(grant: usize, n_gpus: usize, p: &Problem, t1: &[f64]) -> ([Vec<f64>; 4], 
 /// `on_device`, and the slab read back from GPU 0's copy; along `r1`, the
 /// first-order dress instead, its three slabs (`ov` left NaN) and F̃ˣ
 /// over the one-GPU F̃ at `t1`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one dealt run: its buffers, its shares and its downloads name the same slabs"
+)]
 fn run_into(
     grant: usize,
     n_gpus: usize,

@@ -2101,6 +2101,10 @@ impl EriManager {
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each launch's run of densities is carved, passed and summed over one set of tenants"
+    )]
     pub fn hessian_run(
         &self,
         dims: &EriDims,

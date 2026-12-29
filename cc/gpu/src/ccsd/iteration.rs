@@ -183,6 +183,10 @@ impl Context<'_> {
     ///
     /// # Errors
     /// A phase's or a copy's failure.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one turn's order of uploads, phases and downloads, which the overlaps between them rest on"
+    )]
     pub fn turn(
         &self,
         (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),

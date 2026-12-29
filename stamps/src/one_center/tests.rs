@@ -115,6 +115,10 @@ fn norms(records: &Value) -> std::collections::HashMap<Vec<u64>, f64> {
     miri,
     ignore = "miri: over 60 s interpreted (2026-12-03): an atomic SCF or an acCD contraction"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one reference file's three families of integrals, over the shells built once for it"
+)]
 fn matches_pyscf_per_block() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),

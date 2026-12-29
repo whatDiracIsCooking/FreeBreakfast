@@ -405,6 +405,10 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's gated and ungated calls in the order its buffers are written"
+    )]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, ()>, Self>,

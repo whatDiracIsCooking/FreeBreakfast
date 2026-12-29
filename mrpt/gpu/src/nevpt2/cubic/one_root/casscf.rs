@@ -260,6 +260,10 @@ pub struct Tenants<'a> {
 )]
 #[expect(clippy::type_complexity, reason = "the host stacks, spelled out once")]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "four parts over one walk of the coordinates, whose operator rows they share"
+)]
 pub fn casscf(
     manager: &EriManager,
     dims: &EriDims,

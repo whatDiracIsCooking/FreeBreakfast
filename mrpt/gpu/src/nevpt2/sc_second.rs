@@ -161,6 +161,10 @@ use crate::integrals::{Counts, ExtBlock, MoBlocks, slab, slab_adjoint};
     reason = "the reads and the multipliers, a double a perturber, as the reverse's own finish"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line's stencil: the base point's reads serve every shifted pass after it"
+)]
 pub fn class_energy_second<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
@@ -741,6 +745,10 @@ pub fn second_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(us
     reason = "the line's two tangents, as class_energy_second's"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line's stencil: every shifted pass adds into the same bars"
+)]
 fn sijrs_second<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     counts: &Counts,

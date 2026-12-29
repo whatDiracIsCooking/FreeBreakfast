@@ -135,6 +135,9 @@ disallowed_macros = "deny"
 # reason").
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
+# A function over 100 lines says why it is one function, in an #[expect]
+# (docs/style.md, "A function's shape"); clippy.toml has the threshold.
+too_many_lines = "deny"
 
 # A release build aborts on a panic; dev and test unwind, which
 # #[should_panic] needs (docs/diagnostics.md, "Panics and profiles"). Cargo

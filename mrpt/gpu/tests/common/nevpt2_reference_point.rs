@@ -454,6 +454,10 @@ impl Physical {
     ///
     /// # Errors
     /// `tangents`' or `qd_tangents`', and an upload's or a read's.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per field of the inputs, combined along the same rows"
+    )]
     pub fn along<E>(
         &mut self,
         s: &Shared<E>,

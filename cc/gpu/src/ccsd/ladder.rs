@@ -866,6 +866,10 @@ impl LadderPhase {
     /// slab's rows; streamed, block A's rows of slab `s` from `s q v w` and
     /// block B's from `(n + s) q v w`, `n` the slabs.
     #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one walk over the slabs whose resident and streamed arms share every slot and offset"
+    )]
     fn run<S, L>(
         &self,
         share: (usize, usize),

@@ -288,6 +288,10 @@ fn spin(p: &Point) -> f64 {
 /// Every check over the point (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every check over the one point, which is the case's whole cost"
+)]
 fn the_qd_doublet_point_is_a_stationary_minimum_and_its_tangents_are_the_difference() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

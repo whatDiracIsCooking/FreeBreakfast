@@ -183,6 +183,10 @@ fn runs(f: &Functional) -> Vec<(String, usize, usize, f64)> {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one card and its tables, the evaluation as a closure over them, then its differences"
+)]
 fn the_uniform_tangent_is_the_central_difference() {
     fb_ci::check_library().unwrap();
     let books = ledger();

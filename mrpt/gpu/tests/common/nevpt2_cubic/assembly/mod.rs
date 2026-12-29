@@ -72,6 +72,10 @@ pub fn projected(t: &[f64], proj: &[f64], n: usize) -> Vec<f64> {
 ///
 /// # Panics
 /// If a probe's plan fails or a committed array is missing or misshapen.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the parts read once each and summed under one bar that every part widens"
+)]
 pub fn assembly(p: &Point) -> Assembly {
     let tag = match p.contraction {
         Contraction::Sc => "sc",

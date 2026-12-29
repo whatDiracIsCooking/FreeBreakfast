@@ -219,6 +219,10 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's Θ, right-hand sides and shares in the order its buffers are written"
+    )]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Extra>, Self>,

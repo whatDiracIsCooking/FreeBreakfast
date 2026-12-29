@@ -998,6 +998,10 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
 
     /// Any class but Sijrs: its intermediates, then its walk.
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one class's intermediates and walk, whose tables the batches fill in order"
+    )]
     fn class(
         &mut self,
         class: Class,

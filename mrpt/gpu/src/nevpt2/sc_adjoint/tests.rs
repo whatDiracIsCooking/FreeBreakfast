@@ -178,6 +178,10 @@ impl Point {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each walk's two forms on one set of seeded rows, compared bit for bit"
+)]
 fn the_into_forms_are_the_vec_forms_to_the_bit() {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();

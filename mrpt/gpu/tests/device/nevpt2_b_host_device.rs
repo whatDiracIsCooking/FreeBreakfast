@@ -59,6 +59,10 @@ fn symmetric(seed: u64, m: usize, x: usize) -> Vec<f64> {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one card, tables and whole run, then each batch width against them"
+)]
 fn the_builders_from_bs_host_end_in_row_batches_are_bs_whole_bit_for_bit() {
     let books = ledger();
     let budget = books.budget("test");

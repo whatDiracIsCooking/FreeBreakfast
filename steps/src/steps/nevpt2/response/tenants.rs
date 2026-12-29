@@ -156,6 +156,10 @@ pub(in crate::steps) fn layout_past(
 
 /// [`layout`]'s and [`layout_past`]'s, B on gpu0 too with `on_gpu` but under the uniform
 /// space, else the streamed Lagrangian.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one layout: every span's length is read off the same counts, in the order they lie"
+)]
 fn lay(
     shared: &Shared,
     space: &Space,

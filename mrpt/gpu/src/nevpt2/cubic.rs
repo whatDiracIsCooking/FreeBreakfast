@@ -248,6 +248,10 @@ pub fn phi_parts_scratch(f: &Functional, sigma: &SigmaSpans, n: usize) -> (usize
     reason = "the five tangents and the adjoint's four, spelled out once"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Φ's tangents once, then every part of its Hessian paired from them"
+)]
 pub fn phi_parts<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,

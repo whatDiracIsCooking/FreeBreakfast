@@ -195,6 +195,10 @@ impl Harmonic {
         clippy::too_many_arguments,
         reason = "the analysis's inputs and its three optional outputs"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the projection, the eigensolve and the modes in place, each stage spending the last one's"
+    )]
     pub fn analyse(
         self,
         gpu: &GpuResources,

@@ -154,6 +154,10 @@ pub(super) struct Tenants {
 /// [`SigmaSpans::new`]'s, [`third_derivative::Spans::new`]'s,
 /// [`sa_terms::Spans::new`]'s and the three scratches' size queries'.
 #[debug_ensures(ret.as_ref().map_or(true, balanced), "the rows end where the layouts do")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one layout: every span's length is read off the same counts, in the order they lie"
+)]
 pub(super) fn layout(
     shared: &Shared,
     space: &Space,

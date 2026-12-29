@@ -437,6 +437,10 @@ impl Step<Run> for GroupsS {
 /// The harness's case `name` as a plan of its variants, budgeted and run:
 /// at an average, the average's root with z and z^x loaded; state-specific,
 /// the root alone and as an average of one root at weight 1, z = z^x = 0.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one plan's inputs, each read into the bus its step shares"
+)]
 fn run(name: &str) -> Plan<Run> {
     let hessian = json("casscf_hessian.json");
     let cubic = json("casscf_cubic.json");

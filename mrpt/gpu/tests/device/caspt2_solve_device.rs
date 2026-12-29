@@ -323,6 +323,10 @@ fn upload(budget: &Budget<'_>, gpu: &GpuResources, data: &[f64]) -> DeviceBuf<f6
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every coupling run with and without the 4-RDM, over one set of seeded amplitudes"
+)]
 fn couplings_never_read_the_4rdm() {
     let ledger = ledger();
     let budget = ledger.budget("test");

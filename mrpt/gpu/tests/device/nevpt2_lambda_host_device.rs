@@ -119,6 +119,10 @@ fn exactly_symmetric(case: &str, lambda: &[f64], m: usize) {
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one card and its tables, then each walk's two targets compared over them"
+)]
 fn lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

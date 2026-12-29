@@ -56,6 +56,10 @@ impl Ledger {
     ///
     /// Steps are in name order, so the text is the same every run.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one text, its sections in the order they print, over columns every section shares"
+    )]
     pub fn table(&self) -> String {
         let n = self.gpus();
         let mut columns: Vec<(String, Column)> = Vec::new();

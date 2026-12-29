@@ -677,6 +677,10 @@ impl Step<Run> for ZxS {
 }
 
 /// The harness's case `name` as a plan, budgeted and run.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one plan's inputs, each read into the bus its step shares"
+)]
 fn run(name: &str) -> Plan<Run> {
     let hessian = json("casscf_hessian.json");
     let first = &hessian["cases"][0];

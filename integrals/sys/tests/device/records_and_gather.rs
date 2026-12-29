@@ -53,6 +53,10 @@ fn nothing_enqueued(
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one good call's arguments, then each refusal as that call with one of them broken"
+)]
 fn the_records_refuse_a_short_slice_or_a_stray_index_before_anything_is_enqueued() {
     let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");

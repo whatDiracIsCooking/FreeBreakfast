@@ -1324,6 +1324,10 @@ fn pack(
 }
 
 /// The harness's case at its point, budgeted and run.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one plan's inputs, each read into the bus its step shares"
+)]
 fn run(case: &str) -> (Plan<Run>, serde_json::Value) {
     let cubic = json("casscf_cubic.json");
     let harness = (cubic["cases"].as_array().expect("cases").iter())

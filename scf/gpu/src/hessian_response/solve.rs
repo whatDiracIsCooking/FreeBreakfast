@@ -574,6 +574,10 @@ impl ResponseTenants<'_> {
         clippy::type_complexity,
         reason = "the heap's stacks the block reads and fills, apart"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one block's solve and its residuals, over tenants each stage overwrites"
+    )]
     fn solve_block(
         &mut self,
         held: &mut Held<'_>,

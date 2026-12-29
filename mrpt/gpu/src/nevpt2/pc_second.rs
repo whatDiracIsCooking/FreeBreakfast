@@ -1737,6 +1737,10 @@ where
     reason = "span_turn's, the span and its first order in its place"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one turn's blocks through two scratch matrices, each line of the equations spending the last"
+)]
 fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,

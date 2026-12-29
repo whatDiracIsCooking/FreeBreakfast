@@ -146,6 +146,10 @@ impl Step<crate::bus::MainBus> for Probe {
 
     /// The module's identity: the product along the kept stacks, paired
     /// with them on the host.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's product and its pairing in the order its buffers are written"
+    )]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, MainBus, Self>,

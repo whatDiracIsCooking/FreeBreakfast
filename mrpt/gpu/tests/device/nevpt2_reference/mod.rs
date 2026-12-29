@@ -644,6 +644,10 @@ impl Step<Run> for Nevpt2S {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's builders and energies in the order its buffers are written"
+    )]
     fn compute(
         out: &mut Out,
         view: &View<'_, Run, Self>,

@@ -3109,6 +3109,10 @@ fn matrix_bars(
     reason = "the class, its bars, its intermediates and their bars, the state's bars and the scratch"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the regrouping's transpose, one arm a class over the same two bars"
+)]
 fn metric_back(
     gpu: &GpuResources,
     class: Class,

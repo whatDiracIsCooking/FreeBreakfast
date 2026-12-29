@@ -557,6 +557,10 @@ impl Step<Run> for SolveS {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the solve and the rebuild that checks it, over the same tenants"
+    )]
     fn compute(
         out: &mut SolveOutput,
         view: &View<'_, Run, Self>,
@@ -784,6 +788,10 @@ fn check_at(name: &str, share: Option<f64>) {
 
 /// Every check of `case`'s solve, named `name`, its response at `share`
 /// of ‖g‖ or the loop's own.
+#[expect(
+    clippy::too_many_lines,
+    reason = "every check of one solve's outputs, under the bars read once from its case"
+)]
 pub(crate) fn check_case(name: &str, case: Case, share: Option<f64>) {
     let plan = run(name, case, share);
     let r = &plan.bus().shared.case;

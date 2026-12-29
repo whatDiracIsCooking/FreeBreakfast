@@ -396,6 +396,10 @@ type Flight<'s> = (
     clippy::too_many_arguments,
     reason = "a step's inner task, spelled out"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ring's life: its records, its turns and its last cast share the buffers and streams"
+)]
 pub(super) fn gpu_build(
     d: &EriDims,
     basis: &BasisSet,

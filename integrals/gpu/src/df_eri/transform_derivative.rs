@@ -743,6 +743,10 @@ pub(super) struct Rider<'r, F> {
     reason = "the fit's inputs and its regions spelled out"
 )]
 #[expect(clippy::type_complexity, reason = "the pass's reads and the shares")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fit across the GPUs: every stage waits on the streams the last one forked"
+)]
 fn fit(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],

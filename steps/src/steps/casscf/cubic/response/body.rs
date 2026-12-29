@@ -44,6 +44,10 @@ mod spans;
 pub(crate) use spans::{InputSpans, PointSpans, Spans, atoms, pack, past, spans};
 
 /// The step's `compute` (its doc).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the step's stages over one lease, the solves done before the tenants after them are carved"
+)]
 pub(super) fn compute(
     out: &mut CasscfCubicResponseOutput,
     view: &View<'_, MainBus, CasscfCubicResponseStep>,

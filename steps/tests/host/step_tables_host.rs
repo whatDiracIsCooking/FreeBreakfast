@@ -327,6 +327,10 @@ fn a_step_table_plans_nothing() {
 /// under its old one at its line, the message naming the new table and
 /// key, not an unknown field.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a table of keys, one entry a key, then the one loop that parses each"
+)]
 fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
     let hessian = format!("{MOLECULE}{ERI}");
     let text = format!("{hessian}[scf]\nmax_iterations = 7\n[scf.response]\nmax_iterations = 9\n");
@@ -645,6 +649,10 @@ fn each_refusal_names_its_table_at_its_line() {
 /// overlap it reads, `[eri]` alone with the metric it reads; and every example plans the steps its
 /// `calculation` planned at the parent commit, recorded here.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a list of configs and the steps each one plans, one entry a table's rule"
+)]
 fn a_run_is_its_tables() {
     let water = format!("{MOLECULE}{ERI}");
     assert_eq!(planned(&format!("{MOLECULE}[overlap]\n")), ["overlap"]);

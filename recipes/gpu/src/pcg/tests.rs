@@ -161,6 +161,10 @@ impl Step<Run> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's solves in the order its buffers are written"
+    )]
     fn compute(
         out: &mut Solved,
         view: &View<'_, Run, Self>,
@@ -809,6 +813,10 @@ fn cg_bound(kappa: f64, start: f64, stop: f64) -> usize {
 /// vector twice, is a `Divergence` naming the group.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one system with its known spectrum, then the plain and the deflated solve's bars"
+)]
 fn a_deflated_solve_meets_the_bound_without_the_deflated_spectrum() {
     const GROUPS: usize = 2;
     const WIDTH: usize = 2;
@@ -930,6 +938,10 @@ fn a_deflated_solve_meets_the_bound_without_the_deflated_spectrum() {
 /// within 1e-6 relative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the harvesting solve, then the one its vectors deflate, over the same system"
+)]
 fn a_harvested_space_deflates_the_next_solve() {
     const GROUPS: usize = 2;
     const WIDTH: usize = 2;

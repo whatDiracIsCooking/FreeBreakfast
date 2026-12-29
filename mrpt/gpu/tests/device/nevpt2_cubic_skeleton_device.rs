@@ -400,6 +400,10 @@ fn rung(
 /// into `k3_<array>_<tag>.npy` and the manifest into `skeleton.json`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the generator's points and refusals, then its files and the manifest that records them"
+)]
 fn writes_the_difference_references() {
     if !fd::writing() {
         eprintln!("skipped: writes its references only under {}=1", fd::WRITE);

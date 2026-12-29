@@ -164,6 +164,10 @@ pub(crate) fn load(
 ///
 /// # Errors
 /// `InvalidConfig` with no `[eri]`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sum, its parts added in the order its reports name them"
+)]
 fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
     let shared = view.shared();
     let aux = aux_basis::<Hessian<Casscf>>(shared)?;

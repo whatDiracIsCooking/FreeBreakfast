@@ -183,6 +183,10 @@ impl Table for ScfTable {
     /// `follow_instability` at an open shell or beside `[eri] mode =
     /// "conventional"`, `Unsupported` naming the key and, for the spin,
     /// `[molecule]`'s line.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a list of refusals, one a key, in the order the user is told of them"
+    )]
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         // The MO store's blocks are in the writing run's orbitals, whose
         // signs another SCF need not share: a reader that multiplies them

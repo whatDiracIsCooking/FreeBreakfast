@@ -1,3 +1,10 @@
+# The size of a function and of a signature (docs/style.md, "A function's
+# shape"): clippy's defaults, written down. A member's own clippy.toml
+# repeats them (doc_check's lint_config.rs).
+too-many-lines-threshold = 100
+too-many-arguments-threshold = 7
+type-complexity-threshold = 250
+
 # Spawning belongs to rustflow's executor and to an all-GPU step's fan-out:
 # core/gpu/src/flow/fan_out.rs is the module with the allow (docs/programming_model.md, "Capabilities are enforced by
 # lints"). rustflow's executor spawns its own workers, out of clippy's sight;

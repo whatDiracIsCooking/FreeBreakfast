@@ -157,6 +157,10 @@ fn key() -> String {
 /// the first state's set, each state's own RDMs' from its own, each
 /// ordered pair's transition dm1, dm2 and dm3 as handed to the callback)
 /// and Λ, and the direction's report.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one call from its bars' buffers to their downloads, pooled or not"
+)]
 fn product(
     budget: &Budget<'_>,
     gpu: &GpuResources,

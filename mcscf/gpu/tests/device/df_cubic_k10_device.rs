@@ -403,6 +403,10 @@ impl Step<Run> for GroupsS {
 }
 
 /// The harness's case as a plan, budgeted and run.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one plan's inputs, each read into the bus its step shares"
+)]
 fn run() -> Plan<Run> {
     let hessian = json("casscf_hessian.json");
     let cubic = json("casscf_cubic.json");

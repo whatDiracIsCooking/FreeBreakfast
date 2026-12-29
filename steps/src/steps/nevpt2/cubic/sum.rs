@@ -152,6 +152,10 @@ fn eigen(view: CubicView<'_, '_>) -> Result<Option<EigenvalueThird>> {
 ///
 /// # Errors
 /// `InvalidConfig` with a plan without the NEVPT2 cubic's steps.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sum, its terms added in the order its checks and records name them"
+)]
 fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
     let shared = view.shared();
     let x = 3 * shared.dims.n_atom;

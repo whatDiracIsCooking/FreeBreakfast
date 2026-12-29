@@ -814,6 +814,10 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's lifts, each at the roots the one before was built from"
+    )]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Golden>, Self>,

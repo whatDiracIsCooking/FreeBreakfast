@@ -105,6 +105,10 @@ impl Lagrangian {
         clippy::too_many_arguments,
         reason = "the guard, the scratch, the manager, the orbitals, the density, the Lagrangian and its work arrays"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Λ's projections, P⁰ and its congruence, over tenants each stage overwrites"
+    )]
     pub fn run<C: DeviceSlice<f64>>(
         self,
         held: &mut Held<'_>,

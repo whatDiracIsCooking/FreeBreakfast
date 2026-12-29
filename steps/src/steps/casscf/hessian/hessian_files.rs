@@ -71,6 +71,10 @@ const Z_G_X: &str = "casscf_roots_z_rhs.npy";
 
 /// The step's files (the module doc's "Its files"), none where `[casscf]`
 /// names no space, which setup refuses first.
+#[expect(
+    clippy::too_many_lines,
+    reason = "a table of the step's files, one entry a file with its shape and its home"
+)]
 pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<DfHessianOutput>> {
     let casscf = config.options::<CasscfStep>();
     let Ok(space) = casscf.space(config, dims) else {
@@ -258,6 +262,10 @@ const RECORD: &str = "casscf_hessian_response.json";
 
 /// `casscf_hessian_response`'s files (its module's "Its files"), none
 /// where `[casscf]` names no space, which setup refuses first.
+#[expect(
+    clippy::too_many_lines,
+    reason = "a table of the step's files, one entry a file with its shape and its home"
+)]
 pub(super) fn response_files(
     config: &Config,
     dims: &Dims,

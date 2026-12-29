@@ -249,6 +249,10 @@ impl Step<Run<ProbeOutput, Case>> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's forward and adjoint calls in the order its buffers are written"
+    )]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, Run<ProbeOutput, Case>, Self>,

@@ -245,6 +245,10 @@ pub(crate) type Slice = (usize, &'static [Row], &'static str, f64);
 
 impl Intermediate {
     /// Its rows, the C++'s calls in order.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a table, one row a call, in the order the calls run"
+    )]
     pub(crate) fn rows(self) -> &'static [Row] {
         match self {
             Hdm1 => &[("ij->ij", &[Delta], 2.0), ("ji->ij", &[Dm1], -1.0)],
@@ -1343,6 +1347,10 @@ fn block_at(g: &[(u8, usize)], looped: &[u8], at: &[usize]) -> Block {
     reason = "the lowering's bookkeeping, a few letters and extents a term, never an array's elements"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one lowering, whose traces and products take their caps and slots from the same counters"
+)]
 fn lower(spec: &str, dims: &[&[usize]], out_dims: &[usize]) -> Result<Lowered> {
     let fail = |why: String| Error::config(format!("einsum {spec}: {why}"));
     let (ins, out) = terms(spec)?;

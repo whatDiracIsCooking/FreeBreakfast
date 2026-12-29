@@ -1135,6 +1135,10 @@ fn off(a: &[f64], b: &[f64], magnitude: bool) -> f64 {
 }
 
 /// Every case's checks (the module's list).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the module's list of checks, in its order, over the one run"
+)]
 fn check(plan: &Plan<Run>) {
     let s = &plan.bus().shared;
     let r = &s.reference;

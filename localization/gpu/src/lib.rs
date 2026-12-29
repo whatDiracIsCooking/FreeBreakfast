@@ -261,6 +261,10 @@ where
 #[requires(le!(block.n * block.m, c_host.len()), "localize_over: c_host holds n × m")]
 #[requires(le!(block.n * block.m, block.c.len()), "localize_over: c holds n × m")]
 #[requires(le!(block.m, block.epsilon.len()), "localize_over: epsilon holds m")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one block's populations, sweeps, sort and rotation, over tenants each stage hands on"
+)]
 pub fn localize_over<S, I, D>(
     gpu: &GpuResources,
     basis: &BasisSet,

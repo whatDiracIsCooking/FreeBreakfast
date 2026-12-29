@@ -193,6 +193,10 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         on.bytes(EriS, device, pinned);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe step's one budget pass: every part of the body sized and built in the order the step runs them"
+    )]
     fn mem_budget(s: &Shared<Extra>, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let e = &s.extra;
         let f = s.functional();

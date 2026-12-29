@@ -151,6 +151,10 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "both checks of each class, over the same point and directions"
+)]
 fn every_class_tangent_is_the_difference_and_its_adjoint_the_transpose() {
     let ledger = ledger();
     let budget = ledger.budget("test");

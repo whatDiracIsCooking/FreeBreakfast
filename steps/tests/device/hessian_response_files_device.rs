@@ -85,6 +85,10 @@ fn file_holds(run: &Run, file: &str, shape: &[usize], data: &[f64]) {
 /// octupole's response term, is refused at a dry setup.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every load reads the files the first run wrote, so they are one chain"
+)]
 // FULL CHAIN: a round trip, which runs the chain to write its files.
 /// Slow: `hessian_files_device.rs`' `waters_hessian_round_trips_through_its_files` is its fast representative.
 fn waters_loaded_hessian_response_gives_the_same_hessian() {

@@ -1760,6 +1760,10 @@ fn trans_rdm3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vector(
 /// dm3 linear in each: rounding alone, 1e-10 of `Σ |bar| |tensor|`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the folded and the full walks on one set of seeded inputs, then each check between them"
+)]
 fn the_folded_adjoints_match_the_full_walk() {
     let ledger = ledger();
     let budget = ledger.budget("test");

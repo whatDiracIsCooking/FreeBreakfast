@@ -467,6 +467,10 @@ impl ResidualPhase {
         clippy::too_many_arguments,
         reason = "the phase's operands and buffers"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one operation list over one set of slots: each term reads the intermediates before it"
+    )]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),

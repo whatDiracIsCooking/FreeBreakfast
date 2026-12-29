@@ -173,6 +173,10 @@ fn hessian(entry: &Value, scheme: Scheme, quantity: Quantity, block: &[usize]) -
 }
 
 /// The case `name`, read from [`path`].
+#[expect(
+    clippy::too_many_lines,
+    reason = "one manifest's fields read into one record, in the file's order"
+)]
 pub fn read(name: &str) -> Case {
     let text = std::fs::read_to_string(path(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
     let doc: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"));

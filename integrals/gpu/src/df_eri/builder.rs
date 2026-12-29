@@ -376,6 +376,10 @@ type Staging<'l> = (
     clippy::type_complexity,
     reason = "the fp32 copy's rows, spelled out beside B's"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ring's life: its staging, its launches and its last cast share the buffers and streams"
+)]
 fn ring<'l>(
     records: &Records<'_>,
     (gpu, l): (&GpuResources, &DeviceBuf<f64>),

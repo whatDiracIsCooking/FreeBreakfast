@@ -36,7 +36,8 @@
 //!   solver call repeats its size query.
 //! - `tests/lint_config.rs`: the clippy bans the rules lean on are
 //!   configured, in `clippy.toml`, `steps/clippy.toml` and
-//!   `integrals/gpu/clippy.toml`.
+//!   `integrals/gpu/clippy.toml`, and every one states the same shape
+//!   thresholds.
 //! - `tests/panic_profile.rs`: the release profile alone aborts on a panic.
 //! - `tests/doc_lists.rs`: the docs' lists of what the tree holds are the
 //!   tree's: the kernel libraries' ABI versions and functions in
@@ -75,6 +76,9 @@
 //! - `tests/step_file_length.rs`: a file under `steps/src/steps/` is at
 //!   most 400 lines, its test module not counted, or within its listed
 //!   ceiling, a list that only shrinks.
+//! - `tests/shape_ceilings.rs`: each member's suppressions of the three
+//!   shape lints and its tuple-packed parameters are at their listed
+//!   counts, a table that only shrinks.
 //! - `tests/copied_helpers.rs`: no free function of the non-test code has
 //!   the name and signature of one in another file, but today's listed
 //!   copies, a list that only shrinks.

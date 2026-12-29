@@ -222,6 +222,10 @@ fn config_of(beta: f64, root: usize, output: &Path, (files, load): (bool, bool))
 /// through z against the file's, element by element, then its Hessian
 /// along the file's directions; root 0's at β = 3 then its files' round
 /// trip.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run's gradient, Hessian and field columns against one file"
+)]
 // FULL CHAIN: a warm start: the CASSCF starts from the file's orbitals
 // and CI, the start the reference took.
 fn root_matches_the_reference(beta: f64, root: usize) {
@@ -727,6 +731,10 @@ const QD_REFERENCE: &str = "dw_qd_nevpt2/dw_casscf_root_gradients.json";
 /// doc's). Slow.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every root's check over the one run, which is the case's whole cost"
+)]
 // FULL CHAIN: the CASSCF at β = 3 is converged from its SCF as the
 // reference's was, and this slow case is its one reader.
 fn beside_a_qd_nevpt2_at_beta_3_each_roots_derivative_is_the_energies_difference() {

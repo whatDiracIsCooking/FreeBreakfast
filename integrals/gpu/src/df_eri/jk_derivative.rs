@@ -654,6 +654,10 @@ fn run_fits(
 /// of its group, whose regions every other GPU carves its own at, and
 /// `per_run` the call's run, which sizes the host end of what crosses.
 #[expect(clippy::type_complexity, reason = "the pass's reads and the shares")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one block's fit across the GPUs: every stage waits on the streams the last one forked"
+)]
 fn fit_block(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],

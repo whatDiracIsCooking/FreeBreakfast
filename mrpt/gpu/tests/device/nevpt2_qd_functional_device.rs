@@ -1340,6 +1340,10 @@ impl Step<Run> for Probe {
         Placement::AllGpus
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one layout: each call's scratch is the largest of the arms sized before it"
+    )]
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let r = &s.reference;
         let (n, m, a, q) = (s.dims.n_ao, r.n_mo, r.n_act, s.dims.n_aux);

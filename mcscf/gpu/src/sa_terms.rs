@@ -1510,6 +1510,10 @@ impl Tenants<'_> {
         reason = "the manager's passes, the walk and the CI, the two parts, the integrals, the fit, the point, the active space, z and out"
     )]
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the pieces of L_xy added into one matrix, each reusing the tenants of the piece before"
+    )]
     pub fn lxy(
         &mut self,
         manager: &EriManager,

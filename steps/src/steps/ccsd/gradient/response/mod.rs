@@ -191,6 +191,10 @@ impl Step<MainBus> for CcsdResponseStep {
     /// # Errors
     /// The solve's: `MaxIterationsExceeded`, and `Divergence` for an
     /// unstable reference; the manager's, a gemm's or a copy's failure.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the step's stages over one lease: ℓ, the Z-vector's sweeps, then the densities from z"
+    )]
     fn compute(
         out: &mut CcsdResponseOutput,
         view: &View<'_, MainBus, Self>,

@@ -253,6 +253,10 @@ impl DensityPhase {
     /// g1's tangent's: each batch's share of it into its task, as
     /// [`densities`](DensityPhase::densities)' with `h`, `d` none.
     #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the slots and their twins are cut in one order, and every batch's list names them all"
+    )]
     pub(super) fn twins<S, L>(
         &self,
         (k, n_gpus): (usize, usize),

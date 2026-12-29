@@ -107,6 +107,10 @@ fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
 /// centres' term is a sum over the cells whatever their cut. Then, for each
 /// element of the `(3 n_atom)ⁿ` sum, the largest of the `3ⁿ` centres' terms
 /// it is the sum of.
+#[expect(
+    clippy::too_many_lines,
+    reason = "both kernels' records built once, then each centre's terms read against them"
+)]
 pub fn centres(basis: &BasisSet, aux: &BasisSet, gamma: &[f64]) -> [Centres; 2] {
     check_library().expect("the library is the bindings'");
     let ledger = testing::ledger(&[0]).unwrap();

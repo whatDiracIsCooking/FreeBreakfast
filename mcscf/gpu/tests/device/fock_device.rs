@@ -469,6 +469,10 @@ impl Step<Run> for Probe {
 
 /// The module's formulas at `point`, summed on the host from B's packed
 /// rows `b`, with `B_Q,pq = (Cᵀ B_Q C)_pq` over every orbital.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the host reference as the module's formulas read, over one transformed B"
+)]
 fn host_fock(dims: &EriDims, basis: &BasisSet, b: &[f64], r: &Reference, point: &Point) -> Got {
     let (n, q, n_col) = (dims.n_ao, dims.n_aux, dims.n_col);
     let (m, nc, a) = (r.n_mo, r.n_core, r.n_act);

@@ -86,6 +86,10 @@ impl EriManager {
         clippy::too_many_arguments,
         reason = "the pass's guards, bases, orbitals, store, buffers and term"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "E1's terms in the order they share the staging, each into the same tensor"
+    )]
     pub fn rhf_cubic_e1(
         &self,
         dims: &EriDims,

@@ -139,6 +139,10 @@ impl Spans {
     /// [`sa_terms::Spans::new`]'s, [`zeta_terms::Spans::new`]'s,
     /// [`xx::Spans::new`]'s, [`third::Spans::new`]'s, [`xxl::Spans::new`]'s,
     /// [`xx_r::Spans::new`]'s and [`k0::Spans::new`]'s.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one layout: every span's length is read off the same dimensions, in the order they lie"
+    )]
     pub fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),

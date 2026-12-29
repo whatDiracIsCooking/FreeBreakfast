@@ -82,6 +82,10 @@ impl<'a, 'l> Sigma<'a, 'l> {
     /// A phase's, a copy's or a contraction's failure.
     #[debug_requires(eq!(self.t2.len(), self.cut.l2()), "t2 is o × o × v × v")]
     #[debug_requires(eq!(rings.len(), self.n), "a ring stream a GPU")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the intermediates every sigma reads, formed in the one order their shared scratch allows"
+    )]
     pub fn start(&mut self, held: &mut Held<'_>, rings: &[&ForkStream]) -> Status {
         let (c, p, n, t2) = (self.cut, self.p, self.n, self.t2);
         let (l2, at) = (c.l2(), up_at(&c));

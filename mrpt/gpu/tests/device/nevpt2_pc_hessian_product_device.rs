@@ -621,6 +621,10 @@ fn pairing(got: &Got, (a, b): (usize, usize), (m2, qm2, dim): (usize, usize, usi
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every acceptance line over the one run, which is the case's whole cost"
+)]
 fn pcs_product_is_the_difference_of_its_adjoint_and_symmetric() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

@@ -133,6 +133,10 @@ impl Eval {
 
 /// `pc_cubic_product` along `d` at `at`, or with `hessian`
 /// `pc_hessian_product`'s, `at`'s root of unit norm.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one call from its layout to its downloads, for either product"
+)]
 fn evaluate(at: &Point, d: &Point, hessian: bool) -> Eval {
     let heap = ledger();
     let budget = heap.budget("test");

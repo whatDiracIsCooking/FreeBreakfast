@@ -372,6 +372,10 @@ fn issue_bars(x: &Inputs) -> (f64, f64) {
 /// gathered result and a seeded ladder is then `Ω^lad + Ŝ + Ŝᵀ` exactly.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every placement against the one host reference and the one widest run"
+)]
 fn every_placements_residual_matches_the_hosts_dense_terms() {
     let (q, o, v) = DIMS;
     let x = inputs();
@@ -710,6 +714,10 @@ fn the_starts_energy_is_the_pair_phases() {
 /// a few more.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "four quantities of one seeded update, each checked at the amplitudes the first one made"
+)]
 fn the_update_u_phi_and_the_energy_match_the_hosts() {
     let (q, o, v) = DIMS;
     let x = inputs();

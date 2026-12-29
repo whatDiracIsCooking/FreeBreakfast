@@ -2768,6 +2768,10 @@ fn third_budget(s: &Shared, budget: &Budget<'_>) -> Result<ZThird> {
 /// Group k = 3 with [`ZS`]'s z of [`BODY_ROOT`]'s mix at the converged
 /// weights: at root I's density or, given `rho`, at the roots' at those
 /// weights, F\[I^(x)\] of it `moved`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the call's operands and its tenants, named once for the two densities it runs at"
+)]
 fn z_third(
     out: &mut ZThird,
     (s, eri, z): (&Shared, &Eri, &Roots),
@@ -3135,6 +3139,10 @@ pub(crate) fn paths_on(at: At<'_>, beta: f64) -> Plan<Run> {
 
 /// The plan at `at` and `beta`, [`ZxS`] at `cubic`'s weighting, at a
 /// harness's point when `harness` is set, then `past`'s steps.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one plan's inputs, each read into the bus the steps after share"
+)]
 fn run(
     at: At<'_>,
     beta: f64,

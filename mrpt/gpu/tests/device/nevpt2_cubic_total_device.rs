@@ -1408,6 +1408,10 @@ fn writes_the_difference_references() {
 }
 
 /// The generator over `set`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the generator's refusals, then its files and the manifest that records them"
+)]
 pub(crate) fn writes_the_difference_references_of(set: &Set) {
     if !fd::writing() {
         return;

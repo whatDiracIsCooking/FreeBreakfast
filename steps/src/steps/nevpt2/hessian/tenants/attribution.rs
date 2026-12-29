@@ -72,6 +72,10 @@ fn spans<T, const N: usize>(names: [&'static str; N], s: &[Span<T>; N]) -> [Row;
 }
 
 /// `t`'s rows, in the order `layout` lays them out.
+#[expect(
+    clippy::too_many_lines,
+    reason = "a table, one row a tenant, in the order layout lays them"
+)]
 fn rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
     let m = &t.measured.composites;
     let both = |name, c: Composite| {

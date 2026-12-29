@@ -1254,6 +1254,10 @@ where
         reason = "the class, its walk, its floor or its ket, its bras, and its tenants"
     )]
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one class's intermediates, solve and walk, whose spans depend on the entry's kind"
+    )]
     fn class(
         &mut self,
         class: Class,
@@ -1579,6 +1583,10 @@ where
         reason = "the class, its matrices, its cut, K's diagonal and its tenants"
     )]
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one metric solve in place: every step overwrites the matrix the step before left"
+    )]
     pub(crate) fn solve_class_dressed<'m>(
         &mut self,
         class: Class,
@@ -2034,6 +2042,10 @@ pub(crate) fn finish_over(
 /// read `D + σ(D)`, and `c σ(D) g_tk²` (Sijr's and Srsi's
 /// `σ(D) (2 g_tk² − g_tk g_t′k)`) is added into the shift's sum.
 #[expect(clippy::too_many_arguments, reason = "finish_over's, and the shift")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop nest over a class's tuples and modes, whose sums accumulate together"
+)]
 pub(crate) fn finish_shifted(
     counts: &Counts,
     (ec, ev): (&[f64], &[f64]),

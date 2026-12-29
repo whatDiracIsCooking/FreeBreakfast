@@ -262,10 +262,10 @@ impl Step<MainBus> for Mp2ResponseStep {
     /// are read once after the last enqueue.
     ///
     /// # Errors
-    /// The solve's (`Cphf`'s system's):
-    /// `MaxIterationsExceeded`, and `Divergence` for an unstable
-    /// reference; the manager's, [`relaxed_densities`]', a gemm's or a
-    /// copy's failure; the wrapper names the step.
+    /// The solve's (`Cphf`'s system's): `MaxIterationsExceeded`, and
+    /// `Divergence` for an unstable reference; the manager's,
+    /// [`relaxed_densities`]', a gemm's or a copy's failure; the wrapper names the step.
+    #[expect(clippy::too_many_lines, reason = "its stages share one lease")]
     fn compute(
         out: &mut Mp2ResponseOutput,
         view: &View<'_, MainBus, Self>,

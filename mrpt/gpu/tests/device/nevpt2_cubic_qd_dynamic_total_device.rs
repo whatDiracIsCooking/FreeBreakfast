@@ -597,6 +597,10 @@ fn agreement((x, xb): &(Vec<f64>, Vec<f64>), (y, yb): &(Vec<f64>, Vec<f64>)) -> 
 /// The row (e, e, v) (the module's doc) after the committed two under each
 /// contraction, refused off a ratio, off check (a) or with the W‴ term
 /// within ten bars, and the manifest again with it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the row's refusals, then the row and the manifest that records it"
+)]
 fn append_row(p: &Point) {
     let manifest = Manifest::read(SET);
     // Every input but the couplings' manifest, whose own row is newer than

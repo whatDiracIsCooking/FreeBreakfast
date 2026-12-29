@@ -364,6 +364,10 @@ pub(crate) fn generate(prefix: &str, p: &Point) {
 
 /// [`generate`] over `over`: a step whose corners pass its reach is
 /// skipped.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the generator's refusals and steps, then its files and the manifest that records them"
+)]
 pub(crate) fn generate_over(prefix: &str, p: &Point, over: &Over) {
     let set = format!("{prefix}couplings");
     let dirs = (over.directions)(p);

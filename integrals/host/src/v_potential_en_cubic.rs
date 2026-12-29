@@ -309,6 +309,10 @@ pub fn potential_en_cubic(basis: &BasisSet, charges: &[PointCharge], m: &[f64]) 
     eq!(Some(out.len()), (3 * basis.natoms() as usize).checked_pow(3)),
     "out is (3 n_atom)³"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop nest over the shell pairs, whose innermost sums read every level's factors"
+)]
 pub fn potential_en_cubic_into(
     basis: &BasisSet,
     charges: &[PointCharge],

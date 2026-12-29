@@ -706,6 +706,10 @@ fn eigenvalues(mut a: Vec<f64>, n: usize) -> Vec<f64> {
 /// under [`RIGID_BAR`] of the bend's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run's frequencies and rigid motions, from the same mass-weighted Hessian"
+)]
 fn waters_frequencies_at_its_minimum_match_pyscfs() {
     let json: Value =
         serde_json::from_str(&std::fs::read_to_string(common::data("frequencies.json")).unwrap())
@@ -1172,6 +1176,10 @@ const CARRY_BAR: f64 = 1e-10;
 ///   stacks exactly.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every identity of the one run's matrix, over the same orbitals and bars"
+)]
 fn the_first_order_fock_matrix_meets_the_cphf_and_sums_to_zero_over_the_atoms() {
     let dir = common::fresh_output("hessian_device_first_order");
     let mut config = common::loaded(fixture(&case("h2o")), "[hessian]\n");

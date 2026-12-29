@@ -410,6 +410,10 @@ impl Step<Run> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the gradient's phases in the order they run, each on the outputs of the one before"
+    )]
     fn compute(
         out: &mut Found,
         view: &View<'_, Run, Self>,

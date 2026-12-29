@@ -443,6 +443,10 @@ fn the_responses_and_the_parts_at_the_harness_point_are_its_arrays_sc_and_pc() {
 }
 
 /// The SC responses' half of check (a) (the module's doc).
+#[expect(
+    clippy::too_many_lines,
+    reason = "every response of the one run against its array, over the same index maps"
+)]
 fn the_responses_are_its_arrays(
     out: &fb_steps::Nevpt2CubicResponseOutput,
     q: &[Vec<f64>],

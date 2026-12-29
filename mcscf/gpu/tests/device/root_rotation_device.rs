@@ -792,6 +792,10 @@ fn gap(what: &str, got: &[f64], want: &[f64], bar: f64) -> f64 {
 /// Slow: `casscf_hessian_roots_device.rs`' `an_equal_pairs_root_matches_the_fixture` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every check over the one run, which is the case's whole cost"
+)]
 fn the_eliminated_pairs_term_is_the_fixtures() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");

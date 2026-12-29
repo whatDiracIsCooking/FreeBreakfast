@@ -330,6 +330,10 @@ impl EriManager {
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the carve, the copies, the pass and the sums in order, over one set of tenants"
+    )]
     pub fn cubic(
         &self,
         dims: &EriDims,

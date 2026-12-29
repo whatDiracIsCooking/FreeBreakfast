@@ -181,6 +181,10 @@ impl Element for f32 {
 /// batch, on its stream, and every gather on it reads them
 /// ([`GatherTables`]).
 #[expect(clippy::too_many_arguments, reason = "a manager's inner task")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ring's life: its tables, its turns and its halved sums share the buffers and streams"
+)]
 pub(crate) fn gpu_pass<T: Element>(
     d: &EriDims,
     basis: &BasisSet,
@@ -675,6 +679,10 @@ fn contract(
 /// ([`fb_recipes::axpy`]), so a sum is fp64 and an fp32 sum spans one
 /// batch at most. `dms` gives each density's kind and columns.
 #[expect(clippy::too_many_arguments, reason = "a pass's inner task")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the shared and the separate factors' arms of one contraction, over the same batch's slots"
+)]
 fn contract32(
     gpu: &GpuResources,
     n: usize,

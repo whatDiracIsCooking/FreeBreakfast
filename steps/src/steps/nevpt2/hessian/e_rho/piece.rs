@@ -24,6 +24,10 @@ impl ERho<'_, '_> {
     ///
     /// # Errors
     /// [`Self::places`]'.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one operator built and applied at the piece's weights, over tenants each stage overwrites"
+    )]
     pub(super) fn piece(
         &mut self,
         (manager, shared): (&EriManager, &Shared),

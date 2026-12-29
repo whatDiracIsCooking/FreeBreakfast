@@ -176,6 +176,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     /// or the last and the edge, under 1e-8 Eh), z^c's (`Numerical` for a
     /// near-degenerate inactive pair), the Z-vector's past its tolerance
     /// and the gate's, when on, `Numerical` naming the block past 1e-8.
+    #[expect(clippy::too_many_lines, reason = "its stages share one lease")]
     fn compute(
         out: &mut Nevpt2ResponseOutput,
         view: &View<'_, MainBus, Self>,

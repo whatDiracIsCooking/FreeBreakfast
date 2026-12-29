@@ -369,6 +369,10 @@ impl Trah<'_> {
         eq!(gradient.len(), self.variables) && eq!(diagonal.into().len(), self.variables),
         "the gradient and the preconditioner's tail hold every variable"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one macro-iteration: the augmented system's upload, its solve and the step cut from it"
+    )]
     pub fn solve<'p>(
         &mut self,
         held: &mut Held<'_>,

@@ -140,6 +140,10 @@ impl Step<Run> for Probe {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the probe's starts, each built from the first one's vectors"
+    )]
     fn compute(
         out: &mut Solved,
         view: &View<'_, Run, Self>,

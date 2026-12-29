@@ -196,6 +196,10 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         on.bytes(EriS, device, pinned);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one layout: the body's spans follow the skeleton's, whose lengths they need"
+    )]
     fn mem_budget(s: &Shared<Extra>, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let f = s.functional();
         let w = &s.water;

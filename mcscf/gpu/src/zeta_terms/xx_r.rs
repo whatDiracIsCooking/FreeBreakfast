@@ -225,6 +225,10 @@ impl Tenants<'_> {
         reason = "the manager's passes, k1's tenants, the point, the roots, the integrals, ζ and the columns, and where the blocks go"
     )]
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the three blocks share each column's half-transforms, formed once in the one walk"
+    )]
     pub fn blocks(
         &mut self,
         manager: &EriManager,

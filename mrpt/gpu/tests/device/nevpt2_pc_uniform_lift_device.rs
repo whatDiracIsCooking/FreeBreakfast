@@ -552,6 +552,10 @@ fn the_doublets_spin_null_modes_do_not_lift() {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the two lifts on one card and one fixture, then every comparison between them"
+)]
 fn at_one_root_it_is_class_lift() {
     let name = "h2co_ccpvdz_sa2";
     with_case(name, |budget, gpu, sets, case| {

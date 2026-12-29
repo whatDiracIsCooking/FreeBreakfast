@@ -711,6 +711,10 @@ fn writes_the_difference_references() {
 /// The case against its committed reference: the guard, slice z against
 /// the difference, the symmetry, and the fused and split passes and the
 /// Hessian beside.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the case's checks over one run's tensors and one set of rounding bounds"
+)]
 fn check(case: &Case, key: &str) {
     let reference = fd::read(TEST, &taken(), key);
     let m = &case.molecule;

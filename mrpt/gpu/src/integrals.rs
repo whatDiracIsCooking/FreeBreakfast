@@ -1862,6 +1862,10 @@ pub fn slab_adjoint(
 /// the axes, `x` in `range`.
 #[expect(clippy::too_many_arguments, reason = "slab_adjoint's")]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the extents the two gemms trust, then the one loop nest that calls them"
+)]
 fn reverse(
     gpu: &GpuResources,
     counts: &Counts,

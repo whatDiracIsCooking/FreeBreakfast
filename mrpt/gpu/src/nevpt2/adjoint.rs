@@ -1610,6 +1610,10 @@ fn diagonal_onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under one row of Λ; a
 /// permute's, a read's or a copy's failure.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the diagonal blocks, then the cross ones, over the same device pair and streams"
+)]
 pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     lambda: &mut LambdaRows<'_>,
@@ -3093,6 +3097,10 @@ pub(super) fn lent<H: DerefMut<Target = [f64]>>(b: &Option<H>, len: usize) -> Re
     reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the forward and the walk backwards over one frame, whose tenants each builder hands on"
+)]
 fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,

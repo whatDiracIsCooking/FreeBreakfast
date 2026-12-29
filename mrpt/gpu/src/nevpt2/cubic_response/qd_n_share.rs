@@ -85,6 +85,10 @@ pub struct QdNShare {
     reason = "b^A and the roots' small overlaps are held on the host"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one coordinate's share through the same slots, each line of the equation reading the last"
+)]
 pub fn qd_n_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,

@@ -186,6 +186,10 @@ fn the_doublets_sc_qd_states_cubic_is_its_directional_total() {
 
 /// The state and check (a) of `set` under `contraction`,
 /// `<set>_total.json`'s record of that tag; the sum over the atoms.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run's state and total against one record, which names the bars of both"
+)]
 fn check_a(set: &str, contraction: &str) -> f64 {
     let case = case(set, contraction);
     let config = config(&case, set, contraction);

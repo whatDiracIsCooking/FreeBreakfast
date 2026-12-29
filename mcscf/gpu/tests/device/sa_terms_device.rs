@@ -772,6 +772,10 @@ fn field(s: &Shared, c: &[f64]) -> Vec<f64> {
 }
 
 /// The plan on gpu0, budgeted and run.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one plan's inputs, each read into the bus its step shares"
+)]
 fn run(every_pair: bool, averages: &[&str]) -> Plan<Run> {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("casscf_hessian.json")).expect("the fixture"),

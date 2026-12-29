@@ -181,6 +181,10 @@ fn pack(
     out
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture's fields read into one record, in the file's order"
+)]
 fn reference() -> Reference {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("casscf_hessian.json")).expect("the fixture"),

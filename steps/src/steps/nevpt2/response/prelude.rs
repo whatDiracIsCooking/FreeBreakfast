@@ -110,6 +110,10 @@ pub(super) fn parity(shared: &Shared, sets: &(StringSet, StringSet)) -> Parity {
     clippy::type_complexity,
     reason = "the orbitals and their counts, then the roots, as compute holds them"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the point's builds in the order their shared scratch allows, each reading the last one's"
+)]
 pub(in crate::steps) fn prelude<'l, R>(
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,

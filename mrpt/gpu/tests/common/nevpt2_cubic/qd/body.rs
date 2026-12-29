@@ -1257,6 +1257,10 @@ pub fn k3_at(p: &Point, qd: &Qd) -> Vec<f64> {
 
 /// Check (a) and the identity (the module's doc) at `p` under the
 /// contraction `k`, its fixtures' prefix `at`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the module's checks over the one body, each reading the parts the first one read"
+)]
 pub fn check(p: &Point, at: &str, k: usize) {
     let start = Instant::now();
     let n = p.coordinates();

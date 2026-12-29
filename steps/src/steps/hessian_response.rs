@@ -898,6 +898,10 @@ pub(crate) fn side<'s>(streams: &'s StepStreams, step: &str) -> Result<&'s ForkS
 impl Entry for HessianResponseStep {
     type Options = options::HessianResponseTable;
     const TABLE: &'static str = "scf.response";
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a table of the step's files, one entry a file with its shape and its home"
+    )]
     fn files(config: &Config, dims: &Dims) -> Vec<File<HessianResponseOutput>> {
         type O = HessianResponseOutput;
         type Kept = Option<fn(&O) -> bool>;

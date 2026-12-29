@@ -993,6 +993,10 @@ pub(super) fn partner_scores<
     reason = "the direction's tables and its population scale, and the rows, as the walk reads them"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one row a class, its tables and its scores formed in the same scratch"
+)]
 pub(super) fn partner_scores_into<
     D: DeviceSlice<f64>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -1332,6 +1336,10 @@ pub(super) fn rungs_into<
     reason = "the multipliers and the reads' tangents, a double a perturber, as the reverse's own finish"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line's stencil: the base point's reads serve every shifted pass after it"
+)]
 fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
@@ -2032,6 +2040,10 @@ mod tests {
     /// in the one order: any difference is a bug, not rounding.
     #[test]
     #[ignore = "tier 4: needs a GPU"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each stage's two forms along one line, a stage reading the rows of the one before"
+    )]
     fn the_rows_forms_are_the_vec_forms_to_the_bit() {
         fb_core_gpu::check_library().unwrap();
         fb_recipes::check_library().unwrap();

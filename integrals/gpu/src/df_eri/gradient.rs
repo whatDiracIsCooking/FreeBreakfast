@@ -1905,6 +1905,10 @@ impl EriManager {
         reason = "each density's store of two parts and its pairs"
     )]
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each launch's run of densities is carved, passed and summed over one set of tenants"
+    )]
     pub fn three_center_run(
         &self,
         dims: &EriDims,
@@ -2163,6 +2167,10 @@ impl EriManager {
         "each part of the store is a store a weight, of its part of the partner's shape"
     )]
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "every store's columns and sums go through one set of tenants, in GPU order"
+    )]
     pub fn fit(
         &self,
         dims: &EriDims,

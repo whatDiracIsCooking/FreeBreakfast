@@ -120,6 +120,10 @@ fn sum_splits(x3: usize, t: &[f64]) -> Vec<f64> {
 /// Hessian's contractions along each first-order weight, and no lock.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "both terms of the one run, each rebuilt from the same orbitals and weights"
+)]
 fn the_skew_waters_one_electron_cubic_terms_match_their_definitions() {
     let (plan, times) = executed(|_| {});
     let step = times

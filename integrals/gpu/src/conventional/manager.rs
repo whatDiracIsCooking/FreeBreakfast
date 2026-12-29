@@ -365,6 +365,10 @@ impl ConventionalManager {
         "the screen's threshold is a finite number at least 0"
     )]
     #[debug_requires(le!(1, products.1), "a product of a sum at least")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the manager's claims in the order the budget takes them, each sized by the counts before"
+    )]
     pub fn new(
         dims: &EriDims,
         basis: &BasisSet,

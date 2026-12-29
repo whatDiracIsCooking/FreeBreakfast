@@ -186,6 +186,10 @@ fn same_dependents(
 /// one, as `core/host` and `core/gpu`) fail when their link footprints,
 /// `unsafe` statuses and dependents over every edge and over normal edges
 /// all agree, whatever their entries claim.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per reason a member may claim, then the pairs, into one list of failures"
+)]
 fn check_reasons(
     g: &Graph,
     reasons: &[(&str, Reason)],

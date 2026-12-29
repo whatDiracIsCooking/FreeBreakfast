@@ -164,6 +164,10 @@ struct Swap {
 /// label swaps (the module's equations; Si's and Sr's PC order (p, q, s)
 /// is the oracle's (u, t, v), Sir's tuples PC's (r, i), Sijr's (r, j, i),
 /// Srsi's (r, s, i), Sijrs's (i, r, j, s)), the first `count` of the two.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the module's table of label swaps, one arm a class pair"
+)]
 fn swaps(pair: TaPair, c: &Counts) -> (Block, [Swap; 2], usize) {
     let (n, nc, nv) = (c.act, c.core, c.virt);
     let sir = [nv, nc, 2 * n, n];
@@ -406,6 +410,10 @@ pub fn sigma_ta_scratch(
     reason = "the pair, its way, the metric, two bases, the amplitudes, σ and the scratch"
 )]
 #[track_caller]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one coupling's blocks laid once, then one arm a class pair over them"
+)]
 pub fn sigma_ta(
     gpu: &GpuResources,
     inputs: &Inputs<'_>,
