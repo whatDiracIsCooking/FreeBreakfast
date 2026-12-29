@@ -580,7 +580,7 @@ pub struct RelaxedHessian<'a, 't> {
     sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
     energies: &'a [f64],
     /// The weights H̃ was built at, which name its rotating pairs.
-    pub(crate) weights: &'a [f64],
+    pub weights: &'a [f64],
     /// The weights its products are at ([`RelaxedHessian::at_weights`]),
     /// `weights` unless the caller asks for others.
     at: &'a [f64],
@@ -764,11 +764,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
     ///
     /// # Errors
     /// The launch's failure.
-    pub(crate) fn ci_diagonal(
-        &self,
-        gpu: &GpuResources,
-        into: &mut impl DeviceSliceMut<f64>,
-    ) -> Status {
+    pub fn ci_diagonal(&self, gpu: &GpuResources, into: &mut impl DeviceSliceMut<f64>) -> Status {
         self.sigma.diagonal(gpu, self.sets.0, self.sets.1, into)
     }
 

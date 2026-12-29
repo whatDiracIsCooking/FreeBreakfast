@@ -1647,7 +1647,7 @@ impl Tenants<'_> {
     /// x^xᵀ T(·, ·, z) x^y by `op`'s [`ThirdDerivative::apply`], `op` the
     /// operator built at z. At a NEVPT2 cubic's first-order multipliers
     /// (Z, z)^C it is λ^C·D_AB g_cas along (κ_nr, c)
-    /// ([`multiplier_z`](crate::nevpt2::cubic::multiplier_z)). The rest of
+    /// (the NEVPT2 cubic's `multiplier_z`). The rest of
     /// the arguments are [`Self::lxy`]'s and [`Self::lxl`]'s.
     ///
     /// # Errors

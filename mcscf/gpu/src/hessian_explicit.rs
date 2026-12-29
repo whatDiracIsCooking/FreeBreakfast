@@ -328,7 +328,7 @@ impl Spans {
         "a run is at least one atom and at most every atom"
     )]
     #[must_use]
-    pub(crate) fn past(
+    pub fn past(
         past: (usize, usize),
         dims: &EriDims,
         n_atom: usize,
