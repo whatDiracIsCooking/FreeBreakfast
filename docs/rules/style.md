@@ -62,6 +62,8 @@ half's table.
 | An item no other crate can reach is `pub(crate)`, never `pub` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `unreachable_pub` |
 | A file's imports are three groups, std, external crates, the crate's own, and one `use` per module | [`style.md`](../style.md), "What is enforced in Rust, and where" | `rustfmt.toml`; `tests/pytest/test_test_py.py::test_the_format_check_runs_on_the_weeklys_pinned_nightly` |
 | The format check, the commit hook's mirror, `devtools/format.sh` and CI's `lint` run rustfmt on one pinned nightly toolchain, the weekly's sanitizers' | [`style.md`](../style.md), "What is enforced in Rust, and where" | `tests/pytest/test_test_py.py::test_the_format_check_runs_on_the_weeklys_pinned_nightly`; `tests/pytest/test_test_py.py::test_a_toolchain_without_rustfmt_fails_the_format_check_and_names_the_fix` |
+| A file does one job, which the first sentence of its module doc names | [`style.md`](../style.md), "A source file's length" | **unenforced** (review: a scan counts lines, not jobs) |
+| A member's `.rs` is at most 1,000 lines outside its test modules, a file of tests 1,500 in all, and a generated `bindings.rs` uncapped, under a ratchet whose ceilings are maxima and whose list only shrinks | [`style.md`](../style.md), "A source file's length" | `doc_check/tests/source_length.rs::a_source_file_is_within_its_cap_or_its_ceiling`; `doc_check/tests/source_length.rs::a_file_one_line_over_its_ceiling_fails`; `doc_check/tests/source_length.rs::the_ceilings_are_in_path_order_one_entry_a_file` |
 
 ## Kernel sources
 
@@ -92,6 +94,7 @@ division) are [`core.md`](core.md)'s, "The GPU layer".
 | A file that breaks one of those rules is one `per-file-ignores` line naming exactly the codes it still breaks; only `experimental/`, and `tests/pytest/` for `ANN`, are ignored as directories | [`style.md`](../style.md), "A function's shape and its annotations" | `tests/pytest/test_ruff_ratchet.py::test_every_per_file_ignore_still_fires`; `tests/pytest/test_ruff_ratchet.py::test_an_entry_is_a_file_with_whole_codes` |
 | The list of those files, and of their codes, only shrinks | [`style.md`](../style.md), "A function's shape and its annotations" | `tests/pytest/test_ruff_ratchet.py::test_the_ignore_list_only_shrinks` |
 | More than seven inputs are a dataclass, and a function fills no caller-supplied list or dict as a second return value | [`style.md`](../style.md), "A function's shape and its annotations" | **unenforced** (review: `PLR0913` counts the parameters, and no lint tells an out-argument from an input) |
+| A `.py` under `devtools/`, `tools/` or `tests/pytest/` is at most 1,000 lines, under a ratchet whose ceilings are maxima and whose list only shrinks | [`style.md`](../style.md), "A Python file's length" | `tests/pytest/test_source_length.py::test_every_python_file_is_within_its_length_ceiling`; `tests/pytest/test_source_length.py::test_a_python_file_one_line_over_its_ceiling_fails` |
 
 ## Shell
 

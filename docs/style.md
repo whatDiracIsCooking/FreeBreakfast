@@ -32,7 +32,7 @@ is how the code reads.
 | No broken intra-doc link, no rustdoc warning | `cargo doc` under `RUSTDOCFLAGS=-D warnings` | none | CI `link-free` |
 | A contract is written once, as a contract, its condition in the value checks | `doc_check/tests/contracts.rs`, `doc_check/tests/test_contracts.rs` | the scans' own lists | CI `link-free` |
 | `unsafe` only where the docs list it, and no debug-only contract on an extent it trusts | `doc_check/tests/unsafe_code.rs`, `doc_check/tests/unsafe_contracts.rs` | [`programming_model.md`](programming_model.md), "Capabilities are enforced by lints" | CI `link-free` |
-| The design docs' rules a scan of the sources holds (an error's one logging site, an `#[ignore]`'s reason, a step's file length) | `doc_check/tests/code_rules.rs`, `doc_check/tests/source_rules.rs`, `doc_check/tests/step_file_length.rs` | each file's header | CI `link-free` |
+| The design docs' rules a scan of the sources holds (an error's one logging site, an `#[ignore]`'s reason, a source file's length) | `doc_check/tests/code_rules.rs`, `doc_check/tests/source_rules.rs`, `doc_check/tests/source_length.rs` | each file's header | CI `link-free` |
 | A function's shape past the limits is only what each member holds today | `doc_check/tests/shape_ceilings.rs` | its `CEILINGS` | CI `link-free` |
 | No history in a comment, in any language here ([`documentation.md`](documentation.md), "What a comment and a page hold") | `doc_check/tests/doc_history.rs` | its `EXEMPT` | CI `link-free` |
 | What `core/` holds is not copied outside it, and a helper is written once | `doc_check/tests/absorbed_copies.rs`, `doc_check/tests/copied_helpers.rs` | the scans' own lists | CI `link-free` |
@@ -313,6 +313,29 @@ check against its reason. `mp2/gpu/tests/mp2_density_device.rs`:
 /// doc).
 const ENERGY_BAR: f64 = 1e-11;
 ```
+
+### A source file's length
+
+**A file does one job, and the first sentence of its module doc names
+it.** A file that needs "and" to say what it is for is two files, and it is
+split along that line: a phase of the method, a kind of term, a type with
+its impls, the tests of one property. The length is the check, since a
+scan can count lines and cannot count jobs:
+
+| File | Cap | Counted |
+| --- | --- | --- |
+| A member's `.rs` | 1,000 lines | all but its `#[cfg(test)]` modules |
+| A file of tests: one under a `tests`, `benches` or `examples` directory, or a test module in a file of its own (`tests.rs`, `*_tests.rs`) | 1,500 lines | the whole file |
+| A step's file, under `steps/src/steps/` ([`step.md`](step.md), "The step's side and the method crate's") | 400 lines | all but its `#[cfg(test)]` modules |
+
+A generated `bindings.rs` has no cap. The check is a ratchet
+(`doc_check/tests/source_length.rs`): a file over its cap today is in
+`CEILINGS`, one line each, with its length as its ceiling, and a new file
+has its cap from birth. A ceiling is a maximum. A listed file passes at or
+under it and fails above it; the PR that brings one to its cap drops its
+line, and the check fails until it does. Anyone may lower a ceiling to the
+file's length, and nobody has to: a PR that shortens a listed file need
+not touch the list. No line is added to it.
 
 ### Lints whose fix is mechanical
 
@@ -717,6 +740,15 @@ and `tests/pytest/` for `ANN` (fixtures and parametrised cases).
 | Layout (88 columns, Python 3.11 syntax) | `ruff format --check` (`devtools/format.sh --check`) | `pyproject.toml` `[tool.ruff]` | commit hook, CI `lint` |
 | Lint: the families of "The lint families, and a suppression's reason", and "A function's shape and its annotations" | `ruff check` | `pyproject.toml` `[tool.ruff.lint]` | commit hook, CI `lint` |
 | Whitespace, line endings, final newline | editor + pre-commit | [`.editorconfig`](../.editorconfig) | commit hook, CI `lint` |
+
+### A Python file's length
+
+**A `.py` under `devtools/`, `tools/` or `tests/pytest/` is at most 1,000
+lines**, every line counted, and is split as a Rust file is
+([A source file's length](#a-source-files-length)): one job a file, the
+module docstring's first sentence naming it. The same ratchet holds it,
+`CEILINGS` in `tests/pytest/test_source_length.py`, a ceiling a maximum
+there too.
 
 ## Shell
 

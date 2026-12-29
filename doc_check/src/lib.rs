@@ -73,9 +73,9 @@
 //!   every committed run directory has its guard.
 //! - `tests/write_address.rs`: no source but the one that defines it
 //!   takes a device end's write address but through `write_address`.
-//! - `tests/step_file_length.rs`: a file under `steps/src/steps/` is at
-//!   most 400 lines, its test module not counted, or within its listed
-//!   ceiling, a list that only shrinks.
+//! - `tests/source_length.rs`: a `.rs` is at most 1,000 lines outside
+//!   its test modules (a file of tests 1,500, a step's 400) or within its
+//!   listed ceiling, a list that only shrinks; a step's file holds one step.
 //! - `tests/shape_ceilings.rs`: each member's suppressions of the three
 //!   shape lints and its tuple-packed parameters are at their listed
 //!   counts, a table that only shrinks.
