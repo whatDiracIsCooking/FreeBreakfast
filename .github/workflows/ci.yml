@@ -16,9 +16,8 @@
 # WHAT THIS FILE DOES NOT COVER, AND WHY
 # ---------------------------------------------------------------------------
 # Nothing here builds the CMake project or runs a device test: that needs
-# clang-23 with libc++'s module manifest, CMake 4.2, Ninja, the CUDA toolkit
-# or ROCm, and a card, which is what docker/Dockerfile.* and a GPU box
-# provide. `cargo-lint` and `link-free` below lint and document every
+# the image's clang, CMake and Ninja, the CUDA toolkit or ROCm, and a card,
+# which is what docker/Dockerfile.* and a GPU box provide. `cargo-lint` and `link-free` below lint and document every
 # member, the crates that link included, under FB_RUST_DOC_ONLY=1, which
 # tells every build.rs that links to link nothing (capi_dir.rs): a check
 # build and rustdoc never link. `link-free` tests the link-free crates; the
@@ -48,11 +47,12 @@ concurrency:
 permissions:
   contents: read
 
-# `lint`, `link-free`, `test (3.11)` and `test (3.13)` are REQUIRED checks in
-# the `main` ruleset (Settings -> Rules), which is what GitHub's native auto-merge waits on
-# (`gh pr merge --auto`). A required check is matched by name: renaming a job or
-# changing the python matrix means editing the ruleset in the same breath, or
-# every PR blocks on a check that never reports.
+# `lint`, `link-free` and `test` are REQUIRED checks in the `main` ruleset
+# (Settings -> Rules), which is what GitHub's native auto-merge waits on
+# (`gh pr merge --auto`). A required check is matched by name: renaming a job,
+# or giving one a matrix (its checks are then `job (value)`), means editing
+# the ruleset in the same breath, or every PR blocks on a check that never
+# reports.
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -87,24 +87,25 @@ jobs:
       # wheel.
       - name: format
         run: uv run devtools/format.sh --check
-      # docs/style.md "Integer types", over every tracked C++ file outside
-      # deps/ -- the commit hook sees only staged files.
+      # docs/style.md "Integer types", over every tracked kernel source and
+      # header outside deps/, and experimental/'s `.cpp` -- the commit hook
+      # sees only staged files.
       - name: int-types
         run: |
           uv run devtools/check-int-types.py \
-            $(git ls-files '*.cpp' '*.cppm' '*.cu' '*.cuh' '*.h' '*.hpp' \
+            $(git ls-files '*.cpp' '*.cu' '*.cuh' '*.h' \
               ':!:deps/WarpWraps/**')
-      # docs/style.md "Shared memory", over the same scope as int-types.
+      # docs/style.md "Shared memory", over int-types' scope but the `.cpp`.
       - name: shared-mem
         run: |
           uv run devtools/check-shared-mem.py \
-            $(git ls-files '*.cu' '*.cuh' '*.h' '*.hpp' ':!:deps/WarpWraps/**')
+            $(git ls-files '*.cu' '*.cuh' '*.h' ':!:deps/WarpWraps/**')
       # docs/style.md "Launch shape and integer rounding", over the same scope
       # as int-types.
       - name: ceil-div
         run: |
           uv run devtools/check-ceil-div.py \
-            $(git ls-files '*.cpp' '*.cppm' '*.cu' '*.cuh' '*.h' '*.hpp' \
+            $(git ls-files '*.cpp' '*.cu' '*.cuh' '*.h' \
               ':!:deps/WarpWraps/**')
       # cmake-lint over the files that define every target in the tree. Comes
       # from the `cmakelang` dev dependency, so it is already in the lock;
@@ -122,8 +123,8 @@ jobs:
       # FB_RUST_DOC_ONLY=1 (devtools/test.py cargo-lint sets it), so it needs
       # no CMake step: the only gate of the workspace lints, the push gate's
       # tier 4 running none. The toolchain is docker/Dockerfile.base's
-      # RUST_VERSION: keep the two in step, or a newer clippy's lints fail
-      # here on code the container passes.
+      # RUST_VERSION, or a newer clippy's lints fail here on code the
+      # container passes (tests/pytest/test_test_py.py holds the two equal).
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
@@ -157,13 +158,11 @@ jobs:
         run: cat target/link-free.log
 
   test:
+    # One Python and no matrix. The tooling is no package others install,
+    # so the floor and ceiling of `requires-python` are nobody's
+    # interpreter; and without a matrix the check's name is `test`, which
+    # the ruleset requires (above).
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # Match `requires-python` in pyproject.toml. The floor and the ceiling
-        # are the two that actually break.
-        python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -176,7 +175,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-          python-version: ${{ matrix.python }}
+          python-version: "3.12"
       # The `numeric` group (numpy alone) too, so the cases that check a
       # formula or a written tensor in numpy run here instead of skipping
       # (#2812). Not `tools`: PySCF and block2 are heavy wheels, and the
