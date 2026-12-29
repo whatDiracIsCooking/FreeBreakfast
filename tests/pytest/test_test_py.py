@@ -9,8 +9,11 @@ import ast
 import importlib.util
 import os
 import re
+import signal
 import subprocess
 import sys
+import threading
+import time
 import tomllib
 from pathlib import Path
 
@@ -1499,16 +1502,22 @@ def test_tier4_refuses_under_the_doc_only_switch(
 
 def _cargo_envs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
     """Every cargo call's subcommand and environment, as subprocess.run
-    sees them."""
+    and run_captured see them."""
     seen: list[tuple[str, dict]] = []
-    real_run = subprocess.run
+    real_run, real_captured = subprocess.run, gates.run_captured
 
     def run(cmd, *a, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
         if cmd[0] == "cargo":
             seen.append((cmd[1], kw.get("env") or {}))
         return real_run(cmd, *a, **kw)
 
+    def captured(cmd, env, *a):  # noqa: ANN001, ANN002, ANN202
+        if cmd[0] == "cargo":
+            seen.append((cmd[1], env or {}))
+        return real_captured(cmd, env, *a)
+
     monkeypatch.setattr(gates.subprocess, "run", run)
+    monkeypatch.setattr(gates, "run_captured", captured)
     return seen
 
 
@@ -2124,3 +2133,101 @@ def test_card_vram_reads_the_named_card(monkeypatch: pytest.MonkeyPatch) -> None
     assert card.vram() == "42"
     script, args = seen[-1]
     assert args == ("hip",) and '"$1"' in script
+
+
+# --- a run's output reaches the log as it comes (#7218) ------------------------
+
+# A child that prints a line, waits for the file named by its argument, and
+# prints another.
+_TWO_LINES = (
+    "import pathlib, sys, time\n"
+    "print('test first ... ok', flush=True)\n"
+    "gate = pathlib.Path(sys.argv[1])\n"
+    "while not gate.exists():\n"
+    "    time.sleep(0.02)\n"
+    "print('test second ... ok', flush=True)\n"
+)
+
+
+def _logged(log: Path, text: str) -> bool:
+    """Whether `text` is in `log` within ten seconds."""
+    until = time.monotonic() + 10
+    while time.monotonic() < until:
+        if log.exists() and text in log.read_text():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _in_thread(call) -> tuple[threading.Thread, list]:  # noqa: ANN001
+    got: list = []
+    thread = threading.Thread(target=lambda: got.append(call()), daemon=True)
+    thread.start()
+    return thread, got
+
+
+def test_a_runs_line_is_in_the_log_before_the_run_ends(tmp_path: Path) -> None:
+    log, gate = tmp_path / "pr.log", tmp_path / "gate"
+    cmd = [sys.executable, "-c", _TWO_LINES, str(gate)]
+    thread, got = _in_thread(lambda: gates.run_captured(cmd, None, log, "--- t ---"))
+    assert _logged(log, "test first ... ok\n")
+    assert thread.is_alive() and "second" not in log.read_text()
+    gate.touch()
+    thread.join(10)
+    # What the parsers are handed is the child's whole output.
+    assert got == [(0, ["test first ... ok", "test second ... ok"])]
+    assert log.read_text() == "--- t ---\ntest first ... ok\ntest second ... ok\n"
+
+
+def test_a_run_killed_partway_leaves_its_lines_in_the_log(tmp_path: Path) -> None:
+    log, pid = tmp_path / "nightly.log", tmp_path / "pid"
+    child = (
+        "import os, pathlib, sys, time\n"
+        "print('test first ... ok', flush=True)\n"
+        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+        "time.sleep(60)\n"
+        "print('test second ... ok', flush=True)\n"
+    )
+    cmd = [sys.executable, "-c", child, str(pid)]
+    thread, got = _in_thread(lambda: gates.run_captured(cmd, None, log))
+    assert _logged(log, "test first ... ok\n")
+    assert _logged(pid, "")
+    while not pid.read_text():
+        time.sleep(0.02)
+    os.kill(int(pid.read_text()), signal.SIGKILL)
+    thread.join(10)
+    assert got == [(-signal.SIGKILL, ["test first ... ok"])]
+    assert log.read_text().endswith("test first ... ok\n")
+
+
+class _FreeCard:
+    def __init__(self, *_a: object) -> None:
+        pass
+
+    def __enter__(self) -> None:
+        pass
+
+    def __exit__(self, *_a: object) -> None:
+        pass
+
+
+def test_tier_4_writes_its_test_run_to_the_log_as_it_goes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A night killed in tier 4's test run has the cases that ran in its
+    log, and a run can be followed there."""
+    monkeypatch.setattr(gates, "Card", _FreeCard)
+    monkeypatch.setattr(gates, "device_probe", lambda _b: (0, "no device visible"))
+    log, gate = tmp_path / "nightly.log", tmp_path / "gate"
+    # The stand-in takes tier 4's own `-- --test-threads=1` after its gate.
+    cmd = [sys.executable, "-c", _TWO_LINES, str(gate)]
+    env = dict(os.environ, FB_RUST_BUILD_DIR=str(tmp_path))
+    thread, got = _in_thread(
+        lambda: gates.tier4_tests("nightly", {}, "cuda", cmd, cmd, env, log)
+    )
+    assert _logged(log, "test first ... ok\n")
+    assert thread.is_alive() and "\ntest second" not in log.read_text()
+    gate.touch()
+    thread.join(10)
+    assert got[0].lines == ["test first ... ok", "test second ... ok"]
+    assert "--test-threads=1 ---\ntest first ... ok\ntest second" in log.read_text()

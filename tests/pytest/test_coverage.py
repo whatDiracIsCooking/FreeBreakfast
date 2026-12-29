@@ -320,8 +320,16 @@ def _fake_run(
     ran: list[tuple[list[str], dict, bool]] = []
     root = tmp_path / "tree"
 
-    def captured(cmd: list[str], env: dict, log: Path) -> tuple[int, list[str]]:
+    def captured(
+        cmd: list[str], env: dict, log: Path, header: str | None = None
+    ) -> tuple[int, list[str]]:
         ran.append((cmd, env, _Card.held))
+        if "--test-threads=1" in cmd:  # tier 4's test run
+            return tier4_rc, [
+                "     Running tests/x_device.rs (target/x/debug/deps/x_device-0b)",
+                "test d ... ok",
+                "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured",
+            ]
         if cmd[:3] == ["cargo", "llvm-cov", "report"]:
             out = Path(cmd[cmd.index("--output-path") + 1])
             out.write_text(_lcov(root))
@@ -338,13 +346,9 @@ def _fake_run(
         return 0, []
 
     def subrun(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+        # Tier 4's listing of the tier-5 cases: none.
         ran.append((cmd, kw["env"], _Card.held))
-        out = (
-            "     Running tests/x_device.rs (target/x/debug/deps/x_device-0b)\n"
-            "test d ... ok\n"
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured\n"
-        )
-        return subprocess.CompletedProcess(cmd, tier4_rc, out)
+        return subprocess.CompletedProcess(cmd, 0, "0 tests, 0 benchmarks\n")
 
     monkeypatch.setattr(gates, "REPO_ROOT", root)
     monkeypatch.setattr(gates.shutil, "which", lambda _t: "/bin/cargo-llvm-cov")
