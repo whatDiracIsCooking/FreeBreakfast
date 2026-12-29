@@ -91,7 +91,7 @@ use fb_core::primitives::max_abs;
 use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::download_at;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::dynamic_weights::DynamicWeights;
@@ -155,6 +155,7 @@ type Outputs = [Vec<f64>; 9];
 const NAMES: [&str; 9] = ["mix and ω", "ζ", "Z", "z", "Θ", "h̄", "Λ", "X", "z^c"];
 
 /// One weight set's and contraction's results.
+#[derive(Clone)]
 struct Got {
     name: String,
     /// The outputs at W₁, W₂ and W₁ + W₂.
@@ -173,7 +174,7 @@ struct Got {
 /// The coupled solve at a weight set: at SA2 W₁'s and the folded call at
 /// W₂'s, each by the block solve then the coupled one; and the refusals
 /// the coupled tenants gave, each named, its kind and message.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Coupled {
     calls: Vec<(&'static str, Call, Call)>,
     refusals: Vec<(&'static str, ErrorKind, String)>,
@@ -183,6 +184,7 @@ struct Coupled {
 /// λ, the folded call at W₂ from its own, and W₁ from its λ moved; H̃'s
 /// ρ before its first call and after the folded ones; W₁'s cold λ and its
 /// products; the folded call's λ; and the moved start.
+#[derive(Clone)]
 struct Started {
     rho: [Option<f64>; 2],
     cold: (Vec<f64>, usize),
@@ -194,6 +196,7 @@ struct Started {
 /// The folded solve at W₂: its call and its zero extra's, the block
 /// solve's λ of s e (Z, z and Θ in turn), its unreduced residual and its
 /// probe's ρ, and the warnings the two folded calls wrote.
+#[derive(Clone)]
 struct Fold {
     folded: Call,
     zero: Call,
@@ -204,6 +207,7 @@ struct Fold {
 }
 
 /// The one-root identity's results: the single-state's and the QD's.
+#[derive(Clone)]
 struct OneRoot {
     contraction: Contraction,
     /// The gate's residues, the single state's and the QD's.
@@ -473,6 +477,7 @@ fn dynamic_refused(
 /// One `qd_lagrangian` call's outputs, residual, gate and the walk's
 /// couplings C_MN (`M n + N`), its solve's products of H̃ and every
 /// product of H̃ it ran (`ResponseCounts::columns`), a probe's among them.
+#[derive(Clone)]
 struct Call {
     outputs: Outputs,
     residual: f64,
@@ -950,15 +955,36 @@ impl Step<Run<ProbeOutput, Pass>> for Probe {
     }
 }
 
-/// The plan at `contraction`, built once for the binary: two SA solves, a
+/// What a plan's cases read, on the host: the weight sets it ran, each
+/// one's results and the one-root identity's.
+struct Found {
+    sets: usize,
+    got: Vec<Got>,
+    one_root: Vec<OneRoot>,
+}
+
+impl Found {
+    /// `pass`'s plan run and read, the plan and its device memory dropped.
+    fn run(pass: Pass) -> Found {
+        let plan = water::run(Probe, pass);
+        let out = plan.output(Probe);
+        Found {
+            sets: pass.sets(),
+            got: out.got.clone(),
+            one_root: out.one_root.clone(),
+        }
+    }
+}
+
+/// The plan at `contraction`, run once for the binary: two SA solves, a
 /// one-root point and the contraction's calls are the binary's cost, and
 /// every case at `contraction` reads the same outputs.
-fn plan(contraction: Contraction) -> &'static Plan<Run<ProbeOutput, Pass>> {
-    static PLANS: [OnceLock<Plan<Run<ProbeOutput, Pass>>>; 2] = [OnceLock::new(), OnceLock::new()];
+fn found(contraction: Contraction) -> &'static Found {
+    static FOUND: [OnceLock<Found>; 2] = [OnceLock::new(), OnceLock::new()];
     let at = usize::from(contraction == Contraction::Pc);
-    PLANS[at].get_or_init(|| {
+    FOUND[at].get_or_init(|| {
         let gate = false;
-        water::run(Probe, Pass { contraction, gate })
+        Found::run(Pass { contraction, gate })
     })
 }
 
@@ -969,9 +995,9 @@ fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
 }
 
 /// The Z-vector's residual (the module's doc) over `plan`'s weight sets.
-fn zvectors(plan: &Plan<Run<ProbeOutput, Pass>>) {
-    let got = &plan.output(Probe).got;
-    assert_eq!(got.len(), plan.bus().shared.extra.sets());
+fn zvectors(plan: &Found) {
+    let got = &plan.got;
+    assert_eq!(got.len(), plan.sets);
     for g in got {
         for (k, r) in g.residuals.iter().enumerate() {
             assert!(
@@ -985,9 +1011,9 @@ fn zvectors(plan: &Plan<Run<ProbeOutput, Pass>>) {
 }
 
 /// Linearity in W (the module's doc) over `plan`'s weight sets.
-fn linear(plan: &Plan<Run<ProbeOutput, Pass>>) {
-    let got = &plan.output(Probe).got;
-    assert_eq!(got.len(), plan.bus().shared.extra.sets());
+fn linear(plan: &Found) {
+    let got = &plan.got;
+    assert_eq!(got.len(), plan.sets);
     for g in got {
         for (k, name) in NAMES.iter().enumerate() {
             let sum: Vec<f64> = g.at[0][k]
@@ -1011,8 +1037,8 @@ fn linear(plan: &Plan<Run<ProbeOutput, Pass>>) {
 
 /// One root against the single state (the module's doc) on `plan`:
 /// every output.
-fn one_root(plan: &Plan<Run<ProbeOutput, Pass>>) {
-    let one_root = &plan.output(Probe).one_root;
+fn one_root(plan: &Found) {
+    let one_root = &plan.one_root;
     assert_eq!(one_root.len(), 1);
     let names = ["z^c", "Z", "z", "h̄", "Λ", "X"];
     for o in one_root {
@@ -1033,7 +1059,7 @@ fn one_root(plan: &Plan<Run<ProbeOutput, Pass>>) {
 
 /// The gate at every QD state at `contraction`.
 fn gate(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = &found(contraction).got;
     assert_eq!(got.len(), 2);
     for g in got {
         assert_eq!(g.states.len(), if g.name.contains("0.3") { 3 } else { 2 });
@@ -1049,8 +1075,8 @@ fn gate(contraction: Contraction) {
 }
 
 /// At one root, the gate against the single state's on `plan`.
-fn one_root_gate(plan: &Plan<Run<ProbeOutput, Pass>>) {
-    let one_root = &plan.output(Probe).one_root;
+fn one_root_gate(plan: &Found) {
+    let one_root = &plan.one_root;
     assert_eq!(one_root.len(), 1);
     for o in one_root {
         let [single, qd] = o.gates;
@@ -1073,7 +1099,7 @@ fn one_root_gate(plan: &Plan<Run<ProbeOutput, Pass>>) {
 /// SA3's folded solve against the sum of its two (the module's doc) at
 /// `contraction`.
 fn folded(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = &found(contraction).got;
     let fold = got.iter().find_map(|g| g.fold.as_ref()).expect("SA3's");
     let none = &got.iter().find(|g| g.fold.is_some()).expect("SA3's").at[1];
     // Z, z and Θ in the outputs' order.
@@ -1109,7 +1135,7 @@ fn folded(contraction: Contraction) {
 
 /// SA3's zero extra against no extra (the module's doc) at `contraction`.
 fn zero_extra(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = &found(contraction).got;
     let g = got.iter().find(|g| g.fold.is_some()).expect("SA3's");
     let fold = g.fold.as_ref().expect("SA3's");
     let (none, zero) = (&g.at[1], &fold.zero.outputs);
@@ -1158,7 +1184,7 @@ fn zero_extra(contraction: Contraction) {
 #[ignore = "tier 4: needs a GPU"]
 fn at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc() {
     let (contraction, gate) = (Contraction::Pc, true);
-    let plan = water::run(Probe, Pass { contraction, gate });
+    let plan = Found::run(Pass { contraction, gate });
     zvectors(&plan);
     linear(&plan);
     one_root(&plan);
@@ -1175,7 +1201,7 @@ fn the_qd_zvectors_residual_is_under_the_tolerance_pc() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    zvectors(plan(Contraction::Pc));
+    zvectors(found(Contraction::Pc));
 }
 
 /// The QD Z-vector's residual at the water's SA2 and SA3, SC beside PC,
@@ -1188,7 +1214,7 @@ fn the_qd_zvectors_residual_is_under_the_tolerance_sc_and_pc() {
         return;
     }
     for contraction in [Contraction::Sc, Contraction::Pc] {
-        zvectors(plan(contraction));
+        zvectors(found(contraction));
     }
 }
 
@@ -1202,7 +1228,7 @@ fn the_outputs_are_linear_in_w_pc() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    linear(plan(Contraction::Pc));
+    linear(found(Contraction::Pc));
 }
 
 /// The plans' outputs linear in W, SC beside PC.
@@ -1214,7 +1240,7 @@ fn the_outputs_are_linear_in_w_sc_and_pc() {
         return;
     }
     for contraction in [Contraction::Sc, Contraction::Pc] {
-        linear(plan(contraction));
+        linear(found(contraction));
     }
 }
 
@@ -1228,7 +1254,7 @@ fn at_one_root_it_is_the_single_state_lagrangian_pc() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    one_root(plan(Contraction::Pc));
+    one_root(found(Contraction::Pc));
 }
 
 /// The plans at one root against the single-state Lagrangian, its outputs
@@ -1241,8 +1267,8 @@ fn at_one_root_it_is_the_single_state_lagrangian_sc_and_pc() {
         return;
     }
     for contraction in [Contraction::Sc, Contraction::Pc] {
-        one_root(plan(contraction));
-        one_root_gate(plan(contraction));
+        one_root(found(contraction));
+        one_root_gate(found(contraction));
     }
 }
 
@@ -1325,13 +1351,13 @@ fn at_one_root_the_gate_is_the_single_states() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    one_root_gate(plan(Contraction::Pc));
+    one_root_gate(found(Contraction::Pc));
 }
 
 /// The coupled solve against the block solve's (the module's doc) at
 /// `contraction`.
 fn coupled_solve(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = &found(contraction).got;
     let g = got
         .iter()
         .find(|g| !g.coupled.calls.is_empty())
@@ -1376,7 +1402,7 @@ fn coupled_solve(contraction: Contraction) {
 
 /// The coupled tenants' refusals (the module's doc) at `contraction`.
 fn coupled_refusals(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = &found(contraction).got;
     let refusals: Vec<_> = got.iter().flat_map(|g| &g.coupled.refusals).collect();
     assert_eq!(refusals.len(), 3, "a start, dynamic weights and SA3");
     for (name, kind, message) in refusals {
@@ -1431,7 +1457,7 @@ fn the_coupled_solve_refuses_a_start_dynamic_weights_and_rotations_pc() {
 
 /// SA3's calls from a start (the module's doc) at `contraction`.
 fn started(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = &found(contraction).got;
     let g = got.iter().find(|g| g.started.is_some()).expect("SA3's");
     let (st, fold) = (
         g.started.as_ref().expect("SA3's"),

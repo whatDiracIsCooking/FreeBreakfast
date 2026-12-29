@@ -76,7 +76,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::download_at;
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
@@ -154,7 +154,7 @@ struct Outputs {
 
 /// The folded solve at β = 3: s e's λ (Z, z and Θ in turn), its u and
 /// unreduced residual, the probe's ρ, and ‖W′‖_F ‖G‖_F.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Fold {
     lambda: Vec<f64>,
     u: Vec<f64>,
@@ -166,7 +166,7 @@ struct Fold {
 /// Per contraction: fixed weights, β → 0, β = 3, β = 3 folded with s e,
 /// β = 3 from its own λ, and s e's own solve; and the orientation's three u at β = 3:
 /// `dynamic_response`'s, `solve_transposed`'s and `solve`'s.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Got {
     runs: Vec<(Contraction, [Outputs; 5], Fold)>,
     orientation: [Vec<f64>; 3],
@@ -607,12 +607,12 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
     }
 }
 
-/// The probe's plan at `contraction`, run once for the file's tests.
-fn plan(contraction: Contraction) -> &'static Plan<Run<ProbeOutput, Contraction>> {
-    static PLANS: [OnceLock<Plan<Run<ProbeOutput, Contraction>>>; 2] =
-        [OnceLock::new(), OnceLock::new()];
+/// What the probe's plan at `contraction` found, run once for the file's
+/// tests: the host results alone, the plan and its device memory dropped.
+fn got(contraction: Contraction) -> &'static Got {
+    static GOT: [OnceLock<Got>; 2] = [OnceLock::new(), OnceLock::new()];
     let at = usize::from(contraction == Contraction::Pc);
-    PLANS[at].get_or_init(|| water::run(Probe, contraction))
+    GOT[at].get_or_init(|| water::run(Probe, contraction).output(Probe).got.clone())
 }
 
 /// max |a − b| over max |b|.
@@ -632,7 +632,7 @@ fn off(a: &[f64], b: &[f64]) -> f64 {
 
 /// q's and u's sums at β = 3 (the module's doc) at `contraction`.
 fn sums(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = got(contraction);
     assert_eq!(got.runs.len(), 1);
     for (contraction, [fixed, _, moved, ..], _) in &got.runs {
         let (q, u) = (moved.q.iter().sum::<f64>(), moved.u.iter().sum::<f64>());
@@ -663,7 +663,7 @@ fn sums(contraction: Contraction) {
 
 /// β → 0 against the fixed weights (the module's doc) at `contraction`.
 fn beta_to_zero(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = got(contraction);
     assert_eq!(got.runs.len(), 1);
     for (contraction, [fixed, small, ..], _) in &got.runs {
         let qu = small
@@ -710,7 +710,7 @@ fn beta_to_zero(contraction: Contraction) {
 /// The folded solve at β = 3 against the sum of its two (the module's
 /// doc) at `contraction`.
 fn folded(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = got(contraction);
     assert_eq!(got.runs.len(), 1);
     for (contraction, [.., moved, folded, _], fold) in &got.runs {
         let two = |a: &[f64], b: &[f64], c: &[f64]| {
@@ -785,7 +785,7 @@ fn the_transposed_solves_u_is_the_casscf_gradients() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    let [reference, transposed, cp] = &plan(Contraction::Pc).output(Probe).got.orientation;
+    let [reference, transposed, cp] = &got(Contraction::Pc).orientation;
     let (got, other) = (off(transposed, reference), off(cp, reference));
     println!("u off dynamic_response's by {got:.1e} transposed, {other:.1e} in the CP orientation");
     assert!(
@@ -851,7 +851,7 @@ fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc() {
 
 /// β = 3's call from its own λ (the module's doc) at `contraction`.
 fn started(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
+    let got = got(contraction);
     assert_eq!(got.runs.len(), 1);
     for (contraction, [.., moved, _, started], _) in &got.runs {
         println!(
