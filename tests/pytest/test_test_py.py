@@ -620,6 +620,9 @@ elif args[0] == "test" and "fb-core-wwr" in args:
         print("test runtime::tests::tier5_two ... ignored, tier 5: needs two GPUs")
         print("test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured")
     if leak := os.environ.get("FAKE_CARGO_TIER4_LEAK"):
+        # A test binary prints its leak as it exits, after its cases: the
+        # buffered lines above go out first.
+        sys.stdout.flush()
         print(leak, file=sys.stderr)
     sys.exit(int(os.environ.get("FAKE_CARGO_TIER4_RC", "0")))
 elif args[0] == "test":
