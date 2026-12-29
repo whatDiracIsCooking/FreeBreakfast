@@ -3,7 +3,11 @@
 //! a binary's deadline on the slower card (`docs/testing.md`, "Running on
 //! a card: the process model").
 
-#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
 
 #[path = "../common/mod.rs"]
 mod common;
