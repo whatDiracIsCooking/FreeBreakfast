@@ -504,8 +504,9 @@ nothing; CI does.
 **The push gate's 300 s covers a single crate's selection** (#2830): the
 crates one changed crate selects, itself and its reverse dependents that
 link, on both cards. The slowest such selection sets the bar, `fb-mcscf`
-with `fb-steps` today, since `fb-steps` depends on `fb-mcscf` and every
-`fb-mcscf` push selects it (#4103), and a selection past it is cut by
+with `fb-mrpt` and `fb-steps` today, since both depend on `fb-mcscf` and
+every `fb-mcscf` push selects them (#4103; [a record](measured/testing.md),
+"The push selections after fb-mrpt"), and a selection past it is cut by
 moving cases behind `fast_tests` ("Slow cases"), never by loosening a
 bar. **A push that changes `core/gpu/` is exempt**: `fb-core-gpu`
 is a dependency of every crate that links, so its push re-tests all of

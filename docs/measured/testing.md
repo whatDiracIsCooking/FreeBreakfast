@@ -418,3 +418,61 @@ why the four `nevpt2_cubic_*` binaries take no time. A doc-test is not
 timed by case, so its binary's 5.3 s is not split. The slowest case is a
 staying one, `df_cubic_k2_sa_device`'s
 `k2_first_order_values_are_the_harness_g_xy_a`, 3.5 s.
+
+## The push selections after fb-mrpt
+
+The two selections the split made (#7202), main at `e8453f2b6` (the move,
+#7199, the shared test layer, #7201, and the fixtures, #7200),
+2026-12-29, one run each on the **RTX 3080** (CUDA, the `default` preset)
+under the card's lock, as the push gate runs a selection (`cargo test
+--locked --no-fail-fast -p <each crate> -- --test-threads=1
+--include-ignored --skip tier5_`, `FREE_BREAKFAST_FAST_TESTS=1`, the dev
+profile, one device visible), each case timed by
+`devtools/case_runner.py`. **The card is not the baseline's**: the
+gfx1200 was the HIP nightly's for the whole of the day's window, so
+against "fb-mcscf before fb-mrpt" the counts compare and the seconds do
+not. A selection is the crates one changed crate selects
+([`testing.md`](../testing.md), "Gates"), and its seconds are its own
+run's, start to end, which is what the gate's `tier 4: ok (Ns run)` and
+its 300 s read; a binary's are libtest's `finished in`.
+
+| Crate | Test binary | Cases | A PT2 push, s | A CASSCF push, s |
+|---|---|---:|---:|---:|
+| `fb-mcscf` | `device` | 181 | | 31.6 |
+| | `host` | 30 | | 0.2 |
+| | the unit tests | 29 | | 0.0 |
+| | the doc-tests | 40 | | 0.2 |
+| | **the crate** | 280 | | 32.1 |
+| `fb-mrpt` | `device` | 710 | 82.8 | 82.6 |
+| | `host` | 49 | 2.2 | 2.2 |
+| | the four `nevpt2_cubic_*` | 11 | 0.0 | 0.0 |
+| | the unit tests | 54 | 1.8 | 1.7 |
+| | the doc-tests | 182 | 0.6 | 0.6 |
+| | **the crate** | 1,006 | 87.4 | 87.2 |
+| `fb-steps` | `device` | 545 | 65.6 | 65.8 |
+| | `host` | 284 | 22.3 | 22.5 |
+| | `budgeted_peak`, `chain_vram`, `leak_device` | 4 | 0.8 | 0.8 |
+| | the unit tests | 65 | 7.5 | 7.6 |
+| | the doc-tests | 51 | 4.4 | 4.3 |
+| | **the crate** | 949 | 100.7 | 101.1 |
+| **the binaries' sum** | | | 188.1 | 220.3 |
+| **the run** | | | 195 | 229 |
+
+A PT2 push, one that changes `fb-mrpt`, selects `fb-mrpt` and `fb-steps`:
+1,955 cases, 195 s. A CASSCF push, one that changes `fb-mcscf`, selects
+those two and `fb-mcscf`: 2,235 cases, 229 s, the slowest selection of
+the three crates and 71 s under the gate's 300 s. Every case of both runs
+passed and none was ignored. The host's load average was 9.2 falling to
+3.2 over the first run (its own build had just ended) and about 3 through
+the second; the two crates both runs hold agree to 0.4 s.
+
+`fb-mcscf` and `fb-mrpt` together hold 1,286 cases, the baseline's count
+for `fb-mcscf` alone. `fb-mrpt` holds the 770 the baseline counted as
+moving and 236 more, 235 of the `device` binary's and one of
+`nevpt2_cubic_assembly`'s: files that name neither moved path and reach
+NEVPT2 through `tests/common`, the baseline's *through common* column
+(228, counted by module and not by file). The slowest cases are
+`fb-steps`' `casscf_cubic_device::the_planned_cubic_is_the_harnesss_and_round_trips`,
+4.3 s, and `fb-mcscf`'s
+`df_cubic_z_terms_device::the_z_terms_at_one_root_but_a_xy_zeta_are_the_harness_arrays`,
+3.0 s.
