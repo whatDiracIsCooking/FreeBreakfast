@@ -16,6 +16,7 @@ half's table.
 | A test's name states the property it checks | [`style.md`](../style.md), "A test's name" | **unenforced** (review: whether a name states a property is a reader's judgement) |
 | The `reason` of an `#[allow]` or `#[expect]` says why the lint is wrong at its site, never what the code is | [`style.md`](../style.md), "An allowed lint's reason" | **unenforced** (review: a scan can require a reason, not judge it) |
 | A tolerance is a named constant whose doc comment says where its value comes from | [`style.md`](../style.md), "Tolerances" | **unenforced** (review: no lint names a bare literal a tolerance) |
+| `rustfmt.toml` states the format: `max_width` is 100 and `style_edition` the workspace's edition | [`style.md`](../style.md), "What is enforced in Rust, and where" | `doc_check/tests/lint_config.rs::rustfmt_states_the_width_and_the_style_edition` |
 
 ## Kernel sources
 

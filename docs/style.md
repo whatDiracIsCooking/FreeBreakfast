@@ -25,7 +25,7 @@ is how the code reads.
 
 | Rule | Tool | Config | Runs at |
 | --- | --- | --- | --- |
-| Layout | `cargo fmt --check` | rustfmt's defaults: the tree has no `rustfmt.toml` | commit hook, CI `lint` |
+| Layout | `cargo fmt --check` | [`rustfmt.toml`](../rustfmt.toml) | commit hook, CI `lint` |
 | clippy's default groups, every warning an error | `cargo clippy -D warnings` over every member (`devtools/test.py cargo-lint`) | [`clippy.toml`](../clippy.toml), and a method crate's own beside its manifest | CI `lint` |
 | `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
 | No broken intra-doc link, no rustdoc warning | `cargo doc` under `RUSTDOCFLAGS=-D warnings` | none | CI `link-free` |
@@ -38,7 +38,9 @@ is how the code reads.
 
 `cargo fmt --check` is checked, never applied, as the other formatters are
 ([What is enforced, and where](#what-is-enforced-and-where), below); `cargo
-fmt --all` fixes a drift. The rules below are review's: no tool holds one
+fmt --all` fixes a drift. [`rustfmt.toml`](../rustfmt.toml) states the
+format and holds stable options only: a line is at most 100 columns, and
+`style_edition` is the workspace's edition. The rules below are review's: no tool holds one
 yet, and each example is the tree's own.
 
 ### Comments say why
