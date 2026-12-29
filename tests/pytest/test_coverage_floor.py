@@ -84,7 +84,7 @@ def _previous(root: Path = _ROOT) -> tuple[str, str] | None:
 
     def git(*args: str) -> str | None:
         proc = subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, text=True
+            ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
         )
         return proc.stdout if proc.returncode == 0 else None
 

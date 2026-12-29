@@ -269,7 +269,7 @@ def _write_atomic(path: Path, text: str) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(text)
-        os.replace(tmp, path)
+        tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -404,7 +404,7 @@ def _read_files(patterns: list[str], template: str | None, cwd: str) -> list[dic
         {
             p
             for pat in patterns
-            for p in glob.glob(pat, root_dir=cwd, recursive=True)
+            for p in glob.glob(pat, root_dir=cwd, recursive=True)  # noqa: PTH207 -- cwd-relative names, an absolute pattern
             if (Path(cwd) / p).is_file()
         }
     )
@@ -426,7 +426,7 @@ def _source(args: argparse.Namespace, entry: dict | None = None) -> dict:
         return {
             "files": args.files,
             "template": str(Path(args.template).resolve()) if args.template else None,
-            "cwd": os.getcwd(),
+            "cwd": str(Path.cwd()),
         }
     if getattr(args, "input", None):
         return {"input": str(Path(args.input).resolve())}
@@ -1145,7 +1145,7 @@ def _collect(
 
                 fh.write(_redact(json.dumps(record)) + "\n")
         if not to_stdout:
-            os.replace(tmp, out)
+            tmp.replace(out)
     finally:
         tmp.unlink(missing_ok=True)
 

@@ -264,7 +264,7 @@ class RightSigma:
         self.acbd = E("Qac,Qbd->acbd", self.vv, self.vv, optimize=True)
 
     def __call__(self, r1, r2, terms=False):
-        E = lambda s, *xs: np.einsum(s, *xs, optimize=True)  # noqa: E731
+        E = lambda s, *xs: np.einsum(s, *xs, optimize=True)  # noqa: E731 -- a shorthand local to these lines
         cs, t2, u, k, ell = self.cs, self.cs.t2, self.u, self.k, self.ell
         oo, ov, vo, vv = self.oo, self.ov, self.vo, self.vv
         ur = 2 * r2 - cd.swap(r2)
@@ -650,7 +650,7 @@ def run(name: str, atoms, frozen: int, arrays: bool, log=print) -> dict:
     g1, g2 = left_sigma(cs, *lp)
     lar = pairing(*lp, s1, s2)
     lar_ = pairing(g1, g2, *rp)
-    norm = lambda *x: float(np.sqrt(pairing(*x, *x)))  # noqa: E731
+    norm = lambda *x: float(np.sqrt(pairing(*x, *x)))  # noqa: E731 -- a shorthand local to these lines
     scale = norm(*lp) * norm(s1, s2) + norm(g1, g2) * norm(*rp)
     found["adjoint"] = abs(lar - lar_) / scale
 

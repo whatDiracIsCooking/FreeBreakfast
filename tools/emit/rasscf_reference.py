@@ -221,9 +221,8 @@ AMMONIA = [
     ["H", -0.80, -0.50, -0.29],
 ]
 # AMMONIA with two N-H bonds stretched, to 1.50 and 1.80 along their own
-# directions: the singlets' molecule (#4557). The RAS1 and RAS3 orbitals
-# become a stretched bond's pair, and every perturbed start reaches one
-# minimum.
+# directions: the singlets' molecule (#4557). The RAS1 and RAS3 orbitals become
+# a stretched bond's pair, and every perturbed start reaches one minimum.
 STRETCHED_AMMONIA = [
     ["N", 0.0, 0.0, 0.12],
     ["H", 0.0, 1.409, -0.3946],

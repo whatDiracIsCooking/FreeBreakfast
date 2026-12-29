@@ -111,6 +111,7 @@ def run(args, name: str, xyz: pathlib.Path, theory: str, inp=None) -> pathlib.Pa
             cwd=ROOT,
             stdout=f,
             stderr=subprocess.STDOUT,
+            check=False,
         )
     dt = time.perf_counter() - t0
     print(f"{name}: exit {r.returncode}, {dt:.1f} s", flush=True)

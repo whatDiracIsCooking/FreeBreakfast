@@ -74,6 +74,7 @@ def test_the_ruff_hook_reports_a_finding_and_rewrites_nothing(tmp_path: Path) ->
         cwd=_ROOT,
         capture_output=True,
         text=True,
+        check=False,
     )
     assert run.returncode == 1, run.stdout + run.stderr
     assert "F401" in run.stdout

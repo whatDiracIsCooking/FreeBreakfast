@@ -763,7 +763,7 @@ def sublevel_vectors(fock: Fock, states) -> list:
     out = []
     for label, s, nelec, _, ci in states:
         v = fock.embed(ci, nelec)
-        for k in range(int(round(2 * s)) + 1):
+        for k in range(round(2 * s) + 1):
             if k:
                 v = fock.lower(v)
                 v = v / np.linalg.norm(v)
@@ -1080,7 +1080,7 @@ def case_files(case: dict) -> tuple[dict, dict]:
         meta["molecule"] = spec.name
         meta["scf"] = "AtomSphAverageRHF" if spec.kind == "atom" else "RHF"
         for entry, (_, s, _, _, _) in zip(meta["states"], case["states"], strict=True):
-            entry["multiplicity"] = int(round(2 * s)) + 1
+            entry["multiplicity"] = round(2 * s) + 1
         meta["so_operators"] = [op for op in SO_OPERATORS if op in case["operators"]]
     return arrays, meta
 

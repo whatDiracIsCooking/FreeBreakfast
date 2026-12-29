@@ -157,6 +157,7 @@ def test_imports(path: Path) -> None:
         capture_output=True,
         text=True,
         timeout=300,
+        check=False,
     )
     if result.returncode == 3:
         missing = result.stdout.strip().splitlines()[-1]

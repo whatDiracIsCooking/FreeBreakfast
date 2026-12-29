@@ -492,7 +492,7 @@ def from_points(points, z, fn):
     """fn of the entry at s h e_z, for ladder's s."""
 
     def f(s):
-        return fn(points[z, int(round(s[0] / GEOMETRY_STEP))])
+        return fn(points[z, round(s[0] / GEOMETRY_STEP)])
 
     return ladder(f, [GEOMETRY_STEP])
 

@@ -643,15 +643,15 @@ def test_inspect_is_the_workspace_root_git_ignores(tmp_path: Path) -> None:
     assert {tool for tool in parsed if parsed[tool].pop("jobs") == 3} == set(
         _shares()["takes"]
     ), "the driver hands a share to the generators that take --jobs, and no other"
-    assert parsed == dict.fromkeys(
-        generators,
-        {
+    assert parsed == {
+        generator: {
             "bare": None,
             "inspect": str(_ROOT / ".kernels"),
             "given": str(tmp_path),
             "kernels": str(tmp_path / "integrals/kernels"),
-        },
-    )
+        }
+        for generator in generators
+    }
     assert not list(tmp_path.iterdir()), "parsing the arguments wrote something"
     ignored = subprocess.run(
         ["git", "check-ignore", "--no-index", ".kernels/x"],

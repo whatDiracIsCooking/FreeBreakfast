@@ -131,7 +131,12 @@ def test_the_shellcheck_hook_fails_on_a_finding_and_without_its_tool(
     bad = tmp_path / "bad.sh"
     bad.write_text('#!/usr/bin/env bash\nset -euo pipefail\necho $1\nrm -r "$2"/*\n')
     run = subprocess.run(
-        [*entry, str(bad)], cwd=_ROOT, env=_env(), capture_output=True, text=True
+        [*entry, str(bad)],
+        cwd=_ROOT,
+        env=_env(),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert run.returncode == 1, run.stdout + run.stderr
     assert "SC2086" in run.stdout
@@ -142,7 +147,12 @@ def test_the_shellcheck_hook_fails_on_a_finding_and_without_its_tool(
         (tools / tool).symlink_to(shutil.which(tool))
     env = {"PATH": str(tools), "VENV_PATHS": str(tmp_path / "no-venv")}
     run = subprocess.run(
-        [*entry, str(bad)], cwd=_ROOT, env=env, capture_output=True, text=True
+        [*entry, str(bad)],
+        cwd=_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert run.returncode == 1, run.stdout + run.stderr
     assert "shellcheck not found" in run.stderr

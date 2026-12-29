@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import sys
 import time
+from typing import ClassVar
 
 import common
 import harness
@@ -44,7 +45,7 @@ class HeldPCM(PCM):
     """`PCM` with `(P|ij)`, `i >= j`, computed at `build` and contracted by
     its two integral methods, which are otherwise PySCF's."""
 
-    _keys = {"held"}
+    _keys: ClassVar[set[str]] = {"held"}
 
     def build(self, ng=None):
         super().build(ng)

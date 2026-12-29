@@ -91,6 +91,7 @@ def gradient_at(work, case_text, atoms, tag, binaries):
         [ccsd, str(run), "--gradient", str(xyz), "--tight"],
         capture_output=True,
         text=True,
+        check=False,
     )
     if done.returncode != 0:
         sys.exit(f"ccsd at {tag}:\n{done.stdout}\n{done.stderr}")

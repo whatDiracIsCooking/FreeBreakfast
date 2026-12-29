@@ -35,7 +35,7 @@ NAME = "free-breakfast"
 
 def descendants(root: int) -> list[int]:
     kids: dict[int, list[int]] = {}
-    for d in os.listdir("/proc"):
+    for d in (p.name for p in Path("/proc").iterdir()):
         if not d.isdigit():
             continue
         try:
@@ -55,7 +55,7 @@ def descendants(root: int) -> list[int]:
 def sample(pid: int) -> list[list]:
     rows = []
     try:
-        tids = os.listdir(f"/proc/{pid}/task")
+        tids = [p.name for p in Path(f"/proc/{pid}/task").iterdir()]
     except OSError:
         return rows
     for tid in tids:
@@ -73,7 +73,7 @@ def sample(pid: int) -> list[list]:
 
 def cmd_record(args: argparse.Namespace) -> None:
     child = subprocess.Popen(args.cmd)
-    with open(args.out, "w") as out:
+    with Path(args.out).open("w") as out:
         while child.poll() is None:
             t = time.time()
             for p in descendants(child.pid):

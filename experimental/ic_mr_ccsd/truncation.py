@@ -87,9 +87,9 @@ def load(name: str) -> dict:
     orthonormalised at the new geometry. No RHF is run there: PySCF's does
     not converge at twice the equilibrium."""
     row = states.CASES[name]
-    if name in map(stretched, STRETCHES) and row["start"]:
-        if not states.path(name).exists():
-            states.save(build(name, row))
+    fresh = name in map(stretched, STRETCHES) and row["start"]
+    if fresh and not states.path(name).exists():
+        states.save(build(name, row))
     return states.load(name)
 
 

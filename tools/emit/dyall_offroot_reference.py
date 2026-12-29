@@ -282,7 +282,7 @@ def h8_case():
     """`qd_nevpt2/`'s H8, its committed arrays, the pair RDMs gated
     against a fresh `transition_rdms` over its committed roots."""
     norb, nelec = H8_SHAPE
-    load = lambda *p: numpy.load(QD.joinpath(H8, *p))  # noqa: E731
+    load = lambda *p: numpy.load(QD.joinpath(H8, *p))  # noqa: E731 -- a shorthand local to these lines
     h1e, h2e, ci = load("h1e.npy"), load("h2e.npy"), load("ci.npy")
     assert h1e.shape == (norb, norb), h1e.shape
     fresh, _, _ = ref.transition_rdms(state(H8, h1e, h2e, ci, nelec))

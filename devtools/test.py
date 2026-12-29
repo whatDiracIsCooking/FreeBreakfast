@@ -4186,7 +4186,7 @@ def nightly_timing(tag: str, cfg: dict[str, str], log: Path) -> None:
         say(f"{tag}: timing: page -> {metrics.BADGE_BRANCH} @ {sha[:12]}", log=log)
     # Any exception: a report that cannot be made, a record it misreads
     # among them, must never cost the night its summary.
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 -- a page must never break the night
         say(f"{tag}: timing: not published: {e!r}", err=True, log=log)
         return
     pages_dispatch(f"{tag}: timing", log)
