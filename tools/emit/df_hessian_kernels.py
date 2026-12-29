@@ -107,9 +107,9 @@ from df_gradient_kernels import (  # noqa: E402
     CPP_AUX_MAX_L,
     CPP_MAX_L,
     DF,
-    KERNELS,
     MAX_DENS,
     check_limits,
+    workspace_kernels,
     write,
 )
 from felizjueves.emit import gpu  # noqa: E402
@@ -159,19 +159,42 @@ def ssd2eri3_dens(cls: tuple[int, int, int]):
 WARP_CELL = {"block_dim": (1, WAVEFRONT), "any_wavefront": True}
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """The command line's arguments (`argv`: in its place, for a test)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
+    roots = parser.add_mutually_exclusive_group()
+    roots.add_argument(
         "--out-root",
         type=Path,
         help="write the C++ tree's families under this directory, laid out as "
         "cpp-final:src/integrals/ (default: only ssd2eri3, under "
         "integrals/kernels/)",
     )
-    out_root = parser.parse_args().out_root
+    roots.add_argument(
+        "--workspace-root",
+        type=Path,
+        metavar="DIR",
+        help="write the workspace's units, the bare run's, under this directory "
+        "in place of the checkout, each at its path relative to the checkout "
+        "(DIR/integrals/kernels/...)",
+    )
+    roots.add_argument(
+        "--inspect",
+        action="store_const",
+        const=ROOT / ".kernels",
+        dest="workspace_root",
+        help="--workspace-root <checkout>/.kernels, which git ignores: the "
+        "units to read by hand",
+    )
+    return parser.parse_args(argv)
+
+
+def main() -> int:
+    args = parse_args()
+    out_root = args.out_root
     arch = by_name(ARCH)
     if out_root is None:
-        out = KERNELS / OUT
+        out = workspace_kernels(args.workspace_root) / OUT
         families = (
             ("ssd2eri3", CLASSES, ssd2eri3, WARP_CELL),
             (f"ssd2eri3_d{MAX_DENS}", CLASSES, ssd2eri3_dens, WARP_CELL),

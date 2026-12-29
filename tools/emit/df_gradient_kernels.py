@@ -218,21 +218,53 @@ def xeri3(cls: tuple[int, int, int]):
     )
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """The command line's arguments (`argv`: in its place, for a test)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
+    roots = parser.add_mutually_exclusive_group()
+    roots.add_argument(
         "--out-root",
         type=Path,
         help="write the C++ tree's families under this directory, laid out as "
         "cpp-final:src/integrals/ (default: only ssgeri3 and ssxeri3, under "
         "integrals/kernels/)",
     )
-    out_root = parser.parse_args().out_root
+    roots.add_argument(
+        "--workspace-root",
+        type=Path,
+        metavar="DIR",
+        help="write the workspace's units, the bare run's, under this directory "
+        "in place of the checkout, each at its path relative to the checkout "
+        "(DIR/integrals/kernels/...)",
+    )
+    roots.add_argument(
+        "--inspect",
+        action="store_const",
+        const=ROOT / ".kernels",
+        dest="workspace_root",
+        help="--workspace-root <checkout>/.kernels, which git ignores: the "
+        "units to read by hand",
+    )
+    return parser.parse_args(argv)
+
+
+def workspace_kernels(workspace_root: Path | None) -> Path:
+    """The directory the workspace's units go under: the checkout's
+    integrals/kernels/, or the same path under `--workspace-root`."""
+    if workspace_root is None:
+        return KERNELS
+    return workspace_root.resolve() / KERNELS.relative_to(ROOT)
+
+
+def main() -> int:
+    args = parse_args()
+    out_root = args.out_root
     arch = by_name(ARCH)
     if out_root is None:
-        emit_family(arch, KERNELS / OUT, "ssgeri3", CLASSES, ssgeri3)
-        emit_family(arch, KERNELS / OUT, f"ssgeri3_d{MAX_DENS}", CLASSES, ssgeri3_dens)
-        emit_family(arch, KERNELS / OUT, "ssxeri3", CLASSES, ssxeri3)
+        out = workspace_kernels(args.workspace_root) / OUT
+        emit_family(arch, out, "ssgeri3", CLASSES, ssgeri3)
+        emit_family(arch, out, f"ssgeri3_d{MAX_DENS}", CLASSES, ssgeri3_dens)
+        emit_family(arch, out, "ssxeri3", CLASSES, ssxeri3)
         return 0
     root = out_root.resolve()
     check_limits(root)
