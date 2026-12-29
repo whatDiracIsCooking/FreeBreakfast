@@ -186,7 +186,8 @@ pub fn adjoint_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(u
 
 /// The most plans [`PLANS`] keeps on a thread before it starts again:
 /// a bound on its few kilobytes, never a tuning, since a run plans a
-/// few classes at a few widths.
+/// few classes at a few widths. The table is bounded only: no step's
+/// end clears it, as one clears the einsum's lowerings.
 const PLANS_KEPT: usize = 1 << 10;
 
 thread_local! {

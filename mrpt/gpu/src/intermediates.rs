@@ -87,9 +87,9 @@
 //! and the letters it loops over, never its blocks, so what is kept does
 //! not grow with the extents; each looped call's blocks are formed again
 //! as it is replayed. What a thread keeps lives within a step: each
-//! step that reaches the einsum holds a [`Lowerings`] through its
-//! `mem_budget` and its body, which forgets them as it drops
-//! (`docs/memory.md`, "The budget"). `quadratic` is the classes' one
+//! step that reaches the einsum, a NEVPT2 or a CASPT2 one, holds a
+//! [`Lowerings`] through its `mem_budget` and its body, which forgets
+//! them as it drops (`docs/memory.md`, "The budget"). `quadratic` is the classes' one
 //! batch index: `"rpji,raji,pa->rji"`, a contraction and a batched dot.
 
 use std::cell::RefCell;
