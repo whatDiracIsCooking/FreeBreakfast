@@ -27,7 +27,7 @@ is how the code reads.
 | --- | --- | --- | --- |
 | Layout | `cargo fmt --check` | [`rustfmt.toml`](../rustfmt.toml) | commit hook, CI `lint` |
 | clippy's default groups, every warning an error | `cargo clippy -D warnings` over every member (`devtools/test.py cargo-lint`) | [`clippy.toml`](../clippy.toml), and a method crate's own beside its manifest | CI `lint` |
-| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
+| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
 | No broken intra-doc link, no rustdoc warning | `cargo doc` under `RUSTDOCFLAGS=-D warnings` | none | CI `link-free` |
 | A contract is written once, as a contract, its condition in the value checks | `doc_check/tests/contracts.rs`, `doc_check/tests/test_contracts.rs` | the scans' own lists | CI `link-free` |
 | `unsafe` only where the docs list it, and no debug-only contract on an extent it trusts | `doc_check/tests/unsafe_code.rs`, `doc_check/tests/unsafe_contracts.rs` | [`programming_model.md`](programming_model.md), "Capabilities are enforced by lints" | CI `link-free` |
@@ -90,13 +90,40 @@ fn a_tripped_check_ends_the_critical_line_with_its_operands() {
 
 ### An allowed lint's reason
 
-**The `reason` of an `#[allow]` or `#[expect]` says why the lint is wrong
-at this site, never what the code is.** "the phase's inputs and buffers"
-is no reason: it describes the arguments and leaves the lint standing.
-`memory` in `core/gpu/src/device.rs`, on the one read of free memory:
+**A lint is suppressed by an `#[expect]` with a `reason`, on the narrowest
+item that holds what the lint names.** An `#[expect]` that suppresses
+nothing is itself a warning, so a suppression cannot outlive its cause
+unseen; an `#[allow]` can, and clippy's `allow_attributes` denies it, as
+`allow_attributes_without_reason` denies either attribute without a
+`reason`. One case keeps the `#[allow]`: a lint that fires in only some of
+the builds that compile the item (the library but not its test build, one
+test binary of a module several share, one expansion of a macro, one
+architecture, backend or feature), where an `#[expect]` would be
+unfulfilled in the others. It stands under an `#[expect]` of the lint that
+would refuse it, whose reason names the builds. `run_tenants!` in
+`mrpt/gpu/src/nevpt2/adjoint.rs`, which the forward and the reverse both
+expand:
 
 ```rust
-#[allow(
+#[expect(
+    clippy::allow_attributes,
+    reason = "fires only in the forward's expansions"
+)]
+#[allow(unused_mut, reason = "the forward's bars are not written")]
+```
+
+`allow_attributes` reads the outer attributes of a crate's own code: an
+inner `#![allow]` that fires in only some builds, and one a macro's
+expansion carries into other crates, stand as they are, each with its
+reason.
+
+**The `reason` says why the lint is wrong at this site, never what the
+code is.** "the phase's inputs and buffers" is no reason: it describes the
+arguments and leaves the lint standing. `memory` in
+`core/gpu/src/device.rs`, on the one read of free memory:
+
+```rust
+#[expect(
     clippy::disallowed_methods,
     reason = "free memory read for the budget's cap, before anything runs: admission, not a width at run time"
 )]

@@ -127,11 +127,6 @@ pub fn reduced_constant(phi: f64, w: [f64; 3]) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::disallowed_macros,
-        reason = "a test's host data, outside any step's body"
-    )]
-
     use super::reduced_constant;
     use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 

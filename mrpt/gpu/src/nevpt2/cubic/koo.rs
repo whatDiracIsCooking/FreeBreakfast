@@ -79,7 +79,7 @@ pub fn koo_rows(n_mo: usize, x_n: &[f64], kappa: (&[f64], &[f64]), w: &[f64]) ->
         }
     }
     let at3 = |(a, b, c): (usize, usize, usize)| (a * k + b) * k + c;
-    let out = (0..k * k * k)
+    (0..k * k * k)
         .map(|e| {
             let (a, b, c) = (e / (k * k), (e / k) % k, e % k);
             [
@@ -94,8 +94,7 @@ pub fn koo_rows(n_mo: usize, x_n: &[f64], kappa: (&[f64], &[f64]), w: &[f64]) ->
             .iter()
             .sum()
         })
-        .collect();
-    out
+        .collect()
 }
 
 /// `out += s (x y − y x)`, `n × n` column-major, each product skipping

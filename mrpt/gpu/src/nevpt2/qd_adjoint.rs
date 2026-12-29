@@ -1319,7 +1319,7 @@ pub type Handoff<'h> = dyn FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status + '
 /// # use fb_mrpt::class::Batch;
 /// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint;
-/// # #[allow(clippy::too_many_arguments)]
+/// # #[expect(clippy::too_many_arguments)]
 /// # fn run(
 /// #     gpu: &GpuResources,
 /// #     f: &Functional,

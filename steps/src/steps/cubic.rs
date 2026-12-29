@@ -380,11 +380,6 @@ impl Entry for Cubic<Scf> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::disallowed_macros,
-        reason = "a test's host data, outside any step's body"
-    )]
-
     /// `[scf]` with `[cubic]`'s plan, dry (`docs/cubic.md`, "Config",
     /// "Steps"): the Hessian's steps then `one_electron_cubic`, `df_cubic`,
     /// `cubic_response` and `cubic`, whose three readers of
