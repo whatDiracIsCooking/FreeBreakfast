@@ -1,3 +1,5 @@
+#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
+
 use super::*;
 
 #[test]

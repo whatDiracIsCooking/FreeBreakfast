@@ -65,6 +65,12 @@
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
 
 mod oracles;
 

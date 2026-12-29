@@ -122,6 +122,11 @@
     clippy::disallowed_methods,
     reason = "a test's own plan and host arrays; it reads its results back, the harness waits"
 )]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "test sizes are literals"
+)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

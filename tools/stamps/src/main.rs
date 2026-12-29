@@ -40,6 +40,11 @@
 //! changes a bit of a stamp.
 
 #![forbid(unsafe_code)]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "style milestone: casts not yet converted"
+)]
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

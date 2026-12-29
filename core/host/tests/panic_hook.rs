@@ -21,6 +21,7 @@
 //! panic: the `values` children, which catch each panic and go on.
 
 #![forbid(unsafe_code)]
+#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 
 use std::os::unix::process::ExitStatusExt;
 use std::panic::catch_unwind;

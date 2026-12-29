@@ -14,6 +14,12 @@
 //! case: it returns at once under `FREE_BREAKFAST_FAST_TESTS`, which the
 //! gates set (`docs/testing.md`, "Slow cases").
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
+
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::{BasisSet, BasisStamp, Shell};
 use fb_core::testing::{fast_tests, max_abs_diff};

@@ -8,6 +8,13 @@
 //! The case is alone in its binary: the peak is the whole process's, and
 //! a case beside it would move it.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
+
 mod common;
 
 use fb_core_gpu::budget::Backing;

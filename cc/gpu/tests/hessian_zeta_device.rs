@@ -37,6 +37,7 @@
     clippy::disallowed_macros,
     reason = "a test's own bus and host data: it builds its inputs on the plain heap and reads its results back, the harness waits"
 )]
+#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 
 mod common;
 

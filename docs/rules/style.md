@@ -24,6 +24,8 @@ half's table.
 | A member's suppressions of `too_many_lines`, `too_many_arguments` and `type_complexity` are at their ceilings, which only shrink | [`style.md`](../style.md), "A function's shape" | `doc_check/tests/shape_ceilings.rs::every_member_is_within_its_shape_ceilings` |
 | A parameter is no tuple of two or more but those a member has today, under a ceiling that only shrinks | [`style.md`](../style.md), "A function's shape" | `doc_check/tests/shape_ceilings.rs::every_member_is_within_its_shape_ceilings` |
 | More than seven inputs, and a return of more than two values of one type, are a struct with named fields | [`style.md`](../style.md), "A function's shape" | **unenforced** (review: `too_many_arguments` counts parameters, and no lint reads a return's types) |
+| An integer cast that can truncate, wrap or lose a sign is a `try_from`, or an `as` under an `#[expect]` whose reason names the always-on check that bounds it | [`style.md`](../style.md), "Narrowing casts" | lint `cast_possible_truncation`; lint `cast_possible_wrap`; lint `cast_sign_loss` |
+| Outside test code no crate or module suppresses a cast lint whole, but the crate roots not yet converted, a list that only shrinks | [`style.md`](../style.md), "Narrowing casts" | `doc_check/tests/lint_config.rs::only_the_listed_crate_roots_suppress_the_cast_lints`; `doc_check/tests/lint_config.rs::an_unlisted_crate_roots_cast_expect_is_found` |
 
 ## Kernel sources
 

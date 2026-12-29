@@ -9,6 +9,12 @@
 //! density element, the density's error at an SCF converged to 1e-9 in the
 //! commutator. One run each.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
+
 use std::path::PathBuf;
 use std::sync::LazyLock;
 

@@ -27,7 +27,7 @@ is how the code reads.
 | --- | --- | --- | --- |
 | Layout | `cargo fmt --check` | [`rustfmt.toml`](../rustfmt.toml) | commit hook, CI `lint` |
 | clippy's default groups, every warning an error | `cargo clippy -D warnings` over every member (`devtools/test.py cargo-lint`) | [`clippy.toml`](../clippy.toml), and a method crate's own beside its manifest | CI `lint` |
-| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason`, `too_many_lines` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
+| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason`, `too_many_lines`, `cast_possible_truncation`, `cast_possible_wrap`, `cast_sign_loss` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
 | No broken intra-doc link, no rustdoc warning | `cargo doc` under `RUSTDOCFLAGS=-D warnings` | none | CI `link-free` |
 | A contract is written once, as a contract, its condition in the value checks | `doc_check/tests/contracts.rs`, `doc_check/tests/test_contracts.rs` | the scans' own lists | CI `link-free` |
 | `unsafe` only where the docs list it, and no debug-only contract on an extent it trusts | `doc_check/tests/unsafe_code.rs`, `doc_check/tests/unsafe_contracts.rs` | [`programming_model.md`](programming_model.md), "Capabilities are enforced by lints" | CI `link-free` |
@@ -35,7 +35,7 @@ is how the code reads.
 | A function's shape past the limits is only what each member holds today | `doc_check/tests/shape_ceilings.rs` | its `CEILINGS` | CI `link-free` |
 | No issue number or history in a doc comment | `doc_check/tests/doc_history.rs` | none | CI `link-free` |
 | What `core/` holds is not copied outside it, and a helper is written once | `doc_check/tests/absorbed_copies.rs`, `doc_check/tests/copied_helpers.rs` | the scans' own lists | CI `link-free` |
-| The clippy bans are configured, each crate's list a superset of the workspace's | `doc_check/tests/lint_config.rs` | [`clippy.toml`](../clippy.toml) | CI `link-free` |
+| The clippy bans are configured, each crate's list a superset of the workspace's; no crate suppresses the cast lints but those not yet converted | `doc_check/tests/lint_config.rs` | [`clippy.toml`](../clippy.toml) | CI `link-free` |
 
 `cargo fmt --check` is checked, never applied, as the other formatters are
 ([What is enforced, and where](#what-is-enforced-and-where), below); `cargo
@@ -157,6 +157,44 @@ arguments and leaves the lint standing. `memory` in
     reason = "free memory read for the budget's cap, before anything runs: admission, not a width at run time"
 )]
 ```
+
+### Narrowing casts
+
+**An integer cast that can truncate, wrap or lose a sign is checked: a
+`try_from`, or an `as` whose bound an always-on check holds.** clippy's
+`cast_possible_truncation`, `cast_possible_wrap` and `cast_sign_loss` name
+the casts. Which form one takes:
+
+1. A bound no check states, in a function that returns a `Result`: the
+   type's `try_from`, its failure mapped to the function's error. A value
+   that is clamped is clamped by `try_from` too, and needs no error.
+2. A bound an always-on `#[requires]` states, on the function or on the
+   constructor that stored the value: the `as` stays, under an `#[expect]`
+   on its statement whose reason names the contract. A check that refuses
+   the value in every build, as a constructor's returned error does,
+   counts as one.
+3. A bound only a `#[debug_requires]` or a comment states: the contract is
+   made always on, since the value becomes a BLAS dimension or a launch
+   size, and the cast is then form 2; or the cast becomes form 1. A product
+   bounds a factor only while the others are at least one, so a contract
+   that says so is always on too.
+4. A widening is `T::from(x)`, never `as`.
+
+A loop's counts are cast once, at its top, and never checked an element at
+a time. `Davidson::read_projected` in `recipes/gpu/src/davidson.rs`:
+
+```rust
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "Davidson::new's contracts, and m is at most the subspace"
+)]
+let (ni, mi) = (n as i32, m as i32);
+```
+
+Test code casts freely: its sizes are literals, so a test binary's root and
+a `#[cfg(test)]` module carry one `#[expect]` of the lints that fire in
+them.
 
 ### Tolerances
 

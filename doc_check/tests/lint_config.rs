@@ -36,6 +36,11 @@
 //!   the root's and a key it left out would be clippy's default.
 //! - **The format is stated, not rustfmt's by omission**: `rustfmt.toml`
 //!   sets `max_width`, and `style_edition` to the workspace's edition.
+//! - **A narrowing cast is checked** (`docs/style.md`, "Narrowing casts"):
+//!   the workspace denies the three cast lints ([`CAST_LINTS`]), and
+//!   outside test code nothing suppresses one over a whole crate or module
+//!   but the crate roots not yet converted ([`UNCONVERTED_CASTS`]), a list
+//!   that only shrinks.
 //!
 //! Tier 3: it reads files and nothing else. That a banned call fails
 //! clippy is clippy's; this holds the lists and the lint levels.
@@ -45,7 +50,10 @@
 use std::collections::BTreeSet;
 
 use fb_doc_check::items::{self, Crates, crates};
-use fb_doc_check::{workspace_members, workspace_root};
+use fb_doc_check::{
+    attributes, code_only, is_test_path, test_modules, words, workspace_members, workspace_root,
+    workspace_sources,
+};
 
 /// The crates whose code runs inside a step's body, each with a
 /// `clippy.toml` of its own: its directory and its package.
@@ -201,6 +209,138 @@ fn rustfmt_states_the_width_and_the_style_edition() {
         rustfmt.get("style_edition"),
         edition,
         "rustfmt.toml's style_edition is the workspace's edition"
+    );
+}
+
+/// The clippy lints that name a narrowing or sign-changing integer cast.
+const CAST_LINTS: [&str; 3] = [
+    "cast_possible_truncation",
+    "cast_possible_wrap",
+    "cast_sign_loss",
+];
+
+/// The crate roots whose casts are not yet converted, in path order, each
+/// under one `#![expect]` of the [`CAST_LINTS`] that fire in it. It may
+/// only shrink.
+const UNCONVERTED_CASTS: &[&str] = &[
+    "basis/src/lib.rs",
+    "cc/gpu/src/lib.rs",
+    "ci/gpu/src/lib.rs",
+    "core/gpu/src/lib.rs",
+    "integrals/gpu/src/lib.rs",
+    "integrals/host/src/lib.rs",
+    "integrals/sys/src/lib.rs",
+    "io/src/lib.rs",
+    "localization/gpu/src/lib.rs",
+    "localization/sys/src/lib.rs",
+    "mcscf/gpu/src/lib.rs",
+    "mp2/gpu/src/lib.rs",
+    "mrpt/gpu/src/lib.rs",
+    "orbital_opt/gpu/src/lib.rs",
+    "scf/gpu/src/lib.rs",
+    "stamps/src/lib.rs",
+    "steps/src/lib.rs",
+    "steps/src/main.rs",
+    "tools/stamps/src/accd.rs",
+    "tools/stamps/src/main.rs",
+];
+
+/// Whether `source` suppresses a cast lint over a whole crate or module
+/// outside its test modules: by an inner attribute, or by one on a `mod`.
+fn suppresses_casts_widely(source: &str) -> bool {
+    let code = code_only(source);
+    let tests = test_modules(&code);
+    let attrs = attributes(&code);
+    attrs.iter().enumerate().any(|(k, a)| {
+        if !words(&code[a.start..a.end])
+            .iter()
+            .any(|(_, w)| CAST_LINTS.contains(w))
+            || tests.iter().any(|&(s, e)| s <= a.start && a.start < e)
+        {
+            return false;
+        }
+        // The item it is on, past the attributes that follow it.
+        let mut item = a.end;
+        for next in &attrs[k + 1..] {
+            if !code[item..next.start].trim().is_empty() {
+                break;
+            }
+            item = next.end;
+        }
+        let head = code[item..].split(['{', ';', '=']).next().unwrap_or("");
+        a.inner || words(head).iter().any(|(_, w)| *w == "mod")
+    })
+}
+
+/// Each departure of `files` (a path from the root and its text) from
+/// `listed`, the only files that may suppress a cast lint widely and that
+/// must.
+fn cast_failures(files: &[(String, String)], listed: &[&str]) -> Vec<String> {
+    let wide: BTreeSet<&str> = files
+        .iter()
+        .filter(|(path, text)| !is_test_path(path) && suppresses_casts_widely(text))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let listed: BTreeSet<&str> = listed.iter().copied().collect();
+    let unlisted = wide.difference(&listed).map(|p| {
+        format!("{p} suppresses a cast lint over a crate or module: convert its casts instead")
+    });
+    let done = listed.difference(&wide).map(|p| {
+        format!("{p} no longer suppresses the cast lints: drop it from UNCONVERTED_CASTS")
+    });
+    unlisted.chain(done).collect()
+}
+
+/// The workspace denies the cast lints, and only the listed crate roots
+/// still suppress them.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted (2026-12-29): scans the tree's sources"
+)]
+fn only_the_listed_crate_roots_suppress_the_cast_lints() {
+    let manifest = toml_at("Cargo.toml");
+    for lint in CAST_LINTS {
+        let level = manifest["workspace"]["lints"]["clippy"].get(lint);
+        let level = level.and_then(toml::Value::as_str);
+        assert_eq!(level, Some("deny"), "the workspace's clippy::{lint}");
+    }
+    assert!(UNCONVERTED_CASTS.is_sorted(), "in path order");
+    let failures = cast_failures(&workspace_sources(), UNCONVERTED_CASTS);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The negative control: an unlisted crate root's `#![expect]`, an
+/// `#[expect]` on a module and a listed root without one each fail; one on
+/// a statement, in a test module or in a test's file does not.
+#[test]
+fn an_unlisted_crate_roots_cast_expect_is_found() {
+    let expect = r#"[expect(clippy::cast_sign_loss, reason = "r")]"#;
+    let file = |path: &str, text: String| (path.to_owned(), text);
+    let files = [
+        file("a/src/lib.rs", format!("//! A.\n#!{expect}\nfn f() {{}}\n")),
+        file("b/src/lib.rs", format!("#{expect}\npub(crate) mod m;\n")),
+        file("c/src/lib.rs", "fn f() {}\n".to_owned()),
+        file("d/src/lib.rs", format!("#!{expect}\n")),
+        file(
+            "e/src/lib.rs",
+            format!(
+                "fn f(n: i32) {{\n#{expect}\nlet n = n as usize;\n}}\n\
+                 #[cfg(test)]\n#{expect}\nmod tests {{}}\n"
+            ),
+        ),
+        file("e/src/tests.rs", format!("#!{expect}\n")),
+        file("e/tests/device.rs", format!("#!{expect}\n")),
+    ];
+    let failures = cast_failures(&files, &["c/src/lib.rs", "d/src/lib.rs"]);
+    let named: Vec<&str> = failures
+        .iter()
+        .filter_map(|f| f.split(' ').next())
+        .collect();
+    assert_eq!(
+        named,
+        ["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"],
+        "{failures:#?}"
     );
 }
 

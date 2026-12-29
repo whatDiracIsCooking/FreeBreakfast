@@ -51,6 +51,12 @@
 //! has a different set of dependents (`fb-scf`).
 
 #![forbid(unsafe_code)]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "style milestone: casts not yet converted"
+)]
 
 pub mod adjoint_xy;
 pub mod adjoint_xyz;

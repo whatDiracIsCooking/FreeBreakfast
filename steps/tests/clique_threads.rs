@@ -16,6 +16,12 @@
     clippy::disallowed_macros,
     reason = "a test's device lists, outside any step's body"
 )]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
 
 mod common;
 

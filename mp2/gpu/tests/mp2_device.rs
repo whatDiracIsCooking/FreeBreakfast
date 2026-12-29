@@ -56,6 +56,11 @@
     clippy::disallowed_methods,
     reason = "a test's own plan and host arrays; it reads its results back, the harness waits"
 )]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
 
 mod common;
 

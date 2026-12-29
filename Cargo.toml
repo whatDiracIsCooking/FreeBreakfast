@@ -138,6 +138,12 @@ allow_attributes_without_reason = "deny"
 # A function over 100 lines says why it is one function, in an #[expect]
 # (docs/style.md, "A function's shape"); clippy.toml has the threshold.
 too_many_lines = "deny"
+# A narrowing or sign-changing integer cast is a `try_from`, or an `as`
+# under an #[expect] naming the always-on contract that bounds it
+# (docs/style.md, "Narrowing casts").
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
 
 # A release build aborts on a panic; dev and test unwind, which
 # #[should_panic] needs (docs/diagnostics.md, "Panics and profiles"). Cargo

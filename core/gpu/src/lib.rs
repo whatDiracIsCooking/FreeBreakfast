@@ -39,6 +39,13 @@
 //! is not clean, and Miri never links, so it runs the budget's host-only
 //! cases in this crate (`docs/testing.md`, "Sanitizers").
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "style milestone: casts not yet converted"
+)]
+
 #[expect(
     unused_imports,
     reason = "the generated file re-exports the whole shared launch vocabulary, of which \

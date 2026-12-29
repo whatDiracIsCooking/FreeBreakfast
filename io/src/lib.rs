@@ -13,6 +13,10 @@
 //! nothing is re-exported at the root.
 
 #![forbid(unsafe_code)]
+#![expect(
+    clippy::cast_sign_loss,
+    reason = "style milestone: casts not yet converted"
+)]
 
 pub mod basis;
 pub mod molden;

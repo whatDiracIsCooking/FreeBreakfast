@@ -19,6 +19,12 @@
 //! `fb-steps`' lint list (`docs/memory.md`, "The budget").
 
 #![forbid(unsafe_code)]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "style milestone: casts not yet converted"
+)]
 
 pub mod conventional;
 pub mod df_eri;

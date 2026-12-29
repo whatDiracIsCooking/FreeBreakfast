@@ -4,6 +4,13 @@
 //! slow cases' nightly run passes a binary's deadline on both cards
 //! (`docs/testing.md`, "Running on a card: the process model").
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
+
 #[path = "../common/mod.rs"]
 mod common;
 

@@ -24,6 +24,7 @@
     clippy::disallowed_macros,
     reason = "a test's own fixture and host arrays; it reads its results back, the harness waits"
 )]
+#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 
 mod common;
 

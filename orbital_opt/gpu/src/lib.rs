@@ -19,6 +19,11 @@
 //! what depends on it").
 
 #![forbid(unsafe_code)]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "style milestone: casts not yet converted"
+)]
 
 pub mod follow;
 pub mod gdm;

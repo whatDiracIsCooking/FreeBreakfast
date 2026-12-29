@@ -36,6 +36,13 @@
 //! The case is alone in its binary, its two plans one after the other:
 //! the reading is the whole process's, and a case beside it would move it.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
+
 mod common;
 
 use common::amdgpu_process_vram;
