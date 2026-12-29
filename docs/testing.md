@@ -488,6 +488,7 @@ nothing; CI does.
 | `cargo fmt --check` | mirror (`cargo-lint --fmt-only`) | | ✓ `lint` (`cargo-lint`) |
 | clippy over every member, the crates that link included (`FB_RUST_DOC_ONLY=1`) | | | ✓ `lint` (`cargo-lint`) |
 | whitespace, end of file, YAML, TOML, merge markers, large files (pre-commit's own hooks) | mirror | | ✓ `lint` (each hook over every tracked file) |
+| the emitted kernels are the committed manifest's (`devtools/emit-kernels.py --verify`) | | | ✓ `lint` |
 | tiers 1 to 3 (`cargo test` over the link-free crates), and `cargo doc -D warnings` over every member (`FB_RUST_DOC_ONLY=1`) | | | ✓ `link-free` |
 | tier 4 (every test of the affected crates that link, on a card) | | ✓ | |
 | fast pytest, the `numeric` group (numpy) synced, so its cases run | | | ✓ `test` |

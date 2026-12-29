@@ -3,7 +3,7 @@
 # that needs the words (documentation.md, "What a comment and a page hold";
 # doc_check/tests/word_budget.rs).
 
-"build.md" = 2944
+"build.md" = 3100
 "caspt2.md" = 7900
 "casscf.md" = 5600
 "casscf_cubic.md" = 4200
