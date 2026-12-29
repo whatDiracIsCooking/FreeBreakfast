@@ -4,8 +4,8 @@ nightly"; #3900): each case's own timeout, its started and finished lines
 which the night still writes its summary line, its record and its issue,
 naming the cases in flight. Each night here is nightly_run over a planted
 suite of seconds-long cases, the cargo half and the rest stood in for;
-the cargo half's own, case_runner.py's per-binary deadline, over a
-stand-in libtest binary."""
+the cargo half's own, case_runner.py's per-binary deadline and its
+warning of a binary near it (#7384), over a stand-in libtest binary."""
 
 from __future__ import annotations
 
@@ -363,18 +363,30 @@ def _libtest(root: Path) -> Path:
     return exe
 
 
-def _runner(exe: Path, threads: int, log: Path) -> subprocess.CompletedProcess:
-    """case_runner.py over `exe`, its deadline two seconds."""
+def _runner(
+    exe: Path,
+    threads: int,
+    log: Path,
+    share: str | None = None,
+    deadline: float = 2.0,
+) -> subprocess.CompletedProcess:
+    """case_runner.py over `exe`, its deadline two seconds; with `share`,
+    as the nightly runs it for the crate `fb-plant`, that share of the
+    deadline named."""
+    env = dict(os.environ, FB_CASE_RUNNER_LOG=str(log))
+    env.pop("FB_CASE_RUNNER_SHARE", None)
+    if share is not None:
+        env.update(FB_CASE_RUNNER_SHARE=share, CARGO_PKG_NAME="fb-plant")
     script = (
         "import sys\n"
         f"sys.path.insert(0, {str(_ROOT / 'devtools')!r})\n"
         "import case_runner\n"
-        "case_runner.DEADLINE = 2.0\n"
+        f"case_runner.DEADLINE = {deadline}\n"
         "sys.exit(case_runner.main(sys.argv[1:]))\n"
     )
     return subprocess.run(
         [sys.executable, "-c", script, str(exe), f"--test-threads={threads}"],
-        env=dict(os.environ, FB_CASE_RUNNER_LOG=str(log)),
+        env=env,
         capture_output=True,
         text=True,
         timeout=60,
@@ -462,3 +474,105 @@ def test_a_hung_cargo_case_is_named_by_the_night(
     )
     assert _status(kept["record"])["? src/lib.rs::tests::hangs"] == "fail"
     assert "`? src/lib.rs::tests::hangs`" in kept["body"]
+
+
+# --- the cargo half: a binary near its deadline (#7384) -----------------------
+
+
+def _ends_after(root: Path, seconds: float) -> Path:
+    """The stand-in binary, its second case ending `seconds` in rather
+    than hanging."""
+    exe = root / _EXE
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    body = _LIBTEST.split("child = ")[0] + (
+        f'time.sleep({seconds})\nprint("test tests::hangs ... ok <0.001s>")\n'
+    )
+    exe.write_text(f"#!{sys.executable}\n{body}")
+    exe.chmod(0o755)
+    return exe
+
+
+def _cargo_night(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    exe: Path,
+    share: str | None,
+    deadline: float = 2.0,
+) -> tuple[int, dict, list[str]]:
+    """A night whose cargo half is the runner over `exe`, as the leg with
+    `share` of `deadline` runs it: its status, what it wrote, and the
+    runner's lines."""
+    out: list[str] = []
+
+    def cargo(tag, cfg, preset, jobs, log, peaks, link_free=True):
+        run = _runner(exe, 1, tmp_path / "rss.jsonl", share, deadline)
+        out.extend(run.stdout.splitlines())
+        text = f"     Running unittests src/lib.rs ({exe})\n" + run.stdout
+        with log.open("a") as f:
+            f.write(text)
+        return SimpleNamespace(
+            rc=run.returncode, cases=gates.cargo_cases(text.splitlines()), stats={}
+        )
+
+    rc, kept = _night(monkeypatch, tmp_path, None, cargo=cargo)
+    return rc, kept, out
+
+
+def test_a_binary_near_its_deadline_is_a_warning_of_the_night(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A binary that ends in time but past its leg's share of the deadline
+    (a second and more of 20 s, the share a fortieth) is named by the
+    runner, by the night as a warning and on the summary line; the night
+    still passes and files nothing."""
+    exe = _ends_after(tmp_path, 1.0)
+    rc, kept, out = _cargo_night(monkeypatch, tmp_path, exe, "0.025", 20.0)
+    (line,) = [x for x in out if x.startswith("case_runner.py:")]
+    named = gates.CARGO_NEAR_DEADLINE.match(line)
+    assert named, line
+    took = named["seconds"]
+    assert 1 <= int(took) < 20
+    assert (named["package"], named["binary"]) == ("fb-plant", "plant")
+    assert named["deadline"] == "20"
+    assert rc == 0
+    assert "test.py nightly PASS" in kept["summary"]
+    assert f"  cargo-near-deadline=fb-plant:plant:{took}" in kept["summary"]
+    assert "cargo-unfinished" not in kept["summary"]
+    assert f"nightly:   warning: fb-plant plant took {took} s" in kept["log"]
+    assert "issue=" not in kept["summary"]
+    assert set(_status(kept["record"]).values()) == {"pass"}
+
+
+@pytest.mark.parametrize("share", ["0.9", None])
+def test_a_binary_under_the_share_or_with_none_named_is_no_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, share: str | None
+) -> None:
+    """The same binary under its leg's share, and with no share named (a
+    run by hand, the push gate's), leaves no line and no field."""
+    exe = _ends_after(tmp_path, 1.0)
+    rc, kept, out = _cargo_night(monkeypatch, tmp_path, exe, share, 20.0)
+    assert rc == 0
+    assert not [x for x in out if x.startswith("case_runner.py:")]
+    assert "cargo-near-deadline" not in kept["summary"]
+    assert "warning:" not in kept["log"]
+
+
+def test_a_binary_killed_at_its_deadline_is_no_near_deadline_entry(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A killed binary keeps its deadline's line and gets no second one."""
+    rc, kept, out = _cargo_night(monkeypatch, tmp_path, _libtest(tmp_path), "0.25")
+    assert rc == 124
+    assert "cargo-unfinished=plant::tests::hangs" in kept["summary"]
+    assert "cargo-near-deadline" not in kept["summary"]
+    assert not [x for x in out if gates.CARGO_NEAR_DEADLINE.match(x)]
+    assert _gone(int((tmp_path / _EXE).with_name("child.pid").read_text()), within=10.0)
+
+
+def test_each_leg_names_its_share_to_the_runner(tmp_path: Path) -> None:
+    """The nightly's runner environment carries its leg's share, the CUDA
+    leg's 0.35 and the HIP leg's 0.75; the push gate's carries none."""
+    for backend, share in (("cuda", "0.35"), ("hip", "0.75")):
+        env = gates.Peaks(backend, tmp_path / "rss.jsonl", None).runner()
+        assert env[gates.CASE_RUNNER_SHARE] == share
+    assert gates.CASE_RUNNER_SHARE not in gates.case_runner_env()
