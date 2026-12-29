@@ -910,6 +910,25 @@ fn a_grant_cut_below_the_last_rank_keeps_the_core_rows_whole() {
     );
 }
 
+/// `eri`'s rows are cut short, Λ's core rows are claimed with no unit and
+/// B's corners with one that fits what is left: the empty claim between
+/// them, granted all of nothing, does not open the later rank.
+#[test]
+fn an_empty_claim_after_one_cut_short_opens_no_later_rank() {
+    let unit = MIB as usize;
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    let ledger = ledger(workspace + 3 * MIB, ROOMY);
+    let a = ledger.budget("a");
+    let claims = [
+        a.claim(0, Rank::EriRows, 0, vec![(4 * unit, 0)]),
+        a.claim(0, Rank::LambdaCore, 0, vec![]),
+        a.claim(0, Rank::BMoCorners, 0, vec![(unit, 0)]),
+    ];
+    ledger.finish(&["a"], &[vec![]]).unwrap();
+    assert_eq!(claims.each_ref().map(Claim::units), [0, 0, 0]);
+    assert_eq!(ledger.remainder(0), 0);
+}
+
 /// One step claims Λ's core rows, B in the MO basis's corners, B whole
 /// and Λ's other rows on gpu 0, beside `eri`'s rows: budgeted in either
 /// order, each is granted in its rank, B's units make no element of the
