@@ -134,7 +134,9 @@ pub use response_phase::ResponsePhase;
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_mp2_kernels.so` this process loaded is the one
-/// these bindings describe, [`fb_kernel_abi::check_library`] over its
+/// these bindings describe.
+///
+/// It is [`fb_kernel_abi::check_library`] over its
 /// [`fb_mp2_abi_version`] and [`fb_mp2_backend`]: call it once, before the
 /// first launch. Needs no device.
 ///

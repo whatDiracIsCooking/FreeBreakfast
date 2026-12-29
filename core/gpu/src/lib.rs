@@ -65,7 +65,9 @@ pub use bindings::{FB_CORE_ABI_VERSION, fb_core_abi_version, fb_core_backend, fb
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_core_kernels.so` this process loaded is the one
-/// this crate's bindings describe, [`fb_kernel_abi::check_library`] over
+/// this crate's bindings describe.
+///
+/// It is [`fb_kernel_abi::check_library`] over
 /// its [`fb_core_abi_version`] and [`fb_core_backend`]: call it once,
 /// before the first [`device::GpuResources::new`]. Needs no device.
 ///

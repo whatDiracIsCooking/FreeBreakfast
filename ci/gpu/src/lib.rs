@@ -37,6 +37,7 @@
 
 
 #[rustfmt::skip]
+#[expect(clippy::too_long_first_doc_paragraph, reason = "generated from the header's comments")]
 mod bindings;
 mod launch;
 pub mod rdm;
@@ -50,7 +51,9 @@ pub use bindings::*;
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_ci_kernels.so` this process loaded is the one
-/// these bindings describe, [`fb_kernel_abi::check_library`] over its
+/// these bindings describe.
+///
+/// It is [`fb_kernel_abi::check_library`] over its
 /// [`fb_ci_abi_version`] and [`fb_ci_backend`]: call it once, before the
 /// first launch. Needs no device.
 ///

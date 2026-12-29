@@ -34,7 +34,9 @@ pub use sweep::{
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_localization_kernels.so` this process loaded is the one
-/// these bindings describe, [`fb_kernel_abi::check_library`] over its
+/// these bindings describe.
+///
+/// It is [`fb_kernel_abi::check_library`] over its
 /// [`fb_localization_abi_version`] and [`fb_localization_backend`]: call it once, before the
 /// first launch. Needs no device.
 ///

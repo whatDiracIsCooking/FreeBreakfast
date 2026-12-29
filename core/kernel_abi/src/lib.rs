@@ -41,7 +41,9 @@ use std::panic::Location;
 
 use fb_core::error_handling::{Error, Status};
 
-/// What a launch wrapper returns, [`fb_launch_status`] in the C header: an
+/// What a launch wrapper returns, [`fb_launch_status`] in the C header.
+///
+/// It is an
 /// `int32_t` that is [`FB_LAUNCH_SUCCESS`], a positive `wwr_status` (the
 /// runtime's launch error) or a negative refusal ([`FB_LAUNCH_UNSUPPORTED`],
 /// [`FB_LAUNCH_INVALID_ARGUMENT`]). [`launch_status`] turns it into a
@@ -92,7 +94,9 @@ const _: () = assert!(
 );
 
 /// The GPU backend a kernel library was built for: the header's
-/// [`fb_backend`], read by value with [`TryFrom`] (an unknown value is
+/// [`fb_backend`].
+///
+/// Read by value with [`TryFrom`] (an unknown value is
 /// handed back, never made a variant), and named by [`fmt::Display`] as the
 /// CMake build names it, `CUDA` or `HIP`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,12 +154,15 @@ impl fmt::Display for Backend {
     }
 }
 
-/// The load check of `libfb_<module>_kernels.so`, `module` naming it
+/// The load check of `libfb_<module>_kernels.so`: what the library
+/// reports of itself against what its crate was built for.
+///
+/// `module` names the library
 /// (`recipes` for `libfb_recipes_kernels.so`, whose crate is `fb-recipes`;
 /// a library's crate need not be a `-sys` one, so the message names the
-/// library alone): `found`, the library's `(ABI version, fb_backend)` as
+/// library alone). `found` is the library's `(ABI version, fb_backend)` as
 /// its two exports `fb_<module>_abi_version()` and `fb_<module>_backend()`
-/// return them, against `expected`, the `(ABI version, backend)` of the
+/// return them, and `expected` the `(ABI version, backend)` of the
 /// crate's committed bindings and of the CMake build it linked
 /// (`docs/gpu_layer.md`, "What the port changes").
 ///

@@ -137,7 +137,9 @@ pub fn check_blocks(n: usize, n_atom: usize, (n_beta, n_alpha): (usize, usize)) 
 }
 
 /// One block's layout at `n` AOs, `n_atom` atoms and width `m`, the
-/// tenants [`localize_block`] carves: the device scratch and its pinned
+/// tenants [`localize_block`] carves.
+///
+/// They are the device scratch and its pinned
 /// ends, after what `dev` and `pin` hold. `mem_budget` declares the
 /// layouts' bytes, `compute` carves them.
 pub struct BlockSpans {
@@ -223,7 +225,9 @@ pub fn block_layout(
 
 /// Localize one block of C over Mulliken's populations in `basis`, and
 /// write its sorted columns into `c_host` (`n × m`), and their `⟨i|F|i⟩`
-/// into `energies` (`m`) where it is given: the crate doc's loop, on
+/// into `energies` (`m`) where it is given.
+///
+/// The crate doc's loop, on
 /// gpu0's guarded stream, its tenants `spans` ([`block_layout`]'s) carved
 /// from `scratch`.
 ///
