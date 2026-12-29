@@ -334,3 +334,107 @@ def test_the_leg_records_each_link_free_crate_and_fails_on_a_broken_baseline(
     # The per-mutant logs are gone once recorded.
     logs = tmp_path / "weekly.mutants" / "fb-core" / "mutants.out" / "log"
     assert [p.name for p in logs.iterdir()] == ["baseline.log"]
+
+
+def _leg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, crates, run_logged):
+    recorder = _Metrics()
+    monkeypatch.setattr(gates.shutil, "which", lambda _t: "/bin/cargo-mutants")
+    monkeypatch.setattr(gates, "link_free_crates", lambda: list(crates))
+    monkeypatch.setattr(gates, "load_metrics", lambda: recorder)
+    monkeypatch.setattr(gates, "load_mutants", lambda: mutants)
+    monkeypatch.setattr(gates, "run_logged", run_logged)
+    monkeypatch.setattr(mutants, "_targets", lambda package, root: _TARGETS)
+    cfg = {"PRIMARY_ROOT": str(tmp_path), "METRICS_WORKTREE": "m", "METRICS_HOST": ""}
+    log = tmp_path / "weekly.log"
+    return gates.weekly_mutants("weekly", cfg, log), recorder, log
+
+
+def _no_mutants(out: Path) -> None:
+    """What `cargo mutants` 27.1 leaves for a crate it finds no mutant in
+    (fb-device-check, the weeks of 2026-12-13 and 12-27): an empty list
+    and no outcomes.json, at exit 0."""
+    mo = out / "mutants.out"
+    (mo / "log").mkdir(parents=True)
+    (mo / "mutants.json").write_text("[]")
+    (mo / "caught.txt").write_text("")
+
+
+def test_a_round_with_no_mutants_is_told_from_one_that_wrote_nothing(
+    tmp_path: Path,
+) -> None:
+    _no_mutants(tmp_path / "none")
+    assert mutants.no_mutants(tmp_path / "none")
+    # A round with mutants, and a directory cargo mutants never wrote.
+    assert not mutants.no_mutants(_round(tmp_path))
+    (tmp_path / "empty").mkdir()
+    assert not mutants.no_mutants(tmp_path / "empty")
+    # Mutants listed and no outcomes: a round that died, which is a failure.
+    died = _round(tmp_path / "died")
+    (died / "mutants.out" / "outcomes.json").unlink()
+    assert not mutants.no_mutants(died)
+
+
+def test_a_crate_with_no_mutants_is_said_so_and_does_not_fail_the_leg(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def run_logged(cmd: list[str], env: dict, log: Path) -> int:
+        _no_mutants(Path(cmd[cmd.index("-o") + 1]))
+        return 0
+
+    got, recorder, log = _leg(monkeypatch, tmp_path, ["fb-device-check"], run_logged)
+    assert got.rc == 0 and got.counts == [0, 0, 0, 0] and recorder.records == []
+    row = "fb-device-check: no mutants (cargo mutants found none to test)"
+    assert got.rows == [row]
+    assert f"weekly:   mutants {row}" in log.read_text()
+    assert "FAILED" not in log.read_text() + capsys.readouterr().err
+    # By hand too (`mutants.py record`): said, not failed.
+    out = str(tmp_path / "weekly.mutants" / "fb-device-check")
+    assert mutants.main(["record", out]) == 0
+    assert "no mutants" in capsys.readouterr().out
+
+
+def test_a_round_that_wrote_nothing_still_fails_to_record(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    got, recorder, log = _leg(monkeypatch, tmp_path, ["fb-io"], lambda *a: 1)
+    assert got.rc == 1 and recorder.records == []
+    assert "weekly: mutants: fb-io: FAILED to record" in log.read_text()
+
+
+def test_past_the_legs_deadline_the_crate_under_way_is_partial_and_the_rest_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ran: list[str] = []
+
+    def run_logged(cmd: list[str], env: dict, log: Path) -> int:
+        # run_captured's kill at the deadline, as the leg sees it: the
+        # round's outcomes so far on disk, four of nine.
+        crate, out = cmd[3], Path(cmd[cmd.index("-o") + 1])
+        ran.append(crate)
+        made = _round(tmp_path / "made" / crate)
+        doc = made / "mutants.out" / "outcomes.json"
+        doc.write_text(json.dumps(json.loads(doc.read_text()) | {"total_mutants": 9}))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.rmdir()
+        made.rename(out)
+        leg = gates._LEG
+        leg.spent = leg.seconds
+        leg.running = "`cargo mutants -p fb-core`, its last line: MISSED x"
+        return gates.DEADLINE_RC
+
+    with gates.leg_deadline("mutants", 5.0):
+        got, recorder, log = _leg(
+            monkeypatch, tmp_path, ["fb-core", "fb-io", "fb-stamps"], run_logged
+        )
+    # Only the crate under way ran, and what it got through is recorded.
+    assert ran == ["fb-core"]
+    assert [r["result"] for r in recorder.records] == ["partial"]
+    assert got.rc == 1 and got.counts == [1, 1, 1, 1]
+    text = log.read_text()
+    assert "weekly: mutants: fb-core: cargo mutants exited 124, partial" in text
+    assert (
+        "weekly: mutants: not run, the leg past its deadline of 5 s: fb-io fb-stamps"
+        in text
+    )
+    # A crate never started is not a record that failed.
+    assert "FAILED to record" not in text

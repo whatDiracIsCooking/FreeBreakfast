@@ -24,6 +24,7 @@ Type=oneshot
 # compute-sanitizer with the CUDA toolkit. `$$` is a literal `$` to systemd.
 Environment=FREE_BREAKFAST_ROOT=%f
 ExecStart=/bin/bash -lc 'exec "$${FREE_BREAKFAST_ROOT}/devtools/devcontainer.sh" --combined shell -c "$${FREE_BREAKFAST_ROOT}/devtools/test.py weekly"'
-# A backstop only: a run that waits on a held card (the nightly's) waits
-# with no timeout of its own.
+# A backstop only: the week ends itself an hour inside it (test.py's
+# WEEK_DEADLINE, its wait on a held card, the nightly's, counted), with its
+# summary line, record and issue written; this stops the unit with none.
 TimeoutStartSec=16h

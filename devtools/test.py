@@ -133,6 +133,10 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   over every link-free crate (devtools/mutants.py), each crate's kill
   matrix appended to `metrics` as mutants/YYYY-MM.jsonl. A surviving
   mutant is measured, not failed.
+  Each leg is held to its deadline (WEEKLY_DEADLINES), its commands' own
+  seconds, and the week to WEEK_DEADLINE from its start, a wait on the card
+  counted: what a deadline cuts is named, and the summary line, the record
+  and the issue are written all the same.
 
 coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
   tiers 1 to 3, then tier 4 of every crate that links on the preset's card
@@ -199,6 +203,7 @@ import fcntl
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import resource
@@ -491,6 +496,9 @@ class Card:
                     err=True,
                 )
                 said = True
+            # A weekly leg's wait ends with the week (WEEK_DEADLINE): the
+            # only wait with an end, and it raises LegCut.
+            leg_wait(f"its wait for the {self.backend} card, which another run held")
             time.sleep(poll)
         # Holding the lock, memory in use belongs to something that takes
         # none. Starting into a full card ends in an abort (CreatePolicy), so
@@ -504,6 +512,11 @@ class Card:
                     err=True,
                 )
                 said = True
+            try:
+                leg_wait(f"its wait for the {self.backend} card's memory to free")
+            except LegCut:
+                self.release()
+                raise
             time.sleep(poll)
         say(f"devtools: {self.backend} card held (VRAM {mem}%)", err=True)
         return self
@@ -5107,7 +5120,10 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
     matrix read from it (devtools/mutants.py) and appended to `metrics`.
     Needs no card. A surviving mutant is a measurement, not a failure: the
     leg fails only when a crate's unmutated tree fails, cargo mutants cannot
-    run, or a record cannot be written."""
+    run, or a record cannot be written. A crate cargo mutants finds no
+    mutant in is said so and writes no record. Past the leg's deadline the
+    crate under way is recorded as far as it got (`partial`) and the crates
+    after it are named as not run, none of them started."""
     fail = MutantsLeg(1, [0, 0, 0, 0], [], None)
     if shutil.which("cargo-mutants") is None:
         say(f"{tag}: cargo-mutants not found -- it lives in the container", err=True)
@@ -5129,13 +5145,31 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
     rows: list[str] = []
     sha = None
     env = mutants.round_env()
-    for crate in crates:
+    for i, crate in enumerate(crates):
+        leg = _LEG
+        if leg is not None and leg.over():
+            rest = crates[i:]
+            if leg.running is None:
+                leg.running = f"nothing: {len(rest)} crate(s) of the round not started"
+            say(
+                f"{tag}: mutants: not run, the leg past {leg.past()}: {' '.join(rest)}",
+                err=True,
+                log=log,
+            )
+            rc = rc or DEADLINE_RC
+            break
         start = time.monotonic()
         started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         # The round's command run here, not by mutants.run_crate, so it
         # is held to the leg's deadline (run_logged).
         (base / crate).mkdir(parents=True, exist_ok=True)
         crc = run_logged(mutants.round_command(crate, base / crate), env, log)
+        if crc == 0 and mutants.no_mutants(base / crate):
+            # Nothing to record: no outcomes.json is written (#3912).
+            row = f"{crate}: no mutants (cargo mutants found none to test)"
+            rows.append(row)
+            say(f"{tag}:   mutants {row}", log=log)
+            continue
         try:
             record = mutants.matrix(
                 base / crate,
@@ -5182,9 +5216,7 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
 # command and is not counted. About three times each leg's measured time
 # ("The weekly run": memcheck 29 min, ASan 5, the properties 2, Miri 8 over
 # the crates that hold unsafe (#3922), the mutant round 3 h 20), room for a
-# cold build; together 13 h, inside
-# the service's 16 h TimeoutStartSec, so a hung leg is named before the
-# backstop kills the week unread.
+# cold build; together 13 h.
 WEEKLY_DEADLINES: dict[str, float] = {
     "memcheck": 3 * 3600.0,
     "asan": 1.5 * 3600.0,
@@ -5192,22 +5224,50 @@ WEEKLY_DEADLINES: dict[str, float] = {
     "miri": 1800.0,
     "mutants": 7 * 3600.0,
 }
+# The week's own deadline (#3912): the wall seconds from the inner half's
+# start by which its last command has ended, a wait on the card lock
+# counted. The legs' deadlines bound their commands and not the wait (the
+# week of 2026-12-27 waited 3 h 44 on the nightly's card), so their sum
+# does not bound the week; this does, an hour inside the service's 16 h
+# TimeoutStartSec for the checkout before it and the summary line, the
+# record and the issue after it. The backstop kills the week unread.
+WEEK_DEADLINE = 15 * 3600.0
+
+
+class LegCut(Exception):
+    """A weekly leg's wait that the week's deadline ended (leg_wait)."""
 
 
 class LegDeadline:
     """One weekly leg's deadline while it runs: `seconds` of its commands'
-    own run time, `spent` so far, and `running`, what was running when the
-    deadline killed it (None while it has not). A plain class, as
-    nightly_stale.py's Night."""
+    own run time, `spent` so far, `until`, the week's end on
+    time.monotonic()'s clock (None: no week's deadline), and `running`,
+    what was running when a deadline cut it (None while none has). A plain
+    class, as nightly_stale.py's Night."""
 
-    def __init__(self, leg: str, seconds: float) -> None:
+    def __init__(self, leg: str, seconds: float, until: float | None = None) -> None:
         self.leg = leg
         self.seconds = seconds
+        self.until = until
         self.spent = 0.0
         self.running: str | None = None
 
+    def week_left(self) -> float:
+        return math.inf if self.until is None else self.until - time.monotonic()
+
     def left(self) -> float:
-        return self.seconds - self.spent
+        return min(self.seconds - self.spent, self.week_left())
+
+    def over(self) -> bool:
+        """Cut already, or nothing left: no further command is started."""
+        return self.running is not None or self.left() <= 0
+
+    def past(self) -> str:
+        """The deadline that has passed, as the lines name it: the leg's
+        own where its seconds are spent, else the week's."""
+        if self.spent >= self.seconds:
+            return f"its deadline of {self.seconds:g} s"
+        return f"the week's deadline of {WEEK_DEADLINE:g} s"
 
 
 # The leg under way, which run_captured holds each command to; None outside
@@ -5216,16 +5276,31 @@ _LEG: LegDeadline | None = None
 
 
 @contextmanager
-def leg_deadline(leg: str, seconds: float | None = None):
+def leg_deadline(leg: str, seconds: float | None = None, until: float | None = None):
     """The weekly leg `leg` under its deadline (WEEKLY_DEADLINES, or
-    `seconds`): every run_captured, run_logged, cargo_listing and
-    build_library call inside is held to what is left of it."""
+    `seconds`) and the week's (`until`): every run_captured, run_logged,
+    cargo_listing and build_library call inside is held to what is left of
+    the nearer, and a wait on the card (leg_wait) to the week's."""
     global _LEG
-    _LEG = LegDeadline(leg, WEEKLY_DEADLINES[leg] if seconds is None else seconds)
+    _LEG = LegDeadline(
+        leg, WEEKLY_DEADLINES[leg] if seconds is None else seconds, until
+    )
     try:
         yield _LEG
     finally:
         _LEG = None
+
+
+def leg_wait(what: str) -> None:
+    """Called from a wait that is no command (the card lock's): inside a
+    weekly leg, past the week's deadline, the leg is cut, `what` named as
+    what it was doing, and LegCut raised; anywhere else, nothing."""
+    leg = _LEG
+    if leg is None or leg.week_left() > 0:
+        return
+    leg.running = what
+    say(f"weekly: {leg.leg}: past {leg.past()}, cut; still in {what}", err=True)
+    raise LegCut(what)
 
 
 # libtest's line before a block of cases: a binary's, or one of a merged
@@ -5276,8 +5351,9 @@ def run_captured(
 ) -> tuple[int, list[str]]:
     """`cmd`'s output to `log` as it comes, and back as lines; its status.
     Inside a weekly leg (leg_deadline) it is held to what is left of the
-    leg's deadline: past it the command's process group (a session of its
-    own) is killed, a line names what was still running (still_running),
+    leg's deadline, or of the week's where that is nearer: past it the
+    command's process group (a session of its own) is killed, a line names
+    what was still running (still_running),
     and the status is DEADLINE_RC; once the deadline has passed, a command
     is not started, and its status is DEADLINE_RC too."""
     leg = _LEG
@@ -5287,7 +5363,7 @@ def run_captured(
     with log.open("a") as f:
         f.write((header or f"--- {' '.join(cmd)} ---") + "\n")
         f.flush()
-        if leg is not None and (leg.running is not None or leg.left() <= 0):
+        if leg is not None and leg.over():
             f.write(f"--- not run: the {leg.leg} leg is past its deadline ---\n")
             return DEADLINE_RC, []
         start = time.monotonic()
@@ -5335,7 +5411,7 @@ def run_captured(
         assert leg is not None
         leg.running = still_running(cmd, text)
         say(
-            f"weekly: {leg.leg}: past its deadline of {leg.seconds:g} s, killed;"
+            f"weekly: {leg.leg}: past {leg.past()}, killed;"
             f" still running {leg.running}",
             err=True,
             log=log,
@@ -5400,6 +5476,10 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         " the card lock not counted), past which what was running is killed"
         " and named: "
         + ", ".join(f"{leg} {s:g} s" for leg, s in WEEKLY_DEADLINES.items()),
+        f"the week under its own, {WEEK_DEADLINE:g} s from its start, a wait on"
+        " the card counted: past it the leg under way is cut and named, the"
+        " legs after it are not started, and the summary line, the record and"
+        " the issue are still written",
         "6. the week's issue",
     ]
 
@@ -5424,36 +5504,67 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
     failed: list[str] = []
     killed: list[LegDeadline] = []
+    week_end = time.monotonic() + WEEK_DEADLINE
 
-    def under_deadline(name: str, run: Callable[[], NamedTuple]):
-        """One leg under its deadline (WEEKLY_DEADLINES): a leg it killed
-        fails with DEADLINE_RC, whatever the leg made of its last command,
-        and what was running is named on the summary line and in the
-        issue."""
-        with leg_deadline(name) as deadline:
-            got = run()
+    def under_deadline(name: str, none: NamedTuple, run: Callable[[], NamedTuple]):
+        """One leg under its deadline (WEEKLY_DEADLINES) and the week's
+        (WEEK_DEADLINE): a leg either cut fails with DEADLINE_RC, whatever
+        the leg made of its last command, and what was running is named
+        on the summary line and in the issue. A leg the week's deadline
+        leaves no time is not started, and one cut in its wait for the
+        card ran nothing: each brings back `none`, the leg with nothing
+        run."""
+        with leg_deadline(name, until=week_end) as deadline:
+            if deadline.over():
+                deadline.running = "nothing: the leg was not started"
+                say(
+                    f"{tag}: {name}: not run, the week past {deadline.past()}",
+                    err=True,
+                    log=log,
+                )
+                got = none
+            else:
+                try:
+                    got = run()
+                except LegCut as e:
+                    say(f"{tag}: {name}: past {deadline.past()}, cut in {e}", log=log)
+                    got = none
         if deadline.running is not None:
             killed.append(deadline)
             got = got._replace(rc=DEADLINE_RC)
             failed.append(
-                f"{name} (rc={DEADLINE_RC}: past its deadline of"
-                f" {deadline.seconds:g} s, still running {deadline.running})"
+                f"{name} (rc={DEADLINE_RC}: past {deadline.past()},"
+                f" still running {deadline.running})"
             )
         elif got.rc:
             failed.append(f"{name} (rc={got.rc})")
         return got
 
     leg = under_deadline(
-        "memcheck", lambda: weekly_memcheck(tag, cfg, preset, jobs, log)
+        "memcheck",
+        WeeklyLeg(1, [0, 0, 0], [], [], []),
+        lambda: weekly_memcheck(tag, cfg, preset, jobs, log),
     )
     # The card in turn: each leg takes it and gives it back.
-    asan = under_deadline("asan", lambda: weekly_asan(tag, cfg, preset, jobs, log))
+    asan = under_deadline(
+        "asan",
+        AsanLeg(1, [0, 0, 0], [], []),
+        lambda: weekly_asan(tag, cfg, preset, jobs, log),
+    )
     # The card is free again: the properties, Miri and the round need none.
     props = under_deadline(
-        "properties", lambda: weekly_props(tag, cfg, preset, jobs, log)
+        "properties",
+        PropsLeg(1, [0, 0, 0], []),
+        lambda: weekly_props(tag, cfg, preset, jobs, log),
     )
-    miri = under_deadline("miri", lambda: weekly_miri(tag, jobs, log))
-    mut = under_deadline("mutants", lambda: weekly_mutants(tag, cfg, log))
+    miri = under_deadline(
+        "miri", MiriLeg(1, [0, 0, 0], [], []), lambda: weekly_miri(tag, jobs, log)
+    )
+    mut = under_deadline(
+        "mutants",
+        MutantsLeg(1, [0, 0, 0, 0], [], None),
+        lambda: weekly_mutants(tag, cfg, log),
+    )
     rc = leg.rc or asan.rc or props.rc or miri.rc or mut.rc
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = (
