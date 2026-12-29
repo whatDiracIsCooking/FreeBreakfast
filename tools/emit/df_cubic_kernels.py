@@ -49,6 +49,7 @@ virtualenv.
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -61,7 +62,7 @@ from df_gradient_kernels import (  # noqa: E402
     AUX_AXES,
     BRA_AXES,
     DF,
-    KERNELS,
+    workspace_kernels,
     write,
 )
 from df_hessian_kernels import WARP_CELL  # noqa: E402
@@ -94,7 +95,31 @@ def ssd3eri3(cls: tuple[int, int, int]):
     )
 
 
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """The command line's arguments (`argv`: in its place, for a test)."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    roots = parser.add_mutually_exclusive_group()
+    roots.add_argument(
+        "--workspace-root",
+        type=Path,
+        metavar="DIR",
+        help="write the workspace's units, the bare run's, under this directory "
+        "in place of the checkout, each at its path relative to the checkout "
+        "(DIR/integrals/kernels/...)",
+    )
+    roots.add_argument(
+        "--inspect",
+        action="store_const",
+        const=ROOT / ".kernels",
+        dest="workspace_root",
+        help="--workspace-root <checkout>/.kernels, which git ignores: the "
+        "units to read by hand",
+    )
+    return parser.parse_args(argv)
+
+
 def main() -> int:
+    args = parse_args()
     if (MAX_L, AUX_MAX_L) != (DN_ERI3_L_MAX, DN_ERI3_AUX_L_MAX):
         sys.exit(
             f"FelizJueves's d3 ladder reaches ({DN_ERI3_L_MAX}, "
@@ -102,7 +127,7 @@ def main() -> int:
             "raise both, and cubic/cubic.h's limits with them"
         )
     arch = by_name(ARCH)
-    out = KERNELS / OUT
+    out = workspace_kernels(args.workspace_root) / OUT
     out.mkdir(parents=True, exist_ok=True)
     classes = dn_eri3_classes(MAX_L, AUX_MAX_L, ORDER)
     for cls in classes:

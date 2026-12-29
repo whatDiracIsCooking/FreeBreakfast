@@ -210,11 +210,20 @@ tools/emit/coulomb_kernels.py             # shared/ again, the same text
 tools/emit/exchange_kernels.py            # mmd/kernels/record_bound/
 tools/emit/packed_three_center_kernels.py # eri/density_fitting/three_center/spherical/kernels/
 tools/emit/df_gradient_kernels.py         # eri/density_fitting/gradient/kernels/
+tools/emit/df_hessian_kernels.py          # eri/density_fitting/hessian/kernels/
+tools/emit/df_cubic_kernels.py            # eri/density_fitting/cubic/kernels/
 tools/emit/conventional_kernels.py        # eri/conventional/kernels/
 ```
 
-`tests/pytest/test_emit_defaults.py`, a slow case, runs them in a scratch
-tree and compares what they write with every emitted unit here.
+Each takes `--workspace-root DIR`, which writes those same units under
+`DIR` at their paths relative to the checkout (`DIR/integrals/kernels/…`)
+and leaves the checkout alone, and `--inspect`, which is
+`--workspace-root <checkout>/.kernels`, a directory git ignores, for
+reading a unit by hand. `--out-root` is another argument: on the
+generators that have it, it writes the C++ tree's layout.
+`tests/pytest/test_emit_defaults.py`, a slow case, runs them with
+`--workspace-root` on a scratch directory and compares what they write
+with every emitted unit here.
 
 `fb-doc-check`'s checks are listed in one place, its crate doc
 (`doc_check/src/lib.rs`), a line per test file, and each rule they hold is

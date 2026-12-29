@@ -211,17 +211,51 @@ def record_bound(cls: tuple[int, int]):
     return split_axes(build_record_bound_kernel(cls), BOUND_AXES)
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """The command line's arguments (`argv`: in its place, for a test)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
+    roots = parser.add_mutually_exclusive_group()
+    roots.add_argument(
         "--out-root",
         type=Path,
         help="write the whole tree under this directory, laid out as the C++ "
         "tree's cpp-final:src/integrals/ (default: only the record bound, under "
         "integrals/kernels/)",
     )
-    out_root = parser.parse_args().out_root
-    root = KERNELS if out_root is None else out_root.resolve()
+    roots.add_argument(
+        "--workspace-root",
+        type=Path,
+        metavar="DIR",
+        help="write the workspace's units, the bare run's, under this directory "
+        "in place of the checkout, each at its path relative to the checkout "
+        "(DIR/integrals/kernels/...)",
+    )
+    roots.add_argument(
+        "--inspect",
+        action="store_const",
+        const=ROOT / ".kernels",
+        dest="workspace_root",
+        help="--workspace-root <checkout>/.kernels, which git ignores: the "
+        "units to read by hand",
+    )
+    return parser.parse_args(argv)
+
+
+def workspace_kernels(workspace_root: Path | None) -> Path:
+    """The directory the workspace's units go under: the checkout's
+    integrals/kernels/, or the same path under `--workspace-root`."""
+    if workspace_root is None:
+        return KERNELS
+    return workspace_root.resolve() / KERNELS.relative_to(ROOT)
+
+
+def main() -> int:
+    args = parse_args()
+    out_root = args.out_root
+    if out_root is None:
+        root = workspace_kernels(args.workspace_root)
+    else:
+        root = out_root.resolve()
     out, pairs_out = root / OUT, root / PAIRS_OUT
     arch = by_name(ARCH)
     if out_root is not None:

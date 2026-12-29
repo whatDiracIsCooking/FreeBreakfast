@@ -67,6 +67,8 @@ from felizjueves.performance.device import by_name  # noqa: E402
 # With no shuffle the arch fixes nothing in the text; the gpu backend still
 # takes one.
 ARCH = "sm_86"
+# The root of the workspace's emitted units.
+KERNELS = ROOT / "integrals/kernels"
 # The orbital limit, g: FB_THREE_CENTER_MAX_MOMENTUM (module docstring).
 MAX_L = 4
 # The aux limit, l = 8: FB_THREE_CENTER_AUX_MAX_MOMENTUM, above the orbital
@@ -100,15 +102,48 @@ def build(cls: tuple[int, int, int], spherical_bra: bool):
     )
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """The command line's arguments (`argv`: in its place, for a test)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
+    roots = parser.add_mutually_exclusive_group()
+    roots.add_argument(
         "--out-root",
         type=Path,
-        default=ROOT / "integrals/kernels",
         help="the directory written in place of integrals/kernels/ (default: it)",
     )
-    root = parser.parse_args().out_root.resolve()
+    roots.add_argument(
+        "--workspace-root",
+        type=Path,
+        metavar="DIR",
+        help="write the workspace's units, the bare run's, under this directory "
+        "in place of the checkout, each at its path relative to the checkout "
+        "(DIR/integrals/kernels/...)",
+    )
+    roots.add_argument(
+        "--inspect",
+        action="store_const",
+        const=ROOT / ".kernels",
+        dest="workspace_root",
+        help="--workspace-root <checkout>/.kernels, which git ignores: the "
+        "units to read by hand",
+    )
+    return parser.parse_args(argv)
+
+
+def workspace_kernels(workspace_root: Path | None) -> Path:
+    """The directory the workspace's units go under: the checkout's
+    integrals/kernels/, or the same path under `--workspace-root`."""
+    if workspace_root is None:
+        return KERNELS
+    return workspace_root.resolve() / KERNELS.relative_to(ROOT)
+
+
+def main() -> int:
+    args = parse_args()
+    if args.out_root is None:
+        root = workspace_kernels(args.workspace_root)
+    else:
+        root = args.out_root.resolve()
     arch = by_name(ARCH)
     classes = eri3_classes()
     for name, rel, spherical_bra in FAMILIES:

@@ -84,6 +84,8 @@ MAX_L = 4
 # With no shuffle the arch fixes nothing in the text; the gpu backend still
 # takes one.
 ARCH = "sm_86"
+# The root of the workspace's emitted units.
+KERNELS = ROOT / "integrals/kernels"
 # Each family: the template's name, its kernel builder, and its threads per
 # task (module docstring).
 FAMILIES = (
@@ -153,15 +155,48 @@ def _nest(rows: list[str], n: int) -> list[str]:
     return out
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """The command line's arguments (`argv`: in its place, for a test)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
+    roots = parser.add_mutually_exclusive_group()
+    roots.add_argument(
         "--out-root",
         type=Path,
-        default=ROOT / "integrals/kernels",
         help="the directory written in place of integrals/kernels/ (default: it)",
     )
-    out = parser.parse_args().out_root.resolve() / OUT
+    roots.add_argument(
+        "--workspace-root",
+        type=Path,
+        metavar="DIR",
+        help="write the workspace's units, the bare run's, under this directory "
+        "in place of the checkout, each at its path relative to the checkout "
+        "(DIR/integrals/kernels/...)",
+    )
+    roots.add_argument(
+        "--inspect",
+        action="store_const",
+        const=ROOT / ".kernels",
+        dest="workspace_root",
+        help="--workspace-root <checkout>/.kernels, which git ignores: the "
+        "units to read by hand",
+    )
+    return parser.parse_args(argv)
+
+
+def workspace_kernels(workspace_root: Path | None) -> Path:
+    """The directory the workspace's units go under: the checkout's
+    integrals/kernels/, or the same path under `--workspace-root`."""
+    if workspace_root is None:
+        return KERNELS
+    return workspace_root.resolve() / KERNELS.relative_to(ROOT)
+
+
+def main() -> int:
+    args = parse_args()
+    if args.out_root is None:
+        out = workspace_kernels(args.workspace_root) / OUT
+    else:
+        out = args.out_root.resolve() / OUT
     out.mkdir(parents=True, exist_ok=True)
     arch = by_name(ARCH)
     classes = eri_classes(MAX_L)

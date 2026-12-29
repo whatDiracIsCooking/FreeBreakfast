@@ -21,6 +21,11 @@ compile_commands.json
 # PRIMARY_ROOT (devtools/lib.sh) so every worktree points at the one copy.
 /.build-object-cache/
 
+# A tools/emit/*_kernels.py generator's `--inspect` writes the workspace's
+# emitted units here, at their paths relative to the checkout, to be read by
+# hand (docs/build.md, "Build and test").
+/.kernels/
+
 # --- Run artifacts ---------------------------------------------------------
 # devtools/test.py writes timestamped run logs here.
 .slow-tier-reports/
