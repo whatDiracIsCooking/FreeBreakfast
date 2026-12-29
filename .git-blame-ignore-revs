@@ -14,4 +14,7 @@
 d5bb6e3d8b9da75caa797237fc17d397a8357386
 
 # ruff: the wider set's fixes over every tracked .py, tool-made (#7293)
-f032ecd40a472efe45f7f03aabbef1c2c93600cb
+270c481b1eb588bd265c8297abbbcabd35aa149a
+
+# Every #[allow] converted to #[expect], the unfulfilled ones deleted (#7286)
+5228cac8eb135af135aa788bea41c8b567674420
