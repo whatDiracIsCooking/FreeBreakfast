@@ -15,6 +15,10 @@ takes, at each gap, a walk of its own of three points one MD step apart.
 `scan`, `plan` and `run` take the card's lock themselves, several short runs a
 hold: never wrap them in with_gpu_card. A finished run is not run again, and
 the first run that times out stops the whole call. numpy for `read`.
+
+`--card cuda` runs `target/cuda`'s binary into `runs/<system>/cuda/`, each
+walk's first CASSCF converged there again from the stored scan's, so every
+state a run starts from is that card's. `STEP_GAP_HOLD_S=0` is one run a hold.
 """
 
 from __future__ import annotations
@@ -48,9 +52,13 @@ PLAIN = ("step", "carried", "fresh", "cold")
 VARIANTS = (*PLAIN, "step_tight", "cold_tight")
 FD_STEPS = [4e-5, 2e-5, 1e-5, 5e-6, 2.5e-6]  # bohr
 TIGHT = 1e-9  # conv_tol_grad of the `_tight` runs
-CARD = "hip"
+CARD = "hip"  # the card of the runs in runs/<system>/ itself
+# A card's name in its runs' timing.json, as the pages label it.
+LABELS = {"NVIDIA GH200 480GB": "GH200 480GB, 97.9 GiB, CUDA"}
+FIRST_CARD = "RX 9060 XT (gfx1200), 16 GB, HIP"
 SPACES = {"ss": "state_specific", "uniform": "uniform"}
-HOLD_S = 1700  # a hold ends before a run that would pass this
+# A hold ends before a run that would pass this; 0 is one run a hold.
+HOLD_S = float(os.environ.get("STEP_GAP_HOLD_S", "1700"))
 # The L-RSB geometry's MD step moves its fastest atom this far (#7110).
 MD_STEP = 0.0263  # Angstrom
 BOHR = 0.529177210903  # Angstrom
@@ -150,6 +158,22 @@ def variants(
 # ---------------------------------------------------------------- running
 
 
+def top(system: str, card: str) -> Path:
+    """A system's runs on a card: the first card's in runs/<system>/."""
+    return RUNS / system if card == CARD else RUNS / system / card
+
+
+def name_card(job: dict) -> None:
+    """The run's own name of its card into its `.meta.json`: the harness
+    writes the workstation's name for the backend."""
+    meta = Path(job["log"]).with_suffix(".meta.json")
+    timing = Path(job["out"]) / "timing.json"
+    if meta.exists() and timing.exists():
+        got = json.loads(meta.read_text())
+        got["card"] = ", ".join(json.loads(timing.read_text())["cards"])
+        meta.write_text(json.dumps(got, indent=1) + "\n")
+
+
 def held(command: list[str], card: str = CARD, **kwargs):
     """`command` under the card's lock, then a pause longer than a waiter's
     poll, so another session gets the card between two holds."""
@@ -186,6 +210,7 @@ def hold(jobs_file: Path) -> int:
         command += [str(ws.HERE / "ledger.py"), "exec", ws.head(), job["card"]]
         command += [str(ws.binary_of(job["card"])), job["config"], job["log"]]
         code = subprocess.call(command)
+        name_card(job)
         longest = max(longest, time.time() - t)
         if code in (124, 137):
             print(f"timed out after {job['timeout']} s: suspect the card")
@@ -233,7 +258,7 @@ def job(
 
 def cmd_scan(args) -> None:
     converged, _ = base(args.system, args.lrsb)
-    into = RUNS / args.system / "scan"
+    into = top(args.system, args.card) / "scan"
     into.mkdir(parents=True, exist_ok=True)
     jobs, last = [], None
     for s in args.at:
@@ -245,15 +270,30 @@ def cmd_scan(args) -> None:
         if last:
             c["input"] = str(last)
             c["casscf"]["start"] = "input"
-        jobs.append(job(c, into, name, args.system, may_fail=False))
+        jobs.append(job(c, into, name, args.system, False, args.card))
         last = into / name
-    run_jobs(jobs, f"{args.system}-scan")
+    run_jobs(jobs, "-".join((args.system, *tag(args.card), "scan")))
     for s in args.at:
         got = json.loads((into / f"s{s:.8g}" / "casscf.json").read_text())
         e = got["energies"]
         print(
             f"s {s:.8g}  gap {e[1] - e[0]:.4e}  E {e}  macro {got['macro_iterations']}"
         )
+
+
+def tag(card: str) -> tuple[str, ...]:
+    return () if card == CARD else (card,)
+
+
+def far_here(converged: dict, system: str, card: str, name: str) -> dict:
+    """The stored scan's CASSCF at point `name`, converged again on `card`."""
+    stored = RUNS / system / "scan"
+    c = copy.deepcopy(converged)
+    c["input"] = str(stored / name)
+    c["output"] = str(top(system, card) / "scan" / name)
+    c["molecule"]["xyz"] = str(stored / f"{name}.xyz")
+    c["casscf"]["start"] = "input"
+    return job(c, top(system, card) / "scan", name, system, False, card)
 
 
 def walks(system: str, walk: str, lrsb: Path | None) -> list[tuple[str, list[float]]]:
@@ -267,16 +307,19 @@ def walks(system: str, walk: str, lrsb: Path | None) -> list[tuple[str, list[flo
 
 
 def cmd_run(args) -> None:
-    _, step = base(args.system, args.lrsb)
+    converged, step = base(args.system, args.lrsb)
+    here = top(args.system, args.card)
     jobs = []
     for name, points in walks(args.system, args.walk, args.lrsb):
         if args.end and points[-1] not in args.end:
             continue
-        far = RUNS / args.system / "scan"
-        far /= f"s{FAR[args.system].get(points[-1], 1.0):.8g}"
+        first = f"s{FAR[args.system].get(points[-1], 1.0):.8g}"
+        far = here / "scan" / first
+        if args.card != CARD and not any(j["out"] == str(far) for j in jobs):
+            jobs.append(far_here(converged, args.system, args.card, first))
         before: list[Path] = []
         for k, s in enumerate(points):
-            into = RUNS / args.system / args.space / name / f"p{k:02d}"
+            into = here / args.space / name / f"p{k:02d}"
             into.mkdir(parents=True, exist_ok=True)
             xyz = into / "point.xyz"
             write_point(args.system, args.lrsb, s, xyz)
@@ -284,17 +327,18 @@ def cmd_run(args) -> None:
             made = variants(step, args.space, xyz, into, before[:2], far)
             lead_in = args.walk == "fixed" and k < len(points) - 1
             for v, c in made.items():
-                if lead_in and v != "step" or v not in (args.only or PLAIN):
+                if (lead_in and v != "step") or v not in (args.only or PLAIN):
                     continue
                 if args.at_points and k not in args.at_points:
                     continue
-                jobs.append(job(c, into, v, args.system, may_fail=True))
+                jobs.append(job(c, into, v, args.system, True, args.card))
             before.insert(0, into / "step")
     run_jobs(
         jobs,
         "-".join(
             (
                 args.system,
+                *tag(args.card),
                 args.space,
                 args.walk,
                 *(args.only or ()),
@@ -308,15 +352,15 @@ def cmd_plan(args) -> None:
     """`--budget-only` of a zero-started step in each space at s = 1."""
     _, step = base(args.system, args.lrsb)
     far = RUNS / args.system / "scan" / "s1"
-    into = RUNS / args.system / "plan"
+    into = top(args.system, args.card) / "plan"
     into.mkdir(parents=True, exist_ok=True)
     write_point(args.system, args.lrsb, 1.0, into / "point.xyz")
     for space in SPACES:
         c = variants(step, space, into / "point.xyz", into, [], far)["step"]
         path = into / f"{space}.toml"
         path.write_text(ledger.toml_text(c, "# written by gap.py plan"))
-        command = [str(ws.binary_of(CARD)), str(path), "--budget-only"]
-        got = held(command, capture_output=True, text=True)
+        command = [str(ws.binary_of(args.card)), str(path), "--budget-only"]
+        got = held(command, card=args.card, capture_output=True, text=True)
         text = got.stdout + got.stderr
         (into / f"{space}.txt").write_text(text)
         keep = ("memory budget", "total ", "cap used", "outputs (sum)", "scratch (p")
@@ -508,10 +552,16 @@ def read_run(into: Path, name: str) -> dict | None:
 
 
 def cmd_read(args) -> None:
+    """`--card`'s runs into gap.json, the other cards' rows left as they are.
+    A walk of another card than the first is under `<card>:<space>`, each of
+    its points with the card's name, and each run against the first card's
+    at the same point where that one was made."""
     record = json.loads(RECORD.read_text()) if RECORD.exists() else {}
+    card = args.card
     for system in ("psb3", "lrsb"):
         for space in SPACES:
-            for walk in sorted((RUNS / system / space).glob("*")):
+            key = ":".join((*tag(card), space))
+            for walk in sorted((top(system, card) / space).glob("*")):
                 points, last = [], None
                 for into in sorted(walk.glob("p*")):
                     s = json.loads((into / "point.json").read_text())["s"]
@@ -523,6 +573,15 @@ def cmd_read(args) -> None:
                             if n != "cold":
                                 runs[n]["against"] = against(into / n, into / "cold")
                     point = {"s": s, "runs": runs}
+                    if card != CARD and good:
+                        timing = json.loads(
+                            (into / good[0] / "timing.json").read_text()
+                        )
+                        point["card"] = ", ".join(timing["cards"])
+                        first = RUNS / system / space / walk.name / into.name
+                        for n in good:
+                            if (first / n / "timing.json").exists():
+                                runs[n]["first_card"] = against(into / n, first / n)
                     if "cold_tight" in good:
                         point["pairs"] = {}
                         for pair in PAIRS:
@@ -540,15 +599,17 @@ def cmd_read(args) -> None:
                             }
                         last = into / "step"
                     points.append(point)
-                if points:
-                    record.setdefault(system, {}).setdefault(space, {})[walk.name] = (
+                if any(p["runs"] for p in points):
+                    record.setdefault(system, {}).setdefault(key, {})[walk.name] = (
                         points
                     )
-        scan = RUNS / system / "scan" / "s1" / "casscf.json"
-        e = json.loads(scan.read_text())["energies"]
-        record.setdefault("start_gap", {})[system] = e[1] - e[0]
-    for fd in sorted(RUNS.glob("fd-*/fd.json")):
-        record.setdefault("fd", {})[fd.parent.name] = json.loads(fd.read_text())
+        if card == CARD:
+            scan = RUNS / system / "scan" / "s1" / "casscf.json"
+            e = json.loads(scan.read_text())["energies"]
+            record.setdefault("start_gap", {})[system] = e[1] - e[0]
+    if card == CARD:
+        for fd in sorted(RUNS.glob("fd-*/fd.json")):
+            record.setdefault("fd", {})[fd.parent.name] = json.loads(fd.read_text())
     # A point a line, so another point is a readable diff.
     RECORD.write_text(json.dumps(record).replace(', {"s": ', ',\n{"s": ') + "\n")
 
@@ -701,6 +762,73 @@ def walk_tables(points: list[dict], start: float, lead: str) -> list[str]:
     ]
 
 
+def reached(name: str, points: list[dict]) -> bool:
+    """Whether a walk's last point with a run is its end: a fixed walk's
+    directory is named by its end's s."""
+    if not name.startswith("fixed-"):
+        return True
+    end = float(name.removeprefix("fixed-"))
+    return math.isclose(points[-1]["s"], end, rel_tol=1e-5, abs_tol=1e-12)
+
+
+def lead_lines(walks_: dict) -> list[str]:
+    """The lead-in `step` runs of the fixed walks that have under four
+    points' rows: what each end point's `step` was carried from."""
+    rows = []
+    for points in walks_.values():
+        for k, p in enumerate(points[:-1]):
+            if ok(run := p["runs"].get("step")):
+                rows.append(
+                    [
+                        f"{run['root_gap']:.2e}",
+                        f"{gap_of(points[-1]):.2e}",
+                        str(len(points) - 1 - k),
+                        casscf_of(run),
+                        products_of(run),
+                        first_of(run),
+                    ]
+                )
+    if not rows:
+        return []
+    head = ["CASSCF gap", "Towards the point at", "MD-sized moves before it"]
+    head += ["CASSCF", "Z-vectors", "First residual"]
+    return [
+        "The lead-in `step` runs each of those was carried from:",
+        "",
+        *md(head, rows),
+        "",
+    ]
+
+
+def card_lines(walks_: dict) -> list[str]:
+    """Each run of another card's against the first card's at the same
+    point: its counts and the largest differences."""
+    rows = []
+    for p in (p for points in walks_.values() for p in points):
+        for n, run in p["runs"].items():
+            if "gradient" not in run.get("first_card", {}):
+                continue
+            a = run["first_card"]
+            rows.append(
+                [
+                    f"{run['root_gap']:.2e}",
+                    f"`{n}`",
+                    casscf_of(run),
+                    products_of(run),
+                    f"{a['sa_energy']:+.1e}",
+                    f"{a['qd_energy']:.1e}",
+                    f"{a['gradient']:.1e}",
+                    f"{a['coupling'] / a['coupling_size']:.1e}",
+                ]
+            )
+    if not rows:
+        return []
+    head = ["CASSCF gap", "Run", "CASSCF", "Z-vectors", "SA energy less that one's"]
+    head += ["QD energies", "Gradients", "Coupling, relative"]
+    lead = f"Each run here against the {FIRST_CARD} one's at the same point:"
+    return [lead, "", *md(head, rows), ""]
+
+
 def fit_lines(points: list[dict]) -> list[str]:
     """Each Z-vector column's products as a + b log2(1 / gap), by least
     squares under a gap of 3e-4 hartree."""
@@ -780,12 +908,17 @@ def fd_lines(fd: dict) -> list[str]:
 def cmd_page(args) -> None:
     record = json.loads(RECORD.read_text())
     out = [PREFACE]
-    for (system, space), title in TITLES.items():
-        got = record.get(system, {}).get(space)
+    sections = [(*k, CARD, t) for k, t in TITLES.items()]
+    sections += [(*k, c, t) for c in ws.CARDS if c != CARD for k, t in TITLES.items()]
+    for system, space, card, title in sections:
+        got = record.get(system, {}).get(":".join((*tag(card), space)))
+        got = {n: [p for p in w if p["runs"]] for n, w in (got or {}).items()}
+        got = {n: w for n, w in got.items() if w and reached(n, w)}
         if not got:
             continue
         start = record["start_gap"][system]
-        out += [f"## {title}", ""]
+        name = next(iter(got.values()))[-1].get("card")
+        out += [f"## {title}, on the {LABELS[name] if name else FIRST_CARD}", ""]
         if halving := got.get("halving"):
             out += walk_tables(halving, start, "**One walk, the gap halved a point.**")
             if fits := fit_lines(halving):
@@ -803,6 +936,9 @@ def cmd_page(args) -> None:
         if fixed:
             fixed.sort(key=lambda p: -p["s"])
             out += walk_tables(fixed, start, "**One MD-sized move into each point.**")
+            if system == "lrsb":
+                out += lead_lines(got)
+            out += card_lines(got)
     for fd in record.get("fd", {}).values():
         out += fd_lines(fd)
     (HERE / "tables.md").write_text("\n".join(out).rstrip("\n") + "\n")
@@ -817,6 +953,7 @@ def main() -> None:
         q.add_argument(
             "--lrsb", type=lambda x: Path(x).resolve(), help=".temp/nevpt2/rsb"
         )
+        q.add_argument("--card", choices=tuple(ws.CARDS), default=CARD)
         if name == "scan":
             q.add_argument("--at", type=float, nargs="+", required=True)
         if name == "run":
@@ -826,7 +963,8 @@ def main() -> None:
             q.add_argument("--end", type=float, nargs="*", help="the walks' last s")
             q.add_argument("--at-points", type=int, nargs="*", help="k of p<k>")
     sub.add_parser("hold").add_argument("jobs", type=Path)
-    sub.add_parser("read")
+    q = sub.add_parser("read")
+    q.add_argument("--card", choices=tuple(ws.CARDS), default=CARD)
     sub.add_parser("page")
     q = sub.add_parser("fd")
     q.add_argument("--card", choices=tuple(ws.CARDS), required=True)
