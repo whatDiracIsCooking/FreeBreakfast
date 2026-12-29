@@ -24,8 +24,8 @@ holds, and the issue's PR amends the page if the code proves it wrong.
 
 | Question | Decision | Why |
 |---|---|---|
-| Which crate | A module of `fb-mcscf`, `fb_mcscf::caspt2` (`mcscf/gpu/src/caspt2/`), safe Rust: it launches no kernel of its own. The RDMs are `fb-ci`'s (`fb_ci::rdm`); the permute, the pairwise contraction and the denominator divide are `fb-recipes`' | The link footprint, `unsafe` status and dependents of `fb_mcscf::nevpt2`, whose integrals and metrics it reads, so no crate boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
-| What it reuses | `fb_mcscf::nevpt2::integrals` (B's MO blocks, the external slabs), PC-NEVPT2's class metrics S, its one-body S₁ and its right-hand sides b_t, and its class solve with K replaced, each under its own name; nothing copied | A class's internally contracted span is PC-NEVPT2's, so its metric and ⟨Ω\|H\|0⟩ are too; only H0 differs ("The classes") |
+| Which crate | A module of `fb-mrpt`, `fb_mrpt::caspt2` (`mrpt/gpu/src/caspt2/`), safe Rust: it launches no kernel of its own. The RDMs are `fb-ci`'s (`fb_ci::rdm`); the permute, the pairwise contraction and the denominator divide are `fb-recipes`' | The link footprint, `unsafe` status and dependents of `fb_mrpt::nevpt2`, whose integrals and metrics it reads, so no crate boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
+| What it reuses | `fb_mrpt::nevpt2::integrals` (B's MO blocks, the external slabs), PC-NEVPT2's class metrics S, its one-body S₁ and its right-hand sides b_t, and its class solve with K replaced, each under its own name; nothing copied | A class's internally contracted span is PC-NEVPT2's, so its metric and ⟨Ω\|H\|0⟩ are too; only H0 differs ("The classes") |
 | Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; `[eri] mode = "conventional"` refused when the config is read | Every correlated method uses the ERI of the preceding SCF ([`mp2.md`](mp2.md), "The energy") |
 | Where it runs | gpu0, the manager's J/K calls and transforms aside; not split | The amplitudes are resident on one card ("Where it runs and what it holds") |
 | Which contraction | Fully internally contracted, single-state single-reference: each state, each rotated state in the multistate forms, has its own first-order space | The standard CASPT2 (Andersson, Malmqvist, Roos), and the one OpenMolcas computes, the outside comparison's |
@@ -43,7 +43,7 @@ holds, and the issue's PR amends the page if the code proves it wrong.
 
 ## The module and its edges
 
-`fb_mcscf::caspt2` knows nothing of a step and allocates nothing: every
+`fb_mrpt::caspt2` knows nothing of a step and allocates nothing: every
 buffer it writes and every scratch it carves is its caller's, sized by
 its own functions from the counts alone, so a step's `mem_budget` sizes
 them before any block exists. Its modules:
@@ -72,12 +72,12 @@ What it reads of other crates and modules:
 - **`fb-ci`'s `rdm`**: `trans_rdm3`, of a root with itself for dm1 to
   dm3 and of two for the multistate couplings' transition RDMs; and
   `rdm4_f`, the contracted 4-RDM.
-- **`fb_mcscf::nevpt2`**: `integrals`, and `pc`'s metrics, one-body
+- **`fb_mrpt::nevpt2`**: `integrals`, and `pc`'s metrics, one-body
   blocks, right-hand sides and solve.
 - **`fb_mcscf::ras`**: over a RAS reference its `Spec`, whose subspaces
   F̂′ zeroes between and whose space the RDMs run over.
 - **`fb-recipes`**: `einsum`'s `permute` and `contract`, and `divide_t1`.
-- **`fb-mcscf`'s own** `fock` and `canonical`.
+- **`fb-mcscf`'s** `fock` and `canonical`.
 
 It calls no `EriManager`: `state` reads the reference's (h, B) in its
 orbitals, B over every orbital `[p][q][Q]`, and builds F^I and each
@@ -270,7 +270,7 @@ Of F̂_it only E_wl (w active, l core) maps a class into the one with a
 core hole more; moved through the external generators as the metric's
 moves are, each block is δ's over the tuples times f_lw times an active
 factor G at the table's order (`caspt2.tex`, "The couplings through
-f_it"; `fb_mcscf::caspt2::sigma_it`). U_Pᵀ G U_Q is built once a state.
+f_it"; `fb_mrpt::caspt2::sigma_it`). U_Pᵀ G U_Q is built once a state.
 Labels are the oracle's, γ dm1, Γ dm2 and D dm3, every ordered tuple its
 own (Sijrs's its functions E_ri E_sj); a paired class's side wraps as
 σ_± = Tᵀ σ T.
@@ -296,7 +296,7 @@ the reference holds no virtual electron, so E_ya Ω\|0⟩ = [E_ya, Ω]\|0⟩
 takes the virtual label to an active one: each block is the lower
 class's metric with one label through f_ta, C = S_P M, read at that
 metric's order (`caspt2.tex`, "The couplings through f_ta";
-`fb_mcscf::caspt2::sigma_ta`). Labels are the oracle's, every ordered
+`fb_mrpt::caspt2::sigma_ta`). Labels are the oracle's, every ordered
 tuple its own; a paired class's side wraps as σ_± = Tᵀ σ T.
 
 - **Si–Sir**, over Si's dm3:
@@ -599,7 +599,7 @@ beside a state-averaged `[rasscf]`, fixed or dynamic, or a multi-root
 `[rasci]` runs over its RAS roots as over a CAS reference's.
 Setup also refuses a RAS reference whose `min_holes` is above 0 and below
 its `max_holes`, `Unsupported` naming both keys ("The classes").
-With `multistate` the step's body is `fb_mcscf::caspt2::multistate`'s,
+With `multistate` the step's body is `fb_mrpt::caspt2::multistate`'s,
 the state-specific stages once a rotated state.
 
 ## What a run writes

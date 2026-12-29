@@ -20,20 +20,20 @@ use fb_core_gpu::budget::{Layout, Span};
 use fb_core_gpu::device::syevd_lwork;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 use fb_mcscf::fock;
-use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::hessian::{
-    degenerate_scratch, rotation_scratch, sc_product_terms_direction, sc_product_terms_scratch,
-};
-use fb_mcscf::nevpt2::hessian_product::{
-    pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
-    qd_pc_uniform_hessian_product_scratch, qd_sc_hessian_product_scratch,
-};
-use fb_mcscf::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
-use fb_mcscf::nevpt2::sc::Batch;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::resolved;
 use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms, third_derivative};
+use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::nevpt2::hessian::{
+    degenerate_scratch, rotation_scratch, sc_product_terms_direction, sc_product_terms_scratch,
+};
+use fb_mrpt::nevpt2::hessian_product::{
+    pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
+    qd_pc_uniform_hessian_product_scratch, qd_sc_hessian_product_scratch,
+};
+use fb_mrpt::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
+use fb_mrpt::nevpt2::sc::Batch;
 
 use super::product::{Pc, directions};
 use super::qd::{self, QdTenants};
@@ -108,7 +108,7 @@ pub(super) struct Tenants {
     /// A run's Cartesian ḣ, Ḃ and κ, and of a QD state every root's ċ,
     /// before [`accumulate`] takes them into the coordinates.
     ///
-    /// [`accumulate`]: fb_mcscf::nevpt2::hessian::accumulate
+    /// [`accumulate`]: fb_mrpt::nevpt2::hessian::accumulate
     pub(super) chunk: [Span<f64>; 4],
     /// Q's rows on gpu0, Qᵀ column-major.
     pub(super) q_t: Span<f64>,

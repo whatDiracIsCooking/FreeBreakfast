@@ -285,7 +285,7 @@ impl Nevpt2ResponseOutput {
     }
 
     /// The start a later step's solves take back
-    /// ([`fb_mcscf::nevpt2::lagrangian::Tenants::qd_lagrangian`]'s
+    /// ([`fb_mrpt::nevpt2::lagrangian::Tenants::qd_lagrangian`]'s
     /// `start`): ρ, and each QD column's (Z, z, Θ) as its entry returned
     /// them, each state's in `[gradient] roots`' order, then of a coupling
     /// h_PQ's (with `[nac] pieces = false` the folded column's); Z and z

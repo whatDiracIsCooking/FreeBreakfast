@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write mcscf/gpu/tests/data/nevpt2/: the DF-NEVPT2 references the
-`fb_mcscf::nevpt2` tests read, SC by PySCF and PC by block2.
+`fb_mrpt::nevpt2` tests read, SC by PySCF and PC by block2.
 
 The port of `cpp-final:tools/emit/nevpt2_reference.py` and
 `cpp-final:tools/emit/nevpt2_golden.py`. The C++ tree's per-array goldens

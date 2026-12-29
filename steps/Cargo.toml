@@ -51,6 +51,8 @@ fb-ci.workspace = true
 # The casci step's body (`casci`), and the casscf step's loop and its
 # canonical orbitals (`solve`).
 fb-mcscf.workspace = true
+# The nevpt2 and caspt2 steps' bodies (`nevpt2`, `caspt2`).
+fb-mrpt.workspace = true
 # The SCF's loop, which the scf step runs, and the open shell's spin
 # densities, which the guess from orbitals forms.
 fb-scf.workspace = true

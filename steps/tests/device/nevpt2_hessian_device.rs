@@ -660,7 +660,7 @@ fn the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair() {
     let gap = record["min_inactive_gap"].as_f64().unwrap();
     println!("h2co_neardeg_sto3g: smallest inactive gap {gap:.3e} Eh");
     assert!(
-        gap > fb_mcscf::nevpt2::hessian_tangents::REACH,
+        gap > fb_mrpt::nevpt2::hessian_tangents::REACH,
         "gap {gap:e}"
     );
 }
@@ -844,7 +844,7 @@ fn the_pc_hessian_is_continuous_across_the_reach() {
         );
         (total, record, gap)
     });
-    let reach = fb_mcscf::nevpt2::hessian_tangents::REACH;
+    let reach = fb_mrpt::nevpt2::hessian_tangents::REACH;
     assert!(
         below.2 < reach && above.2 > reach,
         "the gaps straddle the reach"

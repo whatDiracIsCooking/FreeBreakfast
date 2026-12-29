@@ -5,14 +5,14 @@
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::Result;
 use fb_core_gpu::device::syevd_lwork;
-use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::integrals::Counts;
-use fb_mcscf::nevpt2::sc::Batch;
-use fb_mcscf::nevpt2::{nac, pc, pc_adjoint, qd_adjoint, sc, sc_adjoint};
+use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::nevpt2::integrals::Counts;
+use fb_mrpt::nevpt2::sc::Batch;
+use fb_mrpt::nevpt2::{nac, pc, pc_adjoint, qd_adjoint, sc, sc_adjoint};
 
 /// The most bytes, of each kind, a class walk's scratch takes backwards: the
 /// whole walk's where it is under this, else the widest batch under it, never
-/// under one row's, as the energy's walk is bounded (`fb_mcscf::nevpt2::state`).
+/// under one row's, as the energy's walk is bounded (`fb_mrpt::nevpt2::state`).
 pub(super) const WALK_BYTES: usize = 1 << 30;
 
 /// The `(device, pinned)` doubles of the step's walks over `f` at
@@ -48,7 +48,7 @@ pub(super) fn walk(
 /// The `(device, pinned)` doubles of the class walk's scratch backwards: the whole walk's,
 /// each kind capped at [`WALK_BYTES`] but never under a batch of one row's, so
 /// [`Batch::Budget`] fits the widest batch it holds. Over `roots` past one, QD's: the walk
-/// backwards over `seeds` and the forward one ([`fb_mcscf::nevpt2::qd`]), the more of the
+/// backwards over `seeds` and the forward one ([`fb_mrpt::nevpt2::qd`]), the more of the
 /// two, and of a `coupling` D^PT2's ([`nac::sc_scratch`], [`nac::pc_scratch`]).
 fn contraction(
     counts: &Counts,

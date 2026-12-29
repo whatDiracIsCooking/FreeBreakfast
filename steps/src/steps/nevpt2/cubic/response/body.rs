@@ -9,12 +9,12 @@ use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_mcscf::nevpt2::cubic::qd_response::{self, Lagrangian, qd_response};
-use fb_mcscf::nevpt2::cubic::response::{Inputs, response};
-use fb_mcscf::nevpt2::hessian::mixing_step;
-use fb_mcscf::nevpt2::qd_hvp::QdEmptyReport;
-use fb_mcscf::nevpt2::sc_hvp::EmptyReport;
 use fb_mcscf::zvector::rotating_pairs;
+use fb_mrpt::nevpt2::cubic::qd_response::{self, Lagrangian, qd_response};
+use fb_mrpt::nevpt2::cubic::response::{Inputs, response};
+use fb_mrpt::nevpt2::hessian::mixing_step;
+use fb_mrpt::nevpt2::qd_hvp::QdEmptyReport;
+use fb_mrpt::nevpt2::sc_hvp::EmptyReport;
 
 use super::super::tenants::{Bodies, Tenants, layout};
 use super::dynamic::Scalars;

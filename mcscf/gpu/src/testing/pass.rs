@@ -12,7 +12,7 @@
 //!
 //! - [`Functional::Adjoint`], `gradient::Tenants::with_adjoint` at a mix,
 //!   ζ's pair matrix and an extra MO adjoint (h̄, Λ, X): a QD state's or a
-//!   coupling numerator's h_PQ, the sums `nevpt2::lagrangian::Tenants::qd_lagrangian` leaves;
+//!   coupling numerator's h_PQ, the sums `fb_mrpt::nevpt2::lagrangian::Tenants::qd_lagrangian` leaves;
 //! - [`Functional::Combination`], `gradient::Tenants::combination` at the
 //!   pair coefficients P and a zero u: d^CAS's and d^PT2's, the
 //!   multipliers `fb_mcscf::nac::Tenants::combination` leaves.

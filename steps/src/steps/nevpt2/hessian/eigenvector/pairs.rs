@@ -12,8 +12,8 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriManager, GradientInto};
 use fb_mcscf::gradient::MoAdjoint;
-use fb_mcscf::nevpt2::adjoint::BRead;
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mrpt::nevpt2::adjoint::BRead;
 
 use super::files::Nevpt2EigenvectorResponseOutput;
 use crate::bus::Shared;
@@ -30,7 +30,7 @@ use crate::steps::nevpt2::tenants::space;
 /// point's past them ([`layout_past`]); then on gpu0 Z and z, and pinned
 /// z^c, h̄, X, ζ's pair matrix, Θ every pair, the pass's three-center term
 /// and W_PQ, D then W, the store and its partner, and PC's U
-/// ([`pc_effective_hamiltonian_host`](fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_host)),
+/// ([`pc_effective_hamiltonian_host`](fb_mrpt::nevpt2::qd::pc_effective_hamiltonian_host)),
 /// the walks' `perturbers` in place of SC's span. Λ comes down through
 /// the point's B end; under the uniform perturber space, whose streamed
 /// Lagrangian reads B from that end, Λ's own host end, `n_aux n_mo²`.
@@ -89,7 +89,7 @@ pub(super) fn layout(
     let host = lens.map(|len| point.pinned.span(len));
     let counts = functional(shared, &space).counts;
     let u = (point.pinned).span(
-        usize::from(pc && roots > 1) * fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_host(&counts),
+        usize::from(pc && roots > 1) * fb_mrpt::nevpt2::qd::pc_effective_hamiltonian_host(&counts),
     );
     let uniform = !shared
         .options::<crate::Nevpt2Step>()

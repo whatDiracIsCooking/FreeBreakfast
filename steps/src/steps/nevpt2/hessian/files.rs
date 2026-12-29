@@ -4,8 +4,8 @@
 
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::HeapBuf;
-use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
-use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
+use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
+use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

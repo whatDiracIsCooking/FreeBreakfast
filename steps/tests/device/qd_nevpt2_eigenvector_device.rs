@@ -36,7 +36,7 @@
 //!
 //! Term (ii) itself is held to displaced-geometry H_eff by
 //! `qd_nevpt2_term_p_device.rs`; its
-//! closed forms are `fb_mcscf::nevpt2::hessian::eigenvector_response`'s.
+//! closed forms are `fb_mrpt::nevpt2::hessian::eigenvector_response`'s.
 
 #![allow(
     clippy::disallowed_macros,

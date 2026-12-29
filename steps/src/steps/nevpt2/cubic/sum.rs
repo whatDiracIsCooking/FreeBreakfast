@@ -16,8 +16,8 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Demands, Held, Step, View};
 use fb_core_gpu::scope;
-use fb_mcscf::nevpt2::cubic::eigenvalue::{EigenvalueThird, eigenvalue_third};
-use fb_mcscf::nevpt2::cubic::response::project;
+use fb_mrpt::nevpt2::cubic::eigenvalue::{EigenvalueThird, eigenvalue_third};
+use fb_mrpt::nevpt2::cubic::response::project;
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 use serde_json::{Map, json};
 

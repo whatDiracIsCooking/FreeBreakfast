@@ -142,7 +142,7 @@ fn h2nb_with_its_sa2_casscf_holds() {
 }
 
 /// The skew formaldehyde's SA-3 CAS(4e,3o) at weights (0.5, 0.3, 0.2),
-/// `fb-mcscf`'s QD cubic point. A slow case: only
+/// `fb-mrpt`'s QD cubic point. A slow case: only
 /// `qd_nevpt2_coupling_pairs_device.rs`'s slow case reads it;
 /// `the_skew_formaldehyde_with_its_sa3_casscf_holds` is its fast
 /// representative.

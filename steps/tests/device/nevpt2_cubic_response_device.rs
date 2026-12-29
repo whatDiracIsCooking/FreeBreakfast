@@ -1,6 +1,6 @@
 //! `nevpt2_cubic_response` on a card (tier 4, `docs/nevpt2_cubic.md`,
 //! "Steps", "The bars"): b^A, z^c,A, (Z, z)^A and the parts past k = 3 at
-//! `fb-mcscf`'s cubic
+//! `fb-mrpt`'s cubic
 //! harness point (`tests/data/nevpt2_cubic_point/`), the skew water in
 //! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over [2, 3, 5, 6], one root, SC and
 //! PC (`[hessian] pc_floor` its default, the harness's). The
@@ -83,7 +83,7 @@ const NC: usize = 3;
 const NA: usize = 4;
 const ELECTRONS: usize = 2;
 
-/// `fb-mcscf`'s harness point's file `file`.
+/// `fb-mrpt`'s harness point's file `file`.
 fn point(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mcscf/gpu/tests/data/nevpt2_cubic_point")

@@ -26,7 +26,7 @@ energy", naming its check.
 
 | Question | Decision | Why |
 |---|---|---|
-| Which crate | A module of `fb-mcscf`, `fb_mcscf::nevpt2` (`mcscf/gpu/src/nevpt2/`), safe Rust: it launches no kernel of its own. The 3-RDM kernels are `fb-ci`'s (`fb_ci::rdm`); the permute, the pairwise contraction and the denominator divide are `fb-recipes`' (`fb_recipes::einsum`, `fb_recipes::divide_t1`) | The same link footprint, `unsafe` status and dependents as the CASSCF's orbital side it reads (its Fock, its canonicalization), so no crate boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
+| Which crate | A module of `fb-mrpt`, `fb_mrpt::nevpt2` (`mrpt/gpu/src/nevpt2/`), safe Rust: it launches no kernel of its own. The 3-RDM kernels are `fb-ci`'s (`fb_ci::rdm`); the permute, the pairwise contraction and the denominator divide are `fb-recipes`' (`fb_recipes::einsum`, `fb_recipes::divide_t1`) | The same link footprint, `unsafe` status and dependents as the CASSCF's orbital side it reads (its Fock, its canonicalization), so no crate boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
 | Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; `[eri] mode = "conventional"` refused when the config is read | Every correlated method uses the ERI of the preceding SCF ([`mp2.md`](mp2.md), "The energy"); the C++ tree's integral-direct driver was never written |
 | Where it runs | gpu0, the manager's J/K calls and orbital-block transforms aside; one GPU's walk, not split | The walks are per state over slabs of blocks of B that fit one card at the sizes this milestone runs; a split over GPUs is a later milestone ("Where it runs and what it holds") |
 | Which contraction | `contraction = "pc"`, the default, or `"sc"`: one per run | PC minimizes the same Hylleraas functional over a span that holds SC's function, so no class of it lies above SC's; one functional a run is what a derivative differentiates, and the C++ tree's both-at-once saved only PC's energy stage over shared inputs |
@@ -41,7 +41,7 @@ energy", naming its check.
 
 ## The module and its edges
 
-`fb_mcscf::nevpt2` knows nothing of a step and allocates nothing: every
+`fb_mrpt::nevpt2` knows nothing of a step and allocates nothing: every
 buffer it writes and every scratch it carves is its caller's, sized by its
 own functions from the counts alone, so a step's `mem_budget` sizes them
 before any block exists. Its modules:
@@ -72,7 +72,7 @@ What it reads of other crates:
   division.
 - **`fb-integrals`' `EriManager`**: `transform`, the MO blocks' source,
   and the J/K call of F^I.
-- **`fb-mcscf`'s own** Fock (`fock`) and the core and virtual
+- **`fb-mcscf`'s** Fock (`fock`) and the core and virtual
   canonicalization over a given Fock (#3289).
 
 `fb-steps` holds `[nevpt2]` (#3283, #3284), over the reference's output
@@ -116,7 +116,7 @@ over the aux index, then one `fb_recipes::einsum::permute` into the slab
 from the caller's scratch; Sijrs's gemm writes its slab. h2e[t,u,v,w] =
 (tv|uw) is the same build over B_aa × B_aa, `n_act⁴`, the same array
 read column-major. The C++ README's slab table, with the C layout and
-the axes, is `fb_mcscf::nevpt2::integrals`' rustdoc's.
+the axes, is `fb_mrpt::nevpt2::integrals`' rustdoc's.
 
 **The RDMs** are PySCF's, row-major, over the active orbitals: dm1 = γ,
 dm2 = ⟨E_pq E_rs⟩ = Γ_pqrs + δ_qr γ_ps (`make_dm123`'s, from `rdm12`'s Γ,
@@ -138,7 +138,7 @@ anything else walks every determinant. A caller that declares even or odd holds 
 declaration against its vectors in a test (`max |c − σ cᵀ| / max |c| ≤
 1e-12`, on the host); one that cannot know declares none. The NEVPT2
 energy's callers declare the solver's parity
-(`fb_mcscf::nevpt2::state::Reference::parity_of`, #4402), and so do the
+(`fb_mrpt::nevpt2::state::Reference::parity_of`, #4402), and so do the
 gradient's and the coupling's, through the builders and the Lagrangian
 (#4434). The Hessian's builders still declare none, and so does
 `nevpt2_response` in a Hessian's run: a PC-QD Hessian whose forward was
@@ -339,7 +339,7 @@ operator on the model space, and its eigenvalues do not move under a
 rotation of the reference roots at fixed orbitals: unequal weights,
 fixed or dynamic, read the roots only through γ_SA's orbitals. The theory and its prototype are
 `experimental/invariant_nevpt2/` (its README's "The answer (#4331)");
-the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
+the solve's equations are `fb_mrpt::nevpt2::pc`'s "The uniform solve".
 
 - **Why it is here.** At PSB3's CASSCF S1/S0 intersection, where this
   tree's QD-NEVPT2 shows the rotation artifact, the state-specific
@@ -444,7 +444,7 @@ The references, by case (`mcscf/gpu/tests/data/README.md`):
 
 | Case | Reference | Held by |
 |---|---|---|
-| The water cation's doublet, cc-pVDZ CAS(5,4), state-specific | `nevpt2/h2o_cation_ccpvdz_cas54` | the layer's tests (#3285); `mcscf/gpu/tests/device/nevpt2_open_shell_device.rs`, SC and PC from `scf.json`'s DF-ROHF; `steps/tests/device/nevpt2_device.rs`, PC from the config, the step's chain run |
+| The water cation's doublet, cc-pVDZ CAS(5,4), state-specific | `nevpt2/h2o_cation_ccpvdz_cas54` | the layer's tests (#3285); `mrpt/gpu/tests/device/nevpt2_open_shell_device.rs`, SC and PC from `scf.json`'s DF-ROHF; `steps/tests/device/nevpt2_device.rs`, PC from the config, the step's chain run |
 | Methylene's triplet, cc-pVDZ CAS(6,5), state-specific | `nevpt2/ch2_triplet_ccpvdz_cas65` | the layer's tests; `nevpt2_open_shell_device.rs`, SC and PC |
 | The skew water cation's SA-3 doublets, STO-3G | `qd_nevpt2/h2o_skew_cation_sto3g_sa3` | the layer's couplings; `nevpt2_open_shell_device.rs`, SC's and PC's QD energies and states |
 | Methylene's SA-3 triplets, STO-3G | `qd_nevpt2/ch2_triplet_sto3g_sa3` | the layer's couplings; `nevpt2_open_shell_device.rs`, SC's and PC's QD |
@@ -474,7 +474,7 @@ on them go down the same way ([`nevpt2_gradient.md`](nevpt2_gradient.md),
 "What it holds"). The `n_act⁶` arrays, dm3, f3ca, f3ac, are held whole.
 The slabs, the O(N⁴) external blocks, are never required whole: a
 class's walk holds every slab at once only where the whole walk's
-scratch is under `WALK_BYTES` (`mcscf/gpu/src/nevpt2/state.rs`), 1 GiB of
+scratch is under `WALK_BYTES` (`mrpt/gpu/src/nevpt2/state.rs`), 1 GiB of
 each kind, as a small molecule's is (water's, a CAS(10,10) of
 decapentaene's), and otherwise walks them the widest batch under it,
 never under one row's. **The bound stands, a fixed constant and no
@@ -491,7 +491,7 @@ scratch layout ([`memory.md`](memory.md), "Step scratch"):
 
 | Held on gpu0 | Size |
 |---|---|
-| The MO blocks | n_aux (n_act² + n_core n_act + n_virt n_act), n_core the correlated core: B_aa, B_ca and B_va whole. B_cv and B_vc stay on the pinned host end the transform leaves B_cv on (n_aux n_core n_virt, pinned). The walks stream them through two slots, a run of X's rows and a tile of Y's at a time; the two slots are together the tile cap (`tile_mib`), and each holds its block whole where the block is under half of it (`fb_mcscf::nevpt2::integrals::Streamed`) |
+| The MO blocks | n_aux (n_act² + n_core n_act + n_virt n_act), n_core the correlated core: B_aa, B_ca and B_va whole. B_cv and B_vc stay on the pinned host end the transform leaves B_cv on (n_aux n_core n_virt, pinned). The walks stream them through two slots, a run of X's rows and a tile of Y's at a time; the two slots are together the tile cap (`tile_mib`), and each holds its block whole where the block is under half of it (`fb_mrpt::nevpt2::integrals::Streamed`) |
 | h2e | n_act⁴ |
 | The one-electron blocks, F, R and C_r | a few n_mo² and n_ao n_mo, and the canonicalization's `syevd` work |
 | dm1, dm2; dm3, f3ca, f3ac | n_act², n_act⁴; n_act⁶ each |
@@ -547,7 +547,7 @@ refuses a record of the other space.
 
 **The step** is `fb_steps::Nevpt2Step`, the run's method over a
 `[casscf]`: it reads the manager, H and the CASSCF's canonical C and CI
-vectors, and hands them to `fb_mcscf::nevpt2::state`, which wires "The
+vectors, and hands them to `fb_mrpt::nevpt2::state`, which wires "The
 state-specific result" root by root. F^I's J/K call is taken once, by `fock::build`
 over the first root's RDMs, and each root's F^A is two gemvs over the
 active-space integrals' ppaa and papa. A class walk's scratch is the
@@ -642,7 +642,7 @@ it), and so is every SC class but Srs, which is contracted per virtual
 pair: it moves 2.6e-8 to 7.4e-8 hartree with the split, over seven runs
 on an A6000. So the step's tests hold N₂'s SC classes but Srs, and not
 its SC total, and hold SC whole, every class and the total, on water,
-which has no degenerate orbital (`mcscf/gpu/tests/device/nevpt2_device.rs`'s
+which has no degenerate orbital (`mrpt/gpu/tests/device/nevpt2_device.rs`'s
 module page).
 
 ## Out of scope

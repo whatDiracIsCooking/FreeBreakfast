@@ -2,7 +2,7 @@
 //! "What the steps crate tests"): `caspt2.json`'s round trip over a
 //! `[casscf]` (`docs/step_files.md`, "The round-trip tests"), and
 //! `frozen_core`'s count reaching the body. The numbers, frozen or not,
-//! are `fb-mcscf`'s `caspt2_state_device.rs`', over the oracle's committed
+//! are `fb-mrpt`'s `caspt2_state_device.rs`', over the oracle's committed
 //! references; the example's run through the binary is `examples.rs`'
 //! `caspt2_example`.
 

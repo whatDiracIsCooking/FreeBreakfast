@@ -1,0 +1,419 @@
+//! XMS's couplings and H_eff on GPU 0 (tier 4; `docs/caspt2.md`, "The
+//! multistate forms", "Open shells", "The bars"), at every case of
+//! `caspt2_multistate.json`: the skewed water SA-2 at equal and dynamic
+//! weights and with its O 1s frozen, and the LiH SA-3 at equal and dynamic
+//! weights; and at `caspt2_open_shell_multistate.json`'s two-root XMS
+//! doublet, the LiH cation's SA-2 CAS(1,2) over its (N_α, N_β) = (1, 0)
+//! strings. Each rotated state's inputs are `caspt2_fixture.rs`'s over the
+//! oracle's XMS Fock and `(h, B)`, U `caspt2::rotation`'s of the oracle's
+//! F_IJ.
+//!
+//! - **H_eff** (`water_heff_matches_the_oracle`,
+//!   `lih_heff_matches_the_oracle`, `doublet_heff_matches_the_oracle`,
+//!   the doublet's bars the closed shells'): unshifted, at the manifest's
+//!   real and imaginary shifts and at its IPEA, each rotated state solved
+//!   to a residual of 1e-10, every C_IJ (`caspt2::couplings`, each ordered
+//!   pair over the one XMS frame; its diagonal
+//!   the state's corrected E2, the oracle's `corrected`, where the
+//!   oracle's C_II is E_shift), every element of H_eff and its eigenvalues
+//!   against the oracle's within 1e-8 hartree, the coupled solve's bar:
+//!   C_IJ is linear in J̃'s amplitudes, whose error is the residual's over
+//!   the kept range's conditioning, as the coupled total's. The reference
+//!   block Uᵀ diag(E) U against `h_ref` within 1e-10, one rotation's
+//!   rounding on energies of 1e2. Its eigenvectors, over the rotated
+//!   and over the input roots, within n 1e-8 over the least gap, the
+//!   first-order move of a vector under an error of H_eff.
+//! - **The input roots rotated** (`heff_is_invariant_to_a_rotation_of_the_roots`):
+//!   the roots turned by a seeded rotation Q, the Fock held (F_IJ and R
+//!   become Qᵀ F Q and Qᵀ diag(E) Q), unshifted: H_eff's eigenvalues
+//!   against the unrotated within 1e-8 hartree. The rotated states are the
+//!   same up to sign, so only the solves' residuals move them.
+//! - **One state** (`one_state_is_the_state_specific_total`): one root of
+//!   `caspt2_cases.json`'s CAS(4,4) through the multistate path, its U
+//!   `rotation`'s of its one-root F and H_eff by
+//!   `caspt2::effective_hamiltonian`, against E_ref + E2 of its solve
+//!   within 1e-12 hartree: the 1 × 1 path adds one sum.
+//!
+//! One run each, the bars by that analysis (`docs/testing.md`,
+//! "Acceptance criteria: one run, a bar from analysis").
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
+              not a task"
+)]
+
+use fb_ci::rdm::Parity;
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::dense::matmul;
+use fb_core::primitives::permuted;
+use fb_core::testing::{Seeded, fast_tests, max_abs_diff};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout as Scratch};
+use fb_core_gpu::device::{GpuResources, part, syevd_lwork};
+use fb_mrpt::caspt2::{
+    EffectiveHamiltonian, Inputs, Shift, Solution, couplings, couplings_scratch,
+    effective_hamiltonian, model_fock, rotation,
+};
+
+use crate::caspt2_fixture::{
+    Case, OnCard, device, largest_basis, ledger, manifest_of, numbers, runs, solved, strings,
+};
+use crate::nevpt2_reference::npy;
+
+/// Every multistate case of the oracle's.
+const CASES: [&str; 5] = [
+    "h2o_skew_631g_cas44_sa2",
+    "h2o_skew_631g_cas44_sa2_dw",
+    "h2o_skew_631g_cas44_sa2_fc",
+    "lih_631g_cas22_sa3",
+    "lih_631g_cas22_sa3_dw",
+];
+/// The closed shells' multistate manifest.
+const MULTISTATE: &str = "caspt2_multistate.json";
+/// The open shells' multistate manifest.
+const OPEN_SHELL: &str = "caspt2_open_shell_multistate.json";
+/// The open-shell manifest's two-root XMS doublet, the LiH cation's.
+const DOUBLET: &str = "lih_cation_631g_cas12_sa2";
+/// C_IJ, H_eff and its eigenvalues against the oracle's, hartree.
+const HEFF: f64 = 1e-8;
+/// The reference block and U against the oracle's.
+const REFERENCE: f64 = 1e-10;
+/// The residual each rotated state's solve stops at.
+const RESIDUAL: f64 = 1e-10;
+/// One state through the multistate path against its own total.
+const ONE_STATE: f64 = 1e-12;
+/// The input roots' rotation.
+const SEED: u64 = 4715;
+
+/// XMS's H_eff of case `name` (record `c`) over the input roots `roots`
+/// (npy order, root r at `r rows`), F_IJ `model` and R `reference`
+/// there, at each of `at`: U by `rotation`, the rotated states solved,
+/// every pair's couplings, and H_eff, each with its C.
+fn xms(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    (name, c): (&'static str, &serde_json::Value),
+    (roots, model, reference): (&[f64], &[f64], &[f64]),
+    at: &[(&'static str, Shift, f64)],
+) -> (Vec<f64>, Vec<(EffectiveHamiltonian, Vec<f64>)>) {
+    let n = c["nroots"].as_u64().expect("nroots") as usize;
+    let rows = roots.len() / n;
+    let (_, u) = rotation(model, n).unwrap();
+    let turned: Vec<Case> = (0..n)
+        .map(|i| {
+            let ci = (0..rows)
+                .map(|k| (0..n).map(|j| roots[j * rows + k] * u[j * n + i]).sum())
+                .collect();
+            Case::rotated(name, c, ci)
+        })
+        .collect();
+    let space = turned[0].space;
+    let a = space.counts.act;
+    let (alpha, beta) = (
+        StringSet::new(a, turned[0].electrons.0).unwrap(),
+        StringSet::new(a, turned[0].electrons.1).unwrap(),
+    );
+    let mut tables = Scratch::new();
+    let spans = (
+        tables.span(DeviceStringSet::staging_len(&alpha)),
+        tables.span(DeviceStringSet::staging_len(&beta)),
+    );
+    let held = ledger();
+    held.budget("tables")
+        .scratch(0, Kind::Device, tables.bytes());
+    held.finish(&["tables"], &[vec![]]).unwrap();
+    let lease = held.lease("tables");
+    let on = gpu.stream();
+    let sets = (
+        strings(budget, on, lease.device(0, spans.0), &alpha),
+        strings(budget, on, lease.device(0, spans.1), &beta),
+    );
+    let cards: Vec<OnCard> = turned.iter().map(|t| OnCard::new(budget, gpu, t)).collect();
+    let inputs: Vec<Inputs<'_>> = cards
+        .iter()
+        .zip(&turned)
+        .map(|(card, t)| card.inputs(t))
+        .collect();
+    let vectors: Vec<DeviceBuf<f64>> = turned.iter().map(|t| device(budget, on, &t.ci)).collect();
+    let dim = turned[0].ci.len();
+    let lwork = syevd_lwork(1..=largest_basis(a), |k| gpu.syevd_lwork(k)).unwrap();
+    let (len, pinned) = couplings_scratch(&space, dim, Parity::None, lwork).unwrap();
+    let mut work = budget.device::<f64>(0, len.max(1));
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let mut info = budget.device::<i32>(0, 1);
+    let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    let out = at
+        .iter()
+        .map(|&(key, shift, ipea)| {
+            let started = std::time::Instant::now();
+            let solutions: Vec<Solution> = inputs
+                .iter()
+                .map(|x| solved(budget, gpu, x, (shift, ipea), RESIDUAL))
+                .collect();
+            let mut coupling = vec![0.0; n * n];
+            for i in 0..n {
+                coupling[i * n + i] = solutions[i].e2;
+                for j in (0..n).filter(|&j| j != i) {
+                    let ij = couplings(
+                        gpu,
+                        &inputs[0],
+                        ((&sets.0, &sets.1), Parity::None),
+                        (&part(&vectors[i], 0, dim), &part(&vectors[j], 0, dim)),
+                        &solutions[j],
+                        &mut host,
+                        &mut host_info,
+                        &mut work,
+                        &mut info,
+                    )
+                    .unwrap_or_else(|e| panic!("{name} {key} ({i}, {j}): {e}"));
+                    coupling[i * n + j] = ij.iter().sum();
+                }
+            }
+            println!(
+                "{name} {key}: {n} states and their couplings in {:.2} s",
+                started.elapsed().as_secs_f64()
+            );
+            (effective_hamiltonian(reference, &u, &coupling), coupling)
+        })
+        .collect();
+    (u, out)
+}
+
+/// A case's input roots in the npy's order, root r at `r rows`, from
+/// `ci`'s (r, I_α, I_β) in Fortran order.
+fn roots(name: &str, c: &serde_json::Value) -> Vec<f64> {
+    let n = c["nroots"].as_u64().expect("nroots") as usize;
+    let inputs = format!("caspt2/{}", c["inputs_of"].as_str().unwrap_or(name));
+    let ci = npy(&inputs, "ci");
+    let rows = ci.len() / n;
+    (0..n * rows)
+        .map(|k| ci[k / rows + n * (k % rows)])
+        .collect()
+}
+
+/// Slow ("Slow cases"): the gate runs H_eff at the LiH cases.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_heff_matches_the_oracle() {
+    if fast_tests() {
+        return;
+    }
+    heff_matches_the_oracle(MULTISTATE, &CASES[..3]);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn lih_heff_matches_the_oracle() {
+    heff_matches_the_oracle(MULTISTATE, &CASES[3..]);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn doublet_heff_matches_the_oracle() {
+    heff_matches_the_oracle(OPEN_SHELL, &[DOUBLET]);
+}
+
+/// The module's "H_eff" check over manifest `document`'s `cases`.
+fn heff_matches_the_oracle(document: &str, cases: &[&'static str]) {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let manifest = manifest_of(document);
+    for &name in cases {
+        let c = &manifest["cases"][name];
+        let n = c["nroots"].as_u64().expect("nroots") as usize;
+        let energies = numbers(&c["casscf_energies"]);
+        let reference: Vec<f64> = (0..n * n)
+            .map(|ij| {
+                if ij / n == ij % n {
+                    energies[ij / n]
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let model = numbers(&c["model_fock"]);
+        let at = runs(c);
+        let (u, got) = xms(
+            &budget,
+            &gpu,
+            (name, c),
+            (&roots(name, c), &model, &reference),
+            &at,
+        );
+        let miss = max_abs_diff(&u, &numbers(&c["rotation"]));
+        assert!(miss <= REFERENCE, "{name}: U off the oracle's by {miss:e}");
+        let form = &c["forms"]["xms"];
+        for ((key, ..), (heff, coupling)) in at.iter().zip(&got) {
+            let want = &form["shifts"][key];
+            let miss = max_abs_diff(&heff.reference, &numbers(&form["h_ref"]));
+            assert!(miss <= REFERENCE, "{name} {key}: ⟨Ĩ|H|J̃⟩ off by {miss:e}");
+            // The oracle's C_II is E_shift; its H_eff's diagonal, and C's
+            // here, the corrected E2.
+            let states = want["states"].as_array().expect("the states");
+            let mut c_ij = numbers(&want["coupling"]);
+            let n = states.len();
+            for (i, state) in states.iter().enumerate() {
+                c_ij[i * n + i] = state["corrected"].as_f64().expect("a corrected E2");
+            }
+            for (what, got, want) in [
+                ("C", coupling, c_ij),
+                ("H_eff", &heff.heff, numbers(&want["heff"])),
+                (
+                    "H_eff's eigenvalues",
+                    &heff.energies,
+                    numbers(&want["energies"]),
+                ),
+            ] {
+                let miss = max_abs_diff(got, &want);
+                println!("{name} {key}: {what} off the oracle's by {miss:.2e}");
+                assert!(
+                    miss <= HEFF,
+                    "{name} {key}: {what} off the oracle's by {miss:e}"
+                );
+            }
+            // An eigenvector moves by at most ‖δH‖ over its gap.
+            let gap = (heff.energies.windows(2))
+                .map(|w| w[1] - w[0])
+                .fold(f64::INFINITY, f64::min);
+            let bar = n as f64 * HEFF / gap;
+            for (what, got, field) in [
+                ("vectors", &heff.vectors, "vectors"),
+                (
+                    "vectors over the input roots",
+                    &heff.original,
+                    "vectors_original",
+                ),
+            ] {
+                let miss = max_abs_diff(got, &numbers(&want[field]));
+                assert!(
+                    miss <= bar,
+                    "{name} {key}: H_eff's {what} off the oracle's by {miss:e}, over {bar:e}"
+                );
+            }
+        }
+    }
+}
+
+/// `len` numbers in ±½ from `seed` (splitmix64).
+fn seeded(seed: u64, len: usize) -> Vec<f64> {
+    // ±½, the references' scale: half the shared draw, exactly.
+    Seeded::splitmix64(seed)
+        .uniform(len)
+        .into_iter()
+        .map(|x| 0.5 * x)
+        .collect()
+}
+
+/// A rotation of `n` roots, `n × n` row-major: a Givens turn over every
+/// pair by a seeded angle in ±π/2.
+fn turn(n: usize) -> Vec<f64> {
+    let angles = seeded(SEED, n * n);
+    let mut q: Vec<f64> = (0..n * n)
+        .map(|ij| f64::from(u8::from(ij / n == ij % n)))
+        .collect();
+    for p in 0..n {
+        for r in p + 1..n {
+            let (sin, cos) = (angles[p * n + r] * std::f64::consts::PI).sin_cos();
+            for k in 0..n {
+                let (x, y) = (q[k * n + p], q[k * n + r]);
+                q[k * n + p] = cos * x - sin * y;
+                q[k * n + r] = sin * x + cos * y;
+            }
+        }
+    }
+    q
+}
+
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 2.1 s alone
+/// on the GH200, against the bar's 1.5 s; [`lih_heff_matches_the_oracle`]
+/// is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn heff_is_invariant_to_a_rotation_of_the_roots() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let manifest = manifest_of(MULTISTATE);
+    for name in CASES {
+        let c = &manifest["cases"][name];
+        let n = c["nroots"].as_u64().expect("nroots") as usize;
+        let energies = numbers(&c["casscf_energies"]);
+        let diagonal: Vec<f64> = (0..n * n)
+            .map(|ij| {
+                if ij / n == ij % n {
+                    energies[ij / n]
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let model = numbers(&c["model_fock"]);
+        let at = [runs(c)[0]];
+        let input = roots(name, c);
+        let (_, plain) = xms(&budget, &gpu, (name, c), (&input, &model, &diagonal), &at);
+
+        // c Q, Qᵀ F Q and Qᵀ diag(E) Q.
+        let q = turn(n);
+        let rows = input.len() / n;
+        let turned: Vec<f64> = (0..n * rows)
+            .map(|k| {
+                let (r, x) = (k / rows, k % rows);
+                (0..n).map(|j| input[j * rows + x] * q[j * n + r]).sum()
+            })
+            .collect();
+        let qt = |m: &[f64]| {
+            matmul(
+                &matmul(&q, m, n, n, n),
+                &permuted(&q, &[n, n], &[1, 0]),
+                n,
+                n,
+                n,
+            )
+        };
+        let (_, moved) = xms(
+            &budget,
+            &gpu,
+            (name, c),
+            (&turned, &qt(&model), &qt(&diagonal)),
+            &at,
+        );
+        let miss = max_abs_diff(&plain[0].0.energies, &moved[0].0.energies);
+        println!("{name}: H_eff's eigenvalues moved by {miss:.2e} under the rotation");
+        assert!(
+            miss <= HEFF,
+            "{name}: H_eff's eigenvalues moved by {miss:e} under a rotation of the roots"
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn one_state_is_the_state_specific_total() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let case = Case::read("h2o_631g_cas44_casscf");
+    let card = OnCard::new(&budget, &gpu, &case);
+    let inputs = card.inputs(&case);
+    let e_ref = case.record["e_ref"].as_f64().expect("e_ref");
+    for (key, shift, ipea) in runs(&case.record) {
+        let got = solved(&budget, &gpu, &inputs, (shift, ipea), RESIDUAL);
+        let model = model_fock(&case.canonical, case.dm1(), 1);
+        let (_, u) = rotation(&model, 1).unwrap();
+        let one = effective_hamiltonian(&[e_ref], &u, &[got.e2]);
+        let miss = (one.energies[0] - (e_ref + got.e2)).abs();
+        assert!(
+            miss <= ONE_STATE && one.original == [1.0],
+            "{key}: one state's H_eff off its total by {miss:e}, its vector {:?}",
+            one.original
+        );
+    }
+}

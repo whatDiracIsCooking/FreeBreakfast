@@ -7,7 +7,7 @@
 //! over the dynamic weights, `xdw_caspt2_dw.toml`'s): the
 //! skewed water in 6-31G, CAS(4,4), fitted in cc-pVDZ-JKFIT (README
 //! "`caspt2/`" in `mcscf/gpu/tests/data/README.md`), whose H_eff
-//! `fb-mcscf`'s `caspt2_multistate_device.rs` reproduces from its
+//! `fb-mrpt`'s `caspt2_multistate_device.rs` reproduces from its
 //! committed `(h, B)` and CI through the entry this step calls, within
 //! 1e-12 hartree. The step reads `caspt2_multistate.json` as committed:
 //! a step test computes nothing of the crate's.

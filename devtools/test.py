@@ -160,9 +160,9 @@ slow-cases: the slow-case check (docs/testing.md "Slow cases") over this
   the "Slow cases" list does not name as nightly-only) timed over the bar,
   1.5 s, that the list does not name as its family's representative, and
   every test binary whose gate-set cases sum over its budget, 150 s, or
-  200 s for a method crate's (fb-scf, fb-mp2, fb-cc, fb-mcscf, fb-ci),
-  with its sum, its budget and its slowest cases. Exit 1 when it names
-  any, 2 when no record carries case times.
+  200 s for a method crate's (fb-scf, fb-mp2, fb-cc, fb-mcscf, fb-mrpt,
+  fb-ci), with its sum, its budget and its slowest cases. Exit 1 when it
+  names any, 2 when no record carries case times.
     --preset NAME  the nightly leg whose record is read: hip for the HIP
                    leg's (default: default, the CUDA leg's)
 

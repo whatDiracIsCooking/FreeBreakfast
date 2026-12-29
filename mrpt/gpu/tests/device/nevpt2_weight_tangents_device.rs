@@ -1,0 +1,114 @@
+//! **(a)** of the dynamic weights' slot of the QD-NEVPT2 Hessian's tangent
+//! (`docs/nevpt2_hessian.md`, "Dynamic weights": the responses):
+//! `hessian_tangents::weight_tangents`' ẇ = W′ Ė against the committed
+//! five-point central difference of `dynamic_weights`' w(E + s Ė), at
+//! seeded energies spread over about 1/β, every weight far over the floor,
+//! and two seeded directions Ė, host arithmetic alone (a module of the
+//! device binary for its references' helper, `fb_mcscf::testing::fd`).
+//!
+//! **The step and the bars** (`writes_the_difference_references`): w is
+//! smooth with derivatives of order βⁿ, so the stencil's truncation
+//! h⁴ β⁵ |Ė|⁵ / 30 is about 8e-12 at h = 2⁻¹⁰ and β = 3, and its rounding
+//! ε / h about 2e-13: ẇ is held at 1e-7 relative (the page's bar for every
+//! tangent), and its sum over the roots at 1e-12 ("The bars": q, u and ẇ).
+//! The guard is w(E), the same closed form at the same energies, at 1e-14.
+
+#![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
+
+use std::collections::BTreeMap;
+
+use fb_core::stencil::FIRST_5;
+use fb_core::testing::{Seeded, relative_diff};
+use fb_mcscf::dynamic_weights::DynamicWeights;
+use fb_mrpt::nevpt2::hessian_tangents::weight_tangents;
+
+use crate::common::fd;
+
+/// The module's name, its references' file.
+const TEST: &str = "nevpt2_weight_tangents_device";
+/// The step, the energies' seed and the directions' seeds.
+const TAKEN: fd::Taken = fd::Taken {
+    h: 1.0 / 1024.0,
+    seed: 3364,
+    directions: [33641, 33642],
+};
+/// β, Eh⁻¹, and the roots.
+const BETA: f64 = 3.0;
+const ROOTS: usize = 4;
+/// The reference's case.
+const WEIGHTS: &str = "weights";
+
+/// The roots' energies: 0.1 Eh apart with a seeded jitter of 0.03, so the
+/// weights at β = 3 run from 1 down to about 0.7 of the lowest's.
+fn energies() -> Vec<f64> {
+    let jitter = Seeded::splitmix64(TAKEN.seed).uniform(ROOTS);
+    (0..ROOTS)
+        .map(|r| -1.0 + 0.1 * r as f64 + 0.03 * jitter[r])
+        .collect()
+}
+
+/// ẇ against the committed difference at 1e-7 relative, each direction's
+/// sum over the roots at 1e-12, w(E) guarded at 1e-14.
+#[test]
+fn the_weight_tangent_is_the_difference_of_the_weights() {
+    let dw = DynamicWeights::new(BETA).unwrap();
+    let e = energies();
+    let reference = fd::read(TEST, &TAKEN, WEIGHTS);
+    let moved = fd::guard(TEST, &reference, &dw.weights(&e), 1e-14);
+    let directions: Vec<f64> = TAKEN
+        .directions
+        .iter()
+        .flat_map(|&seed| Seeded::splitmix64(seed).uniform(ROOTS))
+        .collect();
+    let mut w_dot = vec![0.0; directions.len()];
+    weight_tangents(Some(dw), &e, &directions, &mut w_dot).unwrap();
+    let difference: Vec<f64> = reference.difference.concat();
+    let error = relative_diff(&w_dot, &difference);
+    let sum = w_dot
+        .as_chunks::<ROOTS>()
+        .0
+        .iter()
+        .map(|c| c.iter().sum::<f64>().abs())
+        .fold(0.0_f64, f64::max);
+    eprintln!(
+        "ẇ against the difference: {error:.2e} relative; its largest sum {sum:.2e}; w moved \
+         {moved:.2e}"
+    );
+    assert!(error < 1e-7, "ẇ is off the difference by {error:.2e}");
+    assert!(sum < 1e-12, "ẇ sums to {sum:.2e}");
+}
+
+/// The five-point differences of w(E + s Ė) along `TAKEN`'s two
+/// directions, and w(E) the guard. Written 2026-12-15 on the host, its
+/// arithmetic the card's none.
+#[test]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let dw = DynamicWeights::new(BETA).unwrap();
+    let e = energies();
+    let h = TAKEN.h;
+    let difference = TAKEN
+        .directions
+        .iter()
+        .map(|&seed| {
+            let along = Seeded::splitmix64(seed).uniform(ROOTS);
+            let at = |s: f64| {
+                let moved: Vec<f64> = (0..ROOTS).map(|r| e[r] + s * along[r]).collect();
+                dw.weights(&moved)
+            };
+            FIRST_5.accumulate(h, |k| at(f64::from(k) * h))
+        })
+        .collect();
+    let mut cases = BTreeMap::new();
+    cases.insert(
+        WEIGHTS.to_owned(),
+        fd::Case {
+            value: dw.weights(&e),
+            difference,
+        },
+    );
+    fd::write(TEST, &TAKEN, &cases);
+}

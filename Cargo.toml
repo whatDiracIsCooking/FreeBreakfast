@@ -25,6 +25,7 @@ members = [
     "ci/gpu",
     "cc/gpu",
     "mcscf/gpu",
+    "mrpt/gpu",
     "steps",
 ]
 # Outside the workspace although under its root: the submodules, whose
@@ -61,6 +62,7 @@ fb-mp2 = { path = "mp2/gpu" }
 fb-ci = { path = "ci/gpu" }
 fb-cc = { path = "cc/gpu" }
 fb-mcscf = { path = "mcscf/gpu" }
+fb-mrpt = { path = "mrpt/gpu" }
 fb-steps = { path = "steps" }
 
 # Built from vendor/contracts, the [patch.crates-io] below.
@@ -168,6 +170,9 @@ opt-level = 1
 opt-level = 1
 
 [profile.dev.package.fb-mcscf]
+opt-level = 1
+
+[profile.dev.package.fb-mrpt]
 opt-level = 1
 
 [profile.dev.package.fb-ci]

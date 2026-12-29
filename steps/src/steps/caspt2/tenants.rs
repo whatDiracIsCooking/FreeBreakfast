@@ -7,11 +7,11 @@ use fb_ci::rdm::{Parity, rdm3_scratch_len, rdm4_f_scratch_len};
 use fb_ci::strings::{Space as CiSpace, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span, widest_in};
-use fb_mcscf::caspt2::state::Spans;
-use fb_mcscf::caspt2::{Space, multistate};
-use fb_mcscf::nevpt2::adjoint::TILE_BYTES;
-use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::{casci, ras};
+use fb_mrpt::caspt2::state::Spans;
+use fb_mrpt::caspt2::{Space, multistate};
+use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
+use fb_mrpt::nevpt2::integrals::Counts;
 
 use super::Caspt2Step;
 use super::options::Multistate;

@@ -13,7 +13,7 @@
 //! β = 3), whose transposed solve carries d^CAS + d^PT2's u. Every other case, the ring's PC and its
 //! `pieces = false` total, H₆, the weighted skew H₂CO, the options, the
 //! dynamically weighted pairs and their β → 0 limit, and the open-shell
-//! doublet, is `fb-mcscf`'s `nevpt2_coupling_device` over the same crate
+//! doublet, is `fb-mrpt`'s `nevpt2_coupling_device` over the same crate
 //! functions.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The

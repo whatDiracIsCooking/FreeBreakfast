@@ -17,14 +17,14 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSliceMut, OP_N, OP_T, Part, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::hessian::{Coordinates, ProductTerms, sc_product_terms};
-use fb_mcscf::nevpt2::hessian_product::{
+use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::nevpt2::hessian::{Coordinates, ProductTerms, sc_product_terms};
+use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
     qd_pc_uniform_hessian_product_scratch, qd_sc_hessian_product_scratch,
     sc_hessian_product_scratch,
 };
-use fb_mcscf::nevpt2::{hessian_tangents::Degenerate, pc_adjoint::HeldPool, pc_lift::Lift};
+use fb_mrpt::nevpt2::{hessian_tangents::Degenerate, pc_adjoint::HeldPool, pc_lift::Lift};
 
 use super::degenerate::degenerate;
 use super::pc_qd::lift_refusal;
@@ -48,7 +48,7 @@ pub(super) struct Pc {
     /// is named by its index there, else by its Cartesian label.
     pub(super) keyed: bool,
     /// `[nevpt2] perturbers = "uniform"`: a QD state's product is
-    /// [`qd_pc_uniform_hessian_product`](fb_mcscf::nevpt2::hessian_product::qd_pc_uniform_hessian_product).
+    /// [`qd_pc_uniform_hessian_product`](fb_mrpt::nevpt2::hessian_product::qd_pc_uniform_hessian_product).
     pub(super) uniform: bool,
     /// `[hessian] root`, the QD state a uniform lift's refusal names.
     pub(super) state: usize,

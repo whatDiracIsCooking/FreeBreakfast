@@ -199,7 +199,7 @@ emit/nevpt2_reference.py
                   inputs (B blocks, CI, RDMs, h1eff, the external integral
                   blocks) and PySCF's SC and block2's PC per class at
                   CAS(4,4) to (10,10), and the frozen-core SC and PC of
-                  H2O and H2CO SA-2, the references fb_mcscf::nevpt2 is
+                  H2O and H2CO SA-2, the references fb_mrpt::nevpt2 is
                   tested against. Needs PySCF and block2.
 emit/qd_nevpt2_reference.py
                   Write mcscf/gpu/tests/data/qd_nevpt2/: SC- and

@@ -6,7 +6,7 @@
 //! directory; and the step's files' round trip
 //! (`docs/step_files.md`, "The round-trip tests"). The gradients against
 //! the Richardson values, the water's, formaldehyde's and the frozen-core
-//! water's, are `fb-mcscf`'s `nevpt2_gradient_device`.
+//! water's, are `fb-mrpt`'s `nevpt2_gradient_device`.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars"):

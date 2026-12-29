@@ -9,7 +9,7 @@ it where the page named them.
 ## Steps, the dynamically weighted QD state
 
 Each miss in hartree/bohr against the bar max(1e-6, twice the reference's
-error estimate), 1e-6 on every row; `mcscf/gpu/tests/device/nevpt2_qd_device.rs`'s
+error estimate), 1e-6 on every row; `mrpt/gpu/tests/device/nevpt2_qd_device.rs`'s
 `dynamically_weighted_states_at_beta_3_are_the_differences` and
 `dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses`,
 one CUDA run on an RTX A6000. The fixed-weight formula's own
@@ -39,7 +39,7 @@ value, the bar max(1e-6, twice its error estimate), 1e-6 on every row, at
 the sign s_P s_Q read off d^NEV + d^CAS;
 measured by `steps/tests/device/qd_nevpt2_nac_device.rs`'s dynamic cases
 through the step, one CUDA run on an RTX A6000, before #3859 moved them
-to `mcscf/gpu/tests/device/nevpt2_coupling_device.rs`:
+to `mrpt/gpu/tests/device/nevpt2_coupling_device.rs`:
 
 | #3310's case, β | Contraction | Pair | d · h_PQ against the reference | d · (d^NEV + d^CAS) |
 |---|---|---|---|---|

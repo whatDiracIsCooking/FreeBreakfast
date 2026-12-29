@@ -111,7 +111,7 @@ BINARY_BUDGET = 150.0
 # is one the steps' tests may not call (doc_check/tests/step_tests.rs'
 # METHOD_CRATES, the integrals aside), by package name.
 METHOD_BINARY_BUDGET = 200.0
-METHOD_CRATES = frozenset({"fb-scf", "fb-mp2", "fb-cc", "fb-mcscf", "fb-ci"})
+METHOD_CRATES = frozenset({"fb-scf", "fb-mp2", "fb-cc", "fb-mcscf", "fb-mrpt", "fb-ci"})
 # How many of an over-budget binary's slowest cases the check names.
 BUDGET_CASES = 5
 # A family's representative's share of the gate: about 5 s on the 3080

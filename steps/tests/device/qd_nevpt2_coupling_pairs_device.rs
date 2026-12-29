@@ -1,7 +1,7 @@
 //! What `nevpt2_eigenvector_response` keeps of each pair at
 //! [`PairRequest::coupling_pairs`] on a card (tier 4,
 //! `docs/nevpt2_cubic.md`, "Steps"): on **`h2co_skew_ccpvdz_sa3_weighted`**,
-//! `fb-mcscf`'s QD cubic point (the skew H₂CO in cc-pVDZ / cc-pVDZ-JKFIT,
+//! `fb-mrpt`'s QD cubic point (the skew H₂CO in cc-pVDZ / cc-pVDZ-JKFIT,
 //! CAS(4,3) at weights (0.5, 0.3, 0.2)), the SCF and the CASSCF loaded
 //! from its run directory, SC, QD state 2, a plan built to the step alone.
 //!

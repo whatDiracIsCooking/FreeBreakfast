@@ -3,7 +3,7 @@
 //! step.
 
 use fb_core::error_handling::{Error, Status};
-use fb_mcscf::nevpt2::sc::Class;
+use fb_mrpt::nevpt2::sc::Class;
 use serde::{Deserialize, Serialize};
 
 use super::options::{Contraction, Perturbers, name};

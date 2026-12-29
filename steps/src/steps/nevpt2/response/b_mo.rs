@@ -3,14 +3,14 @@
 //! claims ([`claim`]), the corners store B_cv and B_vc a row a unit, then
 //! B whole, and the pieces filled from B's host end once the transform
 //! has written it ([`fill`]), which the step hands the readers beside the
-//! host end ([`fb_mcscf::nevpt2::adjoint::BPieces`]).
+//! host end ([`fb_mrpt::nevpt2::adjoint::BPieces`]).
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Budget, Claim, DeviceBuf, PinnedScratch, Rank};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_mcscf::nevpt2::adjoint::{BPieces, Functional};
+use fb_mrpt::nevpt2::adjoint::{BPieces, Functional};
 
 use super::Nevpt2ResponseOutput;
 use crate::steps::GPU0;

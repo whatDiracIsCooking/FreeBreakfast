@@ -35,7 +35,7 @@ use fb_core_gpu::device::{DeviceSlice, part_mut};
 use fb_core_gpu::flow::{Held, Request, Step, View};
 use fb_core_gpu::turn_read;
 use fb_mcscf::df_hessian::{BodyTenants, ResponseZ};
-use fb_mcscf::nevpt2::hessian_share;
+use fb_mrpt::nevpt2::hessian_share;
 
 use super::body::{pass, zeta_of};
 use super::coupling_dw::{self, Dynamic};

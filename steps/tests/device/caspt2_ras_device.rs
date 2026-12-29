@@ -6,7 +6,7 @@
 //! `caspt2/raspt2/nh3_str2_631g_ras121` (`raspt2.json`, the stretched
 //! ammonia in 6-31G, [1, 2, 1] at one hole and one electron over a core
 //! of three, fitted in cc-pVDZ-JKFIT; README "`caspt2/`", "The RAS cases",
-//! in `mcscf/gpu/tests/data/README.md`), whose energies `fb-mcscf`'s
+//! in `mcscf/gpu/tests/data/README.md`), whose energies `fb-mrpt`'s
 //! `caspt2_ras_device.rs` reproduces from its committed `(h, B)` and CI.
 //! The step reads the manifest as committed: a step test computes nothing
 //! of the crate's.

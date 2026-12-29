@@ -2,7 +2,7 @@
 //! (`docs/nevpt2_gradient.md`, "The uniform perturber space", "Steps"):
 //! E\[W\]'s elements forward ([`forward`]), a coupling's D^PT2
 //! ([`density`]) and a QD state's or a coupling's Lagrangian
-//! ([`lagrangian`]), each as `fb-mcscf`'s harness runs it; its walks'
+//! ([`lagrangian`]), each as `fb-mrpt`'s harness runs it; its walks'
 //! scratch is the `scratch` module's.
 
 use std::ops::DerefMut;
@@ -15,14 +15,14 @@ use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::{BRead, Functional};
-use fb_mcscf::nevpt2::integrals::{BlockSource, Counts};
-use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
-use fb_mcscf::nevpt2::qd_adjoint::{self, QdAdjoint, QdBuilt};
-use fb_mcscf::nevpt2::sc::Batch;
-use fb_mcscf::nevpt2::{nac, qd};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Dynamic;
+use fb_mrpt::nevpt2::adjoint::{BRead, Functional};
+use fb_mrpt::nevpt2::integrals::{BlockSource, Counts};
+use fb_mrpt::nevpt2::lagrangian::{QdLagrangian, Tenants};
+use fb_mrpt::nevpt2::qd_adjoint::{self, QdAdjoint, QdBuilt};
+use fb_mrpt::nevpt2::sc::Batch;
+use fb_mrpt::nevpt2::{nac, qd};
 
 use super::qd::seeds::{self, LambdaEnd};
 use super::walks::{self, Elements};
@@ -36,7 +36,7 @@ pub(super) fn spans(shared: &Shared) -> bool {
 }
 
 /// The QD walk forward under the uniform perturber space over `built`'s
-/// pairs and the streamed `blocks`, as `fb-mcscf`'s harness walks it: every
+/// pairs and the streamed `blocks`, as `fb-mrpt`'s harness walks it: every
 /// ordered pair's f3s ([`qd_adjoint::uniform_f3s`]) over the roots
 /// `vectors` of `strings` at their declared `parity` in the front of
 /// `scratch`, then [`qd::pc_effective_hamiltonian_uniform`] at the model

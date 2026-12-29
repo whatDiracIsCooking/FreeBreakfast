@@ -1377,12 +1377,12 @@ fn casscf_examples() {
 /// itself (no shift to remove), its total the reference's plus E2
 /// (1e-12), the reference's energy under the SCF's, its weight
 /// 1 / (1 + ⟨Ψ1|Ψ1⟩) in (0, 1) and its solve stopped under its 1e-8
-/// residual. The values are `fb-mcscf`'s `caspt2_state_device.rs`'s to
+/// residual. The values are `fb-mrpt`'s `caspt2_state_device.rs`'s to
 /// check: no chain reaches an oracle's reference, whose CASSCF is
 /// PySCF's under C2v, another stationary point.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `fb-mcscf`'s `caspt2_state_device.rs`
+/// `fb-mrpt`'s `caspt2_state_device.rs`
 /// `state_specific_totals_match_the_goldens` is its fast representative,
 /// and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -1745,11 +1745,11 @@ fn nevpt2_example() {
 /// [`rohf_example`]'s, and `nevpt2.json`'s one root, PC over the CASSCF:
 /// its classes' sum its correlation energy and the reference's plus that
 /// its total (1e-12, the reassociation), the reference's energy under
-/// the SCF's. The values are `fb-mcscf`'s `nevpt2_open_shell_device.rs`'s
+/// the SCF's. The values are `fb-mrpt`'s `nevpt2_open_shell_device.rs`'s
 /// to check.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `fb-mcscf`'s `nevpt2_open_shell_device.rs`'
+/// `fb-mrpt`'s `nevpt2_open_shell_device.rs`'
 /// `the_doublets_sc_and_pc_are_pyscfs_and_block2s` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -1841,7 +1841,7 @@ fn nevpt2_casci_example() {
 /// The values are `nevpt2_qd_device.rs`'s to check.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `fb-mcscf`'s `nevpt2_qd_device.rs`'
+/// `fb-mrpt`'s `nevpt2_qd_device.rs`'
 /// `the_skew_formaldehydes_qd_energies_and_states_are_the_goldens` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -1923,7 +1923,7 @@ const UNIFORM_BAR: f64 = 1e-6;
 /// rounding at 250 hartree); each root's classes summing to its
 /// correlation energy (1e-12).
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): `fb-mcscf`'s
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): `fb-mrpt`'s
 /// `nevpt2_qd_device.rs`' `the_uniform_heff_is_the_generators` is its
 /// fast representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -2077,7 +2077,7 @@ fn qd_nevpt2_uniform_gradient_example() {
 /// "The bars" coupling row.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `fb-mcscf`'s `nevpt2_qd_uniform_gradient_device.rs`'
+/// `fb-mrpt`'s `nevpt2_qd_uniform_gradient_device.rs`'
 /// `the_water_cation_couples_as_the_reference` is its fast representative, and
 /// [`rhf_example`] the gate's run of an example.
 #[test]
@@ -2414,10 +2414,10 @@ fn qd_nevpt2_roots_nac_example() {
 /// and `nac.npy` its pieces' sum h_PQ / ΔE + d^CAS + d^PT2 within 1e-12 of
 /// the largest term (the total is formed as (h_PQ + ΔE (d^CAS + d^PT2)) / ΔE
 /// plus the CSF terms: a reassociation). The values are
-/// `fb-mcscf`'s `nevpt2_coupling_device.rs`'s to check.
+/// `fb-mrpt`'s `nevpt2_coupling_device.rs`'s to check.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `fb-mcscf`'s `nevpt2_coupling_device.rs`'
+/// `fb-mrpt`'s `nevpt2_coupling_device.rs`'
 /// `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast
 /// representative, and [`rhf_example`] the gate's run of an example.
 #[test]
@@ -2544,7 +2544,7 @@ fn qd_nevpt2_dw_gradient_example() {
 /// to 0 at 1e-12, the three solves' residuals under `[casscf]
 /// response_tolerance`'s default 1e-10, and four pieces of water's three
 /// atoms; `nac.npy` water's atoms by axes. The values are
-/// `fb-mcscf`'s `nevpt2_coupling_device.rs`'s to check.
+/// `fb-mrpt`'s `nevpt2_coupling_device.rs`'s to check.
 ///
 /// On the gate, beside [`rhf_example`]: the one example that runs
 /// the DW CASSCF's gradient and coupling chains, the QD coupling's and the
@@ -3144,7 +3144,7 @@ fn casscf_dipole_and_intensities(json: &serde_json::Value, text: &str) {
 /// `casscf_dw_hessian_device.rs`'s.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `fb-mcscf`'s `casscf_hessian_roots_device.rs`'
+/// `fb-mrpt`'s `casscf_hessian_roots_device.rs`'
 /// `a_state_averages_root_matches_the_fixture` is its fast representative,
 /// and [`rhf_example`] the gate's run of an example.
 #[test]

@@ -9,7 +9,7 @@
 //! shell, the water cation's doublet's PC against `fb-mcscf`'s
 //! `nevpt2/h2o_cation_ccpvdz_cas54`. The rest of the numerics, N₂ over its DF-CASSCF,
 //! water's and formaldehyde's SC and PC and their frozen cores, are
-//! `fb-mcscf`'s `nevpt2_device.rs`, over committed orbitals.
+//! `fb-mrpt`'s `nevpt2_device.rs`, over committed orbitals.
 //!
 //! **The bar, by analysis, one run** (`docs/nevpt2.md`, "The bars"):
 //! **1e-7 hartree** a class and the total. NEVPT2 is linear in the
@@ -142,7 +142,7 @@ const OPEN_SHELL_CASE: &str = "h2o_cation_ccpvdz_cas54";
 
 /// An open shell through `[casscf]`: the water cation's doublet,
 /// the run's own DF-ROHF to the frontier CAS(5,4)'s DF-CASSCF at
-/// `conv_tol_grad = 1e-9` (`fb-mcscf`'s `nevpt2_device.rs`' bar
+/// `conv_tol_grad = 1e-9` (`fb-mrpt`'s `nevpt2_device.rs`' bar
 /// analysis) and `[nevpt2]` at its defaults, the state-specific PC, every
 /// class and the total against `nevpt2_open_shell.json`'s golden at
 /// [`BAR`], the CASSCF energy at [`CASSCF_BAR`].

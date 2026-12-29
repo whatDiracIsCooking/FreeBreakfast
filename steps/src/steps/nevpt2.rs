@@ -2,7 +2,7 @@
 //! it runs and what it holds"): the state-specific SC- or PC-NEVPT2 of
 //! every root of a `[casscf]`, over the SCF's fitted ERI. The port of
 //! `cpp-final:src/pipeline/nevpt2`'s state-specific path, its pieces
-//! `fb_mcscf::nevpt2`'s. This module is private, so rustdoc publishes no
+//! `fb_mrpt::nevpt2`'s. This module is private, so rustdoc publishes no
 //! page for this header; the spec is on [`Nevpt2Step`]'s page.
 //!
 //! **Its file** (`docs/step_files.md`, "Files"), written at the step's
@@ -24,9 +24,9 @@ use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::nevpt2::integrals::{Counts, mo_blocks_least};
-use fb_mcscf::nevpt2::intermediates::Lowerings;
-use fb_mcscf::nevpt2::state::{QdResults, Reference, Results};
+use fb_mrpt::nevpt2::integrals::{Counts, mo_blocks_least};
+use fb_mrpt::nevpt2::intermediates::Lowerings;
+use fb_mrpt::nevpt2::state::{QdResults, Reference, Results};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -48,12 +48,12 @@ use tenants::{layout, reference, space};
 /// and the virtuals canonicalized over it
 /// ([`fb_mcscf::canonical::canonicalize`], the active orbitals untouched),
 /// the one-electron blocks of F^I in those orbitals, the MO blocks of B
-/// over them ([`fb_mcscf::nevpt2::integrals::mo_blocks`], no (Q|vv)
+/// over them ([`fb_mrpt::nevpt2::integrals::mo_blocks`], no (Q|vv)
 /// block) and h2e, dm2 as ⟨E_pq E_rs⟩, dm3, f3ca and f3ac by
 /// [`fb_ci::rdm::rdm3`] (folded at `N_α = N_β`, [`Reference::parity_of`]),
 /// and `[nevpt2] contraction`'s eight classes
-/// ([`fb_mcscf::nevpt2::sc::class_energies`] or
-/// [`fb_mcscf::nevpt2::pc::class_energies`] at no floor). Root r's total
+/// ([`fb_mrpt::nevpt2::sc::class_energies`] or
+/// [`fb_mrpt::nevpt2::pc::class_energies`] at no floor). Root r's total
 /// is the CASSCF's `energies[r]` plus the classes' sum. A class PC refuses
 /// is the step's error: a run asks for one contraction, and there is no
 /// other to stand in for it.
@@ -83,7 +83,7 @@ pub struct Nevpt2Output {
     /// Root r's correlation energy, the eight classes' sum.
     correlation: HeapBuf<f64>,
     /// Root r's class k's energy at `8 r + k`, in
-    /// [`Class::ALL`](fb_mcscf::nevpt2::sc::Class::ALL)'s order.
+    /// [`Class::ALL`](fb_mrpt::nevpt2::sc::Class::ALL)'s order.
     classes: HeapBuf<f64>,
     /// SC's norms, in `classes`' layout; 0 under PC.
     norms: HeapBuf<f64>,
@@ -133,7 +133,7 @@ impl Nevpt2Output {
     }
 
     /// Root `r`'s eight class energies, hartree, in
-    /// [`Class::ALL`](fb_mcscf::nevpt2::sc::Class::ALL)'s order.
+    /// [`Class::ALL`](fb_mrpt::nevpt2::sc::Class::ALL)'s order.
     #[must_use]
     pub fn class_energies(&self, r: usize) -> &[f64] {
         &self.classes[8 * r..8 * (r + 1)]
@@ -222,7 +222,7 @@ impl Step<MainBus> for Nevpt2Step {
         }
     }
 
-    /// Its scratch on gpu0 (the strings, then [`fb_mcscf::nevpt2::state::Spans::new`]'s); the manager's
+    /// Its scratch on gpu0 (the strings, then [`fb_mrpt::nevpt2::state::Spans::new`]'s); the manager's
     /// lock and every GPU's; in the `Output`, each root's classes on the
     /// heap.
     ///
@@ -277,10 +277,10 @@ impl Step<MainBus> for Nevpt2Step {
         Ok(out)
     }
 
-    /// The class doc's stages, [`fb_mcscf::nevpt2::state`]'s.
+    /// The class doc's stages, [`fb_mrpt::nevpt2::state`]'s.
     ///
     /// # Errors
-    /// A copy's, and [`fb_mcscf::nevpt2::state::Tenants::roots`]': the
+    /// A copy's, and [`fb_mrpt::nevpt2::state::Tenants::roots`]': the
     /// manager calls', the canonicalization's, `rdm3`'s and the walks',
     /// PC's refusal of a class among them.
     fn compute(

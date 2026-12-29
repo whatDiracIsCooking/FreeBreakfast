@@ -3,7 +3,7 @@
 //! beside `[nevpt2]` on skew H₂, CAS(2,2) in 6-31G over cc-pVDZ-JKFIT,
 //! whose two electrons are all active, so B_cv and B_vc are empty and the
 //! streamed walk's stage is one row of B_vc's a slot
-//! (`fb_mcscf::nevpt2::integrals::streamed_scratch`).
+//! (`fb_mrpt::nevpt2::integrals::streamed_scratch`).
 //!
 //! **The bar, by analysis, one run** (`docs/testing.md`, "Acceptance
 //! criteria: one run, a bar from analysis"): each contraction's gradient

@@ -13,9 +13,9 @@ use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, Part};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
-use fb_mcscf::nevpt2::adjoint::Functional;
-use fb_mcscf::nevpt2::hessian::{Coordinates, degenerate_pairs, degenerate_terms};
-use fb_mcscf::nevpt2::{hessian_tangents::Degenerate, pc_adjoint::HeldPool};
+use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::nevpt2::hessian::{Coordinates, degenerate_pairs, degenerate_terms};
+use fb_mrpt::nevpt2::{hessian_tangents::Degenerate, pc_adjoint::HeldPool};
 
 use super::product::Pc;
 use super::tenants::BATCH;
@@ -33,7 +33,7 @@ use crate::steps::GPU0;
 /// product's host end, its flag's, host work, base walks' slabs and
 /// device scratch.
 ///
-/// [`degenerate_scratch`]: fb_mcscf::nevpt2::hessian::degenerate_scratch
+/// [`degenerate_scratch`]: fb_mrpt::nevpt2::hessian::degenerate_scratch
 ///
 /// # Errors
 /// [`degenerate_pairs`]' and [`degenerate_terms`]'.

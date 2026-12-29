@@ -26,7 +26,7 @@ Each rule it states has a row in [`rules/nevpt2.md`](rules/nevpt2.md),
 
 | Question | Decision | Why |
 |---|---|---|
-| Which crate | Modules of `fb_mcscf::nevpt2` (`mcscf/gpu/src/nevpt2/`), safe Rust launching no kernel of its own; the CASSCF pieces it adds to (the DF third derivative at an MO adjoint, the cubic's z terms at a caller's multipliers, ζ's third share) modules of `fb_mcscf` | The Hessian's ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The decisions"): the same link footprint, `unsafe` status and dependents |
+| Which crate | Modules of `fb_mrpt::nevpt2` (`mrpt/gpu/src/nevpt2/`), safe Rust launching no kernel of its own; the CASSCF pieces it adds to (the DF third derivative at an MO adjoint, the cubic's z terms at a caller's multipliers, ζ's third share) modules of `fb_mcscf` | The Hessian's ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The decisions"): the same link footprint, `unsafe` status and dependents |
 | Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set, a basis past `EriManager::cubic_reach` refused | The energy's, the gradient's and the Hessian's |
 | The formulation | The 2n+1 form over parameters and multipliers, eq. cubic: the Hessian's x^A and one new set of first-order multiplier responses, z^c,A in closed form (eq. zcx) and (Z, z)^A as 3 n_atom columns on the CASSCF operator (eq. zx). No second-order response is formed | The Lagrangian is stationary in both; its third derivative is the third along the first-order path ("The 2n+1 form") |
 | The parametrization | The Hessian's one parametrization to third order: the connection's eq. tau3, the CI vectors' exponential (eq. ci3), B's fitted index in the symmetric-square-root gauge (eq. mu3) | A part in another parametrization leaves a third-order term unaccounted ("The one parametrization at third order") |
@@ -36,12 +36,12 @@ Each rule it states has a row in [`rules/nevpt2.md`](rules/nevpt2.md),
 | A QD state | The eigenvalue's third order over H_eff (eq. qd3): the cubic of E[W] at W^P, the second-derivative couplings h^AB_PQ (eq. hab, the Hessian's term (i) at W^PQ) and the first-derivative couplings of every pair | E[W] is linear in W, so each piece is eq. cubic or the Hessian once at one W |
 | Dynamic weights | The weights stay parameters under ω = w(E) with the multiplier μ (eq. dw3), μ^A in closed form (eq. muA), z^A by Woodbury on Jᵀ; W′, W″ and `dynamic_weights`' W‴ | The Hessian's ("Dynamic weights"), one order up |
 | Refused | Under SC a coordinate that populates a symmetry-empty perturber; under SC and PC a degenerate inactive pair; the frozen core, `[casci]`, uniform PC-QD, and the Hessian's own refusals | The Hessian's partners and degenerate-pair terms are second-order constructions with no third-order form here ("Where there is no cubic") |
-| References | Generated and committed, never recomputed in a test: directional Richardson differences of this tree's analytic NEVPT2 Hessian (`tools/emit/nevpt2_cubic_reference.py`), and a physical-point harness of per-part arrays (`mcscf/gpu/tests/common/nevpt2_cubic.rs`) | PySCF has no NEVPT2 Hessian or cubic; the analytic Hessian is held to `cpp-final`'s ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The bars"), and the policy of the derivative tests ([`testing.md`](testing.md), "Finite-difference references are generated, not recomputed") |
+| References | Generated and committed, never recomputed in a test: directional Richardson differences of this tree's analytic NEVPT2 Hessian (`tools/emit/nevpt2_cubic_reference.py`), and a physical-point harness of per-part arrays (`mrpt/gpu/tests/common/nevpt2_cubic.rs`) | PySCF has no NEVPT2 Hessian or cubic; the analytic Hessian is held to `cpp-final`'s ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The bars"), and the policy of the derivative tests ([`testing.md`](testing.md), "Finite-difference references are generated, not recomputed") |
 | The device cases | End-to-end cases slow-tier (`FREE_BREAKFAST_FAST_TESTS` returns them at once) | The push gate's 300 s is not raised ([`testing.md`](testing.md), "Slow cases") |
 
 ## The module and its edges
 
-`fb_mcscf::nevpt2` knows nothing of a step and allocates nothing, as the
+`fb_mrpt::nevpt2` knows nothing of a step and allocates nothing, as the
 Hessian's modules do. The cubic's, each beside the Hessian piece it takes
 one order up: `sc_second`, `pc_second` and `qd_second` (the class walks'
 bars' second line tangent, beside `sc_hvp`, `pc_hvp` and `qd_hvp`), the
@@ -695,7 +695,7 @@ takes it for each pair's z·H_r·λ^x, its (Z, z, Θ) a further column of
 each root's one-hot product past z.
 Without them both run as today. A QD state's refusals come before the
 plan's other steps past the CASSCF, as the Hessian's. Each body is
-`fb_mcscf::nevpt2::cubic`'s, the step its wrapper
+`fb_mrpt::nevpt2::cubic`'s, the step its wrapper
 ([`step.md`](step.md), "The step's side and the method crate's").
 
 ## Config
@@ -730,7 +730,7 @@ converged `weights`, the `mix` v and `max_mu_response` (max \|μ^A\|).
 ## What it holds
 
 Each step's `mem_budget` declares it ([`design.md`](design.md), "What it
-holds"), from `fb_mcscf::nevpt2::cubic`'s layouts, beside the Hessian's
+holds"), from `fb_mrpt::nevpt2::cubic`'s layouts, beside the Hessian's
 ([`nevpt2_hessian.md`](nevpt2_hessian.md), "What it holds"):
 
 | What | Size, doubles | Where |

@@ -2,9 +2,9 @@
 """Write mcscf/gpu/tests/data/qd_nevpt2_uniform/: the uniform PC-QD-NEVPT2
 of every `qd_nevpt2/` case, `qd_nevpt2.json`'s closed shells and
 `qd_nevpt2_open_shell.json`'s doublets and triplets at their
-(N_alpha, N_beta), the reference `tests/device/nevpt2_qd_device.rs`'s
+(N_alpha, N_beta), the reference `mrpt/gpu/tests/device/nevpt2_qd_device.rs`'s
 `the_uniform_heff_is_the_generators` holds
-`fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_uniform` to.
+`fb_mrpt::nevpt2::qd::pc_effective_hamiltonian_uniform` to.
 
 Each case is `qd_nevpt2_uniform.effective_hamiltonian` over the case's
 committed arrays alone, the inputs the device test reads: its pair RDMs,
@@ -18,7 +18,7 @@ Files, per case:
 - `dropped.npy`: each class's dropped count of the one union solve, (8,);
   0 for Sijrs.
 
-And the properties `tests/device/nevpt2_uniform_properties_device.rs`
+And the properties `mrpt/gpu/tests/device/nevpt2_uniform_properties_device.rs`
 holds the device to (`PROPERTIES`):
 
 - `separability/`: two non-interacting H4 (`qd_nevpt2_uniform`'s

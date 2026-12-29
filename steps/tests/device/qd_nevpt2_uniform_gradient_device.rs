@@ -8,7 +8,7 @@
 //! `qd_nevpt2_uniform_gradient/h2co_skew_ccpvdz_sa3.json`
 //! (`tools/emit/dw_qd_nevpt2_derivative_reference.py --case uniform`). The other cases, β = 3,
 //! a frozen core, the open-shell cation and PSB3 at its intersection, are
-//! `fb-mcscf`'s numbers (`tests/device/nevpt2_qd_uniform_gradient_device.rs`);
+//! `fb-mrpt`'s numbers (`mrpt/gpu/tests/device/nevpt2_qd_uniform_gradient_device.rs`);
 //! PSB3 from a config is `examples.rs`' `qd_nevpt2_uniform_gradient_example`.
 //!
 //! - **Each state's d · ∇E_K** within max([`GRADIENT_BAR`], twice the

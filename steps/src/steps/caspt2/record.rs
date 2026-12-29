@@ -3,8 +3,8 @@
 //! step.
 
 use fb_core::error_handling::{Error, Status};
-use fb_mcscf::caspt2::CLASSES;
-use fb_mcscf::caspt2::state::Results;
+use fb_mrpt::caspt2::CLASSES;
+use fb_mrpt::caspt2::state::Results;
 use serde::{Deserialize, Serialize};
 
 use super::options::Multistate;

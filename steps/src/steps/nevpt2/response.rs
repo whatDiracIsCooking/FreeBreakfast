@@ -1,7 +1,7 @@
 //! `nevpt2_response` (`docs/nevpt2_gradient.md`, "Steps", "The
 //! single-state Lagrangian", "What it holds"): the single-state SC- or
 //! PC-NEVPT2 Lagrangian of a one-root CASSCF, its Z-vector and the
-//! symmetry gate, [`fb_mcscf::nevpt2::lagrangian`]'s, over the CASSCF's
+//! symmetry gate, [`fb_mrpt::nevpt2::lagrangian`]'s, over the CASSCF's
 //! solution; the port of `cpp-final:src/pipeline/nevpt2_gradient`'s
 //! response half. This module is private, so rustdoc publishes no page
 //! for this header; the spec is on [`Nevpt2ResponseStep`]'s page.
@@ -30,9 +30,9 @@ mod walks;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{budget::Budget, budget::Lease, device::part, scope};
-use fb_mcscf::nevpt2::adjoint::Built;
-use fb_mcscf::nevpt2::intermediates::Lowerings;
-use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
+use fb_mrpt::nevpt2::adjoint::Built;
+use fb_mrpt::nevpt2::intermediates::Lowerings;
+use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 pub(in crate::steps::nevpt2) use qd::derivative_state;
 
 use super::{Nevpt2Step, options::Contraction, tenants::space};
@@ -73,10 +73,10 @@ use walks::walk_back as walk;
 ///    orbital pair, `[p][q][Q]`, by one `EriManager::transform` of C by C,
 ///    on its host end, its granted pieces copied up from it (`b_mo`); these
 ///    two are `prelude::prelude`, which another step runs over its own lease;
-/// 3. [`fb_mcscf::nevpt2::lagrangian::Tenants::lagrangian_rows`] over the
+/// 3. [`fb_mrpt::nevpt2::lagrangian::Tenants::lagrangian_rows`] over the
 ///    `[nevpt2] contraction`'s class walk backwards (SC's
-///    [`fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint`], PC's
-///    [`fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint`] at the energy's floor, 0, or in a Hessian's or a cubic's run `[hessian] pc_floor`,
+///    [`fb_mrpt::nevpt2::sc_adjoint::class_energies_adjoint`], PC's
+///    [`fb_mrpt::nevpt2::pc_adjoint::class_energies_adjoint`] at the energy's floor, 0, or in a Hessian's or a cubic's run `[hessian] pc_floor`,
 ///    where a class kept below 1e-10 is refused before the solve): E_corr
 ///    and Φ backwards, z^c, X and A, the Z-vector to `[casscf] response_tolerance` and the
 ///    symmetry gate, refused past 1e-8 (none under `[nevpt2_response] symmetry_gate = false`).

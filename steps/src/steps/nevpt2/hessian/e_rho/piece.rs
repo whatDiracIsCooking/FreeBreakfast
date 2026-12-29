@@ -10,9 +10,9 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::Hessian;
-use fb_mcscf::nevpt2::hessian_share::share;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::sa_terms::Rhs;
+use fb_mrpt::nevpt2::hessian_share::share;
 
 use super::{COLUMNS, ERho, Point, Reused, X};
 use crate::bus::Shared;

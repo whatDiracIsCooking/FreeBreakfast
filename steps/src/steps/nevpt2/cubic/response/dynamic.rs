@@ -7,7 +7,7 @@
 
 use fb_core::error_handling::{Error, Result};
 use fb_mcscf::dynamic_weights::DynamicWeights;
-use fb_mcscf::nevpt2::cubic::qd_response::Dynamic;
+use fb_mrpt::nevpt2::cubic::qd_response::Dynamic;
 
 use super::Nevpt2CubicResponseStep;
 use crate::bus::{MainBus, Shared};

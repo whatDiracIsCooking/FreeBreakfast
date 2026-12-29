@@ -41,7 +41,8 @@ card it holds, and prints every case that did not run.
 The debug build is not wholly unoptimized: the root `Cargo.toml`'s
 `[profile.dev.package.*]` sections build `fb-stamps` at opt-level 3, for
 its atomic SCF, and the method crates (`fb-scf`, `fb-mp2`, `fb-cc`,
-`fb-mcscf`, `fb-ci`, `fb-integrals`, `fb-integrals-host`, `fb-recipes`,
+`fb-mcscf`, `fb-mrpt`, `fb-ci`, `fb-integrals`, `fb-integrals-host`,
+`fb-recipes`,
 `fb-orbital-opt`) at 1, for the host-side numerics every push gate runs:
 tier 4 over `fb-steps`' selection on the RTX 3080 took 539 s at 1 against
 779 s at 0 (#3610). `fb-steps` and its test binaries stay at 0, so a
@@ -136,7 +137,7 @@ tests (the fake handle kind, error codes and contracts) need no GPU, and
 with it missing.
 Only `fb-recipes`, `fb-integrals-sys`, `fb-localization-sys`,
 `fb-core-gpu`, `fb-integrals`, `fb-localization`, `fb-orbital-opt`, `fb-scf`, `fb-mp2`,
-`fb-ci`, `fb-cc`, `fb-mcscf` and `fb-steps` always
+`fb-ci`, `fb-cc`, `fb-mcscf`, `fb-mrpt` and `fb-steps` always
 link (`fb-doc-check`'s `doc_lists.rs` holds these two lists to the package
 graph). Use a separate `CARGO_TARGET_DIR` per backend: each `build.rs`
 bakes the library's path into the rpath.

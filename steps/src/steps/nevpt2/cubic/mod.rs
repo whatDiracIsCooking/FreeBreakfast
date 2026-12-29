@@ -1,6 +1,6 @@
 //! The SC- or PC-NEVPT2 cubic of a one-root CASSCF after the Hessian's
 //! steps (`docs/nevpt2_cubic.md`, "Steps"), each step the wrapper of its
-//! body in `fb_mcscf`: k = 3 is `DfCubic<Casscf>` beside `[nevpt2]`
+//! body in `fb_mrpt` or `fb_mcscf`: k = 3 is `DfCubic<Casscf>` beside `[nevpt2]`
 //! (`crate::steps::casscf::cubic::df_cubic`), the CASSCF's group at the
 //! Lagrangian's relaxed density, `nevpt2_cubic_skeleton` ([`skeleton`]),
 //! ⟨N_I, I^ABC⟩ at `nevpt2_response`'s adjoint, and

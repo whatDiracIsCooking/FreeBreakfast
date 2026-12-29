@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write mcscf/gpu/tests/data/caspt2/: the CASPT2 references the
-`fb_mcscf::caspt2` tests read, by a determinant-space oracle.
+`fb_mrpt::caspt2` tests read, by a determinant-space oracle.
 
 **The oracle.** A reference (orbitals, h, the fitted B and an active CI
 vector) is laid out in determinants: every alpha and beta string over the

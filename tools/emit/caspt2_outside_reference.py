@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write mcscf/gpu/tests/data/caspt2_outside/: the DF-CASSCF references
-over which `fb_mcscf::caspt2` is compared with OpenMolcas's CASPT2
+over which `fb_mrpt::caspt2` is compared with OpenMolcas's CASPT2
 (`tests/data/caspt2_outside/`, docs/caspt2.md "The bars").
 
 **The references.** Each of `tests/data/caspt2_outside/`'s four, at its

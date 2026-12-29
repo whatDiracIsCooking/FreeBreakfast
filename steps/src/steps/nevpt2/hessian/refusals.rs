@@ -4,7 +4,7 @@
 //! the reports of the tables a product walked, refused past 1e-7.
 
 use fb_core::error_handling::{Error, Result};
-use fb_mcscf::nevpt2::sc_hvp::{self, EmptyReport};
+use fb_mrpt::nevpt2::sc_hvp::{self, EmptyReport};
 use serde::{Deserialize, Serialize};
 
 /// One reference root's largest rounding bound (`Report::rounding`).

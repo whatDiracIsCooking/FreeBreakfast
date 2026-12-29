@@ -18,11 +18,11 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::{BRead, Functional};
-use fb_mcscf::nevpt2::lagrangian::Tenants;
-use fb_mcscf::nevpt2::nac::pair;
-use fb_mcscf::nevpt2::qd_adjoint::QdAdjoint;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mrpt::nevpt2::adjoint::{BRead, Functional};
+use fb_mrpt::nevpt2::lagrangian::Tenants;
+use fb_mrpt::nevpt2::nac::pair;
+use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
 use super::coupling::CouplingReport;
 use super::dynamic::Weighted;

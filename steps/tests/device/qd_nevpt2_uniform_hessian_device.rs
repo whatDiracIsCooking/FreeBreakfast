@@ -278,7 +278,7 @@ fn every_state_matches(file: &str, variant: &str) {
 ///
 /// Slow: `nevpt2_hessian_device.rs`'
 /// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
-/// is its fast representative (the chain's), and `fb-mcscf`'s
+/// is its fast representative (the chain's), and `fb-mrpt`'s
 /// `nevpt2_qd_pc_uniform_hessian_product_device` the uniform product's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

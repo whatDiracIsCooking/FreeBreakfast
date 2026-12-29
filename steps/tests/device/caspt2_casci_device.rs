@@ -4,7 +4,7 @@
 //! oracle's `caspt2/h2o_631g_cas44_casci` (water at the oracle's geometry
 //! in 6-31G, CAS(4,4) over its DF-RHF, fitted in cc-pVDZ-JKFIT; README
 //! "`caspt2/`" in `mcscf/gpu/tests/data/README.md`), whose energies
-//! `fb-mcscf`'s `caspt2_state_device.rs` reproduces from its committed
+//! `fb-mrpt`'s `caspt2_state_device.rs` reproduces from its committed
 //! `(h, B)` and CI. The step reads `caspt2_cases.json` as committed: a
 //! step test computes nothing of the crate's.
 //!

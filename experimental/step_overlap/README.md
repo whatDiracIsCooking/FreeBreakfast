@@ -57,7 +57,7 @@ smaller run cuts the same sweep in more pieces:
 
 ## The loops
 
-`src/main.rs` runs `build` and `reverse` of `fb_mcscf::nevpt2::integrals`
+`src/main.rs` runs `build` and `reverse` of `fb_mrpt::nevpt2::integrals`
 gemm for gemm, over seeded blocks at the step's frame (2578 aux, 88 core, 10
 active, 432 virtual), three batches a loop, in one process:
 
@@ -216,7 +216,7 @@ savings mostly add.
 
 ## What a port touches
 
-All in `fb-mcscf`, `nevpt2`:
+All in `fb-mrpt`, `nevpt2`:
 
 - **`integrals.rs`, `Streamed`**: a third slot and a side `ForkStream`.
   `BlockSource::operands` learns the next run, which `tiles` has. The pinned

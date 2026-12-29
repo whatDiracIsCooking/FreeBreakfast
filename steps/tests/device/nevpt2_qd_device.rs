@@ -5,7 +5,7 @@
 //! `qd_nevpt2/h8_ring_sto3g_sa3_polished`, the same ring (SC- and
 //! PC-QD-NEVPT2 over a polished DF SA-CASSCF, cc-pVDZ-JKFIT and the
 //! tree's basis JSON). The rest, the skew formaldehyde's at fixed and
-//! dynamic weights and its frozen core, are `fb-mcscf`'s
+//! dynamic weights and its frozen core, are `fb-mrpt`'s
 //! `nevpt2_qd_device.rs`, over committed orbitals.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2.md`, "The bars"):

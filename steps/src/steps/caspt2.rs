@@ -3,7 +3,7 @@
 //! state-specific CASPT2 of every root of a `[casscf]`, a `[casci]`, a
 //! `[rasscf]` or a `[rasci]`, or with `multistate` the XMS, XDW or RMS of
 //! its roots together, over the SCF's fitted
-//! ERI, its body `fb_mcscf::caspt2::state`'s or `multistate`'s. This module is private, so rustdoc
+//! ERI, its body `fb_mrpt::caspt2::state`'s or `multistate`'s. This module is private, so rustdoc
 //! publishes no page for this header; the spec is on [`Caspt2Step`]'s
 //! page.
 //!
@@ -27,8 +27,8 @@ use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::caspt2::Options;
-use fb_mcscf::caspt2::state::{Reference, Results};
+use fb_mrpt::caspt2::Options;
+use fb_mrpt::caspt2::state::{Reference, Results};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -50,16 +50,16 @@ use tenants::{Body, Over, layout, space};
 /// (`docs/caspt2.md`, "Where it runs and what it holds"). It builds the
 /// reference's `(h, B)` in its orbitals once, `Cᵀ h C` by two gemms and B by one [`EriManager::transform`] of
 /// C by C, and hands them with the CI vectors and `frozen_core`'s count
-/// to [`fb_mcscf::caspt2::state`], over a RAS reference with its spec, its
+/// to [`fb_mrpt::caspt2::state`], over a RAS reference with its spec, its
 /// CI vectors in block order and the α strings carrying the space's
-/// tables ([`fb_mcscf::caspt2::state::Spans::restricted`]), which per root builds its RDMs, its
+/// tables ([`fb_mrpt::caspt2::state::Spans::restricted`]), which per root builds its RDMs, its
 /// Fock with the core and the virtuals canonical over it, its MO blocks,
 /// dm4f, the classes at `ipea` and the coupled solve at the shifts, the
 /// lowest canonical core orbitals frozen (`docs/caspt2.md`, "Frozen
 /// core"). Root r's total is the reference's `energies[r]` plus E2. With
-/// `multistate` the body is [`fb_mcscf::caspt2::multistate`]'s instead,
+/// `multistate` the body is [`fb_mrpt::caspt2::multistate`]'s instead,
 /// over a RAS reference with its spec
-/// ([`fb_mcscf::caspt2::multistate::Spans::restricted`]): the roots
+/// ([`fb_mrpt::caspt2::multistate::Spans::restricted`]): the roots
 /// rotated by XMS's U, each rotated state solved in its frame, XMS's
 /// average at the `[casscf]`'s or the `[rasscf]`'s weights, fixed or
 /// dynamic, or a `[casci]`'s or a `[rasci]`'s equal ones, or XDW's or
@@ -224,13 +224,13 @@ impl Step<MainBus> for Caspt2Step {
     }
 
     /// `(h, B)` in the reference's orbitals, then
-    /// [`fb_mcscf::caspt2::state`]'s stages, or with `multistate`
-    /// [`fb_mcscf::caspt2::multistate`]'s.
+    /// [`fb_mrpt::caspt2::state`]'s stages, or with `multistate`
+    /// [`fb_mrpt::caspt2::multistate`]'s.
     ///
     /// # Errors
     /// A gemm's, the transform's or a copy's, the shifts' refusal, and
-    /// [`fb_mcscf::caspt2::state::Tenants::roots`]' or
-    /// [`fb_mcscf::caspt2::multistate::Tenants::states`]': a class's
+    /// [`fb_mrpt::caspt2::state::Tenants::roots`]' or
+    /// [`fb_mrpt::caspt2::multistate::Tenants::states`]': a class's
     /// refusal, a pole or an amplitude past 1, among them, naming its root
     /// or rotated state, and XMS's refusal of a degenerate pair.
     fn compute(
@@ -281,7 +281,7 @@ impl Step<MainBus> for Caspt2Step {
             h: part(&h_mo, 0, n * n),
             b: part(&b_mo, 0, n * n * q),
             vectors: part(vectors, 0, vectors.len()),
-            parity: fb_mcscf::nevpt2::state::Reference::parity_of((&sets.0, &sets.1)),
+            parity: fb_mrpt::nevpt2::state::Reference::parity_of((&sets.0, &sets.1)),
             energies,
         };
         let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));

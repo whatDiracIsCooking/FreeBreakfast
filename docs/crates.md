@@ -74,6 +74,7 @@ with no row. A new crate's rows go in the area of the crates beside it.
 | [`crates/mp2.md`](crates/mp2.md) | `fb_mp2` |
 | [`crates/cc.md`](crates/cc.md) | `fb_cc` |
 | [`crates/mcscf.md`](crates/mcscf.md) | `fb_ci`, `fb_mcscf` |
+| [`crates/mrpt.md`](crates/mrpt.md) | `fb_mrpt` |
 | [`crates/steps.md`](crates/steps.md) | `fb_steps` |
 
 One more crate holds no port:
@@ -96,7 +97,8 @@ included) stands on `core/host`, and `io` on `basis` and `core/host`;
 `core/gpu`, `core/host`, `recipes/gpu`, `integrals/gpu` and
 `orbital_opt/gpu`; `mp2/gpu` on `basis`,
 `core/kernel_abi`, `core/gpu`, `integrals/gpu` and `core/host`; `cc/gpu`
-on `core/kernel_abi`, `core/gpu` and `core/host`; and `mcscf/gpu` on `core/gpu` and `core/host`.
+on `core/kernel_abi`, `core/gpu` and `core/host`; `mcscf/gpu` on `core/gpu` and `core/host`; and `mrpt/gpu` on `mcscf/gpu`, which
+takes no edge back.
 
 A ported module's doc comment cites what it ports. Some C++ has no
 Rust counterpart, because the language already does what that code exists

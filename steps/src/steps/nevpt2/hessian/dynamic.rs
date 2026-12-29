@@ -11,8 +11,8 @@ use std::marker::PhantomData;
 
 use fb_core::error_handling::Result;
 use fb_mcscf::dynamic_weights::DynamicWeights;
-use fb_mcscf::nevpt2::hessian::{Coordinates, dynamic_first, dynamic_second};
-use fb_mcscf::nevpt2::hessian_tangents::weight_tangents;
+use fb_mrpt::nevpt2::hessian::{Coordinates, dynamic_first, dynamic_second};
+use fb_mrpt::nevpt2::hessian_tangents::weight_tangents;
 
 use fb_core_gpu::flow::View;
 
@@ -153,7 +153,7 @@ impl Weights {
     /// columns past them unread) and the product's ṗ along t_j (`qd`'s,
     /// a partnered pair's element (i, j) at its partnered ṗ), and H″ at
     /// b = a + p, `dynamic_first`'s and `dynamic_second`'s
-    /// (`fb_mcscf::nevpt2::hessian`). Both zero in the control.
+    /// (`fb_mrpt::nevpt2::hessian`). Both zero in the control.
     ///
     /// # Errors
     /// [`dynamic_second`]'s: `Numerical` for a converged weight under its
