@@ -1,6 +1,6 @@
 //! `fb_mrpt::integrals`' `h2e` and ten slabs on GPU 0 (tier 4),
 //! from each `nevpt2/` case's golden B blocks
-//! (`mcscf/gpu/tests/data/README.md`, "`nevpt2/`"), B_vc the host's swap
+//! (`mrpt/gpu/tests/data/README.md`, "`nevpt2/`"), B_vc the host's swap
 //! of B_cv:
 //!
 //! - **`h2e` and every slab whole against the golden array**

@@ -144,7 +144,7 @@ pub(super) fn displaced(by: f64, v: &[f64], dir: &Path, label: &str) -> PathBuf 
 /// SC energies, the generator's independent estimate.
 pub(super) fn direction() -> (Vec<f64>, f64) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/qd_nevpt2_nac/coupling")
+        .join("../mrpt/gpu/tests/data/qd_nevpt2_nac/coupling")
         .join(format!("{CASE}.json"));
     let doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

@@ -1,6 +1,6 @@
 //! The QD-NEVPT2 couplings' test points, shared by
 //! `nevpt2_qd_adjoint_device.rs` and `nevpt2_qd_hvp_device.rs`:
-//! `qd_nevpt2/`'s golden inputs (`mcscf/gpu/tests/data/README.md`,
+//! `qd_nevpt2/`'s golden inputs (`mrpt/gpu/tests/data/README.md`,
 //! "`qd_nevpt2/`"), the shared B blocks, active integrals and orbital
 //! energies and every ordered pair's transition dm1, dm2, dm3, f3ca and
 //! f3ac, loaded as a [`Point`] and put on GPU 0 as an [`OnCard`]; the

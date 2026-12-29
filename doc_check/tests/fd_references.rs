@@ -9,9 +9,7 @@
 //! directory holding a module a former file, `--exact <module>::<case>`
 //! and `tests/<test>/<module>.rs`), which writes only under
 //! `FB_WRITE_FD_REFERENCES` (it calls `fd::writing()`), and reads the
-//! reference elsewhere (`fd::read(`), where the guard is. A crate whose
-//! references another's cases write and read is listed ([`WRITERS`]), and
-//! a test file its own `tests/` lacks is looked for there.
+//! reference elsewhere (`fd::read(`), where the guard is.
 //!
 //! And no source takes a difference outside a generator case: the tree's
 //! stencils, a parenthesised difference over `2.0 * h` or `12.0 * h`, the
@@ -33,13 +31,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use fb_doc_check::{code_only, fn_items, line_of, workspace_root};
-
-/// The crates whose references lie under another's `tests/data`: the
-/// references' crate, then the crate whose `tests/` holds their generator
-/// cases, each from the repository root. `fb-mrpt`'s cases read and write
-/// `fb-mcscf`'s fixtures, which did not move with them, and a reference
-/// written before the move records `-p fb-mcscf`.
-const WRITERS: &[(&str, &str)] = &[("mcscf/gpu", "mrpt/gpu")];
 
 /// The string value of `key` in `json`'s text, the first one.
 fn string_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
@@ -145,17 +136,9 @@ fn every_fd_reference_names_its_generator_and_is_guarded() {
         let json = std::fs::read_to_string(path).unwrap();
         let name = path.strip_prefix(&root).unwrap().display().to_string();
         let tests = path.parent().and_then(Path::parent).unwrap();
-        let writers = WRITERS
-            .iter()
-            .filter(|(of, _)| tests == root.join(of).join("tests"))
-            .map(|(_, writer)| root.join(writer).join("tests"));
         let source = string_value(&json, "command")
             .and_then(target)
-            .and_then(|(file, _)| {
-                std::iter::once(tests.to_path_buf())
-                    .chain(writers)
-                    .find_map(|tests| std::fs::read_to_string(tests.join(&file)).ok())
-            });
+            .and_then(|(file, _)| std::fs::read_to_string(tests.join(file)).ok());
         failures.extend(problems(&name, &json, source.as_deref()));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -208,103 +191,103 @@ const TAG: &str = "cpp-final:";
 /// the doublet's, and the uniform space's).
 const CARRIED: &[(&str, &str)] = &[
     (
-        "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
+        "mrpt/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
         "cpp-final:tools/emit/nevpt2_gradient_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient_frozen_core.json",
+        "mrpt/gpu/tests/data/nevpt2_gradient/nevpt2_gradient_frozen_core.json",
         "tools/emit/nevpt2_gradient_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_ccpvdz_sa2.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/h2co_ccpvdz_sa2.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_ccpvdz_sa2_weighted.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/h2co_ccpvdz_sa2_weighted.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json",
         "tools/emit/dw_qd_nevpt2_derivative_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_weighted.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_weighted.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h6_631g_sa2.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/h6_631g_sa2.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h8_ring12_ccpvdz_cas66_sa2.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/h8_ring12_ccpvdz_cas66_sa2.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h8_ring_sto3g_sa3.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/h8_ring_sto3g_sa3.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/h8_sto3g_sa3.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/h8_sto3g_sa3.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/qd_nevpt2_frozen_core.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/qd_nevpt2_frozen_core.json",
         "cpp-final:tools/emit/qd_nevpt2_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_gradient/single_state_h2o_skew_ccpvdz.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_gradient/single_state_h2o_skew_ccpvdz.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h6_631g_sa2.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/brute_force/h6_631g_sa2.json",
         "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h6_631g_sa2/pc_pt2_density.npy",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/brute_force/h6_631g_sa2/pc_pt2_density.npy",
         "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h6_631g_sa2/sc_pt2_density.npy",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/brute_force/h6_631g_sa2/sc_pt2_density.npy",
         "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3.json",
         "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3/pc_pt2_density.npy",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3/pc_pt2_density.npy",
         "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3/sc_pt2_density.npy",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_ring_sto3g_sa3/sc_pt2_density.npy",
         "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_sto3g_sa3.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_sto3g_sa3.json",
         "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_sto3g_sa3/pc_pt2_density.npy",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_sto3g_sa3/pc_pt2_density.npy",
         "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_sto3g_sa3/sc_pt2_density.npy",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/brute_force/h8_sto3g_sa3/sc_pt2_density.npy",
         "cpp-final:tools/emit/qd_nevpt2_nac_reference.py",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/coupling/h2co_skew_ccpvdz_sa3.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/coupling/h2co_skew_ccpvdz_sa3.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/coupling/h2co_skew_ccpvdz_sa3_weighted.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/coupling/h2co_skew_ccpvdz_sa3_weighted.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
-        "mcscf/gpu/tests/data/qd_nevpt2_nac/coupling/h8_ring_sto3g_sa3.json",
+        "mrpt/gpu/tests/data/qd_nevpt2_nac/coupling/h8_ring_sto3g_sa3.json",
         "cpp-final:tools/qd_nevpt2_gradient",
     ),
     (
@@ -460,7 +443,7 @@ fn a_carried_reference_without_its_generator_fails() {
     let root = workspace_root();
     assert!(carried_problems(&root, CARRIED).is_empty());
     let mut missing = CARRIED.to_vec();
-    missing[0].0 = "mcscf/gpu/tests/data/nevpt2_gradient/absent.json";
+    missing[0].0 = "mrpt/gpu/tests/data/nevpt2_gradient/absent.json";
     let problems = carried_problems(&root, &missing);
     assert!(
         problems

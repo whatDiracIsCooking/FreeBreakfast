@@ -22,7 +22,7 @@ Run from the repository root, on the host:
 It builds each case not yet cached (all with `--rebuild`), timing the build,
 then checks it: the generator's `pc_qd` over the cached arrays reproduces the
 committed conventional PC-QD effective Hamiltonian
-(`mcscf/gpu/tests/data/qd_nevpt2/<case>/pc_heff2.npy`) at the generator's own
+(`mrpt/gpu/tests/data/qd_nevpt2/<case>/pc_heff2.npy`) at the generator's own
 `tolerances()["pc_brute_force"]`, and `pc_brute_force` over the cached full
 space agrees with it, timed.
 """

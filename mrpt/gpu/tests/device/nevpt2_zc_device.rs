@@ -216,7 +216,7 @@ fn random_a(m: usize) -> Vec<f64> {
 }
 
 fn data() -> PathBuf {
-    crate::common::data_dir()
+    crate::common::mcscf_data_dir()
 }
 
 /// The case's molecule, sizes, mixed orbitals (column-major, `n_ao ×

@@ -2004,7 +2004,7 @@ fn qd_nevpt2_uniform_gradient_example() {
             .collect()
     };
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/qd_nevpt2_uniform_gradient/psb3_meci_ccpvdz_sa3.json");
+        .join("../mrpt/gpu/tests/data/qd_nevpt2_uniform_gradient/psb3_meci_ccpvdz_sa3.json");
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let case = (json["cases"].as_array().unwrap().iter())
@@ -2095,7 +2095,7 @@ fn qd_nevpt2_uniform_nac_example() {
             .collect()
     };
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/qd_nevpt2_uniform_gradient/h2co_skew_ccpvdz_sa3.json");
+        .join("../mrpt/gpu/tests/data/qd_nevpt2_uniform_gradient/h2co_skew_ccpvdz_sa3.json");
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let case = (json["cases"].as_array().unwrap().iter())

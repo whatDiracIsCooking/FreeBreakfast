@@ -1,6 +1,6 @@
 //! `nevpt2_response` on a card (tier 4): `[gradient]` beside `[nevpt2]`
 //! from the config on `h2o_skew_ccpvdz` (`tests/data/nevpt2_gradient/`'s
-//! fragment, `fb-mcscf`'s `nevpt2_gradient.json` case: skewed water,
+//! fragment, `fb-mrpt`'s `nevpt2_gradient.json` case: skewed water,
 //! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over `[2, 3, 5, 6]`), SC and PC,
 //! the SCF and the CASSCF loaded from the `h2o_skew_ccpvdz` run
 //! directory; and the step's files' round trip

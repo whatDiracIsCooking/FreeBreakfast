@@ -212,7 +212,7 @@ fn ipea_blocks_match_the_oracle() {
         let (eps, n, gamma) = (eps(&case), case.space.counts.act, case.dm1());
         let dir = format!("caspt2/{name}");
         for (class, factor) in CLASSES {
-            let file = crate::common::data_dir().join(format!("{dir}/metric_{class:?}.npy"));
+            let file = crate::common::fixture(&format!("{dir}/metric_{class:?}.npy"));
             if class == Class::Sijrs || !file.exists() {
                 continue;
             }

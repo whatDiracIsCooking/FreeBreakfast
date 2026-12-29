@@ -15,8 +15,8 @@ file's generator and that command, run from the checkout root.
 | `trans_rdm.json` | `tests/rdm_device.rs`, `the_transition_rdms_match_pyscfs`: for every ordered pair of the CI vectors `direct_spin1.json` stores (water's two STO-3G singlets, each ground state with itself), PySCF's `trans_rdm1(bra, ket)` as returned and the symmetrized `trans_rdm12` | `tools/emit/fci_reference.py`: `OMP_NUM_THREADS=8 uv run --frozen --group tools python -m tools.emit.fci_reference` |
 
 `tests/rdm3_device.rs` reads no file here: it holds `fb_ci::rdm::rdm3`'s
-dm3, f3ca and f3ac to PySCF's on `fb-mcscf`'s NEVPT2 goldens,
-`mcscf/gpu/tests/data/nevpt2/` (the cases that carry them, up to
+dm3, f3ca and f3ac to PySCF's on `fb-mrpt`'s NEVPT2 goldens,
+`mrpt/gpu/tests/data/nevpt2/` (the cases that carry them, up to
 CAS(8,8); that directory's README has their layout and generator), by
-path from this crate's manifest, so a change there selects `fb-mcscf`'s
+path from this crate's manifest, so a change there selects `fb-mrpt`'s
 tests and not these: rerun them by hand after regenerating that data.

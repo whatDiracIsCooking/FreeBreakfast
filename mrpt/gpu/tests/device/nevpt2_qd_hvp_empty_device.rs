@@ -1,7 +1,7 @@
 //! `fb_mrpt::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_partnered`'s
 //! ray's limit through the couplings on GPU 0 (tier 4; `qd_hvp`'s "Empty
 //! perturbers"), at two roots on a symmetric point: `qd_nevpt2/`'s
-//! `h2co_ccpvdz_sa2` (`mcscf/gpu/tests/data/README.md`, "`qd_nevpt2/`") as
+//! `h2co_ccpvdz_sa2` (`mrpt/gpu/tests/data/README.md`, "`qd_nevpt2/`") as
 //! the golden carries it, its orbitals neither mixed nor B and the `h1e_v`
 //! skewed (`common::qd_point`'s "The points are moved off their symmetric
 //! ones" is what this case keeps). There tuples are empty for both roots,

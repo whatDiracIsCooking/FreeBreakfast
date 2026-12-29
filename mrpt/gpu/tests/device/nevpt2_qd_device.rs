@@ -3,7 +3,7 @@
 //! GPU 0 (tier 4),
 //! from each `qd_nevpt2/` case's golden B blocks, active integrals,
 //! orbital energies and every ordered pair's transition dm1, dm2, dm3,
-//! f3ca and f3ac (`mcscf/gpu/tests/data/README.md`, "`qd_nevpt2/`"):
+//! f3ca and f3ac (`mrpt/gpu/tests/data/README.md`, "`qd_nevpt2/`"):
 //!
 //! - **Every element against the goldens**: each class's transition norm
 //!   against `t_norms`, its coupling against `couplings`, and the

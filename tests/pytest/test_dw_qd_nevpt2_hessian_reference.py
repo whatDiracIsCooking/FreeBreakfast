@@ -26,11 +26,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+MRPT = ROOT / "mrpt" / "gpu" / "tests" / "data"
 EMIT = ROOT / "tools" / "emit"
 REF = json.loads(
     (DATA / "nevpt2_hessian_dw" / "h2co_skew_ccpvdz_sa3_dw.json").read_text()
 )
-GOLDENS = json.loads((DATA / "qd_nevpt2" / "qd_nevpt2.json").read_text())
+GOLDENS = json.loads((MRPT / "qd_nevpt2" / "qd_nevpt2.json").read_text())
 (GOLDEN,) = [c for c in GOLDENS["cases"] if c["name"] == REF["molecule"]]
 FIXED = json.loads((DATA / "nevpt2_hessian" / "h2co_skew_ccpvdz_sa3.json").read_text())
 

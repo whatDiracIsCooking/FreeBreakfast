@@ -1,4 +1,4 @@
-"""mcscf/gpu/tests/data/nevpt2_gradient_open_shell/
+"""mrpt/gpu/tests/data/nevpt2_gradient_open_shell/
 nevpt2_gradient_open_shell.json, the open-shell doublet's NEVPT2 gradient
 references (#3761): the file held to its generator's schema and recorded
 checks with the standard library alone. The generator
@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+DATA = ROOT / "mrpt" / "gpu" / "tests" / "data"
 EMIT = ROOT / "tools" / "emit"
 REF = json.loads(
     (

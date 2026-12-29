@@ -1,5 +1,5 @@
 //! `fb_mrpt::nevpt2::pc_adjoint`'s reverse on GPU 0 (tier 4), from
-//! `nevpt2/`'s golden inputs (`mcscf/gpu/tests/data/README.md`,
+//! `nevpt2/`'s golden inputs (`mrpt/gpu/tests/data/README.md`,
 //! "`nevpt2/`") on N₂ cc-pVDZ:
 //!
 //! - **Each of Sijrs, Sijr, Srsi, Srs and Sij against the five-point

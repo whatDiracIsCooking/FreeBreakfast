@@ -104,7 +104,7 @@ fn the_uniform_coupling_is_the_differences_and_folds_to_its_pieces() {
         return;
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/qd_nevpt2_uniform_gradient")
+        .join("../mrpt/gpu/tests/data/qd_nevpt2_uniform_gradient")
         .join(format!("{FIXTURE}.json"));
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

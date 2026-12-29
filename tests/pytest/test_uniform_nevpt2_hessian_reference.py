@@ -29,9 +29,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+MRPT = ROOT / "mrpt" / "gpu" / "tests" / "data"
 EMIT = ROOT / "tools" / "emit"
 UNIFORM = json.loads(
-    (DATA / "qd_nevpt2_uniform" / "qd_nevpt2_uniform.json").read_text()
+    (MRPT / "qd_nevpt2_uniform" / "qd_nevpt2_uniform.json").read_text()
 )
 ENERGIES = {c["name"]: c["eigenvalues"] for c in UNIFORM["cases"]}
 
@@ -94,7 +95,7 @@ def sech2_weights(beta: float, energies: list) -> list:
 
 def golden_of(name: str) -> dict:
     path, case = FILES[name]["golden"]
-    goldens = json.loads((DATA / path).read_text())
+    goldens = json.loads((MRPT / path).read_text())
     (golden,) = [c for c in goldens["cases"] if c["name"] == case]
     return golden
 

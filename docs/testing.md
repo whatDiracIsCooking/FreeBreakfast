@@ -1060,7 +1060,7 @@ CUDA leg's steps 1, 2, 4, 7 and 8, with step 4's tier 4 alone:
 
 A PySCF reference's test reruns its generator and holds the fresh file to
 the committed one (the casscf, NEVPT2, RASSCF and dipole references under
-`mcscf/gpu/tests/data/`). Their home is the nightly: the PySCF cases' home
+`mcscf/gpu/tests/data/` and `mrpt/gpu/tests/data/`). Their home is the nightly: the PySCF cases' home
 is the box's virtualenv ("Gates"), and each costs seconds to minutes alone.
 They stop the night only when they run unbounded, which is what held the
 nights (#3900; [a record](measured/testing.md), "The generator reruns"): a

@@ -1,5 +1,5 @@
 //! `fb_mrpt::nevpt2::sc_hvp`'s Hessian-vector product on GPU 0 (tier 4),
-//! from `nevpt2/`'s golden inputs (`mcscf/gpu/tests/data/README.md`,
+//! from `nevpt2/`'s golden inputs (`mrpt/gpu/tests/data/README.md`,
 //! "`nevpt2/`") on N₂ cc-pVDZ:
 //!
 //! - **Each class against the difference of its bars**: the product along

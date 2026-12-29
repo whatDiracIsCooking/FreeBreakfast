@@ -49,7 +49,7 @@ const CASCI_CASE: &str = "n2_ccpvdz_cas44_df";
 
 /// `fb-mcscf`'s NEVPT2 data.
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/nevpt2")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrpt/gpu/tests/data/nevpt2")
 }
 
 /// The golden array `name` of the case.

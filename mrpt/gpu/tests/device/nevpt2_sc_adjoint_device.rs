@@ -1,5 +1,5 @@
 //! `fb_mrpt::nevpt2::sc_adjoint`'s reverse on GPU 0 (tier 4), from
-//! `nevpt2/`'s golden inputs (`mcscf/gpu/tests/data/README.md`,
+//! `nevpt2/`'s golden inputs (`mrpt/gpu/tests/data/README.md`,
 //! "`nevpt2/`") on N₂ cc-pVDZ, the three cases that carry their 3-RDMs:
 //!
 //! - **The whole call's bars against the five-point difference of the SC

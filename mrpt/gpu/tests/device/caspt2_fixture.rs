@@ -83,7 +83,9 @@ pub(crate) fn manifest() -> serde_json::Value {
 
 /// The oracle's manifest `document` under `tests/data/caspt2/`.
 pub(crate) fn manifest_of(document: &str) -> serde_json::Value {
-    let path = crate::common::data_dir().join("caspt2").join(document);
+    let path = crate::common::mcscf_data_dir()
+        .join("caspt2")
+        .join(document);
     let text = std::fs::read_to_string(path).expect("the manifest");
     serde_json::from_str(&text).expect("the manifest")
 }

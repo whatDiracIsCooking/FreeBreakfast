@@ -1,4 +1,4 @@
-"""mcscf/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json,
+"""mrpt/gpu/tests/data/qd_nevpt2_gradient/h2co_skew_ccpvdz_sa3_frozen_core.json,
 the frozen-core QD-NEVPT2 gradient's reference (#3794): the file held to its
 generator's schema and recorded checks with the standard library alone. The
 generator (`tools/emit/dw_qd_nevpt2_derivative_reference.py --case
@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
+DATA = ROOT / "mrpt" / "gpu" / "tests" / "data"
 EMIT = ROOT / "tools" / "emit"
 REF = json.loads(
     (DATA / "qd_nevpt2_gradient" / "h2co_skew_ccpvdz_sa3_frozen_core.json").read_text()

@@ -67,7 +67,7 @@ const RING: &str = "h8_ring_sto3g_sa3";
 /// `case`'s carried reference of `qd_nevpt2_nac/<dir>/`, if it has one.
 fn reference(case: &str, dir: &str) -> Option<serde_json::Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/qd_nevpt2_nac")
+        .join("../mrpt/gpu/tests/data/qd_nevpt2_nac")
         .join(dir)
         .join(format!("{case}.json"));
     path.exists()

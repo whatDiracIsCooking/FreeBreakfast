@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write mcscf/gpu/tests/data/nevpt2/: the DF-NEVPT2 references the
+"""Write mrpt/gpu/tests/data/nevpt2/: the DF-NEVPT2 references the
 `fb_mrpt::nevpt2` tests read, SC by PySCF and PC by block2.
 
 The port of `cpp-final:tools/emit/nevpt2_reference.py` and
@@ -127,7 +127,7 @@ from casscf_reference import STABLE_CURVATURE, coupled  # noqa: E402
 from scf_reference import pyscf_basis  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "nevpt2"
+DATA = ROOT / "mrpt" / "gpu" / "tests" / "data" / "nevpt2"
 FROZEN_FILE = "nevpt2_df_frozen_core.json"
 MANIFEST_FILE = "nevpt2_cases.json"
 OPEN_FILE = "nevpt2_open_shell.json"

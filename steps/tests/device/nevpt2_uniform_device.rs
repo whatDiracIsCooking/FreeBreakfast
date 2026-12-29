@@ -62,10 +62,10 @@ const SR: usize = 0;
 const SIJRS: usize = 2;
 const SRS: usize = 5;
 
-/// The case `name` of `fb-mcscf`'s `qd_nevpt2_uniform.json`.
+/// The case `name` of `fb-mrpt`'s `qd_nevpt2_uniform.json`.
 fn reference(name: &str) -> serde_json::Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcscf/gpu/tests/data/qd_nevpt2_uniform/qd_nevpt2_uniform.json");
+        .join("../mrpt/gpu/tests/data/qd_nevpt2_uniform/qd_nevpt2_uniform.json");
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let cases = json["cases"].as_array().unwrap();

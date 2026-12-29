@@ -51,7 +51,7 @@ def vacuum() -> tuple[field.Functional, field.Point]:
 @contractions
 def test_the_vacuum_is_the_committed_golden(contraction):
     """At `Fbar` = 0, to the roots' signs."""
-    golden = common.ROOT / "mcscf/gpu/tests/data/qd_nevpt2/h2co_skew_ccpvdz_sa3"
+    golden = common.ROOT / "mrpt/gpu/tests/data/qd_nevpt2/h2co_skew_ccpvdz_sa3"
     stem = "" if contraction == "sc" else "pc_"
     want, values = (
         np.load(golden / f"{stem}{part}.npy") for part in ("heff_sym", "eigenvalues")

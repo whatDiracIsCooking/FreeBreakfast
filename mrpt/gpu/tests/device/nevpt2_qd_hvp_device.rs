@@ -1,5 +1,5 @@
 //! `fb_mrpt::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp` on GPU 0 (tier
-//! 4), on `qd_nevpt2/`'s `h6_631g_sa2` (`mcscf/gpu/tests/data/README.md`,
+//! 4), on `qd_nevpt2/`'s `h6_631g_sa2` (`mrpt/gpu/tests/data/README.md`,
 //! "`qd_nevpt2/`"), at the point `nevpt2_qd_adjoint_device.rs` checks its
 //! reverse pass at: the core and virtual orbitals mixed by a fixed random
 //! rotation, and B and the three `h1e_v` displaced by a fixed random 1e-2
