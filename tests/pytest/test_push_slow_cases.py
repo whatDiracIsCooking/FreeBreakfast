@@ -408,8 +408,8 @@ def test_a_rebased_force_push_adds_only_its_commits_not_on_origin_main(
         "PRE_COMMIT_TO_REF": new_head,
         "GIT_DIR": "/nowhere",
     }
-    # The tested range holds main's commits beside the branch's own.
-    assert "steps/tests/merged.rs" in gates.changed_files(env, work)
+    # The range tier 4 is selected over is the same one.
+    assert gates.changed_files(env, work) == ["lib.rs"]
     words, modules = gates.range_additions(env, work)
     assert "branch_comment" in words
     assert "merged_slow" not in words and modules == {"lib"}

@@ -221,7 +221,7 @@ uncommitted tree: the test build and the tests of the affected crates
 that link, on one card
 (`--preset hip` for the HIP card, `--all` for every crate that links,
 `-j` for the compile jobs; it has no other selector). `git push` runs the same tier 4 over the
-pushed range, and its log is what the PR quotes. Send its output to a file and run it in the background; wait
+branch's commits not on `origin/main`, and its log is what the PR quotes. Send its output to a file and run it in the background; wait
 for its exit notice, never poll for it with a process search. One card's
 pass is enough. When the change touches a `.cu`, also run
 `devtools/cross-backend-check.sh`, which compiles the kernel libraries for

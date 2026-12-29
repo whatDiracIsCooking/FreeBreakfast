@@ -203,10 +203,31 @@ def whole_tree(
     return sorted(f for f in proc.stdout.split("\0") if f)
 
 
+def fetch_main(root: Path, git_env: dict[str, str]) -> None:
+    """origin/main fetched, quietly and under a timeout: the push gate
+    reads its range against main as the remote holds it now, not as the
+    last fetch left it. A fetch that fails leaves the ref as it was."""
+    with suppress(OSError, subprocess.TimeoutExpired):
+        subprocess.run(
+            ["git", "-C", str(root), "fetch", "--quiet", "origin", "main"],
+            env=git_env | {"GIT_TERMINAL_PROMPT": "0"},
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+
+
 def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | None:
-    """The files a push changes: pre-commit's PRE_COMMIT_FROM_REF...TO_REF,
-    the same three-dot diff its own `files:` filters read (two dots when the
-    two have no merge base); by hand, origin/main...HEAD, and when the tree
+    """The files a push changes, which tier 4 is selected over: under
+    pre-commit, the pushed head's commits not on origin/main,
+    origin/main...PRE_COMMIT_TO_REF with origin/main fetched first, so a
+    rebase's force-push selects by the branch's own commits and not by the
+    commits of main it was rebased over (docs/testing.md, "Gates", the
+    range rule). When origin/main cannot be read (no such ref, a shallow
+    clone, no merge base with the pushed head) it is the pushed range,
+    PRE_COMMIT_FROM_REF...TO_REF, the three-dot diff pre-commit's own
+    `files:` filters read (two dots when the two have no merge base). A
+    line names the range read. By hand, origin/main...HEAD, and when the tree
     is dirty its staged, unstaged and untracked (non-ignored) files too, with
     a line saying so: a hand run before the commit tests the edit. A
     submodule appears as its own path, never the files inside it.
@@ -228,7 +249,11 @@ def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | No
         if hooked:
             return whole_tree(env.get("PRE_COMMIT_LOCAL_BRANCH"), root, git_env)
         old, new = "origin/main", "HEAD"
-    for spec in (f"{old}...{new}", f"{old}..{new}"):
+    specs = [f"{old}...{new}", f"{old}..{new}"]
+    if hooked:
+        fetch_main(root, git_env)
+        specs.insert(0, f"origin/main...{new}")
+    for spec in specs:
         proc = subprocess.run(
             [
                 "git",
@@ -248,6 +273,16 @@ def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | No
         if proc.returncode == 0:
             files = [f for f in proc.stdout.split("\0") if f]
             if hooked:
+                if spec.startswith("origin/main"):
+                    say(
+                        f"push: range {spec}: the pushed head's commits"
+                        " not on origin/main"
+                    )
+                else:
+                    say(
+                        f"push: cannot read origin/main...{new}:"
+                        f" range {spec}, the pushed range"
+                    )
                 return files
             dirty = _dirty_files(root, git_env)
             if dirty:
@@ -275,8 +310,9 @@ def range_additions(
     (metrics.added_by): the identifiers of its diff's added lines, and the
     module names of the `.rs` files it adds. The range is the pushed head's
     commits not on origin/main, origin/main...PRE_COMMIT_TO_REF,
-    origin/main fetched first: a rebase's force-push tests main's commits
-    too (changed_files), but adds none of their cases. When origin/main
+    origin/main fetched first, the range tier 4 is selected over
+    (changed_files): a rebase's force-push adds none of the cases of the
+    commits it was rebased over. When origin/main
     cannot be read it is the pushed range, PRE_COMMIT_FROM_REF...TO_REF
     (two dots with no merge base), with a line. By hand, origin/main...HEAD
     and the tree's uncommitted edits, its untracked files added whole.
@@ -307,14 +343,7 @@ def range_additions(
 
     specs = [f"{old}...{new}", f"{old}..{new}"]
     if hooked:
-        with suppress(OSError, subprocess.TimeoutExpired):
-            subprocess.run(
-                ["git", "-C", str(root), "fetch", "--quiet", "origin", "main"],
-                env=git_env | {"GIT_TERMINAL_PROMPT": "0"},
-                capture_output=True,
-                timeout=60,
-                check=False,
-            )
+        fetch_main(root, git_env)
         specs.insert(0, f"origin/main...{new}")
     for spec in specs:
         if (text := git(*diff, spec)) is not None:

@@ -22,8 +22,10 @@ everything that needs no card (lint, cargo-lint, `link-free` and pytest),
 and `push` is the one gate on a card.
 
 push: what `git push` runs, by pre-commit's pre-push stage: tier 4 alone.
-  It reads the pushed range (PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF, which
-  pre-commit exports; by hand, origin/main...HEAD) and runs tier 4 when a
+  It reads the pushed head's commits not on origin/main
+  (origin/main...PRE_COMMIT_TO_REF, origin/main fetched first; the pushed
+  range, PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF, where that cannot be
+  read; by hand, origin/main...HEAD) and runs tier 4 when a
   workspace path changed (CARGO_FILES: a member's module directory,
   Cargo.*, the CMake project, the kernel sources, docs/, data/ and the
   rest), naming the first path that fired it; any other push runs nothing.
