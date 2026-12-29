@@ -411,15 +411,16 @@ terms per address, like the diagonal scatters in
 ### The lint families, and a suppression's reason
 
 `ruff check` selects `E`, `F`, `I`, `UP`, `B`, `RUF`, `SIM`, `C4`, `PIE`,
-`PTH`, `PLE`, `PLW` and `BLE`. pytest-style (`PT`) and `S101` stay out: an
-`assert` is how a test and a generator state their bars.
+`PTH`, `PLE`, `PLW` and `BLE`, and the rules of "A function's shape and its
+annotations". pytest-style (`PT`) and `S101` stay out: an `assert` is how a
+test and a generator state their bars.
 
 A rule that is wrong over the whole tree is an entry of `ignore` in
 `pyproject.toml`'s `[tool.ruff.lint]`, under a comment that gives the
-reason. A file is ignored alone only when its bytes are an input hash of a
-committed reference (the reference's `inputs.files`): it keeps the codes
-it trips, each still tripped, until that reference is next regenerated. A
-rule that is wrong at one site is suppressed on its line, by its code and
+reason. For these families a file is ignored alone only when its bytes are
+an input hash of a committed reference (the reference's `inputs.files`): it
+keeps the codes it trips, each still tripped, until that reference is next
+regenerated. A rule that is wrong at one site is suppressed on its line, by its code and
 the reason after two hyphens:
 
 ```python
@@ -432,12 +433,38 @@ The reason says why the rule is wrong there, not what the line does. An
 suppresses nothing fails `ruff check` (`RUF100`). `experimental/` is
 linted by the same set, and its suppressions are not held to the form.
 
+### A function's shape and its annotations
+
+A function does one job, and takes what it needs by name and by type:
+
+| A function has at most | Limit | Rule |
+| --- | --- | --- |
+| independent paths (cyclomatic complexity) | 15 | `C901` |
+| branches | 12 | `PLR0912` |
+| parameters | 7 | `PLR0913` |
+| statements | 60 | `PLR0915` |
+
+More than seven inputs are a dataclass, whose fields carry the names, the
+types and the defaults. A boolean is passed by keyword (`FBT`): `True` at a
+call says nothing. Every parameter and every return is annotated (`ANN`);
+`Any` is allowed, for a PySCF object or parsed JSON. A function returns
+what it computes: it fills no caller-supplied list or dict as a second
+return value.
+
+A file that breaks one of these rules is one line of
+`[tool.ruff.lint.per-file-ignores]`, naming exactly the codes it breaks. The
+list only shrinks: a new file meets every rule, and the change that fixes a
+file's last finding of a code drops the code, or the line, and lowers the
+counts in `tests/pytest/test_ruff_ratchet.py`. Two directories are ignored
+whole: `experimental/` for all of these rules (prototypes, built by hand),
+and `tests/pytest/` for `ANN` (fixtures and parametrised cases).
+
 ### What is enforced in Python, and where
 
 | Rule | Tool | Config | Runs at |
 | --- | --- | --- | --- |
 | Layout (88 columns, Python 3.11 syntax) | `ruff format --check` (`devtools/format.sh --check`) | `pyproject.toml` `[tool.ruff]` | commit hook, CI `lint` |
-| Lint: the families of "The lint families, and a suppression's reason" | `ruff check` | `pyproject.toml` `[tool.ruff.lint]` | commit hook, CI `lint` |
+| Lint: the families of "The lint families, and a suppression's reason", and "A function's shape and its annotations" | `ruff check` | `pyproject.toml` `[tool.ruff.lint]` | commit hook, CI `lint` |
 | Whitespace, line endings, final newline | editor + pre-commit | [`.editorconfig`](../.editorconfig) | commit hook, CI `lint` |
 
 ## Shell
