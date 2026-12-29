@@ -40,6 +40,10 @@
     clippy::cast_possible_wrap,
     reason = "style milestone: casts not yet converted"
 )]
+#![expect(
+    clippy::too_long_first_doc_paragraph,
+    reason = "style milestone: not yet converted"
+)]
 
 
 #[rustfmt::skip]

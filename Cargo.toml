@@ -143,6 +143,11 @@ too_many_lines = "deny"
 cast_possible_truncation = "deny"
 cast_possible_wrap = "deny"
 cast_sign_loss = "deny"
+# A doc comment opens with one sentence that stands alone, rustdoc's
+# summary line (docs/style.md, "A doc comment's first paragraph"). A member
+# not yet converted carries a crate-root #![expect], and
+# doc_check/tests/lint_config.rs holds the list of them, which only shrinks.
+too_long_first_doc_paragraph = "deny"
 
 # A release build aborts on a panic; dev and test unwind, which
 # #[should_panic] needs (docs/diagnostics.md, "Panics and profiles"). Cargo

@@ -303,7 +303,9 @@ const GPU0: usize = 0;
 
 /// What the loop is run with: the `[scf]` table's keys it reads, checked
 /// by the table's parser, and whether its first passes are fp32 (`[eri]
-/// fp32_copy`). Each field's range and default are its key's, documented
+/// fp32_copy`).
+///
+/// Each field's range and default are its key's, documented
 /// on `fb_steps::ScfTable`.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {

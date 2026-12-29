@@ -57,6 +57,10 @@
     clippy::cast_sign_loss,
     reason = "style milestone: casts not yet converted"
 )]
+#![expect(
+    clippy::too_long_first_doc_paragraph,
+    reason = "style milestone: not yet converted"
+)]
 
 pub mod adjoint_xy;
 pub mod adjoint_xyz;

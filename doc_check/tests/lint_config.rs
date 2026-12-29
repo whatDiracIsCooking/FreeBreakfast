@@ -41,6 +41,13 @@
 //!   outside test code nothing suppresses one over a whole crate or module
 //!   but the crate roots not yet converted ([`UNCONVERTED_CASTS`]), a list
 //!   that only shrinks.
+//! - **A doc comment opens with one sentence that stands alone**
+//!   (`docs/style.md`, "A doc comment's first paragraph"): clippy's
+//!   `too_long_first_doc_paragraph` is denied workspace-wide, and the one
+//!   suppression of it a member may carry is a crate-root `#![expect]`, in
+//!   exactly the members of [`OPENINGS_NOT_CONVERTED`], a list that only
+//!   shrinks; a generated `bindings` module's is the other
+//!   ([`GENERATED_BINDINGS`]).
 //!
 //! Tier 3: it reads files and nothing else. That a banned call fails
 //! clippy is clippy's; this holds the lists and the lint levels.
@@ -337,6 +344,126 @@ fn an_unlisted_crate_roots_cast_expect_is_found() {
         named,
         ["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"],
         "{failures:#?}"
+    );
+}
+
+/// The lint that holds a doc comment's opening to one short paragraph.
+const OPENING_LINT: &str = "clippy::too_long_first_doc_paragraph";
+
+/// The members whose doc comments' openings are not converted yet, by
+/// directory: each carries one crate-root `#![expect]` of [`OPENING_LINT`]
+/// in its `src/lib.rs`, and no other member may. It only shrinks.
+const OPENINGS_NOT_CONVERTED: &[&str] = &[
+    "cc/gpu",
+    "integrals/gpu",
+    "integrals/host",
+    "integrals/sys",
+    "mcscf/gpu",
+    "mrpt/gpu",
+    "steps",
+];
+
+/// The crate roots whose `mod bindings;` may carry an `#[expect]` of
+/// [`OPENING_LINT`]: the module is generated, and its doc comments are the
+/// kernel header's.
+const GENERATED_BINDINGS: &[&str] = &["ci/gpu/src/lib.rs", "recipes/gpu/src/lib.rs"];
+
+/// Each departure of `files` (a path from the root and its text) from the
+/// rule: an attribute naming [`OPENING_LINT`] that is neither the crate-root
+/// `#![expect]` of a member of `listed` nor a generated `bindings`
+/// module's, and a member of `listed` without its crate-root `#![expect]`.
+fn opening_departures(files: &[(String, String)], listed: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut found = BTreeSet::new();
+    for (path, text) in files {
+        let code = code_only(text);
+        for attr in attributes(&code) {
+            if !code[attr.start..attr.end].contains(OPENING_LINT) {
+                continue;
+            }
+            let member = path.strip_suffix("/src/lib.rs");
+            let item = code[attr.end..].split(';').next().unwrap_or("");
+            if attr.inner && attr.name == "expect" && member.is_some_and(|m| listed.contains(&m)) {
+                found.insert(member.unwrap_or(path).to_owned());
+            } else if attr.inner || attr.name != "expect" {
+                out.push(format!(
+                    "{path}:{}: {OPENING_LINT} is suppressed outside the listed crate roots: \
+                     rewrite the openings it hides",
+                    attr.line
+                ));
+            } else if !(GENERATED_BINDINGS.contains(&path.as_str())
+                && item.trim_end().ends_with("mod bindings"))
+            {
+                out.push(format!(
+                    "{path}:{}: {OPENING_LINT} is expected on an item: rewrite its opening",
+                    attr.line
+                ));
+            }
+        }
+    }
+    for member in listed {
+        if !found.contains(*member) {
+            out.push(format!(
+                "{member} is listed but its src/lib.rs carries no crate-root expect: drop it"
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_opening_lint_is_denied_and_expected_in_exactly_the_listed_members() {
+    let manifest = toml_at("Cargo.toml");
+    let level = &manifest["workspace"]["lints"]["clippy"]["too_long_first_doc_paragraph"];
+    assert_eq!(level.as_str(), Some("deny"), "{OPENING_LINT}");
+    assert!(OPENINGS_NOT_CONVERTED.is_sorted(), "the list's order");
+    let members: Vec<_> = workspace_members();
+    for listed in OPENINGS_NOT_CONVERTED {
+        let dir = workspace_root().join(listed);
+        assert!(members.contains(&dir), "{listed} is no workspace member");
+    }
+    let departures = opening_departures(&workspace_sources(), OPENINGS_NOT_CONVERTED).join("\n");
+    assert!(departures.is_empty(), "{departures}");
+}
+
+/// The negative controls: an unlisted member's crate-root `expect`, an
+/// `allow`, an item's `expect` and a listed member without one each fail,
+/// and the two allowed forms pass.
+#[test]
+fn an_unlisted_members_crate_root_expect_fails() {
+    let root = "//! A crate.\n#![expect(clippy::too_long_first_doc_paragraph, reason = \"x\")]\n";
+    let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
+    let listed = file("a/gpu/src/lib.rs", root);
+    assert!(opening_departures(std::slice::from_ref(&listed), &["a/gpu"]).is_empty());
+
+    let found = opening_departures(&[listed.clone(), file("b/src/lib.rs", root)], &["a/gpu"]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].starts_with("b/src/lib.rs:2: "), "{found:#?}");
+
+    let found = opening_departures(&[file("a/gpu/src/other.rs", root)], &["a/gpu"]);
+    assert_eq!(
+        found.len(),
+        2,
+        "a module's inner expect, and none at the root: {found:#?}"
+    );
+
+    let allow = root.replace("expect", "allow");
+    let found = opening_departures(&[file("a/gpu/src/lib.rs", &allow)], &["a/gpu"]);
+    assert_eq!(found.len(), 2, "an allow is no expect: {found:#?}");
+
+    let item = "#[expect(clippy::too_long_first_doc_paragraph, reason = \"x\")]\nfn f() {}\n";
+    let found = opening_departures(&[file("b/src/lib.rs", item)], &[]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].contains("on an item"), "{found:#?}");
+
+    let bindings = item.replace("fn f() {}", "mod bindings;");
+    let generated = file(GENERATED_BINDINGS[0], &bindings);
+    assert!(opening_departures(std::slice::from_ref(&generated), &[]).is_empty());
+    let found = opening_departures(&[file("b/src/lib.rs", &bindings)], &[]);
+    assert_eq!(
+        found.len(),
+        1,
+        "bindings outside the generated list: {found:#?}"
     );
 }
 

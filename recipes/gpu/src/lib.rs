@@ -56,6 +56,7 @@
 
 
 #[rustfmt::skip]
+#[expect(clippy::too_long_first_doc_paragraph, reason = "generated from the header's comments")]
 mod bindings;
 mod congruence;
 pub mod davidson;
@@ -82,7 +83,9 @@ pub use transpose::{Parity, symmetrize, symmetrize_in_place, transpose};
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_recipes_kernels.so` this process loaded is the one
-/// these bindings describe, [`fb_kernel_abi::check_library`] over its
+/// these bindings describe.
+///
+/// It is [`fb_kernel_abi::check_library`] over its
 /// [`fb_recipes_abi_version`] and [`fb_recipes_backend`]: call it once, before the
 /// first launch. Needs no device.
 ///

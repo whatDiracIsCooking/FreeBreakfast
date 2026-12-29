@@ -104,7 +104,9 @@ use fb_core::error_handling::{Error, Result, Status};
 use crate::atomic_scf::atomic_scf;
 
 /// Where [`sad_density`] finds an element's density instead of running its
-/// SCF: `SadStampLookup`. Given a basis set's name ([`BasisSet::name`],
+/// SCF: `SadStampLookup`.
+///
+/// Given a basis set's name ([`BasisSet::name`],
 /// never empty) and an atomic number, that atom's converged block over its
 /// own spherical AOs, flat column-major, or `None` for an element it does
 /// not have.
@@ -144,8 +146,9 @@ pub fn sad_density(
     Ok(density)
 }
 
-/// [`sad_density`] written into the caller's `density`, every value of it,
-/// so a step builds the guess in its staging and allocates nothing of its
+/// [`sad_density`] written into the caller's `density`, every value of it.
+///
+/// A step so builds the guess in its staging and allocates nothing of its
 /// size. Its errors are [`sad_density`]'s, and on one `density` holds no
 /// guess.
 ///
