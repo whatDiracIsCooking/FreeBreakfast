@@ -5,7 +5,7 @@ CARGO_TARGET_<triple>_RUNNER, which test.py sets for the nightly's two
 recorded `cargo test` runs alone. A runner is no part of any fingerprint,
 so the run builds nothing the gates did not.
 
-For each process it starts it does two things:
+For each process it starts it does four things:
 
 - **times each case.** A cargo test target (an executable under a target
   directory's `deps/`) is run with `-Z unstable-options --report-time`
@@ -35,6 +35,11 @@ For each process it starts it does two things:
   <binary>: past its deadline of N s, killed; still running <name>`,
   which test.py reads back (CARGO_UNFINISHED). The runner's status is
   then DEADLINE_RC.
+- **warns of a binary near it** (near_deadline, #7384). A binary that
+  ended in time but past the share of DEADLINE that FB_CASE_RUNNER_SHARE
+  names, the nightly leg's own, gets one line, `case_runner.py: <package>
+  <binary>: N s, P % of its deadline of 7200 s`, which test.py reads back
+  (CARGO_NEAR_DEADLINE). Unset, as in a run by hand, there is no warning.
 
 The binary's exit status is the runner's (128 + N for a signal N).
 Standard library only, like test.py.
@@ -53,6 +58,7 @@ import time
 from pathlib import Path
 
 LOG_VAR = "FB_CASE_RUNNER_LOG"
+SHARE_VAR = "FB_CASE_RUNNER_SHARE"
 DOCTEST_VAR = "RUSTDOC_DOCTEST_BIN_PATH"
 TIMED = ["-Z", "unstable-options", "--report-time"]
 # A test binary's deadline: about five times the slowest binary of the
@@ -86,6 +92,7 @@ def command(argv: list[str], env: dict[str, str]) -> tuple[list[str], dict[str, 
     exe, *args = argv
     env = dict(env)
     env.pop(LOG_VAR, None)
+    env.pop(SHARE_VAR, None)
     if "/deps/" in exe:
         env["RUSTC_BOOTSTRAP"] = "1"
         args = [*args, *TIMED]
@@ -153,6 +160,24 @@ def still_running(
     return [n for n in names if n not in ended]
 
 
+def near_deadline(binary: str, seconds: float, env: dict[str, str]) -> str | None:
+    """The line for a binary that ended in time, `seconds` after it began,
+    but past the share of DEADLINE that `env` names (SHARE_VAR), else None:
+    none either with the share unset or no number. The package is cargo's
+    CARGO_PKG_NAME, since every crate has a `device` binary."""
+    try:
+        share = float(env[SHARE_VAR])
+    except (KeyError, ValueError):
+        return None
+    if seconds <= share * DEADLINE:
+        return None
+    package = env.get("CARGO_PKG_NAME", "?")
+    return (
+        f"case_runner.py: {package} {binary}: {seconds:.0f} s,"
+        f" {100 * seconds / DEADLINE:.0f} % of its deadline of {DEADLINE:g} s"
+    )
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print("case_runner.py: no executable given", file=sys.stderr)
@@ -176,7 +201,8 @@ def main(argv: list[str]) -> int:
     # A signal sent to the runner reaches the binary it stands for.
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda s, _f: os.kill(pid, s))
-    closed, ended, tail, begun = relay(read, time.monotonic() + DEADLINE)
+    began = time.monotonic()
+    closed, ended, tail, begun = relay(read, began + DEADLINE)
     running: list[str] = []
     if not closed:
         try:
@@ -187,6 +213,7 @@ def main(argv: list[str]) -> int:
             running = still_running(argv, ended, tail, begun)
     os.close(read)
     _, status, usage = os.wait4(pid, 0)
+    seconds = time.monotonic() - began
     if log:
         line = {"binary": binary_name(cmd[0]), "maxrss_kib": usage.ru_maxrss}
         with open(log, "a") as f:
@@ -202,6 +229,8 @@ def main(argv: list[str]) -> int:
             print(f"test {case} ... FAILED", flush=True)
             print(f"{said}; still running {case}", flush=True)
         return DEADLINE_RC
+    if warning := near_deadline(binary_name(cmd[0]), seconds, os.environ):
+        print(warning, flush=True)
     code = os.waitstatus_to_exitcode(status)
     return 128 - code if code < 0 else code
 

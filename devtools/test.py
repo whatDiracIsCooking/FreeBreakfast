@@ -675,12 +675,22 @@ CARGO_UNFINISHED = re.compile(
 )
 
 
+# Its word on a binary that ended in time but past its leg's share of the
+# deadline (NEAR_DEADLINE): a warning, never a failure.
+CARGO_NEAR_DEADLINE = re.compile(
+    r"^case_runner\.py: (?P<package>\S+) (?P<binary>\S+): (?P<seconds>[0-9]+) s,"
+    r" (?P<percent>[0-9]+) % of its deadline of (?P<deadline>[0-9.]+) s$"
+)
+
+
 def cargo_unfinished_report(tag: str, log: Path, offset: int) -> tuple[str, list[str]]:
     """The cargo half's cases still running when case_runner.py killed their
     binary at its deadline, from `log` after byte `offset`: the summary
     line's `cargo-unfinished=` field and one failure each for the issue,
     each printed. Each is also a `fail` case of the record, from the
-    `FAILED` line the runner prints for it."""
+    `FAILED` line the runner prints for it. After that field,
+    `cargo-near-deadline=`: each binary the runner named as near its
+    deadline, printed as a warning, which fails nothing."""
     try:
         with log.open("rb") as f:
             f.seek(offset)
@@ -699,7 +709,18 @@ def cargo_unfinished_report(tag: str, log: Path, offset: int) -> tuple[str, list
     ]
     for f in failed:
         say(f"{tag}: {f}", log=log)
-    return (f"  cargo-unfinished={','.join(names)}" if names else ""), failed
+    field = f"  cargo-unfinished={','.join(names)}" if names else ""
+    near = [m for x in text.splitlines() if (m := CARGO_NEAR_DEADLINE.match(x))]
+    for m in near:
+        say(
+            f"{tag}:   warning: {m['package']} {m['binary']} took {m['seconds']} s,"
+            f" {m['percent']} % of its {m['deadline']} s deadline",
+            log=log,
+        )
+    if near:
+        entries = (f"{m['package']}:{m['binary']}:{m['seconds']}" for m in near)
+        field += f"  cargo-near-deadline={','.join(entries)}"
+    return field, failed
 
 
 def pytest_report(tag: str, lines: PytestLines, log: Path) -> tuple[str, list[str]]:
@@ -2082,6 +2103,12 @@ class Tier4Run(NamedTuple):
 # hold the card: a peak shorter than this can fall between two samples.
 CASE_RUNNER = REPO_ROOT / "devtools" / "case_runner.py"
 CASE_RUNNER_LOG = "FB_CASE_RUNNER_LOG"
+# The share of case_runner.py's deadline past which the nightly warns of a
+# test binary, by the leg's backend (docs/testing.md, "The nightly"): the
+# CUDA leg's leaves the gfx1200 its worst measured ratio to the 3080, the
+# HIP leg's the card's own margin.
+CASE_RUNNER_SHARE = "FB_CASE_RUNNER_SHARE"
+NEAR_DEADLINE = {"cuda": 0.35, "hip": 0.75}
 SAMPLE_SECONDS = 1.0
 
 
@@ -2110,8 +2137,12 @@ class Peaks:
 
     def runner(self) -> dict[str, str]:
         """The environment that runs each test binary under case_runner.py,
-        its peak RSS logged."""
-        return {**case_runner_env(), CASE_RUNNER_LOG: str(self.rss_log)}
+        its peak RSS logged and its leg's share of the deadline named."""
+        return {
+            **case_runner_env(),
+            CASE_RUNNER_LOG: str(self.rss_log),
+            CASE_RUNNER_SHARE: str(NEAR_DEADLINE[self.backend]),
+        }
 
     def sample(self) -> None:
         for card in self.metrics.device_memory(self.backend):

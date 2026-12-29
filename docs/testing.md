@@ -952,6 +952,18 @@ three for the HIP leg over the weekend.
    with more, every case the binary lists that did not end), each as a
    libtest failure, so a `fail` case of the record, and named on the summary
    line (`cargo-unfinished=<binary>::<case>`) and in the issue.
+   **A binary near its deadline is a warning** (#7384), before a later
+   night kills it: one that ended in time but past its leg's share of the
+   deadline (`NEAR_DEADLINE`, which `devtools/test.py` hands the runner as
+   `FB_CASE_RUNNER_SHARE`; unset, as in a run by hand, no warning) is
+   named by the runner with its package, its seconds and their percentage
+   of the deadline, printed by the night as `nightly:   warning: …` and
+   named on the summary line. It fails nothing and opens no issue. The
+   CUDA leg's share is 0.35: the heavy cubic cases take up to 2.72 times
+   their 3080 time on the gfx1200 (PR #6932), so a binary under the share
+   there is under 0.95 of the deadline on the HIP leg, the rest night-to-night
+   spread. The HIP leg's is 0.75, the card's own margin: the smallest
+   headroom a binary was split to is 1.3 times (the same PR).
 5. **Compile the other backend**, `devtools/cross-backend-check.sh` with
    `CROSS_CHECK_BACKEND` the backend the night's card is not (HIP on the
    CUDA night), whatever the cargo half's result: the kernel libraries
@@ -1002,7 +1014,9 @@ backend's compile, `pass`, `FAIL` or `skip` (its reason on the
 `pytest-unfinished=`, after `stamp=`, name the pytest cases that timed
 out and those in flight when the phase ended (step 3), and
 `cargo-unfinished=`, after `cargo-skipped=`, the cargo cases still
-running when their binary met its deadline (step 4); each is left out
+running when their binary met its deadline (step 4), and
+`cargo-near-deadline=<package>:<binary>:<seconds>`, after it, the
+binaries that ended past their leg's share of it; each is left out
 when there are none. The exit status is the first failing phase's. `devtools/test.py nightly --dry-run` prints the phases and
 what each runs, and fetches and runs nothing. A `--rev` run's summary line
 carries `ref=REF`, so it is never mistaken for the timer's night.
@@ -1057,7 +1071,8 @@ CUDA leg's steps 1, 2, 4, 7 and 8, with step 4's tier 4 alone:
   the other, and one must never reset the other's tree mid-run.
 - **Tier 4 of every crate**, unskipped (no `FREE_BREAKFAST_FAST_TESTS`),
   under the HIP card's lock, each test binary under `devtools/case_runner.py`
-  with its deadline and `--report-time` case times, `--no-fail-fast`, its
+  with its deadline, its warning at the HIP share of it (step 4) and
+  `--report-time` case times, `--no-fail-fast`, its
   counts per crate and the cases that did not run printed as the CUDA leg's.
   It skips no case.
 - **Not run on it:** pytest, tiers 1 to 3, the cross-backend compile (the
