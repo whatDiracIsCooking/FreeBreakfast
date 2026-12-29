@@ -171,11 +171,8 @@ pub(crate) fn blocks_match(cases: impl IntoIterator<Item = Case>) {
         let inputs = card.inputs(&case);
         let dir = &case.dir;
         for (class, factor) in CLASSES {
-            let file = format!(
-                "{}/tests/data/{dir}/metric_{class:?}.npy",
-                env!("CARGO_MANIFEST_DIR")
-            );
-            if !std::path::Path::new(&file).exists() {
+            let file = fb_mcscf::testing::data_dir().join(format!("{dir}/metric_{class:?}.npy"));
+            if !file.exists() {
                 continue;
             }
             let (metric, h0) = (

@@ -44,8 +44,12 @@
 //!   dE/dx (`weight_tangents`), which [`Physical::along`] hands to
 //!   `qd_tangents`.
 
-use std::path::{Path, PathBuf};
-
+use crate::derivative::{self, Point, Stacks};
+use crate::dynamic_hessian::right_hand_side;
+use crate::nevpt2::hessian_tangents::{
+    qd_tangents, qd_tangents_scratch, tangents, tangents_scratch, weight_tangents,
+};
+use crate::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy, nuclear_repulsion_gradient};
 use fb_ci::sigma::SigmaSpans;
@@ -62,12 +66,6 @@ use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_mcscf::derivative::{self, Point, Stacks};
-use fb_mcscf::dynamic_hessian::right_hand_side;
-use fb_mcscf::nevpt2::hessian_tangents::{
-    qd_tangents, qd_tangents_scratch, tangents, tangents_scratch, weight_tangents,
-};
-use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 use serde_json::Value;
 
 use super::pyscf_rows;
@@ -77,22 +75,26 @@ use super::water::{self, SaPoint, Shared, Water};
 /// root's over its determinants.
 pub const GAUGE: [u64; 2] = [40_310, 40_311];
 
-fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
-}
-
 /// A carried golden's case: its document, the basis's name, the CASSCF
 /// energy it records and that energy's bar (its `tolerances.analytic`),
 /// and its coordinates' rows over the `3 n_atom` Cartesians, with their
 /// labels and irreps.
 pub struct Golden {
+    /// The case.
     pub name: String,
+    /// Its document.
     pub doc: Value,
+    /// The basis's name.
     pub basis: String,
+    /// The CASSCF energy the document records.
     pub energy: f64,
+    /// That energy's bar, the document's `tolerances.analytic`.
     pub bar: f64,
+    /// The coordinates' rows over the `3 n_atom` Cartesians.
     pub coordinates: Vec<Vec<f64>>,
+    /// The coordinates' labels.
     pub labels: Vec<String>,
+    /// The coordinates' irreps.
     pub irreps: Vec<String>,
 }
 
@@ -104,7 +106,7 @@ impl Golden {
     /// If a file or a key is missing, or the start's extent is not the
     /// golden's.
     pub fn load(name: &str) -> (Golden, Water) {
-        let path = data().join(format!("nevpt2_hessian/{name}.json"));
+        let path = super::data_dir().join(format!("nevpt2_hessian/{name}.json"));
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("the golden"))
             .expect("the golden's JSON");
         let floats = |v: &Value| -> Vec<f64> {
@@ -140,9 +142,10 @@ impl Golden {
         let size = |key: &str| doc[key].as_u64().expect("a size") as usize;
         let (n, n_core, n_act, electrons) =
             (size("nao"), size("ncore"), size("ncas"), size("nelecas"));
-        let pyscf = fb_io::npy::read_npy(&data().join(format!("nevpt2_point_{name}_c.npy")))
-            .expect("the committed start")
-            .data;
+        let pyscf =
+            fb_io::npy::read_npy(&super::data_dir().join(format!("nevpt2_point_{name}_c.npy")))
+                .expect("the committed start")
+                .data;
         assert_eq!(pyscf.len(), n * n, "the start is n_ao × n_mo");
         let mut c = pyscf.clone();
         for (to, &from) in pyscf_rows(&basis).iter().enumerate() {
@@ -215,18 +218,28 @@ pub fn one_electron<E>(s: &Shared<E>) -> (Vec<f64>, Vec<f64>) {
 /// column's products and unreduced residual.
 #[derive(Default)]
 pub struct Inputs {
+    /// h^x, `n_mo²` a coordinate.
     pub h_x: Vec<f64>,
+    /// τ^x, `n_mo²` a coordinate.
     pub tau: Vec<f64>,
+    /// W^x, `n_aux n_mo²` a coordinate.
     pub w: Vec<f64>,
+    /// λ_o over the packed pairs, a coordinate's after another's.
     pub z_o: Vec<f64>,
+    /// λ_c over every root's determinants, root r's at `r dim` of a
+    /// coordinate.
     pub z_c: Vec<f64>,
+    /// Θ, a rotating pair each, none at one root.
     pub theta: Vec<f64>,
+    /// Each column's products.
     pub products: Vec<usize>,
+    /// Each column's unreduced residual.
     pub residuals: Vec<f64>,
     /// At dynamic weights ([`Physical::run_dynamic`]; empty at fixed),
     /// each root's dE_s/dx = E_s^(x) + V_nn^x + g_s·λ^x and the weight
     /// slot ẇ^x, `R × 3 n_atom` at `s + R x` each.
     pub total: Vec<f64>,
+    /// The weight slot ẇ^x beside `total`, in its layout.
     pub w_dot: Vec<f64>,
 }
 
@@ -235,15 +248,20 @@ pub struct Inputs {
 /// Ḃ `n_aux n_mo²` in B_MO's layout, ċ every root's determinants.
 #[derive(Default)]
 pub struct Tangent {
+    /// ḣ, `n_mo²` a coordinate.
     pub h_dot: Vec<f64>,
+    /// Ḃ, `n_aux n_mo²` a coordinate in B_MO's layout.
     pub b_dot: Vec<f64>,
+    /// κ, `n_mo²` a coordinate, column-major.
     pub kappa: Vec<f64>,
+    /// ċ, every root's determinants.
     pub c_dot: Vec<f64>,
     /// At dynamic weights the weight slot ẇ, `R` a coordinate (empty at
     /// fixed).
     pub w_dot: Vec<f64>,
     /// PC's recorded pairs (none under SC), and the largest |κ_oo|.
     pub recorded: usize,
+    /// The largest |κ_oo|.
     pub max_kappa_oo: f64,
 }
 
@@ -294,8 +312,11 @@ pub struct Physical {
     w: DeviceBuf<f64>,
     z_o: DeviceBuf<f64>,
     z_c: DeviceBuf<f64>,
+    /// ḣ's stack.
     pub h_dot: DeviceBuf<f64>,
+    /// Ḃ's stack.
     pub b_dot: DeviceBuf<f64>,
+    /// κ's stack.
     pub kappa: DeviceBuf<f64>,
     /// ċ over a state average, `qd_tangents`' (empty at one root).
     c_dot: DeviceBuf<f64>,
@@ -431,6 +452,9 @@ impl Physical {
     /// # Errors
     /// [`Physical::run`]'s, and `weight_tangents`' for a converged weight
     /// under its floor.
+    ///
+    /// # Panics
+    /// If called after a run: its tenants are carved once.
     #[allow(
         clippy::too_many_lines,
         reason = "the walk, the W′ term, the solve, then the weight slot"

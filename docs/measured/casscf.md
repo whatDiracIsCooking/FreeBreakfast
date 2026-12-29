@@ -177,7 +177,7 @@ short of the Newton step. None of the water cases reaches the cap or the
 response's sweeps: their CI is 36 determinants. The SA3 from the
 one-root orbitals reached another solution, −75.732653 hartree against
 the SCF start's −75.808070, its roots from the guess's; neither is the
-linear convergence the tests' mixed start shows (`tests/common/water.rs`,
+linear convergence the tests' mixed start shows (`src/testing/water.rs`,
 `SA_CONV_TOL_GRAD`), which no config reaches. A looser inner
 tolerance tied to ‖g‖ saves sigmas and no J/K pass ("The response's
 stop"); a preconditioned response or a coupled orbital and CI step is

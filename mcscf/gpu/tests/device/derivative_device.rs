@@ -49,7 +49,7 @@
 )]
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -113,7 +113,7 @@ const DIPOLE_BAR: f64 = 1e-12;
 const RING: usize = 2;
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 fn read(file: &str) -> Vec<f64> {

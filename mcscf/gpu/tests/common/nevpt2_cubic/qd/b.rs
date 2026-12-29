@@ -270,7 +270,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
             .converged_to(water::SA_POINT_TOL_GRAD);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             sa,
             moved: QdMoved::new(s, budget, s.extra.weights.len(), PC_FLOOR)?,

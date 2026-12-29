@@ -121,8 +121,8 @@ impl Case {
 
 /// `tests/data/nevpt2_hessian/<name>.json`.
 pub fn path(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/nevpt2_hessian")
+    fb_mcscf::testing::data_dir()
+        .join("nevpt2_hessian")
         .join(format!("{name}.json"))
 }
 

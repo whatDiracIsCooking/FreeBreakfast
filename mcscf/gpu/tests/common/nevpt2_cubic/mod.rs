@@ -41,9 +41,18 @@ pub mod zc;
 
 /// `file` under the sets' directory, `tests/data/nevpt2_cubic_point/`.
 pub fn path(file: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/nevpt2_cubic_point")
+    fb_mcscf::testing::data_dir()
+        .join("nevpt2_cubic_point")
         .join(file)
+}
+
+/// The directory a manifest's input paths start from: the crate whose
+/// `tests/data` the fixtures are under.
+pub fn root() -> PathBuf {
+    let data = fb_mcscf::testing::data_dir();
+    let root = data.ancestors().nth(2);
+    root.expect("tests/data is two levels under its crate")
+        .to_path_buf()
 }
 
 /// The command that writes `set`: its generator case ([`fd::command`]).
@@ -79,12 +88,12 @@ pub struct Manifest {
 
 /// `path` relative to the crate, as a manifest names it.
 fn relative(path: &Path) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = root();
     let canonical = |p: &Path| {
         p.canonicalize()
             .unwrap_or_else(|e| panic!("{}: {e}", p.display()))
     };
-    let (root, path) = (canonical(root), canonical(path));
+    let (root, path) = (canonical(&root), canonical(path));
     let mut up = root.as_path();
     let mut prefix = String::new();
     while !path.starts_with(up) {
@@ -142,7 +151,7 @@ impl Manifest {
     /// The first input whose digest moved or which is gone, with the
     /// command that writes the set again.
     pub fn stale(&self) -> Result<(), String> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = root();
         let inputs = self.doc["inputs"].as_object().ok_or("no inputs")?;
         for (file, recorded) in inputs {
             let now = std::fs::read(root.join(file)).map(|b| fd::sha256(&b));

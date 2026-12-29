@@ -10,15 +10,13 @@
 
 #![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use fb_mcscf::cubic::rotation::sums;
 use serde_json::Value;
 
 fn data(file: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(file)
+    fb_mcscf::testing::data_dir().join(file)
 }
 
 fn read(file: &str) -> Vec<f64> {

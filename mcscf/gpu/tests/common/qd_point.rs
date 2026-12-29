@@ -44,9 +44,7 @@ pub const SKEW: f64 = 1e-2;
 pub const SKEW_SEED: u64 = 33_243;
 
 pub fn case_dir(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/qd_nevpt2")
-        .join(name)
+    fb_mcscf::testing::data_dir().join("qd_nevpt2").join(name)
 }
 
 /// The golden array `name` under `dir`, its shape and its elements

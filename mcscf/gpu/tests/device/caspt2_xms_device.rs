@@ -68,10 +68,7 @@ const WEIGHTS: f64 = 1e-9;
 
 /// The multistate manifest.
 fn manifest() -> serde_json::Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/caspt2/caspt2_multistate.json"
-    );
+    let path = fb_mcscf::testing::data_dir().join("caspt2/caspt2_multistate.json");
     let text = std::fs::read_to_string(path).expect("the manifest");
     serde_json::from_str(&text).expect("the manifest")
 }

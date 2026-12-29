@@ -30,9 +30,17 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::canonical;
+use crate::dynamic_weights::DynamicWeights;
+use crate::fock::{self, Matrices};
+use crate::hessian::{Hessian, host_len, store_len};
+use crate::nevpt2::adjoint::{Functional, TILE_BYTES};
+use crate::nevpt2::integrals::Counts;
+use crate::orbital_pairs::Pairs;
+use crate::relaxed_hessian::{RelaxedHessian, Response};
+use crate::zvector::response_tolerance_for;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
@@ -55,15 +63,6 @@ use fb_core_gpu::testing::upload_at;
 use fb_integrals::df_eri::{
     ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager, pair_columns,
 };
-use fb_mcscf::canonical;
-use fb_mcscf::dynamic_weights::DynamicWeights;
-use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian::{Hessian, host_len, store_len};
-use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mcscf::nevpt2::integrals::Counts;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
-use fb_mcscf::zvector::response_tolerance_for;
 use fb_recipes::einsum::{Block, permute};
 
 use super::{Carved, Tables, fd};
@@ -80,19 +79,22 @@ pub const TOLERANCE: f64 = 1e-10;
 /// The ring of the manager's passes.
 const RING: usize = 2;
 
-fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
-}
-
 /// The case's molecule, sizes, mixed orbitals (column-major, `n_ao ×
 /// n_mo`), AO core Hamiltonian (`n_ao²`) and nuclear repulsion.
 pub struct Water {
+    /// The geometry.
     pub molecule: Molecule,
+    /// The orbitals' count.
     pub n_mo: usize,
+    /// The core orbitals' count.
     pub n_core: usize,
+    /// The active orbitals' count.
     pub n_act: usize,
+    /// The mixed orbitals, `n_ao × n_mo` column-major.
     pub c: Vec<f64>,
+    /// The AO core Hamiltonian, `n_ao²`.
     pub h: Vec<f64>,
+    /// The nuclear repulsion.
     pub e_nuc: f64,
     /// The active electrons, α and β.
     pub electrons: (usize, usize),
@@ -130,9 +132,13 @@ fn mix(c: &mut [f64], n: usize, p0: usize, u: &[f64], len: usize) {
 
 impl Water {
     /// The point, read from `casscf_fock.json` and mixed.
+    ///
+    /// # Panics
+    /// If `casscf_fock.json` or an array it names cannot be read.
     pub fn load() -> Water {
         let doc: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(data().join("casscf_fock.json")).expect("casscf_fock.json"),
+            &std::fs::read_to_string(super::data_dir().join("casscf_fock.json"))
+                .expect("casscf_fock.json"),
         )
         .expect("casscf_fock.json");
         let atoms = doc["atoms"]
@@ -158,7 +164,7 @@ impl Water {
             .collect();
         let size = |key: &str| doc[key].as_u64().expect("a size") as usize;
         let npy = |file: &str| {
-            fb_io::npy::read_npy(&data().join(file))
+            fb_io::npy::read_npy(&super::data_dir().join(file))
                 .expect("a committed array")
                 .data
         };
@@ -191,18 +197,25 @@ impl Water {
 /// What every step reads: the bases, the manager's dimensions and metric,
 /// the point, the strings, syevd's work, and the test's own `extra`.
 pub struct Shared<E> {
+    /// The orbital basis.
     pub basis: BasisSet,
+    /// The fitting basis.
     pub aux: BasisSet,
+    /// The manager's dimensions.
     pub dims: EriDims,
     /// The metric (P|Q), square, column-major.
     pub metric: Vec<f64>,
+    /// The point.
     pub water: Water,
+    /// The α strings.
     pub alpha: StringSet,
+    /// The β strings.
     pub beta: StringSet,
     /// syevd's work at every order to [`Shared::order`].
     pub lwork: usize,
     /// The largest order `lwork` covers: the CI's, PC's and H̃'s.
     pub order: usize,
+    /// The test's own.
     pub extra: E,
 }
 
@@ -229,6 +242,9 @@ impl<E> Shared<E> {
     }
 
     /// The packed pairs' count.
+    ///
+    /// # Panics
+    /// If the point's spaces make no pairs.
     pub fn count(&self) -> usize {
         let w = &self.water;
         Pairs::new(w.n_mo, w.n_core, w.n_act)
@@ -249,8 +265,10 @@ impl<E> Shared<E> {
 pub struct Run<P, E> {
     ledger: Ledger,
     locks: Locks,
+    /// What every step reads.
     pub shared: Shared<E>,
     eri: Slot<Eri>,
+    /// The probe's output.
     pub probe: Slot<P>,
 }
 
@@ -269,16 +287,10 @@ impl<P: Send + Sync + 'static, E: Send + Sync + 'static> Bus for Run<P, E> {
 
 /// The manager and the metric it is built from.
 pub struct Eri {
+    /// The manager, built.
     pub manager: EriManager,
     metric: Vec<DeviceBuf<f64>>,
     staging: Option<PinnedBuf<f64>>,
-}
-
-/// The manager's lock and every GPU's.
-pub fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
-    budget.locks(
-        std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
-    );
 }
 
 /// The step that builds the manager's B.
@@ -312,7 +324,11 @@ impl<P: Send + Sync + 'static, E: Send + Sync + 'static> Step<Run<P, E>> for Eri
             (demand.device, demand.pinned),
             budget,
         );
-        lock_eri_and_every_gpu(budget);
+        // The manager's lock and every GPU's.
+        budget.locks(
+            std::iter::once(LockId::Manager(ManagerId::Eri))
+                .chain((0..budget.gpus()).map(LockId::Gpu)),
+        );
         Ok(Eri {
             manager,
             metric: (0..budget.gpus())
@@ -377,7 +393,11 @@ where
 }
 
 /// [`run`] over another point, `water`, in the bases named `(basis,
-/// aux)`: a carried golden's (`common::reference_point`).
+/// aux)`: a carried golden's ([`super::reference_point`]).
+///
+/// # Panics
+/// If the library's load check, a basis's name, the point's strings or
+/// the machine's reading fails.
 pub fn run_on<P, E, S>(
     water: Water,
     (basis, aux): (&str, &str),
@@ -509,7 +529,7 @@ fn read(
 pub const GAUGE_MARGIN: f64 = 1e-6;
 
 /// The sign of `v`'s projection on the fixed random vector of `seed`
-/// (`common::fd::direction`), a gauge's choice.
+/// ([`fd::direction`]), a gauge's choice.
 ///
 /// # Panics
 /// If the projection is under [`GAUGE_MARGIN`], where it reads no sign.
@@ -632,24 +652,37 @@ pub struct Point<'p, 'a, 't> {
     /// water's own orbitals (an adjoint computed at them) takes them, not
     /// these.
     pub c: Part<'p, f64>,
+    /// h over every orbital, `[p][q]`.
     pub h_mo: Part<'p, f64>,
+    /// B over every orbital, `[p][q][Q]`.
     pub b_mo: Part<'p, f64>,
     /// The core Hamiltonian in the AO basis, `n_ao²`, on gpu0.
     pub h_ao: Part<'p, f64>,
+    /// The root, unit.
     pub vector: Part<'p, f64>,
+    /// The root's strings, α's and β's.
     pub sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    /// The root's energy, E_core included.
     pub energy: f64,
+    /// The CASSCF's orbital gradient over the packed pairs.
     pub gradient: Vec<f64>,
+    /// H's diagonal over the packed pairs.
     pub diagonal: Vec<f64>,
+    /// H̃ at the root's RDMs.
     pub relaxed: &'p mut RelaxedHessian<'a, 't>,
+    /// A spare sigma over the strings, the test's own.
     pub spare: &'p mut Sigma<'a>,
+    /// h on the host.
     pub host_h: &'p [f64],
+    /// B on the host.
     pub host_b: &'p [f64],
     /// The canonical C on the host, `n_ao × n_mo` column-major.
     pub host_c: &'p [f64],
+    /// The host end of every read.
     pub staging: &'p mut Option<PinnedBuf<f64>>,
     /// The active space's scratch and host slab, for [`Moved::lagrangian`].
     pub work: &'p mut ActiveSpaceScratch<DeviceScratch<'a, f64>>,
+    /// The active space's host slab.
     pub slab: &'p mut [f64],
 }
 
@@ -738,6 +771,9 @@ impl Cas {
     }
 
     /// The point (the module's doc), then `then` over it.
+    ///
+    /// # Panics
+    /// If called a second time: the point's tenants are carved once.
     #[allow(clippy::too_many_lines, reason = "the point, step by step")]
     pub fn run<E, T>(
         &mut self,
@@ -961,12 +997,14 @@ impl Cas {
 /// The correlation energy's contraction, the class walk [`Moved`] runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contraction {
+    /// Strongly contracted.
     Sc,
+    /// Partially contracted.
     Pc,
 }
 
 /// Every walk at its whole extent.
-pub const BATCH: fb_mcscf::nevpt2::sc::Batch = fb_mcscf::nevpt2::sc::Batch::Width(0);
+pub const BATCH: crate::nevpt2::sc::Batch = crate::nevpt2::sc::Batch::Width(0);
 /// PC's floor at this point, of S's largest eigenvalue: 1e-5, not the
 /// energy's round-off cut. Three classes' metrics carry near-null modes,
 /// 1e-7 to 2e-6 of their largest, which a move of the root lifts linearly:
@@ -981,8 +1019,11 @@ pub const PC_FLOOR: f64 = 1e-5;
 /// Z over the packed pairs, z in the root's full layout and z^c (`n_mo²`
 /// column-major), as `lagrangian::Tenants::lagrangian` leaves them.
 pub struct Multipliers<'m> {
+    /// Z over the packed pairs.
     pub z_o: &'m [f64],
+    /// z in the root's full layout.
     pub z_c: &'m [f64],
+    /// z^c, `n_mo²` column-major.
     pub zc: &'m [f64],
 }
 
@@ -990,10 +1031,15 @@ pub struct Multipliers<'m> {
 /// Lagrangian"): `L = E_cas + E_corr + Z · g_orb + z · g_ci + ⟨z^c, f⟩`.
 #[derive(Clone, Copy, Debug)]
 pub struct Terms {
+    /// E_cas.
     pub e_cas: f64,
+    /// E_corr.
     pub e_corr: f64,
+    /// Z · g_orb.
     pub orbital: f64,
+    /// z · g_ci.
     pub ci: f64,
+    /// ⟨z^c, f⟩.
     pub phi: f64,
 }
 
@@ -1038,7 +1084,7 @@ impl Moved {
         let (dim, count) = (s.dim(), s.count());
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let (sd, sp) = f.sc_energy_scratch(dim, BATCH)?;
-        let (pd, pp) = fb_mcscf::nevpt2::pc::class_energies_scratch(&f.counts, BATCH, s.lwork)?;
+        let (pd, pp) = crate::nevpt2::pc::class_energies_scratch(&f.counts, BATCH, s.lwork)?;
         let (bd, bp) = f.builders_scratch(dim)?;
         let scratch = [
             sd,
@@ -1089,6 +1135,9 @@ impl Moved {
     /// unit root `vector`, both on the host, `held` the multipliers held,
     /// over `p`'s strings, AO core Hamiltonian, spare sigma and active-space
     /// scratch, `b_rows` the manager's B read back whole.
+    ///
+    /// # Panics
+    /// If the host end is out, left so by a read that failed.
     #[allow(
         clippy::too_many_arguments,
         reason = "the point, its walk and the multipliers"
@@ -1129,7 +1178,7 @@ impl Moved {
             let vector = part(&self.vector, 0, dim);
             match contraction {
                 Contraction::Sc => {
-                    fb_mcscf::nevpt2::adjoint::sc_energy(
+                    crate::nevpt2::adjoint::sc_energy(
                         gpu,
                         &f,
                         integrals,
@@ -1143,7 +1192,7 @@ impl Moved {
                     .total
                 }
                 Contraction::Pc => {
-                    let built = fb_mcscf::nevpt2::adjoint::builders(
+                    let built = crate::nevpt2::adjoint::builders(
                         gpu,
                         &f,
                         integrals,
@@ -1153,7 +1202,7 @@ impl Moved {
                         &mut self.host,
                         &mut self.scratch,
                     )?;
-                    fb_mcscf::nevpt2::pc::class_energies(
+                    crate::nevpt2::pc::class_energies(
                         gpu,
                         &f.counts,
                         &built.blocks(),
@@ -1271,13 +1320,13 @@ pub fn walk<H>(
     contraction: Contraction,
     gpu: &GpuResources,
     f: &Functional,
-    built: &fb_mcscf::nevpt2::adjoint::Built<'_>,
-    bars: &mut fb_mcscf::nevpt2::sc_adjoint::EnergyBars<'_>,
+    built: &crate::nevpt2::adjoint::Built<'_>,
+    bars: &mut crate::nevpt2::sc_adjoint::EnergyBars<'_>,
     lambda: (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
     host: &mut Option<H>,
     scratch: &mut fb_core_gpu::device::PartMut<'_, f64>,
     info: (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
-) -> Result<fb_mcscf::nevpt2::sc::ClassEnergies>
+) -> Result<crate::nevpt2::sc::ClassEnergies>
 where
     H: fb_core_gpu::device::HostSliceMut<f64> + std::ops::DerefMut<Target = [f64]>,
 {
@@ -1298,21 +1347,21 @@ pub fn walk_at<H>(
     gpu: &GpuResources,
     f: &Functional,
     (built, bars, lambda, host, scratch): (
-        &fb_mcscf::nevpt2::adjoint::Built<'_>,
-        &mut fb_mcscf::nevpt2::sc_adjoint::EnergyBars<'_>,
+        &crate::nevpt2::adjoint::Built<'_>,
+        &mut crate::nevpt2::sc_adjoint::EnergyBars<'_>,
         (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
         &mut Option<H>,
         &mut fb_core_gpu::device::PartMut<'_, f64>,
     ),
     (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
-) -> Result<fb_mcscf::nevpt2::sc::ClassEnergies>
+) -> Result<crate::nevpt2::sc::ClassEnergies>
 where
     H: fb_core_gpu::device::HostSliceMut<f64> + std::ops::DerefMut<Target = [f64]>,
 {
-    use fb_mcscf::nevpt2::sc::{ClassEnergies, ClassEnergy};
+    use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
     let counts = f.counts;
     match contraction {
-        Contraction::Sc => fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint(
+        Contraction::Sc => crate::nevpt2::sc_adjoint::class_energies_adjoint(
             gpu,
             &counts,
             &built.blocks(),
@@ -1323,7 +1372,7 @@ where
             host,
             scratch,
         ),
-        Contraction::Pc => fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint(
+        Contraction::Pc => crate::nevpt2::pc_adjoint::class_energies_adjoint(
             gpu,
             &counts,
             &built.blocks(),
@@ -1351,8 +1400,8 @@ where
 /// The scratch either walk backwards takes, `(device, pinned)`.
 pub fn walks_scratch<E>(s: &Shared<E>) -> Result<(usize, usize)> {
     let c = s.functional().counts;
-    let sc = fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint_scratch(&c, BATCH)?;
-    let pc = fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint_scratch(&c, BATCH, s.lwork)?;
+    let sc = crate::nevpt2::sc_adjoint::class_energies_adjoint_scratch(&c, BATCH)?;
+    let pc = crate::nevpt2::pc_adjoint::class_energies_adjoint_scratch(&c, BATCH, s.lwork)?;
     Ok((sc.0.max(pc.0), sc.1.max(pc.1)))
 }
 
@@ -1406,7 +1455,7 @@ pub struct Sa {
     pub staging: Option<PinnedBuf<f64>>,
     strings: Option<PinnedBuf<u64>>,
     slab: Vec<f64>,
-    layouts: Option<(Tables, fb_mcscf::solve::Spans, Response, SigmaSpans)>,
+    layouts: Option<(Tables, crate::solve::Spans, Response, SigmaSpans)>,
 }
 
 /// The state-averaged point [`Sa::run`] hands the test: on gpu0 the
@@ -1417,28 +1466,48 @@ pub struct Sa {
 /// and C, h and B, and the solve's C; H̃ at the weights; a spare sigma,
 /// the staging and the active space's scratch.
 pub struct SaPoint<'p, 'a, 't> {
+    /// The canonical C, `n_ao × n_mo`.
     pub c: Part<'p, f64>,
+    /// h over every orbital, `[p][q]`.
     pub h_mo: Part<'p, f64>,
+    /// B over every orbital, `[p][q][Q]`.
     pub b_mo: Part<'p, f64>,
+    /// The AO core Hamiltonian, `n_ao²`.
     pub h_ao: Part<'p, f64>,
+    /// The roots, side by side.
     pub roots: Part<'p, f64>,
+    /// The roots' strings, α's and β's.
     pub sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    /// The state average's weights.
     pub weights: &'p [f64],
+    /// The roots' energies, E_core included.
     pub energies: Vec<f64>,
     /// The solve's C before the canonicalization (`n_ao × n_mo`), what
     /// [`SA_POINTS`]' files hold.
     pub c_solved: Vec<f64>,
+    /// γ_SA, `n_act²`.
     pub gamma_sa: Vec<f64>,
+    /// f^SA, `n_mo²` column-major.
     pub f_sa: Vec<f64>,
+    /// The SA gradient over the packed pairs.
     pub gradient: Vec<f64>,
+    /// H's diagonal over the packed pairs.
     pub diagonal: Vec<f64>,
+    /// H̃ at the weights.
     pub relaxed: &'p mut RelaxedHessian<'a, 't>,
+    /// A spare sigma over the strings, the test's own.
     pub spare: &'p mut Sigma<'a>,
+    /// The canonical C on the host.
     pub host_c: &'p [f64],
+    /// h on the host.
     pub host_h: &'p [f64],
+    /// B on the host.
     pub host_b: &'p [f64],
+    /// The host end of every read.
     pub staging: &'p mut Option<PinnedBuf<f64>>,
+    /// The active space's scratch.
     pub work: &'p mut ActiveSpaceScratch<DeviceScratch<'a, f64>>,
+    /// The active space's host slab.
     pub slab: &'p mut [f64],
     /// F^I, F^A, F and the gradient at the canonical C, γ_SA's.
     pub fock: &'p Matrices<'p>,
@@ -1478,7 +1547,7 @@ const SA_MAX_CYCLE: usize = 200;
 /// canonicalization (`n_ao × n_mo`), `<stem>_ci.npy` its roots (`dim ×
 /// roots`), each solved from [`Water`]'s mixed orbitals to
 /// [`SA_POINT_TOL_GRAD`] by `sa_points_device.rs`'s generator, under
-/// `common::fd`'s guard. The solve is still run from them, to its own
+/// [`fd`]'s guard. The solve is still run from them, to its own
 /// tolerance, so a stale file shows in its iterations or fails its assert.
 pub const SA_POINTS: [(&str, &[f64], f64); 4] = [
     ("sa_water_sa2", &[0.5, 0.5], 0.0),
@@ -1506,7 +1575,7 @@ impl Sa {
         let (n, m, a, nc, q) = (s.dims.n_ao, w.n_mo, w.n_act, w.n_core, s.dims.n_aux);
         let (dim, count, nr) = (s.dim(), s.count(), weights.len());
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
-        let solve = fb_mcscf::solve::Spans::new(
+        let solve = crate::solve::Spans::new(
             device,
             pinned,
             &s.dims,
@@ -1647,7 +1716,7 @@ impl Sa {
                 )
             });
         let read = |suffix: &str, len: usize| {
-            let path = data().join(format!("{stem}_{suffix}.npy"));
+            let path = super::data_dir().join(format!("{stem}_{suffix}.npy"));
             let array = fb_io::npy::read_npy(&path).expect("a committed SA point");
             assert_eq!(
                 array.data.len(),
@@ -1661,6 +1730,9 @@ impl Sa {
     }
 
     /// The state-averaged point (the type's doc), then `then` over it.
+    ///
+    /// # Panics
+    /// If called a second time: the point's tenants are carved once.
     #[allow(clippy::too_many_lines, reason = "the point, step by step")]
     pub fn run<E, T>(
         &mut self,
@@ -1708,11 +1780,11 @@ impl Sa {
 
         // The state average, converged from the committed point or the
         // mixed orbitals.
-        let options = fb_mcscf::solve::Options {
+        let options = crate::solve::Options {
             conv_tol_grad: self.conv_tol_grad,
             max_cycle: SA_MAX_CYCLE,
             dynamic_weights: self.dynamic,
-            ..fb_mcscf::solve::Options::default()
+            ..crate::solve::Options::default()
         };
         let started = std::time::Instant::now();
         let solution = solve.carve(lease).solve(
@@ -1980,10 +2052,10 @@ pub fn qd_walk<H>(
     gpu: &GpuResources,
     f: &Functional,
     w: &[f64],
-    qd: &fb_mcscf::nevpt2::qd_adjoint::QdBuilt<'_>,
-    bars: &mut [fb_mcscf::nevpt2::sc_adjoint::EnergyBars<'_>],
+    qd: &crate::nevpt2::qd_adjoint::QdBuilt<'_>,
+    bars: &mut [crate::nevpt2::sc_adjoint::EnergyBars<'_>],
     lambda: (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
-    handoff: &mut fb_mcscf::nevpt2::qd_adjoint::Handoff<'_>,
+    handoff: &mut crate::nevpt2::qd_adjoint::Handoff<'_>,
     host: &mut Option<H>,
     scratch: &mut fb_core_gpu::device::PartMut<'_, f64>,
     (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
@@ -1995,7 +2067,7 @@ where
     let pairs = qd.pairs();
     match contraction {
         Contraction::Sc => {
-            fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint(
+            crate::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint(
                 gpu,
                 &f.counts,
                 &blocks,
@@ -2010,7 +2082,7 @@ where
             )?;
         }
         Contraction::Pc => {
-            fb_mcscf::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint(
+            crate::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint(
                 gpu,
                 &f.counts,
                 &blocks,
@@ -2034,8 +2106,8 @@ where
 /// pinned)`.
 pub fn qd_walks_scratch<E>(s: &Shared<E>, roots: usize) -> Result<(usize, usize)> {
     let c = s.functional().counts;
-    let sc = fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(&c, BATCH)?;
-    let pc = fb_mcscf::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint_scratch(
+    let sc = crate::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(&c, BATCH)?;
+    let pc = crate::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint_scratch(
         &c, roots, BATCH, s.lwork,
     )?;
     Ok((sc.0.max(pc.0), sc.1.max(pc.1)))
@@ -2049,10 +2121,10 @@ pub fn qd_walk_totals<H>(
     gpu: &GpuResources,
     f: &Functional,
     w: &[f64],
-    qd: &fb_mcscf::nevpt2::qd_adjoint::QdBuilt<'_>,
-    bars: &mut [fb_mcscf::nevpt2::sc_adjoint::EnergyBars<'_>],
+    qd: &crate::nevpt2::qd_adjoint::QdBuilt<'_>,
+    bars: &mut [crate::nevpt2::sc_adjoint::EnergyBars<'_>],
     lambda: (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
-    handoff: &mut fb_mcscf::nevpt2::qd_adjoint::Handoff<'_>,
+    handoff: &mut crate::nevpt2::qd_adjoint::Handoff<'_>,
     host: &mut Option<H>,
     scratch: &mut fb_core_gpu::device::PartMut<'_, f64>,
     (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
@@ -2063,7 +2135,7 @@ where
     let blocks = qd.blocks();
     let pairs = qd.pairs();
     Ok(match contraction {
-        Contraction::Sc => fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint(
+        Contraction::Sc => crate::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint(
             gpu,
             &f.counts,
             &blocks,
@@ -2079,7 +2151,7 @@ where
         .iter()
         .map(|e| e.total)
         .collect(),
-        Contraction::Pc => fb_mcscf::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint(
+        Contraction::Pc => crate::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint(
             gpu,
             &f.counts,
             &blocks,
@@ -2105,24 +2177,35 @@ where
 /// pairs, z every root's in the full layout side by side, z^c (`n_mo²`
 /// column-major), Θ a rotating pair each and ζ every pair r < s.
 pub struct QdMultipliers<'m> {
+    /// Z over the packed pairs.
     pub z_o: &'m [f64],
+    /// z, every root's in the full layout, side by side.
     pub z_c: &'m [f64],
+    /// z^c, `n_mo²` column-major.
     pub zc: &'m [f64],
+    /// Θ, a rotating pair each.
     pub theta: &'m [f64],
+    /// ζ, every pair r < s.
     pub zeta: &'m [f64],
 }
 
 /// L_QD's terms at a point (`docs/nevpt2_gradient.md`, "The QD functional
 /// and its Lagrangian"): `L = Σ_M ρ_M E_M + Σ_MN W_MN C_MN + Z · g_SA +
 /// Σ_r 2 w_r z_r · (H − E_r) c_r + Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr)
-/// ⟨c_s|H|c_r⟩ + ⟨z^c, f^SA⟩`, E[W] its first two.
+/// ⟨c_s|H|c_r⟩ + ⟨z^c, f^SA⟩`, `E[W]` its first two.
 #[derive(Clone, Copy, Debug)]
 pub struct QdTerms {
+    /// Σ_M ρ_M E_M.
     pub e_cas: f64,
+    /// Σ_MN W_MN C_MN.
     pub e_corr: f64,
+    /// Z · g_SA.
     pub orbital: f64,
+    /// Σ_r 2 w_r z_r · (H − E_r) c_r.
     pub ci: f64,
+    /// Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr) ⟨c_s|H|c_r⟩.
     pub pairs: f64,
+    /// ⟨z^c, f^SA⟩.
     pub phi: f64,
 }
 
@@ -2141,7 +2224,7 @@ impl QdTerms {
         ]
     }
 
-    /// E[W] = Σ_M ρ_M E_M + Σ_MN W_MN C_MN.
+    /// `E[W] = Σ_M ρ_M E_M + Σ_MN W_MN C_MN`.
     pub fn energy(&self) -> f64 {
         self.e_cas + self.e_corr
     }
@@ -2182,7 +2265,7 @@ impl QdMoved {
     /// `roots` roots, PC's walk at `floor` ([`SA_PC_FLOOR`] at [`Sa`]'s
     /// points).
     pub fn new<E>(s: &Shared<E>, budget: &Budget<'_>, roots: usize, floor: f64) -> Result<QdMoved> {
-        use fb_mcscf::nevpt2::{pc, qd_adjoint, sc};
+        use crate::nevpt2::{pc, qd_adjoint, sc};
         let f = s.functional();
         let (n, m, a, q) = (s.dims.n_ao, f.n_mo(), f.counts.act, f.counts.aux);
         let (dim, count) = (s.dim(), s.count());
@@ -2325,6 +2408,9 @@ impl QdMoved {
     /// `fock::build` at Σ_M mix_M γ_M plus each pair's symmetrized
     /// transition RDMs times ζ (`trans_rdm12`), the core once, as tr W = 1
     /// takes it.
+    ///
+    /// # Panics
+    /// If the host end is out, left so by a read that failed.
     #[allow(clippy::too_many_arguments, reason = "the point, the mix and ζ")]
     pub fn cas_gradient<E>(
         &mut self,
@@ -2444,8 +2530,8 @@ impl QdMoved {
         b_rows: &[f64],
         (c, roots): (&[f64], &[f64]),
     ) -> Result<Vec<f64>> {
-        use fb_mcscf::nevpt2::qd_adjoint;
-        use fb_mcscf::nevpt2::sc::{Class, perturbers, transition_norms};
+        use crate::nevpt2::qd_adjoint;
+        use crate::nevpt2::sc::{Class, perturbers, transition_norms};
         let f = s.functional();
         let (m, q) = (f.n_mo(), f.counts.aux);
         let (dim, nr) = (s.dim(), self.roots);
@@ -2541,7 +2627,7 @@ impl QdMoved {
         mult: &QdMultipliers<'_>,
         dynamic: Option<DynamicWeights>,
     ) -> Result<(QdTerms, Vec<usize>)> {
-        use fb_mcscf::nevpt2::{qd, qd_adjoint};
+        use crate::nevpt2::{qd, qd_adjoint};
         let f = s.functional();
         let (m, a, q) = (f.n_mo(), f.counts.act, f.counts.aux);
         let (dim, nr) = (s.dim(), self.roots);
@@ -2695,7 +2781,7 @@ impl QdMoved {
             })
             .sum();
         let mut pairs = 0.0;
-        let mut rotating = fb_mcscf::zvector::rotating_pairs(p.weights);
+        let mut rotating = crate::zvector::rotating_pairs(p.weights);
         let mut theta = mult.theta.iter();
         let mut k = 0;
         for r in 0..nr {
@@ -2748,10 +2834,10 @@ pub fn qd_walk_at<H>(
     gpu: &GpuResources,
     f: &Functional,
     w: &[f64],
-    qd: &fb_mcscf::nevpt2::qd_adjoint::QdBuilt<'_>,
-    bars: &mut [fb_mcscf::nevpt2::sc_adjoint::EnergyBars<'_>],
+    qd: &crate::nevpt2::qd_adjoint::QdBuilt<'_>,
+    bars: &mut [crate::nevpt2::sc_adjoint::EnergyBars<'_>],
     lambda: (&mut fb_core_gpu::device::PartMut<'_, f64>, usize),
-    handoff: &mut fb_mcscf::nevpt2::qd_adjoint::Handoff<'_>,
+    handoff: &mut crate::nevpt2::qd_adjoint::Handoff<'_>,
     host: &mut Option<H>,
     scratch: &mut fb_core_gpu::device::PartMut<'_, f64>,
     (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
@@ -2762,12 +2848,12 @@ where
     let (blocks, pairs) = (qd.blocks(), qd.pairs());
     match contraction {
         Contraction::Sc => {
-            fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint(
+            crate::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint(
                 gpu, &f.counts, &blocks, &pairs, w, BATCH, bars, lambda, handoff, host, scratch,
             )?;
         }
         Contraction::Pc => {
-            fb_mcscf::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint(
+            crate::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint(
                 gpu,
                 &f.counts,
                 &blocks,

@@ -215,7 +215,7 @@ impl Step<Run<Output, ()>> for Probe {
         let scratch = device.span(every);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let len = K * product_len(&f, ny);
         let (held, pinned) = degenerate_scratch(&f, ny, K);

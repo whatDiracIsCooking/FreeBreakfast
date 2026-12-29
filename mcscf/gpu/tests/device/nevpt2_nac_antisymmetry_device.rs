@@ -276,7 +276,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         let nac = fb_mcscf::nac::Spans::new(&mut device, &mut pinned, (n, m, nc, a), (nr, dim))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let into = || Into {
             z_o: budget.device(0, count),
             z_c: budget.device(0, nr * dim),

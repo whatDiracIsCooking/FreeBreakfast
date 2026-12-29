@@ -174,7 +174,7 @@ impl Step<Run<Output, bool>> for Probe {
         let scratch = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let len = K * product_len(&f, n * dim);
         let (arrays, bars) = arrays_len(&f, n);

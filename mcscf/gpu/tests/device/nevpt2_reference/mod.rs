@@ -32,7 +32,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use fb_basis::BasisSet;
@@ -92,7 +92,7 @@ const POINTS_COMMAND: &str = "FB_WRITE_FD_REFERENCES=1 FREE_BREAKFAST_FAST_TESTS
      nevpt2_open_shell_device:: --test-threads=1";
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 /// `tests/data/<file>`, parsed.

@@ -36,7 +36,7 @@
 use crate::common;
 use fb_core::primitives::unpack_lower;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -86,7 +86,7 @@ fn fast_tests() -> bool {
 }
 
 fn data() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
+    fb_mcscf::testing::data_dir()
 }
 
 fn json(file: &str) -> serde_json::Value {

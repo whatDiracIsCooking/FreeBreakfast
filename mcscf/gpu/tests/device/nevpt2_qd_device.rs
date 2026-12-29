@@ -238,9 +238,7 @@ const SPLIT: f64 = 1e-10;
 
 /// The `qd_nevpt2/` case `name`'s directory.
 pub(crate) fn case(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/qd_nevpt2")
-        .join(name)
+    fb_mcscf::testing::data_dir().join("qd_nevpt2").join(name)
 }
 
 /// The golden array `name` under `dir`, its shape and its elements
@@ -1070,8 +1068,8 @@ fn the_uniform_heff_is_the_generators() {
     for name in CASES {
         let case = Case::load(&budget, &gpu, &case(name));
         let n = case.n;
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/data/qd_nevpt2_uniform")
+        let dir = fb_mcscf::testing::data_dir()
+            .join("qd_nevpt2_uniform")
             .join(name);
         let (want_heff, want_c, want_dropped) = (
             must(&dir, "heff").1,

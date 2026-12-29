@@ -335,7 +335,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
         let cp = cp_spans(s, cp_at)?;
         budget.scratch(0, Kind::Device, cp.device.bytes());
         budget.scratch(0, Kind::Pinned, cp.pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let theta = rotating_pairs(&s.extra.weights).filter(|&p| p).count();
         let share_len = n3 * (count + dim * r);
         let staging = [n * n, dim * r, q * q, count]
@@ -816,7 +816,7 @@ impl Step<Run<MixOutput, MixJob>> for MixProbe {
         )?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         Ok(MixOutput {
             sa,

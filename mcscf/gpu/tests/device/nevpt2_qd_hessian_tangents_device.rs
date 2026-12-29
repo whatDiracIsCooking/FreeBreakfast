@@ -250,7 +250,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         let scratch = device.span(single.0.max(qd.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let host = single.1.max(qd.1).max(K * q * m * m);
         Ok(ProbeOutput {
@@ -712,7 +712,7 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        water::lock_eri_and_every_gpu(budget);
+        crate::common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let vectors = K * ROOTS * dim;
         let host = [

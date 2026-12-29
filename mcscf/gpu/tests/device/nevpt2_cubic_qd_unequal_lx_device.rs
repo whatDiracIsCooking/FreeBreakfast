@@ -268,7 +268,7 @@ fn the_qd_unequal_lx_guard_fails_on_a_changed_term() {
     assert_eq!(manifest.moved(&recorded, &named), Ok(0.0));
     let point = nevpt2_cubic::path("qd_unequal_point.json");
     let rel = point
-        .strip_prefix(env!("CARGO_MANIFEST_DIR"))
+        .strip_prefix(nevpt2_cubic::root())
         .unwrap()
         .to_string_lossy()
         .into_owned();
