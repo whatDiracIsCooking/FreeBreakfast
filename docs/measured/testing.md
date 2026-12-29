@@ -495,3 +495,32 @@ free bytes after the first complete pass and after the fourth:
 The planted fall is the three later passes' 4 MiB each, exactly; the
 clean chain's is within the driver's 2 MiB granularity, so the reading
 joined the check at that bar.
+
+On a card with another tenant that reading fails with no leak: the
+**RTX 3080** (10 GiB, CUDA) carries about 700 MiB of one no compute
+process accounts for, and a push gate's clean chain, under the card's
+lock at `24602dcb3`, read 9,350,479,872 then 9,313,648,640, a fall of
+35.12 MiB with the budget's live bytes and the resident set flat. The
+check left it for the reading below.
+
+## The leak case's own device memory
+
+NVML's figure for the case's own process
+(`nvidia-smi --query-compute-apps=pid,used_memory`, the row of the
+process's id, whole MiB), 2026-12-29, one run of
+`steps/tests/leak_device.rs` (`--include-ignored --test-threads=1`, the
+slow cases run) on the **RTX 3080** in the devcontainer, driver
+580.126.20, under the card's lock, `nvidia-smi` showing 703 MiB used by
+the other tenant before it. Bytes after the first complete pass and
+after the fourth:
+
+| Chain | First pass | Last pass | Growth |
+|---|---|---|---|
+| Planted (4 MiB forgotten a pass) | 232,783,872 | 245,366,784 | 12,582,912 |
+| Clean (water, STO-3G over STO-3G) | 497,025,024 | 497,025,024 | 0 |
+| CASSCF, NEVPT2's gradient | 497,025,024 | 497,025,024 | 0 |
+| CCSD's gradient | 497,025,024 | 497,025,024 | 0 |
+| The SCF's gradient and Hessian | 943,718,400 | 943,718,400 | 0 |
+
+The driver lists the process under the id the container sees, so the
+row is found by `std::process::id`.

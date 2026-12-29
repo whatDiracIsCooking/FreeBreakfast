@@ -5,25 +5,21 @@
 //! what a process keeps once made (the runtime's context, the libraries'
 //! code objects, a static cache), so a later pass that adds to it is a
 //! leak: a buffer an `Output` forgot, a cache that keeps a run's memory.
-//! Four readings, each against a bar fixed by its source:
+//! Three readings, each against a bar fixed by its source:
 //!
 //! - **The budget's live bytes**, [`live_bytes`], on the host and on every
 //!   device the run used, after the last pass against before the first:
 //!   exactly equal. Every budget byte is counted as its buffer is made and
 //!   dropped, so the count is exact, and a run torn down gives back
 //!   everything its budget allocated.
-//! - **This process's device memory**, amdgpu's fdinfo
-//!   ([`common::amdgpu_process_vram`]): the last pass's at most
-//!   [`GRANULARITY`] past the first's. On CUDA nothing counts a process's
-//!   device memory in a container (`docs/rules/core.md`, the row "No library
-//!   allocates behind the budget"), so it is printed as unread.
-//! - **The devices' free memory**, [`memory`]'s, on CUDA in its place: the
-//!   last pass's at most [`GRANULARITY`] below the first's. It is the
-//!   card's, not the process's, so it is sound only while no other process
-//!   allocates there: the gates hold the whole card across processes
-//!   (`with_gpu_card`), and [`common::hold_the_card`] keeps this binary's
-//!   other case off it (`docs/testing.md`, "Running on a card: the process
-//!   model").
+//! - **This process's device memory**, [`process_vram`]: the last pass's
+//!   at most [`GRANULARITY`] past the first's. It is amdgpu's fdinfo on an
+//!   AMD card and NVML's figure for this process on an NVIDIA one, each
+//!   this process's alone, so no other tenant of the card moves it; the
+//!   card's free memory, which every tenant moves, is never judged
+//!   (`docs/testing.md`, "Running on a card: the process model"). Where
+//!   neither lists this process the reading is printed as unjudged, and
+//!   the live bytes and the resident set hold the check.
 //! - **This process's resident set**, `VmRSS` of `/proc/self/status`: the
 //!   last pass's at most [`RETAINED`] past the first's.
 //!
@@ -48,9 +44,8 @@
 //!
 //! The planted leak is a test-only step on a bus of its own whose
 //! `mem_budget` forgets a buffer of each kind: the same check fails it,
-//! on the live bytes on any card and on the device's growth, this
-//! process's on an AMD card and the free memory's fall on a CUDA one. Each
-//! case holds the card
+//! on the live bytes on any card and on this process's device memory
+//! wherever that is read. Each case holds the card
 //! ([`common::hold_the_card`]), and each reads its own differences, so the
 //! planted case's leak, kept to the process's end, moves neither of the
 //! other case's.
@@ -62,7 +57,6 @@ use std::sync::Arc;
 use fb_core::error_handling::{Result, Status};
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, Budget, Lease, Ledger, bytes, live_bytes};
-use fb_core_gpu::device::memory;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
 use fb_steps::{Config, ScfStep, run};
 
@@ -95,14 +89,50 @@ const PLANTED: usize = 4 << 20;
 const PLANTED_HOST: usize = 64 << 10;
 
 /// What the process holds: the budget's live bytes on the host and on
-/// each device of `devices`, this process's VRAM on an AMD card, and its
-/// resident set.
+/// each device of `devices`, this process's VRAM where it is read, and
+/// its resident set.
 fn reading(devices: &[i32]) -> (Vec<u64>, Option<u64>, u64) {
     let live = std::iter::once(None)
         .chain(devices.iter().copied().map(Some))
         .map(live_bytes)
         .collect();
-    (live, common::amdgpu_process_vram(), resident_set())
+    (live, process_vram(), resident_set())
+}
+
+/// This process's device memory, bytes: amdgpu's fdinfo
+/// ([`common::amdgpu_process_vram`]) on an AMD card, NVML's figure on an
+/// NVIDIA one ([`nvidia_vram`] over `nvidia-smi`'s compute processes).
+/// `None` where neither lists this process: no `nvidia-smi` to run, or a
+/// container whose process ids the driver does not show.
+fn process_vram() -> Option<u64> {
+    common::amdgpu_process_vram().or_else(|| {
+        let out = std::process::Command::new("nvidia-smi")
+            .args([
+                "--query-compute-apps=pid,used_memory",
+                "--format=csv,noheader,nounits",
+            ])
+            .output()
+            .ok()?;
+        nvidia_vram(&String::from_utf8_lossy(&out.stdout), std::process::id())
+    })
+}
+
+/// The device memory of process `pid`, bytes, in `rows`, `nvidia-smi`'s
+/// compute processes as `<pid>, <MiB>` lines, a line a card the process
+/// holds a context on: its lines' sum. NVML counts it per process, the
+/// budget's buffers and a library's alike, in whole MiB, so two readings
+/// of the same allocations are equal and [`GRANULARITY`] is two of its
+/// units. `None` when no line is `pid`'s, or its figure is no count (a
+/// driver that reports `[N/A]`).
+fn nvidia_vram(rows: &str, pid: u32) -> Option<u64> {
+    let mut own = rows
+        .lines()
+        .filter_map(|row| row.split_once(','))
+        .filter(|(id, _)| id.trim().parse() == Ok(pid))
+        .map(|(_, mib)| Some(mib.trim().parse::<u64>().ok()? << 20))
+        .peekable();
+    own.peek()?;
+    own.sum()
 }
 
 /// This process's resident set, bytes: `VmRSS` of `/proc/self/status`,
@@ -116,35 +146,20 @@ fn resident_set() -> u64 {
     common::bytes_of(&kib.trim().replace("kB", "KiB"))
 }
 
-/// The free memory of the physical devices `devices`, bytes, summed, where
-/// nothing reads this process's own ([`common::amdgpu_process_vram`] is
-/// `None`: a CUDA card); `None` on an AMD one.
-fn free_memory(devices: &[i32]) -> Option<u64> {
-    common::amdgpu_process_vram().is_none().then(|| {
-        devices
-            .iter()
-            .map(|&d| memory(d).expect("the device's memory is read").0)
-            .sum()
-    })
-}
-
 /// `pass` run [`PASSES`] times, each a whole run made and torn down on
 /// the physical devices `devices`; each bar the passes broke, described.
 fn leaks(devices: &[i32], pass: impl Fn()) -> Vec<String> {
     let (before, _, _) = reading(devices);
     pass();
     let (_, first_vram, first_rss) = reading(devices);
-    let first_free = free_memory(devices);
     for _ in 1..PASSES {
         pass();
     }
     let (after, last_vram, last_rss) = reading(devices);
-    let last_free = free_memory(devices);
     println!(
         "after the first pass and the last: the budget's live bytes {before:?} before, \
-         {after:?} after; this process's VRAM {first_vram:?}, {last_vram:?} (None: unread); \
-         the devices' free memory {first_free:?}, {last_free:?} (None: unread); its resident \
-         set {}, {}",
+         {after:?} after; this process's VRAM {first_vram:?}, {last_vram:?} (None: unjudged, \
+         nothing here lists this process's device memory); its resident set {}, {}",
         bytes(first_rss),
         bytes(last_rss)
     );
@@ -166,15 +181,6 @@ fn leaks(devices: &[i32], pass: impl Fn()) -> Vec<String> {
         broken.push(format!(
             "this process's VRAM grew {} from the first pass to the last, past {}",
             bytes(last - first),
-            bytes(GRANULARITY)
-        ));
-    }
-    if let (Some(first), Some(last)) = (first_free, last_free)
-        && first > last + GRANULARITY
-    {
-        broken.push(format!(
-            "the devices' free memory fell {} from the first pass to the last, past {}",
-            bytes(first - last),
             bytes(GRANULARITY)
         ));
     }
@@ -342,8 +348,8 @@ impl Step<Planted> for Leak {
 
 /// A step that forgets a buffer of each kind fails the leak check: on the
 /// budget's live bytes on the host and on device 0, each by what was
-/// forgotten there, and on the device's growth too, this process's on an
-/// AMD card and the free memory's fall on a CUDA one.
+/// forgotten there, and on this process's device memory too, wherever it
+/// is read.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_planted_leak_fails_the_check() {
@@ -371,10 +377,19 @@ fn a_planted_leak_fails_the_check() {
             "{line}: {broken:#?}"
         );
     }
-    let grown = if common::amdgpu_process_vram().is_some() {
-        "this process's VRAM grew"
-    } else {
-        "the devices' free memory fell"
-    };
-    assert!(broken.iter().any(|b| b.starts_with(grown)), "{broken:#?}");
+    if process_vram().is_some() {
+        let grown = "this process's VRAM grew";
+        assert!(broken.iter().any(|b| b.starts_with(grown)), "{broken:#?}");
+    }
+}
+
+/// A process's device memory is its own rows' sum, a card each, and
+/// unread when no row is its own or its figure is no count.
+#[test]
+fn sums_a_process_s_own_rows_alone() {
+    let rows = "41, 370\n7, 5000\n41, 2\n";
+    assert_eq!(nvidia_vram(rows, 41), Some(372 << 20));
+    assert_eq!(nvidia_vram(rows, 8), None);
+    assert_eq!(nvidia_vram("", 41), None);
+    assert_eq!(nvidia_vram("41, [N/A]\n", 41), None);
 }
