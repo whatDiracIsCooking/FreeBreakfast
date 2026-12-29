@@ -2,14 +2,14 @@
 """Regenerate the device Boys routine integrals/kernels/shared/ carries,
 and, under `--out-root`, the Coulomb-build kernels.
 
-The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
-so a build never runs Python. Run this after bumping that submodule:
+The kernels are FelizJueves's (deps/FelizJueves), emitted here for the
+build by devtools/emit-kernels.py (docs/build.md). By hand, to read a unit:
 
-    tools/emit/coulomb_kernels.py
+    tools/emit/coulomb_kernels.py --inspect
 
 A bare run writes what the workspace carries from this tool and nothing else: the
-Boys routine, under integrals/kernels/shared/, byte for byte the
-committed copy (tests/pytest/test_emit_defaults.py). `--out-root DIR` writes
+Boys routine, under integrals/kernels/shared/, the bytes
+`devtools/emit-kernels.py --verify` holds. `--out-root DIR` writes
 the whole tree under DIR instead, each file at its path relative to the C++
 tree's cpp-final:src/integrals/, the J kernels under
 eri/integral_direct/coulomb/: the workspace carries none of them yet.

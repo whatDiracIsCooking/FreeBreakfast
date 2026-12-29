@@ -64,14 +64,16 @@ the C++ tree:
 
 - **`deps/WarpWraps`**: `wwr-sys`, its C ABI crate, and the sources
   `CMakeLists.txt` here builds `libwwr_capi_runtime_api.so` from.
-- **`deps/FelizJueves`' `include/`**: `felizjueves/runtime.h`, which every
-  emitted kernel unit includes.
+- **`deps/FelizJueves`**: its `include/`, `felizjueves/runtime.h`, which
+  every emitted kernel unit includes, and the generator package the scripts
+  of `tools/emit/` import.
 - **`data/basis/`**: the BSE JSON `fb_io::basis` compiles in.
 - **`data/aux_basis/`**: the aux bases, BSE JSON too, that
   `fb_io::basis` compiles in as a table of their own.
-- **`tools/emit/`**: the FelizJueves generators, run by hand, whose
-  defaults emit the kernel units `integrals/kernels/` carries
-  ([`build.md`](build.md), "Build and test").
+- **`tools/emit/`**: the FelizJueves generators, which the CMake configure
+  runs through `devtools/emit-kernels.py` for the kernel units
+  `integrals/kernels/emitted.sha256` lists ([`build.md`](build.md), "Build
+  and test").
 - **`data/sad/`**: the SAD stamps `fb_io::sad` compiles in, and whose
   `STO-3G/` files `fb_io::npy`'s tests read and write back byte for byte,
   and `fb-tools-stamps`' compare its own output with; `fb-tools-stamps` writes

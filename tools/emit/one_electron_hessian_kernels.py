@@ -2,8 +2,8 @@
 """Regenerate the one-electron Hessian kernels under
 <out-root>/one_electron/hessian/kernels/.
 
-The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
-so a build never runs Python. Run this after bumping that submodule:
+The kernels are FelizJueves's (deps/FelizJueves), emitted here by hand for
+the C++ tree or a port to start from; no build of this tree runs it:
 
     tools/emit/one_electron_hessian_kernels.py --out-root <the C++ tree>/src/integrals
 

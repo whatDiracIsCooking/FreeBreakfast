@@ -3,10 +3,10 @@
 integrals/kernels/eri/conventional/kernels/.
 
 The kernels are FelizJueves's packed full ERI (deps/FelizJueves,
-`eri/full_eri/kernel_eri.py`), emitted here and committed, so a build
-never runs Python. Run this after bumping that submodule:
+`eri/full_eri/kernel_eri.py`), emitted here for the build by
+devtools/emit-kernels.py (docs/build.md). By hand, to read a unit:
 
-    tools/emit/conventional_kernels.py
+    tools/emit/conventional_kernels.py --inspect
 
 `--out-root DIR` writes the same tree under DIR instead of
 integrals/kernels/, each file at its path relative to it. The C++ tree has

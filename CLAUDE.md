@@ -189,12 +189,13 @@ generator the `tools/emit/*_kernels.py` scripts run, all of them through
 `devtools/emit-kernels.py`, into a generation cache every worktree shares
 (`docs/build.md`, "Build and test"). The CMake configure calls that driver
 with `--verify`, so it needs Python 3.12 and the submodule, and compiles
-`integrals/kernels/eri`'s units from the cache entry: they are no files of
-the checkout, and `integrals/kernels/emitted.sha256`, the committed
-manifest, is what they are held to. The `mmd/kernels` and `shared` units
-are still committed; after bumping the submodule or editing an emit
-script, re-run their generators and `devtools/emit-kernels.py
---update-manifest`. The compile takes its `include/` besides: the
+the units from the cache entry: none is a file of the checkout, and
+`integrals/kernels/emitted.sha256`, the committed manifest of their hashes,
+is what they are held to. After bumping the submodule or editing an emit
+script, run `devtools/emit-kernels.py --update-manifest` and commit the
+manifest; `devtools/kernel-diff.sh origin/main` prints what changed in the
+units, which the PR's diff does not show. The compile takes its `include/`
+besides: the
 vendor-neutral `felizjueves/runtime.h` every generated kernel includes, with
 `FJ_WAVEFRONT` mirrored from `WWR_WARP_SIZE`.
 
@@ -445,9 +446,10 @@ compiles each matching kernel **on its own**, deleting the object first and
 running its bare command from `compile_commands.json` — no launcher, so the
 object cache cannot answer with a ~0.3s hit, and is not
 written — so the number is real, under a per-file `timeout` (`--limit`, 300s by
-default), and prints every time with the slowest ten. Run it after `tools/emit/*.py` or a
-`deps/FelizJueves` bump, narrowed to what you touched by its source path
-(the object's path under `CMakeFiles/` matches too):
+default), and prints every time with the slowest ten. Run it after an edit
+to `tools/emit/*.py` or a `deps/FelizJueves` bump, narrowed to what you
+touched by its source path, an emitted unit's being the manifest's (the
+object's path under `CMakeFiles/` matches too):
 
 ```bash
 devtools/kernel-compile-watchdog.sh --preset default 'integrals/kernels/'

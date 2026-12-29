@@ -40,8 +40,8 @@ square root, the symmetrization, the Cholesky diagonal tile and the
 triangular solve's diagonal block and the DIIS solve
 (`recipes/kernels/`), the launchers and emitted units of the
 primitive-pair records and density fitting's metric and three-center
-integrals (`integrals/kernels/`, with the emitted Boys
-routine, `eval_boys.h` and its `eval_boys_<m>.h`, in `shared/` there; the
+integrals (`integrals/kernels/`, with the Boys routine, `eval_boys.h` and
+its `eval_boys_<m>.h`, emitted under `shared/` there; the
 overlap's, the kinetic energy's and the nuclear attraction's were forked
 too and left once S, T and V were formed on the host), and
 the Pipek-Mezey localizer's kernels (`localization/kernels/`), over a
@@ -1169,7 +1169,8 @@ generator does, and anything outside that grammar is an error, not a guess.
 Two precedents in the tree made the same choice: WarpWraps' C ABI commits
 its `gen/` snapshot "so the PR is reviewable without running anything", and
 FelizJueves' kernels are held by a committed manifest of their hashes. A
-reviewer then sees a changed signature in the diff.
+reviewer then sees a changed signature in the diff, and a changed kernel as
+a changed hash.
 
 **The emitted units are emitted again, not copied by hand.** A bare run of
 a `tools/emit` generator writes exactly the families the workspace carries from
@@ -1186,15 +1187,13 @@ triangle and #772's passes, which the C++ tree does not have).
 `devtools/emit-kernels.py` runs them all with `--workspace-root`, into a
 generation cache every worktree shares, and
 `integrals/kernels/emitted.sha256` is the committed manifest of what they
-write, a hash per file ([`build.md`](build.md), "Build and test"). The
-families under `integrals/kernels/eri/` are no files of the checkout: the
-CMake configure runs the driver with `--verify`, which holds the cache
-entry to the manifest, takes the manifest's units from the entry's path,
-the same in every worktree, and stops with the driver's message when it
-fails. The dressed record bound and the Boys routine are still tracked,
-the manifest their hashes too, and after a `deps/FelizJueves` bump a bare
-run of their generators writes them again. CI's `lint` runs `--verify` on
-every PR. `--out-root DIR` writes a generator's whole tree under
+write, a hash per file ([`build.md`](build.md), "Build and test"). No unit
+is a file of the checkout: the CMake configure runs the driver with
+`--verify`, which holds the cache entry to the manifest, takes the
+manifest's units from the entry's path, the same in every worktree, and
+stops with the driver's message when it fails. CI's `lint` runs `--verify`
+on every PR, and `devtools/kernel-diff.sh` prints what a change does to the
+units' text. `--out-root DIR` writes a generator's whole tree under
 `DIR` in that layout, the families the workspace does not carry yet among them;
 the generators that write only such families (the DF and Hessian ones)
 have no default and require it. A port that carries a family into

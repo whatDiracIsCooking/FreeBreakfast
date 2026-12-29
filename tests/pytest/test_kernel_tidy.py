@@ -8,9 +8,9 @@ it selects, its verdict, and each way it cannot run, which is exit 2 and
 never a pass.
 
 The config's cases read `.clang-tidy` itself: its generated-header pattern
-against the banners of the tracked headers, and, where the machine has
-clang-tidy (the container; a host without it skips, with the reason), each
-row of the naming table against a planted source.
+against the manifest's emitted headers and the tracked ones, and, where the
+machine has clang-tidy (the container; a host without it skips, with the
+reason), each row of the naming table against a planted source.
 """
 
 from __future__ import annotations
@@ -120,8 +120,10 @@ def _with(bin_dir: Path) -> str:
 def test_every_hand_written_compile_is_replayed(tmp_path: Path) -> None:
     """A unit compiled twice (a library's abi.cu, once per library, each
     time with another header) is checked twice; a generated kernel and a
-    source under deps/ are not checked."""
-    generated = next(p for p in _tracked("integrals/kernels/*.cu") if _generated(p))
+    source under deps/ are not checked. The build's generated ones are the
+    generation cache's, under the root in the primary checkout alone, so a
+    prototype's tracked one stands in."""
+    generated = next(p for p in _tracked("experimental/*.cu") if _generated(p))
     dep = _ROOT / "deps" / "WarpWraps" / "src" / "capi" / "x.cpp"
     tree = _tree(tmp_path, [_HAND, generated, dep, _HAND])
     proc = _run(tree, _with(_stub(tmp_path, "exit 0")))
@@ -214,8 +216,9 @@ def test_the_config_runs_the_naming_check_alone() -> None:
 
 def test_the_excluded_headers_are_the_generated_ones() -> None:
     """`ExcludeHeaderFilterRegex` is a path pattern, and what it must leave
-    out is told by a banner: every tracked kernel header carrying the banner
-    matches it, and no hand-written one does (deps/ is its other branch)."""
+    out are the emitted headers: every one the manifest lists matches it at
+    its path in the generation cache, and no tracked header, all of them
+    hand-written, does (deps/ is its other branch)."""
     exclude = re.compile(_option("ExcludeHeaderFilterRegex"))
     headers = [
         p
@@ -223,12 +226,11 @@ def test_the_excluded_headers_are_the_generated_ones() -> None:
         if p.relative_to(_ROOT).parts[0] not in ("deps", "experimental")
     ]
     assert len(headers) > 50
-    wrong = [
-        str(p.relative_to(_ROOT))
-        for p in headers
-        if _generated(p) != bool(exclude.search(str(p)))
-    ]
-    assert wrong == []
+    assert [p for p in headers if exclude.search(str(p))] == []
+    manifest = (_ROOT / "integrals/kernels/emitted.sha256").read_text().splitlines()
+    emitted = [line.split("  ", 1)[1] for line in manifest if line.endswith(".h")]
+    assert len(emitted) > 20
+    assert [p for p in emitted if not exclude.search(f"/cache/key/{p}")] == []
     assert exclude.search(str(_ROOT / "deps" / "WarpWraps" / "src" / "x.h"))
 
 
