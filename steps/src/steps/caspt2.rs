@@ -29,6 +29,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::EriManager;
 use fb_mrpt::caspt2::Options;
 use fb_mrpt::caspt2::state::{Reference, Results};
+use fb_mrpt::intermediates::Lowerings;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -179,6 +180,7 @@ impl Step<MainBus> for Caspt2Step {
     /// `InvalidConfig` with no `[eri]`, for the reference's refusals, and
     /// for the body's at these counts.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Caspt2Output> {
+        let _lowerings = Lowerings::scope();
         if shared.config.conventional() {
             return Err(Error::unsupported(
                 "[eri] mode = \"conventional\": the caspt2 step is density-fitted alone, over the \
@@ -240,7 +242,7 @@ impl Step<MainBus> for Caspt2Step {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        let shared = view.shared();
+        let (shared, _lowerings) = (view.shared(), Lowerings::scope());
         let options = shared.options::<Self>();
         let shift = options.denominators()?;
         let over = space(&shared.config, &shared.dims)?;

@@ -125,9 +125,12 @@ extents, and replays it at that string's next call there, since a NEVPT2
 Hessian product's planning asks the same few strings at every width it
 tries. What it keeps is bookkeeping, never an array: at most
 `LOWERED_KEPT` lowerings whatever the molecule, cleared as the
-`Lowerings` that each step reaching the einsum holds through its
-`mem_budget` and its body drops. A step's heap rise is read against small
-scratch's bar with the cache set aside.
+`Lowerings` that each step reaching the einsum, a NEVPT2 or a CASPT2
+one, holds through its `mem_budget` and its body drops. A step's heap
+rise is read against small scratch's bar with the cache set aside, by
+hand: the guard clears the cache only as the step ends, so the rise
+still holds it. The adjoints' two plan tables (`PLANS`) are bounded
+only, at `PLANS_KEPT` plans each, and no guard clears them.
 
 **The `free-breakfast` binary installs the record to measure, not to
 fail.** It makes the record report-only first thing
