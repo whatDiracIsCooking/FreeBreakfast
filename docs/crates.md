@@ -23,6 +23,40 @@ The GPU API layer is not written here. [WarpWraps](https://github.com/whatDiracI
 is a submodule at `deps/WarpWraps`; the crates reach it through its C ABI
 crate, `wwr-sys`, so they are written once and build for both backends.
 
+## How a crate is named
+
+A member's name follows from its directory, an area's `_` written `-`:
+
+| Directory | Name | What it is |
+|---|---|---|
+| `<area>/gpu` | `fb-<area>` | the area's GPU crate: it reaches a library |
+| `<area>/host` | `fb-<area>-host` | its link-free crate |
+| `<area>/sys` | `fb-<area>-sys` | its FFI crate, which declares `links` |
+| `<area>` | `fb-<area>` | the one crate of an area with one, whichever it is |
+
+The unsuffixed name is the GPU crate, since this tree is GPU-first. A
+`-sys` crate exists only where the FFI is a crate of its own:
+`fb-integrals-sys` and `fb-localization-sys`, whose dependents
+`fb-integrals` and `fb-localization` so keep `#![forbid(unsafe_code)]`
+crate-wide, a different `unsafe` status
+([`programming_model.md`](programming_model.md), "Capabilities are enforced
+by lints"). Every other crate over a kernel library declares `links`
+itself and keeps its FFI in listed modules. A lone `gpu/` leaf stays, room
+for a `host/` beside it.
+
+The `fb-` prefix stays: `core` would shadow Rust's own, `cc` is a crate in
+`Cargo.lock`, and the gates and the register match crates by name.
+
+Three names are excepted, each by name with its reason in the check:
+
+- **`fb-core` (`core/host`) and `fb-core-gpu` (`core/gpu`)**: core is
+  host-primary, its link-free crate the one every member reads, so there
+  the suffix marks the GPU crate.
+- **`fb-kernel-abi` (`core/kernel_abi`)**: a third crate of core, named
+  for what it holds.
+- **`fb-tools-stamps` (`tools/stamps`)**: the one crate under `tools/`,
+  which is no area, named by its path.
+
 ## What it depends on
 
 Beyond its own directories, the workspace reads six things, and nothing of
