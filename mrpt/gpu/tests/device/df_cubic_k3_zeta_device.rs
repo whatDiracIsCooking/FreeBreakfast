@@ -54,7 +54,7 @@ use fb_mcscf::zvector::rotating_pairs;
 use crate::common;
 use crate::nevpt2_cubic_qd_body_functional_device::contract;
 use crate::nevpt2_cubic_qd_unequal_skeleton_device::TRIPLES;
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
+use common::nevpt2_cubic::qd::straight::directions;
 
 use common::nevpt2_cubic::qd::point::{Point, UNEQUAL};
 use common::nevpt2_cubic::read_in;

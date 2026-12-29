@@ -88,8 +88,9 @@ use common::nevpt2_water::{
 };
 use common::pass::{download, download_part, upload};
 
-use super::nevpt2_cubic_qd_unequal_straight_device::directions;
 use common::nevpt2_cubic::assembly::split;
+use common::nevpt2_cubic::qd::body_casscf::{third_seen, x_rho};
+use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::read_in;
 use common::nevpt2_cubic::straight::TRIPLES;
 
@@ -538,36 +539,6 @@ fn along(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
     .map(once)
     .sum::<f64>()
         / 6.0
-}
-
-/// X_ρ = 2 Σ_s ρ_s F_s, ρ = diag W (the module's "G_ρ's sign").
-pub(crate) fn x_rho(focks: &[Vec<f64>], w: &[f64]) -> Vec<f64> {
-    let r = focks.len();
-    let mut x = vec![0.0; focks[0].len()];
-    for (s, f) in focks.iter().enumerate() {
-        let rho = w[s * r + s];
-        for (x, f) in x.iter_mut().zip(f) {
-            *x += 2.0 * rho * f;
-        }
-    }
-    x
-}
-
-/// The third's recorded |value| over its error of `term` along `triple`
-/// under `t`, `qd_unequal_third.json`'s.
-pub(crate) fn third_seen(t: &str, term: &str, triple: [usize; 3]) -> f64 {
-    seen_in("qd_unequal_third", t, term, triple)
-}
-
-/// [`third_seen`] of the third's set `set`.
-pub(crate) fn seen_in(set: &str, t: &str, term: &str, triple: [usize; 3]) -> f64 {
-    let doc = Manifest::read(set).doc;
-    (doc["record"]["visibility"][t].as_array())
-        .expect("the third's visibility")
-        .iter()
-        .find(|v| v["triple"] == serde_json::json!(triple) && v["term"] == term)
-        .and_then(|v| v["over_error"].as_f64())
-        .unwrap_or(0.0)
 }
 
 /// The three groups (the module's doc), SC and PC.

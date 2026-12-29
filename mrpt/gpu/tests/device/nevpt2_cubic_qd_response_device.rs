@@ -58,7 +58,7 @@ use crate::common::nevpt2_water::Shape as _;
 use crate::nevpt2_cubic_qd_body_device::{COLUMNS, EIGENVALUE, NAMES, REFERENCE, SKELETON, k3_at};
 use crate::nevpt2_cubic_qd_body_functional_device::{contract, stacks};
 use crate::nevpt2_cubic_qd_solve_device::worst;
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
+use common::nevpt2_cubic::qd::straight::directions;
 
 use common::nevpt2_cubic::b::inactive_pairs;
 use common::nevpt2_cubic::point::PC_FLOOR;

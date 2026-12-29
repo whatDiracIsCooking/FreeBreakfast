@@ -101,7 +101,7 @@ use crate::common;
 use crate::common::nevpt2_water::Shape as _;
 
 use crate::nevpt2_cubic_qd_body_device::k3_at;
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
+use common::nevpt2_cubic::qd::straight::directions;
 
 use common::nevpt2_cubic::point::PC_FLOOR;
 use common::nevpt2_cubic::qd::point::{Point, Qd};

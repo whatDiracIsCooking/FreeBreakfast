@@ -36,9 +36,9 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::{Value, json};
 
 use crate::common;
-use crate::nevpt2_cubic_multiplier_device::Along;
 use crate::nevpt2_cubic_qd_unequal_b_device::DELTA;
 use common::fd;
+use common::nevpt2_cubic::multiplier::Along;
 use common::nevpt2_cubic::multiplier::{RUNGS, Second};
 use common::nevpt2_cubic::qd::b::{self as qd_b, in_plane};
 use common::nevpt2_cubic::qd::multiplier as qd_multiplier;

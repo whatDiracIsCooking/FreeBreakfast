@@ -30,7 +30,6 @@ use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::sc_step;
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 use crate::nevpt2_cubic_qd_unequal_third_device::{
     COLUMNS, GUARD, H_CAS, H_PC, PERTURBED, SAME, corner_lines, least_width, recorded, row,
     settled, the_first_difference_is_the_gradient,
@@ -38,6 +37,7 @@ use crate::nevpt2_cubic_qd_unequal_third_device::{
 use crate::nevpt2_cubic_straight_device::name;
 use common::fd;
 use common::nevpt2_cubic::qd::point::Point;
+use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::qd::third::{self, Corners, TERMS_DYNAMIC as TERMS};
 use common::nevpt2_cubic::skeleton::{Ladder, RUNGS};
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};

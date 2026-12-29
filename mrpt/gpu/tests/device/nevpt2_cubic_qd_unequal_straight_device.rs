@@ -56,7 +56,7 @@ use crate::nevpt2_cubic_straight_device::{
 };
 use common::fd;
 use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::nevpt2_cubic::qd::straight;
+use common::nevpt2_cubic::qd::straight::{self, directions};
 use common::nevpt2_cubic::straight::{self as one_root, SEEDS, TRIPLES, Third};
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::Contraction;
@@ -79,11 +79,6 @@ fn point() -> Point {
     let p = Point::unequal();
     println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
     p
-}
-
-/// The directions a, b and c: each seed's unit direction.
-pub(crate) fn directions(p: &Point) -> [Vec<f64>; 3] {
-    SEEDS.map(|seed| fd::direction(seed, p.coordinates()))
 }
 
 /// E^corr\[W^P\] at the point under each contraction.

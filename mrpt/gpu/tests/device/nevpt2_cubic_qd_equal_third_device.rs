@@ -34,11 +34,11 @@ use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{DELTA, numbers, sc_step};
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 use crate::nevpt2_cubic_straight_device::name;
 use common::fd;
 use common::nevpt2_cubic::qd::b as qd_b;
 use common::nevpt2_cubic::qd::point::{Point, Qd};
+use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::qd::third::{self, Corners, TERMS};
 use common::nevpt2_cubic::skeleton::{self, Ladder, RUNGS};
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};

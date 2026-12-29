@@ -7,7 +7,7 @@
 //! - **The library's side**, along `qd_unequal_total`'s rows (a, b, v):
 //!   (a, b) `PAIRS` over the straight set's directions and v
 //!   `directional.json`'s `qd_unequal_<sc|pc>` direction. It is
-//!   `qd_body::casscf`'s seven parts (`nevpt2_cubic_qd_body_casscf_device`'s
+//!   `qd_body::casscf`'s seven parts (`qd::body_casscf`'s
 //!   probe) and `qd_body::functional`'s four
 //!   (`nevpt2_cubic_qd_body_functional_device`'s), each contracted, plus
 //!   k = 3: `qd::skeleton`'s relaxed functional and N's adjoint along the
@@ -51,16 +51,17 @@ use std::time::Instant;
 use serde_json::Value;
 
 use crate::common;
-use crate::nevpt2_cubic_qd_body_casscf_device::{along, probe_at};
 use crate::nevpt2_cubic_qd_body_functional_device::{probe, stacks};
 use crate::nevpt2_cubic_qd_unequal_skeleton_device::H as SKELETON_H;
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::multiplier::{Second, Term};
+use common::nevpt2_cubic::qd::body_casscf::{probe_at, x_rho};
+use common::nevpt2_cubic::qd::body_probe::along;
 use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::rows_bar::rows_bar;
 use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid};
+use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::qd::{b_shares, body_probe, responses};
 use common::nevpt2_cubic::skeleton::Ladder;
 use common::nevpt2_cubic::straight::PAIRS;
@@ -500,19 +501,4 @@ fn the_casscf_side_and_its_cas_share_close_by_group_along_the_totals_rows_sc_and
 /// b^A's E_ρ, Z and pairs shares' bars through `rows`, contraction `k`.
 fn shares_bar(p: &Point, k: usize) -> Vec<f64> {
     rows_bar(&format!("{PREFIX}b_shares"), p, k, RHO..4)
-}
-
-/// X_ρ = 2 Σ_s ρ_s F_s, ρ = diag W, F_s root s's generalized Fock at its
-/// one-hot weights (`nevpt2_cubic_qd_body_casscf_parts_device`'s "G_ρ's
-/// sign").
-fn x_rho(focks: &[Vec<f64>], w: &[f64]) -> Vec<f64> {
-    let r = focks.len();
-    let mut x = vec![0.0; focks[0].len()];
-    for (s, f) in focks.iter().enumerate() {
-        let rho = w[s * r + s];
-        for (x, f) in x.iter_mut().zip(f) {
-            *x += 2.0 * rho * f;
-        }
-    }
-    x
 }

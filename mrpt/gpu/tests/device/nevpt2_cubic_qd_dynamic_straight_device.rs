@@ -29,10 +29,11 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use crate::common;
-use crate::nevpt2_cubic_qd_unequal_straight_device::{BARS, check_a, directions, guard, step};
+use crate::nevpt2_cubic_qd_unequal_straight_device::{BARS, check_a, guard, step};
 use crate::nevpt2_cubic_straight_device::{
     COLUMNS, name, rows, settled, the_guard_fails_on_a_changed_point_of,
 };
+use common::nevpt2_cubic::qd::straight::directions;
 
 use common::fd;
 use common::nevpt2_cubic::qd::point::Point;

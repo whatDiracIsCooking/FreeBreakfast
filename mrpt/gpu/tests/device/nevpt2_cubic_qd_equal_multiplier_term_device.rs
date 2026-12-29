@@ -1,7 +1,7 @@
 //! `fb_mrpt::nevpt2::cubic::qd_body::casscf`'s multiplier term at the
 //! harness's equal-weight QD point (tier 4; `docs/nevpt2_cubic.md`, "A QD
 //! state", "The κ_oo rows at third order", "The bars"), SC and PC, along
-//! the straight set's `TRIPLES`: `nevpt2_cubic_qd_body_casscf_device`'s
+//! the straight set's `TRIPLES`: `qd::body_casscf`'s
 //! probe and inputs, `casscf` run at the fixtures' (Z, {z_r}, Θ)^C and ζ^C
 //! and again at ζ^C − s alone, s `cas_parts::zeta_shifts`. `casscf` adds
 //! s, the Lagrangian's and no part of this term, to the ζ^C it is given, so
@@ -57,11 +57,12 @@ use common::nevpt2_cubic::straight::TRIPLES;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_water::Contraction;
 
-use super::nevpt2_cubic_multiplier_device::pairs;
-use super::nevpt2_cubic_qd_body_casscf_device::{
-    Bare, H, along, combined, probe_at, shifted, tag, zeta_along, zeta_shifts,
+use common::nevpt2_cubic::multiplier::pairs;
+use common::nevpt2_cubic::qd::body_casscf::{
+    Bare, H, combined, probe_at, shifted, zeta_along, zeta_shifts,
 };
-use super::nevpt2_cubic_qd_unequal_straight_device::directions;
+use common::nevpt2_cubic::qd::body_probe::{along, tag};
+use common::nevpt2_cubic::qd::straight::directions;
 
 /// `qd_equal_multiplier`'s row: its difference error, its g_cas share,
 /// and the row's length.

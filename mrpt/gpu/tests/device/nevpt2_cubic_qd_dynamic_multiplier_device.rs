@@ -30,18 +30,17 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::json;
 
 use crate::common;
-use crate::nevpt2_cubic_multiplier_device::{
-    Along, BARS, COLUMNS, SCHEMES, guarded, pairs, row, settled,
-};
+use crate::nevpt2_cubic_multiplier_device::{BARS, COLUMNS, SCHEMES, guarded, row, settled};
 use crate::nevpt2_cubic_qd_unequal_multiplier_device::{
     H, stationary, tag, the_rows_are_the_terms, triples,
 };
-use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
 use common::fd;
+use common::nevpt2_cubic::multiplier::{Along, pairs};
 use common::nevpt2_cubic::multiplier::{RUNGS, Second};
 use common::nevpt2_cubic::qd::multiplier::{self as qd_multiplier, as_multipliers};
 use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::responses;
+use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
 use common::nevpt2_cubic::{self, Manifest, read_in};
 use common::nevpt2_water::Multipliers;

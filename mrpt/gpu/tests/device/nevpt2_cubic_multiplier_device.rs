@@ -57,7 +57,7 @@ use crate::common;
 use fb_core::testing::fd::extrapolated;
 
 use common::fd;
-use common::nevpt2_cubic::multiplier::{self, Second, Term};
+use common::nevpt2_cubic::multiplier::{self, Along, Second, Term, pairs};
 use common::nevpt2_cubic::point::{Case, DOUBLET, Point, WATER};
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES, directions};
 use common::nevpt2_cubic::{self, Manifest, read, read_in, responses};
@@ -132,32 +132,6 @@ pub(crate) fn step(c: Contraction) -> f64 {
     MULTIPLIER.step(c)
 }
 
-/// λ^d and its bar along the Cartesian direction `d`, owned.
-pub(crate) struct Along {
-    pub(crate) z_o: Vec<f64>,
-    pub(crate) z_c: Vec<f64>,
-    pub(crate) zc: Vec<f64>,
-    pub(crate) bar: [Vec<f64>; 3],
-}
-
-impl Along {
-    pub(crate) fn value(&self) -> Multipliers<'_> {
-        Multipliers {
-            z_o: &self.z_o,
-            z_c: &self.z_c,
-            zc: &self.zc,
-        }
-    }
-
-    pub(crate) fn bar(&self) -> Multipliers<'_> {
-        Multipliers {
-            z_o: &self.bar[0],
-            z_c: &self.bar[1],
-            zc: &self.bar[2],
-        }
-    }
-}
-
 /// λ^C's committed columns of `tag` at the point of the files' `prefix`:
 /// (Z, z)^C and z^c,C, each `[2][3 n_atom][rows]`, value then bar.
 pub(crate) struct Columns {
@@ -221,20 +195,6 @@ fn point(case: &'static Case, c: Contraction) -> Point {
     let p = Point::on(case, c, &[]).0;
     println!("the {c:?} point: {:.1} s", start.elapsed().as_secs_f64());
     p
-}
-
-/// The pairs the triples take, each once, as index pairs i ≤ j.
-pub(crate) fn pairs() -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    for [i, j, k] in TRIPLES {
-        for pair in [(i, j), (j, k), (i, k)] {
-            let pair = (pair.0.min(pair.1), pair.0.max(pair.1));
-            if !out.contains(&pair) {
-                out.push(pair);
-            }
-        }
-    }
-    out
 }
 
 /// Each triple's Σ_(AB|C) λ^C·D_AB g (the module's "The array").

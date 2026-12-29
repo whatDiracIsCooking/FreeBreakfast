@@ -60,10 +60,11 @@ use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mrpt::nevpt2::sc::{perturbers, transition_norms};
 use fb_mrpt::nevpt2::{pc_adjoint, qd_adjoint, sc, sc_adjoint, zc};
 
+use super::super::super::fd;
 use super::super::super::nevpt2_water::{BATCH, Contraction};
 use super::super::super::qd_point::ledger;
 use super::super::point::PC_FLOOR;
-use super::super::straight::{Line, Lines, RUNGS, SIGMA_E, Third};
+use super::super::straight::{Line, Lines, RUNGS, SEEDS, SIGMA_E, Third};
 use super::point::{self, Point, Qd};
 use super::{b, lx};
 
@@ -640,4 +641,9 @@ pub fn spanned(lines: &Lines) -> Vec<Line> {
         }
     }
     out
+}
+
+/// The directions a, b and c at a QD point: each seed's unit direction.
+pub fn directions(p: &Point) -> [Vec<f64>; 3] {
+    SEEDS.map(|seed| fd::direction(seed, p.coordinates()))
 }
