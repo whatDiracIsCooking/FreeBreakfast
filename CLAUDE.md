@@ -185,9 +185,16 @@ They are wired differently and the difference matters.
 | **Python** | `.venv` / `/opt/venv` | `uv sync --frozen` from `uv.lock` |
 
 And `deps/FelizJueves`, a submodule that is **not built**: it is the Python
-generator the `tools/emit/*_kernels.py` scripts run by hand, their kernels
-committed under the kernel libraries' trees (`docs/build.md`, "Build and test");
-re-run them after bumping it. The build takes only its `include/`: the
+generator the `tools/emit/*_kernels.py` scripts run, all of them through
+`devtools/emit-kernels.py`, into a generation cache every worktree shares
+(`docs/build.md`, "Build and test"). The CMake configure calls that driver
+with `--verify`, so it needs Python 3.12 and the submodule, and compiles
+`integrals/kernels/eri`'s units from the cache entry: they are no files of
+the checkout, and `integrals/kernels/emitted.sha256`, the committed
+manifest, is what they are held to. The `mmd/kernels` and `shared` units
+are still committed; after bumping the submodule or editing an emit
+script, re-run their generators and `devtools/emit-kernels.py
+--update-manifest`. The compile takes its `include/` besides: the
 vendor-neutral `felizjueves/runtime.h` every generated kernel includes, with
 `FJ_WAVEFRONT` mirrored from `WWR_WARP_SIZE`.
 

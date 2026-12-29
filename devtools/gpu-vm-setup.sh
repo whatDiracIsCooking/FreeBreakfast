@@ -33,7 +33,9 @@
 #      missing bind source is CREATED by docker, as root, and ~/.claude.json
 #      would come back a root-owned directory.
 #
-# Then submodules, `uv sync`, and `devtools/devcontainer.sh --cuda rebuild`,
+# Then submodules, `uv sync`, the key of devtools/emit-kernels.py (the CMake
+# configure emits the FelizJueves units through it, so a driver that cannot
+# run is a warning here), and `devtools/devcontainer.sh --cuda rebuild`,
 # which builds docker/Dockerfile.base and Dockerfile.cuda on the VM.
 set -euo pipefail
 USER=${USER:-$(id -un)}
@@ -167,6 +169,17 @@ say "submodules"
 git -C "$REPO_ROOT" submodule update --init --recursive
 say "uv sync"
 (cd "$REPO_ROOT" && uv sync --frozen)
+# The CMake configure emits the FelizJueves units through
+# devtools/emit-kernels.py (docs/build.md, "Build and test"), which needs a
+# Python 3.12 and the submodule. The configure is the container's, whose
+# Python is the image's (docker/Dockerfile.base, 3.12); the key, which runs
+# no generator and fails where the emit would, is asked of the host's here,
+# so a submodule the driver cannot read is known before the image is built.
+if emit_key=$(cd "$REPO_ROOT" && uv run --frozen devtools/emit-kernels.py --key); then
+  say "emit key: $emit_key"
+else
+  warn "devtools/emit-kernels.py cannot run on the host; the CMake configure calls it in the container"
+fi
 
 if [ -z "$container" ]; then
   say "host ready; next: devtools/devcontainer.sh --cuda rebuild"

@@ -196,11 +196,13 @@ launchers left with their tests, as the metric's, the spherical-aux packed
 three-center one's and the undressed bound's did (#2027). The steps' calls
 are
 `integrals/sys/tests/{records_and_gather,record_bound,three_center_spherical}.rs`.
-The FelizJueves units in
-`integrals/kernels/` are emitted, not written: after bumping
-`deps/FelizJueves`, a bare run of each generator with a default writes
-exactly what this library carries there, and nothing else
-([`gpu_layer.md`](gpu_layer.md), "Build"):
+The FelizJueves units of `integrals/kernels/` are emitted, not written,
+and those under `integrals/kernels/eri/` are no files of the checkout: the
+CMake configure takes them from the generation cache, below. The units of
+`mmd/kernels/` and `shared/` are still tracked. A bare run of a generator
+with a default writes its family into the checkout, and nothing else
+([`gpu_layer.md`](gpu_layer.md), "Build"); under `eri/` that leaves
+untracked files no build reads, so read a unit with `--inspect`:
 
 ```bash
 # from the repository root
@@ -240,7 +242,26 @@ renames it into place, so an entry that exists is complete and a process
 that loses the rename uses the winner's; it then keeps the four most
 recently used entries and sweeps a temporary directory a killed miss left
 over a day ago. stderr says `hit` or `miss` with the key and the seconds,
-and `--key` prints the key alone. No build calls it yet.
+and `--key` prints the key alone.
+
+**The CMake configure calls it, so Python is a requirement of the
+configure.** `integrals/kernels/CMakeLists.txt` runs
+`devtools/emit-kernels.py --verify` under the Python 3.12 or later that
+CMake's `find_package(Python3)` finds (the generators import the standard
+library alone, from a checked-out `deps/FelizJueves`), and prints the
+driver's `hit` or `miss` line and the entry. It compiles the manifest's
+`integrals/kernels/eri/` units from the entry's path, the same in every
+worktree, with the entry's `integrals/kernels/` and its `shared/` on the
+include path for the emitted headers. With no such Python, no submodule or
+a failed verify the configure stops with the driver's message, and nothing
+falls back to a file of the checkout. A hit is seconds; the first configure
+after a FelizJueves bump or an emit script's edit is a miss, minutes on
+every CPU the configure may run on. The manifest, the driver and every
+`.py` under `tools/emit/` and `deps/FelizJueves/src/` are dependencies of
+the configure, so the next build after a change to one configures again.
+The object cache reads no header outside the checkout: the manifest's
+lines for the emitted headers and the bytes of FelizJueves' `include/` are
+in this library's salt, so a change to either compiles all of it again.
 
 `integrals/kernels/emitted.sha256` is the committed manifest of what the
 generators write, units, headers and tables: a line per file,
@@ -251,9 +272,11 @@ listed path is not emitted, or an emitted file is not listed; CI's `lint`
 runs it on every PR, its cache entry kept by the runner under the driver's
 key ([`testing.md`](testing.md), "Gates"). `--update-manifest` emits and
 rewrites the manifest: run it after a `deps/FelizJueves` bump or an emit
-script's edit, and commit the result with the units. **A merge conflict in
-the manifest is resolved by running `--update-manifest`, never by hand.**
-While the units are tracked, the manifest is also their hashes.
+script's edit, and commit the result, with the units still tracked
+(`mmd/kernels/`, `shared/`), which a bare run of their generators writes.
+**A merge conflict in the manifest is resolved by running
+`--update-manifest`, never by hand.** It is also the hashes of the units
+still tracked.
 
 `fb-doc-check`'s checks are listed in one place, its crate doc
 (`doc_check/src/lib.rs`), a line per test file, and each rule they hold is
