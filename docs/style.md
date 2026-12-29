@@ -27,7 +27,7 @@ is how the code reads.
 | --- | --- | --- | --- |
 | Layout | `cargo fmt --check` | [`rustfmt.toml`](../rustfmt.toml) | commit hook, CI `lint` |
 | clippy's default groups, every warning an error | `cargo clippy -D warnings` over every member (`devtools/test.py cargo-lint`) | [`clippy.toml`](../clippy.toml), and a method crate's own beside its manifest | CI `lint` |
-| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason`, `too_many_lines`, `cast_possible_truncation`, `cast_possible_wrap`, `cast_sign_loss` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
+| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason`, `too_many_lines`, `cast_possible_truncation`, `cast_possible_wrap`, `cast_sign_loss`, `too_long_first_doc_paragraph` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
 | No broken intra-doc link, no rustdoc warning | `cargo doc` under `RUSTDOCFLAGS=-D warnings` | none | CI `link-free` |
 | A contract is written once, as a contract, its condition in the value checks | `doc_check/tests/contracts.rs`, `doc_check/tests/test_contracts.rs` | the scans' own lists | CI `link-free` |
 | `unsafe` only where the docs list it, and no debug-only contract on an extent it trusts | `doc_check/tests/unsafe_code.rs`, `doc_check/tests/unsafe_contracts.rs` | [`programming_model.md`](programming_model.md), "Capabilities are enforced by lints" | CI `link-free` |
@@ -36,6 +36,7 @@ is how the code reads.
 | No history in a comment, in any language here ([`documentation.md`](documentation.md), "What a comment and a page hold") | `doc_check/tests/doc_history.rs` | its `EXEMPT` | CI `link-free` |
 | What `core/` holds is not copied outside it, and a helper is written once | `doc_check/tests/absorbed_copies.rs`, `doc_check/tests/copied_helpers.rs` | the scans' own lists | CI `link-free` |
 | The clippy bans are configured, each crate's list a superset of the workspace's; no crate suppresses the cast lints but those not yet converted | `doc_check/tests/lint_config.rs` | [`clippy.toml`](../clippy.toml) | CI `link-free` |
+| A file's `//!` header is at most 60 lines, and the members not yet under `too_long_first_doc_paragraph` are listed | `doc_check/tests/doc_header.rs`, `doc_check/tests/lint_config.rs` | the scans' own lists | CI `link-free` |
 
 `cargo fmt --check` is checked, never applied, as the other formatters are
 ([What is enforced, and where](#what-is-enforced-and-where), below); `cargo
@@ -62,13 +63,45 @@ the constraint, the failure avoided or the alternative refused.
 ### A doc comment's first paragraph
 
 **The first paragraph of a doc comment is one sentence that stands
-alone.** rustdoc prints it beside the item's name in its module's index,
-where nothing around it explains it; the detail follows after a blank
-line. `triangle_len` in `core/host/src/primitives.rs`:
+alone, at most 200 characters.** rustdoc prints it beside the item's name
+in its module's index, where nothing around it explains it. It says what
+the item is or does, in plain words; the detail follows after a blank
+line, none of it deleted, and no contract is restated to fill the
+sentence. clippy's `too_long_first_doc_paragraph` denies a longer first
+paragraph on a module, a function, a type, a constant or a macro.
+`device_margin` in `core/gpu/src/budget.rs` opened with its whole comment:
 
 ```rust
-/// The entries of the packed lower triangle of side `n`, `n (n + 1) / 2`.
+/// The device margin of a defaulted cap: the larger of 4 GiB and 5% of
+/// the gpu's total memory. It covers what the budget does not count, the
+/// kernels' stack the largest of it (`docs/memory.md`, "Caps and
+/// margins").
 ```
+
+and opens now with the sentence its index line needs:
+
+```rust
+/// The device margin of a defaulted cap: the larger of 4 GiB and 5% of
+/// the gpu's total memory.
+///
+/// It covers what the budget does not count, the kernels' stack the
+/// largest of it (`docs/memory.md`, "Caps and margins").
+```
+
+A member whose openings are not rewritten yet carries one crate-root
+`#![expect]` of the lint, and `doc_check/tests/lint_config.rs` lists those
+members, a list that only shrinks. The one other `#[expect]` of it is on
+a generated `bindings` module, whose comments are its kernel header's.
+
+### A module's header
+
+**A file's leading `//!` block is at most 60 lines, and describes its own
+file**: what the module holds and the rules that span its items. A
+paragraph about a sibling's contents is the sibling's, an item's detail
+its doc comment's, and a method's mathematics its page's
+([`documentation.md`](documentation.md), "What a comment and a page
+hold"). `doc_check/tests/doc_header.rs` holds the cap: a header longer
+today is in its `CEILINGS` at its length, a maximum that only shrinks.
 
 ### One name per concept
 
