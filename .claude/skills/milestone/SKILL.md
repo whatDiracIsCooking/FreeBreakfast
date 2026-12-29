@@ -692,9 +692,9 @@ While any issue is ready or in flight:
      phase holds its whole card (`with_gpu_card`, lock files under
      `GPU_LOCK_DIR` in `devtools/config.sh`), one run per card, since
      sharing the 3080 ran it out of memory; compiles hold no lock. A gate
-     holds a card for about two minutes, far longer for a force-push after
-     a rebase, whose range runs from the old head's base and so holds
-     `main`'s merged commits too. A timed run that must be on CUDA (a
+     holds a card for about two minutes, a force-push after a rebase as
+     long as the branch's first push: it selects over the branch's
+     commits not on `origin/main`, never `main`'s merged ones. A timed run that must be on CUDA (a
      bench, a timing record) moves to the 3080 by `--preset default`,
      which waits for that card's lock; tell an agent on the gfx1200 so
      when its issue times something. Under `both`, the agent's card takes
@@ -993,15 +993,18 @@ git -C <wt> push --force-with-lease
 ```
 
 **The push gate is the check.** A push touching the workspace runs tier 4
-over the pushed range, and a force-push's range runs from the old head's
-base to the new head, so it holds the commits the rebase brought in too:
-tier 4 tests every crate either side changed, the rebased combination, and
-CI reruns tiers 1 to 3 on the new head. Never run `test.py pr` on top of it,
+over the pushed head's commits not on `origin/main` (`docs/testing.md`,
+"Gates", the range rule): the PR's own crates and their reverse
+dependents, built on the `main` it was rebased onto, which is the rebased
+combination. A crate only `main` changed is selected when it depends on
+one of the PR's, and otherwise not: its own merge tested it. CI reruns
+tiers 1 to 3 on the new head. Never run `test.py pr` on top of it,
 or rerun anything solely because of a rebase.
 
 The cost of 1 and 2: a failure only a runtime run of the combination
 would show can reach `main` without a GPU run. For disjoint work that is
-unlikely, and the next PR's push gate catches it; file what it finds. If a
+unlikely, and the nightly catches it, or the next PR's push gate that
+selects those crates; file what it finds. If a
 textual conflict stops the server rebase, resolve it locally (a registry
 row each side changed: keep both) and apply 2 or 3 by the same test.
 
@@ -1257,7 +1260,8 @@ Rules:
   If a rebase conflicts in `integrals/kernels/emitted.sha256`, run
   `devtools/emit-kernels.py --update-manifest` rather than hand-merging it.
 - Rebase onto origin/main right before you push: the push gate's tier 4
-  tests the rebased branch for a push touching the workspace.
+  tests your branch's crates and their dependents on that main, for a
+  push touching the workspace.
 - When you were given a card, push with its preset:
   `BUILD_JOBS=<J> CMAKE_PRESET=<preset> git -C <wt> push …`. The push gate's
   tier 4 otherwise takes `auto`, the least-loaded card, which may be your sibling's.

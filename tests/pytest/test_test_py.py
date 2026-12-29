@@ -329,9 +329,9 @@ def test_shallow_clone(repo: Path, tmp_path: Path) -> None:
     hooked = _clean_env(
         PRE_COMMIT="1", PRE_COMMIT_FROM_REF=parent, PRE_COMMIT_TO_REF="HEAD"
     )
-    assert gates.changed_files(hooked, clone) is None
-    # By hand it diffs against the clone's own origin/main: HEAD, so empty.
+    # Both diff against the clone's own origin/main: HEAD, so empty.
     assert gates.changed_files(_clean_env(), clone) == []
+    assert gates.changed_files(hooked, clone) == []
 
 
 def _with_origin_main(repo: Path) -> Path:

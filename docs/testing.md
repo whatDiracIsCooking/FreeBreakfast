@@ -507,7 +507,7 @@ being minutes. A `DIR` that is no directory is exit 2.
 
 | Gate | When | Runs | Budget |
 | --- | --- | --- | --- |
-| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart, for a single crate's selection; past it, a warning. A push that changes `core/gpu/` is exempt (below). A gate-set case the pushed range adds, past twice its bar, fails it ("Slow cases") |
+| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart, for a single crate's selection; past it, a warning. A push that changes `core/gpu/` is exempt (below). A gate-set case the push adds, past twice its bar, fails it ("Slow cases") |
 | CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set, once, on one Python), each a required check | a hosted runner's minutes |
 | `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459); then the other backend's compile (`cross-backend-check.sh`) | none; it has the night |
 
@@ -659,13 +659,49 @@ the link, unable to find `-lwwr_capi_runtime_api`, since no build script
 names the directory that holds it.
 "Selecting GPU tiers in cargo", below, has the rule.
 
-**The range rule.** The push gate tests the pushed range
-(`PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF`), not the tree, so a rebase's
-force-push tests the rebased combination: the three-dot range runs from the
-old head's merge base with the new one, so the commits main brought in are
-in it beside the branch's own, and tier 4 selects the crates either
-changed. The store, below, answers for those of them whose inputs already
-passed on this box.
+**The range rule.** The push gate selects over the pushed head's commits
+not on `origin/main`: the files of `origin/main...PRE_COMMIT_TO_REF`,
+`origin/main` fetched first. That is neither the tree nor the range
+pre-commit hands it (`PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF`), which for
+a rebase's force-push runs from the old head's base and so holds every
+commit of `main` the branch was rebased over. Whether tier 4 fires and
+which crates it selects both read this one range, and the gate prints it:
+`push: range origin/main...<sha>: the pushed head's commits not on
+origin/main`.
+
+A rebase's force-push still tests the rebased combination, because the
+branch's own crates and their reverse dependents, built on the new `main`,
+are every crate whose inputs differ from `main`'s:
+
+- `main` changed a crate one of the branch's depends on: the branch's
+  crate is selected, and builds and runs against it.
+- `main` changed a crate that depends on one of the branch's: it is a
+  reverse dependent, and selected.
+- `main` changed a crate outside the closure of the branch's crates in
+  both directions: no file of the branch is among its inputs (the store's
+  key, below, lists them), so it is what the push that merged it tested.
+- `main` changed a workspace file in no crate (`Cargo.lock`, the CMake
+  project, `data/`), or moved a submodule: the branch's crates build
+  against it, and every other crate is as `main` has it. The branch
+  changing such a file selects every crate.
+
+The graph and the path rules are read from the checkout, the rebased
+tree, so an edge `main` added is in them. What the rule gives up is the
+rerun of `main`'s own crates on every rebase: a pair of merges that broke
+`main` between them, neither rebased on the other, is found by the
+nightly or by the next push that selects those crates, not by the next
+unrelated force-push.
+
+Every push of a branch selects all of its commits not on `main`, so a
+second push selects the first one's crates again and the `tier4` status on
+a head speaks for the whole branch; the store, below, answers for the
+crates whose inputs did not move. A head stacked on another unmerged
+branch selects that branch's commits too. When `origin/main...` the head
+cannot be read (no such ref, a shallow clone, a branch that shares no
+commit with `main`, as `badges`), the gate selects over the pushed range,
+two dots where it has no merge base, and prints `push: cannot read
+origin/main...<sha>: range <range>, the pushed range`; when git can read
+neither, it tests in full.
 
 **The push gate skips a crate whose inputs already passed on this box**
 (#3615). Each selected crate has a key: a hash over every tracked file
@@ -771,9 +807,9 @@ devtools/test.py pr --all                    # every crate's tier 4
 devtools/test.py coverage --crate fb-recipes # line coverage, tier 4 over one crate
 ```
 
-- **`push` dispatches on the diff.** It reads the pushed range from
-  pre-commit's `PRE_COMMIT_FROM_REF...PRE_COMMIT_TO_REF` (by hand,
-  `origin/main...HEAD` and, when the tree is dirty, its staged, unstaged and
+- **`push` dispatches on the diff.** It reads the pushed head's commits
+  not on `origin/main`, `origin/main...PRE_COMMIT_TO_REF` ("Gates", the
+  range rule; by hand, `origin/main...HEAD` and, when the tree is dirty, its staged, unstaged and
   untracked non-ignored files, with a line saying so (#1502); a submodule is
   its own path, never the files in it), and runs tier 4 when a workspace
   path changed and nothing otherwise. The hook in `.pre-commit-config.yaml`
@@ -782,8 +818,9 @@ devtools/test.py coverage --crate fb-recipes # line coverage, tier 4 over one cr
   its local ref, and changes every file of that ref's tree, which `push`
   lists: a branch of the tree's runs tier 4, the nightly's one-file
   `badges` branch ("Coverage") nothing, and a ref it cannot read runs
-  tier 4. So does a range git cannot read under the hook (a shallow
-  clone), with a line saying so. By hand, a range it cannot read (no `origin/main`)
+  tier 4. So does a push with no range git can read under the hook
+  (neither `origin/main...` the head nor the pushed range, as in a
+  shallow clone with no `origin/main`), with a line saying so. By hand, a range it cannot read (no `origin/main`)
   exits 2 and names the fetch that fixes it.
 - **`pr` is push's tier 4 by hand**, over `origin/main...HEAD` and the
   uncommitted tree, so an edit can be checked on the card before its
@@ -2102,7 +2139,7 @@ it under the bar. The same factor holds on both cards, the gfx1200's
 slower clock inside it. Only a case the push adds can fail it:
 its function's name is on an added line of the diff of the push's
 commits not on origin/main (`origin/main...` the pushed head, fetched
-first; a rebase's tested range holds main's commits too), or its
+first, the range tier 4 is selected over: "Gates"), or its
 module's file is an added one. Each such
 case runs once more alone, still under the card's lock, and fails the
 push, `slow case FAILED`, only if it is over again; one under on its
@@ -2186,7 +2223,10 @@ decision is written down here:
 - **Representatives are the fallback, not the gate.** Where selection cannot
   place a change (a tool, a shared fixture, the kernel libraries' CMake
   project), the run is every crate's representatives, as today. Selection runs more, never
-  fewer.
+  fewer, than its diff can have broken. The diff the push gate selects
+  over is the pushed head's commits not on `origin/main` ("Gates", the
+  range rule): a rebase's force-push selects the branch's own crates and
+  their reverse dependents, not the crates `main` changed meanwhile.
 - **The claim is replayed before it is believed.** Per-case times are recorded
   from the first commit, to the metrics branch as the C++ gates record theirs,
   so that #988's replay can be repeated over this tree's merged PRs with the

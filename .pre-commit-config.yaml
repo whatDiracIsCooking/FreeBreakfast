@@ -10,7 +10,7 @@
 #           --no-verify commit is still caught. Clippy is not here: it
 #           builds, and CI's `cargo-lint` holds it on every member.
 #   push:   the one GPU gate, devtools/test.py push: tier 4 alone. It reads
-#           the pushed range itself and runs when a workspace path changed.
+#           the pushed commits itself and runs when a workspace path changed.
 #           Tiers 1 to 3 and pytest are CI's (`link-free`, `test`).
 #
 # No formatter or linter REWRITES a file from a hook: none passes --fix or
@@ -222,9 +222,10 @@ repos:
   # The push gate. `stages: [pre-push]` means it runs at `git push`, not on
   # commit. It always runs and decides for itself what to test: pre-commit
   # exports the pushed range as PRE_COMMIT_FROM_REF/PRE_COMMIT_TO_REF, and
-  # test.py diffs it, so the dispatch -- tier 4 on a workspace path, nothing
+  # test.py diffs the pushed head against origin/main (the pushed range
+  # where it cannot), so the dispatch -- tier 4 on a workspace path, nothing
   # on any other push -- lives in one place, and a rebase's force-push tests
-  # the rebased combination. A `files:` filter here would be a second copy of
+  # the branch's own crates on the new main. A `files:` filter here would be a second copy of
   # it, and pass_filenames would let pre-commit split a long file list over
   # several runs of the gate. Tier 4 SKIPS itself -- not the push -- when
   # cargo or cmake is absent, so a host-side push is not forced onto

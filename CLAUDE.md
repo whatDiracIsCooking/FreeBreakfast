@@ -327,8 +327,10 @@ it, over the whole tree, so a `--no-verify` commit is still caught.
   crates. A device case is `#[ignore = "tier 4: needs a GPU"]`: it runs
   only when wwr sees a device, and the gate prints every case that did
   not run, with its reason (`docs/testing.md` "Selecting GPU tiers in
-  cargo"). It tests the pushed range, so a rebase's force-push tests the
-  rebased combination. After its result line it posts a `tier4` commit
+  cargo"). It selects over the pushed head's commits not on `origin/main`
+  (fetched first), so a rebase's force-push tests the rebased combination
+  by the branch's own crates and their reverse dependents, not the crates
+  `main` changed meanwhile (`docs/testing.md` "Gates", the range rule). After its result line it posts a `tier4` commit
   status on the pushed head (`success`, or `failure`; its description the
   card, crates, counts and seconds), so a PR shows whether the gate ran;
   a post it cannot make is a line, never its verdict, and
