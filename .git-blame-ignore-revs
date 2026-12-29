@@ -24,3 +24,6 @@ d5bb6e3d8b9da75caa797237fc17d397a8357386
 
 # `unreachable_pub`'s machine-applied fix (pub to pub(crate))
 ccaa3e13439ea1b5ed5162a7a797675dee1962b0
+
+# imports grouped std, external, crate and one `use` per module: the reformat
+51de159e92eff1450ba06e8912d87a5bbbb75c59

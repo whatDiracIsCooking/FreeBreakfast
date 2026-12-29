@@ -444,7 +444,7 @@ step.
   `requests` are public for the same reason, a doc test or a test
   outside asking what an `Option` on `Config` answered by being there.
 - **The table sits beside the step**, in the step's file, or where that
-  file is at its length's ceiling (`doc_check/tests/step_file_length.rs`)
+  file is at its length's ceiling (`doc_check/tests/source_length.rs`)
   in the module its family shares: `[hessian]` in `hessian/mod.rs`, `[gradient]`,
   every `Gradient<M>`'s `Options`, in `gradient/mod.rs`,
   `[cubic]` in `cubes.rs`; or, where the step's file has no such module
@@ -883,7 +883,7 @@ probe step sits in the test module of the step it tests.
 **A step file is at most 400 lines**, its in-file test module not
 counted, and the computation a longer one would hold moves to its
 method's crate. The check is a ratchet
-(`doc_check/tests/step_file_length.rs`): each file over the cap is listed
+(`doc_check/tests/source_length.rs`): each file over the cap is listed
 with its length as its ceiling, which may shrink and not grow; a new file
 has the cap from birth. A wrapper that cannot get under 400 is the case
 to raise the number with.
