@@ -12,3 +12,6 @@
 
 # Reformat the tree with clang-format 20.1.8 and ruff format
 d5bb6e3d8b9da75caa797237fc17d397a8357386
+
+# ruff: the wider set's fixes over every tracked .py, tool-made (#7293)
+f032ecd40a472efe45f7f03aabbef1c2c93600cb
