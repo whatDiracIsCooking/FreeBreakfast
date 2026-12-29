@@ -2285,18 +2285,43 @@ def retime(case: dict, devices: int, env: dict[str, str], log: Path) -> float | 
     return None
 
 
+def compiler_drift(tree: Path) -> str:
+    """What lib.sh's build_tree_compiler_drift prints of the build tree
+    `tree`: `<old> -> <new>`, or nothing where its compiler is unchanged."""
+    return subprocess.run(
+        [
+            *("bash", "-c", '. "$1" && build_tree_compiler_drift "$2"', "_"),
+            *(str(REPO_ROOT / "devtools" / "lib.sh"), str(tree)),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+
+
 def build_library(
     tag: str, backend: str, jobs: str, log: Path, preset: str | None = None
 ) -> int:
     """The root CMake project built for `backend` (build-<backend>), or by
     the CMake preset `preset` into build-<preset> (the ASan leg's
     cuda-asan), configured first where it has no cache; the output to
-    `log`."""
+    `log`. A tree a compiler since changed configured (lib.sh's
+    build_tree_compiler_drift) is configured afresh and cleaned: ninja does
+    not track the compiler, and one clang's module files are errors to
+    another (#1571)."""
     preset = preset or backend
     build = REPO_ROOT / f"build-{preset}"
     steps = [["cmake", "--build", "--preset", preset] + (["-j", jobs] if jobs else [])]
     if not (build / "CMakeCache.txt").is_file():
         steps.insert(0, ["cmake", "--preset", preset])
+    elif drift := compiler_drift(build):
+        say(f"{tag}:   compiler changed ({drift}); build-{preset} is rebuilt", log=log)
+        steps = [
+            ["cmake", "--preset", preset, "--fresh"],
+            ["cmake", "--build", "--preset", preset, "--target", "clean"],
+            *steps,
+        ]
     for cmd in steps:
         # run_captured: inside a weekly leg, held to its deadline.
         rc, _ = run_captured(cmd, None, log, f"--- tier 4: {' '.join(cmd)} ---")
@@ -4514,8 +4539,10 @@ def asan_device_probe(build: Path = ASAN_BUILD) -> tuple[int, str]:
     """device_probe over the sanitized library: Python is not instrumented,
     so clang's ASan runtime is preloaded for the library's __asan_*
     symbols, leak detection off (the interpreter's own exit is no finding)."""
+    # Named without the architecture in LLVM's own releases, the image's
+    # (docker/Dockerfile.base), whose runtimes are in a directory per target.
     runtime = subprocess.run(
-        ["clang++", "-print-file-name=libclang_rt.asan-x86_64.so"],
+        ["clang++", "-print-file-name=libclang_rt.asan.so"],
         capture_output=True,
         text=True,
         check=False,

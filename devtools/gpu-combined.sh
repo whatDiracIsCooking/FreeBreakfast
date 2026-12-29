@@ -43,7 +43,7 @@
 # Versions are the image's (docker/Dockerfile.*): bump RUST_VERSION with
 # Dockerfile.base's. The ROCm here stays at 7.2.4, the release this
 # package subset is known to install from; the image's is a different
-# packaging (docker/Dockerfile.base, "LLVM_VERSION AND ROCM_VERSION ARE ONE
+# packaging (docker/Dockerfile.base, "LLVM_RELEASE AND ROCM_VERSION ARE ONE
 # DECISION") and nothing here is compiled by the image's clang.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive

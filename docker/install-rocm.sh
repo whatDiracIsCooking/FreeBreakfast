@@ -13,7 +13,7 @@
 # namespace and prefix. The pin is on TheRock, and the legacy branch is what
 # still builds an image for anything <= 7.2.4 -- which is not idle: clang <= 22
 # can only be paired with a ROCm from that side (docker/Dockerfile.base,
-# "LLVM_VERSION AND ROCM_VERSION ARE ONE DECISION"), so the legacy branch is
+# "LLVM_RELEASE AND ROCM_VERSION ARE ONE DECISION"), so the legacy branch is
 # how you build a pre-23 toolchain image at all.
 #
 # THIS FILE IS A PORT OF WarpWraps' docker/install-rocm.sh, and the measurements

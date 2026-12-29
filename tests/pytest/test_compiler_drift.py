@@ -8,14 +8,23 @@ CMake or clang.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
 _LIB = _ROOT / "devtools" / "lib.sh"
+
+_SPEC = importlib.util.spec_from_file_location(
+    "devtools_test_py_for_drift", _ROOT / "devtools" / "test.py"
+)
+gates = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = gates
+_SPEC.loader.exec_module(gates)
 
 
 def _env(**extra: str) -> dict[str, str]:
@@ -156,6 +165,36 @@ def test_cross_backend_check_reconfigures_a_drifted_tree_fresh(
     line = f"cross-backend-check: compiler changed ({cxx} 20.1.8 -> {cxx} 23.1.6)"
     assert (line in proc.stdout) == stale
     assert proc.stdout.count("reconfiguring with --fresh") == stale
+    # --fresh keeps the old compiler's module files; the clean does not.
+    cleans = [c for c in calls.read_text().splitlines() if "--target clean" in c]
+    assert len(cleans) == stale
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_tier4_rebuilds_a_drifted_tree_from_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stale: bool
+) -> None:
+    """build_library over a configured build-hip whose compiler reports the
+    version it was configured by: its libc++ manifest gone, as a release bump
+    leaves it (#1571), or still there."""
+    cxx = _compiler(tmp_path, "23.1.8")
+    manifest = tmp_path / "llvm-23.1.8" / "lib" / "libc++.modules.json"
+    if not stale:
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("{}")
+    tree = _tree(tmp_path, cxx, "23.1.8", str(manifest))
+    drift = gates.compiler_drift(tree)
+    assert (str(manifest) in drift) == stale and bool(drift) == stale
+
+    tree.rename(tmp_path / "build-hip")
+    ran: list[list[str]] = []
+    monkeypatch.setattr(gates, "compiler_drift", lambda _tree: drift)
+    monkeypatch.setattr(gates, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gates, "run_captured", lambda c, *_a: ran.append(c) or (0, []))
+    assert gates.build_library("t", "hip", "", tmp_path / "log") == 0
+    build = ["cmake", "--build", "--preset", "hip"]
+    fresh = [["cmake", "--preset", "hip", "--fresh"], [*build, "--target", "clean"]]
+    assert ran == [*(fresh if stale else []), build]
 
 
 # --- doctor ----------------------------------------------------------------------
