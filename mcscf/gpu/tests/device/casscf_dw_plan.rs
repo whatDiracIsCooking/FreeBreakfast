@@ -377,7 +377,7 @@ fn least(s: &Shared, gpus: usize) -> (usize, usize) {
 
 /// What [`ZS`] read back: the roots at the committed orbitals and every
 /// root's response, `casscf_response`'s with dynamic weights.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Got {
     /// The roots' energies, and the weights the function sets from them.
     pub(crate) energies: Vec<f64>,
@@ -3008,11 +3008,11 @@ pub(crate) enum Thirds {
 }
 
 /// [`thirds_at`] at `dw_casscf_cubic.json`'s point at β = 10 over
-/// coordinate 2, the carbon's z, at [`Thirds::All`], built once for the
-/// binary: the plan the dynamic cubic's cases share.
-pub(crate) fn one_coordinate() -> &'static Plan<Run> {
-    static PLAN: OnceLock<Plan<Run>> = OnceLock::new();
-    PLAN.get_or_init(|| {
+/// coordinate 2, the carbon's z, at [`Thirds::All`], run once for the
+/// binary and kept on the host: the plan the dynamic cubic's cases share.
+pub(crate) fn one_coordinate() -> &'static Kept {
+    static KEPT: OnceLock<Kept> = OnceLock::new();
+    KEPT.get_or_init(|| {
         let start = Instant::now();
         let plan = thirds_at(
             "dw_casscf_derivatives.json",
@@ -3021,7 +3021,7 @@ pub(crate) fn one_coordinate() -> &'static Plan<Run> {
             (&[2], Thirds::All),
         );
         println!("the shared plan in {:.2} s", start.elapsed().as_secs_f64());
-        plan
+        Kept::of(plan)
     })
 }
 
@@ -3343,15 +3343,192 @@ pub(crate) struct Scalars {
     pub(crate) a_xy: Vec<f64>,
 }
 
-/// [`Scalars`] of `plan`'s roots.
-pub(crate) fn scalars(plan: &Plan<Run>) -> Scalars {
-    let s = &plan.bus().shared;
-    let (z, zx) = (&plan.output(ZS).got, plan.output(ZxS));
+/// A group's e2, e1 and e0 ([`RootCubic`]'s) and each one's seconds.
+pub(crate) struct Groups {
+    pub(crate) got: [Vec<f64>; 3],
+    pub(crate) seconds: [f64; 3],
+}
+
+/// A run's host side: what the dynamic cubic's cases read of it, the plan
+/// and its device memory dropped. A step the plan did not run is `None`,
+/// and its roots' bodies and paths empty.
+pub(crate) struct Kept {
+    pub(crate) shared: Shared,
+    pub(crate) z: Got,
+    pub(crate) body: Body,
+    pub(crate) cp: Cp,
+    zx: Option<Zx>,
+    /// [`gradients_through_lambda`]'s first.
+    through: Vec<Vec<f64>>,
+    /// [`RootBodyS`]' bodies, root s's without z at `2 s` and with it at
+    /// `2 s + 1`, and [`RootPathS`]' terms a root.
+    pub(crate) root_bodies: Vec<Body>,
+    pub(crate) root_paths: Vec<[Vec<f64>; 4]>,
+    /// [`RootCubicS`]' at each root.
+    root_cubics: [Option<Groups>; 2],
+    /// [`RootThirdS`]' runs, root s's by `k3` at `s` and by `k3_averaged`
+    /// at `2 + s`.
+    root_thirds: [Option<RootThird>; 4],
+    pub(crate) z_cubic: Option<Groups>,
+    /// [`ZThirdS`]' e3 and seconds.
+    pub(crate) z_third: Option<(Vec<f64>, [f64; 2])>,
+    /// [`ERhoS`]' ρ, groups and seconds.
+    pub(crate) e_rho: Option<(Vec<f64>, [Vec<f64>; 3], f64)>,
+}
+
+/// `read` of `step`'s `Output`, where `plan` ran the step.
+fn ran<S: Step<Run>, T>(
+    plan: &Plan<Run>,
+    step: S,
+    read: impl FnOnce(&S::Output) -> T,
+) -> Option<T> {
+    let planned = plan.edges().iter().any(|(name, _)| *name == S::NAME);
+    planned.then(|| read(&plan.output(step)))
+}
+
+impl Body {
+    /// The host arrays, copied.
+    fn host(&self) -> Body {
+        Body {
+            stacks: self.stacks.clone(),
+            hamiltonian: self.hamiltonian.clone(),
+            roots: self.roots.clone(),
+            z_g_x: self.z_g_x.clone(),
+            energy_x: self.energy_x.clone(),
+            field_connection: self.field_connection.clone(),
+            pieces: self.pieces.clone(),
+            w_pq: self.w_pq.clone(),
+            densities: self.densities.clone(),
+            spans: None,
+        }
+    }
+}
+
+impl Kept {
+    /// # Panics
+    /// If the bus outlives `plan`.
+    pub(crate) fn of(plan: Plan<Run>) -> Kept {
+        let (through, _) = gradients_through_lambda(&plan);
+        let z = plan.output(ZS).got.clone();
+        let body = plan.output(BodyS).host();
+        let cp = {
+            let cp = plan.output(CpS);
+            Cp {
+                lambda: cp.lambda.clone(),
+                response: cp.response.clone(),
+                field: cp.field.clone(),
+                field_terms: cp.field_terms.clone(),
+                terms: cp.terms.clone(),
+                products: cp.products.clone(),
+                residuals: cp.residuals.clone(),
+                g_lambda: cp.g_lambda.clone(),
+                d_a: cp.d_a.clone(),
+                rho: cp.rho,
+                spans: None,
+            }
+        };
+        let zx = ran(&plan, ZxS, |zx| Zx {
+            b: zx.b.clone(),
+            zx: zx.zx.clone(),
+            block: zx.block.clone(),
+            scalars: zx.scalars.clone(),
+            products: zx.products.clone(),
+            residuals: zx.residuals.clone(),
+            rho: zx.rho,
+            spans: None,
+        });
+        let root_bodies = [
+            ran(&plan, RootBodyS::<0>, |run| run.body.host()),
+            ran(&plan, RootBodyS::<1>, |run| run.body.host()),
+            ran(&plan, RootBodyS::<2>, |run| run.body.host()),
+            ran(&plan, RootBodyS::<3>, |run| run.body.host()),
+            ran(&plan, RootBodyS::<4>, |run| run.body.host()),
+            ran(&plan, RootBodyS::<5>, |run| run.body.host()),
+        ];
+        let root_paths = [
+            ran(&plan, RootPathS::<0, 1>, |path| path.terms.clone()),
+            ran(&plan, RootPathS::<1, 3>, |path| path.terms.clone()),
+            ran(&plan, RootPathS::<2, 5>, |path| path.terms.clone()),
+        ];
+        let groups = |cubic: &RootCubic| Groups {
+            got: cubic.got.clone(),
+            seconds: cubic.seconds,
+        };
+        let third = |third: &RootThird| RootThird {
+            e3: third.e3.clone(),
+            seconds: third.seconds,
+            spans: None,
+        };
+        let root_cubics = [
+            ran(&plan, RootCubicS::<BODY_ROOT>, groups),
+            ran(&plan, RootCubicS::<AVERAGED_ROOT>, groups),
+        ];
+        let root_thirds = [
+            ran(&plan, RootThirdS::<0, false>, third),
+            ran(&plan, RootThirdS::<1, false>, third),
+            ran(&plan, RootThirdS::<0, true>, third),
+            ran(&plan, RootThirdS::<1, true>, third),
+        ];
+        let z_cubic = ran(&plan, ZCubicS, groups);
+        let z_third = ran(&plan, ZThirdS, |third| (third.e3.clone(), third.seconds));
+        let e_rho = ran(&plan, ERhoS, |e| (e.rho.clone(), e.got.clone(), e.seconds));
+        let bus = Arc::clone(plan.bus());
+        drop(plan);
+        let run = Arc::into_inner(bus).expect("the plan held the bus's other counts");
+        Kept {
+            shared: run.shared,
+            z,
+            body,
+            cp,
+            zx,
+            through,
+            root_bodies: root_bodies.into_iter().flatten().collect(),
+            root_paths: root_paths.into_iter().flatten().collect(),
+            root_cubics,
+            root_thirds,
+            z_cubic,
+            z_third,
+            e_rho,
+        }
+    }
+
+    /// [`RootThirdS`]' run at root `root`, by `k3_averaged` with
+    /// `averaged`.
+    ///
+    /// # Panics
+    /// If the plan did not run it.
+    pub(crate) fn root_third(&self, root: usize, averaged: bool) -> &RootThird {
+        let third = &self.root_thirds[root + 2 * usize::from(averaged)];
+        third.as_ref().expect("the plan ran the root's k = 3")
+    }
+
+    /// [`RootCubicS`]' run at root `root`.
+    ///
+    /// # Panics
+    /// If the plan did not run it.
+    pub(crate) fn root_cubic(&self, root: usize) -> &Groups {
+        let cubic = &self.root_cubics[root];
+        cubic.as_ref().expect("the plan ran the root's groups")
+    }
+
+    /// [`ZxS`]' run.
+    ///
+    /// # Panics
+    /// If the plan did not run it.
+    pub(crate) fn zx(&self) -> &Zx {
+        self.zx.as_ref().expect("the plan ran the cubic's response")
+    }
+}
+
+/// [`Scalars`] of `kept`'s roots.
+pub(crate) fn scalars(kept: &Kept) -> Scalars {
+    let s = &kept.shared;
+    let (z, zx) = (&kept.z, kept.zx());
     let (n3, r, count) = (3 * s.n_atom(), s.roots(), s.count());
     let x2 = n3 * n3;
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let zero = vec![0.0; x2];
-    let (bodies, paths) = (root_bodies(plan), root_paths(plan));
+    let (bodies, paths) = (&kept.root_bodies, &kept.root_paths);
     let (mut energy_xy, mut a_xy, mut a_x) =
         (vec![0.0; r * x2], vec![0.0; r * x2], vec![0.0; r * n3]);
     let z_o = &z.mixes[BODY_ROOT].1[0];
@@ -3359,12 +3536,12 @@ pub(crate) fn scalars(plan: &Plan<Run>) -> Scalars {
     for root in 0..r {
         let g_s = &z.gradients[root * count..][..count];
         a[root] = dot(z_o, g_s);
-        let e0 = hessian(plan, &bodies[2 * root].body, &zero);
-        let ez = hessian(plan, &bodies[2 * root + 1].body, &zero);
+        let e0 = s.hessian(&bodies[2 * root], &zero);
+        let ez = s.hessian(&bodies[2 * root + 1], &zero);
         let zx_g: Vec<f64> = (0..n3)
             .map(|x| dot(&zx.zx[0][x * count..][..count], g_s))
             .collect();
-        let [g, lxl, third, square] = &paths[root].terms;
+        let [g, lxl, third, square] = &paths[root];
         path_hessian(
             root,
             (&e0, &ez),
@@ -3373,7 +3550,7 @@ pub(crate) fn scalars(plan: &Plan<Run>) -> Scalars {
             [&mut energy_xy, &mut a_xy, &mut a_x],
         );
     }
-    let (through, _) = gradients_through_lambda(plan);
+    let through = &kept.through;
     let energy_x = (0..r * n3).map(|at| through[at % r][at / r]).collect();
     Scalars {
         energy_x,
@@ -3416,27 +3593,34 @@ pub(crate) fn root_paths(plan: &Plan<Run>) -> Vec<Read<'_, RootPath>> {
 /// squared, symmetrized: `fb_mcscf::df_hessian::total` over
 /// [`whole_terms`]' host terms at the body's D, W and W_PQ.
 pub(crate) fn hessian(plan: &Plan<Run>, body: &Body, response: &[f64]) -> Vec<f64> {
-    let s = &plan.bus().shared;
-    let (n, n3) = (s.dims.n_ao, 3 * s.n_atom());
-    let x2 = n3 * n3;
-    let mut host = vec![0.0; 5 * x2];
-    {
-        let mut terms = host.chunks_exact_mut(x2);
-        let terms = std::array::from_fn(|_| terms.next().expect("a term"));
-        let (d, w) = body.densities.split_at(n * n);
-        whole_terms(
-            (&s.basis, &s.aux, &s.molecule),
-            &s.pool,
-            (d, w),
-            &[&body.w_pq],
-            terms,
-        );
+    plan.bus().shared.hessian(body, response)
+}
+
+impl Shared {
+    /// [`hessian`] at the plan's point.
+    pub(crate) fn hessian(&self, body: &Body, response: &[f64]) -> Vec<f64> {
+        let s = self;
+        let (n, n3) = (s.dims.n_ao, 3 * s.n_atom());
+        let x2 = n3 * n3;
+        let mut host = vec![0.0; 5 * x2];
+        {
+            let mut terms = host.chunks_exact_mut(x2);
+            let terms = std::array::from_fn(|_| terms.next().expect("a term"));
+            let (d, w) = body.densities.split_at(n * n);
+            whole_terms(
+                (&s.basis, &s.aux, &s.molecule),
+                &s.pool,
+                (d, w),
+                &[&body.w_pq],
+                terms,
+            );
+        }
+        let mut host = host.chunks_exact(x2);
+        let host = std::array::from_fn(|_| host.next().expect("a term"));
+        let mut pieces = body.pieces.chunks_exact(x2);
+        let pieces = std::array::from_fn(|_| pieces.next().expect("a piece"));
+        let mut sum = vec![0.0; x2];
+        let _ = total(n3, host, pieces, (response, &[]), &mut sum, None);
+        sum
     }
-    let mut host = host.chunks_exact(x2);
-    let host = std::array::from_fn(|_| host.next().expect("a term"));
-    let mut pieces = body.pieces.chunks_exact(x2);
-    let pieces = std::array::from_fn(|_| pieces.next().expect("a piece"));
-    let mut sum = vec![0.0; x2];
-    let _ = total(n3, host, pieces, (response, &[]), &mut sum, None);
-    sum
 }

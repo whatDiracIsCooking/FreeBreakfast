@@ -37,15 +37,14 @@ use std::time::Instant;
 
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
-use fb_core_gpu::flow::Plan;
 use fb_mcscf::cubic::dynamic::{Roots, products};
 use fb_mcscf::df_cubic::dynamic;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use serde_json::Value;
 
 use crate::casscf_dw_plan::{
-    AVERAGED_ROOT, BODY_ROOT, CpS, RootCubicS, RootThirdS, Run, Scalars, TOLERANCE, Thirds,
-    ZCubicS, ZS, ZThirdS, ZxS, case_of, one_coordinate, paths_at, scalars, thirds_at,
+    AVERAGED_ROOT, BODY_ROOT, Kept, Scalars, TOLERANCE, Thirds, case_of, one_coordinate, paths_at,
+    scalars, thirds_at,
 };
 
 /// The harness.
@@ -86,15 +85,15 @@ fn array(h: &Value, key: &str) -> (Vec<f64>, f64) {
 }
 
 /// The columns' residuals, each under [`TOLERANCE`].
-fn converged(plan: &Plan<Run>) {
-    let residual = max_abs(&plan.output(CpS).residuals).max(max_abs(&plan.output(ZxS).residuals));
+fn converged(kept: &Kept) {
+    let residual = max_abs(&kept.cp.residuals).max(max_abs(&kept.zx().residuals));
     assert!(residual <= TOLERANCE, "a column's residual {residual:.3e}");
 }
 
-/// The products from `plan`'s scalars against the harness `h`.
-fn products_match(plan: &Plan<Run>, h: &Value) {
-    let s = &plan.bus().shared;
-    let (z, got) = (&plan.output(ZS).got, scalars(plan));
+/// The products from `kept`'s scalars against the harness `h`.
+fn products_match(kept: &Kept, h: &Value) {
+    let s = &kept.shared;
+    let (z, got) = (&kept.z, scalars(kept));
     let Scalars {
         energy_x,
         energy_xy,
@@ -144,10 +143,10 @@ fn the_products_match_the_harness_in_the_shared_plan() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    let plan = one_coordinate();
-    let (_, h) = case_of(HARNESS, plan.bus().shared.beta);
-    converged(plan);
-    products_match(plan, &h);
+    let kept = one_coordinate();
+    let (_, h) = case_of(HARNESS, kept.shared.beta);
+    converged(kept);
+    products_match(kept, &h);
 }
 
 /// Slow ("Slow cases"): the gate checks the products in the shared plan.
@@ -161,8 +160,9 @@ fn the_products_match_the_harness_at_beta_10() {
     let start = Instant::now();
     let plan = paths_at("dw_casscf_derivatives.json", 10.0, ("sto-3g", HARNESS));
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
-    converged(&plan);
-    products_match(&plan, &h);
+    let kept = Kept::of(plan);
+    converged(&kept);
+    products_match(&kept, &h);
 }
 
 /// Eq. dw's total at `beta` over every coordinate against the harness's
@@ -178,28 +178,23 @@ fn the_total_matches_the_harness(beta: f64) {
         (&coordinates, Thirds::Whole),
     );
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
-    converged(&plan);
-    products_match(&plan, &h);
+    let kept = Kept::of(plan);
+    converged(&kept);
+    products_match(&kept, &h);
 
     let sum = |e3: &[f64], groups: &[Vec<f64>; 3]| -> Vec<f64> {
         (0..e3.len())
             .map(|at| e3[at] + groups.iter().map(|e| e[at]).sum::<f64>())
             .collect()
     };
-    let term = sum(&plan.output(ZThirdS).e3, &plan.output(ZCubicS).got);
-    let thirds = [
-        sum(
-            &plan.output(RootThirdS::<BODY_ROOT, false>).e3,
-            &plan.output(RootCubicS::<BODY_ROOT>).got,
-        ),
-        sum(
-            &plan.output(RootThirdS::<AVERAGED_ROOT, false>).e3,
-            &plan.output(RootCubicS::<AVERAGED_ROOT>).got,
-        ),
-    ];
-    let got = scalars(&plan);
+    let (e3, _) = kept.z_third.as_ref().expect("the plan ran root I's k = 3");
+    let groups = kept.z_cubic.as_ref().expect("the plan ran root I's groups");
+    let term = sum(e3, &groups.got);
+    let thirds = [BODY_ROOT, AVERAGED_ROOT]
+        .map(|root| sum(&kept.root_third(root, false).e3, &kept.root_cubic(root).got));
+    let got = scalars(&kept);
     let roots = Roots {
-        energies: &plan.output(ZS).got.energies,
+        energies: &kept.z.energies,
         energy_x: &got.energy_x,
         energy_xy: &got.energy_xy,
         a: &got.a,
