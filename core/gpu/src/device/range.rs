@@ -15,8 +15,9 @@ thread_local! {
     static DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
-/// A profiler range on this thread, open from [`Range::push`] to its drop:
-/// with the crate's `tx` feature, a `wwr_tx_range_push` of its name and
+/// A profiler range on this thread, open from [`Range::push`] to its drop.
+///
+/// With the crate's `tx` feature, a `wwr_tx_range_push` of its name and
 /// the matching `wwr_tx_range_pop`, the device view of a scope under a
 /// profiler; without it, zero-sized, and both calls compile away. A
 /// [`scope!`](crate::scope) holds one; nothing else need.

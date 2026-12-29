@@ -54,10 +54,12 @@ impl<D> Schedule<D> {
     }
 }
 
-/// The round-robin tournament over `n_occ` orbitals (`m - 1` rounds of
+/// The round-robin tournament over `n_occ` orbitals, written into `host`
+/// and uploaded into the head of `dev` on `stream`.
+///
+/// It is `m - 1` rounds of
 /// `m / 2` disjoint pairs, `m` the count padded to even, the padding index
-/// `n_occ` sitting out) written into `host` and uploaded into the head of
-/// `dev` on `stream`; the [`Schedule`] keeps `dev`, and the upload's
+/// `n_occ` sitting out. The [`Schedule`] keeps `dev`, and the upload's
 /// [`Pending`] holds `host` until its wait.
 ///
 /// # Errors
@@ -93,7 +95,9 @@ where
 
 /// The symmetrized Mulliken populations `Q^A_ij` of the `n_occ` columns of
 /// `c` (leading dimension `ld`) and `w = S C` into `pops`, atom-fastest
-/// ([`fb_pm_populations`]), on `stream`. Atom `A` owns the AOs from
+/// ([`fb_pm_populations`]), on `stream`.
+///
+/// Atom `A` owns the AOs from
 /// `offsets[A]` up to `offsets[A + 1]`: `offsets` is checked here, then
 /// uploaded into the head of `offsets_dev` just before the launch; the
 /// upload's [`Pending`] holds it until its wait.
@@ -188,13 +192,14 @@ pub struct Angles<'a, C, S, P> {
     pub partner: &'a mut P,
 }
 
-/// One Pipek-Mezey sweep on `stream`: each of the schedule's rounds is the
+/// One Pipek-Mezey sweep on `stream`, its result left in `pops` and `u`.
+///
+/// Each of the schedule's rounds is the
 /// round's angles ([`fb_pm_pair_angles`], a pair that gains no more than
 /// `gain_threshold` left alone), `Q ← Rᵀ Q R`
 /// ([`fb_pm_rotate_populations`]) and `U ← U R` ([`fb_pm_rotate_columns`]),
 /// each out of place between the carried slice and its pong. The rounds
-/// are odd in number, so the last lands in the pongs and is copied back:
-/// `pops` and `u` hold the sweep's result.
+/// are odd in number, so the last lands in the pongs and is copied back.
 ///
 /// # Errors
 /// A launch's failure, or a copy's.

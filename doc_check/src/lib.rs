@@ -114,9 +114,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// `source` with every comment and every string and character literal
-/// blanked to spaces, newlines kept, so a byte offset or a line number in
-/// the result is the same in `source`. What is left is the code a keyword
-/// search should see.
+/// blanked to spaces, newlines kept.
+///
+/// A byte offset or a line number in
+/// the result is therefore the same in `source`. What is left is the code
+/// a keyword search should see.
 ///
 /// A raw string's hashes are honoured; a lifetime is code, since it has no
 /// closing quote.
@@ -223,12 +225,13 @@ pub enum Comments {
     Python,
 }
 
-/// The lines of `source`'s comments, each its line number from 1 and its
-/// text after the marker (`//`, `///`, `//!`, `#`, a block comment's
-/// leading `*`), a comment behind code among them. A fenced block is
-/// code and not returned: a line opening with ```` ``` ```` or `~~~` opens or closes
-/// one, and it also ends at the first line that is no comment, as
-/// rustdoc's does.
+/// The lines of `source`'s comments, each with its line number from 1.
+///
+/// A line's text is what follows the marker (`//`, `///`, `//!`, `#`, a
+/// block comment's leading `*`), a comment behind code among them. A
+/// fenced block is code and not returned: a line opening with ```` ``` ````
+/// or `~~~` opens or closes one, and it also ends at the first line that is
+/// no comment, as rustdoc's does.
 #[must_use]
 pub fn comment_lines(source: &str, syntax: Comments) -> Vec<(usize, &str)> {
     let spans = match syntax {
@@ -523,12 +526,15 @@ pub fn workspace_members() -> Vec<PathBuf> {
     members
 }
 
-/// The top-level directories the workspace shares with the Python tooling:
-/// a member under one owns its own directory alone, not the whole of it.
+/// The top-level directories the workspace shares with the Python tooling.
+///
+/// A member under one owns its own directory alone, not the whole of it.
 /// `devtools/test.py`'s `workspace_dirs` reads the members the same way.
 pub const SHARED_TOP_DIRS: [&str; 1] = ["tools"];
 
-/// The workspace's own directories under [`workspace_root`], sorted: each
+/// The workspace's own directories under [`workspace_root`], sorted.
+///
+/// They are each
 /// member's module directory, the first component of its path (a module's
 /// kernels and its `-sys` crate sit side by side under it), or the member's
 /// own directory under one of [`SHARED_TOP_DIRS`]. The root also holds the
@@ -602,7 +608,9 @@ pub fn split_doc(name: &str) -> Vec<(String, String)> {
 }
 
 /// Every file at or under `path` whose extension is one of `extensions`,
-/// ASCII case ignored, into `out`: `path` itself when it is such a file,
+/// ASCII case ignored, into `out`.
+///
+/// That is `path` itself when it is such a file,
 /// else each one in the directories below it, with `target/`, the CMake
 /// build trees (`build-*/`) and hidden directories excluded. A `path` that
 /// does not exist adds nothing.
@@ -633,7 +641,9 @@ pub fn files_under(path: &Path, extensions: &[&str], out: &mut BTreeSet<PathBuf>
 }
 
 /// The offset in `code` of the bracket that closes one opened before
-/// `from`: the first `)`, `]` or `}` at or after `from` that no bracket
+/// `from`.
+///
+/// It is the first `)`, `]` or `}` at or after `from` that no bracket
 /// opened at or after `from` closes, the three kinds counted alike. With
 /// `from` just past an opening bracket, it is that bracket's match; with
 /// `from` inside a block, the end of the innermost bracket around it.
@@ -683,7 +693,9 @@ pub fn is_test_path(path: &str) -> bool {
 }
 
 /// The byte spans of the test modules of one source's code
-/// ([`code_only`]): each `mod` with a body under a `cfg` that names `test`
+/// ([`code_only`]).
+///
+/// A test module is each `mod` with a body under a `cfg` that names `test`
 /// and does not negate it, from that attribute's `#` to one past the
 /// module's `}`; or the whole of `code` under an inner `#![cfg(test)]`.
 #[must_use]

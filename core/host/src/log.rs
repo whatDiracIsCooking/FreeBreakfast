@@ -407,7 +407,9 @@ extern "C" fn flush_at_exit() {
 }
 
 /// Install the logger at level info, and the panic hook, if they are not
-/// installed yet. Every other function here does this too; a binary calls
+/// installed yet.
+///
+/// Every other function here does this too; a binary calls
 /// it first thing, so a panic anywhere in it is logged at critical.
 pub fn init() {
     installed();
@@ -431,7 +433,9 @@ pub fn flush() {
     ::log::Log::flush(installed());
 }
 
-/// Write `args` at `level`, located at `location`: the C++ level functions'
+/// Write `args` at `level`, located at `location`.
+///
+/// The C++ level functions'
 /// explicit-location form, for a location already held (an error's origin,
 /// a wrapper's construction site). Filtered by [`set_level`] like any line.
 pub fn log_at(level: LogLevel, location: &Location<'_>, args: fmt::Arguments<'_>) {
@@ -487,8 +491,10 @@ pub fn reset_warning_count() {
     installed().warnings.store(0, Ordering::Relaxed);
 }
 
-/// Error lines written so far this process: a failed destroy or free each
-/// (`docs/diagnostics.md`, "`Drop` cannot fail"), and the boundary's line
+/// Error lines written so far this process.
+///
+/// A failed destroy or free writes one each
+/// (`docs/diagnostics.md`, "`Drop` cannot fail"), and the boundary its line
 /// for the run's error. An error filtered out by [`set_level`] is not
 /// written, so it does not count; a critical line does not count either.
 pub fn error_count() -> u64 {

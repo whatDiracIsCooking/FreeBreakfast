@@ -55,7 +55,9 @@ pub fn sum_groups(
     (parts, asymmetry, sum_rule(total, x))
 }
 
-/// [`normal_modes`]' scratch on gpu0: the harmonic analysis's at syevd's
+/// [`normal_modes`]' scratch on gpu0.
+///
+/// The harmonic analysis's at syevd's
 /// `lwork`, its pinned landing of V and its modes L, `(3 n_atom)²` each,
 /// then the transform's ([`ModeSpans`]). The caller declares the two
 /// layouts' bytes; [`normal_modes`] carves the spans again.
@@ -72,7 +74,10 @@ pub fn normal_modes_tenants(
     (device, pinned, harmonic, landing, modes)
 }
 
-/// The harmonic analysis of `hessian`, `(3 n_atom)²`, on gpu0 at the
+/// The harmonic analysis of `hessian` on gpu0, then the cubic tensor
+/// `total` carried to its internal modes; returns the modes' count.
+///
+/// `hessian` is `(3 n_atom)²`, analysed at the
 /// atoms' `masses` and `positions`, its internal modes' wavenumbers into
 /// `frequencies` and L into `modes`, `3 n_atom` rows a mode column after
 /// column; then `Φ = Σ L L L E` of the symmetrized tensor `total` into

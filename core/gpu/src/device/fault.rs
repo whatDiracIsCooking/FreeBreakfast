@@ -1,6 +1,8 @@
 //! The fault seam: a test makes a named GPU call fail with a status it
 //! chooses, so the failure arm a healthy card never takes runs
-//! (`docs/gpu_layer.md`, "The runtime"). It exists in a test build alone:
+//! (`docs/gpu_layer.md`, "The runtime").
+//!
+//! It exists in a test build alone:
 //! this crate's own tests, and a dependent's through the `test-support`
 //! feature its dev-dependency turns on; every other build has the plain
 //! call in its place, and no item of this module.
@@ -23,7 +25,9 @@ use std::sync::{Mutex, PoisonError};
 static ARMED: Mutex<Vec<(&'static str, Box<dyn Any + Send>)>> = Mutex::new(Vec::new());
 
 /// Make the next call named `call`, on any thread, return `status`
-/// without being made: nothing is enqueued, allocated or created, as when
+/// without being made.
+///
+/// Nothing is enqueued, allocated or created, as when
 /// the library refuses. Each injection is taken by one call; two of one
 /// name are taken in order.
 ///

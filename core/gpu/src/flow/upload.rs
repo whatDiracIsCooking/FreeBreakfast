@@ -76,7 +76,9 @@ fn by_stream<'s, 'd>(
 
 /// A host step's copies: its staged bytes into `dsts[gpu]` on each `gpu`
 /// in turn, on the step's stream there, under one `Pending` ([`upload_each`]),
-/// so one staging serves every GPU. The `Pending` is dropped: the staged bytes are a
+/// so one staging serves every GPU.
+///
+/// The `Pending` is dropped: the staged bytes are a
 /// tenant of the step's lease, carved until the lease drops after the
 /// wrapper's step-end sync, so its leak costs nothing. On a host-backed
 /// plan, with no device behind the GPUs, the bytes go straight into each
@@ -104,12 +106,14 @@ pub fn upload(
 }
 
 /// A host step's packed copies: the packed lower triangle of order `n` at
-/// the front of `staged` uploaded, half the square's bytes, into each GPU's
+/// the front of `staged` uploaded, then written out as the full symmetric
+/// matrix into `dsts[gpu]` on each GPU.
+///
+/// The upload is half the square's bytes, into each GPU's
 /// triangle in the step's device scratch (a [`staging`] of
-/// [`triangle_len`]`(n)` on each GPU) under one `Pending`, as [`upload`]'s,
-/// then written out as the full symmetric matrix into `dsts[gpu]` on the
-/// same stream there ([`launch::unpack_lower`]), so no host unpack is on
-/// the path.
+/// [`triangle_len`]`(n)` on each GPU) under one `Pending`, as [`upload`]'s;
+/// the unpack runs on the same stream there ([`launch::unpack_lower`]), so
+/// no host unpack is on the path.
 /// On a host-backed plan each buffer's host memory takes the triangle and
 /// unpacks it in place ([`unpack_lower`]).
 ///

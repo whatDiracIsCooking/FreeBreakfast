@@ -1,6 +1,8 @@
 //! The closed-shell DF-RHF cubic force constants' bodies that are not the
 //! ERI manager's (`docs/cubic.md`, "The four groups", "The passes",
-//! "Steps"): the one-electron part, E3's and E2's terms on the host
+//! "Steps").
+//!
+//! They are the one-electron part, E3's and E2's terms on the host
 //! ([`one_electron`], at the layout [`one_electron_tenants`]); the
 //! width of `df_cubic`'s run ([`fit_width`], each width's bytes
 //! [`fit_bytes`]), whose body is [`EriManager::rhf_cubic_fit`]; the
@@ -109,7 +111,9 @@ use crate::{GPU0, energy_weighted_density};
 pub use fit::{fit_bytes, fit_width};
 pub use tensor::{normal_modes, normal_modes_tenants, reduced_constant, sum_groups};
 
-/// [`one_electron`]'s pinned scratch, in its layout's order: W, `n²`; a
+/// [`one_electron`]'s pinned scratch, in its layout's order.
+///
+/// W, `n²`; a
 /// run of `width` coordinates' D^z and W^z, `width n²` each; `U^z_{:,o}`,
 /// `B̄^z_{:,o}`, Y and Ȳ, `n n_occ` each; then, with `runs`, the largest
 /// of their S and V runs ([`HessianLayout::invariant_run`],
@@ -142,13 +146,15 @@ pub fn one_electron_tenants(
     (l, [w, d_run, w_run, u, b, y, y_bar, run])
 }
 
-/// The one-electron part of the cubic (the module doc's "E3", "E2"):
-/// E3's `Σ D d³T`, `Σ D d³V`, `−Σ W d³S` and `d³V_nn` into `third`, and
+/// The one-electron part of the cubic (the module doc's "E3", "E2"), on
+/// the host pool.
+///
+/// E3's `Σ D d³T`, `Σ D d³V`, `−Σ W d³S` and `d³V_nn` go into `third`, and
 /// E2's `Σ_(xy|z) ⟨D^z, T^xy⟩`, `Σ_(xy|z) ⟨D^z, V^xy⟩` and
 /// `−Σ_(xy|z) ⟨W^z, S^xy⟩` into `second`, from the SCF's C, ε and D
 /// (`n × n` column-major, the occupied orbitals first), the CPHF's U^x
 /// (`n_vir × n_occ` a coordinate) and the first-order S^x and `F^[x]`
-/// (`n²` a coordinate), on the host pool. The weights are formed `width`
+/// (`n²` a coordinate). The weights are formed `width`
 /// coordinates a run into the pinned scratch at
 /// [`one_electron_tenants`]; `store` is the second derivatives' T, V and
 /// S whole in `layout`'s order, or, with `runs` (the module doc's "Past the host
@@ -307,7 +313,9 @@ fn symmetric_product(n: usize, n_occ: usize, scale: f64, y: &[f64], c: &[f64], m
 }
 
 /// `cubic_response`'s widths `(s, b, a)` within `limit` bytes (the
-/// module doc's "The widths"), each the [`widest`]: the most atoms a run,
+/// module doc's "The widths"), each the [`widest`].
+///
+/// They are the most atoms a run,
 /// `s`, from one to `n_atom`, at a block of one left factor and `B^[z]` an
 /// atom at a time; at it the most left factors a block, `b`, at most
 /// `3 n_atom`; then the most atoms of `B^[z]` a slab, `a`, at most `s`;
@@ -334,7 +342,9 @@ pub fn response_widths(
 }
 
 /// The bytes a `cubic_response` run at the widths `(s, b, a)` is sized
-/// within: its own buffers on gpu0 ([`CubicResponseSpans::own`]) beside
+/// within.
+///
+/// They are its own buffers on gpu0 ([`CubicResponseSpans::own`]) beside
 /// the least of the calls a run makes of the ERI buffer
 /// ([`EriManager::rhf_cubic_response_least`]).
 #[must_use]

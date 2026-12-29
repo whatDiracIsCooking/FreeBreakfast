@@ -27,7 +27,9 @@ use std::panic::Location;
 
 use crate::log::{self, LogLevel};
 
-/// Classification of errors: `ErrorKind`. Flat and small on purpose, a
+/// Classification of errors: `ErrorKind`.
+///
+/// Flat and small on purpose, a
 /// dispatch tag for [`ErrorKind::exit_code`] and for callers that branch on
 /// failure category. See the C++ module's README for the easily-confused
 /// pairs (divergence vs max iterations, unsupported vs invalid config,

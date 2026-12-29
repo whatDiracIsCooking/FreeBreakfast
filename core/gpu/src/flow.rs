@@ -1,7 +1,9 @@
-//! `core::flow`: the step layer's steps, the slots that hold their
-//! `Output`s, the View a step's `compute` reads through, and the one step DAG
-//! built twice on rustflow, once calling each step's `mem_budget` and once
-//! its `compute` (`docs/programming_model.md`, "Steps on rustflow").
+//! `core::flow`: the step layer's steps and the one step DAG, built twice
+//! on rustflow (`docs/programming_model.md`, "Steps on rustflow").
+//!
+//! It holds the steps, the slots that hold their
+//! `Output`s, the View a step's `compute` reads through, and the DAG,
+//! built once calling each step's `mem_budget` and once its `compute`.
 //!
 //! A step's acquire and release are the one step wrapper, here rather than
 //! on the `MainBus`.
@@ -184,7 +186,9 @@ const fn manager_index(id: ManagerId) -> usize {
 }
 
 /// The run's locks: each GPU's `GpuResources` inside its `Mutex`, and each
-/// manager's lock. The wrapper alone takes them, in rank order, before a
+/// manager's lock.
+///
+/// The wrapper alone takes them, in rank order, before a
 /// `compute`; a step reaches a GPU's handles only through the guards in its
 /// [`Held`], and `compute` can reach no `Mutex` here, even when the bus puts
 /// the locks where its View can see them:
@@ -366,7 +370,9 @@ impl<O> Deref for Read<'_, O> {
 
 /// What a step's readers may ask of it beyond bytes, a [`Step::Request`]:
 /// the parts of its `Output` they need kept, a tolerance they need
-/// tightened. The planner folds the planned readers' requests of a
+/// tightened.
+///
+/// The planner folds the planned readers' requests of a
 /// producer with [`Request::fold`], from the `Default`, the request of no
 /// reader; `()` is the request of a step with nothing to ask
 /// (`docs/step.md`, "Demands and requests"). `Clone`, since the producer
@@ -577,9 +583,11 @@ impl<B: Bus> ReadSet<B> for () {
     }
 }
 
-/// One element of a step's `Reads`: a step `S`, a required read, which
-/// [`View::read`] reads and the plan refuses without `S`; or `Option<S>`,
-/// an optional one, which [`View::read_optional`] reads, an edge where
+/// One element of a step's `Reads`: a step `S`, a required read, or
+/// `Option<S>`, an optional one.
+///
+/// [`View::read`] reads a required read, and the plan refuses without `S`;
+/// [`View::read_optional`] reads an optional one, an edge where
 /// `S` is planned and nothing where it is not (`docs/step.md`, "Reads
 /// and the optional read").
 ///
@@ -663,7 +671,9 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7, T8 8, T9 9, T10 10, T11 1
 
 /// Where a step's [`Step::demands`] states its demands, and nothing else:
 /// the planner's fold of every planned reader's, one [`Demand`] a
-/// producer. A demand on a step the reader's `Reads` does not name does
+/// producer.
+///
+/// A demand on a step the reader's `Reads` does not name does
 /// not compile, by the bound [`View::read`] puts on it:
 ///
 /// ```compile_fail,E0277

@@ -1,6 +1,8 @@
 //! σ = Hc and diag(H) for a determinant CI vector over two device string
 //! sets, from the active-space integrals as plain arrays, with the 1-RDM
-//! over the same tables. The port of `cpp-final:src/ci/sigma`, in fp64
+//! over the same tables.
+//!
+//! The port of `cpp-final:src/ci/sigma`, in fp64
 //! alone (`docs/casscf.md`, "The decisions").
 //!
 //! **H is written with the one-electron part absorbed**,

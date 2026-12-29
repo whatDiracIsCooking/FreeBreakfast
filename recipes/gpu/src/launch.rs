@@ -84,10 +84,10 @@ cast!(
 );
 
 /// Each element of `data` replaced by `1 / sqrt(x)` in place on `gpu`'s
-/// stream, or by 0 at or below `floor`: the recipes'
-/// [`fb_inverse_sqrt`] kernel, the floor tested before the root, so no
-/// Inf comes out and no NaN that was not one already. An empty `data`
-/// enqueues nothing.
+/// stream, or by 0 at or below `floor`: the recipes' [`fb_inverse_sqrt`] kernel.
+///
+/// The floor is tested before the root, so no Inf comes out and no NaN that was not one already. An
+/// empty `data` enqueues nothing.
 ///
 /// # Errors
 /// The launch's failure; a fault inside the kernel surfaces at the next
@@ -109,12 +109,11 @@ pub fn inverse_sqrt(gpu: &GpuResources, data: &mut impl DeviceSliceMut<f64>, flo
 }
 
 /// Each element of `src` converted to `D` into the same place of `dst`
-/// on `gpu`'s stream: the recipes' `fb_cast_*` kernels, one thread an
-/// element. A widening is exact. A narrowing rounds once to nearest
-/// even, from the double itself for a half (rounding through `f32` to
-/// nearest twice would not), and a magnitude past the narrow type's
-/// range becomes an infinity; a NaN stays a NaN. An empty `src`
-/// enqueues nothing.
+/// on `gpu`'s stream: the recipes' `fb_cast_*` kernels, one thread an element.
+///
+/// A widening is exact. A narrowing rounds once to nearest even, from the double itself for a half
+/// (rounding through `f32` to nearest twice would not), and a magnitude past the narrow type's
+/// range becomes an infinity; a NaN stays a NaN. An empty `src` enqueues nothing.
 ///
 /// Only the pairs [`Cast`] lists build:
 ///
@@ -214,10 +213,11 @@ pub fn axpy<X: Axpby>(
 }
 
 /// `y ← alpha x + beta y` on `gpu`'s stream, `x` an `f32` or an `f64`:
-/// the recipes' [`fb_axpby_f32_f64`] and [`fb_axpby_f64_f64`], each
-/// `x[i]` widened to `f64`, which is exact, and folded in by one fused
-/// multiply-add, `fma(alpha, x[i], beta y[i])`. A `beta` of 0 reads no
-/// `y`, so a NaN there does not survive. An empty `x` enqueues nothing.
+/// the recipes' [`fb_axpby_f32_f64`] and [`fb_axpby_f64_f64`].
+///
+/// Each `x[i]` is widened to `f64`, which is exact, and folded in by one fused multiply-add,
+/// `fma(alpha, x[i], beta y[i])`. A `beta` of 0 reads no `y`, so a NaN there does not survive. An
+/// empty `x` enqueues nothing.
 ///
 /// Only the precisions [`Axpby`] lists build:
 ///
@@ -289,10 +289,10 @@ pub fn dot(
 }
 
 /// `into[j] ← x_j · y_j` on `gpu`'s stream for the `into.len()` columns
-/// of order `n` of `x` and `y`, side by side: the recipes'
-/// [`fb_column_dots_f64`], one block a column, summed in `f64` in an
-/// order fixed by `n`, so a run repeats its bits, and an `n` of 0 writes
-/// zeros. `x` and `y` may be one buffer. The read-back is the caller's.
+/// of order `n` of `x` and `y`, side by side: the recipes' [`fb_column_dots_f64`].
+///
+/// One block a column, summed in `f64` in an order fixed by `n`, so a run repeats its bits, and an
+/// `n` of 0 writes zeros. `x` and `y` may be one buffer. The read-back is the caller's.
 ///
 /// # Errors
 /// The launch's failure; a fault inside the kernel surfaces at the next
@@ -368,12 +368,12 @@ pub fn identity(gpu: &GpuResources, n: usize, into: &mut impl DeviceSliceMut<f64
 
 /// The strict triangle opposite `fill` of the column-major n × n block
 /// of `a` at `lda` overwritten with the transpose of `fill`'s, in place
-/// on `gpu`'s stream: the recipes' [`fb_mirror_triangle`], what fills
-/// the other half of a [`GpuResources::syrk`]'s result, whose `fill` passes
-/// straight through. The `fill` triangle and the diagonal are not
-/// written and no value of the other triangle is read, so it may hold
-/// anything, NaN included; the result is exactly symmetric. An `n` of
-/// 0 enqueues nothing.
+/// on `gpu`'s stream: the recipes' [`fb_mirror_triangle`].
+///
+/// It is what fills the other half of a [`GpuResources::syrk`]'s result, whose `fill` passes
+/// straight through. The `fill` triangle and the diagonal are not written and no value of the other
+/// triangle is read, so it may hold anything, NaN included; the result is exactly symmetric. An `n`
+/// of 0 enqueues nothing.
 ///
 /// # Errors
 /// The launch's failure; a fault inside the kernel surfaces at the next
@@ -403,13 +403,12 @@ pub fn mirror_triangle(
 }
 
 /// The eigendecomposition of a small symmetric matrix on `gpu`'s stream,
-/// so a loop that needs a projected problem's eigenpairs need not read it
-/// to the host: the recipes' [`fb_jacobi`], cyclic Jacobi in one block of
-/// one warp. `a` is n × n at `lda`, read as `0.5 (a + aᵀ)` and not
-/// written; `values` takes the n eigenvalues, ascending, and column k of
-/// `vectors`, n × n at `ldv`, the eigenvector of the k-th of them, the
-/// columns orthonormal. The full spectrum: a caller wanting the lowest k
-/// takes the leading k columns.
+/// so a loop that needs a projected problem's eigenpairs need not read it to the host.
+///
+/// The recipes' [`fb_jacobi`], cyclic Jacobi in one block of one warp. `a` is n × n at `lda`, read
+/// as `0.5 (a + aᵀ)` and not written; `values` takes the n eigenvalues, ascending, and column k of
+/// `vectors`, n × n at `ldv`, the eigenvector of the k-th of them, the columns orthonormal. The
+/// full spectrum: a caller wanting the lowest k takes the leading k columns.
 ///
 /// Sweeps run to round-off, until the off-diagonal squared norm is at or
 /// under `1e-32` of the matrix's, or 100 of them have; each rotation is
@@ -465,10 +464,11 @@ pub fn jacobi(
 }
 
 /// The bytes of [`hessenberg_qr`]'s workspace at order `m`: the recipes'
-/// [`fb_hessenberg_qr_workspace_bytes`], three m × m matrices of doubles,
-/// each rounded up to [`FB_DEVICE_ALIGNMENT`](crate::FB_DEVICE_ALIGNMENT).
-/// Pure in `m`, so a `mem_budget` asks it with no device; 0 for an `m`
-/// outside 1 to [`FB_HESSENBERG_QR_MAX_ORDER`].
+/// [`fb_hessenberg_qr_workspace_bytes`].
+///
+/// Three m × m matrices of doubles, each rounded up to
+/// [`FB_DEVICE_ALIGNMENT`](crate::FB_DEVICE_ALIGNMENT). Pure in `m`, so a `mem_budget` asks it with
+/// no device; 0 for an `m` outside 1 to [`FB_HESSENBERG_QR_MAX_ORDER`].
 pub fn hessenberg_qr_workspace_bytes(m: i32) -> usize {
     // SAFETY: a plain host function of its argument: it reads no memory
     // and calls no runtime.
@@ -476,12 +476,12 @@ pub fn hessenberg_qr_workspace_bytes(m: i32) -> usize {
 }
 
 /// The `k` eigenpairs of least real part of a small real nonsymmetric
-/// matrix on `gpu`'s stream, so a nonsymmetric Davidson's projected
-/// problem need not be read to the host: the recipes'
-/// [`fb_hessenberg_qr`], EISPACK's Householder reduction to Hessenberg
-/// form and real double-shift QR with the Schur vectors accumulated, then
-/// the selected eigenvectors by back-substitution, in one block. `a` is
-/// m × m at `lda`, read and not written.
+/// matrix on `gpu`'s stream: the recipes' [`fb_hessenberg_qr`].
+///
+/// A nonsymmetric Davidson's projected problem so need not be read to the host. The kernel is
+/// EISPACK's Householder reduction to Hessenberg form and real double-shift QR with the Schur
+/// vectors accumulated, then the selected eigenvectors by back-substitution, in one block. `a` is m
+/// × m at `lda`, read and not written.
 ///
 /// The eigenvalues are ordered by real part, a complex pair adjacent with
 /// its positive imaginary part first, and `values` takes the first `k`:
@@ -569,19 +569,17 @@ pub fn hessenberg_qr(
 
 /// The sign convention of a block of eigenvectors, or of anything defined
 /// only up to each column's sign, in place on `gpu`'s stream: the recipes'
-/// [`fb_orient_columns`], one block a column. Each column of the
-/// column-major m × n block of `a` at `lda` is negated where its sign
-/// element is negative, so that element is positive after. The sign
-/// element is the column's first row, in ascending order, whose magnitude
-/// is at least `1 − 10⁻⁶` times the column's largest: its largest element,
-/// unless an earlier one is tied with it. A tie of magnitudes equal but
-/// for round-off, two symmetry-equivalent atoms' coefficients of opposite
-/// sign, so resolves to the earlier row on every run, and the window is
-/// wide against the round-off two runs of one SCF differ by: only an
-/// element within that round-off of the window's edge, `1 − 10⁻⁶` of the
-/// largest, can resolve by it. A column of zeros, or whose sign element is
-/// a zero, is left as it is; a NaN is never the largest. An `m` or `n` of
-/// 0 enqueues nothing.
+/// [`fb_orient_columns`], one block a column.
+///
+/// Each column of the column-major m × n block of `a` at `lda` is negated where its sign element is
+/// negative, so that element is positive after. The sign element is the column's first row, in
+/// ascending order, whose magnitude is at least `1 − 10⁻⁶` times the column's largest: its largest
+/// element, unless an earlier one is tied with it. A tie of magnitudes equal but for round-off, two
+/// symmetry-equivalent atoms' coefficients of opposite sign, so resolves to the earlier row on
+/// every run, and the window is wide against the round-off two runs of one SCF differ by: only an
+/// element within that round-off of the window's edge, `1 − 10⁻⁶` of the largest, can resolve by
+/// it. A column of zeros, or whose sign element is a zero, is left as it is; a NaN is never the
+/// largest. An `m` or `n` of 0 enqueues nothing.
 ///
 /// What it fixes is a sign alone: the columns of a degenerate eigenvalue
 /// are any orthonormal basis of its space, which no sign convention makes
@@ -614,13 +612,13 @@ pub fn orient_columns(
 }
 
 /// BLAS's triangular solve on `gpu`'s stream, the tree's own and never
-/// the library's (`docs/gpu_layer.md`, "Layering"): `B ← alpha
-/// op(A)⁻¹ B` (`side` `WWR_BLAS_SIDE_LEFT`) or `B ← alpha B op(A)⁻¹`
-/// (`_RIGHT`), in place. B is m × n at `ldb`; A is triangular of order
-/// k, m on the left and n on the right, at `lda`, its `fill` triangle
-/// alone read, and its diagonal taken as 1 and not read under
-/// `WWR_BLAS_DIAG_UNIT`. With `alpha` zero B becomes zero and neither A
-/// nor B is read; a singular A is not detected, and gives Inf or NaN.
+/// the library's (`docs/gpu_layer.md`, "Layering").
+///
+/// `B ← alpha op(A)⁻¹ B` (`side` `WWR_BLAS_SIDE_LEFT`) or `B ← alpha B op(A)⁻¹` (`_RIGHT`), in
+/// place. B is m × n at `ldb`; A is triangular of order k, m on the left and n on the right, at
+/// `lda`, its `fill` triangle alone read, and its diagonal taken as 1 and not read under
+/// `WWR_BLAS_DIAG_UNIT`. With `alpha` zero B becomes zero and neither A nor B is read; a singular A
+/// is not detected, and gives Inf or NaN.
 ///
 /// Blocked, [`FB_TRSM_TILE`] rows of `op(A)` (on the right, of its
 /// transpose) at a time, from the top for a lower one and from the
@@ -828,16 +826,15 @@ pub fn trsm(
 }
 
 /// The C++ tree's blocked right-looking Cholesky (`cpp-final:src/recipes`) on
-/// `gpu`'s stream, in place of a vendor `potrf`: `A = L Lᵀ` in the
-/// lower triangle of the n × n `a` at leading dimension n, its strict
-/// upper triangle neither read nor written. Each diagonal tile by the
-/// recipes' kernel ([`fb_cholesky_diagonal`]), which also writes it packed into `tile`
-/// ([`CHOLESKY_TILE`]² doubles of the caller's scratch), the panel below
-/// it by [`trsm`] against that copy, the trailing matrix by
-/// the library's syrk, native under fp64 emulation too
-/// ([`GpuResources::emulate_fp64`]). `flag` is zeroed here and then holds the 1-based
-/// leading minor that is not positive definite, or 0, on the device;
-/// past one, the factor is not meaningful.
+/// `gpu`'s stream, in place of a vendor `potrf`.
+///
+/// `A = L Lᵀ` in the lower triangle of the n × n `a` at leading dimension n, its strict upper
+/// triangle neither read nor written. Each diagonal tile by the recipes' kernel
+/// ([`fb_cholesky_diagonal`]), which also writes it packed into `tile` ([`CHOLESKY_TILE`]² doubles
+/// of the caller's scratch), the panel below it by [`trsm`] against that copy, the trailing matrix
+/// by the library's syrk, native under fp64 emulation too ([`GpuResources::emulate_fp64`]). `flag`
+/// is zeroed here and then holds the 1-based leading minor that is not positive definite, or 0, on
+/// the device; past one, the factor is not meaningful.
 ///
 /// # Errors
 /// The first launch's or library call's failure; what was enqueued

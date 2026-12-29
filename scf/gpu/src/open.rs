@@ -72,7 +72,9 @@ use crate::{OP_N, OP_T};
 const OPEN_BLOCK_BETA_WEIGHT: f64 = 0.75;
 
 /// The open shell's tenants of the loop's layout, after the closed
-/// shell's: the spin Fock matrices and densities, the second density's J
+/// shell's.
+///
+/// They are the spin Fock matrices and densities, the second density's J
 /// and K, the identity, and the published orbitals' open block. A caller
 /// forming spin densities from orbitals outside the loop lays them out in
 /// its own scratch the same way.
@@ -329,8 +331,10 @@ pub(crate) fn pyscf_fock(
 }
 
 /// `Da = Ca Caᵀ` and `Db = Cb Cbᵀ` into `o.da` and `o.db` from C's first
-/// `n_alpha` and `n_beta` columns, and `D = Da + Db` into `d`; with no
-/// beta electron `Db = 0`: the loop's, and the one a caller forms an open
+/// `n_alpha` and `n_beta` columns, and `D = Da + Db` into `d`.
+///
+/// With no
+/// beta electron `Db = 0`. The loop's, and the one a caller forms an open
 /// shell's density from orbitals by.
 ///
 /// # Errors

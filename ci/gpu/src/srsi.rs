@@ -1,7 +1,10 @@
-//! PC-NEVPT2's Srsi reverse walk on the device, a batch at a time: its
+//! PC-NEVPT2's Srsi reverse walk on the device, a batch at a time
+//! (`docs/nevpt2_gradient.md`).
+//!
+//! It is its
 //! finish, the energy and the poles from y, and the multipliers'
 //! seed-free terms written where the seeds' gemms read them
-//! (`docs/nevpt2_gradient.md`; the two host loops they replace are
+//! (the two host loops they replace are
 //! `fb_mrpt::nevpt2`'s). Each written element is the host loop's to the
 //! bit; each sum folds in a fixed order, nothing atomic, so it is the same
 //! on every run and within `n u Σ|terms|` of the host's.

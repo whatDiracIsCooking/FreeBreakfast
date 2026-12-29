@@ -17,7 +17,9 @@ use fb_core_gpu::{scope, turn_read};
 use crate::{GPU0, LEFT, OP_N, OP_T};
 
 /// The closing products' scratch on gpu0 for column and row batches of
-/// `atoms` atoms, `w = 3 atoms` coordinates: `E_ij = ε_i + ε_j` and its
+/// `atoms` atoms, `w = 3 atoms` coordinates.
+///
+/// It holds `E_ij = ε_i + ε_j` and its
 /// host end; a batch's U, then each row batch's `B̃`, `n_vir n_occ w`; the
 /// packed occupied blocks, `n_occ² w` each, a row batch's S_oo and a
 /// column batch's S_oo, F_oo, G_oo, `S_oo ∘ E` and `W = G_oo + S_oo ∘ E`;

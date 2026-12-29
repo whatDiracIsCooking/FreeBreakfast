@@ -90,10 +90,12 @@ impl Diis {
     }
 }
 
-/// The ring on one GPU: `cap` iterates (an SCF's Fock matrices, a CCSD
+/// The ring on one GPU, each part a tenant of the step's scratch.
+///
+/// It holds `cap` iterates (an SCF's Fock matrices, a CCSD
 /// run's amplitudes) and their scaled residuals,
 /// the Gram of the residuals, the solve's coefficients and its singular
-/// flag, each a tenant of the step's scratch.
+/// flag.
 pub struct DiisRing<'a> {
     /// The `cap` iterates, a column of
     /// [`extrapolate`](DiisRing::extrapolate)'s `len` each, column by
@@ -111,7 +113,9 @@ pub struct DiisRing<'a> {
     pub energy: Option<EnergyRing<'a>>,
 }
 
-/// The ring's energy half, which EDIIS solves over: beside each pair the
+/// The ring's energy half, which EDIIS solves over.
+///
+/// Beside each pair it holds the
 /// densities its F was built from and its electronic energy, the `cap ×
 /// cap` `tr(F_i D_j)` at `i + j cap`, the EDIIS coefficients and model
 /// energy, and the blend's thresholds on the residual's Frobenius norm.

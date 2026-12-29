@@ -1,9 +1,12 @@
 //! A cubic force-constant tensor's checks and its normal modes
-//! (`docs/cubic.md`, "Steps", the `cubic` step): the tensor
+//! (`docs/cubic.md`, "Steps", the `cubic` step).
+//!
+//! The tensor is
 //! `E^xyz = ∂³E / ∂x ∂y ∂z`, `(3 n_atom)³` in hartree/bohr³ at
-//! `(x 3 n_atom + y) 3 n_atom + z`, `x = 3 A + k` in the atoms' order,
+//! `(x 3 n_atom + y) 3 n_atom + z`, `x = 3 A + k` in the atoms' order.
+//! Here it is
 //! symmetrized over its indices' permutations ([`symmetrize`]), its
-//! translational sum rule's residual ([`sum_rule`]), and its transform to
+//! translational sum rule's residual taken ([`sum_rule`]), and transformed to
 //! the harmonic analysis's internal modes ([`to_modes`]),
 //!
 //! ```text
@@ -125,9 +128,12 @@ impl ModeSpans {
 }
 
 /// `Φ = Σ L L L E` into `phi`, `m³` at `(i m + j) m + k`, of the tensor
-/// `total`, `x³`, and the `m` internal modes `modes`, `x × m`
-/// column-major staged in the caller's pinned `h_l`, by three gemms on
-/// gpu0: `T1 = Lᵀ E` over the last index, `T2 = T1 L` over the first, and
+/// `total`, `x³`, and the `m` internal modes `modes`, by three gemms on
+/// gpu0.
+///
+/// `modes` is `x × m`
+/// column-major, staged in the caller's pinned `h_l`. The gemms are
+/// `T1 = Lᵀ E` over the last index, `T2 = T1 L` over the first, and
 /// per mode j of the first index `Φ_j = T2_j L` over the middle one; one
 /// read of Φ. The caller carved `spans` in `scratch`.
 ///

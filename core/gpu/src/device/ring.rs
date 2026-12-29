@@ -17,8 +17,9 @@ use crate::device::slice::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut,
 use crate::device::stream::{Pending, Stream};
 
 /// A ring of one's buffer, its host end: home, or held by the copy that
-/// last used it, an upload's (`UPLOAD`, the default) or a download's. The
-/// buffer's copies go through one [`ForkStream`] of its own, so the wait
+/// last used it, an upload's (`UPLOAD`, the default) or a download's.
+///
+/// The buffer's copies go through one [`ForkStream`] of its own, so the wait
 /// [`home`](Ring::home) makes is for that buffer's copies and no other
 /// work's: never a GPU's stream or the device.
 ///

@@ -1,6 +1,8 @@
 //! The items a crate's sources declare, found by walking its modules from
 //! its root, through their `pub use`s (groups, globs, renames) and their
-//! `impl`s: what a path in a `clippy.toml` names (`tests/lint_config.rs`)
+//! `impl`s.
+//!
+//! They are what a path in a `clippy.toml` names (`tests/lint_config.rs`)
 //! and a register row's type (`tests/rules.rs`). It reads text, never `rustc`, so a macro that
 //! declares an item hides it.
 
@@ -61,7 +63,9 @@ pub fn crates() -> Crates {
 }
 
 /// Whether `path`, a crate of `crates` and the segments below it, names an
-/// item found in its sources: a function, a type, a macro or a constant,
+/// item found in its sources.
+///
+/// An item is a function, a type, a macro or a constant,
 /// through its modules and their `pub use`s, or a type's method
 /// (`Type::method`, in any `impl` of a type by that name in the crate).
 #[must_use]

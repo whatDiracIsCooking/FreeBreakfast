@@ -21,8 +21,10 @@ mod sealed {
 }
 
 /// The element types host-visible budget memory is read as: plain data,
-/// every bit pattern a value, so a NaN-filled or reused region is still
-/// valid to hold. Sealed: a type with an invalid bit pattern cannot join.
+/// every bit pattern a value.
+///
+/// A NaN-filled or reused region is therefore still valid to hold. Sealed:
+/// a type with an invalid bit pattern cannot join.
 pub trait Plain: sealed::Sealed + Copy + Send + Sync + 'static {}
 
 macro_rules! plain {
@@ -343,9 +345,10 @@ unsafe impl<T: Plain> HostSliceMut<T> for PinnedBuf<T> {
 }
 
 /// Budgeted host heap: a boxed slice, so it has no `push`, `reserve` or
-/// `extend`, and every page was touched when it was made. Only a
-/// [`Budget`](crate::budget::Budget) makes one. It is the host end of a copy too,
-/// taken by value as a [`PinnedBuf`] is.
+/// `extend`, and every page was touched when it was made.
+///
+/// Only a [`Budget`](crate::budget::Budget) makes one. It is the host end
+/// of a copy too, taken by value as a [`PinnedBuf`] is.
 pub struct HeapBuf<T>(pub(crate) Box<[T]>);
 
 /// It is uncounted from the live bytes when it goes, in a test build

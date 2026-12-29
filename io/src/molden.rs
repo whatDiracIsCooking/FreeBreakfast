@@ -1,7 +1,9 @@
 //! `cpp-final:src/io/molden` (module `free_breakfast.io.molden`): a
-//! molecule's atoms, its spherical basis and a set of orbitals as the
-//! [Molden format](https://www.theochem.ru.nl/molden/molden_format.html),
-//! the text Molden, Jmol, IboView, Multiwfn and PySCF's
+//! molecule's atoms, its spherical basis and a set of orbitals written as
+//! a Molden file.
+//!
+//! The [Molden format](https://www.theochem.ru.nl/molden/molden_format.html)
+//! is the text Molden, Jmol, IboView, Multiwfn and PySCF's
 //! `pyscf.tools.molden.load` read. Write-only.
 //!
 //! **What the writer converts.** The orbitals come in this tree's
@@ -50,7 +52,8 @@ use fb_core::primitives::double_factorial_odd;
 /// The highest l Molden has a spherical flag for: `[9G]`.
 const MAX_L: i32 = 4;
 
-/// Write `atoms`, `basis` and the orbitals `c` to `out` as a Molden file:
+/// Write `atoms`, `basis` and the orbitals `c` to `out` as a Molden file.
+///
 /// `c` is `n_ao × n_mo`, column-major, one column an orbital, its rows in
 /// `basis`'s spherical layout; `energies` (hartree) and `occupations` hold
 /// one value a column. `atoms` are the nuclei in the order `basis` was

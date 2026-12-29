@@ -1,7 +1,8 @@
 //! `cpp-final:src/io/basis` (module `free_breakfast.io.basis`): a Basis Set
-//! Exchange (BSE) JSON document read into a geometry-free [`BasisStamp`], and
-//! the orbital bases of `data/basis/` and the aux bases of `data/aux_basis/`
-//! compiled in and resolved by name.
+//! Exchange (BSE) JSON document read into a geometry-free [`BasisStamp`].
+//!
+//! Also the orbital bases of `data/basis/` and the aux bases of
+//! `data/aux_basis/`, compiled in and resolved by name.
 //!
 //! The document's shape:
 //!
@@ -298,7 +299,9 @@ pub fn resolve_basis(spec: &str) -> Result<BasisStamp> {
 }
 
 /// Whether `spec` names an aux basis compiled into this crate:
-/// `is_builtin_aux_basis`. [`is_builtin_basis`] over the aux bases of
+/// `is_builtin_aux_basis`.
+///
+/// [`is_builtin_basis`] over the aux bases of
 /// `data/aux_basis/` instead of the orbital ones, the spelling folded the
 /// same way; the question a front end asks before it resolves a relative
 /// aux-basis path.

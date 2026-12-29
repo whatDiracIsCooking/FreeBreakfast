@@ -39,7 +39,9 @@ use crate::strings::DeviceStringSet;
 use fb_core::primitives::triangle_len;
 
 /// The doubles of scratch [`rdm4_f`] takes over `n` orbitals and `n_det`
-/// determinants of a vector declared `parity`, at a tile of `width`: F|c⟩,
+/// determinants of a vector declared `parity`, at a tile of `width`.
+///
+/// They are F|c⟩,
 /// `n_det` (over a restricted space the extended space's dimension, as
 /// [`rdm3_scratch_len`](super::rdm3_scratch_len)'s, which bounds the
 /// space's), the transition dm1 and dm2 [`trans_rdm3`] writes beside dm3,
@@ -72,9 +74,11 @@ pub fn rdm4_f_scratch_len(n: usize, n_det: usize, width: usize, parity: Parity) 
 
 /// dm4f into `dm4f`, `n⁶` row-major (the module's layout), of the
 /// full-layout unit vector `vector` over `alpha` and `beta` and the active
-/// operator `f`, `n²` row-major, on `gpu`'s stream with its BLAS: F|c⟩ by
+/// operator `f`, `n²` row-major, on `gpu`'s stream with its BLAS.
+///
+/// F|c⟩ is formed by
 /// [`fb_ci_rdm3_gather_phi`](crate::fb_ci_rdm3_gather_phi) and Φ's gemv
-/// into the scratch, then [`trans_rdm3`] of the vector and F|c⟩, tiled
+/// into the scratch, then [`trans_rdm3`] of the vector and F|c⟩ runs, tiled
 /// over the determinants at the widest tile `scratch` holds past
 /// [`rdm4_f_scratch_len`]`(n, n_det, 0, parity)`. Returns the number of
 /// tiles. It does not synchronize.

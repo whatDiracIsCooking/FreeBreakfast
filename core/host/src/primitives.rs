@@ -201,7 +201,9 @@ pub fn strict_index(n: usize, r: usize, s: usize) -> usize {
 }
 
 /// The packed lower triangle `triangle` cut into the rows each of `bounds`
-/// owns, the bounds consecutive from row 0: disjoint `&mut` slices, one per
+/// owns, the bounds consecutive from row 0.
+///
+/// The pieces are disjoint `&mut` slices, one per
 /// task, each holding its rows' entries as [`lower_index`] lays them out.
 /// What is past the last bound is left out.
 ///
@@ -274,7 +276,9 @@ pub fn symmetrize(h: &mut [f64], x: usize) -> f64 {
 }
 
 /// The translational sum rule's residual of `a`, `x = 3 n_atom` rows of
-/// `a.len() / x` each, zero in exact arithmetic: the largest
+/// `a.len() / x` each, zero in exact arithmetic.
+///
+/// It is the largest
 /// `|Σ_A a[3 A + k][y]|` over the axis k and the trailing index y. A
 /// gradient is one column, a Hessian `x` and a cubic `x²`.
 ///

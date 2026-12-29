@@ -5,7 +5,10 @@ use fb_basis::BasisSet;
 use fb_core_gpu::budget::widest;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
-/// `df_cubic`'s width within `limit` bytes: the [`widest`] run of
+/// `df_cubic`'s width within `limit` bytes, 0 when one coordinate does
+/// not fit.
+///
+/// It is the [`widest`] run of
 /// coordinates, one to `3 n_atom`, with every BLAS extent a 32-bit index,
 /// whose [`fit_bytes`] on `n_gpus` GPUs is within `limit` on the device,
 /// its pinned not fitted; 0 when one coordinate's is not.
@@ -32,7 +35,9 @@ pub fn fit_width(
 }
 
 /// The bytes a `df_cubic` run of `width` coordinates on `n_gpus` GPUs is
-/// sized within: the larger of the first-order call's least
+/// sized within.
+///
+/// They are the larger of the first-order call's least
 /// ([`EriManager::cubic_first_order_least`]) and the three-centre walk's
 /// ([`EriManager::three_center_walk_least`]) beside gpu0's buffers of a
 /// pair of such runs ([`EriManager::rhf_cubic_fit_bytes`]).

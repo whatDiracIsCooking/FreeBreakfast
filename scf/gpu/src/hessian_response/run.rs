@@ -39,7 +39,9 @@ pub struct Options {
 
 /// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`,
 /// "The equations", "Steps") up to H_resp, on gpu0 under the
-/// [`EriManager`]'s lock: U, `B̃` and the MO stacks H_resp is formed from
+/// [`EriManager`]'s lock.
+///
+/// It forms U, `B̃` and the MO stacks H_resp is formed from
 /// by the SCF's own step ([`ProductSpans::run`](super::ProductSpans::run)).
 /// With `x = 3 A + k` a nuclear coordinate, `X_pi = C_pᵀ X C_i` an MO
 /// block, the skeleton Fock derivative `F^(x) = T^x + V^x + J^(x) − ½

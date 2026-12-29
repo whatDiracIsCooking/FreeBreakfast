@@ -7,7 +7,9 @@ use crate::device::stream::{Event, Stream};
 
 /// A [`Stream`] and two events on its device, timing disabled: the fork event,
 /// recorded on a parent stream and waited on here, and the join event, recorded
-/// here and waited on by a parent. The C++ tree's `ForkStream`
+/// here and waited on by a parent.
+///
+/// The C++ tree's `ForkStream`
 /// (`cpp-final:src/core/wwr/fork_stream.cppm`), whose protocol it keeps:
 ///
 /// - [`fork_from`](ForkStream::fork_from)`(parent)`: the fork event

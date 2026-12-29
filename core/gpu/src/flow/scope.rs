@@ -25,8 +25,10 @@ use crate::budget::locked;
 use crate::device::{Range, Stream, sync_meter};
 
 /// Open a scope: a guard that times from here to its drop into the current
-/// step's tree, and pushes a profiler range for that span when the crate's
-/// `tx` feature is on (`docs/diagnostics.md`, "Scopes"). Bind it to a name,
+/// step's tree (`docs/diagnostics.md`, "Scopes").
+///
+/// It also pushes a profiler range for that span when the crate's
+/// `tx` feature is on. Bind it to a name,
 /// so it lives to the end of the block; `let _ = scope!(…)` drops it at once
 /// and times nothing, which the guard's `#[must_use]` cannot see and
 /// `fb-doc-check` fails.

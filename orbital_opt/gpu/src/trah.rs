@@ -1,5 +1,7 @@
 //! The trust-region augmented Hessian (Helmich-Paris, J. Chem. Phys.
-//! 154, 164104 (2021)) over the caller's variables: the closed-shell SCF's
+//! 154, 164104 (2021)) over the caller's variables.
+//!
+//! The variables are the closed-shell SCF's
 //! orbital rotations, `[scf] algorithm = "trah"` from the guess's Roothaan
 //! step or `"diis+trah"` after a DIIS phase (`fb-scf`'s crate doc's
 //! "`[scf] algorithm`"), and the CASSCF's (`docs/casscf.md`, "The step").
@@ -117,8 +119,9 @@ const MICRO_SHARE: f64 = 0.1;
 /// α: the step's length is then the radius to about as much.
 const ALPHA_TOLERANCE: f64 = 1e-10;
 
-/// TRAH's tenants of the caller's layout over `variables` variables: on
-/// gpu0 the Davidson's at one root over `variables + 1`, the eigenvector
+/// TRAH's tenants of the caller's layout over `variables` variables.
+///
+/// On gpu0 the Davidson's at one root over `variables + 1`, the eigenvector
 /// and the preconditioner; pinned, the eigenvalue's and the
 /// preconditioner's head's host ends. M's product and its diagonal are
 /// the caller's.

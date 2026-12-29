@@ -1,5 +1,7 @@
 //! The SCF solution's stability check (the spec of the check is
-//! `fb_steps`' `StabilityStep`'s page), the `stability` step's body:
+//! `fb_steps`' `StabilityStep`'s page), the `stability` step's body.
+//!
+//! It finds
 //! each kind's lowest eigenvalues of its orbital Hessian by
 //! [`fb_recipes::davidson::Davidson`] over
 //! [`OrbitalHessian`]'s product in that mode, the singlet's first; at an
@@ -52,10 +54,12 @@ pub struct Options {
     pub max_iterations: usize,
 }
 
-/// The mode a kind's check takes and its order: for the triplet at an
-/// open shell (ROHF → UHF) 1 and UHF's rotations, each spin's
-/// closed-shell count, else 0 and [`OrbitalHessian::rotations`], at `n`
+/// The mode a kind's check takes and its order, at `n`
 /// orbitals of which `a` alpha and `o` beta occupied.
+///
+/// For the triplet at an
+/// open shell (ROHF → UHF) they are 1 and UHF's rotations, each spin's
+/// closed-shell count, else 0 and [`OrbitalHessian::rotations`].
 #[must_use]
 pub fn mode((n, a, o): (usize, usize, usize), triplet: bool) -> (usize, usize) {
     let rotations = |a, o| OrbitalHessian::rotations((n, a, o));
@@ -100,7 +104,9 @@ struct Solve {
 
 /// The layout at `n` orbitals of which `a` alpha and `o` beta occupied,
 /// the kinds `(singlet, triplet)` checked, `roots` pairs and passes of
-/// `w` densities; `lwork` is syevd's work at an order on gpu0, asked for
+/// `w` densities.
+///
+/// `lwork` is syevd's work at an order on gpu0, asked for
 /// the Davidson's at a subspace above 64.
 ///
 /// # Errors
@@ -192,7 +198,9 @@ struct Carving<'l> {
 pub type Roots<'a> = (&'a mut [f64], &'a mut [f64]);
 
 /// Each kind's check asked for, `singlet` and `triplet` (the module
-/// doc), at `n` orbitals of which `a` alpha and `o` beta occupied, the
+/// doc), returning each kind's Davidson iterations and J/K calls.
+///
+/// At `n` orbitals of which `a` alpha and `o` beta occupied, the
 /// orbital energies `eps`, the orbitals `c` on gpu0, `n × n` column-major,
 /// occupied first, and at an open shell the SCF's Roothaan matrix
 /// `roothaan` on gpu0, through `system`'s J/K calls, every GPU's under

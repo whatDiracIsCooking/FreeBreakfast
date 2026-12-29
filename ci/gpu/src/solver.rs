@@ -1,5 +1,7 @@
 //! The lowest roots of one spin of the CI Hamiltonian on gpu0, through
-//! `fb-recipes`' Davidson over the sigma, with S² on a vector. The port of
+//! `fb-recipes`' Davidson over the sigma, with S² on a vector.
+//!
+//! The port of
 //! `cpp-final:src/ci/solver`, in fp64 alone (`docs/casscf.md`, "The
 //! decisions", "The CI").
 //!
@@ -522,9 +524,12 @@ impl Solving<'_> {
 }
 
 /// `y += λ (S² − S(S+1)) x` for the block `x` of whole vectors in
-/// `layout` over `alpha` and `beta`, the sector `sigma` is over (over its
-/// restricted space when it is over one), on gpu0's stream: the module's
-/// penalty, λ and S the solve's own, added after a sigma. It leaves a
+/// `layout` over `alpha` and `beta`, on gpu0's stream: the module's
+/// penalty, added after a sigma.
+///
+/// `alpha` and `beta` are the sector `sigma` is over (over its
+/// restricted space when it is over one), and λ and S the solve's own.
+/// It leaves a
 /// vector of spin S where it is and lifts every higher spin by at least
 /// 2λ, so an operator `H − E` over the sector, the solve's or another's
 /// (fb-mcscf's CI response over a restricted space), is positive off the

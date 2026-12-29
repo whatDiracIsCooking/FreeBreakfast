@@ -22,9 +22,10 @@
 /// once in both languages.
 pub const BOHR_PER_ANGSTROM: f64 = 1.0 / 0.529177210903;
 
-/// The dalton in electron masses, `m_u / m_e` (CODATA 2018,
-/// 1822.888486209, the reciprocal of the electron's mass in daltons,
-/// 5.48579909065e-4): `kElectronMassesPerDalton`. A Hessian mass-weighted
+/// The dalton in electron masses, `m_u / m_e`: `kElectronMassesPerDalton`.
+///
+/// CODATA 2018, 1822.888486209, the reciprocal of the electron's mass in
+/// daltons, 5.48579909065e-4. A Hessian mass-weighted
 /// in daltons, over this, is in atomic units.
 pub const ELECTRON_MASSES_PER_DALTON: f64 = 1822.888486209;
 
@@ -40,7 +41,9 @@ pub const EV_PER_HARTREE: f64 = 27.211386245988;
 
 /// An IR intensity in km/mol per squared dipole derivative along a normal
 /// coordinate, (e/√Da)²: `N_A e² / (12 ε₀ c² m_u)` over 1000 m/km, about
-/// 974.88, from CODATA 2018's Avogadro constant 6.02214076e23 mol⁻¹, vacuum
+/// 974.88.
+///
+/// From CODATA 2018's Avogadro constant 6.02214076e23 mol⁻¹, vacuum
 /// permittivity 8.8541878128e-12 F/m, speed of light 299792458 m/s,
 /// elementary charge 1.602176634e-19 C and dalton 1.66053906660e-27 kg. The
 /// harmonic analysis's intensities are this times `|∂μ/∂Q|²`

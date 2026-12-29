@@ -9,7 +9,9 @@ use fb_orbital_opt::DENOMINATOR_FLOOR;
 
 /// RHF's orbital-energy gaps `ε_a − ε_i` into `gaps` and the
 /// preconditioner `(ε_a − ε_i)⁻¹` into `inverse`, each at `a + n_vir i`,
-/// a pair at or under [`DENOMINATOR_FLOOR`] left unscaled (1): the
+/// a pair at or under [`DENOMINATOR_FLOOR`] left unscaled (1).
+///
+/// They are the
 /// diagonal of the CPHF's system, the stability check's Davidson and the
 /// instability follow's. `epsilon` is the orbital energies, ascending,
 /// its first `o` occupied and the rest `n_vir` virtual. A site with a
@@ -48,7 +50,9 @@ pub fn gaps(epsilon: &[f64], o: usize, (gaps, inverse): (&mut [f64], &mut [f64])
 
 /// ROHF's diagonal estimate and the preconditioner, its floored inverse
 /// as [`gaps`]'s, in the open orbital Hessian's layout
-/// ([`OrbitalHessian::open`](crate::OrbitalHessian::open)): beta's
+/// ([`OrbitalHessian::open`](crate::OrbitalHessian::open)).
+///
+/// The layout is beta's
 /// rotations from the open and virtual orbitals to the doubly occupied
 /// ones, then the open → virtual ones. The orbital energies `epsilon`
 /// are the Roothaan matrix's, `F_c = (F^α + F^β)/2` on each class's
@@ -94,7 +98,9 @@ pub fn open_gaps(
 
 /// UHF's diagonal estimate at ROHF orbitals and the preconditioner, in
 /// the external orbital Hessian's layout
-/// ([`OrbitalHessian::external`](crate::OrbitalHessian::external)):
+/// ([`OrbitalHessian::external`](crate::OrbitalHessian::external)).
+///
+/// They are
 /// each spin's [`gaps`] at its own occupation, alpha's `n_vir n_alpha`
 /// then beta's `(n − n_beta) n_beta`, from the Roothaan matrix's orbital
 /// energies `epsilon`, each spin's `F^σ` on the diagonal blocks but its

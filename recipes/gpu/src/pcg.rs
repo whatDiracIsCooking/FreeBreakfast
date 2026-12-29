@@ -1,8 +1,8 @@
-//! A preconditioned conjugate gradient over a block of right-hand sides on
-//! gpu0, every column in lockstep: the CPHF's solver (`docs/hessian.md`,
-//! "The solver"). A port of `cpp-final:src/recipes/pcg` as
-//! `cpp-final:src/response/cphf` drives it: from zero, the preconditioner a
-//! diagonal on the device, and a direction with `p·Ap ≤ 0` an error.
+//! A preconditioned conjugate gradient over a block of right-hand sides on gpu0, every
+//! column in lockstep: the CPHF's solver (`docs/hessian.md`, "The solver").
+//!
+//! A port of `cpp-final:src/recipes/pcg` as `cpp-final:src/response/cphf` drives it: from zero, the
+//! preconditioner a diagonal on the device, and a direction with `p·Ap ≤ 0` an error.
 //!
 //! It solves `A X = B` for the columns of B, each by its own recurrence,
 //! `A` symmetric positive definite and known only as the caller's

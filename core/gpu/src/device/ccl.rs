@@ -105,10 +105,12 @@ pub(crate) fn join_clique(gpus: &mut [Mutex<GpuResources>]) {
     }
 }
 
-/// Sum every GPU's `sends[r]` into `recv` on GPU `root`, each rank's half
-/// enqueued on its GPU's stream ([`GpuResources::stream`]), so behind what
-/// that stream already holds and ahead of what is enqueued on it next:
-/// `recv = Σ_r sends[r]`, the root's own send included. Each GPU comes
+/// Sum every GPU's `sends[r]` into `recv` on GPU `root`:
+/// `recv = Σ_r sends[r]`, the root's own send included.
+///
+/// Each rank's half is enqueued on its GPU's stream
+/// ([`GpuResources::stream`]), so behind what that stream already holds
+/// and ahead of what is enqueued on it next. Each GPU comes
 /// under its lock; `sends[r]` is on GPU `r` and `recv` on GPU `root`.
 ///
 /// The sum's order is the library's, fixed by its algorithm and the

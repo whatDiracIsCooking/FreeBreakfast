@@ -1,7 +1,9 @@
 //! The closed-shell DF-RHF Hessian's response part on gpu0
 //! (`docs/hessian.md`, "The equations", "Steps"), in three phases over one
-//! layout of the step's scratch ([`ResponseSpans`], carved into
-//! [`ResponseTenants`]): the MO stacks S_po and F_po inside the run's one
+//! layout of the step's scratch.
+//!
+//! The layout is [`ResponseSpans`], carved into
+//! [`ResponseTenants`]. The phases are the MO stacks S_po and F_po inside the run's one
 //! derivative J/K call ([`ResponseTenants::stacks`] over [`mo_stacks`]);
 //! the moments' right-hand sides ([`ResponseTenants::moments`]), then a
 //! batch at a time its G and B ([`right_hand_sides`]), the CPHF's
@@ -70,10 +72,13 @@ pub use solve::ResponseHeap;
 /// of the moments' columns ([`columns`]).
 pub const DIPOLE: usize = 3;
 
-/// The moments' right-hand sides `M_e,vo` the last CPHF block solves
-/// beside its coordinates through order `highest`, one a Cartesian power
+/// The count of the moments' right-hand sides `M_e,vo` through order
+/// `highest`: 3, 9 or 19.
+///
+/// The last CPHF block solves them
+/// beside its coordinates, one a Cartesian power
 /// of each order (`docs/hessian.md`, "Intensities"): the dipole's three,
-/// then the quadrupole's six and the octupole's ten, so 3, 9 or 19.
+/// then the quadrupole's six and the octupole's ten.
 #[must_use]
 pub fn columns(highest: usize) -> usize {
     (1..=highest)
@@ -132,11 +137,13 @@ impl ResponseTenants<'_> {
 /// the cubic's E1 reads too.
 pub use fb_integrals::df_eri::FirstDerivatives;
 
-/// Phase 1, the MO stacks: inside the one [`EriManager::jk_derivative`]
-/// of the run over the `n_atom` atoms, at most `atoms` a run, each run's
-/// S^x, T^x and V^x from `derivatives`, on `pool` into the pinned
-/// staging and uploaded, `F^(x) = T^x + V^x + J^(x) − ½ K^(x)` formed,
-/// and both carried to `Cᵀ X C_o`, which come down into `s_po` and
+/// Phase 1, the MO stacks, inside the one [`EriManager::jk_derivative`]
+/// of the run over the `n_atom` atoms.
+///
+/// At most `atoms` a run, each run's
+/// S^x, T^x and V^x from `derivatives` go on `pool` into the pinned
+/// staging and are uploaded, `F^(x) = T^x + V^x + J^(x) − ½ K^(x)` is formed,
+/// and both are carried to `Cᵀ X C_o`, which come down into `s_po` and
 /// `f_po`, `n_ao n_occ` a coordinate, `X_pi` at `p + n_ao i`.
 ///
 /// `c` is the SCF's C on gpu0, `n_ao²`, its first `o` columns occupied,
@@ -378,8 +385,10 @@ pub fn mo_stacks<'s>(
     )
 }
 
-/// Phase 2, one batch's G and B: from its coordinates' MO stacks `s_po`
-/// and `f_po` (`n_ao n_occ` a coordinate, [`mo_stacks`]' layout), uploaded
+/// Phase 2, one batch's G and B, from its coordinates' MO stacks `s_po`
+/// and `f_po`.
+///
+/// The stacks (`n_ao n_occ` a coordinate, [`mo_stacks`]' layout) are uploaded
 /// into `s_mo` and `f_mo`, the left factors `C_o S^x_oo` into the
 /// `system`'s, and `G_po = Cᵀ G(D_S^x) C_o` into `g_mo`: with `mo_blocks`,
 /// the MO store's `(ij|Q)` and `(ai|Q)` blocks, by

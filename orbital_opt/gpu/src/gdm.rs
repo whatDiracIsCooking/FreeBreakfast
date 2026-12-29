@@ -1,7 +1,8 @@
-//! Geometric direct minimisation (Van Voorhis and Head-Gordon, Mol. Phys.
-//! 100, 1713 (2002)) of the closed-shell energy: `[scf] algorithm =
-//! "gdm"` from the guess's Roothaan step, or `"diis+gdm"` after a DIIS
-//! phase (`fb-scf`'s crate doc's "`[scf] algorithm`").
+//! Geometric direct minimisation (Van Voorhis and Head-Gordon, Mol. Phys. 100, 1713 (2002))
+//! of the closed-shell energy.
+//!
+//! `[scf] algorithm = "gdm"` from the guess's Roothaan step, or `"diis+gdm"` after a DIIS phase
+//! (`fb-scf`'s crate doc's "`[scf] algorithm`").
 //!
 //! **The variables** are the occupied-virtual rotation κ, `n_vir × n_occ`,
 //! about the reference orbitals `C_ref`: `C = C_ref exp(K)`,
@@ -125,19 +126,19 @@ const ORDER: usize = 10;
 /// gradient differences.
 const SLOTS: usize = 2 + 2 * HISTORY;
 
-/// A rise of an accepted trial's energy over its reference's, hartree:
-/// the J/K call's rounding of an energy `energy` at `n` AOs, `√N ε |E|`
-/// over the `N = n²` terms of `tr D (H + F)`. A trial under it is no
-/// higher than its reference to the energy's rounding.
+/// A rise of an accepted trial's energy over its reference's, hartree.
+///
+/// The J/K call's rounding of an energy `energy` at `n` AOs, `√N ε |E|` over the `N = n²` terms of
+/// `tr D (H + F)`. A trial under it is no higher than its reference to the energy's rounding.
 #[must_use]
 pub fn rise_bar(n: usize, energy: f64) -> f64 {
     n as f64 * f64::EPSILON * energy.abs()
 }
 
-/// The factor a rejected step is shortened by: the minimum of the
-/// quadratic `E(t) = E_ref + slope t + (rise − slope) t²` through the
-/// reference's energy and slope `slope` (`g·κ`, negative) and the trial's
-/// rise `rise` at t = 1, between a tenth and a half.
+/// The factor a rejected step is shortened by, between a tenth and a half.
+///
+/// The minimum of the quadratic `E(t) = E_ref + slope t + (rise − slope) t²` through the
+/// reference's energy and slope `slope` (`g·κ`, negative) and the trial's rise `rise` at t = 1.
 #[must_use]
 pub fn shortened(rise: f64, slope: f64) -> f64 {
     let t = -slope / (2.0 * (rise - slope));
@@ -492,10 +493,10 @@ pub(crate) fn transport(
 }
 
 /// The L-BFGS initial inverse Hessian's diagonal into `into`, `v × o`, from
-/// the orbital energies `epsilon` (occupied, then virtual) on the GPU's
-/// stream: `ε_a − ε_i` by two rank-one gemms against the ones of
-/// `constants`' head, then `1 / 4(ε_a − ε_i)` as the square of the
-/// recipes' inverse square root, 0 at a pair at or under
+/// the orbital energies `epsilon` (occupied, then virtual) on the GPU's stream.
+///
+/// `ε_a − ε_i` by two rank-one gemms against the ones of `constants`' head, then `1 / 4(ε_a − ε_i)`
+/// as the square of the recipes' inverse square root, 0 at a pair at or under
 /// [`DENOMINATOR_FLOOR`], through `product`, as long.
 pub fn preconditioner(
     gpu: &GpuResources,
@@ -521,14 +522,13 @@ pub fn preconditioner(
     )
 }
 
-/// GDM's tenants of the loop's layout: on gpu0 the reference and the
-/// trial's pseudo-canonical orbitals, the rotations and orbital energies,
-/// the gradient and its product, the two history rings (the reference's
-/// and the trial's) and their product, the preconditioner, the rotation's
-/// scratch (`Rotation`) and the three syevd flags; pinned, the
-/// history's host copies (the reference's and the trial's), the gradient,
-/// the orbital energies and the reference's, a power iteration's two
-/// vectors and the constants.
+/// GDM's tenants of the loop's layout.
+///
+/// On gpu0 the reference and the trial's pseudo-canonical orbitals, the rotations and orbital
+/// energies, the gradient and its product, the two history rings (the reference's and the trial's)
+/// and their product, the preconditioner, the rotation's scratch (`Rotation`) and the three syevd
+/// flags; pinned, the history's host copies (the reference's and the trial's), the gradient, the
+/// orbital energies and the reference's, a power iteration's two vectors and the constants.
 pub struct GdmSpans {
     c_ref: Span<f64>,
     c_pc: Span<f64>,
@@ -793,11 +793,11 @@ pub struct GdmTenants<'a> {
     info: DeviceScratch<'a, i32>,
 }
 
-/// The minimisation's host side: its pinned ends and the line search's
-/// state. The history's authoritative copy is gpu0's: ring `current` the
-/// reference's, the other the trial's, carried into its frame with its
-/// new pair; the host's copies are read with the turn and drive the
-/// coefficients of the step, which gpu0 forms from its own vectors.
+/// The minimisation's host side: its pinned ends and the line search's state.
+///
+/// The history's authoritative copy is gpu0's: ring `current` the reference's, the other the
+/// trial's, carried into its frame with its new pair; the host's copies are read with the turn and
+/// drive the coefficients of the step, which gpu0 forms from its own vectors.
 pub struct Minimiser<'p> {
     n: usize,
     o: usize,

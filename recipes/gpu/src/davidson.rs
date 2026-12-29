@@ -1,7 +1,7 @@
-//! A block Davidson on gpu0: the lowest k eigenpairs of a symmetric
-//! operator known only as the caller's function, its preconditioner a
-//! diagonal on the device. The stability check's eigensolver, over the
-//! orbital Hessian's product.
+//! A block Davidson on gpu0: the lowest k eigenpairs of a symmetric operator known only as
+//! the caller's function, its preconditioner a diagonal on the device.
+//!
+//! The stability check's eigensolver, over the orbital Hessian's product.
 //!
 //! From a start block of k vectors ([`Start`]: unit vectors with an
 //! optional dense one, or the caller's own, orthonormalized in the solve),
@@ -263,9 +263,9 @@ impl Start<'_> {
     }
 }
 
-/// The subspace of a solve of `roots` pairs over an operator of order
-/// `order` whose caller sets no bound of its own: eight vectors a root and
-/// at least 24, at most the order (`docs/measured/scf.md`, "The Davidson's
+/// The subspace of a solve of `roots` pairs at order `order` whose caller sets no bound of its own.
+///
+/// Eight vectors a root and at least 24, at most the order (`docs/measured/scf.md`, "The Davidson's
 /// subspace").
 ///
 /// ```

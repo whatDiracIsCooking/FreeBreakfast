@@ -8,11 +8,13 @@ use fb_core::error_handling::{Error, Result};
 use crate::budget::{AllocationRecord, fold, watched};
 use crate::flow::scope::{current, on_gpu};
 
-/// Run `per_gpu` once per item of `gpus` (one per GPU of the step, gpu0
+/// Run `per_gpu` once per item of `gpus`, each on a scoped thread of its
+/// own when there is more than one, and join: whoever fans out, joins.
+///
+/// The items are one per GPU of the step, gpu0
 /// first: its guards from [`Held::all_gpus`](crate::flow::Held::all_gpus), or
-/// what the step pairs with them), each on a scoped thread of its own,
-/// named `gpu{i}` after its item's index, when there is more than one, and
-/// join: whoever fans out, joins. Each thread makes its own device current,
+/// what the step pairs with them. A thread is
+/// named `gpu{i}` after its item's index, and makes its own device current,
 /// as every `GpuResources` and `Stream` call does for itself. A thread's
 /// panic is resumed on the caller's once every thread has finished.
 ///

@@ -19,8 +19,10 @@ use fb_core_gpu::device::{
 use crate::{PairPhase, combine_tiles, density_factors};
 
 /// The response phase of a closed-shell DF-MP2 Hessian on one GPU, cut
-/// from the device bytes its caller grants: for each of `n_pert`
-/// perturbations x, the first-order change of
+/// from the device bytes its caller grants.
+///
+/// For each of `n_pert`
+/// perturbations x, it forms the first-order change of
 /// [`DensityPhase`](crate::DensityPhase)'s Γ, P_ij and P_ab
 /// (`docs/mp2_hessian.md`, "The first-order response"). A perturbation is
 /// a first-order `B̃^x`, laid out as `B_ia`, and the active-occupied and

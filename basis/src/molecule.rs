@@ -1,6 +1,8 @@
 //! `cpp-final:src/molecule` (module `free_breakfast.molecule`), its host
 //! half: a geometry as host data, its electron count, and the nuclear
-//! repulsion energy; and `cpp-final:src/atom`, the element and one positioned
+//! repulsion energy.
+//!
+//! And `cpp-final:src/atom`, the element and one positioned
 //! atom, as the module [`atom`].
 //!
 //! Everything is in atomic units: positions in bohr, energies in hartree,
@@ -190,7 +192,9 @@ pub fn nuclear_repulsion_gradient(molecule: &Molecule) -> Vec<f64> {
 
 /// `∂²E_nn/∂R_Ak ∂R_Bl`, the nuclear repulsion's Hessian,
 /// `3 n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l` in
-/// hartree/bohr²: for `A ≠ B` the block
+/// hartree/bohr².
+///
+/// For `A ≠ B` the block is
 /// `Z_A Z_B (δ_kl / r³ − 3 r_k r_l / r⁵)`, `r = R_A − R_B`, and on the
 /// diagonal minus the sum of its row's other blocks, summed in the atoms'
 /// order. Exactly symmetric, and each row sums to zero, to rounding.
@@ -235,7 +239,9 @@ pub fn nuclear_repulsion_hessian(molecule: &Molecule) -> Vec<f64> {
 
 /// `∂³E_nn/∂R_Ak ∂R_Bl ∂R_Cm`, the nuclear repulsion's third derivative,
 /// `(3 n_atom)³` at `((3 A + k) 3 n_atom + 3 B + l) 3 n_atom + 3 C + m` in
-/// hartree/bohr³. A pair of atoms `A ≠ B` adds
+/// hartree/bohr³.
+///
+/// A pair of atoms `A ≠ B` adds
 /// `X_klm = Z_A Z_B (3 (δ_kl r_m + δ_km r_l + δ_lm r_k) / r⁵ − 15 r_k r_l r_m / r⁷)`,
 /// `r = R_A − R_B`, the third derivative of `Z_A Z_B / r` by `R_A`, to
 /// each of its eight blocks with the sign `(−1)^q`, `q` the indices on

@@ -5,7 +5,9 @@
 use contracts::debug_requires;
 use fb_core::le;
 
-/// W = 2 C_occ diag(ε_occ) C_occᵀ into `w`, `n × n` column-major, from
+/// W = 2 C_occ diag(ε_occ) C_occᵀ into `w`, `n × n` column-major.
+///
+/// From
 /// `c`, `n × n` column-major, its first `n_occ` columns the occupied
 /// orbitals, and their energies `epsilon`: the lower triangle summed, the
 /// upper its mirror.

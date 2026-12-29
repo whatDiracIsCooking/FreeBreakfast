@@ -186,9 +186,11 @@ impl BasisSet {
 }
 
 /// The Cartesian-to-spherical transform `U` for `basis`, written into `u`,
-/// every element of it: `nao_cart` × `nao_sphe`, column-major (`(i, j)` at `i + j * nao_cart`, ready for a
-/// BLAS call), so that `Uᵀ M U` turns a Cartesian-AO matrix `M` into the same
-/// quantity over the spherical layout: `spherical_transform_matrix`.
+/// every element of it: `spherical_transform_matrix`.
+///
+/// `U` is `nao_cart` × `nao_sphe`, column-major (`(i, j)` at
+/// `i + j * nao_cart`, ready for a BLAS call), so that `Uᵀ M U` turns a
+/// Cartesian-AO matrix `M` into the same quantity over the spherical layout.
 ///
 /// Block-diagonal, one block per shell at
 /// ([`BasisSet::ao_offset_cart`], [`BasisSet::ao_offset_sphe`]): the shell's
