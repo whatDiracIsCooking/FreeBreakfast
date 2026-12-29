@@ -37,6 +37,11 @@ use fb_core_gpu::budget::{Backing, DeviceBuf, Kind, Ledger};
 use fb_core_gpu::device::Stream;
 /// The card held by one case at a time, `fb-core-gpu`'s (its feature
 /// `test-support`).
+#[expect(
+    clippy::allow_attributes,
+    clippy::useless_attribute,
+    reason = "fires only in the test binaries that do not hold the card; `useless_attribute` reads any lint attribute over a `use` as useless"
+)]
 #[allow(
     unused_imports,
     reason = "each test binary uses its own part of what the tests share"

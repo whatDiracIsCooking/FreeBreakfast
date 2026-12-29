@@ -332,7 +332,7 @@ pub fn sc_effective_hamiltonian_hvp_scratch(
 ///
 /// // Two states' product at W = u uᵀ along one direction, each pair's
 /// // transition bars' tangent kept as it comes.
-/// #[allow(clippy::too_many_arguments)]
+/// #[expect(clippy::too_many_arguments)]
 /// fn product(
 ///     gpu: &GpuResources,
 ///     counts: &Counts,
@@ -1510,7 +1510,7 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
 ///
 /// // Two states' product at W = u uᵀ and the default floor along one
 /// // direction, each pair's transition bars' tangent kept as it comes.
-/// #[allow(clippy::too_many_arguments)]
+/// #[expect(clippy::too_many_arguments)]
 /// fn product(
 ///     gpu: &GpuResources,
 ///     counts: &Counts,

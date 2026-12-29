@@ -220,8 +220,6 @@ pub fn to_modes(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::disallowed_macros, reason = "a test's host data")]
-
     use super::{sum_rule, symmetrize};
 
     /// Symmetrizing sets each orbit to its mean, exactly symmetric, and

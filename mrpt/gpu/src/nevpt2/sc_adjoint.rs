@@ -1027,7 +1027,7 @@ pub fn sc_effective_hamiltonian_adjoint_seeds_host(
 /// use fb_mrpt::nevpt2::sc_adjoint::{EnergyBars, sc_effective_hamiltonian_adjoint};
 ///
 /// // A state's energy at W = u uᵀ: each pair's bars kept as they come.
-/// #[allow(clippy::too_many_arguments)]
+/// #[expect(clippy::too_many_arguments)]
 /// fn state(
 ///     gpu: &GpuResources,
 ///     counts: &Counts,

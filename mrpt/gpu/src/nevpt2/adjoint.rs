@@ -1017,6 +1017,10 @@ pub(super) fn read<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 macro_rules! cut {
     ($rest:ident, $lens:ident; $($name:ident),+ $(,)?) => {
         $(
+            #[expect(
+                clippy::allow_attributes,
+                reason = "fires only in the expansion's last cut"
+            )]
             #[allow(unused_mut, reason = "the last cut's rest is not cut again")]
             let ($name, mut $rest) = split_at_mut(&mut $rest, $lens.next().unwrap_or(0));
         )+
@@ -1891,6 +1895,10 @@ macro_rules! run_tenants {
         let (mut $cc, mut rest) = split_at_mut(&mut rest, w * $s.cw * q);
         let (mut $col, mut rest) = split_at_mut(&mut rest, w * $s.v);
         let (mut $cv_bar, mut rest) = split_at_mut(&mut rest, w * $s.v * q);
+        #[expect(
+            clippy::allow_attributes,
+            reason = "fires only in the forward's expansions"
+        )]
         #[allow(unused_mut, reason = "the forward's bars are not written")]
         let (mut $cc_bar, mut $work) = split_at_mut(&mut rest, w * $s.cw * q);
     };
@@ -2712,7 +2720,7 @@ pub(super) fn symmetrize(
 /// # use fb_mrpt::class::Batch;
 /// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::class_energies_adjoint;
-/// # #[allow(clippy::too_many_arguments)]
+/// # #[expect(clippy::too_many_arguments)]
 /// # fn run(
 /// #     gpu: &GpuResources,
 /// #     f: &Functional,

@@ -479,7 +479,7 @@ impl Functional {
 /// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::class_energies_adjoint;
 /// # use fb_mrpt::nevpt2::sc_hvp::{EmptyReport, class_energies_hvp_partnered};
-/// # #[allow(clippy::too_many_arguments)]
+/// # #[expect(clippy::too_many_arguments)]
 /// # fn run(
 /// #     gpu: &GpuResources,
 /// #     f: &Functional,
@@ -1300,7 +1300,7 @@ pub fn qd_adjoint_tangent_scratch(
 /// # use fb_mrpt::class::Batch;
 /// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint;
-/// # #[allow(clippy::too_many_arguments)]
+/// # #[expect(clippy::too_many_arguments)]
 /// # fn run(
 /// #     gpu: &GpuResources,
 /// #     f: &Functional,

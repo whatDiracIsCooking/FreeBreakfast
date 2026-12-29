@@ -391,7 +391,7 @@ const PLANS_KEPT: usize = 1 << 10;
 thread_local! {
     /// Each [`reverse_plan`] made on this thread, by its arguments: a
     /// batch's fit asks for the same plans at every walk.
-    #[allow(clippy::type_complexity, reason = "the plan's arguments, and the plan")]
+    #[expect(clippy::type_complexity, reason = "the plan's arguments, and the plan")]
     static PLANS: RefCell<HashMap<(Class, Counts, usize, usize, usize, usize), Plan>> =
         RefCell::new(HashMap::new());
 }
@@ -3657,7 +3657,7 @@ pub fn pc_effective_hamiltonian_adjoint_seeds_scratch(
 /// use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 ///
 /// // A state's energy at W = u uᵀ: each pair's bars kept as they come.
-/// #[allow(clippy::too_many_arguments)]
+/// #[expect(clippy::too_many_arguments)]
 /// fn state(
 ///     gpu: &GpuResources,
 ///     counts: &Counts,

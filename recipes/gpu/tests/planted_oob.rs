@@ -21,6 +21,10 @@ const COUNT: usize = 64;
 /// A cast of `COUNT` floats into a destination one double short: the last
 /// thread writes 8 bytes past the end of its allocation.
 #[test]
+#[expect(
+    clippy::allow_attributes,
+    reason = "fires only under the `planted-oob` feature, which no gate's clippy builds"
+)]
 #[allow(
     clippy::disallowed_methods,
     reason = "a test's own buffers, the raw allocation short on purpose, and the \

@@ -69,7 +69,6 @@ mod tests {
     /// refusal.
     #[test]
     fn every_coordinate_that_populates_an_empty_perturber_is_named() {
-        #[allow(clippy::disallowed_methods, reason = "a test's planted reports")]
         let reports: Vec<EmptyReport> = (0..9)
             .map(|x| match x % 3 {
                 0 => report(3e-3, 0.4),

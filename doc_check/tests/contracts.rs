@@ -1260,7 +1260,7 @@ fn every_trait_contract_reaches_its_implementors() {
 #[test]
 fn a_provided_trait_contract_or_a_tracked_impl_is_found() {
     let src = concat!(
-        "#[contract_trait]\n#[allow(x)]\npub unsafe trait A<T>: B<T> {\n",
+        "#[contract_trait]\n#[expect(x)]\npub unsafe trait A<T>: B<T> {\n",
         "    #[debug_ensures(ret > 0, \"a\")]\n    fn f(&self) -> u32;\n",
         "    #[contracts::debug_requires(n > 0, \"b\")]\n    fn g(&self, n: u32) {}\n",
         "    #[track_caller]\n    fn h(&self) {}\n}\n",

@@ -510,7 +510,6 @@ pub(crate) mod tests {
     /// The probe's layout, the step's order: the IAOs' tenants under "ibo"
     /// or `livvo`, the block's, the LIVVOs' under `livvo`, the fixture's C
     /// and ε staged, S's staging, `C_IAO`'s, the IAOs'.
-    #[allow(clippy::type_complexity, reason = "the step's spans, in its order")]
     fn probe_layout(
         shared: &Shared,
         minimal: Option<&Minimal>,

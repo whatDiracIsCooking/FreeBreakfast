@@ -771,7 +771,7 @@ mod tests {
         for path in ["a/src/lib.rs", "a/src/testsuite.rs", "a/src/contests.rs"] {
             assert!(!is_test_path(path), "{path}");
         }
-        let code = "fn a() {}\n#[cfg(test)]\n#[allow(x)]\nmod t { fn b() {} }\n\
+        let code = "fn a() {}\n#[cfg(test)]\n#[expect(x)]\nmod t { fn b() {} }\n\
                     #[cfg(not(test))]\nmod u {}\n#[cfg(test)]\nfn c() {}\n#[cfg(test)]\nmod v;\n";
         let start = code.find("#[cfg(test)]").unwrap();
         let end = code.find("}\n#[cfg(not").unwrap() + 1;

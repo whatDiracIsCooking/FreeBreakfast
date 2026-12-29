@@ -53,8 +53,10 @@ own `steps/clippy.toml` adds the plain heap's growers, and
 `fb-integrals`' `integrals/gpu/clippy.toml` is that list too,
 since its code runs inside a step's body), `disallowed_macros`
 (`vec!`, in those two lists alone),
-`undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block` and
-`missing_panics_doc`. They gate every member: `devtools/test.py cargo-lint`
+`undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`,
+`missing_panics_doc`, and `allow_attributes` with
+`allow_attributes_without_reason` (a suppression is an `#[expect]` with
+a reason). They gate every member: `devtools/test.py cargo-lint`
 the link-free ones in CI's `lint` job, and the push gate's tier 4 the
 ones that link ([`testing.md`](testing.md), "Selecting GPU tiers in cargo").
 `unsafe_code` is forbidden per crate root, or per top-level module in a

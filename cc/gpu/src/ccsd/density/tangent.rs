@@ -286,6 +286,10 @@ impl DensityPhase {
             ($($name:ident = $s:expr),+; $last:ident) => {
                 $(
                     let ($name, tail) = split_at_mut(&mut rest, lens[$s]);
+                    #[expect(
+                        clippy::allow_attributes,
+                        reason = "fires only in the expansion's last cut"
+                    )]
                     #[allow(unused_mut, reason = "the last cut's rest is the contractions' scratch, taken as it is")]
                     let mut rest = tail;
                 )+
