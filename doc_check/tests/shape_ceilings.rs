@@ -20,7 +20,7 @@
 //! A closure's parameters are not counted, nor a trait impl's own methods,
 //! whose signatures the trait fixes: a trait of the workspace is counted
 //! once, at its declaration. A function written inside a macro, its
-//! definition or its call (`proptest!`), is not seen.
+//! definition or its call (a `name! { … }`), is not seen.
 //!
 //! A count over its ceiling fails, and one under it fails until its entry
 //! is lowered ([`EXACT`]), so a new long function cannot be bought with an
@@ -451,7 +451,7 @@ fn a_tuple_packed_parameter_counts_and_a_closure_s_does_not() {
         "fn f(p: &[(u8, u8)], g: impl Fn((u8, u8)), P(a, b): P, X::Q { a, b }: Q) {}",
         "impl<F: for<'a> G<'a>> T for X<F> { fn f(p: (u8, u8)) {} }",
         "macro_rules! m { () => { fn f(p: (u8, u8)) {} }; }",
-        "proptest! { fn f(p: (u8, u8)) {} }",
+        "cases! { fn f(p: (u8, u8)) {} }",
     ] {
         assert_eq!(packed(none), 0, "{none}");
     }
