@@ -218,7 +218,9 @@ pub(crate) mod live {
 
         /// Declare `bytes` of budget memory on the physical device
         /// `device` leaked on purpose by the calling case, so the check at
-        /// exit takes them off that device's count. For a test whose
+        /// exit takes them off that device's count.
+        ///
+        /// For a test whose
         /// subject is a leak (a planted one, a tenant leaked with its
         /// copy's `Pending`); `fb-doc-check` fails a call outside test
         /// code.

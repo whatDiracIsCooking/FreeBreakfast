@@ -103,7 +103,6 @@ mrpt/gpu/tests/common/nevpt2_cubic/qd/point.rs 62
 mrpt/gpu/tests/device/caspt2_ras_device.rs 64
 mrpt/gpu/tests/device/nevpt2_adjoint_device.rs 73
 mrpt/gpu/tests/device/nevpt2_coupling_device.rs 94
-mrpt/gpu/tests/device/nevpt2_cubic_qd_body_functional_device.rs 61
 mrpt/gpu/tests/device/nevpt2_hessian_product_device.rs 72
 mrpt/gpu/tests/device/nevpt2_nac_device.rs 74
 mrpt/gpu/tests/device/nevpt2_pc_adjoint_device.rs 70
