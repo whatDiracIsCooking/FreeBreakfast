@@ -2674,8 +2674,8 @@ fn qd_nevpt2_hessian_example() {
 /// `qd_nevpt2_uniform_hessian_device.rs`'s to check (every state against
 /// `nevpt2_hessian_uniform/`'s differences).
 /// Slow: `nevpt2_hessian_device.rs`'
-/// `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero` is its
-/// fast representative.
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
+/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_nevpt2_uniform_hessian_example() {

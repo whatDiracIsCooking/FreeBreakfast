@@ -93,8 +93,9 @@ fn dropped(record: &serde_json::Value) -> Vec<u64> {
 /// records' `pc_floor` each run's, every ket's class kept 0 or at or past
 /// 1e-10 at floor 0, the same dropped counts at both, and the total and
 /// each part within 1e-9 of the total's largest element.
-/// Slow: `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
-/// is its fast representative, the same chain at floor 0.
+/// Slow: `nevpt2_hessian_device.rs`'
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
+/// is its fast representative, the push gate's PC-QD chain.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_pc_qd_hessian_at_the_default_floor_is_floor_zeros_where_nothing_is_dropped() {
