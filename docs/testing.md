@@ -1363,7 +1363,10 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
   `rocm-smi`), as the record's `gpu` is read, once a second while tier
   4's tests run under the card lock: a peak shorter than that can fall
   between two samples, and the reading is the card's whole use, which
-  on the held card is the tests' and the display's.
+  on the held card is the tests' and the display's. One reading more
+  goes to the log as tier 4's tests take the card, a line a card with
+  its used and free memory, so a plan refused for memory there
+  ([memory.md](memory.md), "Finish") is beside what another tenant held.
 
 - **A push record** is the push gate's own point in the series (#3611):
   one per push whose tier 4 ran and passed, of the pushed range's head

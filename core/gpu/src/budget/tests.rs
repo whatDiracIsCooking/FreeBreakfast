@@ -451,6 +451,56 @@ fn the_test_fill_is_nan_and_without_it_contents_stay() {
 }
 
 #[test]
+fn a_refusal_on_a_defaulted_device_cap_prints_the_cards_reading() {
+    const GIB: u64 = 1 << 30;
+    let refusal = |device: Cap| {
+        let caps = Caps {
+            device: vec![device],
+            host: cap(ROOMY),
+        };
+        let ledger = Ledger::new(caps, Backing::Dry, vec![0], false);
+        let _ = ledger.budget("a").device::<f64>(0, 2 * GIB as usize / 8);
+        ledger.finish(&["a"], &[vec![]]).unwrap_err().message
+    };
+    // A 10 GiB card with 4.8 GiB of it held by another tenant.
+    let defaulted = refusal(Cap::resolve(None, Some(26 * GIB / 5), 4 * GIB));
+    let cells = |name: &str| {
+        let line = defaulted.lines().find(|l| l.starts_with(name));
+        line.map(|l| {
+            l[name.len()..]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+    };
+    assert_eq!(cells("cap used").as_deref(), Some("1.20 GiB - -"));
+    assert_eq!(cells("  card free").as_deref(), Some("5.20 GiB - -"));
+    assert_eq!(cells("  margin taken").as_deref(), Some("4.00 GiB - -"));
+    // A written cap is the user's: no reading beside it, read or not.
+    for written in [
+        Cap::resolve(Some(GIB), Some(26 * GIB / 5), 4 * GIB),
+        cap(GIB),
+    ] {
+        let explicit = refusal(written);
+        assert!(explicit.contains("memory budget: REFUSED"), "{explicit}");
+        assert!(!explicit.contains("card free"), "{explicit}");
+        assert!(!explicit.contains("margin taken"), "{explicit}");
+    }
+    // An accepted plan's table is as it was.
+    let caps = Caps {
+        device: vec![Cap::resolve(None, Some(10 * GIB), 4 * GIB)],
+        host: cap(ROOMY),
+    };
+    let accepted = Ledger::new(caps, Backing::Dry, vec![0], false);
+    accepted.finish(&[], &[]).unwrap();
+    assert!(
+        !accepted.table().contains("card free"),
+        "{}",
+        accepted.table()
+    );
+}
+
+#[test]
 #[should_panic(expected = "budgets on a sealed ledger")]
 fn nothing_is_budgeted_on_a_sealed_ledger() {
     let ledger = ledger(ROOMY, ROOMY);

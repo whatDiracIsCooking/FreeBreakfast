@@ -608,7 +608,11 @@ packed peak beside its plain sum and lower bound, the handle workspace,
 and the remainder granted where a step claimed one. Then the totals, and
 the totals once given back where a step declared heap its body gives
 back. Each device cap used is beside its cap as written, and the host's
-total is against its cap used and as written. Below these, per gpu with
+total is against its cap used and as written. A refused plan follows a
+defaulted device cap that was read from its card with that reading, the
+gpu's free memory and the margin taken from it, kept from setup and
+never read again, so a refusal on a card another tenant holds says so;
+a written cap prints as written. Below these, per gpu with
 claims, a line per claim in rank order: its rank, the claimant, its units granted of its most, and a unit's
 bytes. Per step whose body gives heap back, its bytes, exactly, and how
 many of them are given back, with the remainder that is short where some
