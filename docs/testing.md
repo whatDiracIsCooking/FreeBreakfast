@@ -972,7 +972,12 @@ three for the HIP leg over the weekend.
    and a case of the record, `devtools/cross-backend-check.sh::HIP`, with
    status `pass`, `fail` or `skip`. A failure fails the night, its tail in
    the log; exit 2, the check could not run (no toolchain and no image),
-   is a skip, printed with the script's reason, never a pass.
+   is a skip, printed with the script's reason, never a pass. On the CUDA
+   night `devtools/kernel-tidy.sh` then reads the HIP tree that compile
+   leaves: clang-tidy's naming check over the hand-written kernel sources
+   ([`style.md`](style.md), "Naming"), its verdict the `kernel-tidy=`
+   field. A finding fails the night; exit 2, and a tree that did not
+   compile, is a skip with its reason.
 6. **Run the coverage leg** ("Coverage", under "Redundancy"), once the
    cargo half has passed: `test.py coverage`'s run over every crate,
    every case unskipped as in the cargo half, its
@@ -991,7 +996,7 @@ three for the HIP leg over the weekend.
 
 It logs to `<primary>/.slow-tier-reports/nightly-<stamp>-<rev>-default.log`,
 with pytest's report in `<log>.results/`, and appends
-`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  cross-backend=HIP:pass  coverage=NN.N%  coverage-floor=pass  coverage-metrics=…  metrics=…`
+`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  cross-backend=HIP:pass  kernel-tidy=pass  coverage=NN.N%  coverage-floor=pass  coverage-metrics=…  metrics=…`
 to `summary.log`, with `issue=…` after it when the night filed one.
 A night still running, or killed partway, has its log, with each case
 that ran, and no line on `summary.log` ("Reading a gate's run"); what
@@ -1009,7 +1014,8 @@ lines say it ran). `cargo-skipped=` is how many tier-4 cases did not run,
 which is 0 unless wwr saw no device; the `cargo tier 4 skipped:` lines
 printed just above the summary name each. `cross-backend=` is the other
 backend's compile, `pass`, `FAIL` or `skip` (its reason on the
-`cross-backend … SKIPPED` line of the log). `mode=nightly` names the log
+`cross-backend … SKIPPED` line of the log), and `kernel-tidy=` the naming
+check's, the same three. `mode=nightly` names the log
 (`nightly_stale.py` rebuilds its path from it). `pytest-timeout=` and
 `pytest-unfinished=`, after `stamp=`, name the pytest cases that timed
 out and those in flight when the phase ended (step 3), and

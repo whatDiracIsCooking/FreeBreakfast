@@ -2034,10 +2034,14 @@ def _cross_backend(
 ) -> tuple[tuple[int, str, dict], list[str], str]:
     """nightly_cross_backend on the CUDA night with the script stood in for,
     exiting `rc` having printed `lines`: its result, the command it ran with
-    CROSS_CHECK_BACKEND, and the log."""
+    CROSS_CHECK_BACKEND, and the log. devtools/kernel-tidy.sh, which follows
+    a compile that passed, is stood in for too, finding nothing
+    (test_kernel_tidy.py has its cases)."""
     ran: list[str] = []
 
     def run_captured(cmd, env, log):
+        if cmd[0] == str(gates.KERNEL_TIDY):
+            return 0, []
         ran.extend([*cmd, env["CROSS_CHECK_BACKEND"]])
         return rc, lines
 
@@ -2055,7 +2059,7 @@ def test_the_nightly_compiles_the_other_backend(
 ) -> None:
     (rc, field, case), ran, log = _cross_backend(monkeypatch, tmp_path, 0, ["ok"])
     assert ran == [str(gates.CROSS_BACKEND), "-j", "6", "HIP"]
-    assert rc == 0 and field == "  cross-backend=HIP:pass"
+    assert rc == 0 and field == "  cross-backend=HIP:pass  kernel-tidy=pass"
     assert case["name"] == "devtools/cross-backend-check.sh::HIP"
     assert case["binary"] == "devtools/cross-backend-check.sh"
     assert case["status"] == "pass" and isinstance(case["seconds"], float)
@@ -2067,7 +2071,7 @@ def test_a_cross_backend_compile_failure_fails_the_night(
 ) -> None:
     lines = ["FAILED: kernels/x.cu.o", "error: no matching constructor"]
     (rc, field, case), _, log = _cross_backend(monkeypatch, tmp_path, 1, lines)
-    assert rc == 1 and field == "  cross-backend=HIP:FAIL"
+    assert rc == 1 and field == "  cross-backend=HIP:FAIL  kernel-tidy=skip"
     assert case["status"] == "fail"
     assert "nightly: cross-backend HIP: FAILED (rc=1)" in log
     assert "nightly:   error: no matching constructor" in log
@@ -2080,7 +2084,7 @@ def test_a_cross_backend_check_that_cannot_run_is_a_named_skip(
     why = "cross-backend-check: cannot run -- no 'hipconfig' here and no docker."
     lines = [why, "", "  This needs either the HIP toolchain here, or the image."]
     (rc, field, case), _, log = _cross_backend(monkeypatch, tmp_path, 2, lines)
-    assert rc == 0 and field == "  cross-backend=HIP:skip"
+    assert rc == 0 and field == "  cross-backend=HIP:skip  kernel-tidy=skip"
     assert case["status"] == "skip" and case["seconds"] is None
     assert f"nightly: cross-backend HIP: SKIPPED, could not run: {why}" in log
     assert "pass" not in field
