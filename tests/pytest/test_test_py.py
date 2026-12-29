@@ -619,6 +619,8 @@ elif args[0] == "test" and "fb-core-wwr" in args:
         print("test runtime::stream::tests::syncs ... ignored, tier 4: needs a GPU")
         print("test runtime::tests::tier5_two ... ignored, tier 5: needs two GPUs")
         print("test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured")
+    if leak := os.environ.get("FAKE_CARGO_TIER4_LEAK"):
+        print(leak, file=sys.stderr)
     sys.exit(int(os.environ.get("FAKE_CARGO_TIER4_RC", "0")))
 elif args[0] == "test":
     artifact("/t/deps/fb_core-0123abcd", "host#fb-core@0.1.0")
@@ -1352,6 +1354,46 @@ def test_a_failing_tier4_fails_and_is_named(
     rc, _ = _tier4(monkeypatch, tmp_path, devices=1)
     assert rc == 101
     assert "tier 4 FAILED: cargo test exited 101" in capsys.readouterr().err
+
+
+def test_a_binary_that_leaks_at_exit_is_named_with_its_leak(
+    fake_cargo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A test binary whose cases all passed and that exits holding device
+    bytes fails with no failed case: tier 4 prints its `leak:` line with
+    the binary's name (docs/testing.md, "Reading a gate's run")."""
+    leak = "leak: device 0 holds 12345 budget bytes at exit"
+    monkeypatch.setenv("FAKE_CARGO_TIER4_RC", "101")
+    monkeypatch.setenv("FAKE_CARGO_TIER4_LEAK", leak)
+    rc, _ = _tier4(monkeypatch, tmp_path, devices=1)
+    assert rc == 101
+    err = capsys.readouterr().err
+    assert (
+        "push:   leak fb_core_wwr unittests src/lib.rs: device 0 holds 12345"
+        " budget bytes at exit" in err
+    )
+    assert "push:   failed " not in err
+
+
+def test_cargo_leaks_names_each_leak_by_its_binary() -> None:
+    lines = [
+        "     Running unittests src/lib.rs (/t/debug/deps/fb_core_gpu-0123abcd)",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured",
+        "leak: device 0 holds 4096 budget bytes at exit",
+        "leak: device 1 holds 8 budget bytes at exit",
+        "     Running tests/device/main.rs (/t/debug/deps/device-4567)",
+        # Not the check's line: a case's own output, LSan's suppressions.
+        "leak:wwr_malloc",
+        "a leak: device 0 holds 1 budget bytes at exit",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured",
+    ]
+    assert gates.cargo_leaks(lines) == [
+        "fb_core_gpu unittests src/lib.rs: device 0 holds 4096 budget bytes at exit",
+        "fb_core_gpu unittests src/lib.rs: device 1 holds 8 budget bytes at exit",
+    ]
 
 
 def test_a_run_past_the_budget_is_warned_of_naming_the_slowest_binaries(

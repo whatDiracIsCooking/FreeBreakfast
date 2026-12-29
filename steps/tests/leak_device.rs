@@ -313,6 +313,7 @@ impl Step<Planted> for Leak {
     }
     fn mem_budget(_: &(), budget: &Budget<'_>) -> Result<()> {
         std::mem::forget(budget.device::<u8>(0, PLANTED));
+        fb_core_gpu::budget::planted(0, PLANTED as u64);
         std::mem::forget(budget.pinned::<u8>(0, PLANTED_HOST));
         std::mem::forget(budget.heap::<u8>(PLANTED_HOST));
         Ok(())

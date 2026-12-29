@@ -1408,6 +1408,22 @@ def cargo_skips(lines: list[str]) -> list[str]:
     return skips
 
 
+# What a test build prints as it exits holding budget bytes on a device
+# (fb_core_gpu::budget's check at exit; docs/testing.md, "The steps' tests").
+EXIT_LEAK = re.compile(r"^leak: (device \d+ holds \d+ budget bytes at exit)$")
+
+
+def cargo_leaks(lines: list[str]) -> list[str]:
+    """Every leak a test binary reported as it exited (EXIT_LEAK), as
+    `<binary>: device <d> holds <n> budget bytes at exit`, the binary
+    named as cargo_counts names it."""
+    return [
+        f"{name}: {m.group(1)}"
+        for name, line in cargo_lines_by_binary(lines)
+        if (m := EXIT_LEAK.match(line))
+    ]
+
+
 def cargo_lines_by_binary(lines: list[str]) -> list[tuple[str, str]]:
     """Each line of a cargo test run or listing beside the test binary it
     falls under, named as cargo_binary names it; a binary's own `Running`
@@ -1986,6 +2002,10 @@ def cargo_tier4(
         )
         for name in failures:
             say(f"{tag}:   failed {name}", err=True, log=log)
+        # A binary whose cases all passed and that left holding device
+        # bytes has no failed case: its leak lines are its failure.
+        for leak in cargo_leaks(lines):
+            say(f"{tag}:   leak {leak}", err=True, log=log)
         for line in lines[-25:]:
             say(f"{tag}:   {line}", err=True)
         return run.rc

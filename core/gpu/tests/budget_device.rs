@@ -157,3 +157,64 @@ fn a_tenant_leaked_with_its_pending_keeps_its_record() {
         "{message}"
     );
 }
+
+/// What tells the child of the exit cases what to do with its buffer.
+const EXIT_CHILD: &str = "FB_EXIT_LEAK_CHILD";
+
+/// The exit cases' device buffer, bytes.
+const FORGOTTEN: usize = 12_345;
+
+/// The exit cases' child: one device buffer made, and forgotten when
+/// [`EXIT_CHILD`] says `forget`. Outside a child it does nothing.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn exit_child_makes_a_device_buffer() {
+    let Ok(what) = std::env::var(EXIT_CHILD) else {
+        return;
+    };
+    let ledger = real();
+    let buffer = ledger.budget("exit").device::<u8>(0, FORGOTTEN);
+    if what == "forget" {
+        std::mem::forget(buffer);
+    }
+}
+
+/// This binary re-run on the exit cases' child alone, told `what`: its
+/// status and its stderr.
+fn exit_child(what: &str) -> (std::process::ExitStatus, String) {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "exit_child_makes_a_device_buffer"])
+        .args(["--test-threads=1", "--ignored"])
+        .env(EXIT_CHILD, what)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    // A name that matches nothing runs no test and exits 0.
+    assert!(stdout.contains("running 1 test"), "no test ran:\n{stdout}");
+    assert!(stdout.contains("test result: ok. 1 passed"), "{stdout}");
+    (
+        out.status,
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// A process that forgot a device buffer fails as it exits, its one case
+/// passed, and names the device and the buffer's bytes, exactly: each is
+/// counted once when made and never uncounted.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_process_exiting_with_a_device_buffer_fails_and_names_its_bytes() {
+    let (status, stderr) = exit_child("forget");
+    assert!(!status.success(), "{status:?}\n{stderr}");
+    let line = format!("leak: device 0 holds {FORGOTTEN} budget bytes at exit");
+    assert!(stderr.lines().any(|l| l == line), "{line}:\n{stderr}");
+}
+
+/// The same process with its buffer dropped exits zero and says nothing.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_process_exiting_with_its_device_buffers_dropped_passes() {
+    let (status, stderr) = exit_child("keep");
+    assert!(status.success(), "{status:?}\n{stderr}");
+    assert!(!stderr.contains("leak:"), "{stderr}");
+}

@@ -145,6 +145,10 @@ pub(crate) mod live {
     }
 
     pub(crate) fn made(mem: Mem, bytes: usize) {
+        #[cfg(any(test, feature = "test-support"))]
+        if matches!(mem, Mem::Device(_)) {
+            at_exit::register();
+        }
         let mut live = locked(&LIVE);
         let (now, peak) = live.entry(place(mem)).or_insert((0, 0));
         *now += bytes as u64;
@@ -182,6 +186,115 @@ pub(crate) mod live {
     #[must_use]
     pub fn live_bytes(device: Option<i32>) -> u64 {
         locked(&LIVE).get(&device).map_or(0, |&(now, _)| now)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub use at_exit::planted;
+
+    /// The leak check at exit (`docs/testing.md`, "The steps' tests"), in
+    /// a test build alone: a process that made a device buffer fails when
+    /// a device still holds budget bytes as it exits. The host's count is
+    /// not read: a process's statics and its main thread hold host bytes
+    /// at exit.
+    #[cfg(any(test, feature = "test-support"))]
+    mod at_exit {
+        use std::collections::BTreeMap;
+        use std::io::Write;
+        use std::sync::{Mutex, Once};
+
+        use super::LIVE;
+        use crate::budget::locked;
+
+        /// The status a process found holding device bytes leaves with:
+        /// libtest's own for a failed binary.
+        const LEAKED: i32 = 101;
+
+        /// The bytes the cases declared planted, by physical device.
+        static PLANTED: Mutex<BTreeMap<i32, u64>> = Mutex::new(BTreeMap::new());
+
+        /// Declare `bytes` of budget memory on the physical device
+        /// `device` leaked on purpose by the calling case, so the check at
+        /// exit takes them off that device's count. For a test whose
+        /// subject is a leak (a planted one, a tenant leaked with its
+        /// copy's `Pending`); `fb-doc-check` fails a call outside test
+        /// code.
+        ///
+        /// ```
+        /// use fb_core_gpu::budget::{live_bytes, planted};
+        ///
+        /// planted(0, 4096);
+        /// // Only the check at exit reads it.
+        /// assert_eq!(live_bytes(Some(0)), 0);
+        /// ```
+        pub fn planted(device: i32, bytes: u64) {
+            *locked(&PLANTED).entry(device).or_insert(0) += bytes;
+        }
+
+        /// Each device whose live bytes are past what was declared
+        /// planted there, with the bytes past.
+        fn leaks() -> Vec<(i32, u64)> {
+            let planted = locked(&PLANTED);
+            locked(&LIVE)
+                .iter()
+                .filter_map(|(&place, &(now, _))| {
+                    let device = place?;
+                    let held = now.saturating_sub(planted.get(&device).copied().unwrap_or(0));
+                    (held > 0).then_some((device, held))
+                })
+                .collect()
+        }
+
+        /// Have [`check`] run as the process exits; the first call
+        /// registers it, when the first device buffer is counted.
+        pub(super) fn register() {
+            static REGISTERED: Once = Once::new();
+            REGISTERED.call_once(|| {
+                // SAFETY: `check` is an `extern "C" fn()` that never unwinds.
+                unsafe { libc::atexit(check) };
+            });
+        }
+
+        /// One `leak:` line per device of [`leaks`] on stderr, and the
+        /// process leaves with [`LEAKED`] whatever status it was exiting
+        /// with; with no leak, nothing. The log's tail is flushed first,
+        /// since leaving here skips the exit handlers registered before
+        /// this one.
+        extern "C" fn check() {
+            let leaks = leaks();
+            if leaks.is_empty() {
+                return;
+            }
+            let mut err = std::io::stderr().lock();
+            for (device, bytes) in leaks {
+                // A closed stderr leaves the status to say it.
+                let _ = writeln!(
+                    err,
+                    "leak: device {device} holds {bytes} budget bytes at exit"
+                );
+            }
+            fb_core::log::flush();
+            // SAFETY: `_exit` ends the process and touches no memory.
+            unsafe { libc::_exit(LEAKED) }
+        }
+
+        /// The count reads the devices alone, each less what was declared
+        /// planted there, and never below zero.
+        #[cfg(test)]
+        #[test]
+        fn the_exit_check_counts_each_device_less_its_planted_bytes() {
+            // Device numbers no card has, so the device cases beside this
+            // one move neither place.
+            let (a, b) = (i32::MAX - 1, i32::MAX);
+            locked(&LIVE).insert(Some(a), (100, 100));
+            locked(&LIVE).insert(Some(b), (7, 7));
+            let of = |d: i32| leaks().into_iter().find(|&(at, _)| at == d);
+            assert_eq!((of(a), of(b)), (Some((a, 100)), Some((b, 7))));
+            planted(a, 60);
+            planted(b, 9);
+            assert_eq!((of(a), of(b)), (Some((a, 40)), None));
+            locked(&LIVE).remove(&Some(a));
+            locked(&LIVE).remove(&Some(b));
+        }
     }
 }
 
