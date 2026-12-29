@@ -60,7 +60,7 @@ def write_tables() -> None:
         del row["n25"]  # nothing in PySCF reads it
     common.write_json("smd_solvents.json", {"solvents": rows})
 
-    known = radii.VDW != radii.VDW[0]  # the ghost atom's is the placeholder
+    known = radii.VDW[0] != radii.VDW  # the ghost atom's is the placeholder
     table = {}
     for row in rows:
         plain, own = radii.VDW, smd_radii(row["alpha"])

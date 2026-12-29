@@ -450,8 +450,11 @@ def cmd_page(_args) -> None:
     lines = ["# The tables", "", "Written by `aux.py page` from `aux.json`;"]
     lines += ["[`README.md`](README.md) reads them.", "", "## The sets", ""]
     rows = [
-        [SETS[n], *(functions(n, z) for z in ("1", "6", "7"))]
-        + [sum(functions(n, z) * k for z, k in LRSB)]
+        [
+            SETS[n],
+            *(functions(n, z) for z in ("1", "6", "7")),
+            sum(functions(n, z) * k for z, k in LRSB),
+        ]
         for n in SETS
     ]
     lines += table(["Set", "on H", "on C", "on N", "Full L-RSB"], rows)

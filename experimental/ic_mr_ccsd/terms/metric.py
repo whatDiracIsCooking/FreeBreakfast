@@ -18,10 +18,10 @@ import sys
 import numpy
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-import operators  # noqa: E402
-import wick  # noqa: E402
+import operators
+import wick
 
-from terms import lists  # noqa: E402
+from terms import lists
 
 COUPLED = (("ia", "Sir"), ("it", "Si"), ("at", "Sr"))
 PAIRS = tuple((cls, cls) for cls in operators.CLASSES) + COUPLED

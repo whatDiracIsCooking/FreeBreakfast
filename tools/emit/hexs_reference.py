@@ -89,10 +89,10 @@ from pyscf.data.nist import HARTREE2EV
 from pyscf.fci import direct_spin1
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import caspt2_reference as caspt2  # noqa: E402
-import rasci_reference as rasci  # noqa: E402
-import raspt2_reference as raspt2  # noqa: E402
-import rasscf_reference as rasscf  # noqa: E402
+import caspt2_reference as caspt2
+import rasci_reference as rasci
+import raspt2_reference as raspt2
+import rasscf_reference as rasscf
 
 DATA = raspt2.DATA.parent / "hexs"
 MANIFEST_FILE = "hexs.json"

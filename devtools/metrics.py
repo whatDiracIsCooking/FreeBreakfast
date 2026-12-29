@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import fcntl
 import html
+import itertools
 import json
 import math
 import os
@@ -325,7 +326,7 @@ def device_memory(backend: str) -> list[dict]:
         )
         for line in (out or "").splitlines():
             fields = [f.strip() for f in line.split(",")]
-            if len(fields) == 4 and all(f.isdigit() for f in fields[::2] + [fields[3]]):
+            if len(fields) == 4 and all(f.isdigit() for f in [*fields[::2], fields[3]]):
                 index, name, used, total = fields
                 cards.append(
                     {
@@ -1845,7 +1846,7 @@ def timing_pages(
         )
 
         if picked:
-            top = max(max(s for _, s in picked.values()), GATE_BUDGET)
+            top = max(*(s for _, s in picked.values()), GATE_BUDGET)
             rows = []
             for name, (n, s) in sorted(picked.items(), key=lambda kv: -kv[1][1]):
                 share = 100.0 * s / GATE_BUDGET
@@ -2042,7 +2043,7 @@ def timing_pages(
     for kind in KINDS:
         for preset in sorted({r["preset"] for r in timed if r["kind"] == kind}):
             run = [r for r in timed if r["kind"] == kind and r["preset"] == preset]
-            pairs += list(zip(run, run[1:], strict=False))
+            pairs += list(itertools.pairwise(run))
     out = []
     for old, new in sorted(pairs, key=lambda p: p[1]["started"], reverse=True):
         m = timing_moves(old, new, slow)

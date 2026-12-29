@@ -121,8 +121,8 @@ from scipy.sparse import csgraph
 from scipy.sparse import linalg as sparse_linalg
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import dw_casscf_reference as dw  # noqa: E402
-from casscf_gradient_reference import (  # noqa: E402
+import dw_casscf_reference as dw
+from casscf_gradient_reference import (
     AUX,
     WATER_SKEW,
     casscf,
@@ -131,7 +131,7 @@ from casscf_gradient_reference import (  # noqa: E402
     polish,
     spin_roots,
 )
-from nevpt2_reference import (  # noqa: E402
+from nevpt2_reference import (
     MS_RDMS,
     RESIDUAL,
     SPIN,
@@ -141,7 +141,7 @@ from nevpt2_reference import (  # noqa: E402
     spin_gate,
     write_case,
 )
-from scf_reference import AMIDOGEN, METHYLENE, WATER, pyscf_basis  # noqa: E402
+from scf_reference import AMIDOGEN, METHYLENE, WATER, pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "caspt2"
@@ -987,19 +987,19 @@ def pm_functions(name: str, shape: tuple) -> list:
         p, q, rest = label[0], label[1], label[2:]
         if p < q:
             continue
-        swapped = index[(q, p) + rest]
+        swapped = index[(q, p, *rest)]
         if name in ("Srs", "Sij"):
             t, u = rest
             if t < u:
                 continue
             key, minus = (p, q), p != q and t != u
         else:
-            key, minus = (p, q) + rest[:-1], p != q
+            key, minus = (p, q, *rest[:-1]), p != q
         plus = {index[label]: 1.0}
         plus[swapped] = plus.get(swapped, 0.0) + 1.0
-        blocks.setdefault(key + ("+",), []).append(plus)
+        blocks.setdefault((*key, "+"), []).append(plus)
         if minus:
-            blocks.setdefault(key + ("-",), []).append(
+            blocks.setdefault((*key, "-"), []).append(
                 {index[label]: 1.0, swapped: -1.0}
             )
     return list(blocks.values())
@@ -1486,7 +1486,7 @@ def sa_reference(name: str) -> tuple:
     the record."""
     case = (MULTI_CASES | OPEN_MULTI_CASES)[name]
     nelecas, ncas = case["cas"]
-    mol, auxbasis, mf = scf_of(case["molecule"], case["basis"], case["aux"])
+    mol, _auxbasis, mf = scf_of(case["molecule"], case["basis"], case["aux"])
     nelec = ((nelecas + mol.spin) // 2, (nelecas - mol.spin) // 2)
     mo = mf.mo_coeff
     w = numpy.asarray(case["weights"], dtype=float)

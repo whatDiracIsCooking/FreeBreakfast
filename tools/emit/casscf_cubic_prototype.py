@@ -123,9 +123,9 @@ import scipy.linalg
 from pyscf import lib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import casscf_hessian_prototype as hp  # noqa: E402
-import casscf_stretched_reference as sr  # noqa: E402
-from casscf_reference import tree_rows  # noqa: E402
+import casscf_hessian_prototype as hp
+import casscf_stretched_reference as sr
+from casscf_reference import tree_rows
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
@@ -659,7 +659,7 @@ def exyz_terms(case: Case, dens_list, points, conn) -> list[dict]:
         ]
     )
     out["thrice"] = Est(*(np.moveaxis(a, 3, 0) for a in est[:2]), *est[2:])
-    per = [dict() for _ in range(nd)]
+    per = [{} for _ in range(nd)]
     for key, est in out.items():
         for k, e in enumerate(unstack(est)):
             per[k][key] = e

@@ -166,9 +166,9 @@ import numpy
 from pyscf import gto
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import casscf_nac_reference as nac  # noqa: E402
-from casscf_reference import molecule_reference, tree_rows  # noqa: E402
-from scf_reference import pyscf_basis  # noqa: E402
+import casscf_nac_reference as nac
+from casscf_reference import molecule_reference, tree_rows
+from scf_reference import pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"

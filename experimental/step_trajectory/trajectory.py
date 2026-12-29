@@ -367,7 +367,7 @@ def cmd_again(args) -> None:
 def counts(into: Path, n: int) -> dict:
     run = workstation.Run(into, label(n))
     text = run.log.read_text()
-    last, first, macro = FIRST_NORM.search(text).groups()
+    last, first, _macro = FIRST_NORM.search(text).groups()
     return run.counts() | {
         "norm": float(first),
         "norm_end": float(last),

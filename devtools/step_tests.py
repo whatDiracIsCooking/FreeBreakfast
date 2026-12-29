@@ -268,9 +268,7 @@ def functions(src: str, masked: str) -> list[Fn]:
                 depth += 1
             elif ch in ")>]" and depth:
                 depth -= 1
-            elif ch == ";" and not depth:
-                break
-            elif ch == "{" and not depth:
+            elif (ch == ";" and not depth) or (ch == "{" and not depth):
                 break
             j += 1
         if j >= len(masked) or masked[j] != "{":
@@ -290,7 +288,7 @@ def functions(src: str, masked: str) -> list[Fn]:
         line_start = src.rfind("\n", 0, m.start()) + 1
         for line in reversed(src[:line_start].splitlines()):
             s = line.strip()
-            if not s or not (s.startswith("#[") or s.startswith("//")):
+            if not s or not (s.startswith(("#[", "//"))):
                 break
             attrs.append(s)
         test = any(a.startswith("#[test]") for a in attrs)

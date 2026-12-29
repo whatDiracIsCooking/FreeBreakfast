@@ -79,7 +79,7 @@ def test_a_night_warning_of_coverage_under_its_marks_is_ok(tmp_path: Path) -> No
     and `coverage-floor=pass warn(N)` makes it no FAIL here or in doctor."""
     extra = "  coverage=97.2%  coverage-floor=pass warn(5)"
     reports = _reports(tmp_path, _night("PASS", FRESH, extra))
-    level, text = _check(reports)
+    level, _text = _check(reports)
     assert level == "ok"
     assert "warn(5)" in stale.newest((reports / "summary.log").read_text()).line
 
@@ -183,7 +183,7 @@ def _fires(unit: str) -> list[float]:
 def test_each_legs_hours_cover_its_timers_largest_gap(gate: str) -> None:
     # An off night never warns, and a missed one does within a day more.
     fires = _fires(stale.UNITS[gate])
-    gaps = [b - a for a, b in zip(fires, fires[1:] + [fires[0] + 7 * 24], strict=True)]
+    gaps = [b - a for a, b in zip(fires, [*fires[1:], fires[0] + 7 * 24], strict=True)]
     assert 12 <= stale.HOURS[gate] - max(gaps) <= 24, (gate, max(gaps))
 
 

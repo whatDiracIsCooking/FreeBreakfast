@@ -82,8 +82,8 @@ def test_the_reference_holds_its_schema():
             drawn = c[:pairs] + c[width - nr * (nr - 1) // 2 :]
             assert max(abs(x) for x in drawn) <= 0.1, name
         shapes = {"lxy": (n, n)}
-        shapes |= {k: (n, COLUMNS) for k in LXL}
-        shapes |= {k: (COLUMNS, COLUMNS) for k in LXX}
+        shapes |= dict.fromkeys(LXL, (n, COLUMNS))
+        shapes |= dict.fromkeys(LXX, (COLUMNS, COLUMNS))
         assert set(shapes) | {"zeta", "t", "columns"} == set(entry), name
         for key, (rows, columns) in shapes.items():
             for part in ("value", "estimate"):

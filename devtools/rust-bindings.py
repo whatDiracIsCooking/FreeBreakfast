@@ -227,13 +227,14 @@ def read_header(path: Path, module: Module) -> None:
             if m:
                 if m.group(1) != name:
                     raise HeaderError(f"{where}: struct {name} closed as {m.group(1)}")
-                module.items += (
-                    doc_lines(struct_doc, "")
-                    + ["#[repr(C)]", "#[derive(Debug, Clone, Copy)]"]
-                    + [f"pub struct {name} {{"]
-                    + fields
-                    + ["}"]
-                )
+                module.items += [
+                    *doc_lines(struct_doc, ""),
+                    "#[repr(C)]",
+                    "#[derive(Debug, Clone, Copy)]",
+                    f"pub struct {name} {{",
+                    *fields,
+                    "}",
+                ]
                 module.structs.add(name)
                 module.names.append(name)
                 module.decls.append(f"struct {name} {{ {' '.join(decls)} }}")
@@ -244,7 +245,7 @@ def read_header(path: Path, module: Module) -> None:
                 raise HeaderError(f"{where}: a struct field must be <type> [*]name;")
             const, ctype, star, fname = f.groups()
             rtype = module.rust_type(ctype, bool(star), bool(const), where)
-            fields += doc_lines(doc, "    ") + [f"    pub {fname}: {rtype},"]
+            fields += [*doc_lines(doc, "    "), f"    pub {fname}: {rtype},"]
             decls.append(f"{const or ''}{ctype}{star} {fname};")
             doc = []
             continue
@@ -276,8 +277,9 @@ def read_header(path: Path, module: Module) -> None:
             rtype = module.rust_type(ctype, False, False, where)
             if ctype in PROMOTED:
                 value = f"{PROMOTED[ctype]}({value})"
-            module.items += doc_lines(doc, "") + [
-                f"pub const {name}: {rtype} = {value};"
+            module.items += [
+                *doc_lines(doc, ""),
+                f"pub const {name}: {rtype} = {value};",
             ]
             module.names.append(name)
             if ABI_VERSION.fullmatch(name) and module.home is None:
@@ -306,8 +308,9 @@ def read_header(path: Path, module: Module) -> None:
                     f"{where}: {name} is promoted only in a shared header"
                 )
             module.aliases[name] = SCALARS[target]
-            module.items += doc_lines(doc, "") + [
-                f"pub type {name} = {PROMOTED.get(name, SCALARS[target])};"
+            module.items += [
+                *doc_lines(doc, ""),
+                f"pub type {name} = {PROMOTED.get(name, SCALARS[target])};",
             ]
             module.names.append(name)
             module.decls.append(f"typedef {target} {name};")
@@ -365,8 +368,9 @@ def add_function(decl: str, module: Module, doc: list[str], where: str) -> None:
             raise HeaderError(f"{where}: the ABI entry {name} takes no arguments")
         safe = "safe "
         module.entries.add(name)
-    module.functions += doc_lines(doc, "    ") + [
-        f"    pub {safe}fn {name}({', '.join(args)}){returns};"
+    module.functions += [
+        *doc_lines(doc, "    "),
+        f"    pub {safe}fn {name}({', '.join(args)}){returns};",
     ]
     module.names.append(name)
     module.decls.append(" ".join(decl.split()))
@@ -433,7 +437,7 @@ def render(header: Path) -> tuple[str, Abi | None]:
         lines.append("")
     lines += module.items
     if module.functions:
-        lines += ["", 'unsafe extern "C" {'] + module.functions + ["}"]
+        lines += ["", 'unsafe extern "C" {', *module.functions, "}"]
     return "\n".join(lines) + "\n", abi
 
 

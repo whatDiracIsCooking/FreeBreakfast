@@ -12,13 +12,13 @@ import numpy
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import contracted  # noqa: E402
-import metric  # noqa: E402
-import operators as op  # noqa: E402
-import solve  # noqa: E402
-import space as sp  # noqa: E402
-import states  # noqa: E402
-from terms import residual  # noqa: E402
+import contracted
+import metric
+import operators as op
+import solve
+import space as sp
+import states
+from terms import residual
 
 SEED = 5821
 CASES = ["h2o_631g_cas22", "lih_str_631g_cas22", "h2o_631g_cas00", "h2o_631g_cas44"]
@@ -54,7 +54,16 @@ def random_state(dims: tuple, nelec: tuple, rng) -> dict:
     nc, na, nv = dims
     h, g = sp.random_integrals(sum(dims), rng)
     ci = sp.random_singlet(na, nelec, rng) if na else numpy.ones((1, 1))
-    return dict(nc=nc, na=na, nv=nv, nelec=nelec, h=h, g=g, ci=ci, e_const=0.0)
+    return {
+        "nc": nc,
+        "na": na,
+        "nv": nv,
+        "nelec": nelec,
+        "h": h,
+        "g": g,
+        "ci": ci,
+        "e_const": 0.0,
+    }
 
 
 def close(made, exact) -> float:
@@ -78,7 +87,10 @@ def test_equations(dims, nelec, order):
     rng = numpy.random.default_rng(SEED)
     state = random_state(dims, nelec, rng)
     ours, oracle = contracted.Contracted(state, order), solve.Determinants(state, order)
-    space, worst = oracle.space, dict(metric=0.0, residual=0.0, energy=0.0, heff=0.0)
+    space, worst = (
+        oracle.space,
+        {"metric": 0.0, "residual": 0.0, "energy": 0.0, "heff": 0.0},
+    )
 
     def check(what: str, made, exact) -> None:
         worst[what] = max(worst[what], close(made, exact))

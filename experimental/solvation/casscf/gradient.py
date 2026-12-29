@@ -112,12 +112,12 @@ def respond(
     mc = functional.casscf(point.mo, functional.hcore + point.fock)
     single = len(point.ci) == 1
     state = point.ci[0] if single else list(point.ci)
-    shared = dict(
-        mo_coeff=point.mo,
-        ci=state,
-        mf_grad=rhf_grad.Gradients(functional.scf),
-        eris=mc.ao2mo(point.mo),
-    )
+    shared = {
+        "mo_coeff": point.mo,
+        "ci": state,
+        "mf_grad": rhf_grad.Gradients(functional.scf),
+        "eris": mc.ao2mo(point.mo),
+    }
     vacuum = sacasscf_grad.Lorb_dot_dgorb_dx(kappa, mc, **shared)
     vacuum += sacasscf_grad.Lci_dot_dgci_dx(
         ci[0] if single else ci, functional.weights, mc, **shared

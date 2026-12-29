@@ -10,6 +10,7 @@ Atomic units.
 """
 
 import argparse
+import itertools
 from collections import Counter
 from pathlib import Path
 
@@ -49,7 +50,7 @@ def energy_steps(tbfs, weights, states):
     width = len(next(iter(tbfs.values()))[0])
     centre = slice(4, 4 + (width - 4 - states) // 2)
     times, found = sorted(tbfs), []
-    for before, after in zip(times, times[1:], strict=False):
+    for before, after in itertools.pairwise(times):
         removed = len(tbfs[after]) < len(tbfs[before])
         for i, row in enumerate(tbfs[after]):
             old = tbfs[before][i:] if removed else tbfs[before][i : i + 1]

@@ -128,8 +128,9 @@ def blocks(matrix, sp) -> np.ndarray:
 def edges(spectrum: np.ndarray) -> list:
     """The largest eigenvalue not kept and the least kept, None for none."""
     low, high = (spectrum[x] for x in (spectrum <= 2 * ETA, spectrum > 2 * ETA))
-    return [float(low.max()) if low.size else None] + [
-        float(high.min()) if high.size else None
+    return [
+        float(low.max()) if low.size else None,
+        float(high.min()) if high.size else None,
     ]
 
 

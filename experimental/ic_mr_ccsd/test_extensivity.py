@@ -71,7 +71,7 @@ def test_defining_properties(dims):
         plain, ours = op.functions(space, cls, c), shifted(space, cls, c, gamma)
         assert abs(c.ravel() @ ours).max() <= 1e-12
         shape = op.shape(space, cls)
-        size = {x: 0.0 for x in ("left", "plain", "other")}
+        size = dict.fromkeys(("left", "plain", "other"), 0.0)
         for x in range(space.m):
             for y in range(space.m):
                 bra = space.apply(y, x, c).ravel()

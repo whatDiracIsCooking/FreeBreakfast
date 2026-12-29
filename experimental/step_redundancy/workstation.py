@@ -739,7 +739,7 @@ def cmd_plans(args) -> None:
     at the shapes setup names take their place, which no byte of the plan
     reads."""
     sys.path.insert(0, str(HERE.parent / "device_lambda"))
-    import sizing  # noqa: PLC0415 (another experiment's script)
+    import sizing
 
     if not args.lrsb:
         sys.exit("plans needs --lrsb DIR, .temp/nevpt2/rsb/sim/")

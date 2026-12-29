@@ -90,10 +90,10 @@ import numpy
 from pyscf.fci import direct_spin1
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import caspt2_reference as caspt2  # noqa: E402
-import rasci_reference as rasci  # noqa: E402
-import rasscf_reference as rasscf  # noqa: E402
-from nevpt2_reference import b_blocks  # noqa: E402
+import caspt2_reference as caspt2
+import rasci_reference as rasci
+import rasscf_reference as rasscf
+from nevpt2_reference import b_blocks
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data" / "caspt2" / "raspt2"
@@ -525,10 +525,7 @@ def group(
     wanted = [n for n in CASES if CASES[n][0] == source and n in names]
     if MULTI in names and source == CASES[AVERAGE][0] and AVERAGE not in wanted:
         wanted.append(AVERAGE)
-    if inputs is None:
-        states = build(source, wanted)
-    else:
-        states = read(inputs, source, wanted)
+    states = build(source, wanted) if inputs is None else read(inputs, source, wanted)
     seconds = time.perf_counter() - start
     print(f"{source}: {wanted} in {seconds:.1f} s", flush=True)
     out = []

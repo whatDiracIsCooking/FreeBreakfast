@@ -27,10 +27,10 @@ import numpy
 from scipy import sparse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-import space as sp  # noqa: E402
-import wick  # noqa: E402
+import space as sp
+import wick
 
-from terms import lists  # noqa: E402
+from terms import lists
 
 ORDERS = (0, 1, 2)
 # `ActiveOperator` halves a rank into two generators to the left and the

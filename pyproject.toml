@@ -139,6 +139,38 @@ target-version = "py311"
 exclude = ["deps", "build", "build-*"]
 
 [tool.ruff.lint]
-# Conservative on purpose: a broad ruleset on an existing tree buries real
-# findings under restyling. Widen it deliberately, not by default.
-select = ["E", "F", "I", "UP", "B"]
+# Widened deliberately, a family at a time (docs/style.md, "The lint
+# families, and a suppression's reason"). pytest-style (`PT`) and `S101` stay
+# out: an assert is how these tests and generators state their bars.
+select = [
+    "E", "F", "I", "UP", "B",
+    "RUF", "SIM", "C4", "PIE", "PTH", "PLE", "PLW", "BLE",
+]
+# A rule ignored tree-wide, each with its reason on the line above it
+# (tests/pytest/test_ruff_config.py).
+ignore = [
+    # The chemistry's ×, − and Greek letters in a string are meant.
+    "RUF001",
+    # The same letters in a docstring.
+    "RUF002",
+    # The same letters in a comment.
+    "RUF003",
+    # A module's lazily filled cache or its parsed options is one `global`.
+    "PLW0603",
+    # Rebinding a loop or `with` name to its normalised form is the idiom here.
+    "PLW2901",
+    # A word table reads best as one string split on its spaces.
+    "SIM905",
+]
+
+# The one kind of per-file ignore: a generator whose bytes are an input hash
+# of a committed reference (the reference's `inputs.files`), so a restyle
+# would fail the reference's guard. Each keeps main's bytes and the codes it
+# trips, and conforms when its reference is next regenerated.
+[tool.ruff.lint.per-file-ignores]
+"steps/tests/data/ccsd_gradient_dense.py" = ["C408", "RUF005"]
+"steps/tests/data/ccsd_hessian_dense.py" = ["RUF005"]
+"tools/emit/casscf_cubic_reference.py" = ["PLW1510"]
+"tools/emit/light_nevpt2_hessian_reference.py" = ["RUF100"]
+"tools/emit/nevpt2_cubic_reference.py" = ["PLW1510", "RUF046", "SIM300"]
+"tools/emit/rhf_cubic_reference.py" = ["PLW1510"]

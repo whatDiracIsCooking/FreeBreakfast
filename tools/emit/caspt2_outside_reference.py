@@ -62,11 +62,13 @@ from pyscf.fci import addons
 from pyscf.mcscf import addons as mcscf_addons
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import caspt2_reference as oracle  # noqa: E402
-import rasci_reference as rasci  # noqa: E402
-import raspt2_reference as raspt2  # noqa: E402
-import rasscf_reference as rasscf  # noqa: E402
-from nevpt2_reference import save  # noqa: E402
+import itertools
+
+import caspt2_reference as oracle
+import rasci_reference as rasci
+import raspt2_reference as raspt2
+import rasscf_reference as rasscf
+from nevpt2_reference import save
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mrpt" / "gpu" / "tests" / "data" / "caspt2_outside"
@@ -354,7 +356,7 @@ def subspace_blocks(nc: int, ras) -> list[slice]:
     """Each RAS subspace's slice of the orbitals, the active ones from
     `nc` on."""
     edges = nc + numpy.cumsum([0, *ras])
-    return [slice(int(a), int(b)) for a, b in zip(edges[:-1], edges[1:], strict=True)]
+    return [slice(int(a), int(b)) for a, b in itertools.pairwise(edges)]
 
 
 def off_within(f: numpy.ndarray, blocks: list[slice]) -> float:

@@ -77,7 +77,7 @@ from pyscf.grad import casscf as casscf_grad
 from pyscf.nac import sacasscf as nac_sacasscf
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from casscf_gradient_reference import (  # noqa: E402
+from casscf_gradient_reference import (
     BASES,
     DATA,
     FORMALDEHYDE,
@@ -93,8 +93,8 @@ from casscf_gradient_reference import (  # noqa: E402
     rows,
     spin_roots,
 )
-from casscf_reference import molecule_reference, tree_rows  # noqa: E402
-from scf_reference import pyscf_basis  # noqa: E402
+from casscf_reference import molecule_reference, tree_rows
+from scf_reference import pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 STEM = "casscf_nac"
@@ -316,7 +316,7 @@ def finite_difference(
     orbitals, polished) at the case's weights, each root phased to its own
     root at R0. Their difference is the five-point value's error estimate."""
     name, weights = case["name"], case["weights"]
-    nelecas, ncas = case["cas"]
+    _nelecas, ncas = case["cas"]
     coords = numpy.array([r for _, r in case["atoms"]], dtype=float)
     s = {}
     for k in (-2, -1, 1, 2):

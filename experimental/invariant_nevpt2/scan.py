@@ -127,7 +127,7 @@ def lif(args) -> None:
     for r in LIF_R:
         mol = lif_molecule(r)
         start = time.perf_counter()
-        state, rdms, _, seconds = lif_build(f"lif_{r:.1f}", mol, lif_start(mol))
+        state, rdms, _, _seconds = lif_build(f"lif_{r:.1f}", mol, lif_start(mol))
         w = sigma_weight(mol, state.mo[:, state.casci.ncore : state.casci.ncore + 2])
         out = artifact.theories(state, rdms)
         row = {"r_bohr": float(r)}

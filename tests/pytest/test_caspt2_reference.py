@@ -378,7 +378,7 @@ def test_the_open_shell_manifest_records_its_generator_and_bars():
 
 @pytest.mark.parametrize("name", OPEN_CASES)
 def test_each_open_shell_case_met_its_gates(name):
-    *space, nelec = OPEN_CASES[name]
+    *_space, nelec = OPEN_CASES[name]
     record = OPEN["cases"][name]
     assert tuple(record["nelecas"]) == nelec and nelec[0] > nelec[1]
     assert record["two_s"] == nelec[0] - nelec[1]

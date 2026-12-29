@@ -11,6 +11,7 @@ is the generator's, by hand.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -73,7 +74,7 @@ def test_each_strength_is_its_moments():
     for case in REFERENCE["cases"]:
         name = case["name"]
         omega = [r["omega"] for r in case["roots"]]
-        assert len(omega) == roots and omega == sorted(omega) and 0 < omega[0], name
+        assert len(omega) == roots and omega == sorted(omega) and omega[0] > 0, name
         for r in case["roots"]:
             moments = sum(a * b for a, b in zip(r["m0k"], r["mk0"], strict=True))
             assert abs(r["strength"] - 2 / 3 * r["omega"] * moments) < 1e-14, name
@@ -89,7 +90,7 @@ def test_the_groups_are_the_degenerate_roots():
         for g in case["groups"]:
             ks = g["roots"]
             assert ks == list(range(ks[0], ks[-1] + 1)), name
-            for a, b in zip(ks, ks[1:], strict=False):
+            for a, b in itertools.pairwise(ks):
                 assert roots[b]["omega"] - roots[a]["omega"] < degenerate, name
             total = sum(roots[k]["strength"] for k in ks)
             assert abs(g["strength"] - total) < 1e-14, name

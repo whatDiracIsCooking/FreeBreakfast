@@ -90,9 +90,20 @@ def test_every_worker_runs_at_one_thread_a_pool(tmp_path: Path, launch: list[str
     report = tmp_path / "report"
     env["FB_WORKER_POOLS_REPORT"] = str(report)
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "-c", str(_ROOT / "pyproject.toml")]
-        + ["--rootdir", str(_ROOT), "-p", "no:cacheprovider", "-rs"]
-        + [*launch, str(planted)],
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            str(_ROOT / "pyproject.toml"),
+            "--rootdir",
+            str(_ROOT),
+            "-p",
+            "no:cacheprovider",
+            "-rs",
+            *launch,
+            str(planted),
+        ],
         cwd=tmp_path,
         env=env,
         capture_output=True,

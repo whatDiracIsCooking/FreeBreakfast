@@ -28,10 +28,10 @@ from fractions import Fraction
 import numpy
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-import operators  # noqa: E402
-import wick  # noqa: E402
+import operators
+import wick
 
-from terms import lists  # noqa: E402
+from terms import lists
 
 ORDERS = (0, 1, 2)
 CENSUS = pathlib.Path(__file__).resolve().parents[1] / "results" / "census"

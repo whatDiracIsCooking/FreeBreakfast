@@ -47,8 +47,12 @@ def main(card: str, mode: str, into: str, binary: str, config: str) -> int:
         env["FB_METER"] = str(out / "meter.tsv")
         if card == "cuda":
             smi = subprocess.Popen(
-                ["nvidia-smi", f"--query-gpu={FIELDS}", f"-lms={EVERY_MS}"]
-                + ["--format=csv,noheader,nounits"],
+                [
+                    "nvidia-smi",
+                    f"--query-gpu={FIELDS}",
+                    f"-lms={EVERY_MS}",
+                    "--format=csv,noheader,nounits",
+                ],
                 stdout=(out / "smi.csv").open("w"),
             )
         else:

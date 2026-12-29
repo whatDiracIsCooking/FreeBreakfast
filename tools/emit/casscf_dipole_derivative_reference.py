@@ -116,9 +116,9 @@ from pyscf.grad import rhf as rhf_grad
 from pyscf.hessian import thermo
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import casscf_gradient_reference as grad_ref  # noqa: E402
-import casscf_nac_reference as nac  # noqa: E402
-import casscf_stretched_reference as stretched  # noqa: E402
+import casscf_gradient_reference as grad_ref
+import casscf_nac_reference as nac
+import casscf_stretched_reference as stretched
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"

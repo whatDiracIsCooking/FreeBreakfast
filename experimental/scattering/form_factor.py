@@ -47,7 +47,7 @@ def svg(s_ang, curves, table, path: Path) -> None:
         x0, y0 = xy(gx, 0)
         parts.append(f'<line x1="{x0}" y1="{top}" x2="{x0}" y2="{y0}" stroke="#ddd"/>')
         parts.append(f'<text x="{x0}" y="{y0 + 16}" text-anchor="middle">{gx}</text>')
-    for gy in range(0, 7):
+    for gy in range(7):
         x0, y0 = xy(0, gy)
         parts.append(
             f'<line x1="{left}" y1="{y0}" x2="{w - right}" y2="{y0}" stroke="#ddd"/>'

@@ -112,8 +112,8 @@ from pyscf.mcscf.df import _DFCAS
 from pyscf.mrpt import nevpt2
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import dw_casscf_reference as dw  # noqa: E402
-from casscf_gradient_reference import (  # noqa: E402
+import dw_casscf_reference as dw
+from casscf_gradient_reference import (
     CONVERGED_AGREEMENT,
     FORMALDEHYDE,
     OUT_DF,
@@ -129,9 +129,9 @@ from casscf_gradient_reference import (  # noqa: E402
     polish,
     spin_roots,
 )
-from casscf_nac_reference import FORMALDEHYDE_SKEW, signed  # noqa: E402
-from casscf_nac_reference import OUT as NAC_OUT  # noqa: E402
-from nevpt2_reference import (  # noqa: E402
+from casscf_nac_reference import FORMALDEHYDE_SKEW, signed
+from casscf_nac_reference import OUT as NAC_OUT
+from nevpt2_reference import (
     CLASSES,
     DEGENERATE,
     METHYLENE,
@@ -146,7 +146,7 @@ from nevpt2_reference import (  # noqa: E402
     save,
     spin_gate,
 )
-from scf_reference import pyscf_basis  # noqa: E402
+from scf_reference import pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mrpt" / "gpu" / "tests" / "data" / "qd_nevpt2"

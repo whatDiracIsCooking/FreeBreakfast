@@ -451,7 +451,7 @@ def displacements(
 def main() -> int:
     """The README's table: how far the five-point difference is from the
     derivative, step by step."""
-    import solve  # noqa: PLC0415  (nothing else here reads its points)
+    import solve
 
     for name in sys.argv[1:] or [*common.CASES, "skewed_sa2", "skewed_sa3"]:
         functional, point = solve.harness(name, "iefpcm")

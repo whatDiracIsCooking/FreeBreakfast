@@ -45,7 +45,7 @@ from pyscf.mcscf import mc1step
 from scipy.linalg import solve_triangular
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scf_reference import BASES, WATER, pyscf_basis  # noqa: E402
+from scf_reference import BASES, WATER, pyscf_basis
 
 AUX_FILE = "../aux_basis/cc-pVDZ-JKFIT.json"
 WATER_SKEW = [

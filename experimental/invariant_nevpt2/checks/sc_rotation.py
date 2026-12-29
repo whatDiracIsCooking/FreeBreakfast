@@ -21,7 +21,7 @@ def deg(k):
 
 
 occ = [k for k in range(nocc) if not deg(k)][-1]
-vir = [k for k in range(nocc, len(e)) if not deg(k)][0]
+vir = next(k for k in range(nocc, len(e)) if not deg(k))
 mc = mcscf.CASCI(mf, 4, 2)
 mc.fcisolver.conv_tol = 1e-13
 mc.mo_coeff = mc.sort_mo([occ + 1, vir + 1, vir + 2, vir + 3])
@@ -52,8 +52,10 @@ def rot(mo_, i, j, th):
 
 
 e0 = sc(mo)
-ci_ = [k for k in range(mc.ncore - 1) if abs(eps[k] - eps[k + 1]) < 1e-7][0]
-v = [k for k in range(mc.ncore + 4, len(eps) - 1) if abs(eps[k] - eps[k + 1]) < 1e-7][0]
+ci_ = next(k for k in range(mc.ncore - 1) if abs(eps[k] - eps[k + 1]) < 1e-7)
+v = next(
+    k for k in range(mc.ncore + 4, len(eps) - 1) if abs(eps[k] - eps[k + 1]) < 1e-7
+)
 print("SC-NEVPT2 E2, canonical:", e0)
 for th in (0.3, 0.7):
     print(

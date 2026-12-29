@@ -1196,7 +1196,7 @@ def test_a_failed_week_files_its_issue_with_the_errors(
     leg = gates.WeeklyLeg(1, [3, 0, 0], [error], [], [])
     rc, gh, summary = _week(monkeypatch, tmp_path, leg)
     assert rc == 1
-    assert ["issue", "create"] == gh.calls[-1][:2] and "[t]" in gh.calls[-1]
+    assert gh.calls[-1][:2] == ["issue", "create"] and "[t]" in gh.calls[-1]
     assert gh.bodies[-1].startswith("The weekly failed")
     assert error in gh.bodies[-1]
     assert "test.py weekly FAIL(rc=1)" in summary and "mode=weekly" in summary
@@ -1484,7 +1484,7 @@ def test_every_leg_has_a_deadline_inside_the_services_backstop() -> None:
     # The week's own, which counts the card's wait too, leaves the backstop
     # an hour for the checkout, the summary line, the record and the issue.
     assert max(gates.WEEKLY_DEADLINES.values()) < gates.WEEK_DEADLINE
-    assert gates.WEEK_DEADLINE <= backstop - 3600
+    assert backstop - 3600 >= gates.WEEK_DEADLINE
 
 
 def test_a_leg_past_its_deadline_fails_the_week_and_is_named_in_its_issue(

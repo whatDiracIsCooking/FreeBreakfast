@@ -11,11 +11,11 @@ import numpy
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import operators as op  # noqa: E402
-import space as sp  # noqa: E402
-import wick  # noqa: E402
-from terms import lists, residual  # noqa: E402
-from test_terms_residual import compare, random_amplitudes  # noqa: E402
+import operators as op
+import space as sp
+import wick
+from terms import lists, residual
+from test_terms_residual import compare, random_amplitudes
 
 SEED = 5814
 # Gamma_n is zero past the active electron count, so the rank-5 terms are

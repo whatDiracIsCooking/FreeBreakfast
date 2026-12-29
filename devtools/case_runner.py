@@ -47,6 +47,7 @@ Standard library only, like test.py.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -205,10 +206,8 @@ def main(argv: list[str]) -> int:
     closed, ended, tail, begun = relay(read, began + DEADLINE)
     running: list[str] = []
     if not closed:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         if "/deps/" in cmd[0]:
             running = still_running(argv, ended, tail, begun)
     os.close(read)

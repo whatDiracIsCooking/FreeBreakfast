@@ -432,7 +432,7 @@ def main() -> None:
             "rev": rev,
             "profile": "release",
             "date": datetime.date.today().isoformat(),
-            "systems": {system: names for system, names in SYSTEMS.items()},
+            "systems": dict(SYSTEMS.items()),
             "records": records,
         }
     rows, runs = run_directories(molecule, cases, energy)

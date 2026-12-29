@@ -12,9 +12,9 @@ import numpy
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import space as sp  # noqa: E402
-import wick  # noqa: E402
-from wick import E, cluster, commutator, hamiltonian, one_body, tau  # noqa: E402
+import space as sp
+import wick
+from wick import E, cluster, commutator, hamiltonian, one_body, tau
 
 SEED = 5807
 SPACE = (2, 4, 3)
@@ -72,7 +72,13 @@ def case() -> dict:
             t = 0.5 * (t + t.transpose(1, 0, 3, 2))
         tensors[f"t_{cls}"] = t
     rdms = normal_ordered(ci, space.na, 5)
-    return dict(space=space, ci=ci, c=space.embed(ci), tensors=tensors, rdms=rdms)
+    return {
+        "space": space,
+        "ci": ci,
+        "c": space.embed(ci),
+        "tensors": tensors,
+        "rdms": rdms,
+    }
 
 
 def ranges(space) -> dict:

@@ -147,7 +147,7 @@ from pyscf.hessian import rhf as rhf_hessian
 from scipy.linalg import expm, expm_frechet, solve_triangular
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from scf_reference import pyscf_basis  # noqa: E402
+from scf_reference import pyscf_basis
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
@@ -1141,7 +1141,7 @@ def fixed_parameter_fd(model, ref: Point, ws: list, lam_r, z_list) -> dict:
     gradient (each ws) and of the Hessian-vector products along z_list."""
     case, x0, n = ref.geom.case, ref.geom.coords, ref.geom.n
     h = 5 * X_STEP
-    d0, g0 = model.weighted_rdms(ref.cs, ws[0])
+    _d0, g0 = model.weighted_rdms(ref.cs, ws[0])
     c = ref.c
     gao = numpy.einsum("pqrs,mp,nq,lr,ts->mnlt", g0, c, c, c, c, optimize=True).reshape(
         ref.geom.nao**2, -1
@@ -1443,11 +1443,11 @@ def lxf_z(out: pathlib.Path, norms: numpy.ndarray) -> None:
                 cov = covector_out(model, ref, hz)
                 estimate = max(
                     estimate,
-                    max(worst(cov[k], covector_out(model, ref, half)[k]) for k in cov),
+                    *(worst(cov[k], covector_out(model, ref, half)[k]) for k in cov),
                 )
                 field_miss = max(
                     field_miss,
-                    max(worst(cov[k], covector_out(model, ref, fd)[k]) for k in cov),
+                    *(worst(cov[k], covector_out(model, ref, fd)[k]) for k in cov),
                 )
                 columns.append(cov)
             largest = max(numpy.abs(col[k]).max() for col in columns for k in col)
@@ -1814,7 +1814,7 @@ def case_reference(case: dict, norms: numpy.ndarray) -> tuple[dict, dict, list]:
         def energy_misses(hm, diag=diag, along=along):
             return max(
                 worst(numpy.diag(hm), diag),
-                max(abs(d @ hm @ d - a) for d, a in zip(dirs, along, strict=True)),
+                *(abs(d @ hm @ d - a) for d, a in zip(dirs, along, strict=True)),
             )
 
         info["hessian_vs_relaxed_energies"] = float(energy_misses(arrays["hessian"]))

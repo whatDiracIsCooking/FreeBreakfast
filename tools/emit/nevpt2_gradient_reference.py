@@ -87,7 +87,7 @@ from pyscf.mcscf import mc1step
 from pyscf.mcscf.df import _DFCAS
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from casscf_gradient_reference import (  # noqa: E402
+from casscf_gradient_reference import (
     POLISH_CURVATURE,
     POLISH_GRAD,
     POLISH_STEPS,
@@ -102,7 +102,7 @@ from casscf_gradient_reference import (  # noqa: E402
     optimize,
     spin_roots,
 )
-from nevpt2_reference import (  # noqa: E402
+from nevpt2_reference import (
     BLOCK2_SC,
     CASCI_AGREEMENT,
     CLASSES,
