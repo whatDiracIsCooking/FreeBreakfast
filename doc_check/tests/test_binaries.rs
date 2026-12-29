@@ -182,10 +182,42 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
                 "reads this process's device memory and resident set over whole runs",
             ),
             (
+                "nevpt2_dw_cubic",
+                "the QD-NEVPT2 cubic at dynamic weights, SC's example and PC's refusals, and one \
+                 root's NEVPT2 cubic: beside device's cases, the nightly run passes a binary's \
+                 deadline on both cards",
+            ),
+            (
+                "nevpt2_dw_cubic_control",
+                "the dynamic QD-NEVPT2 cubic's control at no weight corrections: its two chains \
+                 beside another slow case pass a binary's nightly deadline on the slower card",
+            ),
+            (
+                "nevpt2_dw_cubic_pc",
+                "the PC-QD-NEVPT2 cubic's example at dynamic weights: its chain beside another \
+                 slow case passes a binary's nightly deadline on the slower card",
+            ),
+            (
                 "nevpt2_open_shell_cubic",
                 "the open-shell NEVPT2 cubic: beside device's cases, the nightly run passes a \
                  binary's deadline on both cards, and one of its two cases has finished on no \
                  night",
+            ),
+            (
+                "qd_nevpt2_cubic",
+                "the SC-QD-NEVPT2 cubic's examples at fixed weights and PC's refusals in a \
+                 cubic's run: beside device's cases, the nightly run passes a binary's deadline \
+                 on both cards",
+            ),
+            (
+                "qd_nevpt2_cubic_pc",
+                "the PC-QD-NEVPT2 cubic's example at unequal weights: its chain beside another \
+                 slow case passes a binary's nightly deadline on the slower card",
+            ),
+            (
+                "qd_nevpt2_cubic_pc_equal",
+                "the PC-QD-NEVPT2 cubic's example at equal weights: its chain beside another \
+                 slow case passes a binary's nightly deadline on the slower card",
             ),
             (
                 "stability",

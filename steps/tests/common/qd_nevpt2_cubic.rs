@@ -1,15 +1,13 @@
-//! `cubic` beside `[nevpt2] quasi_degenerate` on a card (tier 4,
-//! `docs/nevpt2_cubic.md`, "A QD state", "The bars"): the SC- and
-//! PC-QD-NEVPT2 cubic of one state through the binary, at `fb-mrpt`'s QD harness
-//! points (`tests/data/nevpt2_cubic_point/`'s `qd_unequal_*` and
-//! `qd_equal_*`), the skew H₂CO in cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,3), QD
-//! state 2: `examples/qd_nevpt2_cubic.toml` at (0.5, 0.3, 0.2), every pair
-//! of roots rotating, and `examples/qd_nevpt2_equal_cubic.toml` at equal
-//! weights, every pair with a ζ, SC's, and their PC twins
-//! `examples/qd_nevpt2_pc_cubic.toml` and
-//! `examples/qd_nevpt2_pc_equal_cubic.toml` at the default floor of 1e-10.
-//! One chain a point and contraction serves every check, each read from
-//! its files:
+//! The checks of a QD state's NEVPT2 cubic on a card (tier 4,
+//! `docs/nevpt2_cubic.md`, "A QD state", "Dynamic weights", "The bars"),
+//! which the binaries holding its examples' cases share: `qd_nevpt2_cubic`
+//! and its two PC twins at fixed weights, `nevpt2_dw_cubic` and
+//! `nevpt2_dw_cubic_pc` at dynamic ones. A case is an example of
+//! `examples/` at one of `fb-mrpt`'s QD harness points
+//! (`tests/data/nevpt2_cubic_point/`'s `qd_unequal_*`, `qd_equal_*` and
+//! `qd_dynamic_*`), the skew H₂CO in cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,3), QD
+//! state 2, run through the binary: one chain a point and contraction
+//! serves every check, each read from its files.
 //!
 //! - **Check (a)**: `cubic.npy` against aᵀ R(v) b, the directional
 //!   difference of the analytic QD Hessian, along the point's two rows
@@ -26,9 +24,8 @@
 //!   Along each row the eigenvalue terms are the harness's within its pair
 //!   bound and the allowance past the reference's bar, and one row or more
 //!   without them misses that by over ten times.
-//! - **Without W‴** at `nevpt2_dw_cubic_device`'s dynamic point, whose case
-//!   runs these checks: the total less the harness's W‴ term along the row
-//!   that sees it misses by over ten times that bar.
+//! - **Without W‴** at the dynamic point: the total less the harness's W‴
+//!   term along the row that sees it misses by over ten times that bar.
 //! - **`df_cubic`'s k = 3 at the QD Lagrangian's relaxed density**
 //!   (`cubic_e3.npy`), at fixed weights, along the same rows against
 //!   `<point>_skeleton_relaxed_sc` within twice its ladder's bar.
@@ -48,11 +45,9 @@
 //!   margins; the state, ρ = diag W, the fifteen terms, the response
 //!   residual under `[casscf] response_tolerance`, the asymmetry under
 //!   `residual_estimate`, and max |Θ^A| or max |ζ^A| by the pairs' kind.
-
-#![expect(
-    clippy::disallowed_macros,
-    reason = "a test's own host checks, outside any step's body"
-)]
+//! - **At dynamic weights** ([`the_dynamic_total`]) the checks but
+//!   `df_cubic`'s k = 3, and `cubic.json` with β, the converged weights,
+//!   the mix and max |μ^A|.
 
 use std::path::Path;
 
@@ -61,10 +56,8 @@ use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::Backing;
 use fb_steps::Config;
 
-use crate::common;
-use crate::examples::ran;
-use crate::nevpt2_cubic_device::{along_cube, array, point};
-use crate::nevpt2_hessian_device::{key, reference, rows};
+use super::examples::ran;
+use super::nevpt2_cubic::{along_cube, array, point};
 
 /// `<point>_total`'s columns: eq. qd3's terms and their pair bound,
 /// aᵀ R(v) b and its bar.
@@ -74,7 +67,7 @@ const REFERENCE: (usize, usize) = (8, 9);
 /// their five bars.
 const SKELETON: (usize, usize) = (3, 5);
 /// The run's terms, `cubic.json`'s keys.
-pub(crate) const TERMS: [&str; 15] = [
+pub const TERMS: [&str; 15] = [
     "e3",
     "skeleton",
     "e_rho_2",
@@ -93,12 +86,12 @@ pub(crate) const TERMS: [&str; 15] = [
 ];
 
 /// The JSON file `file`.
-pub(crate) fn json(file: &Path) -> serde_json::Value {
+pub fn json(file: &Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
 /// `v`'s numbers.
-pub(crate) fn vector(v: &serde_json::Value) -> Vec<f64> {
+pub fn vector(v: &serde_json::Value) -> Vec<f64> {
     serde_json::from_value(v.clone()).expect("numbers")
 }
 
@@ -106,102 +99,15 @@ pub(crate) fn vector(v: &serde_json::Value) -> Vec<f64> {
 /// is a control, the multiplier responses' key `cubic.json` holds and the
 /// one it does not, whether round-off lets its sum over the atoms be held
 /// to 1e-7, its terms, and whether its weights are dynamic.
-pub(crate) struct Case {
-    pub(crate) example: &'static str,
-    pub(crate) contraction: &'static str,
-    pub(crate) at: &'static str,
-    pub(crate) controls: &'static [&'static str],
-    pub(crate) response: [&'static str; 2],
-    pub(crate) translates: bool,
-    pub(crate) names: &'static [&'static str; 15],
-    pub(crate) dynamic: bool,
-}
-
-/// Slow (`docs/testing.md`, "Slow cases").
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_cubic_example_is_its_directional_total() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let _ = check(&Case {
-        example: "qd_nevpt2_cubic",
-        contraction: "sc",
-        at: "qd_unequal",
-        controls: &["term_eigen"],
-        response: ["max_theta_response", "max_zeta_response"],
-        translates: true,
-        names: &TERMS,
-        dynamic: false,
-    });
-}
-
-/// Slow (`docs/testing.md`, "Slow cases").
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_equal_weight_qd_cubic_example_is_its_directional_total() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let _ = check(&Case {
-        example: "qd_nevpt2_equal_cubic",
-        contraction: "sc",
-        at: "qd_equal",
-        controls: &["term_eigen", "zeta_third", "zeta_hessian"],
-        response: ["max_zeta_response", "max_theta_response"],
-        // The sum over the atoms measures 5.5e-7 here, over the 1e-7 it is
-        // held to at the unequal weights: round-off of the seven-point
-        // stencil in the state's own diagonal block, W(2, 2), at the step
-        // that leaves the least of it.
-        translates: false,
-        names: &TERMS,
-        dynamic: false,
-    });
-}
-
-/// Slow (`docs/testing.md`, "Slow cases").
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_pc_qd_cubic_example_is_its_directional_total() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let _ = check(&Case {
-        example: "qd_nevpt2_pc_cubic",
-        contraction: "pc",
-        at: "qd_unequal",
-        controls: &[],
-        response: ["max_theta_response", "max_zeta_response"],
-        // The sum over the atoms measured 1.8e-7 here at a step of a 64th of
-        // the ratio (`docs/measured/nevpt2_cubic.md`, "The PC-QD cubic, by
-        // step"), over the 1e-7 the SC twin is held to.
-        translates: false,
-        names: &TERMS,
-        dynamic: false,
-    });
-}
-
-/// Slow (`docs/testing.md`, "Slow cases").
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_equal_weight_pc_qd_cubic_example_is_its_directional_total() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let _ = check(&Case {
-        example: "qd_nevpt2_pc_equal_cubic",
-        contraction: "pc",
-        at: "qd_equal",
-        controls: &["term_eigen", "zeta_third", "zeta_hessian"],
-        response: ["max_zeta_response", "max_theta_response"],
-        translates: true,
-        names: &TERMS,
-        dynamic: false,
-    });
+pub struct Case {
+    pub example: &'static str,
+    pub contraction: &'static str,
+    pub at: &'static str,
+    pub controls: &'static [&'static str],
+    pub response: [&'static str; 2],
+    pub translates: bool,
+    pub names: &'static [&'static str; 15],
+    pub dynamic: bool,
 }
 
 /// PC's allowance of the run `record`'s total, whose largest element is
@@ -234,8 +140,9 @@ fn kept_span(record: &serde_json::Value, largest: f64) -> f64 {
     (f64::EPSILON / least + turned) * largest
 }
 
-/// The module's checks at `case`; its record.
-pub(crate) fn check(case: &Case) -> serde_json::Value {
+/// The module's checks at `case`, its example run through the binary; its
+/// record.
+pub fn check(case: &Case) -> serde_json::Value {
     let dir = ran(
         &format!("example_{}", case.example),
         &format!("{}.toml", case.example),
@@ -430,9 +337,9 @@ fn the_record(
 
 /// The text of `config`'s refusal, `Numerical`, into `output`: no cubic
 /// step ran, and nothing of the cubic's is written.
-pub(crate) fn refused(mut config: Config, output: &str) -> String {
+pub fn refused(mut config: Config, output: &str) -> String {
     let start = std::time::Instant::now();
-    let dir = common::fresh_output(output);
+    let dir = super::fresh_output(output);
     config.output = Some(dir.clone());
     let Err(error) = fb_steps::run(config, Backing::Real) else {
         panic!("{output}: the PC-QD cubic is refused");
@@ -453,29 +360,13 @@ pub(crate) fn refused(mut config: Config, output: &str) -> String {
     message
 }
 
-/// The kept refusal at a QD state: `h2co_c2v_sto3g` over two roots, whose
-/// ket's Sr keeps under 1e-10 at `pc_floor = 0`, refused by the Hessian's
-/// product before its walk and every cubic step, naming the state.
-/// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
-/// is its fast representative, the product whose walks refuse it.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn a_pc_qd_ket_kept_under_1e_10_is_refused_in_a_cubics_run() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    the_kept_refusal("", "qd_nevpt2_cubic_pc_kept");
-}
-
 /// The kept refusal's check at `[casscf]`'s two roots and its lines
 /// `average` past them, its run into `output`.
 // FULL CHAIN: the Hessian's refusal fixture at two roots, a CASSCF no run
 // directory holds.
-pub(crate) fn the_kept_refusal(average: &str, output: &str) {
-    let _card = common::hold_the_card();
-    let dir = common::data("nevpt2_hessian");
+pub fn the_kept_refusal(average: &str, output: &str) {
+    let _card = super::hold_the_card();
+    let dir = super::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
     let text = (text.replace(
         "conv_tol_grad = 1e-10\n",
@@ -491,47 +382,46 @@ pub(crate) fn the_kept_refusal(average: &str, output: &str) {
     assert!(m.contains("a pc_floor of 1e-10 or more cuts it"), "{m}");
 }
 
-/// The Schur-lift refusal at a QD state: `h2nb_sto3g_sa2` in its golden's
-/// symmetry-adapted coordinates, states 0 and 1 each refused naming the
-/// three blocks of (B2 1, B2 2), a diagonal one among them, as the Hessian
-/// alone refuses them, the ket among each: no partner is taken.
-/// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
-/// is its fast representative.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_lifted_pc_qd_blocks_of_h2nb_are_refused_in_a_cubics_run() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let _card = common::hold_the_card();
-    let name = "h2nb_sto3g_sa2";
-    let golden = reference(name);
-    let at = |label: &str| {
-        (golden["coordinates"]["labels"].as_array().unwrap().iter())
-            .position(|l| l == label)
-            .expect("the golden's label")
-    };
-    let mut lifted = [at("B2 1"), at("B2 2")];
-    lifted.sort_unstable();
-    let [i, j] = lifted;
-    let q = rows(&golden["coordinates"]["vectors"]);
-    let text = std::fs::read_to_string(common::data("nevpt2_hessian").join(format!("{name}.toml")))
-        .unwrap();
-    for state in 0..2 {
-        let text = format!(
-            "{text}contraction = \"pc\"\n[hessian]\nroot = {state}\npc_floor = 0\n{}[cubic]\n\
-             root = {state}\n",
-            key(&q)
-        );
-        let config = common::loaded(name, common::from_casscf(&text));
-        let m = refused(config, &format!("qd_nevpt2_cubic_pc_lift_state{state}"));
-        for (a, b) in [(i, i), (i, j), (j, j)] {
-            let block = [format!("({a}, {b})"), format!("({b}, {a})")];
-            assert!(block.iter().any(|b| m.contains(b)), "({a}, {b}): {m}");
-        }
-        assert_eq!(m.matches("with t* ").count(), 3, "a block a pair: {m}");
-        assert!(m.contains("ket 1's"), "the state: {m}");
-    }
+/// The run's terms, `cubic.json`'s keys at dynamic weights.
+pub const DYNAMIC_TERMS: [&str; 15] = [
+    "e3",
+    "skeleton",
+    "e_rho_2",
+    "e_rho_1",
+    "e_rho_0",
+    "z_terms",
+    "koo_rows",
+    "multiplier_z",
+    "dynamic_cross",
+    "dynamic_third",
+    "skeleton_second",
+    "rotation",
+    "product",
+    "multiplier_zc",
+    "term_eigen",
+];
+/// [`check`] at the dynamic point on `example`
+/// under `contraction`, its sum over the atoms held to 1e-7 where it
+/// `translates`, and `cubic.json`'s keys of dynamic weights.
+pub fn the_dynamic_total(example: &'static str, contraction: &'static str, translates: bool) {
+    let record = check(&Case {
+        example,
+        contraction,
+        at: "qd_dynamic",
+        controls: &["term_eigen"],
+        response: ["max_theta_response", "max_zeta_response"],
+        translates,
+        names: &DYNAMIC_TERMS,
+        dynamic: true,
+    });
+    let want = json(&point("qd_dynamic_point.json"));
+    assert_eq!(record["dynamic_weights_beta"], want["record"]["beta"]);
+    let (weights, mix) = (vector(&record["weights"]), vector(&record["mix"]));
+    // The harness's converged weights, its CASSCF's own.
+    let off = max_abs_diff(&weights, &vector(&want["record"]["weights"]));
+    assert!(off <= 1e-8, "the converged weights are {off:e} off");
+    let sum: f64 = mix.iter().sum();
+    assert!((sum - 1.0).abs() <= 1e-10, "the mix sums to {sum}");
+    assert!(max_abs_diff(&mix, &vector(&record["rho"])) > 1e-6, "v is ρ");
+    assert!(record["max_mu_response"].as_f64().is_some_and(|m| m > 0.0));
 }
