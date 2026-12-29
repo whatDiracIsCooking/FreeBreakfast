@@ -2,10 +2,10 @@
 """Regenerate the density-fitting cubic force constants' kernels under
 integrals/kernels/eri/density_fitting/cubic/kernels/.
 
-The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
-so a build never runs Python. Run this after bumping that submodule:
+The kernels are FelizJueves's (deps/FelizJueves), emitted here for the
+build by devtools/emit-kernels.py (docs/build.md). By hand, to read a unit:
 
-    tools/emit/df_cubic_kernels.py
+    tools/emit/df_cubic_kernels.py --inspect
 
 It writes the fully spherical `ssd3eri3<la, lb, lP>`, FelizJueves's
 `build_dneri3_kernel((3, la, lb, lP), spherical=True, two_centre=True)`:

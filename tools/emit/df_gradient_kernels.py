@@ -3,13 +3,13 @@
 integrals/kernels/eri/density_fitting/gradient/kernels/, and, under
 `--out-root`, the C++ tree's.
 
-The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
-so a build never runs Python. Run this after bumping that submodule:
+The kernels are FelizJueves's (deps/FelizJueves), emitted here for the
+build by devtools/emit-kernels.py (docs/build.md). By hand, to read a unit:
 
-    tools/emit/df_gradient_kernels.py
+    tools/emit/df_gradient_kernels.py --inspect
 
 A bare run writes what the workspace carries from this tool and nothing else,
-byte for byte the committed copy (tests/pytest/test_emit_defaults.py): the
+the bytes `devtools/emit-kernels.py --verify` holds: the
 fully spherical `ssgeri3<la, lb, lP>`, FelizJueves's
 `build_geri3_kernel(cls, spherical=True)`, `geri3` below with Gamma read in
 real solid harmonics on all three indices, so the gradient contracts the

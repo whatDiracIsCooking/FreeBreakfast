@@ -705,10 +705,12 @@ While any issue is ready or in flight:
      GPU_FOREIGN_VRAM_PCT=101` (tier-5 multi-card cases then cannot run).
      The box's nightly timer holds the 3080 for ~80 minutes: launch into a
      gfx1200 pool worktree rather than queue behind it.
-   - **the files it owns.** Two agents editing the same module, or both
-     touching the generated kernels under `*/kernels/`, conflict on every
-     merge — and an emitted kernel file is a whole-file diff with no clean
-     3-way resolution. Partition the work so each in-flight agent owns
+   - **the files it owns.** Two agents editing the same module conflict on
+     every merge, and so do two that change what `tools/emit/` emits: the
+     units are no files of the tree, but both rewrite lines of
+     `integrals/kernels/emitted.sha256`, which `devtools/emit-kernels.py
+     --update-manifest` resolves on the rebase, never a hand merge.
+     Partition the work so each in-flight agent owns
      disjoint files — different modules, different kernel classes — and say
      which explicitly in its prompt, together with **the siblings' lists**,
      so it knows what not to touch. A file several issues each append to
@@ -1249,12 +1251,11 @@ Rules:
   pytest pass/skip counts, and under "Decisions" each call you made that the
   issue left open.
 - You own these files and ONLY these: <the agent's partition>. Siblings are
-  working in parallel, and a generated kernel has no clean 3-way merge — if
-  you need to change a file outside your partition, reply
-  "STUCK: outside partition: <file, what change>" instead. A golden-data row
-  in a crate's tests/data/README.md belongs to the agent that adds the data.
-  If asked to rebase, REGENERATE emitted kernels rather than hand-merging
-  their text.
+  working in parallel: if you need to change a file outside your partition,
+  reply "STUCK: outside partition: <file, what change>" instead. A golden-data
+  row in a crate's tests/data/README.md belongs to the agent that adds the data.
+  If a rebase conflicts in `integrals/kernels/emitted.sha256`, run
+  `devtools/emit-kernels.py --update-manifest` rather than hand-merging it.
 - Rebase onto origin/main right before you push: the push gate's tier 4
   tests the rebased branch for a push touching the workspace.
 - When you were given a card, push with its preset:

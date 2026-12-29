@@ -2,8 +2,8 @@
 """Regenerate the density-fitting kernels under
 <out-root>/eri/density_fitting/{metric,three_center}/kernels/.
 
-The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
-so a build never runs Python. Run this after bumping that submodule:
+The kernels are FelizJueves's (deps/FelizJueves), emitted here by hand for
+the C++ tree or a port to start from; no build of this tree runs it:
 
     tools/emit/df_kernels.py --out-root <the C++ tree>/src/integrals
 

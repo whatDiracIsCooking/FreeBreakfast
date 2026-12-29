@@ -26,7 +26,7 @@ take a `--jobs` of their own (tools/emit/jobs.py), whose bytes do not depend
 on it, so no share is in the key. They write into a temporary directory
 beside the entry, which is renamed into place;
 a process that loses that rename discards its own tree and prints the
-winner's. After a miss the four most recently used entries are kept, and a
+winner's. After a miss the eight most recently used entries are kept, and a
 temporary directory a killed miss left more than a day ago is swept.
 
 The manifest, `integrals/kernels/emitted.sha256`, is one line per emitted
@@ -86,8 +86,9 @@ TAKES_JOBS = (
 )
 # The committed list of every emitted file with its sha256.
 MANIFEST = REPO_ROOT / "integrals/kernels/emitted.sha256"
-# The entries a miss leaves, the most recently used ones.
-KEPT = 4
+# The entries a miss leaves, the most recently used ones, about 195 MB each:
+# a worktree whose build.ninja names a pruned one configures again.
+KEPT = 8
 # The age, in seconds, past which a temporary directory is a killed miss's
 # and not a running one's: a miss is minutes.
 STALE = 24 * 3600

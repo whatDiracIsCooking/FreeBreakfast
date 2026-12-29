@@ -9,7 +9,7 @@ Checks: '-*,readability-identifier-naming'
 # FelizJueves) and the FelizJueves-generated ones, whose names are their
 # generator's: they live under a kernels/ directory inside a library's
 # kernels/, and in integrals/kernels/shared/
-# (tests/pytest/test_kernel_tidy.py holds the pattern to the banners).
+# (tests/pytest/test_kernel_tidy.py holds the pattern to the manifest).
 HeaderFilterRegex: '.*'
 ExcludeHeaderFilterRegex: '/deps/|/kernels/.*/kernels/|/kernels/shared/'
 

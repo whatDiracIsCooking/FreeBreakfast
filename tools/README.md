@@ -325,10 +325,11 @@ emit/accd_method.py
                   generator (tools/stamps' free-breakfast-accd is).
 ```
 
-Re-run the `emit/*_kernels.py` that write the workspace's trees by default after
-bumping `deps/FelizJueves`; `tests/pytest/test_emit_defaults.py` holds each bare
-run to the committed copy. Everything but `basis/` and `atomic_cd` writes tracked files, so the
-diff is the review.
+After bumping `deps/FelizJueves` or editing an `emit/*_kernels.py` that writes
+the workspace's units, run `devtools/emit-kernels.py --update-manifest` and
+commit the manifest; its `--verify`, in CI's `lint`, holds the units to it, and
+`devtools/kernel-diff.sh` prints what changed in them. Everything but those,
+`basis/` and `atomic_cd` writes tracked files, so the diff is the review.
 
 ## Running
 

@@ -15,7 +15,8 @@ was called, which it never may be: a build directory is taken as configured.
 
 A pattern selects by source path as well as by object path (#2363): an
 object sits under `CMakeFiles/<target>.dir/`, so the source path a user types
-matched nothing before.
+matched nothing before. An emitted unit's source path is the one from its
+generation cache entry, wherever the cache is.
 """
 
 from __future__ import annotations
@@ -233,5 +234,31 @@ def test_a_source_path_is_matched_from_the_repository_root(tmp_path: Path) -> No
     obj = "integrals/kernels/CMakeFiles/k.dir/s_00.cu.o"
     fake_build(tmp_path, {obj: "true"}, {obj: str(root / "integrals/kernels/s_00.cu")})
     proc = watchdog(tmp_path, "--build-dir", "build", f"^{root}/")
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "no .cu object matched" in proc.stderr
+
+
+def test_an_emitted_units_path_is_from_its_cache_entry(tmp_path: Path) -> None:
+    """An emitted unit is compiled from the generation cache
+    (devtools/emit-kernels.py), so its source is under `<cache>/<key>/`:
+    the pattern of its path in the manifest, anchored, selects it, in the
+    default cache, which is inside the primary checkout, and in any other."""
+    root = _SCRIPT.parents[1]
+    unit = "integrals/kernels/eri/conventional/kernels/seri_0000.cu"
+    key = "0123456789abcdef" * 4
+    caches = {"in": root / ".build-object-cache/emit", "out": tmp_path / "cache"}
+    # Objects named for no path, so only a source path can match.
+    fake_build(
+        tmp_path,
+        {f"{name}.cu.o": "true" for name in caches} | {"other.cu.o": "exit 3"},
+        {f"{name}.cu.o": str(cache / key / unit) for name, cache in caches.items()}
+        | {"other.cu.o": str(caches["out"] / key / "integrals/kernels/mmd/r.cu")},
+    )
+    proc = watchdog(tmp_path, "--build-dir", "build", f"^{unit}$")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "kernel-compile-watchdog: 2 kernels" in proc.stdout
+    assert "other.cu.o" not in proc.stdout
+    # The cache's own directory is no part of the path.
+    proc = watchdog(tmp_path, "--build-dir", "build", key)
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert "no .cu object matched" in proc.stderr

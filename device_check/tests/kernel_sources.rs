@@ -12,8 +12,8 @@
 //! `devtools/emit-kernels.py --verify` runs every `tools/emit` generator with
 //! `--workspace-root` and holds what they write to the committed manifest,
 //! `integrals/kernels/emitted.sha256` (`docs/gpu_layer.md`, "Build"). The
-//! emitted headers under `integrals/kernels/eri/` are no files of the
-//! checkout, and none is reached from an `fb_<module>.h`.
+//! emitted headers are no files of the checkout, and none is reached from an
+//! `fb_<module>.h`.
 
 use std::path::{Path, PathBuf};
 

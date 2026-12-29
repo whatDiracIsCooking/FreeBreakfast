@@ -197,12 +197,11 @@ three-center one's and the undressed bound's did (#2027). The steps' calls
 are
 `integrals/sys/tests/{records_and_gather,record_bound,three_center_spherical}.rs`.
 The FelizJueves units of `integrals/kernels/` are emitted, not written,
-and those under `integrals/kernels/eri/` are no files of the checkout: the
-CMake configure takes them from the generation cache, below. The units of
-`mmd/kernels/` and `shared/` are still tracked. A bare run of a generator
-with a default writes its family into the checkout, and nothing else
-([`gpu_layer.md`](gpu_layer.md), "Build"); under `eri/` that leaves
-untracked files no build reads, so read a unit with `--inspect`:
+and none is a file of the checkout: the CMake configure takes them from the
+generation cache, below. A bare run of a generator with a default writes
+its family into the checkout, and nothing else
+([`gpu_layer.md`](gpu_layer.md), "Build"), untracked files that are never
+committed, so read a unit with `--inspect`:
 
 ```bash
 # from the repository root
@@ -239,9 +238,13 @@ of every Python source the generators import, from `tools/emit/` and from
 submodule's revision: a checkout ahead of its pointer misses. A hit runs
 nothing. A miss emits into a temporary directory beside the entry and
 renames it into place, so an entry that exists is complete and a process
-that loses the rename uses the winner's; it then keeps the four most
-recently used entries and sweeps a temporary directory a killed miss left
-over a day ago. stderr says `hit` or `miss` with the key and the seconds,
+that loses the rename uses the winner's; it then keeps the eight most
+recently used entries, about 195 MB each, and sweeps a temporary directory
+a killed miss left over a day ago. An entry's use is a call of the driver,
+not a build, so a miss in one worktree can prune the entry another's
+`build.ninja` names. That build then stops on a missing source under
+`.build-object-cache/emit/`: configure again (`cmake --preset cuda`, or
+`hip`), which emits the entry back. stderr says `hit` or `miss` with the key and the seconds,
 and `--key` prints the key alone.
 
 **The CMake configure calls it, so Python is a requirement of the
@@ -249,9 +252,8 @@ configure.** `integrals/kernels/CMakeLists.txt` runs
 `devtools/emit-kernels.py --verify` under the Python 3.12 or later that
 CMake's `find_package(Python3)` finds (the generators import the standard
 library alone, from a checked-out `deps/FelizJueves`), and prints the
-driver's `hit` or `miss` line and the entry. It compiles the manifest's
-`integrals/kernels/eri/` units from the entry's path, the same in every
-worktree, with the entry's `integrals/kernels/` and its `shared/` on the
+driver's `hit` or `miss` line and the entry. It compiles every `.cu` the
+manifest lists from the entry's path, the same in every worktree, with the entry's `integrals/kernels/` and its `shared/` on the
 include path for the emitted headers. With no such Python, no submodule or
 a failed verify the configure stops with the driver's message, and nothing
 falls back to a file of the checkout. A hit is seconds; the first configure
@@ -272,11 +274,16 @@ listed path is not emitted, or an emitted file is not listed; CI's `lint`
 runs it on every PR, its cache entry kept by the runner under the driver's
 key ([`testing.md`](testing.md), "Gates"). `--update-manifest` emits and
 rewrites the manifest: run it after a `deps/FelizJueves` bump or an emit
-script's edit, and commit the result, with the units still tracked
-(`mmd/kernels/`, `shared/`), which a bare run of their generators writes.
+script's edit, and commit the result.
 **A merge conflict in the manifest is resolved by running
-`--update-manifest`, never by hand.** It is also the hashes of the units
-still tracked.
+`--update-manifest`, never by hand.**
+
+`devtools/kernel-diff.sh <rev-a> [<rev-b>]` is how a change to the units is
+read, since a PR shows their hashes alone. It emits each revision from a
+temporary worktree, with its own driver and the FelizJueves commit it pins,
+and prints `diff -ru` of the two entries; `<rev-b>` is the working tree
+unless given. It exits 0 when the units are the same, 1 when they differ
+and 2 when it could not compare them.
 
 `fb-doc-check`'s checks are listed in one place, its crate doc
 (`doc_check/src/lib.rs`), a line per test file, and each rule they hold is

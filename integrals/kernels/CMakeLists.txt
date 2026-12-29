@@ -12,15 +12,15 @@
 #
 # The emitted units are tools/emit's, written by devtools/emit-kernels.py
 # (docs/build.md, "Build and test"), and emitted.sha256 lists every one with
-# its hash. Those under eri/ (the density-fitted three-center integrals, their
-# gradient, Hessian and cubic, and the conventional ERI) are no files of the
-# checkout: the configure asks the driver for the generation cache's entry,
-# which `--verify` holds to that manifest, and compiles them from the entry's
-# path, the same in every worktree. The manifest gives the list, so a unit
-# is a source because it is listed, never because a directory holds it.
-# mmd/kernels/record_bound/ and shared/'s Boys routine are still tracked,
-# and the first still globbed. Each family is launched by the handwritten
-# *_launch.cu of its directory here.
+# its hash: the density-fitted three-center integrals, their gradient, Hessian
+# and cubic, and the conventional ERI under eri/, the dressed record bound
+# under mmd/kernels/, and the Boys routine they include in shared/. None is a
+# file of the checkout: the configure asks the driver for the generation
+# cache's entry, which `--verify` holds to that manifest, and compiles them
+# from the entry's path, the same in every worktree. The manifest gives the
+# list, so a unit is a source because it is listed, never because a directory
+# holds it. Each family is launched by the handwritten *_launch.cu of its
+# directory here.
 #
 # What every kernel library shares (its ABI entries, includes, links and
 # per-backend properties) is ../../CMakeLists.txt's fb_add_kernel_library;
@@ -89,7 +89,7 @@ set_property(
 # The manifest's lines are `<sha256>  <path from the checkout's root>`.
 file(STRINGS "${_fb_emit_manifest}" _fb_emit_lines)
 set(_fb_emitted_units ${_fb_emit_lines})
-list(FILTER _fb_emitted_units INCLUDE REGEX "  integrals/kernels/eri/.*\\.cu$")
+list(FILTER _fb_emitted_units INCLUDE REGEX "\\.cu$")
 list(TRANSFORM _fb_emitted_units
      REPLACE "^[0-9a-f]+  (.*)$" "${_fb_emit_entry}/\\1"
 )
@@ -114,9 +114,6 @@ list(TRANSFORM FB_KERNEL_OBJECT_CACHE APPEND "-emitted-${_fb_emit_salt}"
                                              REGEX "^--salt="
 )
 
-file(GLOB _fb_tracked_units CONFIGURE_DEPENDS
-     ${CMAKE_CURRENT_SOURCE_DIR}/mmd/kernels/record_bound/*.cu
-)
 fb_add_kernel_library(
   integrals mmd/mmd_launch.cu
   eri/density_fitting/three_center/three_center_launch.cu
@@ -126,13 +123,12 @@ fb_add_kernel_library(
   triangle/transpose_squares_launch.cu
   eri/density_fitting/hessian/hessian_launch.cu
   eri/density_fitting/cubic/cubic_launch.cu
-  eri/conventional/conventional_launch.cu ${_fb_tracked_units}
-  ${_fb_emitted_units}
+  eri/conventional/conventional_launch.cu ${_fb_emitted_units}
 )
 
 # The entry's tree, for the emitted headers a launcher includes by its path
-# from here (eri/conventional/kernels/seri.h); a unit finds its own beside
-# it. shared/ is eval_boys.h, the Boys routine the units include by bare
+# from here (mmd/kernels/record_bound/record_bound.h); a unit finds its own
+# beside it. shared/ is eval_boys.h, the Boys routine the units include by bare
 # name, the entry's, emitted with them. And the warp width the units
 # static-assert against: wwr's, mirrored here, never set anywhere else.
 target_include_directories(

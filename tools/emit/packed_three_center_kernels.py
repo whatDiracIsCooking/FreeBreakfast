@@ -2,10 +2,10 @@
 """Regenerate the workspace's packed three-center kernels under
 integrals/kernels/eri/density_fitting/three_center/spherical/kernels/.
 
-The kernels are FelizJueves's (deps/FelizJueves), emitted here and committed,
-so a build never runs Python. Run this after bumping that submodule:
+The kernels are FelizJueves's (deps/FelizJueves), emitted here for the
+build by devtools/emit-kernels.py (docs/build.md). By hand, to read a unit:
 
-    tools/emit/packed_three_center_kernels.py
+    tools/emit/packed_three_center_kernels.py --inspect
 
 `--out-root DIR` writes the same tree under DIR instead of
 integrals/kernels/, each file at its path relative to it. The C++ tree
