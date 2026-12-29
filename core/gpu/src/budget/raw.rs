@@ -190,6 +190,8 @@ pub(crate) mod live {
 
     #[cfg(any(test, feature = "test-support"))]
     pub use at_exit::planted;
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) use at_exit::unplanted;
 
     /// The leak check at exit (`docs/testing.md`, "The steps' tests"), in
     /// a test build alone: a process that made a device buffer fails when
@@ -242,6 +244,23 @@ pub(crate) mod live {
                     (held > 0).then_some((device, held))
                 })
                 .collect()
+        }
+
+        /// Each device's live bytes less those declared planted there, a
+        /// device at zero left out: what a case that leaks nothing leaves
+        /// as it found it, read by the card's hold
+        /// ([`hold_the_card`](crate::device::hold_the_card)).
+        pub(crate) fn unplanted() -> BTreeMap<i32, i128> {
+            let planted = locked(&PLANTED);
+            let mut counts: BTreeMap<i32, i128> =
+                planted.iter().map(|(&d, &n)| (d, -i128::from(n))).collect();
+            for (&place, &(now, _)) in locked(&LIVE).iter() {
+                if let Some(device) = place {
+                    *counts.entry(device).or_insert(0) += i128::from(now);
+                }
+            }
+            counts.retain(|_, n| *n != 0);
+            counts
         }
 
         /// Have [`check`] run as the process exits; the first call

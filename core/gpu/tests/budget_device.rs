@@ -10,7 +10,7 @@
 )]
 
 use fb_core_gpu::budget::{Backing, Caps, DeviceTenant, Kind, Layout, Ledger, PinnedTenant, Span};
-use fb_core_gpu::device::{DeviceSlice, HANDLE_WORKSPACE_BYTES, Pending, Stream};
+use fb_core_gpu::device::{DeviceSlice, HANDLE_WORKSPACE_BYTES, Pending, Stream, hold_the_card};
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -217,4 +217,46 @@ fn a_process_exiting_with_its_device_buffers_dropped_passes() {
     let (status, stderr) = exit_child("keep");
     assert!(status.success(), "{status:?}\n{stderr}");
     assert!(!stderr.contains("leak:"), "{stderr}");
+}
+
+/// Declares the hold cases' forgotten buffer planted when dropped: bound
+/// before the hold, so after the hold's drop has read its counts.
+struct Declared;
+
+impl Drop for Declared {
+    fn drop(&mut self) {
+        fb_core_gpu::budget::planted(0, FORGOTTEN as u64);
+    }
+}
+
+/// A case that forgot a device buffer under the card's hold panics as the
+/// hold drops, on the device and the buffer's bytes, exactly.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+#[should_panic(
+    expected = "leak: device 0 holds 12345 budget bytes more than the case holding the card found"
+)]
+fn a_case_dropping_the_card_with_a_device_buffer_forgotten_panics_on_its_bytes() {
+    let _declared = Declared;
+    let _card = hold_the_card();
+    std::mem::forget(real().budget("held").device::<u8>(0, FORGOTTEN));
+}
+
+/// The hold's drop leaves a leak declared planted under it alone, and on
+/// a panicking thread says nothing: the case's own panic is what unwinds.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_card_dropped_takes_a_planted_leak_and_adds_nothing_to_a_panic() {
+    {
+        let _card = hold_the_card();
+        std::mem::forget(real().budget("planted").device::<u8>(0, FORGOTTEN));
+        fb_core_gpu::budget::planted(0, FORGOTTEN as u64);
+    }
+    let message = refusal(|| {
+        let _declared = Declared;
+        let _card = hold_the_card();
+        std::mem::forget(real().budget("panicking").device::<u8>(0, FORGOTTEN));
+        panic!("the case's own");
+    });
+    assert_eq!(message, "the case's own");
 }
