@@ -309,6 +309,19 @@ def matrix(
     }
 
 
+def no_mutants(out: Path) -> bool:
+    """Whether the round in `out` found no mutant to test: cargo mutants
+    lists none in mutants.json, tests nothing, not the unmutated tree
+    either, writes no outcomes.json and exits 0. A crate with nothing to
+    mutate, not a round that failed."""
+    mo = Path(out) / "mutants.out"
+    try:
+        listed = json.loads((mo / "mutants.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return listed == [] and not (mo / "outcomes.json").exists()
+
+
 def prune(out: Path) -> None:
     """Every mutant's log under `out`, gone once its matrix is recorded: the
     record holds what they said, and a round's logs are some 45 KB a mutant.
@@ -361,6 +374,9 @@ def cmd_record(args: argparse.Namespace) -> int:
     host = metrics.host_name(cfg["METRICS_HOST"])
     rc = 0
     for d in args.dirs:
+        if no_mutants(Path(d)):
+            print(f"mutants: {d}: no mutants (cargo mutants found none to test)")
+            continue
         mo = Path(d) / "mutants.out" / "outcomes.json"
         try:
             doc = json.loads(mo.read_text())

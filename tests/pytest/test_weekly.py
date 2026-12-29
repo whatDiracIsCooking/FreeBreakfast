@@ -1481,6 +1481,10 @@ def test_every_leg_has_a_deadline_inside_the_services_backstop() -> None:
     unit = (_UNITS / "free-breakfast-weekly@.service").read_text()
     backstop = int(unit.split("TimeoutStartSec=", 1)[1].split("h", 1)[0]) * 3600
     assert sum(gates.WEEKLY_DEADLINES.values()) < backstop
+    # The week's own, which counts the card's wait too, leaves the backstop
+    # an hour for the checkout, the summary line, the record and the issue.
+    assert max(gates.WEEKLY_DEADLINES.values()) < gates.WEEK_DEADLINE
+    assert gates.WEEK_DEADLINE <= backstop - 3600
 
 
 def test_a_leg_past_its_deadline_fails_the_week_and_is_named_in_its_issue(
@@ -1534,6 +1538,7 @@ def test_the_dry_run_names_each_legs_deadline(
         "memcheck 10800 s, asan 5400 s, properties 3600 s, miri 1800 s, mutants 25200 s"
         in out
     )
+    assert "the week under its own, 54000 s from its start" in out
 
 
 def test_a_daemon_holding_the_pipe_does_not_hold_the_command(tmp_path: Path) -> None:
@@ -1546,3 +1551,88 @@ def test_a_daemon_holding_the_pipe_does_not_hold_the_command(tmp_path: Path) -> 
         )
     assert (rc, lines) == (0, ["built"])
     assert deadline.running is None and time.monotonic() - start < 4
+
+
+# --- the week under its own deadline (#3912) -----------------------------------
+
+_HANG = (
+    "import sys, time\n"
+    "print('     Running tests/x.rs (/t/deps/x-0123abcd)')\n"
+    "sys.stdout.write('test a::stuck ... '); sys.stdout.flush()\n"
+    "time.sleep(60)\n"
+)
+
+
+def test_a_command_past_the_weeks_deadline_is_killed_and_the_week_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log = tmp_path / "w.log"
+    # The leg's own 60 s are far off: the week's end is the nearer.
+    with gates.leg_deadline("miri", 60.0, until=time.monotonic() + 1.0) as deadline:
+        rc, _ = gates.run_captured([sys.executable, "-c", _HANG], None, log)
+    assert rc == gates.DEADLINE_RC
+    assert deadline.running == "x tests/x.rs: a::stuck"
+    said = (
+        "weekly: miri: past the week's deadline of 54000 s, killed;"
+        " still running x tests/x.rs: a::stuck"
+    )
+    assert said in capsys.readouterr().err and said in log.read_text()
+
+
+def _held_card() -> object:
+    """A Card another run holds for good, made without lib.sh."""
+    card = gates.Card.__new__(gates.Card)
+    card.backend = "cuda"
+    card.cfg = {"GPU_POLL_SECONDS": "0.05", "GPU_FOREIGN_VRAM_PCT": "50"}
+    card.dir = card.shared = Path("/nowhere")
+    card.files = []
+    card._take = lambda: False
+    return card
+
+
+def test_outside_a_leg_the_cards_wait_has_no_end() -> None:
+    assert gates._LEG is None
+    gates.leg_wait("its wait for the cuda card")  # nothing raised
+
+
+def test_a_week_that_waits_out_its_deadline_on_the_card_still_writes_its_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The week of 2026-12-27 waited 3 h 44 on the nightly's card; a wait
+    # with no end would meet the service's backstop with nothing written.
+    ran: list[str] = []
+
+    def memcheck(*a):
+        with _held_card():
+            ran.append("memcheck")
+        return gates.WeeklyLeg(0, [3, 0, 0], [], [], [])
+
+    def asan(*a):
+        ran.append("asan")
+        return gates.AsanLeg(0, [7, 0, 0], [], [])
+
+    monkeypatch.setattr(gates, "WEEK_DEADLINE", 0.5)
+    rc, gh, summary = _week(
+        monkeypatch,
+        tmp_path,
+        None,
+        legs={"weekly_memcheck": memcheck, "weekly_asan": asan},
+    )
+    assert rc == gates.DEADLINE_RC and ran == []
+    # One summary line, every leg on it with nothing run, and the issue.
+    assert summary.count("test.py weekly FAIL(rc=124)") == 1
+    assert "memcheck=0/0/0" in summary and "mutants=0/0/0/0" in summary
+    assert "deadline=memcheck,asan,properties,miri,mutants" in summary
+    assert "issue=opened#77" in summary
+    body = gh.bodies[-1]
+    assert (
+        "memcheck (rc=124: past the week's deadline of 0.5 s, still running"
+        " its wait for the cuda card, which another run held)" in body
+    )
+    assert (
+        "asan (rc=124: past the week's deadline of 0.5 s, still running"
+        " nothing: the leg was not started)" in body
+    )
+    log = next(tmp_path.glob("weekly-*.log")).read_text()
+    assert "weekly: memcheck: past the week's deadline of 0.5 s, cut in its wait" in log
+    assert "weekly: mutants: not run, the week past the week's deadline" in log

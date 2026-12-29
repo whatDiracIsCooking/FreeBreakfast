@@ -3035,7 +3035,11 @@ the card lock is the gates', so the two runs take the card in turn.
    every link-free crate, each crate's kill matrix a `metrics` record
    ("The mutant round", under "Redundancy" below). A surviving mutant is
    measured, not failed; the leg fails when a crate's unmutated tree
-   fails or a matrix cannot be recorded.
+   fails or a matrix cannot be recorded. A crate `cargo mutants` finds no
+   mutant in (it lists none, tests nothing and writes no outcomes) is a
+   `no mutants` line and no record, never a failure to record. Past the
+   leg's deadline the crate under way is recorded as far as it got
+   (`partial`), and the crates after it are named as not run, none started.
 9. **The week's issue**, as the nightly's ("Failures open an issue",
    above), labelled `nightly` and titled `Weekly fails on origin/main`: a
    failure opens or comments on it, the next green week closes it. Each
@@ -3046,9 +3050,8 @@ the card lock is the gates', so the two runs take the card in turn.
 **Each leg has a deadline** (#3912), `WEEKLY_DEADLINES`: memcheck 3 h, ASan
 1.5 h, the properties 1 h, Miri 30 min and the mutant round 7 h, about three
 times each leg's measured time ([a record](measured/testing.md), "The
-weekly's legs") with room for a cold build, 13 h together, inside the
-service's 16-hour `TimeoutStartSec`, so a hung leg is named before that
-backstop kills the week unread. A deadline is the leg's commands' own
+weekly's legs") with room for a cold build, 13 h together, so a hung leg is
+named. A deadline is the leg's commands' own
 seconds, its builds, self-checks, runs and listings summed; a wait on the
 card lock is no command and is not counted, so a week that waits out the
 night's run is not charged for it. Each command runs in a process group of
@@ -3070,6 +3073,21 @@ the pytest phase's deadline and `devtools/case_runner.py`, are its inner
 half's ("The nightly", above): the weekly shares only the outer half,
 `test.py nightly`'s fetch and checkout, and runs no pytest and no cargo test
 under `case_runner.py`, so its legs' deadlines are its counterpart.
+
+**The week has a deadline of its own**, `WEEK_DEADLINE`, 15 h of wall time
+from the inner half's start, a wait on the card counted. The legs'
+deadlines do not bound the week: the wait is in none of them, and Sunday's
+CUDA night holds the card when the week starts. The week's does, an hour
+inside the service's 16-hour `TimeoutStartSec`, which is the room the
+checkout before it and the summary line, the record and the issue after it
+take; the backstop itself would stop the unit with nothing written. Each
+leg is held to the nearer of its own deadline and the week's. Past the
+week's, a command is killed and named as at a leg's (`past the week's
+deadline of 54000 s`), a leg waiting for the card is cut in its wait, the
+only wait with an end, and each leg after it is not started; every such leg
+fails with status 124, is on the summary line's `deadline=` and in the
+issue with what it was doing, and the summary line, the mutant records
+already written and the issue are the week's as of any other.
 
 **A week that has not run is caught** (#3912: the timer was never
 installed after #2291, and for ten days nothing said so). The staleness
@@ -3097,8 +3115,8 @@ asan-unrun=N  props=P/F/I  miri=P/F/I  miri-findings=N
 miri-unrun=N  mutants=C/M/T/U  metrics=…`
 to `summary.log`, `mutants=` the round's caught, missed, timed-out and
 unviable mutants over every crate and `metrics=` its last record's commit;
-`deadline=<leg>,…`, before `metrics=`, names each leg killed at its
-deadline, and is left out when there is none.
+`deadline=<leg>,…`, before `metrics=`, names each leg its deadline or the
+week's cut or kept from starting, and is left out when there is none.
 Memcheck and ASan write no `metrics` record: a time under either is no timing. `--dry-run` prints
 the plan. Installing the timer is the nightly's recipe ("Installing the
 timer (host only)", above) with `weekly` for `nightly`; the service file
