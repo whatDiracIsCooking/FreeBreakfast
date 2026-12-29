@@ -1,5 +1,7 @@
-"""devtools/emit-kernels.py: the one driver over the kernel generators and its
-generation cache (docs/build.md, "Build and test"; docs/rules/devtools.md).
+"""devtools/emit-kernels.py: the one driver over the kernel generators, its
+generation cache and the committed manifest of what they emit,
+`integrals/kernels/emitted.sha256` (docs/build.md, "Build and test";
+docs/rules/devtools.md).
 
 The fast cases drive it over a stub generator set, `data/emit_kernels/`: two
 tiny scripts, the modules they import and ones they do not, copied to a
@@ -8,12 +10,18 @@ scratch directory so a case can edit a byte. Each stub appends a line to
 Every case points `FB_EMIT_CACHE_DIR` at a scratch directory but the one that
 asks where the default is, and that one runs in a fake checkout.
 
+The manifest's cases write one beside the stub set and verify against it;
+the real manifest is compared with the tracked units, which is deleted with
+them, and CI's `lint` is read for the step that emits and verifies.
+
 Slow: the real generators through the driver, minutes of FelizJueves, give
-the tree the workspace tracks.
+the tree the workspace tracks, and the manifest's tree without FelizJueves's
+measured ceilings.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -41,13 +49,24 @@ spec.loader.exec_module(module)
 roots = (Path(fixture) / "emit", Path(fixture) / "fj")
 stubs = (("alpha_kernels.py", ()), ("beta_kernels.py", ("--scale", "2")))
 if mode == "main":
-    sys.exit(module.main(argv, stubs, roots))
+    sys.exit(module.main(argv, stubs, roots, Path(fixture) / "emitted.sha256"))
+if mode == "real-main":
+    # The real generators and manifest, the sources of the tree at `fixture`.
+    real = (Path(fixture) / "tools/emit", Path(fixture) / "deps/FelizJueves/src")
+    sys.exit(module.main(argv, module.GENERATORS, real))
 if mode == "stub-sources":
     print(json.dumps(sorted(module.keyed_sources(stubs, roots))))
 if mode == "real-sources":
     print(json.dumps({
         "generators": [name for name, _ in module.GENERATORS],
         "sources": sorted(str(p) for p in module.keyed_sources().values()),
+    }))
+if mode == "shares":
+    names = [name for name, _ in module.GENERATORS]
+    print(json.dumps({
+        "takes": list(module.TAKES_JOBS),
+        "shares": {n: module.job_shares(int(n), names) for n in argv},
+        "stubs": module.job_shares(64, [name for name, _ in stubs]),
     }))
 if mode == "cache-dir":
     print(module.cache_dir())
@@ -94,6 +113,7 @@ class Stubs:
         self.cache = tmp_path / "cache"
         self.log = tmp_path / "log"
         self.log.touch()
+        self.manifest = self.tree / "emitted.sha256"
 
     def command(self, mode: str, *argv: str) -> list[str]:
         return [sys.executable, "-c", _DRIVE, str(_DRIVER), mode, str(self.tree), *argv]
@@ -105,15 +125,19 @@ class Stubs:
             STUB_EMIT_SLEEP=str(sleep),
         )
 
-    def emit(self) -> tuple[Path, str, str]:
-        """One call of the driver: the entry, `hit` or `miss`, and the key."""
-        proc = subprocess.run(
-            self.command("main"),
+    def run(self, *argv: str) -> subprocess.CompletedProcess[str]:
+        """One call of the driver with `argv`."""
+        return subprocess.run(
+            self.command("main", *argv),
             env=self.env(),
             capture_output=True,
             text=True,
             check=False,
         )
+
+    def emit(self) -> tuple[Path, str, str]:
+        """One call of the driver: the entry, `hit` or `miss`, and the key."""
+        proc = self.run()
         assert proc.returncode == 0, proc.stderr
         return _parse(proc.stdout, proc.stderr)
 
@@ -308,6 +332,236 @@ def test_the_default_cache_is_the_primary_checkouts(tmp_path: Path) -> None:
     assert ignored.returncode == 0, ignored.stderr
 
 
+def test_a_killed_misss_temporary_is_swept_after_a_day(stubs: Stubs) -> None:
+    stubs.cache.mkdir()
+    old = stubs.cache / f".{'0' * 64}.killed"
+    fresh = stubs.cache / f".{'1' * 64}.running"
+    for left in (old, fresh):
+        (left / "integrals").mkdir(parents=True)
+    yesterday = time.time() - 25 * 3600
+    os.utime(old, (yesterday, yesterday))
+    entry, outcome, key = stubs.emit()
+    assert outcome == "miss"
+    assert stubs.entries() == {key, fresh.name}
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+_MANIFEST = "".join(f"{_sha(text)}  {path}\n" for path, text in sorted(_UNITS.items()))
+
+
+def test_update_manifest_writes_what_verify_passes(stubs: Stubs) -> None:
+    wrote = stubs.run("--update-manifest")
+    assert wrote.returncode == 0, wrote.stderr
+    assert stubs.manifest.read_text() == _MANIFEST
+    miss, count = wrote.stderr.splitlines()
+    entry, outcome, key = _parse(wrote.stdout, miss)
+    assert outcome == "miss"
+    assert count == f"emit-kernels: manifest: 2 files, written {stubs.manifest}"
+    again = stubs.run("--update-manifest")
+    assert again.returncode == 0, again.stderr
+    assert again.stderr.splitlines()[1] == count.replace("written", "unchanged")
+    assert sorted(p.name for p in stubs.tree.iterdir()) == [
+        "emit",
+        "emitted.sha256",
+        "fj",
+    ], "a temporary manifest is left"
+    proc = stubs.run("--verify")
+    assert proc.returncode == 0, proc.stderr
+    hit, count = proc.stderr.splitlines()
+    assert _parse(proc.stdout, hit) == (entry, "hit", key)
+    assert count == f"emit-kernels: verify: 2 files are {stubs.manifest}'s"
+    assert stubs.ran() == ["alpha", "beta"]
+
+
+def _refused(stubs: Stubs) -> list[str]:
+    """`--verify`'s stderr after the `hit|miss` line, of a run that fails
+    and prints no entry."""
+    proc = stubs.run("--verify")
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stdout == ""
+    return proc.stderr.splitlines()[1:]
+
+
+def test_verify_names_a_drifted_a_missing_and_an_extra_path(stubs: Stubs) -> None:
+    alpha, beta = sorted(_UNITS)
+    head = (
+        "emit-kernels: failed: verify: 1 path(s) against "
+        f"{stubs.manifest} (--update-manifest rewrites it):"
+    )
+    # One byte of a unit: the banner alpha writes, `// stub` to `// stuc`.
+    stubs.manifest.write_text(_MANIFEST)
+    stubs.edit("emit/shared.py", 'BANNER = "// stuc"\n')
+    assert _refused(stubs) == [head, f"{alpha}: differs from the manifest"]
+    assert stubs.run("--update-manifest").returncode == 0
+    assert stubs.run("--verify").returncode == 0
+    # A line whose file no generator writes, and a file with no line.
+    listed = stubs.manifest.read_text()
+    gone = "integrals/kernels/gone/g.cu"
+    stubs.manifest.write_text(f"{listed}{_sha('gone')}  {gone}\n")
+    assert _refused(stubs) == [head, f"{gone}: in the manifest, not emitted"]
+    stubs.manifest.write_text(listed.splitlines(keepends=True)[0])
+    assert _refused(stubs) == [head, f"{beta}: emitted, not in the manifest"]
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (None, "emitted.sha256 is missing"),
+        ("<<<<<<< HEAD\n" + _MANIFEST, "emitted.sha256:1 is no `<sha256>  <path>`"),
+        (_MANIFEST + _MANIFEST, "emitted.sha256:3 is no `<sha256>  <path>`"),
+    ],
+)
+def test_verify_fails_without_a_manifest_it_can_read(
+    stubs: Stubs, text: str | None, said: str
+) -> None:
+    if text is not None:
+        stubs.manifest.write_text(text)
+    (line,) = _refused(stubs)
+    assert said in line
+    assert "--update-manifest writes it" in line
+
+
+def test_key_prints_the_key_and_runs_nothing(stubs: Stubs) -> None:
+    proc = stubs.run("--key")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stderr == ""
+    assert not stubs.cache.exists()
+    assert stubs.ran() == []
+    assert stubs.emit()[2] == proc.stdout.strip()
+    both = stubs.run("--verify", "--update-manifest")
+    assert both.returncode == 2
+    assert "not allowed with argument" in both.stderr
+
+
+def _tracked() -> list[str]:
+    """Every tracked file of the workspace, by its path in the checkout."""
+    proc = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=_ROOT,
+        env=_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return [
+        rel
+        for rel in proc.stdout.split("\0")
+        if rel and rel.split("/")[0] not in _NOT_WORKSPACE
+    ]
+
+
+def test_the_manifest_is_the_tracked_units() -> None:
+    """While the emitted units are tracked: every line's hash is the tracked
+    file's at its path, and every tracked file FelizJueves marks as emitted
+    has a line. It leaves with the tracked units."""
+    lines = (_ROOT / "integrals/kernels/emitted.sha256").read_text().splitlines()
+    listed = dict(reversed(line.split("  ", 1)) for line in lines)
+    assert len(listed) == len(lines) > 1000
+    assert list(listed) == sorted(listed), "the manifest is sorted by path"
+    marked = set()
+    for rel in _tracked():
+        with (_ROOT / rel).open("rb") as f:
+            if _EMITTED in f.readline().decode(errors="replace"):
+                marked.add(rel)
+    assert not sorted(marked - set(listed)), "tracked and emitted, not listed"
+    assert not sorted(set(listed) - marked), "listed, not a tracked emitted unit"
+    differ = sorted(
+        rel
+        for rel, digest in listed.items()
+        if hashlib.sha256((_ROOT / rel).read_bytes()).hexdigest() != digest
+    )
+    assert not differ, f"the tracked unit is not the manifest's: {differ}"
+
+
+def test_ci_lint_emits_and_verifies_under_the_drivers_key() -> None:
+    """CI's `lint` is `--verify`'s one home (docs/testing.md, "Gates"): the
+    cache entry is restored and saved under the key the driver prints, at the
+    driver's default cache, and the save does not wait on the later steps."""
+    ci = (_ROOT / ".github/workflows/ci.yml").read_text()
+    lint = ci.split("\n  lint:\n", 1)[1].split("\n  link-free:\n", 1)[0]
+    steps = lint.split("\n      - ")
+    (key,) = [s for s in steps if "devtools/emit-kernels.py --key" in s]
+    assert "id: emit-key" in key
+    assert '>> "$GITHUB_OUTPUT"' in key
+    (restore,) = [s for s in steps if "actions/cache/restore@" in s]
+    (verify,) = [s for s in steps if "devtools/emit-kernels.py --verify" in s]
+    (save,) = [s for s in steps if "actions/cache/save@" in s]
+    assert steps.index(key) < steps.index(restore) < steps.index(verify)
+    assert steps.index(verify) < steps.index(save)
+    for step in (restore, save):
+        assert "path: .build-object-cache/emit\n" in step
+        assert "key: emit-${{ steps.emit-key.outputs.key }}" in step
+    assert "FB_EMIT_CACHE_DIR" not in lint
+    gates = (_ROOT / "docs/testing.md").read_text().split("\n## Gates\n")[1]
+    (row,) = [r for r in gates.split("\n## ")[0].splitlines() if "--verify" in r]
+    assert row.endswith("| | | ✓ `lint` |")
+
+
+# Each generator's arguments parsed in one interpreter, nothing emitted: where
+# `--inspect` and `--workspace-root DIR` point, the directory the workspace's
+# units go under for DIR, and its `--jobs 3`, None where it takes none.
+_PARSE = """
+import importlib, json, sys
+emit, directory, *tools = sys.argv[1:]
+sys.path.insert(0, emit)
+out = {}
+for tool in tools:
+    module = importlib.import_module(tool.removesuffix(".py"))
+    given = module.parse_args(["--workspace-root", directory]).workspace_root
+    try:
+        jobs = module.parse_args(["--jobs", "3"]).jobs
+    except SystemExit:
+        jobs = None
+    out[tool] = {
+        "jobs": jobs,
+        "bare": module.parse_args([]).workspace_root,
+        "inspect": str(module.parse_args(["--inspect"]).workspace_root),
+        "given": str(given),
+        "kernels": str(module.workspace_kernels(given)),
+    }
+print(json.dumps(out))
+"""
+
+
+def _shares(*jobs: int) -> dict:
+    """The driver's generators that take `--jobs`, and the shares it hands
+    them at each of `jobs` processes."""
+    proc = subprocess.run(
+        [sys.executable, "-c", _DRIVE, str(_DRIVER), "shares", str(_ROOT)]
+        + [str(n) for n in jobs],
+        cwd=_ROOT,
+        env=_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
+def test_jobs_is_the_whole_runs_and_no_share_is_in_the_key(stubs: Stubs) -> None:
+    """`--jobs N` is the processes of the whole miss: each of the eight
+    generators has one, and what is left is divided among the four that take
+    `--jobs`, the slowest first; below eight the pool runs N at a time, one
+    process each. The key does not hold it."""
+    answer = _shares(1, 4, 8, 10, 64)
+    takes = answer["takes"]
+    assert len(takes) == 4
+    assert answer["stubs"] == {}, "a generator not named takes no --jobs"
+    for jobs, shares in answer["shares"].items():
+        assert list(shares) == takes
+        want = max(int(jobs) - 4, 4)
+        assert sum(shares.values()) == want, jobs
+        assert max(shares.values()) - min(shares.values()) <= 1, jobs
+    assert answer["shares"]["10"] == dict(zip(takes, (2, 2, 1, 1), strict=True))
+    assert answer["shares"]["64"] == dict.fromkeys(takes, 15)
+    keys = {stubs.run("--key", "--jobs", n).stdout for n in ("1", "8", "64")}
+    assert len(keys) == 1 and len(keys.pop().strip()) == 64
+
+
 def _real_sources() -> tuple[list[str], set[str]]:
     """The driver's generators and the sources it keys them on."""
     proc = subprocess.run(
@@ -349,6 +603,92 @@ def test_the_key_covers_every_module_the_real_generators_load() -> None:
     assert not sorted(loaded - keyed), "loaded by a generator, not in the key"
     # Not every file of either root: the reference scripts are no generator's.
     assert str(_ROOT / "tools/emit/df_reference.py") not in keyed
+
+
+@pytest.mark.skipif(
+    not (_FJ / "src/felizjueves").is_dir(),
+    reason="needs the deps/FelizJueves submodule checked out",
+)
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="FelizJueves needs Python 3.12")
+def test_inspect_is_the_workspace_root_git_ignores(tmp_path: Path) -> None:
+    """Every generator the driver runs takes `--workspace-root DIR`, its
+    units under `DIR/integrals/kernels`, and `--inspect` is that root at the
+    checkout's `.kernels/`, which git ignores."""
+    generators, _ = _real_sources()
+    proc = subprocess.run(
+        [sys.executable, "-c", _PARSE, str(_ROOT / "tools/emit"), str(tmp_path)]
+        + generators,
+        cwd=tmp_path,
+        env=_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    parsed = json.loads(proc.stdout)
+    assert {tool for tool in parsed if parsed[tool].pop("jobs") == 3} == set(
+        _shares()["takes"]
+    ), "the driver hands a share to the generators that take --jobs, and no other"
+    assert parsed == dict.fromkeys(
+        generators,
+        {
+            "bare": None,
+            "inspect": str(_ROOT / ".kernels"),
+            "given": str(tmp_path),
+            "kernels": str(tmp_path / "integrals/kernels"),
+        },
+    )
+    assert not list(tmp_path.iterdir()), "parsing the arguments wrote something"
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--no-index", ".kernels/x"],
+        cwd=_ROOT,
+        env=_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ignored.returncode == 0, f".kernels/x is not ignored: {ignored.stderr}"
+    assert ignored.stdout.strip() == ".kernels/x"
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(
+    not (_FJ / "src/felizjueves").is_dir(),
+    reason="needs the deps/FelizJueves submodule checked out",
+)
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="FelizJueves needs Python 3.12")
+def test_the_measured_ceilings_change_no_emitted_byte(tmp_path: Path) -> None:
+    """The one data file a keyed module reads, FelizJueves's
+    `data/measured/ceilings.json`, is no input of an emitted byte: a copy of
+    the keyed roots with no `data/` beside them, every ceiling then 0.0,
+    emits the manifest's tree. That is why the key leaves it out."""
+    assert (_FJ / "data/measured/ceilings.json").is_file()
+    for root in ("tools/emit", "deps/FelizJueves/src"):
+        shutil.copytree(
+            _ROOT / root,
+            tmp_path / "tree" / root,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _DRIVE,
+            str(_DRIVER),
+            "real-main",
+            str(tmp_path / "tree"),
+            "--verify",
+        ],
+        cwd=tmp_path,
+        env=_env(FB_EMIT_CACHE_DIR=str(tmp_path / "cache")),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    miss, count = proc.stderr.splitlines()
+    assert miss.split()[1] == "miss"
+    assert "verify:" in count
 
 
 def _carried(root: Path) -> dict[str, bytes]:

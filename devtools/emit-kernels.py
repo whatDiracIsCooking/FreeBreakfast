@@ -3,8 +3,11 @@
 by every worktree, and print the entry's path (docs/build.md, "Build and
 test").
 
-    devtools/emit-kernels.py             # the entry's path on stdout
-    devtools/emit-kernels.py --jobs 4    # at most four generators at once
+    devtools/emit-kernels.py                     # the entry's path on stdout
+    devtools/emit-kernels.py --jobs 16           # on at most sixteen processes
+    devtools/emit-kernels.py --verify            # and the entry is the manifest's
+    devtools/emit-kernels.py --update-manifest   # and the manifest is rewritten
+    devtools/emit-kernels.py --key               # the key alone; nothing runs
 
 An entry is `<cache>/<key>/`, the tree the generators write under
 `--workspace-root` (`<entry>/integrals/kernels/...`). The cache is
@@ -17,13 +20,28 @@ their import statements, and of the generator list with its arguments. It is
 never the submodule's revision: a checkout ahead of its pointer misses.
 
 A hit prints the entry and runs nothing. A miss runs the generators side by
-side into a temporary directory beside the entry and renames it into place;
+side, on `--jobs` processes in all: at most that many generators at once, and
+what is left after one process each is divided among the generators that
+take a `--jobs` of their own (tools/emit/jobs.py), whose bytes do not depend
+on it, so no share is in the key. They write into a temporary directory
+beside the entry, which is renamed into place;
 a process that loses that rename discards its own tree and prints the
-winner's. After a miss the four most recently used entries are kept.
+winner's. After a miss the four most recently used entries are kept, and a
+temporary directory a killed miss left more than a day ago is swept.
 
-stderr carries one line, `emit-kernels: hit|miss <key> <seconds> s`. Exit 1
-when a generator fails, 2 when the driver cannot run (no submodule, a Python
-that cannot read FelizJueves).
+The manifest, `integrals/kernels/emitted.sha256`, is one line per emitted
+file, `<sha256>  <path relative to the checkout>`, sorted by path: what
+`sha256sum` writes, so `sha256sum -c` in an entry reads it. `--verify` emits
+(or hits) and fails, a stderr line per path, when a file's hash differs from
+its line, a line's path is not emitted, or an emitted file has no line.
+`--update-manifest` emits and rewrites the manifest; that is also how a merge
+conflict in it is resolved, never by hand.
+
+stderr carries `emit-kernels: hit|miss <key> <seconds> s`, and under
+`--verify` or `--update-manifest` a second line with the count of files. Exit
+1 when a generator fails or `--verify` finds a difference (stdout is then
+empty), 2 when the driver cannot run (no submodule, a Python that cannot read
+FelizJueves).
 """
 
 from __future__ import annotations
@@ -58,8 +76,21 @@ GENERATORS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("df_cubic_kernels.py", ()),
     ("conventional_kernels.py", ()),
 )
+# The generators that emit their classes in `--jobs` worker processes
+# (tools/emit/jobs.py), the slowest first: a miss hands each its share.
+TAKES_JOBS = (
+    "packed_three_center_kernels.py",
+    "df_hessian_kernels.py",
+    "df_gradient_kernels.py",
+    "df_cubic_kernels.py",
+)
+# The committed list of every emitted file with its sha256.
+MANIFEST = REPO_ROOT / "integrals/kernels/emitted.sha256"
 # The entries a miss leaves, the most recently used ones.
 KEPT = 4
+# The age, in seconds, past which a temporary directory is a killed miss's
+# and not a running one's: a miss is minutes.
+STALE = 24 * 3600
 # A key's spelling: a sha256 in hex.
 KEY_LENGTH = 64
 
@@ -168,7 +199,14 @@ def cache_key(
     roots: tuple[Path, ...] = SOURCE_ROOTS,
 ) -> str:
     """The entry's key: the keyed sources' labels and bytes, in the labels'
-    order, then the generator list with its arguments."""
+    order, then the generator list with its arguments.
+
+    A data file a keyed module reads is not keyed. The one there is,
+    `deps/FelizJueves/data/measured/ceilings.json`, read at import by
+    `felizjueves.performance.device`, changes no emitted byte: the entry is
+    the manifest's without it
+    (`test_the_measured_ceilings_change_no_emitted_byte`). `--verify` fails
+    on a drift from any other input."""
     digest = hashlib.sha256()
     for label, path in sorted(keyed_sources(generators, roots).items()):
         data = path.read_bytes()
@@ -178,6 +216,18 @@ def cache_key(
     return digest.hexdigest()
 
 
+def job_shares(jobs: int, names: list[str]) -> dict[str, int]:
+    """The `--jobs` each generator of `names` that takes one is run with,
+    when `jobs` processes are the whole run's: every generator has one, and
+    the rest go to those of `TAKES_JOBS`, in its order, evenly."""
+    split = [name for name in TAKES_JOBS if name in names]
+    if not split:
+        return {}
+    spare = max(jobs - (len(names) - len(split)), len(split))
+    base, extra = divmod(spare, len(split))
+    return {name: base + (i < extra) for i, name in enumerate(split)}
+
+
 def _generate(
     generators: tuple[tuple[str, tuple[str, ...]], ...],
     script_root: Path,
@@ -185,12 +235,22 @@ def _generate(
     jobs: int,
 ) -> list[str]:
     """Run every generator with `--workspace-root out`, at most `jobs` at
-    once, and return a line per failure with its stderr."""
+    once and each with its share of them, and return a line per failure with
+    its stderr."""
+    shares = job_shares(jobs, [name for name, _ in generators])
 
     def run(generator: tuple[str, tuple[str, ...]]) -> str | None:
         name, arguments = generator
+        share = ("--jobs", str(shares[name])) if name in shares else ()
         proc = subprocess.run(
-            [sys.executable, script_root / name, *arguments, "--workspace-root", out],
+            [
+                sys.executable,
+                script_root / name,
+                *arguments,
+                *share,
+                "--workspace-root",
+                out,
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
@@ -200,7 +260,7 @@ def _generate(
             return None
         return f"{name} exited {proc.returncode}:\n{proc.stderr.rstrip()}"
 
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
+    with ThreadPoolExecutor(max_workers=min(jobs, len(generators))) as pool:
         return [failure for failure in pool.map(run, generators) if failure]
 
 
@@ -222,9 +282,11 @@ def _entries(cache: Path) -> list[Path]:
 
 
 def prune(cache: Path, keep: Path) -> None:
-    """Delete every entry but the `KEPT` most recently used, `keep` never.
-    An entry leaves by a rename first, so a half-deleted one is never a hit;
-    one another process already took is skipped."""
+    """Delete every entry but the `KEPT` most recently used, `keep` never,
+    and every temporary directory last written over `STALE` seconds ago, a
+    killed miss's or a killed pruning's. An entry leaves by a rename first,
+    so a half-deleted one is never a hit; one another process already took
+    is skipped."""
     for entry in [e for e in _entries(cache) if e != keep][KEPT - 1 :]:
         doomed = cache / f".{entry.name}.pruned.{os.getpid()}"
         try:
@@ -232,6 +294,76 @@ def prune(cache: Path, keep: Path) -> None:
         except OSError:
             continue
         shutil.rmtree(doomed, ignore_errors=True)
+    now = time.time()
+    for left in cache.iterdir():
+        if not left.name.startswith("."):
+            continue
+        with contextlib.suppress(OSError):
+            if left.is_dir() and now - left.stat().st_mtime > STALE:
+                shutil.rmtree(left, ignore_errors=True)
+
+
+def emitted_hashes(entry: Path) -> dict[str, str]:
+    """The sha256 of every file under `entry`, by its path relative to it,
+    which is its path relative to the checkout."""
+    return {
+        path.relative_to(entry).as_posix(): hashlib.sha256(
+            path.read_bytes()
+        ).hexdigest()
+        for path in sorted(entry.rglob("*"))
+        if path.is_file()
+    }
+
+
+def manifest_text(hashes: dict[str, str]) -> str:
+    """The manifest of `hashes`: a `<sha256>  <path>` line per file, sorted
+    by path."""
+    return "".join(f"{digest}  {path}\n" for path, digest in sorted(hashes.items()))
+
+
+def read_manifest(manifest: Path) -> dict[str, str]:
+    """The manifest's hashes by path. A missing file, or a line that is no
+    `<sha256>  <path>` (a merge conflict's marker), raises RuntimeError."""
+    remedy = f"{Path(__file__).name} --update-manifest writes it"
+    try:
+        lines = manifest.read_text().splitlines()
+    except FileNotFoundError:
+        raise RuntimeError(f"{_shown(manifest)} is missing: {remedy}") from None
+    hashes = {}
+    for number, line in enumerate(lines, 1):
+        digest, separator, path = line.partition("  ")
+        if (
+            len(digest) != KEY_LENGTH
+            or set(digest) - set("0123456789abcdef")
+            or not separator
+            or not path
+            or path in hashes
+        ):
+            raise RuntimeError(
+                f"{_shown(manifest)}:{number} is no `<sha256>  <path>` line "
+                f"of its own: {remedy}, never a hand"
+            )
+        hashes[path] = digest
+    return hashes
+
+
+def differences(emitted: dict[str, str], listed: dict[str, str]) -> list[str]:
+    """A line per path on which the emitted files and the manifest disagree,
+    sorted by path."""
+    out = []
+    for path in sorted(emitted.keys() | listed.keys()):
+        if path not in listed:
+            out.append(f"{path}: emitted, not in the manifest")
+        elif path not in emitted:
+            out.append(f"{path}: in the manifest, not emitted")
+        elif emitted[path] != listed[path]:
+            out.append(f"{path}: differs from the manifest")
+    return out
+
+
+def _shown(path: Path) -> str:
+    """`path` relative to the checkout when it is inside it."""
+    return str(path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path)
 
 
 def emit(
@@ -277,32 +409,78 @@ def main(
     argv: list[str] | None = None,
     generators: tuple[tuple[str, tuple[str, ...]], ...] = GENERATORS,
     roots: tuple[Path, ...] = SOURCE_ROOTS,
+    manifest: Path = MANIFEST,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
         "--jobs",
         type=int,
-        default=min(len(generators), len(os.sched_getaffinity(0))),
+        default=len(os.sched_getaffinity(0)),
         metavar="N",
-        help="the generators run side by side on a miss, at most N at once "
-        "(default: one each, up to this process's CPUs)",
+        help="the processes a miss emits on, the generators' own workers "
+        "among them (default: the CPUs this process may run on)",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--verify",
+        action="store_true",
+        help=f"fail, naming each path, unless the entry's files are those of "
+        f"{_shown(manifest)}",
+    )
+    mode.add_argument(
+        "--update-manifest",
+        action="store_true",
+        help=f"rewrite {_shown(manifest)} from the entry",
+    )
+    mode.add_argument(
+        "--key",
+        action="store_true",
+        help="print the entry's key and run nothing",
     )
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("--jobs is at least 1")
     start = time.monotonic()
     try:
+        if args.key:
+            print(cache_key(generators, roots))
+            return 0
         entry, outcome = emit(args.jobs, generators, roots)
+        print(
+            f"emit-kernels: {outcome} {entry.name} {time.monotonic() - start:.1f} s",
+            file=sys.stderr,
+        )
+        if args.verify:
+            emitted = emitted_hashes(entry)
+            found = differences(emitted, read_manifest(manifest))
+            if found:
+                raise RuntimeError(
+                    f"verify: {len(found)} path(s) against {_shown(manifest)} "
+                    f"(--update-manifest rewrites it):\n" + "\n".join(found)
+                )
+            print(
+                f"emit-kernels: verify: {len(emitted)} files are {_shown(manifest)}'s",
+                file=sys.stderr,
+            )
+        elif args.update_manifest:
+            emitted = emitted_hashes(entry)
+            text = manifest_text(emitted)
+            same = manifest.is_file() and manifest.read_text() == text
+            if not same:
+                scratch = manifest.with_name(f".{manifest.name}.{os.getpid()}")
+                scratch.write_text(text)
+                scratch.replace(manifest)
+            print(
+                f"emit-kernels: manifest: {len(emitted)} files, "
+                f"{'unchanged' if same else 'written'} {_shown(manifest)}",
+                file=sys.stderr,
+            )
     except CannotRun as e:
         print(f"emit-kernels: cannot run: {e}", file=sys.stderr)
         return 2
     except RuntimeError as e:
         print(f"emit-kernels: failed: {e}", file=sys.stderr)
         return 1
-    print(
-        f"emit-kernels: {outcome} {entry.name} {time.monotonic() - start:.1f} s",
-        file=sys.stderr,
-    )
     print(entry)
     return 0
 

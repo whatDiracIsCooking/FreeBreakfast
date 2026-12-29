@@ -221,12 +221,13 @@ and leaves the checkout alone, and `--inspect`, which is
 `--workspace-root <checkout>/.kernels`, a directory git ignores, for
 reading a unit by hand. `--out-root` is another argument: on the
 generators that have it, it writes the C++ tree's layout.
-`tests/pytest/test_emit_defaults.py`, a slow case, runs them with
-`--workspace-root` on a scratch directory and compares what they write
-with every emitted unit here.
+No test runs them one by one: the driver below runs them all, and its
+`--verify` holds what they write.
 
 `devtools/emit-kernels.py` is the one entry point over them: it runs every
-generator above with `--workspace-root`, side by side up to `--jobs`, into a
+generator above with `--workspace-root`, side by side on `--jobs` processes
+in all (each of the four that take a `--jobs` of their own gets a share,
+which is not in the key), into a
 generation cache every worktree shares, and prints the entry's path,
 `<cache>/<key>/`, holding `integrals/kernels/…`. The cache is the primary
 checkout's `.build-object-cache/emit/`, which every worktree's container
@@ -237,8 +238,22 @@ submodule's revision: a checkout ahead of its pointer misses. A hit runs
 nothing. A miss emits into a temporary directory beside the entry and
 renames it into place, so an entry that exists is complete and a process
 that loses the rename uses the winner's; it then keeps the four most
-recently used entries. stderr says `hit` or `miss` with the key and the
-seconds. No build calls it yet.
+recently used entries and sweeps a temporary directory a killed miss left
+over a day ago. stderr says `hit` or `miss` with the key and the seconds,
+and `--key` prints the key alone. No build calls it yet.
+
+`integrals/kernels/emitted.sha256` is the committed manifest of what the
+generators write, units, headers and tables: a line per file,
+`<sha256>  <path relative to the checkout>`, sorted by path, as
+`sha256sum` writes it. `devtools/emit-kernels.py --verify` emits, or hits,
+and fails, naming each path, when a file's hash differs from its line, a
+listed path is not emitted, or an emitted file is not listed; CI's `lint`
+runs it on every PR, its cache entry kept by the runner under the driver's
+key ([`testing.md`](testing.md), "Gates"). `--update-manifest` emits and
+rewrites the manifest: run it after a `deps/FelizJueves` bump or an emit
+script's edit, and commit the result with the units. **A merge conflict in
+the manifest is resolved by running `--update-manifest`, never by hand.**
+While the units are tracked, the manifest is also their hashes.
 
 `fb-doc-check`'s checks are listed in one place, its crate doc
 (`doc_check/src/lib.rs`), a line per test file, and each rule they hold is

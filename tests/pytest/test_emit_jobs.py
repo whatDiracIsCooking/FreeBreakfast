@@ -6,8 +6,8 @@ scratch directory of its own, once in one process and once over four
 workers, and the two trees are compared file by file: the same paths, the
 same bytes, and the same lines printed in the same order. That is the claim
 the worker pool rests on, that FelizJueves builds and emits a class from its
-angular momenta alone; tests/pytest/test_emit_defaults.py holds the other
-half, that the default run's bytes are the tracked units'.
+angular momenta alone; `devtools/emit-kernels.py --verify` holds the other
+half, that the bytes are the committed manifest's.
 
 Slow: a generator's pair is its one-core emit and about a third of it again,
 193 s for packed_three_center_kernels.py on a Neoverse-V2 core, 96 s for

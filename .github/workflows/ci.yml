@@ -118,6 +118,33 @@ jobs:
         run: |
           uv run cmake-lint \
             $(git ls-files '*CMakeLists.txt' '*.cmake' ':!:deps/**')
+      # The emitted kernels are the committed manifest's
+      # (integrals/kernels/emitted.sha256; docs/build.md "Build and test"):
+      # every generator runs, or the generation cache answers, and a hash
+      # that differs, a listed path not emitted and an emitted file not
+      # listed each fail, named. The entry is cached under the driver's own
+      # key, the bytes of the Python the generators import, so the emit,
+      # minutes on this runner, is paid only when FelizJueves or an emit
+      # script changes. The save is its own step: one at the job's end would
+      # be skipped by a later step's failure, and the next run would emit
+      # again. The cache is the driver's default, inside the checkout, which
+      # git ignores.
+      - name: emit key
+        id: emit-key
+        run: |
+          echo "key=$(uv run devtools/emit-kernels.py --key)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: emit-cache
+        with:
+          path: .build-object-cache/emit
+          key: emit-${{ steps.emit-key.outputs.key }}
+      - name: emitted kernels
+        run: uv run devtools/emit-kernels.py --verify > /dev/null
+      - uses: actions/cache/save@v4
+        if: always() && steps.emit-cache.outputs.cache-hit != 'true'
+        with:
+          path: .build-object-cache/emit
+          key: emit-${{ steps.emit-key.outputs.key }}
       # The workspace's format and lint: cargo fmt --check, and clippy -D
       # warnings over every member, the ones that link included, under
       # FB_RUST_DOC_ONLY=1 (devtools/test.py cargo-lint sets it), so it needs
