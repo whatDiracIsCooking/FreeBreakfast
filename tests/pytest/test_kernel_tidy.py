@@ -186,7 +186,7 @@ def test_no_clang_tidy_cannot_run(tmp_path: Path) -> None:
     farm = tmp_path / "farm"
     farm.mkdir()
     for d in os.environ["PATH"].split(os.pathsep):
-        if not os.path.isdir(d):
+        if not Path(d).is_dir():
             continue
         for entry in os.scandir(d):
             link = farm / entry.name
