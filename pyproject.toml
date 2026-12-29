@@ -145,6 +145,10 @@ exclude = ["deps", "build", "build-*"]
 select = [
     "E", "F", "I", "UP", "B",
     "RUF", "SIM", "C4", "PIE", "PTH", "PLE", "PLW", "BLE",
+    # A function's shape and annotations, by ratchet: the files that break
+    # them today are listed below, and that list only shrinks
+    # (tests/pytest/test_ruff_ratchet.py).
+    "C90", "PLR0912", "PLR0913", "PLR0915", "FBT", "ANN",
 ]
 # A rule ignored tree-wide, each with its reason on the line above it
 # (tests/pytest/test_ruff_config.py).
@@ -161,16 +165,173 @@ ignore = [
     "PLW2901",
     # A word table reads best as one string split on its spaces.
     "SIM905",
+    # `Any` is what a PySCF object or parsed JSON is here: neither has a type.
+    "ANN401",
 ]
 
-# The one kind of per-file ignore: a generator whose bytes are an input hash
-# of a committed reference (the reference's `inputs.files`), so a restyle
-# would fail the reference's guard. Each keeps main's bytes and the codes it
-# trips, and conforms when its reference is next regenerated.
+# docs/style.md, "A function's shape and its annotations", states these.
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.pylint]
+max-args = 7
+max-branches = 12
+max-statements = 60
+
+# Two kinds of entry, told apart by code (tests/pytest/test_ruff_config.py,
+# tests/pytest/test_ruff_ratchet.py); each file has one line.
 [tool.ruff.lint.per-file-ignores]
-"steps/tests/data/ccsd_gradient_dense.py" = ["C408", "RUF005"]
-"steps/tests/data/ccsd_hessian_dense.py" = ["RUF005"]
+# Prototypes, built by hand and not shipped: the ratchet is for the tooling
+# and the crates' generators.
+"experimental/**" = ["C90", "PLR0912", "PLR0913", "PLR0915", "FBT", "ANN"]
+# Fixtures and parametrised cases: an annotation there says nothing new.
+"tests/pytest/**" = ["ANN"]
+# A generator whose bytes are an input hash of a committed reference (the
+# reference's `inputs.files`), so a restyle would fail the reference's guard.
+# Each keeps its bytes and the codes it trips, and conforms when its reference
+# is next regenerated.
+"steps/tests/data/ccsd_gradient_dense.py" = ["ANN001", "ANN002", "ANN201", "ANN202", "ANN204", "C408", "FBT002", "PLR0915", "RUF005"]
+"steps/tests/data/ccsd_hessian_dense.py" = ["ANN001", "ANN002", "ANN201", "ANN202", "ANN204", "ANN205", "FBT001", "PLR0913", "RUF005"]
 "tools/emit/casscf_cubic_reference.py" = ["PLW1510"]
-"tools/emit/light_nevpt2_hessian_reference.py" = ["RUF100"]
-"tools/emit/nevpt2_cubic_reference.py" = ["PLW1510", "RUF046", "SIM300"]
+"tools/emit/light_nevpt2_hessian_reference.py" = ["ANN001", "ANN201", "FBT001", "FBT003", "RUF100"]
+"tools/emit/nevpt2_cubic_reference.py" = ["FBT001", "FBT002", "PLR0915", "PLW1510", "RUF046", "SIM300"]
 "tools/emit/rhf_cubic_reference.py" = ["PLW1510"]
+# The ratchet: a file that breaks a rule of a function's shape or annotations,
+# one line each with exactly the codes it breaks. The list only shrinks: drop a
+# code, or the line, with the last finding (tests/pytest/test_ruff_ratchet.py).
+".claude/batch/batch.py" = ["ANN001", "ANN202", "C901", "FBT001", "FBT002", "PLR0912", "PLR0915"]
+"cc/gpu/tests/data/ccsd_gradient_reference.py" = ["ANN001", "ANN201"]
+"cc/gpu/tests/data/ccsd_reference.py" = ["ANN001", "ANN201", "ANN202"]
+"cc/gpu/tests/data/eom_ccsd_dense.py" = ["ANN001", "ANN201", "ANN204", "FBT001", "FBT002", "PLR0915"]
+"cc/gpu/tests/data/eom_ccsd_reference.py" = ["ANN001", "ANN201"]
+"cc/gpu/tests/data/eom_ccsd_transition_reference.py" = ["ANN001", "ANN201", "ANN204", "PLR0915"]
+"cc/gpu/tests/data/eom_mo_store_reference.py" = ["FBT001", "FBT002"]
+"devtools/agent_metrics.py" = ["ANN201"]
+"devtools/metrics.py" = ["ANN201", "C901", "PLR0912", "PLR0913", "PLR0915"]
+"devtools/mutants.py" = ["ANN202", "PLR0912"]
+"devtools/nightly_stale.py" = ["ANN001"]
+"devtools/pytest_plugins/case_lines.py" = ["ANN001"]
+"devtools/rust-bindings.py" = ["C901", "FBT001", "FBT003", "PLR0912", "PLR0915"]
+"devtools/step_tests.py" = ["ANN001", "ANN202", "C901", "FBT001", "PLR0912", "PLR0913"]
+"devtools/test.py" = ["ANN001", "ANN003", "ANN201", "ANN202", "C901", "FBT001", "FBT002", "FBT003", "PLR0912", "PLR0913", "PLR0915"]
+"devtools/timing.py" = ["FBT001", "FBT002"]
+"docs/md2html.py" = ["ANN001", "ANN201", "PLR0912"]
+"integrals/gpu/tests/data/conventional_reference.py" = ["ANN201"]
+"integrals/gpu/tests/data/df_hessian_reference.py" = ["ANN001", "ANN201"]
+"integrals/gpu/tests/data/jk_derivative_reference.py" = ["ANN001", "ANN201"]
+"integrals/gpu/tests/data/lambda_derivative_reference.py" = ["ANN001", "ANN201", "ANN202", "PLR0915"]
+"integrals/gpu/tests/data/transform_derivative_reference.py" = ["ANN001", "ANN201", "ANN202"]
+"integrals/gpu/tests/data/transform_derivative_response_reference.py" = ["ANN001", "ANN201", "ANN202", "PLR0915"]
+"integrals/host/tests/data/orbitals_reference.py" = ["ANN201"]
+"integrals/host/tests/data/plane_wave/reference.py" = ["ANN001", "ANN201"]
+"integrals/host/tests/data/r_moment/reference.py" = ["ANN001", "ANN201", "ANN202"]
+"integrals/host/tests/data/s_overlap_half_gradient/reference.py" = ["ANN001", "ANN201", "ANN202"]
+"mcscf/gpu/tests/data/scf_reference.py" = ["ANN001", "ANN201"]
+"mp2/gpu/tests/data/mp2_density_reference.py" = ["ANN001", "ANN201"]
+"scf/gpu/tests/data/ccsd_response_reference.py" = ["ANN001", "ANN201", "ANN202"]
+"scf/gpu/tests/data/dipole_derivative_reference.py" = ["ANN001", "ANN201", "FBT001", "FBT002"]
+"scf/gpu/tests/data/hessian_response_reference.py" = ["ANN001", "ANN201", "ANN202"]
+"scf/gpu/tests/data/orbitals_reference.py" = ["ANN201"]
+"steps/tests/data/b_reference.py" = ["ANN201"]
+"steps/tests/data/ccsd_dense.py" = ["ANN001", "ANN201"]
+"steps/tests/data/ccsd_hessian_reference.py" = ["ANN001", "ANN003", "ANN201", "ANN202"]
+"steps/tests/data/conventional_scf_reference.py" = ["ANN001", "ANN201"]
+"steps/tests/data/core_valence_reference.py" = ["ANN201"]
+"steps/tests/data/df_rohf_reference.py" = ["ANN001", "ANN201"]
+"steps/tests/data/fecl6_rohf_reference.py" = ["ANN201", "PLR0915"]
+"steps/tests/data/frequencies_reference.py" = ["ANN001", "ANN201"]
+"steps/tests/data/hessian_reference.py" = ["ANN001", "ANN201"]
+"steps/tests/data/ibo_reference.py" = ["ANN001", "ANN201"]
+"steps/tests/data/livvo_reference.py" = ["ANN001", "ANN201"]
+"steps/tests/data/mo_store_reference.py" = ["ANN201"]
+"steps/tests/data/mp2_gradient_reference.py" = ["ANN001", "ANN201"]
+"steps/tests/data/mp2_hessian_dense.py" = ["ANN001", "ANN201", "ANN202", "ANN204", "ANN205", "PLR0913", "PLR0915"]
+"steps/tests/data/mp2_hessian_reference.py" = ["ANN001", "ANN201", "FBT001"]
+"steps/tests/data/mp2_hessian_response_check.py" = ["ANN001", "ANN201", "ANN202"]
+"steps/tests/data/mp2_polarizability_reference.py" = ["ANN001", "ANN201"]
+"steps/tests/data/multipoles_mp2_reference.py" = ["ANN201", "FBT003"]
+"steps/tests/data/multipoles_reference.py" = ["ANN001", "ANN201", "FBT003"]
+"steps/tests/data/one_electron_hessian_reference.py" = ["ANN201"]
+"steps/tests/data/open_localization_reference.py" = ["ANN001", "ANN201", "ANN202", "C901", "FBT001", "PLR0915"]
+"steps/tests/data/orbital_hessian_reference.py" = ["ANN001", "ANN201", "FBT001", "FBT003"]
+"steps/tests/data/pm_reference.py" = ["ANN001", "ANN201"]
+"steps/tests/data/rohf_stability_reference.py" = ["ANN001", "ANN201", "ANN202"]
+"steps/tests/data/znh2_g_reference.py" = ["ANN001", "ANN201"]
+"tests/pytest/test_casscf_cubic_formula.py" = ["FBT002"]
+"tests/pytest/test_casscf_hessian_reference.py" = ["FBT003"]
+"tests/pytest/test_checks_read_emitted.py" = ["FBT001"]
+"tests/pytest/test_compiler_drift.py" = ["FBT001"]
+"tests/pytest/test_coverage.py" = ["FBT001", "FBT002"]
+"tests/pytest/test_cuda_versions.py" = ["FBT001"]
+"tests/pytest/test_gate_status.py" = ["FBT001", "PLR0913"]
+"tests/pytest/test_kernel_tidy.py" = ["FBT001", "FBT002"]
+"tests/pytest/test_metrics.py" = ["FBT001", "FBT002"]
+"tests/pytest/test_nevpt2_cubic_dynamic_formula.py" = ["FBT002"]
+"tests/pytest/test_nevpt2_cubic_formula.py" = ["FBT002", "FBT003"]
+"tests/pytest/test_nevpt2_gradient_reference.py" = ["PLR0912"]
+"tests/pytest/test_nightly.py" = ["FBT002"]
+"tests/pytest/test_nightly_hang.py" = ["FBT001", "FBT002"]
+"tests/pytest/test_nightly_issue.py" = ["FBT003"]
+"tests/pytest/test_push_record.py" = ["FBT001", "FBT002", "FBT003"]
+"tests/pytest/test_test_py.py" = ["FBT001", "FBT003"]
+"tests/pytest/test_test_root.py" = ["FBT001"]
+"tests/pytest/test_weekly.py" = ["FBT001", "PLR0913"]
+"tools/atomic_cd/df_check.py" = ["ANN001"]
+"tools/basis/bse_download.py" = ["PLR0913"]
+"tools/emit/accd_method.py" = ["ANN001"]
+"tools/emit/active_integrals_reference.py" = ["ANN001", "ANN201"]
+"tools/emit/casci_reference.py" = ["ANN001", "ANN201"]
+"tools/emit/caspt2_outside_reference.py" = ["ANN001", "ANN202"]
+"tools/emit/caspt2_reference.py" = ["ANN001", "ANN201", "ANN202", "ANN204", "C901", "PLR0912", "PLR0915"]
+"tools/emit/casscf_cubic_prototype.py" = ["ANN001", "ANN002", "ANN201", "ANN202", "ANN204", "FBT002", "PLR0912", "PLR0913", "PLR0915"]
+"tools/emit/casscf_dipole_derivative_reference.py" = ["ANN001", "ANN201", "ANN202", "ANN204", "FBT001", "FBT002"]
+"tools/emit/casscf_fock_reference.py" = ["ANN001", "ANN201"]
+"tools/emit/casscf_gradient_prototype.py" = ["ANN001", "ANN201", "ANN202", "ANN204", "PLR0913"]
+"tools/emit/casscf_gradient_reference.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "FBT001"]
+"tools/emit/casscf_hessian_prototype.py" = ["ANN001", "ANN201", "ANN202", "ANN204", "FBT002", "FBT003", "PLR0913", "PLR0915"]
+"tools/emit/casscf_nac_reference.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "FBT002", "PLR0913"]
+"tools/emit/casscf_reference.py" = ["ANN001", "ANN201"]
+"tools/emit/casscf_stretched_reference.py" = ["ANN001", "ANN002", "ANN201", "ANN202", "ANN204", "C901", "FBT001", "FBT002", "PLR0912", "PLR0915"]
+"tools/emit/conventional_kernels.py" = ["ANN001"]
+"tools/emit/coulomb_kernels.py" = ["ANN201"]
+"tools/emit/cubic_response_reference.py" = ["ANN001", "ANN201", "ANN202", "ANN204"]
+"tools/emit/df_cubic_kernels.py" = ["ANN201"]
+"tools/emit/df_cubic_reference.py" = ["ANN201"]
+"tools/emit/df_gradient_kernels.py" = ["ANN001", "ANN003", "ANN201"]
+"tools/emit/df_hessian_kernels.py" = ["ANN201"]
+"tools/emit/df_kernels.py" = ["ANN201"]
+"tools/emit/dw_casscf_derivative_reference.py" = ["ANN001", "ANN201", "ANN202"]
+"tools/emit/dw_casscf_hessian_reference.py" = ["ANN001", "ANN201"]
+"tools/emit/dw_casscf_reference.py" = ["ANN001", "ANN201"]
+"tools/emit/dw_qd_nevpt2_derivative_reference.py" = ["ANN001", "ANN003", "ANN201", "PLR0915"]
+"tools/emit/dw_qd_nevpt2_hessian_reference.py" = ["ANN001", "ANN201", "FBT001", "FBT002", "FBT003"]
+"tools/emit/dw_rasscf_reference.py" = ["ANN001", "ANN201"]
+"tools/emit/dyall_offroot_reference.py" = ["ANN001", "ANN201", "ANN202", "C901", "PLR0912"]
+"tools/emit/exchange_kernels.py" = ["ANN001", "ANN201"]
+"tools/emit/gradient_reference.py" = ["ANN001", "ANN201", "FBT001", "FBT003"]
+"tools/emit/hexs_reference.py" = ["ANN001", "ANN201", "ANN204", "FBT001"]
+"tools/emit/jobs.py" = ["ANN003"]
+"tools/emit/localization_reference.py" = ["FBT001", "FBT003"]
+"tools/emit/nevpt2_gradient_reference.py" = ["ANN001", "ANN002", "ANN201", "ANN202", "ANN204", "FBT003", "PLR0913"]
+"tools/emit/nevpt2_reference.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "FBT001", "FBT003", "PLR0915"]
+"tools/emit/nevpt2_reference_point.py" = ["ANN001", "ANN201"]
+"tools/emit/one_center_reference.py" = ["ANN001"]
+"tools/emit/one_electron_kernels.py" = ["ANN001"]
+"tools/emit/open_shell_nevpt2_hessian_reference.py" = ["ANN001", "ANN201", "FBT001", "FBT003"]
+"tools/emit/packed_three_center_kernels.py" = ["ANN201", "FBT001"]
+"tools/emit/qd_nevpt2_reference.py" = ["ANN001", "ANN201", "ANN202", "FBT001"]
+"tools/emit/qd_nevpt2_uniform.py" = ["ANN001", "ANN202", "FBT001", "FBT002", "FBT003", "PLR0913"]
+"tools/emit/qd_nevpt2_uniform_reference.py" = ["ANN001", "ANN202"]
+"tools/emit/rasci_reference.py" = ["ANN001", "ANN003", "ANN201", "ANN202", "ANN204", "FBT002"]
+"tools/emit/raspt2_reference.py" = ["ANN001", "ANN201"]
+"tools/emit/rasscf_reference.py" = ["ANN001", "ANN201", "ANN202", "ANN204", "FBT001"]
+"tools/emit/rhf_hessian_reference.py" = ["ANN001", "ANN201"]
+"tools/grid/d3_reference.py" = ["ANN001"]
+"tools/grid/reference.py" = ["ANN001", "FBT001", "FBT002"]
+"tools/grid/reference_ks.py" = ["ANN001", "ANN003", "ANN201", "ANN202", "PLR0915"]
+"tools/grid/reference_ks_breadth.py" = ["ANN001", "ANN201", "FBT002"]
+"tools/grid/reference_ks_excited.py" = ["ANN001", "ANN201", "ANN202"]
+"tools/grid/reference_ks_response.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202"]
+"tools/grid/reference_ks_scf.py" = ["ANN001", "ANN201"]
+"tools/grid/reference_uks.py" = ["ANN001", "ANN201", "ANN202"]
+"tools/grid/reference_xc.py" = ["ANN001", "ANN201", "ANN202"]

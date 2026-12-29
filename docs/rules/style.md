@@ -35,8 +35,12 @@ division) are [`core.md`](core.md)'s, "The GPU layer".
 |---|---|---|
 | `ruff check` selects the families the page names, in `pyproject.toml`'s `[tool.ruff.lint]` | [`style.md`](../style.md), "The lint families, and a suppression's reason" | `tests/pytest/test_ruff_config.py::test_the_selected_families_are_the_style_pages` |
 | A rule ignored over the whole tree is an `ignore` entry of `[tool.ruff.lint]` under a comment giving its reason | [`style.md`](../style.md), "The lint families, and a suppression's reason" | `tests/pytest/test_ruff_config.py::test_every_tree_wide_ignore_carries_its_reason` |
-| A per-file ignore names a generator a committed reference hashes, and only codes that file still trips | [`style.md`](../style.md), "The lint families, and a suppression's reason" | `tests/pytest/test_ruff_config.py::test_a_per_file_ignore_is_a_hashed_generator_and_still_trips` |
+| A per-file ignore of those families names a generator a committed reference hashes, and only codes that file still trips | [`style.md`](../style.md), "The lint families, and a suppression's reason" | `tests/pytest/test_ruff_config.py::test_a_per_file_ignore_is_a_hashed_generator_and_still_trips` |
 | Outside `experimental/`, a `# noqa` names its code and, after ` -- `, its reason; an `E402` alone needs none | [`style.md`](../style.md), "The lint families, and a suppression's reason" | `tests/pytest/test_ruff_config.py::test_a_noqa_names_its_code_and_its_reason` |
+| A Python function is within the page's limits on complexity, branches, parameters and statements, takes a boolean by keyword and is annotated | [`style.md`](../style.md), "A function's shape and its annotations" | `.github/workflows/ci.yml` (`lint`'s `ruff check`); `tests/pytest/test_ruff_ratchet.py::test_the_thresholds_are_the_style_pages` |
+| A file that breaks one of those rules is one `per-file-ignores` line naming exactly the codes it still breaks; only `experimental/`, and `tests/pytest/` for `ANN`, are ignored as directories | [`style.md`](../style.md), "A function's shape and its annotations" | `tests/pytest/test_ruff_ratchet.py::test_every_per_file_ignore_still_fires`; `tests/pytest/test_ruff_ratchet.py::test_an_entry_is_a_file_with_whole_codes` |
+| The list of those files, and of their codes, only shrinks | [`style.md`](../style.md), "A function's shape and its annotations" | `tests/pytest/test_ruff_ratchet.py::test_the_ignore_list_only_shrinks` |
+| More than seven inputs are a dataclass, and a function fills no caller-supplied list or dict as a second return value | [`style.md`](../style.md), "A function's shape and its annotations" | **unenforced** (review: `PLR0913` counts the parameters, and no lint tells an out-argument from an input) |
 
 ## Shell
 

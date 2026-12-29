@@ -2,7 +2,8 @@
 (#7293): a rule ignored over the whole tree says why, a file is ignored
 alone only while a committed reference hashes its bytes, and a suppression
 on a line names its rule and its reason
-(docs/style.md, "The lint families, and a suppression's reason").
+(docs/style.md, "The lint families, and a suppression's reason"). The codes
+of a function's shape and annotations are test_ruff_ratchet.py's.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+from test_ruff_ratchet import RATCHETED, is_ratcheted
 
 _ROOT = Path(__file__).resolve().parents[2]
 # The families docs/style.md names; a change to `select` is a change there.
@@ -65,7 +68,7 @@ def _tracked_python() -> list[Path]:
 
 
 def test_the_selected_families_are_the_style_pages() -> None:
-    assert _lint()["select"] == _FAMILIES
+    assert _lint()["select"] == [*_FAMILIES, *RATCHETED]
     page = (_ROOT / "docs/style.md").read_text()
     section = page.split("### The lint families, and a suppression's reason")[1]
     stated = section.split("\n\n")[1]
@@ -90,7 +93,10 @@ def test_a_per_file_ignore_is_a_hashed_generator_and_still_trips() -> None:
     alone = lint.get("per-file-ignores", {})
     hashed = _hashed_generators()
     assert hashed, "no reference lists a hashed generator: the scan is broken"
-    for name, codes in alone.items():
+    for name, listed in alone.items():
+        codes = {code for code in listed if not is_ratcheted(code)}
+        if not codes:
+            continue
         assert (_ROOT / name).is_file(), f"{name} is gone: drop its entry"
         assert name in hashed, f"{name} is no reference's hashed input"
         # The configured set with the per-file table emptied: what the file
@@ -114,7 +120,8 @@ def test_a_per_file_ignore_is_a_hashed_generator_and_still_trips() -> None:
             check=False,
         )
         tripped = {finding["code"] for finding in json.loads(found.stdout)}
-        assert tripped == set(codes), f"{name} trips {sorted(tripped)}, not {codes}"
+        tripped = {code for code in tripped if not is_ratcheted(code)}
+        assert tripped == codes, f"{name} trips {sorted(tripped)}, not {sorted(codes)}"
 
 
 def test_a_noqa_names_its_code_and_its_reason() -> None:
