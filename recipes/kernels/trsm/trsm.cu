@@ -17,8 +17,8 @@
 
 #include "trsm/trsm.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -63,7 +63,7 @@ constexpr uint32_t kTrsmThreads = kTrsmColumns * kTrsmLanes;
 //
 // `x[i][c]` is the tile's (i, c): a warp's threads, consecutive in c, write
 // consecutive words of a row and read one word of the triangle.
-constexpr int32_t kTrsmPacked = kTrsmBlock * (kTrsmBlock + 1) / 2;
+constexpr int32_t kTrsmPacked = math::triangle_len(kTrsmBlock);
 
 static_assert(kTrsmThreads % kWarpSize == 0 && kTrsmThreads <= kMaxThreads,
               "the diagonal-block kernel's thread block is whole warps");
@@ -185,9 +185,7 @@ fb_launch_status launch(const wwr_stream stream, const int32_t jb, const int32_t
   // The C ABI's stream is the runtime's, behind a void *.
   trsm_diagonal_block_kernel<T><<<blocks, kTrsmThreads, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
       jb, ncols, s, a, int64_t{lda}, a_trans, upper, unit, b, int64_t{ldb}, b_trans);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 } // namespace

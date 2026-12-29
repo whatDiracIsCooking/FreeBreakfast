@@ -1,35 +1,35 @@
-/* The determinant CI solver's spin: S^2 on a block of CI vectors, which the
- * spin penalty adds into the sigma's output, the penalized diagonal, and the
- * preconditioner over it.
- * Forked from cpp-final:src/ci/solver/ci_solver.cu; solver.cu defines them,
- * fb_ci.h includes this, and devtools/rust-bindings.py reads it into fb-ci.
- * Plain C: no templates, no vendor types.
- *
- * The layout and the link tables are the sigma's (sigma/sigma.h). S^2 is
- *
- *   S^2 = constant - sum_pq E^beta_qp E^alpha_pq,
- *
- * constant = S_z (S_z + 1) + N_beta, its p = q terms the doubly occupied
- * orbitals. A beta list is read by position, as fb_ci::strings lays it out:
- * the N diagonal links over the occupied orbitals ascending, then for the
- * k-th occupied q each of the n - N empty p ascending, at N + k (n - N) + the
- * rank of p among the empty ones.
- *
- * Over a restricted space (docs/rasscf.md, "The space"), a launch takes an
- * fb_ci_space as the sigma's do: its rows and the vector it reads are both
- * over the space itself, since S^2 leaves every orbital's occupation and so
- * maps the space into itself. A NULL space is the plain layout. */
+// The determinant CI solver's spin: S^2 on a block of CI vectors, which the
+// spin penalty adds into the sigma's output, the penalized diagonal, and the
+// preconditioner over it.
+// Forked from cpp-final:src/ci/solver/ci_solver.cu; solver.cu defines them,
+// fb_ci.h includes this, and devtools/rust-bindings.py reads it into fb-ci.
+// Plain C: no templates, no vendor types.
+//
+// The layout and the link tables are the sigma's (sigma/sigma.h). S^2 is
+//
+//   S^2 = constant - sum_pq E^beta_qp E^alpha_pq,
+//
+// constant = S_z (S_z + 1) + N_beta, its p = q terms the doubly occupied
+// orbitals. A beta list is read by position, as fb_ci::strings lays it out:
+// the N diagonal links over the occupied orbitals ascending, then for the
+// k-th occupied q each of the n - N empty p ascending, at N + k (n - N) + the
+// rank of p among the empty ones.
+//
+// Over a restricted space (docs/rasscf.md, "The space"), a launch takes an
+// fb_ci_space as the sigma's do: its rows and the vector it reads are both
+// over the space itself, since S^2 leaves every orbital's occupation and so
+// maps the space into itself. A NULL space is the plain layout.
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"
 
-/* fb_ci_space, a restricted space's tables. */
+// fb_ci_space, a restricted space's tables.
 #include "sigma/sigma.h"
 
 #ifdef __cplusplus

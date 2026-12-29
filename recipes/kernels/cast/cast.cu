@@ -17,8 +17,8 @@
 
 #include "cast/cast.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -107,9 +107,7 @@ fb_launch_status launch(const wwr_stream stream, const uint32_t count, const Fro
   cast_kernel<From, To>
       <<<math::idivup(count, kFourWarps), kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
           src, dst, count);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 } // namespace

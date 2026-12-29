@@ -19,8 +19,8 @@
 
 #include "jacobi/jacobi.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -231,13 +231,9 @@ __global__ void jacobi_kernel(const int32_t n, const double *__restrict__ a, con
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_jacobi(const wwr_stream stream, const int32_t n, const double *a,
                                       const int32_t lda, double *values, double *vectors,
                                       const int32_t ldv) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::device;
   if (n < 1 || n > kJacobiOrder || lda < n || ldv < n || a == nullptr || values == nullptr ||
       vectors == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -247,7 +243,7 @@ extern "C" fb_launch_status fb_jacobi(const wwr_stream stream, const int32_t n, 
   // lanes.
   jacobi_kernel<<<1, kWarpSize, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
       n, a, int64_t{lda}, values, vectors, int64_t{ldv});
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::device

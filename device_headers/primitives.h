@@ -4,8 +4,8 @@
 ///
 /// Forked from cpp-final:src/core/primitives/primitives.h and trimmed to what
 /// the workspace's launch wrappers use: idivup, pow, fma, sqrt, sin, cos and
-/// atan2, with the packed triangle's two indices, lower_index and
-/// lower_column_index, the workspace's own. The
+/// atan2, with the packed triangle's length and two indices, triangle_len,
+/// lower_index and lower_column_index, the workspace's own. The
 /// other element-wise functions, the combinatorics and align_up come back with
 /// the first wrapper that names them; the host side's are Rust's own
 /// (fb_core::primitives).
@@ -54,11 +54,20 @@ template <std::integral T>
   return static_cast<T>(a / b + (a % b != 0 ? 1 : 0));
 }
 
+/// @brief The entries of the packed lower triangle of side @p n:
+/// n (n + 1) / 2
+///
+/// fb_core::primitives::triangle_len's count.
+template <std::integral T>
+[[nodiscard]] FBF_HOST_DEVICE constexpr T triangle_len(const T n) {
+  return static_cast<T>((n * (n + 1)) / 2);
+}
+
 /// @brief Where (@p p, @p q), q <= p, sits in the packed lower triangle
 /// stored row by row, row p holding its p + 1 entries: p (p + 1) / 2 + q
 ///
 /// fb_core::primitives::lower_index's layout, and the one the host writes a
-/// packed triangle in. A triangle of side n holds lower_index(n, 0) entries.
+/// packed triangle in. A triangle of side n holds triangle_len(n) entries.
 template <std::integral T>
 [[nodiscard]] FBF_HOST_DEVICE constexpr T lower_index(const T p, const T q) {
   return static_cast<T>(((p * (p + 1)) / 2) + q);
@@ -74,6 +83,8 @@ template <std::integral T>
   return static_cast<T>((q * n) - ((q * (q - 1)) / 2) + (p - q));
 }
 
+static_assert(triangle_len(0) == 0 && triangle_len(1) == 1 && triangle_len(4) == 10,
+              "triangle_len counts rows of 1 to n entries");
 static_assert(lower_index(0, 0) == 0 && lower_index(1, 0) == 1 && lower_index(1, 1) == 2 &&
                   lower_index(2, 0) == 3,
               "lower_index is row-major: row p starts at p (p + 1) / 2");

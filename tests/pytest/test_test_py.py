@@ -871,6 +871,7 @@ _COMMIT_HOOKS = {
     "int-types": "check-int-types",
     "shared-mem": "check-shared-mem",
     "ceil-div": "check-ceil-div",
+    "kernel-style": "check-kernel-style",
 }
 # pre-commit's own file-shape hooks: their manifest names their stages, so
 # each is pinned to the commit by hand, and `lint` runs each by its id over

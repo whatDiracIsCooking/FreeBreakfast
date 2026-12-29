@@ -1,16 +1,16 @@
-/* The Pipek-Mezey launch wrappers: the C header forked from
- * cpp-final:src/localization/pipek_mezey/pipek_mezey_bridge.h. pipek_mezey.cu
- * defines them; fb_localization.h includes this, and devtools/rust_bindings.py
- * reads it into fb-localization-sys. Plain C: no templates, no vendor types.
- *
- * Every matrix is double, column-major. The population tensor holds Q^A_ij
- * for every atom A and every orbital pair (i, j), atom-fastest: element
- * ((i n_occ) + j) n_atoms + A, n_atoms n_occ^2 doubles in all. */
+// The Pipek-Mezey launch wrappers: the C header forked from
+// cpp-final:src/localization/pipek_mezey/pipek_mezey_bridge.h. pipek_mezey.cu
+// defines them; fb_localization.h includes this, and devtools/rust_bindings.py
+// reads it into fb-localization-sys. Plain C: no templates, no vendor types.
+//
+// Every matrix is double, column-major. The population tensor holds Q^A_ij
+// for every atom A and every orbital pair (i, j), atom-fastest: element
+// ((i n_occ) + j) n_atoms + A, n_atoms n_occ^2 doubles in all.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

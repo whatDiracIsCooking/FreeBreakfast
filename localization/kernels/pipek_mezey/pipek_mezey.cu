@@ -478,15 +478,11 @@ bool exponent_refused(const int32_t exponent) {
 
 } // namespace
 
-} // namespace free_breakfast::localization::device
-
 extern "C" fb_launch_status fb_pm_populations(const wwr_stream stream, const int32_t n_atoms,
                                               const int32_t n_occ, const int32_t ld,
                                               const double *const c, const double *const w,
                                               const int32_t *const atom_ao_offsets,
                                               double *const pops) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::localization::device;
   if (counts_refused(n_atoms, n_occ) || ld < 1 || c == nullptr || w == nullptr ||
       atom_ao_offsets == nullptr || pops == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -504,8 +500,6 @@ extern "C" fb_launch_status fb_pm_pair_angles(const wwr_stream stream, const int
                                               const int32_t n_pairs, const double gain_threshold,
                                               double *const cos_out, double *const sin_out,
                                               int32_t *const partner_out) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::localization::device;
   if (exponent_refused(exponent) || counts_refused(n_atoms, n_occ) || n_pairs < 1 ||
       pops == nullptr || pairs == nullptr || cos_out == nullptr || sin_out == nullptr ||
       partner_out == nullptr) {
@@ -528,8 +522,6 @@ fb_pm_rotate_populations(const wwr_stream stream, const int32_t n_atoms, const i
                          const double *const pops_in, const double *const cos_v,
                          const double *const sin_v, const int32_t *const partner,
                          double *const pops_out) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::localization::device;
   if (counts_refused(n_atoms, n_occ) || pops_in == nullptr || cos_v == nullptr ||
       sin_v == nullptr || partner == nullptr || pops_out == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -544,8 +536,6 @@ extern "C" fb_launch_status
 fb_pm_rotate_columns(const wwr_stream stream, const int32_t n_occ, const double *const u_in,
                      const double *const cos_v, const double *const sin_v,
                      const int32_t *const partner, double *const u_out) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::localization::device;
   if (counts_refused(1, n_occ) || u_in == nullptr || cos_v == nullptr || sin_v == nullptr ||
       partner == nullptr || u_out == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -560,8 +550,6 @@ fb_pm_rotate_columns(const wwr_stream stream, const int32_t n_occ, const double 
 extern "C" fb_launch_status fb_pm_functional(const wwr_stream stream, const int32_t exponent,
                                              const int32_t n_atoms, const int32_t n_occ,
                                              const double *const pops, double *const out) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::localization::device;
   if (exponent_refused(exponent) || counts_refused(n_atoms, n_occ) || pops == nullptr ||
       out == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -574,3 +562,5 @@ extern "C" fb_launch_status fb_pm_functional(const wwr_stream stream, const int3
   }
   return launched();
 }
+
+} // namespace free_breakfast::localization::device

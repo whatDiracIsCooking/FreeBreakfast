@@ -43,9 +43,6 @@
 // item_blocks, after the standard headers.
 #include "launch.cuh"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
-
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
 
@@ -54,6 +51,7 @@
 namespace free_breakfast::ci::device {
 
 using free_breakfast::device::item_blocks;
+using free_breakfast::device::launched;
 
 namespace {
 
@@ -203,7 +201,7 @@ __global__ void __launch_bounds__(kFourWarps)
   const auto row = static_cast<size_t>(r);
   auto ld = static_cast<size_t>(rows);
   auto own = row;
-  const auto n_pairs = static_cast<size_t>(n) * static_cast<size_t>(n + 1) / 2;
+  const auto n_pairs = math::triangle_len(static_cast<size_t>(n));
   int32_t a = 0;
   int32_t b = 0;
   if (!place<S>(static_cast<int32_t>(r), n_alpha, n_beta, space, a, b)) {
@@ -304,7 +302,7 @@ __global__ void __launch_bounds__(kFourWarps)
   bool beta_part = false;
   bool alpha_part = false;
   if constexpr (S == Shape::Symmetric) {
-    at = (static_cast<size_t>(first) * static_cast<size_t>(first + 1) / 2) + static_cast<size_t>(r);
+    at = math::lower_index(static_cast<size_t>(first), static_cast<size_t>(r));
     triangle_strings(static_cast<int32_t>(at), a, b);
     beta_part = a < first + count;
     alpha_part = b >= first && b < first + count;
@@ -323,7 +321,7 @@ __global__ void __launch_bounds__(kFourWarps)
         (static_cast<size_t>(x - first) * static_cast<size_t>(n_minor)) + static_cast<size_t>(y);
     return g[(pair * ld) + row];
   };
-  const auto n_pairs = static_cast<size_t>(n) * static_cast<size_t>(n + 1) / 2;
+  const auto n_pairs = math::triangle_len(static_cast<size_t>(n));
   // As sigma_from_g_kernel: <I|E_qp|J> = s for each of I's own links.
   double sum = 0.0;
   if (beta_part) {
@@ -442,7 +440,7 @@ __global__ void __launch_bounds__(kFourWarps)
   const auto det = static_cast<int32_t>(at - (column * dim));
   const int32_t a = det / n_strings;
   const int32_t b = det % n_strings;
-  const size_t packed = static_cast<size_t>(n_strings) * static_cast<size_t>(n_strings + 1) / 2;
+  const size_t packed = math::triangle_len(static_cast<size_t>(n_strings));
   const double stored = x[(static_cast<size_t>(column) * packed) + triangle(a, b)];
   y[at] = a == b ? stored : kInvSqrt2 * stored;
 }
@@ -456,7 +454,7 @@ __global__ void __launch_bounds__(kFourWarps)
   if (at >= elements) {
     return;
   }
-  const int64_t packed = static_cast<int64_t>(n_strings) * (n_strings + 1) / 2;
+  const int64_t packed = math::triangle_len(static_cast<int64_t>(n_strings));
   const int64_t column = at / packed;
   int32_t a = 0;
   int32_t b = 0;
@@ -481,7 +479,7 @@ bool shape_ok(const bool symmetric, const int32_t n, const int32_t n_alpha, cons
 // The rows of a vector in the layout: its every determinant, or the
 // triangle's. Under 2^63 for counts under 2^31.
 int64_t vector_rows(const bool symmetric, const int32_t n_alpha, const int32_t n_beta) {
-  return symmetric ? static_cast<int64_t>(n_alpha) * (n_alpha + 1) / 2
+  return symmetric ? math::triangle_len(static_cast<int64_t>(n_alpha))
                    : static_cast<int64_t>(n_alpha) * n_beta;
 }
 
@@ -498,15 +496,12 @@ bool block_ok(const bool symmetric, const bool beta_major, const int32_t n_alpha
 
 } // namespace
 
-} // namespace free_breakfast::ci::device
-
 extern "C" fb_launch_status
 fb_ci_gather_d(const wwr_stream stream, const bool symmetric, const int32_t n,
                const int32_t n_alpha, const int32_t n_beta, const uint64_t *const alpha_links,
                const int32_t alpha_per, const uint64_t *const beta_links, const int32_t beta_per,
                const fb_ci_space *const space, const int32_t row_begin, const int32_t rows,
                const bool scale_off_diagonal, const double *const c, double *const d) {
-  using namespace free_breakfast::ci::device;
   Shape shape = Shape::Full;
   if (!shape_ok(symmetric, n, n_alpha, n_beta) || !shape_of(symmetric, space, shape) ||
       alpha_per < 0 || beta_per < 0 || row_begin < 0 || rows < 0 ||
@@ -535,10 +530,7 @@ fb_ci_gather_d(const wwr_stream stream, const bool symmetric, const int32_t n,
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, tables, row_begin, rows,
         scale_off_diagonal, c, d);
   }
-  // The launch just enqueued, as a status: the C ABI's own
-  // wwr_get_last_error(), whose wwr_status values are fb_launch_status's
-  // positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
@@ -547,7 +539,6 @@ fb_ci_sigma_from_g(const wwr_stream stream, const bool symmetric, const int32_t 
                    const int32_t alpha_per, const uint64_t *const beta_links,
                    const int32_t beta_per, const fb_ci_space *const space, const double e_core,
                    const double *const c, const double *const g, double *const sigma) {
-  using namespace free_breakfast::ci::device;
   Shape shape = Shape::Full;
   if (!shape_ok(symmetric, n, n_alpha, n_beta) || !shape_of(symmetric, space, shape) ||
       alpha_per < 0 || beta_per < 0 || alpha_links == nullptr || beta_links == nullptr ||
@@ -578,7 +569,7 @@ fb_ci_sigma_from_g(const wwr_stream stream, const bool symmetric, const int32_t 
         n, n_alpha, n_beta, static_cast<int32_t>(rows), alpha_links, alpha_per, beta_links,
         beta_per, tables, e_core, c, g, sigma);
   }
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
@@ -588,7 +579,6 @@ fb_ci_gather_d_strings(const wwr_stream stream, const bool symmetric, const bool
                        const uint64_t *const beta_links, const int32_t beta_per,
                        const int32_t first, const int32_t count, const int32_t row_begin,
                        const int32_t rows, const double *const c, double *const d) {
-  using namespace free_breakfast::ci::device;
   if (!shape_ok(symmetric, n, n_alpha, n_beta) ||
       !block_ok(symmetric, beta_major, n_alpha, n_beta, first, count) || alpha_per < 0 ||
       beta_per < 0 || row_begin < 0 || rows < 0 ||
@@ -611,7 +601,7 @@ fb_ci_gather_d_strings(const wwr_stream stream, const bool symmetric, const bool
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
         n_minor, row_begin, rows, c, d);
   }
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
@@ -621,7 +611,6 @@ fb_ci_sigma_from_g_strings(const wwr_stream stream, const bool symmetric, const 
                            const uint64_t *const beta_links, const int32_t beta_per,
                            const int32_t first, const int32_t count, const double e_core,
                            const double *const c, const double *const g, double *const sigma) {
-  using namespace free_breakfast::ci::device;
   if (!shape_ok(symmetric, n, n_alpha, n_beta) ||
       !block_ok(symmetric, beta_major, n_alpha, n_beta, first, count) || alpha_per < 0 ||
       beta_per < 0 || vector_rows(symmetric, n_alpha, n_beta) > int64_t{0x7fffffff} ||
@@ -632,7 +621,7 @@ fb_ci_sigma_from_g_strings(const wwr_stream stream, const bool symmetric, const 
   // The block's rows, or in the symmetric layout the triangle's from
   // (first, 0) on.
   const int64_t rows = symmetric ? vector_rows(true, n_alpha, n_beta) -
-                                       (static_cast<int64_t>(first) * (first + 1) / 2)
+                                       math::triangle_len(static_cast<int64_t>(first))
                                  : int64_t{count} * (beta_major ? n_alpha : n_beta);
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
   if (symmetric) {
@@ -646,7 +635,7 @@ fb_ci_sigma_from_g_strings(const wwr_stream stream, const bool symmetric, const 
             n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
             count, static_cast<int32_t>(rows), e_core, c, g, sigma);
   }
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_diagonal(const wwr_stream stream, const int32_t n,
@@ -655,7 +644,6 @@ extern "C" fb_launch_status fb_ci_diagonal(const wwr_stream stream, const int32_
                                            const uint64_t *const strings_beta,
                                            const fb_ci_space *const space, const double e_core,
                                            const double *const terms, double *const diagonal) {
-  using namespace free_breakfast::ci::device;
   Shape shape = Shape::Full;
   if (!shape_ok(false, n, n_alpha, n_beta) || !shape_of(false, space, shape) ||
       strings_alpha == nullptr || strings_beta == nullptr || terms == nullptr ||
@@ -680,23 +668,21 @@ extern "C" fb_launch_status fb_ci_diagonal(const wwr_stream stream, const int32_
         n, n_alpha, n_beta, strings_alpha, strings_beta, fb_ci_space{}, dets, e_core, terms,
         diagonal);
   }
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_unpack_rdm1(const wwr_stream stream, const int32_t n,
                                               const double *const packed, double *const gamma) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || packed == nullptr || gamma == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   unpack_rdm1_kernel<<<item_blocks(int64_t{n} * n), free_breakfast::kFourWarps, 0,
                        static_cast<::wwr::wwrStream_t>(stream)>>>(n, packed, gamma);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_unpack(const wwr_stream stream, const int32_t n_strings,
                                          const int32_t k, const double *const x, double *const y) {
-  using namespace free_breakfast::ci::device;
   if (n_strings < 1 || k < 0 || x == nullptr || y == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
@@ -710,16 +696,15 @@ extern "C" fb_launch_status fb_ci_unpack(const wwr_stream stream, const int32_t 
   }
   unpack_kernel<<<grid, free_breakfast::kFourWarps, 0, static_cast<::wwr::wwrStream_t>(stream)>>>(
       n_strings, elements, x, y);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_pack(const wwr_stream stream, const int32_t n_strings,
                                        const int32_t k, const double *const x, double *const y) {
-  using namespace free_breakfast::ci::device;
   if (n_strings < 1 || k < 0 || x == nullptr || y == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
-  const int64_t elements = int64_t{n_strings} * (n_strings + 1) / 2 * k;
+  const int64_t elements = math::triangle_len(int64_t{n_strings}) * k;
   if (elements == 0) {
     return FB_LAUNCH_SUCCESS;
   }
@@ -729,5 +714,7 @@ extern "C" fb_launch_status fb_ci_pack(const wwr_stream stream, const int32_t n_
   }
   pack_kernel<<<grid, free_breakfast::kFourWarps, 0, static_cast<::wwr::wwrStream_t>(stream)>>>(
       n_strings, elements, x, y);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::ci::device

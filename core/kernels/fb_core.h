@@ -1,9 +1,9 @@
-/* libfb_core_kernels.so's one C header: what the runtime's own kernel
- * library holds, the load-time setting of the vendor BLAS's environment and
- * its query, and the unpack of a packed lower triangle the runtime's
- * upload of one launches, and the header devtools/rust-bindings.py
- * reads into fb-core-gpu's committed bindings (docs/gpu_layer.md, "From
- * bridge to C ABI"). */
+// libfb_core_kernels.so's one C header: what the runtime's own kernel
+// library holds, the load-time setting of the vendor BLAS's environment and
+// its query, and the unpack of a packed lower triangle the runtime's
+// upload of one launches, and the header devtools/rust-bindings.py
+// reads into fb-core-gpu's committed bindings (docs/gpu_layer.md, "From
+// bridge to C ABI").
 #pragma once
 
 #include "blas_env/blas_env.h"

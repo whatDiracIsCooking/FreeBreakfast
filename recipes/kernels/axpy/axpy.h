@@ -1,14 +1,14 @@
-/* The axpby's launch wrappers, x an fp32 or an fp64 array and y fp64: the
- * workspace's own, with no C++ ancestor, carried from
- * experimental/mixed_precision_axpy. axpy.cu defines them; fb_recipes.h
- * includes this, and devtools/rust_bindings.py reads it into fb-recipes.
- * Plain C: no templates, no vendor types. The element types are named by
- * a suffix, x's first (docs/gpu_layer.md, "From bridge to C ABI"). */
+// The axpby's launch wrappers, x an fp32 or an fp64 array and y fp64: the
+// workspace's own, with no C++ ancestor, carried from
+// experimental/mixed_precision_axpy. axpy.cu defines them; fb_recipes.h
+// includes this, and devtools/rust_bindings.py reads it into fb-recipes.
+// Plain C: no templates, no vendor types. The element types are named by
+// a suffix, x's first (docs/gpu_layer.md, "From bridge to C ABI").
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

@@ -1,14 +1,14 @@
-/* The DF three-center integrals' third derivative: the launch wrapper over
- * the fully spherical ssd3eri3<la, lb, lP> kernels
- * (tools/emit/df_cubic_kernels.py), its shape hessian.h's
- * fb_three_center_hessian_class one derivative up. cubic_launch.cu defines
- * it; fb_integrals.h includes this, and devtools/rust-bindings.py reads it
- * into fb-integrals-sys. Plain C: no templates, no vendor types. */
+// The DF three-center integrals' third derivative: the launch wrapper over
+// the fully spherical ssd3eri3<la, lb, lP> kernels
+// (tools/emit/df_cubic_kernels.py), its shape hessian.h's
+// fb_three_center_hessian_class one derivative up. cubic_launch.cu defines
+// it; fb_integrals.h includes this, and devtools/rust-bindings.py reads it
+// into fb-integrals-sys. Plain C: no templates, no vendor types.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

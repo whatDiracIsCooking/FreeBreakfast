@@ -1,12 +1,12 @@
-/* The DIIS coefficient solve's launch wrapper: the C header forked from
- * cpp-final:src/recipes/diis/diis_solve_bridge.h. diis_solve.cu defines it;
- * fb_recipes.h includes this, and devtools/rust-bindings.py reads it into
- * fb-recipes. Plain C: no templates, no vendor types. */
+// The DIIS coefficient solve's launch wrapper: the C header forked from
+// cpp-final:src/recipes/diis/diis_solve_bridge.h. diis_solve.cu defines it;
+// fb_recipes.h includes this, and devtools/rust-bindings.py reads it into
+// fb-recipes. Plain C: no templates, no vendor types.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

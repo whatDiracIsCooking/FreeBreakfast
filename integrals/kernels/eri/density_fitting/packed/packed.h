@@ -1,24 +1,24 @@
-/* Density fitting's packed-map kernel: the columns of the packed shell-pair
- * map gathered back into the square, for one vector or a batch of aux
- * functions. No C++ bridge to fork: the C++ B is square and resident, so
- * this header and packed_launch.cu are the workspace's own. fb_integrals.h includes
- * this, and devtools/rust-bindings.py reads it into fb-integrals-sys. Plain
- * C: no templates, no vendor types.
- *
- * THE TABLES. The map's (fb-steps' eri step writes them, from its
- * pair_columns), n_columns entries each: column c stands at row
- * rows[c] and column cols[c] of the n_ao x n_ao matrix, and has the weight
- * weights[c], 1 on a diagonal shell pair's block, whose (m, n) and (n, m)
- * are columns of their own, and 2 on any other, whose one column stands for
- * both. A packed batch of b aux functions is b rows of n_columns, element
- * (c, q) at c + n_columns q; its square slab is b matrices of n_ao x n_ao,
- * element (m, n) of aux function q at n + n_ao (m + n_ao q). Every index is
- * computed in 64 bits, so no product of these extents is held to an int32. */
+// Density fitting's packed-map kernel: the columns of the packed shell-pair
+// map gathered back into the square, for one vector or a batch of aux
+// functions. No C++ bridge to fork: the C++ B is square and resident, so
+// this header and packed_launch.cu are the workspace's own. fb_integrals.h includes
+// this, and devtools/rust-bindings.py reads it into fb-integrals-sys. Plain
+// C: no templates, no vendor types.
+//
+// THE TABLES. The map's (fb-steps' eri step writes them, from its
+// pair_columns), n_columns entries each: column c stands at row
+// rows[c] and column cols[c] of the n_ao x n_ao matrix, and has the weight
+// weights[c], 1 on a diagonal shell pair's block, whose (m, n) and (n, m)
+// are columns of their own, and 2 on any other, whose one column stands for
+// both. A packed batch of b aux functions is b rows of n_columns, element
+// (c, q) at c + n_columns q; its square slab is b matrices of n_ao x n_ao,
+// element (m, n) of aux function q at n + n_ao (m + n_ao q). Every index is
+// computed in 64 bits, so no product of these extents is held to an int32.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

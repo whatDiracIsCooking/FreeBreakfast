@@ -31,8 +31,8 @@
 
 #include "eri/conventional/conventional.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 #include <runtime.h>
 
@@ -72,7 +72,7 @@ fb_launch_status check(const fb_primitive_pair_class_view *bra,
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // Widened, so none of these wraps.
-  const int64_t n_pp = int64_t{n_ao} * (int64_t{n_ao} + 1) / 2;
+  const int64_t n_pp = free_breakfast::math::triangle_len(int64_t{n_ao});
   const int64_t end = int64_t{row0} + n_row;
   if (n_pp > INT32_MAX || end > n_pp || n_col < end || int64_t{n_row} * n_col > INT32_MAX) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -172,7 +172,7 @@ fb_conventional_eri_class(const wwr_stream stream, const fb_primitive_pair_class
       c.b[2], c.b[3], c.b[4], c.b[5], c.b[6], c.b[7], c.b[8], c.b[9], c.b[10], c.k[0], c.k[1],
       c.k[2], c.k[3], c.k[4], c.k[5], c.k[6], c.k[7], c.k[8], c.k[9], c.k[10], bp(0), bp(1), bp(2),
       bp(3), kp(0), kp(1), kp(2), kp(3), t(0), t(1), pidx, eri);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return free_breakfast::device::launched();
 }
 
 extern "C" fb_launch_status fb_conventional_eri_pass(
@@ -203,5 +203,5 @@ extern "C" fb_launch_status fb_conventional_eri_pass(
       c.b[1], c.b[2], c.b[3], c.b[4], c.b[5], c.b[6], c.b[7], c.b[8], c.b[9], c.b[10], c.k[0],
       c.k[1], c.k[2], c.k[3], c.k[4], c.k[5], c.k[6], c.k[7], c.k[8], c.k[9], c.k[10], bp(0), bp(1),
       bp(2), bp(3), kp(0), kp(1), kp(2), kp(3), t(0), t(1), roles, pidx, eri);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return free_breakfast::device::launched();
 }

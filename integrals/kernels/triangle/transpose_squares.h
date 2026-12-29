@@ -1,20 +1,20 @@
-/* Square matrices of short vectors transposed in place on the device: the
- * DF-RHF Hessian's X, (nabla_k m n|P), comes from ssxeri3 with m, the
- * differentiated index, outermost, and its cross terms contract n, so one
- * launch puts n outermost and the contraction is one gemm (docs/hessian.md,
- * "The passes"). The workspace's own:
- * the C++ tree contracted X as a strided batch. fb_integrals.h includes
- * this, and devtools/rust-bindings.py reads it into fb-integrals-sys. Plain
- * C: no templates, no vendor types.
- *
- * THE LAYOUT. n_mat squares of n x n blocks of nb doubles, contiguous:
- * element (k, r, c, p) at ((k n + r) n + c) nb + p. Every index is
- * computed in 64 bits, so no product of the extents is held to an int32. */
+// Square matrices of short vectors transposed in place on the device: the
+// DF-RHF Hessian's X, (nabla_k m n|P), comes from ssxeri3 with m, the
+// differentiated index, outermost, and its cross terms contract n, so one
+// launch puts n outermost and the contraction is one gemm (docs/hessian.md,
+// "The passes"). The workspace's own:
+// the C++ tree contracted X as a strided batch. fb_integrals.h includes
+// this, and devtools/rust-bindings.py reads it into fb-integrals-sys. Plain
+// C: no templates, no vendor types.
+//
+// THE LAYOUT. n_mat squares of n x n blocks of nb doubles, contiguous:
+// element (k, r, c, p) at ((k n + r) n + c) nb + p. Every index is
+// computed in 64 bits, so no product of the extents is held to an int32.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

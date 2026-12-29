@@ -30,8 +30,8 @@
 #include "eri/density_fitting/hessian/hessian.h"
 #include "eri/density_fitting/three_center/three_center.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 #include <runtime.h>
 
@@ -114,7 +114,7 @@ fb_three_center_hessian_class(const wwr_stream stream, const fb_primitive_pair_c
         bra[4], bra[5], bra[6], bra[7], bra[8], bra[9], bra[10], bra[11], bra[12], a(0), a(1), a(2),
         a(3), a(4), c(0), c(1), c(2), c(3), c(4), c(5), c(6), c(7), c(8), c(9), gamma, h);
   }
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return free_breakfast::device::launched();
 }
 
 extern "C" fb_launch_status fb_three_center_hessian_stack(const int32_t la, const int32_t lb,

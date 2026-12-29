@@ -18,8 +18,8 @@
 
 #include "symmetrize/symmetrize.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -107,11 +107,8 @@ uint32_t checked_tiles(const int32_t n, const double *a, const int32_t lda,
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_mirror_triangle(const wwr_stream stream, const bool from_lower,
                                                const int32_t n, double *a, const int32_t lda) {
-  using namespace free_breakfast::device;
   fb_launch_status status = FB_LAUNCH_SUCCESS;
   const uint32_t t = checked_tiles(n, a, lda, &status);
   if (t == 0) {
@@ -126,7 +123,7 @@ extern "C" fb_launch_status fb_mirror_triangle(const wwr_stream stream, const bo
     mirror_triangle_kernel<false>
         <<<dim3{t, t}, dim3{kTile, kTileRows}, 0, vendor_stream>>>(n, a, int64_t{lda});
   }
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::device

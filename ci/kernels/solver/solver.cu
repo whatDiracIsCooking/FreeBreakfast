@@ -38,9 +38,6 @@
 // item_blocks, after the standard headers.
 #include "launch.cuh"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
-
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
 
@@ -49,6 +46,7 @@
 namespace free_breakfast::ci::device {
 
 using free_breakfast::device::item_blocks;
+using free_breakfast::device::launched;
 
 namespace {
 
@@ -228,13 +226,11 @@ bool shape_ok(const bool symmetric, const int32_t n, const int32_t n_alpha, cons
 
 // The rows of a vector in the layout. Under 2^63 for counts under 2^31.
 int64_t vector_rows(const bool symmetric, const int32_t n_alpha, const int32_t n_beta) {
-  return symmetric ? static_cast<int64_t>(n_alpha) * (n_alpha + 1) / 2
+  return symmetric ? math::triangle_len(static_cast<int64_t>(n_alpha))
                    : static_cast<int64_t>(n_alpha) * n_beta;
 }
 
 } // namespace
-
-} // namespace free_breakfast::ci::device
 
 extern "C" fb_launch_status fb_ci_spin_square(
     const wwr_stream stream, const bool symmetric, const int32_t n, const int32_t n_alpha,
@@ -242,7 +238,6 @@ extern "C" fb_launch_status fb_ci_spin_square(
     const uint64_t *const beta_strings, const uint64_t *const beta_links, const int32_t beta_per,
     const fb_ci_space *const space, const double constant, const double shift, const double scale,
     const bool accumulate, const int32_t k, const double *const x, double *const y) {
-  using namespace free_breakfast::ci::device;
   Shape shape = Shape::Full;
   if (!shape_ok(symmetric, n, n_alpha, n_beta) || !shape_of(symmetric, space, shape) ||
       (space != nullptr && space->read_dimension != space->row_dimension) || alpha_per < 0 ||
@@ -278,10 +273,7 @@ extern "C" fb_launch_status fb_ci_spin_square(
         r, d, n, n_alpha, n_beta, alpha_links, alpha_per, beta_strings, beta_links, beta_per,
         tables, constant, shift, scale, accumulate, x, y);
   }
-  // The launch just enqueued, as a status: the C ABI's own
-  // wwr_get_last_error(), whose wwr_status values are fb_launch_status's
-  // positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
@@ -290,7 +282,6 @@ fb_ci_spin_diagonal(const wwr_stream stream, const bool symmetric, const int32_t
                     const uint64_t *const strings_alpha, const uint64_t *const strings_beta,
                     const fb_ci_space *const space, const double constant, const double shift,
                     const double scale, const double *const diagonal, double *const shifted) {
-  using namespace free_breakfast::ci::device;
   Shape shape = Shape::Full;
   if (!shape_ok(symmetric, n, n_alpha, n_beta) || !shape_of(symmetric, space, shape) ||
       strings_alpha == nullptr || strings_beta == nullptr || diagonal == nullptr ||
@@ -323,13 +314,12 @@ fb_ci_spin_diagonal(const wwr_stream stream, const bool symmetric, const int32_t
         r, n_alpha, n_beta, strings_alpha, strings_beta, tables, constant, shift, scale, diagonal,
         shifted);
   }
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_precondition(const wwr_stream stream, const int32_t n,
                                                const double shift, const double floor,
                                                const double *const shifted, double *const out) {
-  using namespace free_breakfast::ci::device;
   if (n < 0 || !(floor > 0.0) || shifted == nullptr || out == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
@@ -338,5 +328,7 @@ extern "C" fb_launch_status fb_ci_precondition(const wwr_stream stream, const in
   }
   precondition_kernel<<<item_blocks(n), free_breakfast::kFourWarps, 0,
                         static_cast<::wwr::wwrStream_t>(stream)>>>(n, shift, floor, shifted, out);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::ci::device

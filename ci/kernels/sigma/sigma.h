@@ -1,40 +1,40 @@
-/* The determinant CI's sigma: its two gathers, the diagonal of H, the
- * 1-RDM's unpacking, and the symmetric layout's pack and unpack. Forked from
- * cpp-final:src/ci/sigma/ci_sigma.cu; sigma.cu defines them, fb_ci.h
- * includes this, and devtools/rust-bindings.py reads it into fb-ci. Plain C:
- * no templates, no vendor types.
- *
- * The layout every wrapper shares:
- *
- * - A determinant (I_a, I_b) is element I_a n_beta + I_b of a CI vector,
- *   n_alpha n_beta long. A row is one determinant.
- * - An orbital pair (t, u) is packed as hi (hi + 1) / 2 + lo, lo = min(t, u),
- *   hi = max(t, u): n_pairs = n (n + 1) / 2.
- * - A link table is a set's replacement lists, `per` links a string, each
- *   one uint64_t word: the target string's address in bits 0-31, the sign
- *   as an int16_t in bits 32-47, the orbital p created in bits 48-55 and the
- *   orbital q annihilated in bits 56-63 (fb_ci::strings::Replacement::word).
- *   A link whose target is not a string of its set, or whose p or q is not
- *   one of the n orbitals, is skipped, so no table's contents can send a
- *   read or a write outside the buffers its counts name.
- * - With symmetric, a vector is over one set for both spins (n_alpha =
- *   n_beta = m) and symmetric under the swap of the two strings, and holds
- *   only the triangle I_a >= I_b, element I_a (I_a + 1) / 2 + I_b, each
- *   off-diagonal element scaled by sqrt(2): m (m + 1) / 2 rows.
- * - Over a restricted space (docs/rasscf.md, "The space"), a vector is the
- *   concatenation of the allowed class-pair blocks, each alpha-major over its
- *   two classes' strings, and a launch takes an fb_ci_space: the space its
- *   rows run over and the one the vector it reads through the links is over.
- *   A NULL space is the plain layout above, one block of every determinant.
- *   A link whose target determinant is not in the read space is skipped, and
- *   so is one the tables place outside it, so no table's contents send a
- *   read or a write past the dimensions the space names. */
+// The determinant CI's sigma: its two gathers, the diagonal of H, the
+// 1-RDM's unpacking, and the symmetric layout's pack and unpack. Forked from
+// cpp-final:src/ci/sigma/ci_sigma.cu; sigma.cu defines them, fb_ci.h
+// includes this, and devtools/rust-bindings.py reads it into fb-ci. Plain C:
+// no templates, no vendor types.
+//
+// The layout every wrapper shares:
+//
+// - A determinant (I_a, I_b) is element I_a n_beta + I_b of a CI vector,
+//   n_alpha n_beta long. A row is one determinant.
+// - An orbital pair (t, u) is packed as hi (hi + 1) / 2 + lo, lo = min(t, u),
+//   hi = max(t, u): n_pairs = n (n + 1) / 2.
+// - A link table is a set's replacement lists, `per` links a string, each
+//   one uint64_t word: the target string's address in bits 0-31, the sign
+//   as an int16_t in bits 32-47, the orbital p created in bits 48-55 and the
+//   orbital q annihilated in bits 56-63 (fb_ci::strings::Replacement::word).
+//   A link whose target is not a string of its set, or whose p or q is not
+//   one of the n orbitals, is skipped, so no table's contents can send a
+//   read or a write outside the buffers its counts name.
+// - With symmetric, a vector is over one set for both spins (n_alpha =
+//   n_beta = m) and symmetric under the swap of the two strings, and holds
+//   only the triangle I_a >= I_b, element I_a (I_a + 1) / 2 + I_b, each
+//   off-diagonal element scaled by sqrt(2): m (m + 1) / 2 rows.
+// - Over a restricted space (docs/rasscf.md, "The space"), a vector is the
+//   concatenation of the allowed class-pair blocks, each alpha-major over its
+//   two classes' strings, and a launch takes an fb_ci_space: the space its
+//   rows run over and the one the vector it reads through the links is over.
+//   A NULL space is the plain layout above, one block of every determinant.
+//   A link whose target determinant is not in the read space is skipped, and
+//   so is one the tables place outside it, so no table's contents send a
+//   read or a write past the dimensions the space names.
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

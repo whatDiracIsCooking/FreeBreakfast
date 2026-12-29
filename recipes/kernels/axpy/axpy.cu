@@ -17,8 +17,8 @@
 
 #include "axpy/axpy.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -66,9 +66,7 @@ fb_launch_status axpby(const wwr_stream stream, const uint64_t count, const doub
   // The C ABI's stream is the runtime's, behind a void *.
   axpby_kernel<<<blocks, kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(alpha, x, beta, y,
                                                                                  count);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 } // namespace

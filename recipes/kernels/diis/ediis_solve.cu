@@ -16,8 +16,8 @@
 
 #include "diis/ediis_solve.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -33,9 +33,6 @@ namespace {
 constexpr int32_t kMaxHistory = FB_EDIIS_SOLVE_MAX_HISTORY;
 // A face's bordered system: its coefficients and the multiplier.
 constexpr int32_t kMaxOrder = kMaxHistory + 1;
-// The block: four warps share the faces, a 2^m - 1 that is at most 65,535.
-constexpr int32_t kThreads = static_cast<int32_t>(kFourWarps);
-
 // A pivot under this fraction of the system's largest element makes a face
 // singular: its stationary point is not unique, and E(c) is then least on
 // the face's boundary, which a smaller face covers.
@@ -168,8 +165,8 @@ __global__ void ediis_solve_kernel(const int32_t m, const int32_t ld, const int3
                                    double *__restrict__ model) {
   __shared__ double model_m[kMaxHistory * kMaxHistory];
   __shared__ double energy[kMaxHistory];
-  __shared__ double best_value[kThreads];
-  __shared__ uint32_t best_face[kThreads];
+  __shared__ double best_value[kFourWarps];
+  __shared__ uint32_t best_face[kFourWarps];
   const auto tid = static_cast<int32_t>(threadIdx.x);
   const auto stride = static_cast<int32_t>(blockDim.x);
   // The energies shifted by the newest's: a constant on the simplex, which
@@ -248,16 +245,12 @@ __global__ void ediis_solve_kernel(const int32_t m, const int32_t ld, const int3
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_ediis_solve(const wwr_stream stream, const int32_t m,
                                            const int32_t ld, const int32_t newest,
                                            const double *energies, const double *traces,
                                            const double *gram, const double scale,
                                            const double cdiis_below, const double ediis_above,
                                            double *coeff, double *ediis, double *model) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::device;
   const bool ordered = cdiis_below > 0.0 && cdiis_below <= ediis_above;
   if (m < 1 || ld < m || ld > kMaxHistory || newest < 0 || newest >= m || !(scale > 0.0) ||
       !ordered || energies == nullptr || traces == nullptr || gram == nullptr || coeff == nullptr ||
@@ -266,9 +259,9 @@ extern "C" fb_launch_status fb_ediis_solve(const wwr_stream stream, const int32_
   }
   // The C ABI's stream is the runtime's, behind a void *. One block: M and
   // the energies are in its shared memory.
-  ediis_solve_kernel<<<1, kThreads, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
+  ediis_solve_kernel<<<1, kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
       m, ld, newest, energies, traces, gram, scale, cdiis_below, ediis_above, coeff, ediis, model);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::device

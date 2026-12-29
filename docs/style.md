@@ -147,7 +147,7 @@ const ENERGY_BAR: f64 = 1e-11;
 
 The style of the kernel sources: the `.cu`, `.cuh` and `.h` of the kernel
 libraries (`integrals/kernels/`, `recipes/kernels/`, `localization/kernels/`,
-`core/kernels/`, `mp2/kernels/`, `cc/kernels/`) and of `device_headers/`, which they share. It is what is left of the C++
+`core/kernels/`, `mp2/kernels/`, `cc/kernels/`, `ci/kernels/`) and of `device_headers/`, which they share. It is what is left of the C++
 tree's style guide; the rest went with that tree and reads on at
 `cpp-final:docs/style.md`. The layer
 between this half and the Rust one (the C header, the launch wrapper, its statuses and its
@@ -164,6 +164,7 @@ scratch) is [`gpu_layer.md`](gpu_layer.md)'s.
 | Fixed-width integer types only (see [Integer types](#integer-types)) | `devtools/check-int-types.py` | the script's `EXEMPT_FILES` | commit hook, CI `lint` |
 | Statically sized shared memory (see [Shared memory](#shared-memory)) | `devtools/check-shared-mem.py` | the `dynamic-smem-ok:` marker | commit hook, CI `lint` |
 | No hand-written ceiling division (see [Launch shape and integer rounding](#launch-shape-and-integer-rounding)) | `devtools/check-ceil-div.py` | the script's `EXEMPT_FILES` | commit hook, CI `lint` |
+| `launched()`, the packed triangle's names and no alias of `kFourWarps` (see [Launch shape and integer rounding](#launch-shape-and-integer-rounding)); no `using namespace`, and kernels in a `device` namespace (see [Namespaces](#namespaces)); no block comment, and a header comment's brief (see [Comments](#comments)) | `devtools/check-kernel-style.py` | the script's `EXEMPT_FILES` | commit hook, CI `lint` |
 | Names (see [Naming](#naming)) | clang-tidy, the image's, `readability-identifier-naming` | [`.clang-tidy`](../.clang-tidy) | the nightly, `devtools/kernel-tidy.sh` |
 | Whitespace, line endings, final newline | editor + pre-commit | [`.editorconfig`](../.editorconfig) | commit hook |
 
@@ -177,7 +178,7 @@ devtools/format.sh --check      # what the hook and CI run
 ```
 
 The emitted kernels are read where they are emitted. `format.sh --check` and
-the three `check-*.py` scripts take `--emitted DIR`, the entry
+the four `check-*.py` scripts take `--emitted DIR`, the entry
 `devtools/emit-kernels.py` prints, and check the kernel sources under it
 too; CI's `lint` passes it and the commit hook, which sees tracked files
 alone, does not ([`testing.md`](testing.md), "Gates"). clang-format reads an
@@ -247,12 +248,16 @@ exempts them by that spelling.
   namespace of its own uses the flat `free_breakfast::device`; one with a
   method layer's namespace nests the leaf under it
   (`free_breakfast::localization::device`). Never `device::localization`.
+  A wrapper's `extern "C"` definition sits inside the leaf too, after its
+  anonymous namespace: the name it defines is the header's, whatever
+  namespace encloses it, and its body then needs no `using namespace`.
 - **Inside a nested `X::device`, the flat `free_breakfast::device` is no
   longer an enclosing scope**, so an unqualified `block_reduce`
   (`device_headers/block_reduce.cuh`) does not resolve. Fix it with a
   using-declaration naming what the file borrows, as
   `localization/kernels/pipek_mezey/pipek_mezey.cu` does, not by qualifying
-  every call site and not with `using namespace`.
+  every call site and not with `using namespace`, which no kernel source
+  writes at any scope.
 - **A register of generically-named things takes a namespace**:
   `free_breakfast::math` (`math::idivup`).
 - **File-local kernels and helpers go in an anonymous namespace.** It is the
@@ -302,9 +307,10 @@ writing a small helper or a constant, look there. If a second file needs
 something that is not there, add it there rather than writing a second copy.
 `launch.cuh` has a one-thread-per-item launch's grid (`item_blocks`, and
 `strided_blocks` for one that strides), a thread's `item()` and the status
-of the launch just enqueued (`launched()`); `primitives.h` has the packed
-triangle's two indices, row by row (`math::lower_index`) and column by
-column (`math::lower_column_index`).
+of the launch just enqueued (`launched()`, never a second cast of `wwr_get_last_error()`);
+`primitives.h` has the packed triangle's length (`math::triangle_len`) and
+its two indices, row by row (`math::lower_index`) and column by column
+(`math::lower_column_index`), so no file writes `n * (n + 1) / 2` again.
 
 - **A one-thread-per-item block is `kFourWarps`**, from
   `device_headers/block_params.h`. Use it directly at the launch and in a
@@ -318,8 +324,12 @@ column (`math::lower_column_index`).
   Never write `(n + b - 1) / b` by hand. It is a template over a single
   integral type, so give both operands the same type:
   `math::idivup(items, int64_t{kFourWarps})`. `devtools/check-ceil-div.py`
-  enforces this half. A renaming alias is left to review, because whether a
-  derived constant has a meaning of its own is a judgement call.
+  enforces this half.
+
+`devtools/check-kernel-style.py` holds `launched()`, the triangle's names
+and the bare alias (`constexpr <type> kName = kFourWarps;`, cast or not).
+Whether a constant derived from the launch shape has a meaning of its own
+is left to review.
 
 ### Numeric constants
 
@@ -394,14 +404,23 @@ terms per address, like the diagonal scatters in
 
 ### Comments
 
-- Use `///` Doxygen comments with `@brief` on everything a header declares,
-  and `//` for everything else. Don't use `/** … */`. In a header of the C
-  ABI the `///` comment is the wrapper's contract, and the bindings script
-  copies it across ([`documentation.md`](documentation.md), "The C header").
+- Use `///` comments on everything a header declares, and `//` for
+  everything else, a file's opening comment included. Don't use `/* … */`
+  or `/** … */`, in a plain-C header either.
+- **The first line of a `///` comment is the brief**: text, before any
+  blank line or `@param`. A header that never crosses may tag it `@brief`.
+  A plain-C header of the C ABI never does: its `///` comment is the
+  wrapper's contract, and the bindings script copies it into rustdoc as
+  written, tag and all ([`documentation.md`](documentation.md), "The C
+  header").
 - Explain *why*: the constraint, the failure the code avoids, or the
   alternative that was rejected. Don't restate what the code says.
 - When a comment no longer matches the code, fix the comment in the same
   change.
+
+`devtools/check-kernel-style.py` holds the first two. It ignores comments
+and string literals wherever a rule is about code, and skips
+FelizJueves-generated kernels.
 
 ## Python
 

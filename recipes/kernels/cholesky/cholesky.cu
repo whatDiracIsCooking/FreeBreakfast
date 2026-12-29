@@ -23,8 +23,8 @@
 
 #include "cholesky/cholesky.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -115,13 +115,9 @@ __global__ void cholesky_diagonal_kernel(const int32_t jb, const int32_t first,
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_cholesky_diagonal(const wwr_stream stream, const int32_t jb,
                                                  const int32_t first, double *a, const int32_t lda,
                                                  double *l11, int32_t *info) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::device;
   if (jb < 1 || jb > kCholeskyTile || first < 0 || lda < jb || a == nullptr || l11 == nullptr ||
       info == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -130,7 +126,7 @@ extern "C" fb_launch_status fb_cholesky_diagonal(const wwr_stream stream, const 
   // tile is in its shared memory.
   cholesky_diagonal_kernel<<<1, kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
       jb, first, a, int64_t{lda}, l11, info);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::device

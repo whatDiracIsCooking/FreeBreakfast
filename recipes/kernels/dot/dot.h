@@ -1,12 +1,12 @@
-/* The column dot products' launch wrapper: the workspace's own, with no
- * C++ ancestor. dot.cu defines it; fb_recipes.h includes this, and
- * devtools/rust_bindings.py reads it into fb-recipes. Plain C: no
- * templates, no vendor types. */
+// The column dot products' launch wrapper: the workspace's own, with no
+// C++ ancestor. dot.cu defines it; fb_recipes.h includes this, and
+// devtools/rust_bindings.py reads it into fb-recipes. Plain C: no
+// templates, no vendor types.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"
