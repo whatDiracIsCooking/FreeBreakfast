@@ -586,7 +586,8 @@ on every model state a QD state's couplings read: SC's conditioning
 (1e-10) and Schur lift (t* under 1e-3 bohr along each t_A's CI part u, a
 chunk's blocks refused outright since the cubic takes no partners; a
 product line's own lift guards that line's stencil alone), a pole, the divisions'
-table, and the CP solve's own.
+table, and the CP solve's own. At dynamic weights each is taken at the
+converged ones, whose response the t_A are.
 
 **A symmetry-empty perturber under SC.** The Hessian takes an SC
 perturber empty by symmetry at the ray's limit and pairs the coordinates
@@ -706,8 +707,6 @@ PC-QD state's `ket_kept` and `ket_lift_step` among them), with
 `chi`, `max_theta` over every pair, `max_theta_response`, at an equal pair
 `max_zeta_response`), at dynamic weights `dynamic_weights_beta`, the
 converged `weights`, the `mix` v and `max_mu_response` (max \|μ^A\|).
-**Not built**, `Unsupported` at the same line: a PC-QD state's at
-dynamic weights.
 
 ## What it holds
 
@@ -760,10 +759,10 @@ record.
 | The QD body's total at dynamic weights (`qd_dynamic::body`) and the library's k = 3 along `qd_dynamic_total`'s three rows, against aᵀ R(v) b less eq. qd3's terms; without the W‴ term at the third, more than ten times the bar off | twice R(v)'s bar and the pair bound, plus S | the energies' own error | #5249 |
 | k = 3 at a QD state's N adjoint, `adjoint_xyz`, along the QD points' five k = 3 rows | the rows' ladders' bars | the rows' rounding, 1.375 σ / h³ | #5246 |
 | The QD body's total against its sides' own calls summed, in one plan | as one root's, the parts' bars added; under PC without `z_terms`' summation bound, under its ε / kept | round-off, the same terms in another order | #5246 |
-| Without eq. qd3's eigenvalue terms; at equal weights without ζ's third share or ζ^A's term; at dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #5251, #5252, #5254 |
+| Without eq. qd3's eigenvalue terms; at equal weights without ζ's third share or ζ^A's term; at dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #5251, #5252, #5254, #5258 |
 | At W′ = W″ = W‴ = 0 | the fixed-weight cubic at the converged weights: 1e-10 (layer); at the step, its total and each term the dynamic path forms by its own code, the two runs' summed `residual_estimate`, each under 1e-7 | S is the page's estimate of one solve's error, and two solves differ by at most their sum; the step's bar was 1e-8, underived, until a run missed it by 3.5 % ([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)) | #5249, #5254 |
 | A chain run of each example, but a QD state's, whose rounding bound is over the directional bar, against the body's committed total | 1e-9 of the largest element | two independently converged solves | #5248, #5250 |
-| The sum over atoms on each index, but at a QD state of equal weights, printed | zero, 1e-7 hartree/bohr³ | translational invariance at the device bar; round-off passes it there ([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)) | #5248 |
+| The sum over atoms on each index; printed, not held, at an SC-QD state of equal weights and a PC-QD state of unequal or dynamic ones | zero, 1e-7 hartree/bohr³ | translational invariance at the device bar; round-off passes it there ([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)) | #5248 |
 | The references' ladders | the ratio settles at 4 within the policy's tolerance | the stencil's order | #5202, #5208, #5209, #5221, #5224 |
 | A refusal | its message, at a planted point, running no CP solve where the plan orders it before them | the plan's order | #5218, #5226, #5231, #5250, #5253, #5257 |
 | L[W^P]_x at a moved QD point, term by term, each share against its term's five-point difference | 1e-7 of the term's largest share; under SC at 2t under the point's least w | the truncation (below) and the rounding of the term alone | #5986 |

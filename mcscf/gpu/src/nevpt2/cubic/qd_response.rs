@@ -238,7 +238,8 @@ pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[
 /// Under PC a product's lifts refuse a block where a ket's null modes lift
 /// onto another state: stage 3's along the generator u, as the Hessian's
 /// step has already refused them, and stage 6's along each raw line, a
-/// guard of that line's stencil.
+/// guard of that line's stencil. At dynamic weights they are the same: the
+/// kept ċ are the response at the converged ones, and ẇ moves no ket.
 ///
 /// # Errors
 /// An enqueue's, a copy's or a read's failure, the manager calls', N's
@@ -291,12 +292,6 @@ pub fn qd_response(
     let (weights, energies, vectors) = i.average;
     let (eps, tolerance) = i.solve;
     if let Some(dynamic) = &i.dynamic {
-        if spans.pc.is_some() {
-            return Err(Error::unsupported(format!(
-                "{}: a dynamically weighted PC-QD state's cubic",
-                i.name
-            )));
-        }
         dynamic.holds(energies, weights)?;
     }
     let moving = (i.dynamic.as_ref()).map(|dynamic| (dynamic, dynamic.kept(energies, rows, x)));

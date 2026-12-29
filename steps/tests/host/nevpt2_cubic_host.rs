@@ -7,10 +7,9 @@
 //!   `quasi_degenerate`; `[cubic] root` other than 0 without it; with it a
 //!   `root` past the QD states or other than a `[hessian] root` or
 //!   `[gradient] root` beside it; the uniform perturbers.
-//! - Past every refusal, a QD state's table is `Unsupported` at
-//!   `[cubic]`'s line under PC at dynamic weights. Else, a pair of roots
-//!   equal or not, SC's or PC's, it plans one root's steps and the pairs',
-//!   under SC at dynamic weights `casscf_cubic_roots` too.
+//! - A QD state's table, a pair of roots equal or not, SC's or PC's,
+//!   plans one root's steps and the pairs', at dynamic weights
+//!   `casscf_cubic_roots` too.
 //! - One root's SC and PC tables, a doublet's among them
 //!   (`docs/nevpt2_cubic.md`, "Open shells"), plan the Hessian's steps, `df_cubic`,
 //!   `nevpt2_cubic_skeleton`, `nevpt2_cubic_response` and the sum
@@ -106,20 +105,7 @@ fn each_refusal_names_its_keys_at_the_cubics_line() {
     }
 }
 
-/// Past every refusal a table not built reaches its `Unsupported` line:
-/// a PC-QD state's at dynamic weights, by name.
-#[test]
-fn a_valid_table_is_unsupported_until_its_steps_are_built() {
-    let names = [
-        "contraction = \"pc\"",
-        "dynamic_weights_beta = 3",
-        "a dynamically weighted PC-QD state's cubic",
-    ];
-    let tables = format!("{SA2}dynamic_weights_beta = 3.0\n{QD}[cubic]\n");
-    refused("", &tables, ErrorKind::Unsupported, "[cubic]", &names);
-}
-
-/// A QD state's SC and PC cubics at unequal, equal and mixed weights plan
+/// A QD state's SC and PC cubics at unequal, equal, mixed and dynamic weights plan
 /// one root's steps with `nevpt2_eigenvector_response` before them, the sum reading its pairs
 /// and `nevpt2_hessian_response`'s; `[cubic] root` alone is the state of
 /// every step, the plan's one `root`.
@@ -135,8 +121,11 @@ fn a_qd_states_cubic_plans_the_pairs_steps_too() {
             plans_the_pairs_steps(&average, contraction);
         }
     }
-    let reads = plans_the_pairs_steps(&format!("{SA2}dynamic_weights_beta = 3.0\n"), "sc");
-    assert!(reads.contains(&"casscf_cubic_roots"), "{reads:?}");
+    let dynamic = format!("{SA2}dynamic_weights_beta = 3.0\n");
+    for contraction in ["sc", "pc"] {
+        let reads = plans_the_pairs_steps(&dynamic, contraction);
+        assert!(reads.contains(&"casscf_cubic_roots"), "{reads:?}");
+    }
 }
 
 /// [`a_qd_states_cubic_plans_the_pairs_steps_too`] at the `[casscf]`
