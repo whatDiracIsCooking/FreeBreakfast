@@ -1,6 +1,7 @@
 //! Tensors in device memory and the pairwise contraction a tensor
-//! method's equations are written in, spelled as numpy's einsum spells it:
-//! the coupled-cluster methods' (`fb-cc`) and NEVPT2's (`fb_mcscf`), one
+//! method's equations are written in, spelled as numpy's einsum spells it.
+//!
+//! The coupled-cluster methods' (`fb-cc`) and NEVPT2's (`fb_mcscf`), one
 //! layer for both, hoisted from `fb-cc`.
 //!
 //! - **The block** ([`Block`]): where a tensor of rank at most

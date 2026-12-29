@@ -150,12 +150,12 @@ use crate::launch::rdm::{ONE_HOP_MAX_ORBITALS, wedge_rows};
 use crate::strings::DeviceStringSet;
 use fb_core::primitives::triangle_len;
 
-/// A CI vector's parity under the swap of its α and β strings,
-/// `c(I_β, I_α) = ±c(I_α, I_β)`, as the caller of [`rdm3`] and
-/// [`trans_rdm3`] declares it: a state of even S is even and one of odd S
-/// odd, over one set for both spins; a vector of neither, or one its caller
-/// cannot vouch for, is [`Parity::None`]. Nothing checks a declaration: a
-/// wrong one is a wrong result, held by its caller's tests.
+/// A CI vector's parity under the swap of its α and β strings, `c(I_β, I_α) = ±c(I_α, I_β)`,
+/// as the caller of [`rdm3`] and [`trans_rdm3`] declares it.
+///
+/// A state of even S is even and one of odd S odd, over one set for both spins; a vector of
+/// neither, or one its caller cannot vouch for, is [`Parity::None`]. Nothing checks a declaration:
+/// a wrong one is a wrong result, held by its caller's tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Parity {
     /// `c(I_β, I_α) = c(I_α, I_β)`, as a solve in
@@ -200,17 +200,16 @@ fn index_len(n: usize) -> usize {
     2 * n * n * binomial(n as i32, (n / 2) as i32) as usize
 }
 
-/// The doubles of scratch [`rdm3`] takes over `n` orbitals and `n_det`
-/// determinants of a vector declared `parity`, at a tile of `width`: Φ and
-/// Φ̃, `n²` a row each, a row a determinant, or with [`Parity::Even`] or
-/// [`Parity::Odd`] a row of the triangle's `m (m + 1) / 2` over `n_det = m²`;
-/// the pair indices, `2 n² C(n, ⌊n/2⌋)`, Out, `3 n² P` over the pair
-/// wedge's `P = n² (n² + 1) / 2` rows, dm1, dm2 and fdm2, `n² + 2 n⁴`; and
-/// the tile's B and L2, `3 n² + P` a column. A caller budgets
-/// `rdm3_scratch_len(n, n_det, 1, parity)` at least, and
-/// `rdm3_scratch_len(n, n_det, n_det, parity)` for one tile; [`trans_rdm3`]
-/// takes a tile at least as wide from it. A build that cannot fold, a
-/// declared parity over two sets, takes [`Parity::None`]'s.
+/// The doubles of scratch [`rdm3`] takes over `n` orbitals and `n_det` determinants of a
+/// vector declared `parity`, at a tile of `width`.
+///
+/// They are Φ and Φ̃, `n²` a row each, a row a determinant, or with [`Parity::Even`] or
+/// [`Parity::Odd`] a row of the triangle's `m (m + 1) / 2` over `n_det = m²`; the pair indices, `2
+/// n² C(n, ⌊n/2⌋)`, Out, `3 n² P` over the pair wedge's `P = n² (n² + 1) / 2` rows, dm1, dm2 and
+/// fdm2, `n² + 2 n⁴`; and the tile's B and L2, `3 n² + P` a column. A caller budgets
+/// `rdm3_scratch_len(n, n_det, 1, parity)` at least, and `rdm3_scratch_len(n, n_det, n_det,
+/// parity)` for one tile; [`trans_rdm3`] takes a tile at least as wide from it. A build that cannot
+/// fold, a declared parity over two sets, takes [`Parity::None`]'s.
 ///
 /// ```
 /// use fb_ci::rdm::{Parity, rdm3_scratch_len};
@@ -313,11 +312,12 @@ fn trans_width(n: usize, columns: usize, scratch: usize) -> usize {
         .min(i32::MAX as usize)
 }
 
-/// What one [`rdm3`], [`trans_rdm3_f3`] or [`trans_rdm3`] call does,
-/// counted from its shape alone (`docs/measured/nevpt2.md`, "Measured"): counts
-/// carry from card to card where seconds do not. Bytes are the tile's doubles, B (or R) and L2,
-/// each operand counted once a launch that writes or reads it, whatever the
-/// library's blocking re-reads.
+/// What one [`rdm3`], [`trans_rdm3_f3`] or [`trans_rdm3`] call does, counted from its shape
+/// alone (`docs/measured/nevpt2.md`, "Measured").
+///
+/// Counts carry from card to card where seconds do not. Bytes are the tile's doubles, B (or R) and
+/// L2, each operand counted once a launch that writes or reads it, whatever the library's blocking
+/// re-reads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rdm3Counts {
     /// The tiles, the call's return value.
@@ -339,10 +339,11 @@ pub struct Rdm3Counts {
     pub tile_read: u64,
 }
 
-/// [`rdm3`]'s counts over `n` orbitals and `n_det` determinants at a
-/// scratch of `scratch` doubles, as it tiles them, for a vector declared
-/// `parity`: with [`Parity::Even`] or [`Parity::Odd`], `n_det` is `m²` over
-/// one set for both spins and the triangle's `m (m + 1) / 2` are walked.
+/// [`rdm3`]'s counts over `n` orbitals and `n_det` determinants at a scratch of `scratch`
+/// doubles, as it tiles them, for a vector declared `parity`.
+///
+/// With [`Parity::Even`] or [`Parity::Odd`], `n_det` is `m²` over one set for both spins and the
+/// triangle's `m (m + 1) / 2` are walked.
 ///
 /// ```
 /// use fb_ci::rdm::{Parity, rdm3_counts, rdm3_scratch_len};
@@ -388,10 +389,10 @@ fn folded(parity: (Parity, Parity)) -> bool {
     parity.0 != Parity::None && parity.0 == parity.1
 }
 
-/// [`trans_rdm3`]'s counts over `n` orbitals and `n_det` determinants at a
-/// scratch of `scratch` doubles, as it tiles them, for a bra and a ket
-/// declared `parity`: folded as [`rdm3_counts`] is when they declare one
-/// parity, even or odd.
+/// [`trans_rdm3`]'s counts over `n` orbitals and `n_det` determinants at a scratch of
+/// `scratch` doubles, as it tiles them, for a bra and a ket declared `parity`.
+///
+/// Folded as [`rdm3_counts`] is when they declare one parity, even or odd.
 #[debug_requires(
     le!(trans_fixed(n, n_det, folded(parity)) + n * n + wedge_rows(n), scratch)
         && le!(1, n_det),
@@ -428,20 +429,19 @@ pub fn trans_rdm3_counts(
     }
 }
 
-/// dm3 into `dm3`, f3ca into `f3ca` and f3ac into `f3ac`, each `n⁶`
-/// row-major, of the full-layout unit vector `vector` over `alpha` and
-/// `beta`, with the integrals `eri`, on `gpu`'s stream with its BLAS (the
-/// module's conventions), tiled over the determinants at the widest tile
-/// `scratch` holds: once [`fb_ci_rdm3_gather_phi`](crate::fb_ci_rdm3_gather_phi),
+/// dm3 into `dm3`, f3ca into `f3ca` and f3ac into `f3ac`, each `n⁶` row-major, of the
+/// full-layout unit vector `vector`, with the integrals `eri`; returns the number of tiles.
+///
+/// The vector is over `alpha` and `beta`, and the build runs on `gpu`'s stream with its BLAS (the
+/// module's conventions), tiled over the determinants at the widest tile `scratch` holds: once
+/// [`fb_ci_rdm3_gather_phi`](crate::fb_ci_rdm3_gather_phi),
 /// [`fb_ci_rdm3_consume_eri`](crate::fb_ci_rdm3_consume_eri), Φ̃'s gemm and
 /// [`fb_ci_rdm3_pair_index`](crate::fb_ci_rdm3_pair_index); per tile
 /// [`fb_ci_rdm3_gather_b`](crate::fb_ci_rdm3_gather_b),
-/// [`fb_ci_rdm3_gather_l2`](crate::fb_ci_rdm3_gather_l2) over the pair
-/// wedge and the gemm; then dm1's gemv,
-/// [`fb_ci_rdm3_traced_dm2`](crate::fb_ci_rdm3_traced_dm2),
+/// [`fb_ci_rdm3_gather_l2`](crate::fb_ci_rdm3_gather_l2) over the pair wedge and the gemm; then
+/// dm1's gemv, [`fb_ci_rdm3_traced_dm2`](crate::fb_ci_rdm3_traced_dm2),
 /// [`fb_ci_rdm3_rebuild`](crate::fb_ci_rdm3_rebuild) of dm3, and per order
-/// [`fb_ci_rdm3_fdm2`](crate::fb_ci_rdm3_fdm2) and the rebuild of its f3.
-/// Returns the number of tiles. It does not synchronize.
+/// [`fb_ci_rdm3_fdm2`](crate::fb_ci_rdm3_fdm2) and the rebuild of its f3. It does not synchronize.
 ///
 /// `parity` is the vector's, as its caller declares it: [`Parity::Even`]
 /// or [`Parity::Odd`] over one set for both spins walks the triangle alone
@@ -683,11 +683,12 @@ fn build(
     Ok(tiles)
 }
 
-/// [`trans_rdm3`] with f3ca and f3ac, the transition 4-RDM contracted with
-/// the integrals `eri` as [`rdm3`] contracts one vector's: dm1 into `dm1`
-/// (`n²`), dm2 into `dm2` (`n⁴`), and dm3, f3ca and f3ac into `dm3`, `f3ca`
-/// and `f3ac` (`n⁶`), each row-major, between the full-layout unit vectors
-/// `bra` and `ket` over `alpha` and `beta`, on `gpu`'s stream with its BLAS:
+/// [`trans_rdm3`] with f3ca and f3ac, the transition 4-RDM contracted with the integrals
+/// `eri` as [`rdm3`] contracts one vector's.
+///
+/// dm1 into `dm1` (`n²`), dm2 into `dm2` (`n⁴`), and dm3, f3ca and f3ac into `dm3`, `f3ca` and
+/// `f3ac` (`n⁶`), each row-major, between the full-layout unit vectors `bra` and `ket` over `alpha`
+/// and `beta`, on `gpu`'s stream with its BLAS:
 ///
 /// ```text
 /// f3ca[p, q, r, s, t, u] = Σ_ijk (ki|uj) ⟨I| E_pq E_rs E_tj E_ki |J⟩
@@ -772,19 +773,19 @@ pub fn trans_rdm3_f3(
     )
 }
 
-/// The transition dm1 into `dm1` (`n²`), dm2 into `dm2` (`n⁴`) and dm3 into
-/// `dm3` (`n⁶`), each row-major, between the full-layout unit vectors `bra`
-/// and `ket` over `alpha` and `beta`, on `gpu`'s stream with its BLAS (the
-/// module's conventions), tiled over the determinants at the widest tile of
-/// `n² + P` doubles a determinant that `scratch` holds past its fixed
-/// regions: once [`fb_ci_rdm3_gather_phi`](crate::fb_ci_rdm3_gather_phi) of
-/// the bra and [`fb_ci_rdm3_pair_index`](crate::fb_ci_rdm3_pair_index); per
-/// tile [`fb_ci_rdm3_gather_b`](crate::fb_ci_rdm3_gather_b)'s R of the ket,
-/// [`fb_ci_rdm3_gather_l2`](crate::fb_ci_rdm3_gather_l2) over the pair
-/// wedge and dm3's gemm; then dm1's gemv over the bra's Φ,
-/// [`fb_ci_rdm3_traced_dm2`](crate::fb_ci_rdm3_traced_dm2) and
-/// [`fb_ci_rdm3_rebuild`](crate::fb_ci_rdm3_rebuild). Returns the number of
-/// tiles. It does not synchronize.
+/// The transition dm1 into `dm1` (`n²`), dm2 into `dm2` (`n⁴`) and dm3 into `dm3` (`n⁶`),
+/// each row-major, between the full-layout unit vectors `bra` and `ket`; returns the tiles.
+///
+/// The vectors are over `alpha` and `beta`, and the build runs on `gpu`'s stream with its BLAS (the
+/// module's conventions), tiled over the determinants at the widest tile of `n² + P` doubles a
+/// determinant that `scratch` holds past its fixed regions: once
+/// [`fb_ci_rdm3_gather_phi`](crate::fb_ci_rdm3_gather_phi) of the bra and
+/// [`fb_ci_rdm3_pair_index`](crate::fb_ci_rdm3_pair_index); per tile
+/// [`fb_ci_rdm3_gather_b`](crate::fb_ci_rdm3_gather_b)'s R of the ket,
+/// [`fb_ci_rdm3_gather_l2`](crate::fb_ci_rdm3_gather_l2) over the pair wedge and dm3's gemm; then
+/// dm1's gemv over the bra's Φ, [`fb_ci_rdm3_traced_dm2`](crate::fb_ci_rdm3_traced_dm2) and
+/// [`fb_ci_rdm3_rebuild`](crate::fb_ci_rdm3_rebuild). Returns the number of tiles. It does not
+/// synchronize.
 ///
 /// Over a restricted space, whose tables `alpha` carries
 /// ([`DeviceStringSet::upload_space`]), the vectors are the space's, in its
@@ -963,25 +964,21 @@ pub fn trans_rdm3(
     Ok(tiles)
 }
 
-/// The doubles of scratch [`rdm3_adjoint`] takes over `n` orbitals and
-/// `n_det` determinants of a vector declared `parity`, at a tile of `width`,
-/// with the f3 bars (`f3`) or without. With them: the consume's `(tu|vw)`
-/// copy and its bar, the two fdm2 bars and dm2's, `n⁴` each, and dm1's,
-/// `n²`; dm3's whole bar, `n⁶`, holding dm3 summed again over the pair
-/// wedge once Out's bar is formed (unread when the caller gives the built
-/// dm3); Out's bar over the wedge's `P = n² (n² + 1) / 2` rows, `3 n² P`,
-/// holding the resummed dm3 rebuilt after the last tile; Φ, Φ̃ and their
-/// bars, `n²` a row each, a row a determinant or, folded, a triangle
-/// element, as in [`rdm3_scratch_len`]; the pair indices,
-/// `2 n² C(n, ⌊n/2⌋)`; and the tile's B, L2 and their bars,
-/// `6 n² + 2 P` a column. Without them, Out's bar over dm3 alone, `n² P`,
-/// dm2's and dm1's bars, and the two-hop R, L2 and their bars over the
-/// wedge, `2 n² + 2 P` a column. A caller budgets
-/// `rdm3_adjoint_scratch_len(n, n_det, 1, parity, f3)` at least, and
-/// `rdm3_adjoint_scratch_len(n, n_det, n_det, parity, f3)` for one tile;
-/// [`trans_rdm3_adjoint`] takes `f3` false's and [`trans_rdm3_f3_adjoint`]
-/// `f3` true's. A call that cannot fold, a
-/// declared parity over two sets, takes [`Parity::None`]'s.
+/// The doubles of scratch [`rdm3_adjoint`] takes over `n` orbitals and `n_det` determinants
+/// of a vector declared `parity`, at a tile of `width`, with the f3 bars (`f3`) or without.
+///
+/// With them: the consume's `(tu|vw)` copy and its bar, the two fdm2 bars and dm2's, `n⁴` each, and
+/// dm1's, `n²`; dm3's whole bar, `n⁶`, holding dm3 summed again over the pair wedge once Out's bar
+/// is formed (unread when the caller gives the built dm3); Out's bar over the wedge's `P = n² (n² +
+/// 1) / 2` rows, `3 n² P`, holding the resummed dm3 rebuilt after the last tile; Φ, Φ̃ and their
+/// bars, `n²` a row each, a row a determinant or, folded, a triangle element, as in
+/// [`rdm3_scratch_len`]; the pair indices, `2 n² C(n, ⌊n/2⌋)`; and the tile's B, L2 and their bars,
+/// `6 n² + 2 P` a column. Without them, Out's bar over dm3 alone, `n² P`, dm2's and dm1's bars, and
+/// the two-hop R, L2 and their bars over the wedge, `2 n² + 2 P` a column. A caller budgets
+/// `rdm3_adjoint_scratch_len(n, n_det, 1, parity, f3)` at least, and `rdm3_adjoint_scratch_len(n,
+/// n_det, n_det, parity, f3)` for one tile; [`trans_rdm3_adjoint`] takes `f3` false's and
+/// [`trans_rdm3_f3_adjoint`] `f3` true's. A call that cannot fold, a declared parity over two sets,
+/// takes [`Parity::None`]'s.
 ///
 /// ```
 /// use fb_ci::rdm::{Parity, rdm3_adjoint_scratch_len};
@@ -1022,12 +1019,13 @@ pub fn rdm3_adjoint_scratch_len(
     }
 }
 
-/// The adjoint of [`rdm3`]: with `dm3_bar` and, when given, the f3 bars
-/// `(f3ca_bar, f3ac_bar, built)`, each `n⁶` in its tensor's layout, the bars of
-/// E = ⟨dm3̄, dm3⟩ + ⟨f3cā, f3ca⟩ + ⟨f3ac̄, f3ac⟩ on the vector into
-/// `vector_bar`, `n_α n_β`, and on `(tu|vw)` into `eri_bar`, `n⁴` in
-/// `eri`'s layout, both overwritten, on `gpu`'s stream with its BLAS.
-/// Returns the number of tiles. It does not synchronize.
+/// The adjoint of [`rdm3`]: the bars of E = ⟨dm3̄, dm3⟩ + ⟨f3cā, f3ca⟩ + ⟨f3ac̄, f3ac⟩ on the
+/// vector and on `(tu|vw)`; returns the number of tiles.
+///
+/// With `dm3_bar` and, when given, the f3 bars `(f3ca_bar, f3ac_bar, built)`, each `n⁶` in its
+/// tensor's layout, the bars go on the vector into `vector_bar`, `n_α n_β`, and on `(tu|vw)` into
+/// `eri_bar`, `n⁴` in `eri`'s layout, both overwritten, on `gpu`'s stream with its BLAS. It does
+/// not synchronize.
 ///
 /// **With the f3 bars, the one-hop build run backwards** (the port of
 /// milestone 78's `experimental/rdm3_digests`, its `adjoint_combined.md`'s
@@ -1182,13 +1180,13 @@ pub fn rdm3_adjoint(
     )
 }
 
-/// The adjoint of [`trans_rdm3_f3`]: with `dm3_bar` and the f3 bars
-/// `(f3ca_bar, f3ac_bar, built)`, each `n⁶` in its tensor's layout, the bars
-/// of E = ⟨dm3̄, dm3⟩ + ⟨f3cā, f3ca⟩ + ⟨f3ac̄, f3ac⟩ on the bra into
-/// `bra_bar` and on the ket into `ket_bar`, `n_α n_β` each, and on
-/// `(tu|vw)` into `eri_bar`, `n⁴` in `eri`'s layout, all three overwritten,
-/// on `gpu`'s stream with its BLAS. Returns the number of tiles. It does not
-/// synchronize.
+/// The adjoint of [`trans_rdm3_f3`]: the bars of E = ⟨dm3̄, dm3⟩ + ⟨f3cā, f3ca⟩ + ⟨f3ac̄, f3ac⟩
+/// on the bra, the ket and `(tu|vw)`; returns the number of tiles.
+///
+/// With `dm3_bar` and the f3 bars `(f3ca_bar, f3ac_bar, built)`, each `n⁶` in its tensor's layout,
+/// the bars go on the bra into `bra_bar` and on the ket into `ket_bar`, `n_α n_β` each, and on
+/// `(tu|vw)` into `eri_bar`, `n⁴` in `eri`'s layout, all three overwritten, on `gpu`'s stream with
+/// its BLAS. It does not synchronize.
 ///
 /// It is [`rdm3_adjoint`]'s one-hop build backwards with the ket's Φ̃, R
 /// and W and the bra's Φ and L2, as [`trans_rdm3_f3`] builds them:
@@ -1698,10 +1696,12 @@ fn one_hop_adjoint<'y>(
     Ok(tiles)
 }
 
-/// The adjoint of [`trans_rdm3`]'s dm3: with `dm3_bar`, `n⁶` in dm3's
-/// layout, the bars of E = ⟨dm3̄, dm3⟩ on the bra into `bra_bar` and on the
-/// ket into `ket_bar`, `n_α n_β` each, both overwritten, on `gpu`'s stream
-/// with its BLAS. Returns the number of tiles. It does not synchronize.
+/// The adjoint of [`trans_rdm3`]'s dm3: the bars of E = ⟨dm3̄, dm3⟩ on the bra and on the
+/// ket; returns the number of tiles.
+///
+/// With `dm3_bar`, `n⁶` in dm3's layout, the bars go on the bra into `bra_bar` and on the ket into
+/// `ket_bar`, `n_α n_β` each, both overwritten, on `gpu`'s stream with its BLAS. It does not
+/// synchronize.
 ///
 /// The port of `cpp-final:src/nevpt2/rdm`'s bra/ket `rdms_adjoint` (its
 /// README, "Between two vectors") at null f3 bars, the one call QD-NEVPT2

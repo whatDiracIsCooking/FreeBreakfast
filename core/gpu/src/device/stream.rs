@@ -36,10 +36,10 @@ thread_local! {
     pub(crate) static THREAD_WAITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// How many host waits there have been so far, by any thread, and the time
-/// their callers spent blocked in them: each [`Stream::sync`] and each
-/// [`Event::sync`], so each [`Pending::sync`], which is its event's. A
-/// measurement, read as a difference over a span in which one step runs.
+/// The count of host waits so far, by any thread, and the time their callers spent blocked in them.
+///
+/// The waits are each [`Stream::sync`] and each [`Event::sync`], so each [`Pending::sync`], which
+/// is its event's. A measurement, read as a difference over a span in which one step runs.
 pub fn sync_meter() -> (u64, Duration) {
     (
         SYNCS.load(Ordering::Relaxed),
@@ -180,9 +180,10 @@ pub struct Pending<'s, H, const UPLOAD: bool = true> {
 }
 
 /// A loop's turn read: the downloads' joined [`Pending`] synced, after the
-/// turn's last enqueue; the host copies, or the sync's failure. The one
-/// spelling of that read, its `allow` the expansion's, so a caller's
-/// crate carries none (`docs/gpu_layer.md`, "The runtime").
+/// turn's last enqueue; the host copies, or the sync's failure.
+///
+/// The one spelling of that read, its `allow` the expansion's, so a caller's crate carries none
+/// (`docs/gpu_layer.md`, "The runtime").
 #[macro_export]
 macro_rules! turn_read {
     ($e:expr) => {{
@@ -245,10 +246,11 @@ impl<'s, H> Pending<'s, H> {
 }
 
 /// One host end broadcast: `host` uploaded into each device end of
-/// `dsts`, each on its own stream, under one [`Pending`] on the first's: the
-/// first copy a [`Stream::upload`], each later one joined to it
-/// ([`Pending::and_upload`]), so one staging serves every GPU and one wait
-/// covers every copy. `None`, with `host` dropped, when `dsts` is empty.
+/// `dsts`, each on its own stream, under one [`Pending`] on the first's.
+///
+/// The first copy is a [`Stream::upload`], each later one joined to it ([`Pending::and_upload`]),
+/// so one staging serves every GPU and one wait covers every copy. `None`, with `host` dropped,
+/// when `dsts` is empty.
 ///
 /// # Errors
 /// The failure of an enqueue, an event's record or a wait; the host end
@@ -349,10 +351,10 @@ unsafe impl Send for Stream {}
 // keep, not memory safety. The drop takes the stream by value.
 unsafe impl Sync for Stream {}
 
-/// An event on one device, destroyed on drop: a point on a stream that
-/// the host waits for ([`Event::sync`]), or, inside the module, another
-/// stream (a [`ForkStream`]'s fork and join, a [`Pending`]'s). `Send` and `Sync`, as
-/// [`Stream`] is.
+/// An event on one device, destroyed on drop: a point on a stream that something waits for.
+///
+/// The host waits for it ([`Event::sync`]), or, inside the module, another stream (a
+/// [`ForkStream`]'s fork and join, a [`Pending`]'s). `Send` and `Sync`, as [`Stream`] is.
 pub struct Event {
     raw: wwr_event,
     physical: i32,
@@ -842,14 +844,13 @@ impl Drop for Event {
     }
 }
 
-/// A stream's enqueues held back from the device: from
-/// [`Stream::capture`] on, each is recorded into a graph instead of run,
-/// and none reaches the device until [`Capture::launch`] puts them all on
-/// the stream at once, in their order, behind what it held before the
-/// capture. Dropped without a launch, the recorded work is thrown away.
-/// For the step-end sync's negative control alone (`flow::controls`,
-/// feature `test-support`): an order between the host and the device that
-/// no delay could promise.
+/// A stream's enqueues held back from the device.
+///
+/// From [`Stream::capture`] on, each is recorded into a graph instead of run, and none reaches the
+/// device until [`Capture::launch`] puts them all on the stream at once, in their order, behind
+/// what it held before the capture. Dropped without a launch, the recorded work is thrown away. For
+/// the step-end sync's negative control alone (`flow::controls`, feature `test-support`): an order
+/// between the host and the device that no delay could promise.
 ///
 /// The capture is the runtime's relaxed mode, so other threads' calls
 /// meanwhile are unrestricted; on the captured stream a host wait, an

@@ -1,6 +1,7 @@
 //! Spin-resolved populations and charges over the intrinsic atomic
-//! orbitals (Knizia, J. Chem. Theory Comput. 9, 4834 (2013), eq. 3),
-//! host arithmetic over `C_IAO = IAOᵀ S C` ([`iao`](crate::iao)), the
+//! orbitals (Knizia, J. Chem. Theory Comput. 9, 4834 (2013), eq. 3).
+//!
+//! Host arithmetic over `C_IAO = IAOᵀ S C` ([`iao`](crate::iao)), the
 //! occupied orbitals over the orthonormal IAOs, `m × n_alpha`:
 //!
 //! ```text
@@ -174,9 +175,12 @@ pub fn d_block_layout(dev: &mut Layout, atoms: usize, lwork: usize) -> DBlockSpa
     }
 }
 
-/// Each atom's `Dα_d` then `Dβ_d` from `c_iao`, `m × n_alpha` at leading
-/// dimension `m`, its d functions from row `rows[a]` ([`d_shell`]), and
-/// their eigenvalues ascending, enqueued on gpu0's stream: the
+/// Each atom's `Dα_d` then `Dβ_d` from `c_iao`, and their eigenvalues
+/// ascending, enqueued on gpu0's stream.
+///
+/// `c_iao` is `m × n_alpha` at leading
+/// dimension `m`, an atom's d functions from row `rows[a]` ([`d_shell`]).
+/// Returned are the
 /// eigenvalues, five a block, and the solver's flags, one a block, for
 /// the caller to read after its last enqueue.
 ///

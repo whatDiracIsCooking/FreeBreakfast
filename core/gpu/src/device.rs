@@ -133,7 +133,9 @@ pub(crate) fn runtime_status(call: &str, make: impl FnOnce() -> wwr_status) -> S
 
 /// The launch `launch` makes, its status as a [`Status`] naming `what`,
 /// the wrapper and whatever the caller adds after it (`fb_ordered_pair_bound
-/// (1, 2)`): the one bridge from [`fb_kernel_abi::launch_status`]'s
+/// (1, 2)`).
+///
+/// The one bridge from [`fb_kernel_abi::launch_status`]'s
 /// positive range to the runtime's statuses, which every safe launch calls
 /// (`docs/gpu_layer.md`, "Statuses"). A launch error is named as every
 /// other runtime call's is, at the caller, and out of memory names the
@@ -214,10 +216,11 @@ pub fn memory(physical: i32) -> Result<(u64, u64)> {
 }
 
 /// Device `physical`'s name, as its runtime reports it ("NVIDIA GeForce
-/// RTX 3080", "AMD Radeon RX 9060 XT"): the card a run used, whatever
-/// vendor tool the host has, which a generated reference records
-/// (`docs/testing.md`, "Finite-difference references are generated, not
-/// recomputed").
+/// RTX 3080", "AMD Radeon RX 9060 XT").
+///
+/// It names the card a run used, whatever vendor tool the host has, which
+/// a generated reference records (`docs/testing.md`, "Finite-difference
+/// references are generated, not recomputed").
 ///
 /// # Errors
 /// The runtime's failure, `WWR_STATUS_NO_DEVICE` on a host with none.
@@ -239,7 +242,9 @@ pub fn name(physical: i32) -> Result<String> {
 }
 
 /// Set a host OpenBLAS the process links to one thread, and join the pool
-/// it started at load; nothing when none is linked. Called once per
+/// it started at load; nothing when none is linked.
+///
+/// Called once per
 /// process, by the run's setup, before it starts a thread of its own
 /// (`docs/programming_model.md`, "CPU workers").
 ///
@@ -271,7 +276,9 @@ pub fn single_thread_host_blas() {
     });
 }
 
-/// The card, held by one case of a test binary at a time: a device case
+/// The card, held by one case of a test binary at a time.
+///
+/// A device case
 /// takes it first and keeps the guard to its end, so its plan has dropped
 /// and given its memory back before a sibling's starts. Tier 4 runs a
 /// binary on one test thread (`docs/testing.md`, "Running on a card: the
@@ -355,7 +362,9 @@ fn loaded_symbol(name: &CStr) -> Option<*mut c_void> {
 }
 
 /// A device made current on this thread, and the one before it restored
-/// when it drops. Launches and library calls run on the calling thread's
+/// when it drops.
+///
+/// Launches and library calls run on the calling thread's
 /// current device, and a step runs on whichever worker is free, so every
 /// call of this module that enqueues holds one on its stream's device.
 ///

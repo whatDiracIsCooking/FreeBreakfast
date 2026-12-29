@@ -321,7 +321,9 @@ pub(crate) fn release(streams: &StepStreams, held: Held<'_>) -> (Status, Instant
 }
 
 /// The negative control of the step-end sync, for a dependent's tests
-/// alone (feature `test-support`): two switches. One makes the wrapper
+/// alone (feature `test-support`): two switches.
+///
+/// One makes the wrapper
 /// skip every sync and release the locks with the step's work still in
 /// flight. The other holds a host step's enqueues on its first stream on
 /// each chosen GPU back from the device, from just before its body to a

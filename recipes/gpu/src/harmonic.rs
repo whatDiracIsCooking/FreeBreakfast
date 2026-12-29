@@ -1,6 +1,8 @@
 //! The harmonic analysis of a Cartesian Hessian on gpu0: its frequencies,
 //! translations and rotations projected out (`docs/hessian.md`,
-//! "Frequencies"; `docs/hessian/hessian.tex`, Part I). `fb-steps`'
+//! "Frequencies"; `docs/hessian/hessian.tex`, Part I).
+//!
+//! `fb-steps`'
 //! `hessian`, `mp2_hessian` and `cubic` steps call it, each handing the
 //! atoms' masses and positions as a pair of slices. A port of
 //! `cpp-final:src/geometry/frequencies.cpp`, whose two eigensolves are one

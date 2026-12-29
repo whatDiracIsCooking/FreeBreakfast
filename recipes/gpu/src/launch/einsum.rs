@@ -13,7 +13,9 @@ use crate::{FB_RECIPES_PERMUTE_MAX_RANK, fb_recipes_permute};
 
 /// `out = alpha · input + beta · out` element by element over a block, on
 /// `gpu`'s stream: the library's [`fb_recipes_permute`], one thread an
-/// element. `input`'s block is read in its own axis order, so a block
+/// element.
+///
+/// `input`'s block is read in its own axis order, so a block
 /// [`permuted`](Block::permuted) from the tensor it lies in is a
 /// transpose, and `out`'s is written in its own, so a block of a larger
 /// tensor is added into in place. At `beta` zero `out` is written and

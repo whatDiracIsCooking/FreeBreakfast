@@ -1,8 +1,10 @@
 //! The runtime's own kernel launches, each a safe call over a [`Stream`]
-//! and its slices: [`unpack_lower`], a packed lower triangle written out
+//! and its slices.
+//!
+//! [`unpack_lower`] is a packed lower triangle written out
 //! as its square, which [`upload_triangle`](crate::flow::upload_triangle)
 //! launches on each GPU and a caller holding a triangle on the device
-//! launches itself, and [`unpack_lower_batch`], a batch of them into a
+//! launches itself, and [`unpack_lower_batch`] a batch of them into a
 //! strided block, the CCSD dress phase's.
 
 use contracts::requires;
@@ -19,9 +21,11 @@ use crate::device::{
 mod tests;
 
 /// `full`, the `n × n` symmetric matrix, written from `packed`, its
-/// packed lower triangle (`(p, q)`, `q <= p`, at
+/// packed lower triangle, on `stream`.
+///
+/// `packed` holds `(p, q)`, `q <= p`, at
 /// [`lower_index`](fb_core::primitives::lower_index)`(p, q)`, as
-/// `fb-integrals-host`'s `*_into` write it), on `stream`: the device's
+/// `fb-integrals-host`'s `*_into` write it. This is the device's
 /// out-of-place [`fb_core::primitives::unpack_lower`], [`unpack_lower_batch`]
 /// of one triangle into the whole of `full`. `(i, j)` and `(j, i)` are the
 /// same bits, and every element of `full` is written and none read. An `n`
@@ -49,10 +53,12 @@ pub fn unpack_lower(
     unpack_lower_batch(stream, packed, full, (1, n), [n * n, n, 1], 0)
 }
 
-/// `m` packed lower triangles of symmetric `d × d` matrices, one after
-/// another in `packed`, written out on `stream` into the `m × d × d` block
-/// of `out` at `offset` whose strides are `(s_r, s_p, s_q)`, one
-/// [`fb_unpack_lower`] launch:
+/// `m` packed lower triangles of symmetric `d × d` matrices written out
+/// on `stream` into a strided `m × d × d` block of `out`.
+///
+/// The triangles lie one after
+/// another in `packed`; the block is at `offset` with the strides
+/// `(s_r, s_p, s_q)`, one [`fb_unpack_lower`] launch:
 ///
 /// ```text
 /// out[offset + r s_r + p s_p + q s_q] ← packed[r d (d + 1) / 2 + p′ (p′ + 1) / 2 + q′]

@@ -22,7 +22,9 @@ use crate::{GPU0, OP_N, OP_T, Product};
 
 /// The host stacks [`ResponseTenants::solve`] reads and fills, the
 /// caller's heap, each over every coordinate `x = 3 A + k`, the slowest
-/// index: the MO stacks S_po and F_po ([`ResponseTenants::stacks`]') and
+/// index.
+///
+/// They are the MO stacks S_po and F_po ([`ResponseTenants::stacks`]') and
 /// G_po, `n_ao n_occ` a coordinate; B, U and `B̃ = B + r`, `n_vir n_occ` a
 /// coordinate, `U^x_ai` at `a + n_vir i`; each column's true residual,
 /// the coordinates' then the moments' ([`columns`]); the moments' response

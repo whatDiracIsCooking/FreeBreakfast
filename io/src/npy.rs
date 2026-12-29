@@ -250,8 +250,9 @@ pub fn read_npy(path: &Path) -> Result<NpyArray> {
     parse_npy(&bytes)
 }
 
-/// The shape of the `.npy` file at `path`, read from its header alone: the
-/// payload is neither read nor checked against it, so a file this accepts
+/// The shape of the `.npy` file at `path`, read from its header alone.
+///
+/// The payload is neither read nor checked against it, so a file this accepts
 /// [`read_npy`] can still refuse for its length. For a check before the
 /// data is wanted, as a planner makes one.
 ///
@@ -283,7 +284,9 @@ pub fn read_npy_shape(path: &Path) -> Result<Vec<usize>> {
 }
 
 /// Read the `.npy` file at `path`, an array of `shape`, into `out`, in
-/// Fortran order: [`read_npy`] with no array of its own, for a reader
+/// Fortran order.
+///
+/// [`read_npy`] with no array of its own, for a reader
 /// whose buffer is already held (a step's pinned staging). The payload is
 /// streamed through a small stack buffer, a C-order one placed element by
 /// element at its column-major offset.
@@ -297,8 +300,9 @@ pub fn read_npy_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status {
     read_into(path, shape, out, true)
 }
 
-/// [`read_npy_into`] into `out` in C order, the last axis fastest: a
-/// C-order payload is copied as it is, a Fortran-order one placed element
+/// [`read_npy_into`] into `out` in C order, the last axis fastest.
+///
+/// A C-order payload is copied as it is, a Fortran-order one placed element
 /// by element at its row-major offset. The pair of [`write_npy_c`], for
 /// an array whose home is row-major (B's slab, `b.npy`). The same
 /// refusals.
@@ -307,7 +311,9 @@ pub fn read_npy_c_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status 
 }
 
 /// Read the `.npy` file at `path`, a square array of order `n`, into
-/// `out` as its packed lower triangle: element (p, q), `q <= p`, at
+/// `out` as its packed lower triangle.
+///
+/// Element (p, q), `q <= p`, is at
 /// `p (p + 1) / 2 + q`, row by row, the layout a step's pinned staging
 /// takes. The payload is streamed through a small stack buffer in the
 /// header's order, C or Fortran, each lower element placed as it passes
@@ -499,9 +505,11 @@ fn layouts_differ(shape: &[usize]) -> bool {
     !shape.contains(&0) && shape.iter().filter(|&&dim| dim > 1).count() > 1
 }
 
-/// The `.npy` header for a float64 array of `shape`: magic, version, length
+/// The `.npy` header for a float64 array of `shape`: `npy_header`.
+///
+/// Magic, version, length
 /// field and the padded dict, ending where the payload begins, on a
-/// multiple of 64 bytes: `npy_header`. [`npy_to_bytes`] is this followed by
+/// multiple of 64 bytes. [`npy_to_bytes`] is this followed by
 /// the payload, so a writer that streams the payload emits the same file.
 ///
 /// An overflowing element count, or a header past the 16-bit length field,
@@ -566,8 +574,9 @@ fn checked_header(shape: &[usize], len: usize, fortran: bool) -> Result<Vec<u8>>
 }
 
 /// Write `data`, an array of `shape` in Fortran order, to `path` as a
-/// `.npy` file: `write_npy`, the bytes [`npy_to_bytes`] would form. The
-/// data is borrowed, so a CPU node writes a row of its view with no copy
+/// `.npy` file: `write_npy`, the bytes [`npy_to_bytes`] would form.
+///
+/// The data is borrowed, so a CPU node writes a row of its view with no copy
 /// of it. The shape is checked against the data and the header formed
 /// first, so a malformed array leaves no file; the payload is then
 /// written through a buffer under a temporary name beside `path`,
@@ -581,7 +590,9 @@ pub fn write_npy(path: &Path, shape: &[usize], data: &[f64]) -> Status {
 
 /// [`write_npy`] of `data` in C order, the last axis fastest, its header
 /// `'fortran_order': False`: the bytes `np.save(path, a)` writes for a
-/// C-contiguous `a`. For an array whose home is row-major (B's slab,
+/// C-contiguous `a`.
+///
+/// For an array whose home is row-major (B's slab,
 /// `b.npy`), written as it is with no reordering; [`read_npy_c_into`]
 /// reads it back. The same refusals, and the same temporary name.
 pub fn write_npy_c(path: &Path, shape: &[usize], data: &[f64]) -> Status {

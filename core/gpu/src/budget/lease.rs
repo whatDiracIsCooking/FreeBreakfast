@@ -17,6 +17,7 @@ use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream
 
 /// A slice's place in a layout: `len` elements of `T` at a byte offset of
 /// the bytes the layout lays out, a step's region or an `Output`'s buffer.
+///
 /// Made by a [`Layout`]; taken by a lease's carve of scratch
 /// ([`Lease::device`], [`Lease::pinned`]) and borrowed by a buffer's carve
 /// of a tenant ([`DeviceBuf::tenant`](crate::budget::DeviceBuf::tenant),
@@ -114,6 +115,7 @@ pub(crate) struct LeaseRegion {
 
 /// A step's scratch for the length of one body, `compute` or `load`, or
 /// of its `write`: its region of each scratch pool.
+///
 /// It borrows from the ledger, and what it carves borrows from it, so
 /// nothing carved can be stored in an `Output`, which is `'static`:
 ///
@@ -337,7 +339,9 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceScratch<'_, T> {
 
 /// Scratch of a step's pinned region, live until the body ends: a
 /// host slice, and the host end of a copy, taken by value as a
-/// [`PinnedBuf`](crate::budget::PinnedBuf) is. A copy's `Pending` dropped
+/// [`PinnedBuf`](crate::budget::PinnedBuf) is.
+///
+/// A copy's `Pending` dropped
 /// unsynced leaks it at no cost: its bytes stay carved, so no scratch meets them,
 /// until the lease drops after the step-end sync.
 pub struct PinnedScratch<'a, T> {

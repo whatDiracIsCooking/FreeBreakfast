@@ -22,7 +22,9 @@ const GPU0: usize = 0;
 
 /// The Lagrangian's tenants of the caller's scratch on gpu0 at `n` AOs and
 /// `o` occupied orbitals, frozen and active: the one layout `mem_budget`
-/// declares and `run` carves ([`Lagrangian::run`]). On the device P⁰ in
+/// declares and `run` carves ([`Lagrangian::run`]).
+///
+/// On the device P⁰ in
 /// the MO basis, `C P⁰` (then `G C_occ` in its head), P⁰_AO, `G(P⁰_AO)`
 /// and `C_virᵀ G C_occ`; pinned, P⁰'s host end and the last three's.
 pub struct Lagrangian {

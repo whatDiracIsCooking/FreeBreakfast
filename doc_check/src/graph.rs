@@ -1,4 +1,6 @@
-//! The workspace's package graph, as the graph checks read it: `cargo
+//! The workspace's package graph, as the graph checks read it.
+//!
+//! `cargo
 //! metadata` run once per test binary ([`package_graph`]), the edges by
 //! name ([`Graph`], [`read_graph`]), each member's sources ([`Sources`]),
 //! and the path rules of `devtools/test.py` that give a crate the files
@@ -12,10 +14,12 @@ use guppy::graph::PackageGraph;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::OnceLock;
 
-/// The workspace's package graph, read with `guppy` through `cargo
+/// The workspace's package graph, read once per process and kept.
+///
+/// It is read with `guppy` through `cargo
 /// metadata` over `Cargo.toml` (so the manifests' own text) under
 /// `--locked`, as every cargo call of the gates is, so a check never
-/// rewrites `Cargo.lock`. Read once per process and kept.
+/// rewrites `Cargo.lock`.
 ///
 /// # Panics
 ///
@@ -275,7 +279,9 @@ pub fn rule_actions(test_py: &str) -> usize {
         .count()
 }
 
-/// The path rules `test_py` holds: in `affected_crates`, each
+/// The path rules `test_py` holds in its `affected_crates`.
+///
+/// A rule is each
 /// `if f == "<file>":` or `if NAME.match(f):` (or `elif`) followed by
 /// `f = "<member dir>"` or [`KERNELS_ACTION`], with each `NAME`'s
 /// `re.compile(r"...")` from the module's top level.

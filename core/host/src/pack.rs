@@ -113,7 +113,9 @@ pub fn closure(preds: &[Vec<usize>]) -> Vec<Reach> {
 }
 
 /// Mark the steps `holders`, which declare one lock, a manager's or a
-/// GPU's, as never running at once with each other. The step wrapper takes
+/// GPU's, as never running at once with each other.
+///
+/// The step wrapper takes
 /// a step's locks before its NaN fill and its body and releases them only
 /// after its step-end sync on every GPU it has streams on, so one holder's
 /// device work is finished before the next holder's begins, whichever

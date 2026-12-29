@@ -434,7 +434,9 @@ pub(crate) fn unpack_rdm1(
 
 /// The `k` symmetric-layout vectors `x`, `m (m + 1) / 2` each over one set
 /// of `n_strings = m` strings, unpacked into the `k` full-layout ones `y`,
-/// `m²` each, on `gpu`'s stream: element `(a, b)` of `y` is `x`'s triangle
+/// `m²` each, on `gpu`'s stream.
+///
+/// Element `(a, b)` of `y` is `x`'s triangle
 /// element of `(max, min)`, divided by √2 off the diagonal. Both blocks are
 /// columns side by side. The library's [`fb_ci_unpack`]. Enqueue-only.
 ///
@@ -472,7 +474,9 @@ pub fn unpack(
 
 /// The `k` full-layout vectors `x`, `m²` each over one set of
 /// `n_strings = m` strings, packed into the `k` symmetric-layout ones `y`,
-/// `m (m + 1) / 2` each, on `gpu`'s stream: element `(a, b)`, `a > b`, of
+/// `m (m + 1) / 2` each, on `gpu`'s stream.
+///
+/// Element `(a, b)`, `a > b`, of
 /// `y` is `(x(a, b) + x(b, a)) / √2`, and `(a, a)` is `x(a, a)`. [`unpack`]'s
 /// inverse on vectors symmetric under the swap of the two strings, and its
 /// adjoint, so any `x` goes to the packing of its symmetric part. The

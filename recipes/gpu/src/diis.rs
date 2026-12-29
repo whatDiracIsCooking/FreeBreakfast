@@ -1,5 +1,7 @@
 //! DIIS on the GPU: the cursor and ring an SCF loop extrapolates its Fock
-//! matrix over, and the solves over the ring's history. [`DiisRing`] holds
+//! matrix over, and the solves over the ring's history.
+//!
+//! [`DiisRing`] holds
 //! the pairs, [`Diis`] the cursor over them, and a solve is a function of
 //! the ring's Gram, not a type of its own: [`diis_solve`], the bordered
 //! coefficient solve, and [`ediis_solve`], the EDIIS solve and its blend

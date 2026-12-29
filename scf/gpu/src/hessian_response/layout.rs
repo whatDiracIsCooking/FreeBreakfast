@@ -20,7 +20,9 @@ use super::columns;
 use crate::{Cphf, GPU0, System};
 
 /// The response part's tenants of the step's scratch on gpu0, for batches
-/// of `atoms` atoms and CPHF blocks of `block` coordinates: the gradient
+/// of `atoms` atoms and CPHF blocks of `block` coordinates.
+///
+/// They are the gradient
 /// pass's records at the start of each kind (the derivative J/K's), then
 /// M¹, ε_o tiled, the moments' right-hand sides, a batch's AO stacks and
 /// MO blocks, a block's B and U, the pinned staging and the CPHF's system
@@ -289,7 +291,9 @@ impl ResponseSpans {
 }
 
 /// The response part's tenants carved from a lease for one body
-/// ([`ResponseSpans::carve`]), M¹ and the constants on the device: its
+/// ([`ResponseSpans::carve`]), M¹ and the constants on the device.
+///
+/// Its
 /// phases run in them, in order: [`ResponseTenants::stacks`],
 /// [`ResponseTenants::moments`] and [`ResponseTenants::solve`].
 pub struct ResponseTenants<'a> {

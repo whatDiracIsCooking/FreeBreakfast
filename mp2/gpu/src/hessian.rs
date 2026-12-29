@@ -1,15 +1,13 @@
 //! The DF-MP2 Hessian's amplitudes' and response parts' pieces
-//! (`docs/mp2_hessian.md`, "The first-order response", "The Hessian"):
-//! the orbitals' first-order response U^x over every pair
-//! ([`orbital_response`]), F̃^x's blocks ([`fock_block`]), the
-//! first-order Y ([`first_order_y`], [`carry_back`]), a coordinate's fit
-//! on gpu0 ([`fit_coordinate`]), the response phase over a batch of
-//! perturbations on every GPU ([`respond`], over each GPU's [`OnGpu`]),
-//! and two host contractions ([`dot`], [`dot_rows`]); and the
-//! amplitudes' part itself over them ([`amplitudes_part`]), its batch
-//! ([`Sizing`]), its layout ([`tenants`], [`Tenants`]), its inputs
-//! ([`Inputs`]) and host buffers ([`Buffers`]). The `fb-steps` steps
-//! `mp2_hessian_amplitudes` and `mp2_hessian_response` call them.
+//! (`docs/mp2_hessian.md`, "The first-order response", "The Hessian").
+//!
+//! The orbitals' first-order response U^x over every pair ([`orbital_response`]), F̃^x's blocks
+//! ([`fock_block`]), the first-order Y ([`first_order_y`], [`carry_back`]), a coordinate's fit on
+//! gpu0 ([`fit_coordinate`]), the response phase over a batch of perturbations on every GPU
+//! ([`respond`], over each GPU's [`OnGpu`]), and two host contractions ([`dot`], [`dot_rows`]); and
+//! the amplitudes' part itself over them ([`amplitudes_part`]), its batch ([`Sizing`]), its layout
+//! ([`tenants`], [`Tenants`]), its inputs ([`Inputs`]) and host buffers ([`Buffers`]). The
+//! `fb-steps` steps `mp2_hessian_amplitudes` and `mp2_hessian_response` call them.
 
 #![forbid(unsafe_code)]
 
@@ -53,10 +51,10 @@ pub fn shares_len(phase: &ResponsePhase, n_pert: usize) -> usize {
     n_pert * phase.blocks() * phase.shares_len()
 }
 
-/// U^x over every orbital pair into `u`, `n × n` column-major, from
-/// `hessian_response`'s stacks at coordinate `x` (the module's
-/// `docs/mp2_hessian.md`, "The first-order response"): `n_occ` occupied
-/// orbitals, `nf` of them frozen.
+/// U^x over every orbital pair into `u`, `n × n` column-major.
+///
+/// From `hessian_response`'s stacks at coordinate `x` (the module's `docs/mp2_hessian.md`, "The
+/// first-order response"): `n_occ` occupied orbitals, `nf` of them frozen.
 pub fn orbital_response(
     (n, o, nf): (usize, usize, usize),
     x: usize,
@@ -108,10 +106,10 @@ pub fn fock_block(
     }
 }
 
-/// The first-order Y of Γ^(x) `gx`, `n_aux n_act n_vir`, into `y`,
-/// `n_mo (n_act + n_vir)`: `Cᵀ Λ°` of `gx` against `C_vir`, then `Cᵀ Λᵛ`
-/// of it exchanged (into `exchanged`) against `C_act`, each an
-/// [`EriManager::lambda`] through `lambda`.
+/// The first-order Y of Γ^(x) `gx`, `n_aux n_act n_vir`, into `y`, `n_mo (n_act + n_vir)`.
+///
+/// `Cᵀ Λ°` of `gx` against `C_vir`, then `Cᵀ Λᵛ` of it exchanged (into `exchanged`) against
+/// `C_act`, each an [`EriManager::lambda`] through `lambda`.
 ///
 /// # Errors
 /// The manager's failure.
@@ -333,11 +331,11 @@ pub struct OnGpu<'a> {
     pub h_fock: Option<PinnedScratch<'a, f64>>,
 }
 
-/// The response phase of `k` perturbations on every GPU (the struct's
-/// step 3): their `B̃` in `b_x`, `k` of `n_aux n_act n_vir`, and F̃'s
-/// active then virtual blocks in `fock`, `k` of each; R into `gamma_x` and
-/// P^(x)_ij and P^(x)_ab added into `p_ij` and `p_ab`, `k` of each, from
-/// the blocks' shares in `shares`, its head the phase's.
+/// The response phase of `k` perturbations on every GPU (the struct's step 3).
+///
+/// Their `B̃` in `b_x`, `k` of `n_aux n_act n_vir`, and F̃'s active then virtual blocks in `fock`,
+/// `k` of each; R into `gamma_x` and P^(x)_ij and P^(x)_ab added into `p_ij` and `p_ab`, `k` of
+/// each, from the blocks' shares in `shares`, its head the phase's.
 ///
 /// # Errors
 /// The phase's or a copy's failure.
@@ -404,11 +402,11 @@ pub fn respond(
     Ok(())
 }
 
-/// The slices and device buffers the amplitudes' part reads: the SCF's
-/// C (host, `n × n` column-major) and ε, its C and D on gpu0, the metric
-/// on gpu0, `hessian_shell`'s M¹ store, `hessian_response`'s U, frozen-
-/// active block, whole stacks `[S, F, G]` and field `[U^F, μ, G(D^F)]`,
-/// the MP2 `B_ia` and Γ.
+/// The slices and device buffers the amplitudes' part reads.
+///
+/// The SCF's C (host, `n × n` column-major) and ε, its C and D on gpu0, the metric on gpu0,
+/// `hessian_shell`'s M¹ store, `hessian_response`'s U, frozen-active block, whole stacks `[S, F,
+/// G]` and field `[U^F, μ, G(D^F)]`, the MP2 `B_ia` and Γ.
 pub struct Inputs<'a> {
     /// C, `n × n` column-major.
     pub c: &'a [f64],
@@ -478,16 +476,15 @@ pub struct Buffers {
 }
 
 /// The DF-MP2 Hessian's amplitudes' part (`docs/mp2_hessian.md`, "The
-/// Hessian"), the `mp2_hessian_amplitudes` step's body: a batch of atoms
-/// at a time, `B^[x]`, the rotations, the rotated stack and F̃^x's blocks;
-/// the response phase on every GPU ([`respond`]); each coordinate's
-/// Γ^(x), its first-order Y ([`first_order_y`]), its fit
-/// ([`fit_coordinate`]) and its row; pass two over the batch; then the
-/// field's three components. `held` holds every GPU's lock and the
-/// manager's, `rings` each GPU's ring stream, gpu0 first; `scratch` is
-/// the lease [`tenants`] laid out on every GPU at `sizing`; `(nf, a, v)`
-/// the frozen, active and virtual orbitals; `pool` runs the host's metric
-/// terms. Into `out`.
+/// Hessian"), the `mp2_hessian_amplitudes` step's body.
+///
+/// A batch of atoms at a time, `B^[x]`, the rotations, the rotated stack and F̃^x's blocks; the
+/// response phase on every GPU ([`respond`]); each coordinate's Γ^(x), its first-order Y
+/// ([`first_order_y`]), its fit ([`fit_coordinate`]) and its row; pass two over the batch; then the
+/// field's three components. `held` holds every GPU's lock and the manager's, `rings` each GPU's
+/// ring stream, gpu0 first; `scratch` is the lease [`tenants`] laid out on every GPU at `sizing`;
+/// `(nf, a, v)` the frozen, active and virtual orbitals; `pool` runs the host's metric terms. Into
+/// `out`.
 ///
 /// # Errors
 /// The manager's, the phase's, a gemm's, a trsm's or a copy's failure;
@@ -1072,13 +1069,13 @@ impl Sizing {
 }
 
 /// The amplitudes' part's scratch on GPU `gpu`, one layout for a caller's
-/// `mem_budget` declaration and [`amplitudes_part`]'s carving: at the start of each kind pass two's,
-/// then on gpu0 the transform's records; then the phase's
-/// scratch and staging, the orbital energies and a batch's Fock blocks;
-/// and on gpu0 M¹, L, the tile and flag of its factorization, `c_Γ`, Z,
-/// U^x, `C U^x`, the first-order `B_ia` of a batch, whose room the fit
-/// takes once the batch's has come down, and the fit's product, `n_aux²`,
-/// with their host ends.
+/// `mem_budget` declaration and [`amplitudes_part`]'s carving.
+///
+/// At the start of each kind pass two's, then on gpu0 the transform's records; then the phase's
+/// scratch and staging, the orbital energies and a batch's Fock blocks; and on gpu0 M¹, L, the tile
+/// and flag of its factorization, `c_Γ`, Z, U^x, `C U^x`, the first-order `B_ia` of a batch, whose
+/// room the fit takes once the batch's has come down, and the fit's product, `n_aux²`, with their
+/// host ends.
 pub struct Tenants {
     /// Every device span.
     pub device: Layout,

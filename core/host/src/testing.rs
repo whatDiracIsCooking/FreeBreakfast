@@ -1,6 +1,8 @@
 //! What the crates' tests share: the seeded streams and the fills drawn
 //! from them, the comparers of a result against its reference, and the
-//! gates' fast switch. A test build alone: `cfg(test)` for this crate's
+//! gates' fast switch.
+//!
+//! A test build alone: `cfg(test)` for this crate's
 //! own tests, and the crate's `test-support` feature, which a dependent's
 //! dev-dependency turns on, for theirs. [`fd`] is the finite-difference
 //! references' Richardson ladder.

@@ -128,7 +128,9 @@ impl Plan {
 
 /// The bytes of scratch [`contract`] takes for the contraction `spec` over
 /// operands and a target laid out as `a`, `b` and `out`: what a caller
-/// declares, so its step's scratch holds it. Each of the three takes a
+/// declares, so its step's scratch holds it.
+///
+/// Each of the three takes a
 /// dense copy, in doubles, unless its block already lies dense in the
 /// gemm's order (`a`'s free indices then the contracted ones, the
 /// contracted ones then `b`'s free indices, and the target's free indices
@@ -167,8 +169,10 @@ pub fn most_bytes<'s>(
 }
 
 /// `out = alpha · Σ a·b + beta · out` for a pairwise contraction spelled as
-/// numpy's einsum spells it, `"kcld,ilcd->ki"`, on `gpu`'s stream: each
-/// index in exactly two of the three terms, in `a` and `out`, in `b` and
+/// numpy's einsum spells it, `"kcld,ilcd->ki"`, on `gpu`'s stream.
+///
+/// Each
+/// index is in exactly two of the three terms, in `a` and `out`, in `b` and
 /// `out`, or contracted over `a` and `b`; an empty output term is a
 /// scalar. Each operand and the target is a [`Block`] of its slice, a
 /// whole tensor or a block of a larger one, its letters naming the

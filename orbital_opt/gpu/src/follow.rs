@@ -1,8 +1,11 @@
 //! `[scf] follow_instability`: after convergence, the lowest eigenpairs of
-//! the closed shell's orbital Hessian at the converged orbitals, by the
+//! the closed shell's orbital Hessian at the converged orbitals, and the
+//! follow's record.
+//!
+//! The eigenpairs are found by the
 //! [`Davidson`] over `fb_scf::OrbitalHessian`'s product (the stability
-//! check's solve, inside the loop), and the follow's record (`fb-scf`'s
-//! crate doc's "`[scf] follow_instability`"). The line search along the
+//! check's solve, inside the loop); the record is `fb-scf`'s
+//! crate doc's "`[scf] follow_instability`". The line search along the
 //! eigenvector is `fb-scf`'s driver's, over GDM's rotation.
 //!
 //! [`Follower::lowest`] is the hook a second-order loop calls for the
@@ -28,7 +31,9 @@ use crate::GPU0;
 /// unstable after three is left, and the log says so.
 pub const MAX_FOLLOWS: usize = 3;
 
-/// `[scf] follow_instability`'s Davidson: the roots (the step asks for
+/// `[scf] follow_instability`'s Davidson, by its four settings.
+///
+/// The roots (the step asks for
 /// one, the lowest, whose eigenvector it follows), at most the rotations,
 /// `[scf.stability]`'s `tolerance` and `max_iterations` (its defaults with no
 /// table), and the Hessian product's pass width, the most left factors the
@@ -46,7 +51,9 @@ pub struct Follow {
     pub width: usize,
 }
 
-/// The follow's tenants of the loop's layout: on gpu0 the Davidson's and
+/// The follow's tenants of the loop's layout.
+///
+/// On gpu0 the Davidson's and
 /// the Ritz vectors; pinned, the eigenvalues' and the residuals' host
 /// ends; and the block's column indices. M's product and its diagonal are
 /// the loop's.
@@ -206,7 +213,9 @@ impl Follower<'_> {
 const START_UNITS: usize = 3;
 
 /// The Davidson's block over the orbital Hessian at `roots` reported pairs
-/// of an operator of order `vo`: [`davidson_start`]'s unit vectors, the
+/// of an operator of order `vo`.
+///
+/// It is [`davidson_start`]'s unit vectors, the
 /// roots and at least three, at most `vo`, and its all-pairs vector when
 /// they leave a pair out. The stability check's and the follow's layout.
 ///
@@ -222,9 +231,12 @@ pub fn davidson_block(vo: usize, roots: usize) -> usize {
 }
 
 /// The Davidson's start over the orbital Hessian at `roots` reported
-/// pairs: the indices of the smallest `gaps` `ε_a − ε_i`, the roots and at
-/// least three, ascending in value, the earlier index first among equals;
-/// and, when they leave a pair out, the scale that makes the all-pairs
+/// pairs: the indices of the smallest `gaps`, and the scale of the
+/// all-pairs vector when they leave a pair out.
+///
+/// The indices are those of the smallest `ε_a − ε_i`, the roots and at
+/// least three, ascending in value, the earlier index first among equals.
+/// The scale is the one that makes the all-pairs
 /// vector, `inverse` (the preconditioner `(ε_a − ε_i)⁻¹`) off those
 /// indices, unit norm. That vector is nonzero on every pair, so it
 /// overlaps every symmetry block of the Hessian: the unit vectors of the

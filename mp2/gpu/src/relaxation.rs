@@ -78,7 +78,9 @@ pub fn x_without_z(
 
 /// The relaxed density P in the MO basis into `into`, `n × n` column-major
 /// at `n` AOs and `o` occupied orbitals, frozen and active, `v = n − o`
-/// virtual: P⁰'s occupied block `p_occupied` (`o × o`), its virtual one
+/// virtual.
+///
+/// It is P⁰'s occupied block `p_occupied` (`o × o`), its virtual one
 /// `p_ab` (`v × v`), and `z` (`v × o`) in the two occupied-virtual blocks
 /// between them, symmetric.
 #[debug_requires(le!(o, n), "no more occupied orbitals than AOs")]

@@ -1,6 +1,8 @@
 //! The small dense linear algebra a method does on the host, over
 //! column-major `f64` slices: the cyclic Jacobi eigensolver and the order of
-//! its eigenvalues, a product and a pivoted solve. Each is for matrices of a
+//! its eigenvalues, a product and a pivoted solve.
+//!
+//! Each is for matrices of a
 //! few tens of rows, a projected problem or a coupling between roots, where
 //! a device call would cost more than the work; a product of the
 //! orbital space belongs on the device.
@@ -22,7 +24,9 @@ pub fn ascending(a: &[f64], n: usize) -> Vec<usize> {
 }
 
 /// The eigendecomposition of the symmetric `n × n` `a` in place by cyclic
-/// Jacobi, to round-off: its diagonal the eigenvalues, unordered, and
+/// Jacobi, to round-off.
+///
+/// On return its diagonal holds the eigenvalues, unordered, and
 /// `vectors`' column j the eigenvector of `a[j + n j]`. Its rotations
 /// are `fb-stamps`' atomic SCF's.
 ///

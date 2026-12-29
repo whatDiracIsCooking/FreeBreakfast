@@ -21,7 +21,9 @@ const GPU0: usize = 0;
 
 /// The three-center term's tenants of the caller's step scratch at `n`
 /// AOs, the one layout `mem_budget` declares and [`DfGradient::run`]
-/// carves: at the start of each kind on every GPU the fit's and pass
+/// carves.
+///
+/// At the start of each kind on every GPU lie the fit's and pass
 /// two's scratch ([`EriManager::three_center_scratch`] past
 /// [`EriManager::fit_scratch`]), then on gpu0 alone D̄ in the MO basis,
 /// `C D̄`, unless the caller lends it, and D_rel on the device and D̄'s

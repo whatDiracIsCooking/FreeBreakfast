@@ -1,5 +1,7 @@
 //! `core::budget`: the step layer's memory budget (`docs/memory.md`,
-//! "The budget"). The ledger of caps and counters, the [`Budget`] handle a
+//! "The budget").
+//!
+//! The ledger of caps and counters, the [`Budget`] handle a
 //! step's `mem_budget` allocates through, the buffers it hands back, and
 //! step scratch: declared per step, packed by finish
 //! ([`Ledger::finish`]), lent to its body as a [`Lease`].
@@ -186,9 +188,10 @@ impl Cap {
 }
 
 /// The device margin of a defaulted cap: the larger of 4 GiB and 5% of
-/// the gpu's total memory. It covers what the budget does not count, the
-/// kernels' stack the largest of it (`docs/memory.md`, "Caps and
-/// margins").
+/// the gpu's total memory.
+///
+/// It covers what the budget does not count, the kernels' stack the
+/// largest of it (`docs/memory.md`, "Caps and margins").
 #[must_use]
 pub fn device_margin(total: u64) -> u64 {
     (4 << 30).max(total / 20)
@@ -252,10 +255,11 @@ impl Caps {
 }
 
 /// The least bytes the planned readers of a step need of it, the
-/// planner's fold of their [`Step::demands`](crate::flow::Step::demands):
-/// the largest device bytes and the largest pinned bytes over the readers,
-/// each with the name of the reader that set it, `None` where no reader
-/// declared any. The producer reads it from its [`Budget::demand`].
+/// planner's fold of their [`Step::demands`](crate::flow::Step::demands).
+///
+/// It holds the largest device bytes and the largest pinned bytes over the
+/// readers, each with the name of the reader that set it, `None` where no
+/// reader declared any. The producer reads it from its [`Budget::demand`].
 ///
 /// ```
 /// use fb_core_gpu::budget::Demand;
@@ -301,7 +305,9 @@ pub enum ManagerId {
 }
 
 /// A lock, in the one global rank: every manager first, by its id, then
-/// the GPUs by index. `Ord` is derived in that order, and the wrapper takes
+/// the GPUs by index.
+///
+/// `Ord` is derived in that order, and the wrapper takes
 /// a step's declared set ascending, so no step holds a higher lock while it
 /// waits for a lower one.
 ///

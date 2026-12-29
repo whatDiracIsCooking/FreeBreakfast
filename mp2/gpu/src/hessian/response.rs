@@ -26,7 +26,9 @@ const GPU0: usize = 0;
 /// The field's components.
 const DIPOLE: usize = 3;
 
-/// What the response part reads: the orbital energies, C, D and S on
+/// What the response part reads.
+///
+/// The orbital energies, C, D and S on
 /// gpu0, `hessian_shell`'s M¹ store, `hessian_response`'s U, frozen-
 /// active block, whole stacks `[S, F, G]` and field `[U^F, μ, G(D^F)]`,
 /// the MP2 Γ, `mp2_response`'s P (MO), W (AO) and G(P) (AO), and the
@@ -90,7 +92,9 @@ pub struct ResponseBuffers {
 }
 
 /// The DF-MP2 Hessian's response part (`docs/mp2_hessian.md`, "The
-/// Hessian"), the `mp2_hessian_response` step's body: on gpu0 `L⁻ᵀ Γ`,
+/// Hessian"), the `mp2_hessian_response` step's body.
+///
+/// On gpu0 `L⁻ᵀ Γ`,
 /// M¹, `R = ½ C P` and D̄, W, P and G(P) in the MO basis; Zns^x, the
 /// store of Γ against the derivative integrals; `G^[x](P)`, one
 /// derivative J/K at P; each perturbation's U^x and its four products;
@@ -505,7 +509,9 @@ fn element(
 }
 
 /// The response part's scratch on gpu0, one layout for a caller's
-/// `mem_budget` declaration and [`response_part`]'s carving: `lambda_derivative`'s records at the start of
+/// `mem_budget` declaration and [`response_part`]'s carving.
+///
+/// `lambda_derivative`'s records lie at the start of
 /// each kind ([`EriManager::gradient_scratch`]), then the fit's
 /// ([`EriManager::fit_scratch`]) and the derivative J/K's
 /// ([`EriManager::transform_derivative_scratch`]); then M¹, `R = ½ C P`, `S C`, four

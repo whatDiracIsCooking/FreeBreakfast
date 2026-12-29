@@ -1,5 +1,7 @@
 //! `tools/atomic_cd`: acCD's auxiliary (density-fitting) shells for an
-//! element from its orbital shells, the uncontracted selection (Lehtola,
+//! element from its orbital shells.
+//!
+//! The uncontracted selection (Lehtola,
 //! J. Chem. Theory Comput. 17, 6886 (2021), Sec. 3) and its SVD contraction
 //! against the atom's own orbital products (Lehtola, J. Chem. Theory
 //! Comput. 19, 6242 (2023), after Kállay's natural auxiliary functions).
@@ -97,7 +99,9 @@ pub const PRIMITIVE_CANDIDATE_THRESHOLD: f64 = 1e-6;
 pub const CONTRACTION_THRESHOLD: f64 = 1e-6;
 
 /// The highest target l when no `max_l` is given, l = 8: the energy
-/// kernels' aux ceiling, `FB_THREE_CENTER_AUX_MAX_MOMENTUM`, read from
+/// kernels' aux ceiling, `FB_THREE_CENTER_AUX_MAX_MOMENTUM`.
+///
+/// It is read from
 /// `integrals/kernels/eri/density_fitting/three_center/three_center.h` as
 /// this crate compiles, since a crate that links nothing cannot take it from
 /// `fb-integrals-sys`. Every set within it serves the energy, and the
@@ -150,7 +154,9 @@ const METRIC_RCOND: f64 = 1e-14;
 
 /// The uncontracted acCD auxiliary shells of element `z` with orbital
 /// `shells` (one element's, as [`fb_basis::BasisStamp::shells_for`] gives
-/// them): per target l ascending, the pivots of that l's candidate metric at
+/// them).
+///
+/// Per target l ascending, they are the pivots of that l's candidate metric at
 /// `primitive_candidate_threshold`, each a one-primitive shell of coefficient
 /// 1 over the normalized primitive, as a basis file's coefficients are,
 /// tightest first.
@@ -186,7 +192,9 @@ pub fn uncontracted_shells(
 }
 
 /// The contracted acCD auxiliary shells of element `z` with orbital
-/// `shells`: [`uncontracted_shells`]' pivots at
+/// `shells`.
+///
+/// They are [`uncontracted_shells`]' pivots at
 /// `primitive_candidate_threshold`, `max_l` (default `2 l_obs` capped at
 /// [`MAX_L`]) and `prune_l`, then per l one
 /// general contraction over that l's pivots (module doc), one shell per
@@ -239,7 +247,9 @@ pub fn contracted_shells(
 
 /// The Coulomb norm `√(δᵀ V δ)` of the difference `δ` of two contracted
 /// functions over the same normalized primitives, `V` their unit-diagonal
-/// metric (module doc): the norm in which each of [`contracted_shells`]'
+/// metric (module doc).
+///
+/// It is the norm in which each of [`contracted_shells`]'
 /// functions is a unit vector, and the one an acCD set is held to, since
 /// its ill-conditioned contraction can move a coefficient by more than the
 /// function moves. The exponents are `theirs`'.

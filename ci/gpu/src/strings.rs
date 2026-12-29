@@ -1,8 +1,9 @@
-//! The occupation strings of one spin for a determinant CI: every way of
-//! putting N electrons in n orbitals a restricted active space allows,
-//! their addresses, what `a†_p a_q` does to each, and the determinant
-//! space over two such sets. The port of `cpp-final:src/ci/strings`,
-//! generalised to the restricted space of `docs/rasscf.md`, "The space".
+//! The occupation strings of one spin for a determinant CI: every way of putting N electrons
+//! in n orbitals a restricted active space allows.
+//!
+//! With them their addresses, what `a†_p a_q` does to each, and the determinant space over two such
+//! sets. The port of `cpp-final:src/ci/strings`, generalised to the restricted space of
+//! `docs/rasscf.md`, "The space".
 //!
 //! [`StringSet`] is the host's, over plain integers: the strings, their
 //! classes, their addressing and their replacement lists. [`Space`] is the
@@ -678,11 +679,12 @@ pub(crate) const MAX_CLASSES: usize = 256;
 const BLOCK_WORDS: usize = 5;
 
 /// A [`StringSet`]'s strings and lists on one GPU, the one copy every
-/// GPU consumer of the set reads in place: one buffer, the
-/// [`count`](StringSet::count) strings, then every link as its
-/// [`word`](Replacement::word), by address then list order, then each
-/// string's class as one byte, eight a word, then the tables of a
-/// [`Space`] over the set as its α set (`docs/rasscf.md`, "The space").
+/// GPU consumer of the set reads in place.
+///
+/// It is one buffer: the [`count`](StringSet::count) strings, then every link as its
+/// [`word`](Replacement::word), by address then list order, then each string's class as one byte,
+/// eight a word, then the tables of a [`Space`] over the set as its α set (`docs/rasscf.md`, "The
+/// space").
 ///
 /// The tables are the block table of the space and of its extended space,
 /// five `int32_t` a block (its first element, its α class's first string
@@ -996,10 +998,10 @@ fn put_i32(words: &mut [u64], at: usize, value: i32) {
     *word = (*word & !(0xffff_ffff_u64 << shift)) | (u64::from(value.cast_unsigned()) << shift);
 }
 
-/// A space's strings on gpu0 as tenants of a step's scratch: the α set's
-/// device copy, and the β's unless the step shares the α copy for both
-/// (`N_α = N_β`), each with its staging, one layout for `mem_budget`'s
-/// declaration and the body's carving.
+/// A space's strings on gpu0 as tenants of a step's scratch.
+///
+/// They are the α set's device copy, and the β's unless the step shares the α copy for both (`N_α =
+/// N_β`), each with its staging, one layout for `mem_budget`'s declaration and the body's carving.
 pub struct StringSpans {
     device: (Span<u64>, Option<Span<u64>>),
     staging: (Span<u64>, Option<Span<u64>>),

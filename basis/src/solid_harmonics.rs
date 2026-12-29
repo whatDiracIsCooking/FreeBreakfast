@@ -26,7 +26,9 @@ pub struct HarmonicTerm {
 }
 
 /// The real solid harmonics of one angular momentum as an integral loop
-/// reads them: the Cartesian powers, and the Cartesian-to-spherical block
+/// reads them.
+///
+/// They are the Cartesian powers, and the Cartesian-to-spherical block
 /// with the shell's scale folded in, [`solid_harmonic_block`] times
 /// `sqrt((2l-1)!!)` as [`crate::spherical_transform_matrix`] scales it, by
 /// its nonzeros.
@@ -143,8 +145,11 @@ impl SolidHarmonics {
     }
 }
 
-/// `Uaᵀ block Ub`: a Cartesian shell block, `ncart_a` rows by `ncart_b`
-/// columns at `ia * ncart_b + ib`, carried to the spherical functions,
+/// `Uaᵀ block Ub`: a Cartesian shell block carried to the spherical
+/// functions.
+///
+/// `block` is `ncart_a` rows by `ncart_b`
+/// columns at `ia * ncart_b + ib`, and the result
 /// `nsph_a` rows by `nsph_b` columns at `ia * nsph_b + ib`. `Ua` and `Ub`
 /// are the two shells' scaled blocks, dense: the textbook route the host
 /// integral crates keep to check their direct ones against.

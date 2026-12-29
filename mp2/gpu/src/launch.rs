@@ -17,7 +17,9 @@ use crate::{
 
 /// The MP2 pair energies of one block pair of occupied orbitals, on
 /// `gpu`'s stream: the library's [`fb_mp2_pair_energies`], one block of
-/// threads a pair. For each occupied i of the `ni` from `i0` and j of the
+/// threads a pair.
+///
+/// For each occupied i of the `ni` from `i0` and j of the
 /// `nj` from `j0`, with `T_ab = (ia|jb)` the pair's `n_vir × n_vir` tile
 /// of `v`,
 ///
@@ -103,7 +105,9 @@ pub fn pair_energies(
 
 /// A block pair of a row of `(ia|jb)` turned in place into `T̃ = 2 t − tᵀ`,
 /// `t = (ia|jb) / Δ`, on `gpu`'s stream: the library's
-/// [`fb_mp2_amplitudes`], one block of threads a tile. For each occupied i
+/// [`fb_mp2_amplitudes`], one block of threads a tile.
+///
+/// For each occupied i
 /// of the `ni` from `i0` and j of the `nj` from `j0`, with `T_ab` the
 /// pair's `n_vir × n_vir` tile of `row`,
 ///
@@ -175,7 +179,9 @@ pub fn amplitudes(
 
 /// A block pair of a row of tiles turned in place into a combination of
 /// each tile and its transpose, on `gpu`'s stream: the library's
-/// [`fb_mp2_combine_tiles`], by the kernel [`amplitudes`] launches. With
+/// [`fb_mp2_combine_tiles`], by the kernel [`amplitudes`] launches.
+///
+/// With
 /// `(direct, exchange)` the two weights, for each occupied i of the `ni`
 /// from `i0` and j of the `nj` from `j0`, over the pair's tile `T_ab` of
 /// `row`,
@@ -256,7 +262,9 @@ pub fn combine_tiles<E: DeviceSlice<f64>>(
 
 /// `n_tiles` tiles of `T̃ = 2 t − tᵀ` turned in place into the unrelaxed
 /// density's factors, on `gpu`'s stream: the library's
-/// [`fb_mp2_density_factors`], one block of threads a tile. With
+/// [`fb_mp2_density_factors`], one block of threads a tile.
+///
+/// With
 /// `c = √3 / 6`, over the `n_vir` virtuals a and b of each tile,
 ///
 /// ```text

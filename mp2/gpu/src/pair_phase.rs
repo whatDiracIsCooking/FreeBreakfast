@@ -465,7 +465,9 @@ impl PairPhase {
 
 /// `E_os` and `E_ss`, in that order, hartree, from the pair energies
 /// [`PairPhase::run`] left, read back to the host, or every GPU's as
-/// [`PairPhase::gather`] laid them out: `pairs` is
+/// [`PairPhase::gather`] laid them out.
+///
+/// `pairs` is
 /// `n_occ × n_occ × 2`, and each spin part is added over `i ≥ j` in one
 /// fixed order, j ascending and i ascending within it, an off-diagonal
 /// pair counted twice. The elements above the diagonal are not read.

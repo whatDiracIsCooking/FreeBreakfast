@@ -1,5 +1,7 @@
 //! `core::testing`: what a dependent's device tests build their cases on,
-//! a test build's alone (feature `test-support`): a real ledger over the
+//! a test build's alone (feature `test-support`).
+//!
+//! It holds a real ledger over the
 //! devices a case names, and a host slice's round trip through the device
 //! on a stream of the test's own, whole or at an offset through a staging
 //! buffer the caller keeps. A test reads its result back on the host, so

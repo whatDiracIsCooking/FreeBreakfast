@@ -1,5 +1,7 @@
 //! The value checks: [`le!`](crate::le), [`lt!`](crate::lt),
-//! [`eq!`](crate::eq) and [`fits_i32!`](crate::fits_i32), comparisons a
+//! [`eq!`](crate::eq) and [`fits_i32!`](crate::fits_i32).
+//!
+//! They are the comparisons a
 //! contract's condition is written with so that a tripped contract's panic
 //! carries its operands' values (`docs/testing.md`, "Contracts are part of
 //! the spec").
@@ -178,6 +180,7 @@ macro_rules! eq {
 
 /// Whether an integer, or an `Option` of one, fits an `i32`, its operand
 /// stored for the panic hook when it does not ([`check`](crate::log::check)).
+///
 /// `None` does not fit, so a recomputed extent is written with checked
 /// arithmetic, `fits_i32!(n.checked_mul(n))`, and never wraps to a value
 /// that does. Evaluated once.

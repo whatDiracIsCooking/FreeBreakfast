@@ -21,7 +21,9 @@ fn tuples((nc, nv): (usize, usize), (b0, b1): (usize, usize)) -> usize {
 }
 
 /// The doubles of [`finish`]'s partials over a batch of `nb` virtual
-/// orbitals of `(nc, nv)`: [`fb_ci_srsi_finish_workspace_bytes`], a row of
+/// orbitals of `(nc, nv)`: [`fb_ci_srsi_finish_workspace_bytes`].
+///
+/// A row of
 /// [`FINISH_FIELDS`] a block the launch picks. Pure in its counts, so a
 /// plan asks it with no device; 0 for a count past a 32-bit int.
 #[must_use]
@@ -35,7 +37,9 @@ pub fn finish_workspace_len((nc, nv): (usize, usize), nb: usize) -> usize {
 
 /// The batch `[b0, b1)`'s finish over `y`, its direct then exchange rows
 /// at `λ = lambda`, into `out`'s [`FINISH_FIELDS`] doubles
-/// ([`fb_ci_srsi_finish`]): with `dead`, a mode at round-off of its tuple is
+/// ([`fb_ci_srsi_finish`]).
+///
+/// With `dead`, a mode at round-off of its tuple is
 /// skipped. Enqueue-only.
 ///
 /// # Errors
@@ -101,8 +105,10 @@ pub fn finish(
 }
 
 /// The batch `[b0, b1)`'s seed-free terms over `y` and the `nbra` bras'
-/// rows `ys` at `λ = lambda` ([`fb_ci_srsi_terms`]): `a_terms`, `y_terms`,
-/// `w` and `delta` written, the bars and the couplings added onto `sums`,
+/// rows `ys` at `λ = lambda` ([`fb_ci_srsi_terms`]).
+///
+/// `a_terms`, `y_terms`,
+/// `w` and `delta` are written, the bars and the couplings added onto `sums`,
 /// [`sums_len`] doubles, through `dots`, [`dots_len`]'s. Enqueue-only.
 ///
 /// # Errors

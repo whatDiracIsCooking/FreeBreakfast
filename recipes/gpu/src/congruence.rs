@@ -70,9 +70,12 @@ pub fn congruence(
     )
 }
 
-/// [`congruence`] of each of `batch` matrices `A_i`, the `i`-th
-/// `i · stride` elements past `a`'s first, against the one pair of
-/// factors: `out_i`, `m × n`, the `i`-th of `out`'s stack at `m n` apart,
+/// [`congruence`] of each of `batch` matrices `A_i` against the one pair
+/// of factors.
+///
+/// `A_i` is the `i`-th,
+/// `i · stride` elements past `a`'s first, and `out_i`, `m × n`, the `i`-th
+/// of `out`'s stack at `m n` apart,
 /// through `half`'s first `batch p n`. One strided-batched gemm takes
 /// every half, and one gemm of `n · batch` columns every `out_i`.
 ///

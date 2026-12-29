@@ -13,7 +13,9 @@ use fb_orbital_opt::follow::FollowSpans;
 use fb_orbital_opt::gdm::GdmSpans;
 use fb_orbital_opt::trah::TrahSpans;
 
-/// The loop's one layout on gpu0, and its pinned ends ([`layout`]). The
+/// The loop's one layout on gpu0, and its pinned ends ([`layout`]).
+///
+/// The
 /// pinned layout opens with the caller's bytes (`staged`), then what gpu0
 /// uploads from, an open shell's identity; the rest is the host's reads.
 pub struct ScfLayout {
@@ -85,7 +87,9 @@ pub(crate) struct EnergySpans {
 }
 
 /// The layout at `n` AOs and the occupations `(n_alpha, n_beta)` under
-/// `options`: a DIIS ring of `[scf] diis_history`, with EDIIS its energy
+/// `options`.
+///
+/// It holds a DIIS ring of `[scf] diis_history`, with EDIIS its energy
 /// half (an open shell's both spins' densities and Fock matrices), syevd's
 /// work buffer for every eigensolve of the loop, at `n` and, for an open
 /// shell, at its `n_alpha - n_beta` singly occupied orbitals, each order's

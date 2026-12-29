@@ -174,7 +174,9 @@ pub(crate) mod live {
 
     /// The budget's live bytes now, process wide: on the physical device
     /// `device`, or with `None` on the host (heap buffers, pinned buffers
-    /// and a host-backed plan's alike), for the leak cases
+    /// and a host-backed plan's alike).
+    ///
+    /// For the leak cases
     /// (`docs/testing.md`, "The steps' tests"), in a test build alone, like
     /// the fault seam. Counted as each buffer is made and dropped, so a run
     /// torn down leaves what it found, and a buffer leaked (`mem::forget`,

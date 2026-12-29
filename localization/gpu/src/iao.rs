@@ -1,6 +1,8 @@
 //! The intrinsic atomic orbitals of `mode = "ibo"` (Knizia, J. Chem.
 //! Theory Comput. 9, 4834 (2013), Appendix C), the port of
-//! `cpp-final:src/localization/ibo`: a minimal basis, one function per
+//! `cpp-final:src/localization/ibo`.
+//!
+//! They are a minimal basis, one function per
 //! MINAO function, polarized by the molecule just enough to span its
 //! occupied orbitals exactly. With `S1` the basis's overlap, `S2` MINAO's,
 //! `S12` the one between them and `C` every occupied column (both blocks
@@ -260,7 +262,9 @@ impl Eigen<'_> {
 }
 
 /// The IAOs of the `k` occupied columns `c` (`n × k`), `n × m`, and
-/// `C_IAO = IAOᵀ S c` (`m × k`), returned in that order, on gpu0's stream: the module
+/// `C_IAO = IAOᵀ S c` (`m × k`), returned in that order, on gpu0's stream.
+///
+/// The module
 /// doc's construction over the overlap `s` and the orthogonalizer's `x`,
 /// MINAO's overlap on `pool`, each inverse root's eigenvalues through
 /// `inverse_sqrt`.

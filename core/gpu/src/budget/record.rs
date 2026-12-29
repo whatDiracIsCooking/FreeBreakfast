@@ -11,9 +11,11 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-/// One allocation inside a watched body or `write` past this many bytes,
-/// 1 MiB, is large host data, which belongs in a `HeapBuf` on the bus:
-/// small host scratch, a `Vec` that lives within a body, stays under it.
+/// The size, 1 MiB, past which one allocation inside a watched body or
+/// `write` is large host data.
+///
+/// Large host data belongs in a `HeapBuf` on the bus: small host scratch,
+/// a `Vec` that lives within a body, stays under the threshold.
 pub const RECORD_THRESHOLD: usize = 1 << 20;
 
 /// Whether any allocation came through the record: a binary that does
@@ -49,7 +51,9 @@ thread_local! {
 }
 
 /// The allocation record: the system allocator, with each allocation's
-/// size noted. It records and never panics, since unwinding out of a
+/// size noted.
+///
+/// It records and never panics, since unwinding out of a
 /// global allocator is undefined behaviour, and it sees Rust's heap
 /// alone, not a C library's `malloc`. Installed by a binary:
 ///

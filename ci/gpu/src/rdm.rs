@@ -1,6 +1,8 @@
 //! The spin-summed 1- and 2-RDMs of CI vectors on the device, in PySCF's
 //! `make_rdm12` convention (`docs/casscf.md`, "Orbitals, pairs and
-//! conventions"): the state average of a block of vectors at given weights,
+//! conventions").
+//!
+//! They are the state average of a block of vectors at given weights,
 //! and the transition RDMs between two. The port of `cpp-final:src/ci/rdm`.
 //!
 //! ```text
@@ -203,9 +205,12 @@ fn add_gamma(
 }
 
 /// The doubles of step scratch [`rdm12`], [`trans_rdm1`] and
-/// [`trans_rdm12`] take over `n` orbitals and D's `rows`: a vector's,
+/// [`trans_rdm12`] take over `n` orbitals and D's `rows`.
+///
+/// `rows` is a vector's,
 /// `Sigma::dim` in the call's layout, or over a restricted space its
-/// extended space's dimension (`DeviceStringSet::dimensions`' second). M,
+/// extended space's dimension (`DeviceStringSet::dimensions`' second). The
+/// scratch is M,
 /// `n⁴`, and at most 64 MiB of D, one chunk or the transition pair's two
 /// (more only when a vector's whole D is under it).
 #[must_use]
@@ -215,9 +220,11 @@ pub fn scratch_len(n: usize, rows: usize) -> usize {
 }
 
 /// γ into `gamma` and Γ into `gamma2` of the `weights.len()` vectors of
-/// `vectors`, each `rows` long in `layout` and side by side, root r at
-/// `[r rows, (r + 1) rows)`, at `weights`, on `gpu`'s stream with its BLAS
-/// (the module's conventions): per root of nonzero weight and chunk, the
+/// `vectors` at `weights`, on `gpu`'s stream with its BLAS
+/// (the module's conventions).
+///
+/// Each vector is `rows` long in `layout` and they lie side by side, root r at
+/// `[r rows, (r + 1) rows)`. Per root of nonzero weight and chunk, the
 /// library's [`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d), the syrk
 /// and the gemv, then [`fb_ci_rdm_assemble`](crate::fb_ci_rdm_assemble).
 /// A single state is `weights = [1.0]`; for γ and Γ to be RDMs the vectors
@@ -341,7 +348,9 @@ pub fn rdm12(
 
 /// The transition 1-RDM γ^IJ_pq = ⟨bra|E_pq|ket⟩ into `gamma`, `n × n`
 /// row-major, of the two vectors `bra` and `ket` in `layout`, on `gpu`'s
-/// stream with its BLAS (the module's conventions): per chunk,
+/// stream with its BLAS (the module's conventions).
+///
+/// Per chunk,
 /// [`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d) of the bra's D and
 /// `γ += Dᵀ ket` by a gemv. Not symmetric: γ^JI = γ^IJᵀ,
 /// and γ^IJ is the transpose of PySCF's `trans_rdm1(bra, ket)`.
@@ -399,10 +408,12 @@ pub fn trans_rdm1(
     )
 }
 
-/// The symmetrized transition RDMs of `bra` and `ket` in `layout`,
-/// `γ = ½ (⟨bra|E_tu|ket⟩ + ⟨ket|E_tu|bra⟩)` into `gamma` and Γ alike into
-/// `gamma2`, in [`rdm12`]'s convention and order, on `gpu`'s stream with
-/// its BLAS (the module's conventions): per chunk,
+/// The symmetrized transition RDMs of `bra` and `ket` in `layout`, into
+/// `gamma` and `gamma2`, on `gpu`'s stream with
+/// its BLAS (the module's conventions).
+///
+/// `γ = ½ (⟨bra|E_tu|ket⟩ + ⟨ket|E_tu|bra⟩)` goes into `gamma` and Γ alike into
+/// `gamma2`, in [`rdm12`]'s convention and order. Per chunk,
 /// [`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d) of both vectors' D,
 /// `M += ½ (D_braᵀ D_ket + D_ketᵀ D_bra)` by a syr2k and
 /// `γ += ½ (D_braᵀ ket + D_ketᵀ bra)` by two gemvs, then

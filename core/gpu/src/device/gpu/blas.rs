@@ -8,10 +8,12 @@ use wwr_sys::{wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
 use crate::device::gpu::{GpuResources, OP_N, OP_T, blas_status, check_matrix, extent, order};
 use crate::device::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, write_address};
 
-/// The elements [`GpuResources::gemm`], [`GpuResources::gemm_strided_batched`],
+/// The element types the BLAS calls of [`GpuResources`] take: `f64`, the
+/// library's `d` routines, and `f32`, its `s` ones.
+///
+/// The calls are [`GpuResources::gemm`], [`GpuResources::gemm_strided_batched`],
 /// [`GpuResources::gemv`], [`GpuResources::symv`], [`GpuResources::symm`],
-/// [`GpuResources::syrk`] and [`GpuResources::syr2k`] take: `f64`, the
-/// library's `d` routines, and `f32`, its `s` ones. Sealed: each is a
+/// [`GpuResources::syrk`] and [`GpuResources::syr2k`]. Sealed: each is a
 /// routine family of the library, and no other element has one.
 pub trait Blas: sealed::Routines {}
 

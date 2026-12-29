@@ -19,7 +19,9 @@ use fb_core_gpu::scope;
 use crate::{amplitudes, density_factors, pair_energies};
 
 /// The density phase of a closed-shell DF-MP2 gradient on one GPU, cut
-/// from the device bytes its caller grants: the amplitude half of the
+/// from the device bytes its caller grants.
+///
+/// It is the amplitude half of the
 /// gradient, what `(ia|jb)` leaves behind besides the pair energies
 /// (`docs/mp2_gradient.md`, "The amplitudes and the densities"). With
 /// `t = (ia|jb) / Δ` and `T̃_ij^ab = 2 t_ij^ab − t_ij^ba`,

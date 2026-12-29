@@ -1,5 +1,7 @@
 //! The symmetric matrix functions over the guard's eigensolver, on gpu0's
-//! stream: the inverse square root `M^(-1/2)` with the [`Cut`] an
+//! stream.
+//!
+//! They are the inverse square root `M^(-1/2)` with the [`Cut`] an
 //! argument, Löwdin's orthonormalization `B (Bᵀ S B)^(-1/2)`, and the
 //! generalized eigenproblem `F C = S C ε` reduced by an `X` with
 //! `Xᵀ S X = 1`. Each is one `syevd`, the [`inverse_sqrt`] map of its
@@ -36,7 +38,9 @@ pub enum Cut {
     Drop(f64),
 }
 
-/// The tenants of gpu0's step scratch at order `n`: on the device the
+/// The tenants of gpu0's step scratch at order `n`.
+///
+/// On the device the
 /// eigenvectors, the eigenvalues, the scaled copy, syevd's work and its
 /// flag; pinned, the flag's host end, and under [`Cut::Drop`] the
 /// eigenvalues', which the column count is read from.

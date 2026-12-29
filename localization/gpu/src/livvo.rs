@@ -1,7 +1,9 @@
 //! The localized intrinsic valence virtual orbitals of
-//! `[scf.localization] livvo = true`, in either mode (Derricotte and
-//! Evangelista, J. Chem. Theory Comput. 13, 5984 (2017)), the port of
-//! `cpp-final:src/localization/livvo`: the part of the IAOs' span
+//! `[scf.localization] livvo = true`, in either mode, the port of
+//! `cpp-final:src/localization/livvo`.
+//!
+//! The method is Derricotte and Evangelista's, J. Chem. Theory Comput.
+//! 13, 5984 (2017). The orbitals are the part of the IAOs' span
 //! ([`iao`](crate::iao)) orthogonal to every occupied column, `v = m −
 //! n_alpha` virtual orbitals of valence character, localized over the
 //! IAOs' populations at Knizia's exponent 4 whatever the occupied
@@ -69,7 +71,9 @@ const SOLVES: usize = 2;
 /// MINAO's reach.
 pub const MOMENTA: usize = 4;
 
-/// Where [`localize_virtuals`] writes: the LIVVOs' host copy (`n × v`)
+/// Where [`localize_virtuals`] writes its four results.
+///
+/// The LIVVOs' host copy (`n × v`)
 /// and their `⟨l|F|l⟩` (`v`), each canonical virtual's `t_val`
 /// (`n − n_alpha`), and each LIVVO's populations by atom and l
 /// (`MOMENTA n_atom v`, element `l + MOMENTA (A + n_atom j)`).
@@ -173,7 +177,9 @@ pub fn livvo_layout(
     }
 }
 
-/// The LIVVOs of `block`'s occupied columns into `into`: the module doc's
+/// The LIVVOs of `block`'s occupied columns into `into`.
+///
+/// The module doc's
 /// VVOs from the `iao` and `c_iao` [`intrinsic_atomic_orbitals`](crate::iao::intrinsic_atomic_orbitals)
 /// built over `minimal`, then their sweeps, on gpu0's guarded stream.
 /// `block.c` and `block.epsilon` are the SCF's every column and energy,

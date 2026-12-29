@@ -22,9 +22,11 @@ use fb_core::primitives::{binomial, double_factorial_odd, factorial};
 use crate::{cartesian_powers, function_count_cart, function_count_sphe};
 
 /// The Cartesian-to-spherical block for momentum `l >= 0`:
-/// `function_count_cart(l)` × `2l+1`, column-major (`(row, col)` at
+/// `solid_harmonic_block`.
+///
+/// It is `function_count_cart(l)` × `2l+1`, column-major (`(row, col)` at
 /// `row + col * ncart`), rows over [`cartesian_powers`]`(l)`, columns the
-/// real solid harmonics `m = -l ..= l`: `solid_harmonic_block`.
+/// real solid harmonics `m = -l ..= l`.
 ///
 /// The identity for `l <= 1`. **Unscaled**: it lacks the `sqrt((2l-1)!!)` a
 /// shell's block of `U` carries, so transform a matrix with

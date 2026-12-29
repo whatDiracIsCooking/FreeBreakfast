@@ -87,7 +87,9 @@ pub fn widest_in(lo: usize, hi: usize, mut fits: impl FnMut(usize) -> bool) -> O
 }
 
 /// How many of `rows` rows of `bytes_per_row` each a chunk of
-/// `cap_bytes` takes: as many as it holds, at least one, so a row past the
+/// `cap_bytes` takes.
+///
+/// As many as it holds, at least one, so a row past the
 /// cap still makes progress, and at most `rows` (one when `rows` is 0); a
 /// row of no bytes takes them all.
 ///
