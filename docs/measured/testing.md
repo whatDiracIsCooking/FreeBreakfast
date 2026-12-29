@@ -375,3 +375,46 @@ cases 48 s (30 run, 5 ignored) and `budget_properties` 84 s; 422 s in all.
 The whole leg by `weekly_miri`, its listings included, then took 453 s (63
 cases run, 12 ignored under Miri or for want of a card, 691 not run and
 listed, no finding), so its deadline is 30 minutes, four times that.
+
+## fb-mcscf before fb-mrpt
+
+`fb-mcscf`'s gate set by side, before NEVPT2 and CASPT2 leave it for
+`fb-mrpt` (#7196): main at `3979b6477`, 2026-12-29, one run on the
+**gfx1200** (HIP, the `hip` preset) under the card's lock, as the push
+gate runs the crate (`cargo test --locked -p fb-mcscf --no-fail-fast --
+--test-threads=1 --include-ignored --skip tier5_`,
+`FREE_BREAKFAST_FAST_TESTS=1`, the dev profile, one device visible), each
+case timed by `devtools/case_runner.py`. The run after the move is
+compared on this same card, never the 3080. The host's load average was
+9.5 at the start (another worktree's build) and 2.7 at the end, so the
+host-side seconds are noisy and the counts are the evidence.
+
+A case *moves* when the file that holds it names `fb_mcscf::nevpt2` or
+`fb_mcscf::caspt2`, by grep and not by the file's name, and for a unit
+test or a doc-test when its file lies under `src/nevpt2` or `src/caspt2`;
+every other case *stays*. *Through common* counts, among the staying, the
+cases of a file that names neither path but uses a `tests/common` module
+that does, itself or through another (`nevpt2_cubic`, `water`, `pass`,
+`qd_point`, `reference_point`, `point_lagrangian`,
+`point_casscf_hessian`): 73 of the device binary's 78 such files are
+named `nevpt2_*`.
+
+| Test binary | Stays | s | of them through common | s | Moves | s | Ignored | Binary, s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `device` | 416 | 51.1 | 227 | 7.9 | 475 | 78.1 | 0 | 129.2 |
+| `host` | 30 | 0.2 | 0 | 0.0 | 49 | 2.2 | 0 | 2.4 |
+| `nevpt2_cubic_assembly` | 1 | 0.0 | 1 | 0.0 | 1 | 0.0 | 0 | 0.0 |
+| `nevpt2_cubic_one_root` | 0 | 0.0 | 0 | 0.0 | 1 | 0.0 | 0 | 0.0 |
+| `nevpt2_cubic_one_root_casscf` | 0 | 0.0 | 0 | 0.0 | 1 | 0.0 | 0 | 0.0 |
+| `nevpt2_cubic_parts` | 0 | 0.0 | 0 | 0.0 | 7 | 0.0 | 0 | 0.0 |
+| the unit tests | 29 | 0.0 | 0 | 0.0 | 54 | 2.4 | 0 | 2.4 |
+| the doc-tests | 40 | | 0 | | 182 | | 0 | 5.3 |
+| **total** | 516 | 51.3 | 228 | 7.9 | 770 | 82.7 | 0 | 139.3 |
+
+All 1,286 cases ran and passed: none is ignored on either side, and the
+crate has no tier-5 case for one visible device to skip. A slow case
+returns at once under the fast switch and is counted as run, which is
+why the four `nevpt2_cubic_*` binaries take no time. A doc-test is not
+timed by case, so its binary's 5.3 s is not split. The slowest case is a
+staying one, `df_cubic_k2_sa_device`'s
+`k2_first_order_values_are_the_harness_g_xy_a`, 3.5 s.
