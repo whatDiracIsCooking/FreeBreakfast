@@ -19,6 +19,7 @@
     clippy::disallowed_macros,
     reason = "a test reads its fixture onto the plain heap: the harness allocates, not a step's body"
 )]
+#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 
 mod common;
 

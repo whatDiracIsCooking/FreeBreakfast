@@ -5,6 +5,8 @@
 //! An integration test rather than unit tests, for `CARGO_TARGET_TMPDIR`,
 //! the scratch directory the disk cases write into.
 
+#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
+
 use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::ErrorKind;

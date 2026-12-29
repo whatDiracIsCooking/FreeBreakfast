@@ -50,6 +50,13 @@
 //! planted case's leak, kept to the process's end, moves neither of the
 //! other case's.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
+
 mod common;
 
 use std::sync::Arc;

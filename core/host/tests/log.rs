@@ -6,6 +6,8 @@
 //! `FB_LOG_CHILD`) and read its stdout, because what they check is what
 //! survives the process ending.
 
+#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
+
 use std::panic::Location;
 use std::process::Command;
 

@@ -15,6 +15,12 @@
 //! comment has why each launch may trust the indices it follows
 //! (`docs/gpu_layer.md`, "The safe wrapper").
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "style milestone: casts not yet converted"
+)]
+
 
 #[rustfmt::skip]
 mod bindings;
@@ -74,6 +80,7 @@ fn fill_round_robin(m: usize, pairs: &mut [i32]) {
 }
 
 #[cfg(test)]
+#[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests {
     use super::*;
 

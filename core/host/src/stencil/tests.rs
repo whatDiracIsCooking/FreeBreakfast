@@ -1,3 +1,5 @@
+#![expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
+
 use super::*;
 
 use crate::testing::Seeded;

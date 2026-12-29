@@ -40,6 +40,11 @@
 //! | `main`, its `argparse` refusals | `main`, `run` and `Options::parse`, each refusal `InvalidConfig` |
 
 #![forbid(unsafe_code)]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "style milestone: casts not yet converted"
+)]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

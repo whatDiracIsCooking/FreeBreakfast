@@ -21,6 +21,12 @@
 //! a Hessian product's, a spectrum spread over many decades, or to every
 //! pass's, a concave surface.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "test sizes are literals"
+)]
+
 use std::sync::Arc;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};

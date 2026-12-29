@@ -7,6 +7,13 @@
 //! the brute-force count of the determinants meeting every limit.
 //! Integers throughout, so every comparison is exact.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
+
 use fb_ci::strings::{Class, Replacement, Space, StringSet};
 use fb_core::error_handling::ErrorKind;
 use fb_core::testing::fast_tests;

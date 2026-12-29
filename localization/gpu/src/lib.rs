@@ -46,6 +46,12 @@
 //! `unsafe`, which the sys crate's FFI needs.
 
 #![forbid(unsafe_code)]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "style milestone: casts not yet converted"
+)]
 
 /// A solver's flag read: its download's `Pending` synced, after the
 /// body's last enqueue (`docs/gpu_layer.md`, "The runtime").

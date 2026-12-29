@@ -23,6 +23,13 @@
 //! Every launcher here has a safe call; `tests/host/mmd.rs` also holds the mmd
 //! launchers' refusals raw.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "style milestone: casts not yet converted"
+)]
+
 
 #[rustfmt::skip]
 mod bindings;

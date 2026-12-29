@@ -35,6 +35,12 @@
 //! and denominators, and its `Gpu::einsum` and `Gpu::add_permuted`
 //! (`experimental/ccsd/src/gpu.rs`), are `fb-recipes`' now.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "style milestone: casts not yet converted"
+)]
+
 
 #[rustfmt::skip]
 mod bindings;

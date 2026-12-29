@@ -14,6 +14,13 @@
 //! The count is the `Threads:` line of `/proc/self/status`. `harness =
 //! false`: libtest runs cases on threads of its own, which would be counted.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
+
 mod common;
 
 use std::time::{Duration, Instant};

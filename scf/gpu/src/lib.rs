@@ -247,6 +247,11 @@
 //! [`Davidson`]: fb_recipes::davidson::Davidson
 
 #![forbid(unsafe_code)]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "style milestone: casts not yet converted"
+)]
 
 /// A solver's flag read: its download's `Pending` (joined with the
 /// results the flag vouches for) synced, after the step's last enqueue,

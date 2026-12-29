@@ -28,6 +28,12 @@
 //! `fb-steps` and none of the CASSCF's cases.
 
 #![forbid(unsafe_code)]
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "style milestone: casts not yet converted"
+)]
 
 pub mod caspt2;
 pub mod class;
