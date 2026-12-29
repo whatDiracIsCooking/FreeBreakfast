@@ -431,7 +431,7 @@ fn the_record(
 
 /// The text of `config`'s refusal, `Numerical`, into `output`: no cubic
 /// step ran, and nothing of the cubic's is written.
-fn refused(mut config: Config, output: &str) -> String {
+pub(crate) fn refused(mut config: Config, output: &str) -> String {
     let start = std::time::Instant::now();
     let dir = common::fresh_output(output);
     config.output = Some(dir.clone());
@@ -462,29 +462,32 @@ fn refused(mut config: Config, output: &str) -> String {
 /// is its fast representative, the product whose walks refuse it.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the Hessian's refusal fixture at two roots, a CASSCF no run
-// directory holds.
 fn a_pc_qd_ket_kept_under_1e_10_is_refused_in_a_cubics_run() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
+    the_kept_refusal("", "qd_nevpt2_cubic_pc_kept");
+}
+
+/// The kept refusal's check at `[casscf]`'s two roots and its lines
+/// `average` past them, its run into `output`.
+// FULL CHAIN: the Hessian's refusal fixture at two roots, a CASSCF no run
+// directory holds.
+pub(crate) fn the_kept_refusal(average: &str, output: &str) {
     let _card = common::hold_the_card();
     let dir = common::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
     let text = (text.replace(
         "conv_tol_grad = 1e-10\n",
-        "conv_tol_grad = 1e-10\nnroots = 2\n",
+        &format!("conv_tol_grad = 1e-10\nnroots = 2\n{average}"),
     ))
     .replace(
         "contraction = \"pc\"",
         "contraction = \"pc\"\nquasi_degenerate = true",
     );
     let text = format!("{text}[hessian]\npc_floor = 0\n[cubic]\n");
-    let m = refused(
-        Config::parse(&text, &dir).unwrap(),
-        "qd_nevpt2_cubic_pc_kept",
-    );
+    let m = refused(Config::parse(&text, &dir).unwrap(), output);
     assert!(m.contains("it keeps ") && m.contains(" of state "), "{m}");
     assert!(m.contains("a pc_floor of 1e-10 or more cuts it"), "{m}");
 }

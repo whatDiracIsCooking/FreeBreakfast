@@ -243,3 +243,40 @@ CASSCF (802.1 s), in the test binary the same day:
   "The residuals"), and two solves differ by at most the sum of theirs.
 - The difference is largest in the large terms the two runs share, which
   cancel in the total, not in those the dynamic path forms itself.
+
+## The PC-QD cubic at dynamic weights, by step
+
+`examples/qd_nevpt2_pc_dw_cubic.toml`, the section above's SC twin at
+`pc_floor` 1e-10 (β = 3, the same converged weights), the debug binary on an
+RTX 3080, 2026-12-29 (#5258), one run in the test binary, 2095.3 s of
+execute, other builds on the box. The steps not named take under 0.5 s
+each.
+
+| Step | Seconds |
+|---|---|
+| `nevpt2_cubic_response` | 1706.5 |
+| `casscf_cubic_roots` | 189.5 |
+| `nevpt2_hessian_response` | 169.7 |
+| `df_hessian` | 17.3 |
+| `df_cubic` | 7.1 |
+| `nevpt2_eigenvector_response` | 1.6 |
+| `nevpt2_cubic_skeleton` | 1.4 |
+| `nevpt2_hessian_skeleton` | 1.1 |
+| `casscf_hessian_response` | 0.5 |
+
+- The total misses the directional reference by 3.2e-9, 1.5e-8 and 7.4e-9
+  on its three rows, bars 8.1e-4, 7.9e-4 and 8.8e-5. Without `term_eigen`
+  it misses by 2.3, 1.2 and 322 bars; without the W‴ term the third row
+  misses by 25.9.
+- PC's allowance over the largest element 2.67: ε / kept 5.2e-8 at the
+  least kept 4.2e-9 (ket 1's), the η term 1.7e-10. The refusals' margins:
+  kept 4.2e-9 over 1e-10, t* 159 bohr over 1e-3.
+- max |μ^A| is 0.225, max |Θ^A| 0.975 and max |z^c,A| 0.346; the
+  divisions' rates φ 0.194, χ 0.420 and θ 0.253.
+- **The sum over the atoms is 1.3e-7 hartree/bohr³**, over the 1e-7 the SC
+  twin meets, so the case prints it and does not hold it, as the
+  fixed-weight twin's. `product` leaves 1.4e-7 of its largest 961 and
+  `skeleton_second` 8.0e-8 of 3.4e3, the two stencilled terms; `rotation`
+  leaves 2.1e-9 and every other term under 5e-10, `dynamic_cross` and
+  `dynamic_third` 1.2e-11 at most. Why the two terms' round-off is the
+  larger under PC is not shown.

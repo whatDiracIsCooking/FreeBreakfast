@@ -267,11 +267,10 @@ impl Nevpt2Table {
     /// reference; `frozen_core` other than `false` or 0; a state average
     /// without `quasi_degenerate`; a `root` other than 0 without it; the
     /// uniform perturbers; then the CASSCF cubic's refusals of `root`
-    /// (`casscf::cubic::sum`'s `refused`). Past them a PC-QD state's cubic
-    /// at dynamic weights is `Unsupported` at `[cubic]`'s line, not built;
-    /// at fixed ones, equal or not, it passes, and so do an SC-QD state's
-    /// at any weights and one root's SC or PC cubic, an open shell's too
-    /// (`docs/casscf_cubic.md`, "Closed and open shells").
+    /// (`casscf::cubic::sum`'s `refused`). Past them one root's SC or PC
+    /// cubic passes, an open shell's too (`docs/casscf_cubic.md`, "Closed
+    /// and open shells"), and so does a QD state's at any weights, fixed
+    /// or dynamic.
     /// Without `[cubic]`, nothing.
     fn cubic(&self, config: &Config) -> Result<()> {
         if !config.written::<Cubic<Scf>>() {
@@ -317,19 +316,7 @@ impl Nevpt2Table {
                  cubic; set perturbers = \"state_specific\"",
             );
         }
-        refused(table, config, at)?;
-        if !self.quasi_degenerate {
-            return Ok(());
-        }
-        let casscf = config.options::<CasscfStep>();
-        match (self.contraction, casscf.dynamic_weights_beta) {
-            (Contraction::Pc, Some(beta)) => Err(Error::unsupported(format!(
-                "{at}: [cubic] beside [nevpt2] quasi_degenerate = true under contraction = \
-                 \"pc\" at [casscf] dynamic_weights_beta = {beta}: a dynamically weighted PC-QD \
-                 state's cubic (implemented by: contraction = \"sc\", or fixed [casscf] weights)"
-            ))),
-            _ => Ok(()),
-        }
+        refused(table, config, at)
     }
 }
 

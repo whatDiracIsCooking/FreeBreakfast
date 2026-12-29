@@ -134,18 +134,25 @@ mod tests {
     use crate::steps::nevpt2::response::tenants::functional;
     use crate::steps::nevpt2::tenants::space;
 
-    /// The layout at converged dynamic weights is the plan's in bytes, on
-    /// gpu0 and past it, near-equal ones and one at its floor among them,
+    /// The layout at converged dynamic weights is the plan's in bytes, SC's
+    /// and PC's, on gpu0 and past it, near-equal ones and one at its floor among them,
     /// and is refused where two agree or one is under it: the plan never
     /// budgets less than `compute` carves.
     #[test]
     fn the_layout_at_the_converged_weights_is_the_plans_size() {
+        the_layout_is_the_plans_size("sc");
+        the_layout_is_the_plans_size("pc");
+    }
+
+    /// The above under `contraction`.
+    fn the_layout_is_the_plans_size(contraction: &str) {
         let text = "[molecule]\nxyz = \"water.xyz\"\n[basis]\nname = \"sto-3g\"\n\
                     [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[casscf]\nncas = 2\nnelecas = 2\n\
                     nroots = 2\ndynamic_weights_beta = 3.0\n[nevpt2]\nquasi_degenerate = true\n\
-                    contraction = \"sc\"\n[cubic]\n";
+                    contraction = \"sc\"\n[cubic]\n"
+            .replace("\"sc\"", &format!("\"{contraction}\""));
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
-        let config = Config::parse(text, &examples).expect("the config parses");
+        let config = Config::parse(&text, &examples).expect("the config parses");
         let bus = MainBus::setup(config, Backing::Dry).expect("setup");
         let shared = bus.shared();
         let (space, sets) = space(shared).expect("the active space");
