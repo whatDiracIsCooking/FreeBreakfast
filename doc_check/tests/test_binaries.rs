@@ -137,6 +137,12 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
                 "counts this process's threads against a baseline",
             ),
             (
+                "cubic_directional",
+                "the cubics held to a directional difference, the averaged and dynamically \
+                 weighted CASSCF's and the NEVPT2 response's: beside device's cases, the \
+                 nightly run passes a binary's deadline on both cards",
+            ),
+            (
                 "device",
                 "the device cases, a module per former file: one context start",
             ),
@@ -144,6 +150,17 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
             (
                 "leak_device.rs",
                 "reads this process's device memory and resident set over whole runs",
+            ),
+            (
+                "nevpt2_open_shell_cubic",
+                "the open-shell NEVPT2 cubic: beside device's cases, the nightly run passes a \
+                 binary's deadline on both cards, and one of its two cases has finished on no \
+                 night",
+            ),
+            (
+                "stability",
+                "the stability check: beside device's cases, the nightly run passes a binary's \
+                 deadline on both cards",
             ),
             (
                 "steps_threads.rs",
