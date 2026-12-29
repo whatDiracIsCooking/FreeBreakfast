@@ -67,7 +67,7 @@
 # ROCM_VERSION in Dockerfile.hip / Dockerfile.combined, beside the install
 # script each one drives.
 #
-# LLVM_VERSION AND ROCM_VERSION ARE ONE DECISION, which is the thing to know
+# LLVM_RELEASE AND ROCM_VERSION ARE ONE DECISION, which is the thing to know
 # before changing either. wwr#307 is where it was measured; this tree inherits
 # the pairing through the deps/WarpWraps pin:
 #
@@ -85,8 +85,25 @@
 #     CMAKE_CUDA_HOST_COMPILER, so nvcc uses its own default g++ -- which is
 #     what makes CUDA 13's "clang version must be less than 21" bound in
 #     crt/host_config.h unreachable, and lets one image serve both backends.
+#
+# CLANG COMES FROM A RELEASE TARBALL, NOT apt.llvm.org (#1571). That channel
+# holds one build, a daily snapshot each new day replaces, so an apt pin 404s
+# within a day and an unpinned install is a different compiler on every cold
+# build. A release asset is permanent and its hash is checked here.
+#
+# TO BUMP IT: change LLVM_RELEASE and both hashes, each the asset's published
+# digest, and check the ROCm pairing above if the major moves:
+#
+#   gh api repos/llvm/llvm-project/releases/tags/llvmorg-<release> --jq \
+#     '.assets[] | select(.name | test("Linux.*zst$")) | .name + " " + .digest'
+#
+# The install prefix carries the full release (/usr/lib/llvm-23.1.8), so a
+# bump moves it, and a build tree configured by the old compiler is seen to be
+# stale (devtools/lib.sh, build_tree_compiler_drift).
 ARG UBUNTU_TAG=24.04
-ARG LLVM_VERSION=23
+ARG LLVM_RELEASE=23.1.8
+ARG LLVM_SHA256_X64=d14d3b1a4aa77813d489e79ea27c9dd8f9d560f6be416ece307dffaf8e3a4c0b
+ARG LLVM_SHA256_ARM64=788ba56506544d98bb5a29e59ac1c80055d879faeb5b1c6c74c199a39ad68f38
 ARG CMAKE_VERSION=4.2.3
 ARG CMAKE_MAJOR_MINOR=4.2
 ARG NINJA_VERSION=1.13.1
@@ -179,30 +196,82 @@ RUN --mount=type=cache,target=/download-cache \
     install -m 0755 "/tmp/${sccache_dir}/sccache" /downloads/sccache
 
 # ============================================================================
+# Stage 2b: llvm -- the pinned LLVM release, cut down to what is used
+# ============================================================================
+# A stage of its own, so a CMake or Ninja bump does not unpack it again.
+FROM ubuntu:${UBUNTU_TAG} AS llvm
+
+ARG LLVM_RELEASE
+ARG LLVM_SHA256_X64
+ARG LLVM_SHA256_ARM64
+ARG TARGETARCH
+
+RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certificates zstd \
+    && rm -rf /var/lib/apt/lists/*
+
+# The release unpacks to 12 GB, most of it flang, MLIR, LLDB and static
+# libraries; the members named here are 1.4 GB. tar fails on a pattern that
+# matches nothing, so a tool a later release renames stops the build here.
+# --long=30: the asset is compressed with a 1 GiB window, past zstd's default.
+#
+# WarpWraps' CMakeLists.txt looks for libc++'s module manifest in <prefix>/lib,
+# and the release puts it in <prefix>/lib/<triple>, naming std.cppm relative to
+# itself, so the copy in lib/ has its paths made absolute.
+RUN --mount=type=cache,target=/download-cache \
+    set -e; \
+    case "$TARGETARCH" in \
+      amd64) asset_arch=X64;   sha256=$LLVM_SHA256_X64 ;; \
+      arm64) asset_arch=ARM64; sha256=$LLVM_SHA256_ARM64 ;; \
+      *) echo "unsupported TARGETARCH: '$TARGETARCH'" >&2; exit 1 ;; \
+    esac; \
+    name="LLVM-${LLVM_RELEASE}-Linux-${asset_arch}"; \
+    tarball="/download-cache/${name}.tar.zst"; \
+    if ! echo "${sha256}  ${tarball}" | sha256sum -c --status 2>/dev/null; then \
+      wget -q -O "${tarball}" \
+        "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_RELEASE}/${name}.tar.zst"; \
+      echo "${sha256}  ${tarball}" | sha256sum -c; \
+    fi; \
+    prefix="/usr/lib/llvm-${LLVM_RELEASE}"; \
+    mkdir -p "${prefix}"; \
+    set --; \
+    for tool in clang clang++ clang-cpp "clang-${LLVM_RELEASE%%.*}" \
+                clang-format clang-tidy clangd clang-scan-deps \
+                clang-linker-wrapper clang-offload-bundler \
+                clang-offload-packager llvm-offload-binary \
+                offload-arch amdgpu-arch nvptx-arch lld ld.lld \
+                llvm-ar llvm-ranlib llvm-nm llvm-objcopy llvm-strip \
+                llvm-objdump llvm-readobj llvm-readelf llvm-cxxfilt \
+                llvm-symbolizer llvm-addr2line llvm-link llvm-dis \
+                llvm-profdata llvm-cov; do \
+      set -- "$@" "${name}/bin/${tool}"; \
+    done; \
+    tar -I 'zstd -d --long=30' -xf "${tarball}" -C "${prefix}" \
+      --strip-components=1 --no-same-owner --wildcards \
+      --exclude='*/libflang_rt*' \
+      "$@" \
+      "${name}/lib/clang/*" \
+      "${name}/lib/*-linux-gnu/libc++*" \
+      "${name}/lib/*-linux-gnu/libunwind*" \
+      "${name}/include/c++/*" \
+      "${name}/include/*-linux-gnu/c++/*" \
+      "${name}/share/libc++/*"; \
+    sed "s#\"\.\./\.\./share/#\"${prefix}/share/#" \
+      "${prefix}"/lib/*-linux-gnu/libc++.modules.json \
+      > "${prefix}/lib/libc++.modules.json"; \
+    grep -q "\"${prefix}/share/libc++/v1/std.cppm\"" "${prefix}/lib/libc++.modules.json"
+
+# ============================================================================
 # Stage 3: compilers -- LLVM/clang with libc++ and its module manifest
 # ============================================================================
 FROM base-system AS compilers
 
-ARG LLVM_VERSION
+ARG LLVM_RELEASE
 
-# libc++-dev is the load-bearing one: it ships libc++.modules.json, which is
-# what CMakeLists.txt globs /usr/lib/llvm-*/lib for to resolve `import std`.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    wget -qO /etc/apt/trusted.gpg.d/llvm-snapshot.asc https://apt.llvm.org/llvm-snapshot.gpg.key && \
-    add-apt-repository "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-${LLVM_VERSION} main" && \
-    apt-get update && apt-get install -y --no-install-recommends --fix-missing \
-      llvm-${LLVM_VERSION} \
-      clang-${LLVM_VERSION} \
-      clang-tidy-${LLVM_VERSION} \
-      clang-format-${LLVM_VERSION} \
-      clangd-${LLVM_VERSION} \
-      clang-tools-${LLVM_VERSION} \
-      libclang-rt-${LLVM_VERSION}-dev \
-      libc++-${LLVM_VERSION}-dev \
-      libc++abi-${LLVM_VERSION}-dev \
-      lld-${LLVM_VERSION} \
-      cppcheck
+    apt-get update && apt-get install -y --no-install-recommends cppcheck
+
+COPY --link --from=llvm /usr/lib/llvm-${LLVM_RELEASE} /usr/lib/llvm-${LLVM_RELEASE}
 
 # lld IS LOAD-BEARING, and only for the HIP backend: a `-x hip` compile ends in
 # an amdgcn device link that spawns its linker as a bare name. This tree used to
@@ -211,25 +280,35 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # bitcode THIS clang produced, which at the 10.0.0 pin dies on "Invalid summary
 # version 14". Shipping our own keeps every step on one LLVM; reading ROCm's
 # device bitcode is the other half, and that direction works.
-# cmake/free_breakfast_add_gpu_device_library.cmake is where the flag went away.
 #
-# The versioned binaries live in /usr/lib/llvm-N/bin, which is not on PATH.
-# clang-scan-deps is included: CMake's module scanner, and a FATAL_ERROR in
-# CMakeLists.txt when it is missing. llvm-objdump and llvm-cxxfilt are here for
-# test/extension/build_time's blas dispatch check, which disassembles the
-# instantiations and demangles what they call. `ld.lld` is the name the HIP
-# device link actually spawns (`lld` is the alias a human types), so both are
-# linked -- a missing ld.lld reads as `posix_spawn failed: No such file or
-# directory` from a step that never names the tool it wanted.
-RUN for tool in clang clang++ clang-tidy clang-format clangd clang-scan-deps \
-                llvm-objdump llvm-cxxfilt lld ld.lld; do \
-      update-alternatives --install /usr/bin/$tool $tool /usr/bin/${tool}-${LLVM_VERSION} 100; \
-    done && \
-    clang --version | grep -q "${LLVM_VERSION}\." && \
+# THE PREFIX'S bin/ IS ON PATH, and nothing is linked into /usr/bin.
+# clang-scan-deps, CMake's module scanner, looks for libc++'s headers beside
+# the compiler path it is handed and follows no link, so a /usr/bin/clang++
+# link compiles and then fails every module scan on a missing '__config'. The
+# HIP device link spawns `ld.lld` by that name -- a missing one reads as
+# `posix_spawn failed: No such file or directory` from a step that never names
+# the tool it wanted. In the `base` stage /opt/venv/bin goes ahead of it, so
+# clang-format is uv.lock's.
+#
+# A binary built with -stdlib=libc++ needs libc++, libc++abi and libunwind at
+# run time, and the release keeps all three in lib/<triple>: the ld.so.conf.d
+# entry. This is the image's one libc++; ROCm's own libunwind, under
+# /opt/rocm/core-*/lib/llvm/lib, is not on the loader's path.
+ENV PATH=/usr/lib/llvm-${LLVM_RELEASE}/bin:${PATH}
+RUN prefix="/usr/lib/llvm-${LLVM_RELEASE}" && \
+    echo "${prefix}/lib/$(uname -m)-unknown-linux-gnu" > /etc/ld.so.conf.d/llvm.conf && \
+    ldconfig && \
+    ldconfig -p | grep -q "libunwind.so.1 .*=> ${prefix}/" && \
+    clang --version | grep -qF "clang version ${LLVM_RELEASE} " && \
     clang-scan-deps --version && \
     llvm-objdump --version | head -1 && \
     ld.lld --version | head -1 && \
-    test -f /usr/lib/llvm-${LLVM_VERSION}/lib/libc++.modules.json
+    echo '#include <iostream>\nint main() { try { throw 1; } catch (int) { std::cout << "libc++ ok\\n"; } }' \
+      > /tmp/t.cpp && \
+    clang++ -stdlib=libc++ /tmp/t.cpp -o /tmp/t && /tmp/t && \
+    clang-scan-deps -- "$(command -v clang++)" -stdlib=libc++ -c /tmp/t.cpp -o /tmp/t.o \
+      > /dev/null && \
+    rm /tmp/t /tmp/t.cpp
 
 # ============================================================================
 # Stage 4: build-tools -- CMake and Ninja onto a base-system layer
@@ -326,7 +405,7 @@ RUN "${CARGO_HOME}/bin/cargo" install --locked \
 FROM compilers AS base
 
 ARG CMAKE_MAJOR_MINOR
-ARG LLVM_VERSION
+ARG LLVM_RELEASE
 ARG RUST_NIGHTLY
 
 # This label is what scopes `devtools/worktree.sh gc` to this project's build
@@ -420,7 +499,7 @@ RUN clang --version | head -1 && \
     cmake --version | head -1 && \
     ninja --version && \
     sccache --version && \
-    test -f /usr/lib/llvm-${LLVM_VERSION}/lib/libc++.modules.json
+    test -f /usr/lib/llvm-${LLVM_RELEASE}/lib/libc++.modules.json
 
 USER ubuntu
 

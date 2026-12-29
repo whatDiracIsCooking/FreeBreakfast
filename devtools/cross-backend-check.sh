@@ -134,7 +134,7 @@ fi
 # ---------------------------------------------------------------------------
 run_here() {
   # The root's CMake project, configured from the root, where its presets are.
-  local tree=$build_dir drift cached
+  local tree=$build_dir drift="" cached
   case "$tree" in /*) ;; *) tree=$REPO_ROOT/$tree ;; esac
   local -a cfg=(cmake --preset "$rust_preset" -B "$tree")
   # A tree configured by a compiler that has since changed cannot configure
@@ -155,6 +155,10 @@ run_here() {
   cached=$(sed -n 's/^FREE_BREAKFAST_GPU_BACKEND:[A-Z]*=//p' "$tree/CMakeCache.txt")
   [ "$cached" = "$backend" ] ||
     refuse "$tree is configured for '${cached:-nothing}', not $backend"
+
+  # --fresh keeps the objects, and one clang's module files are errors to
+  # another, so a drifted tree is cleaned too.
+  [ -z "$drift" ] || cmake --build "$tree" --target clean
 
   local -a bld=(cmake --build "$tree")
   [ -n "$jobs" ] && bld+=(-j "$jobs")

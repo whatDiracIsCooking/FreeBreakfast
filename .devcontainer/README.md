@@ -252,8 +252,8 @@ exists, so the retagged parent is what the child then builds on. That is
 deliberate — skipping on tag presence is how a child would silently keep a stale
 toolchain.
 
-The CUDA image is large and its first build is long — LLVM 23 from
-apt.llvm.org, CMake and Ninja from tarballs, and the CUDA toolkit from apt. The
+The CUDA image is large and its first build is long — LLVM,
+CMake and Ninja from pinned release tarballs, and the CUDA toolkit from apt. The
 HIP and combined images are longer still: ROCm is ~30GB installed. Subsequent
 rebuilds hit the layer cache unless you changed something early in the file,
 and the `base` stage is shared, so the second GPU variant you build skips the
