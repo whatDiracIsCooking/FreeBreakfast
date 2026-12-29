@@ -15,8 +15,8 @@
 
 #include "orient/orient.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -89,11 +89,8 @@ __global__ void orient_columns_kernel(const int32_t m, const int32_t n, double *
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_orient_columns(const wwr_stream stream, const int32_t m,
                                               const int32_t n, double *a, const int32_t lda) {
-  using namespace free_breakfast;
   if (m == 0 || n == 0) {
     return FB_LAUNCH_SUCCESS;
   }
@@ -104,9 +101,9 @@ extern "C" fb_launch_status fb_orient_columns(const wwr_stream stream, const int
   const uint32_t blocks =
       static_cast<uint32_t>(n) < kMaxBlocks ? static_cast<uint32_t>(n) : kMaxBlocks;
   // The C ABI's stream is the runtime's, behind a void *.
-  device::orient_columns_kernel<<<blocks, device::kOrientWarps * kWarpSize, 0,
-                                  static_cast<wwr::wwrStream_t>(stream)>>>(m, n, a, int64_t{lda});
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  orient_columns_kernel<<<blocks, kOrientWarps * kWarpSize, 0,
+                          static_cast<wwr::wwrStream_t>(stream)>>>(m, n, a, int64_t{lda});
+  return launched();
 }
+
+} // namespace free_breakfast::device

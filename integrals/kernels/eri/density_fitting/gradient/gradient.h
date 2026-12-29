@@ -1,18 +1,18 @@
-/* The DF three-center integrals' gradient: the launch wrappers over the fully
- * spherical ssgeri3<la, lb, lP> kernels and their several-density form
- * ssgeri3_d6<la, lb, lP>, the workspace's own
- * (tools/emit/df_gradient_kernels.py), its shape that of
- * cpp-final:src/integrals/eri/density_fitting/gradient/gradient_launch.cu's
- * Cartesian three_center_gradient_class as three_center.h forks its energy
- * launcher, and over their uncontracted twins ssxeri3<la, lb, lP>, which the
- * Hessian reads (docs/hessian.md). gradient_launch.cu defines them;
- * fb_integrals.h includes this, and devtools/rust-bindings.py reads it into
- * fb-integrals-sys. Plain C: no templates, no vendor types. */
+// The DF three-center integrals' gradient: the launch wrappers over the fully
+// spherical ssgeri3<la, lb, lP> kernels and their several-density form
+// ssgeri3_d6<la, lb, lP>, the workspace's own
+// (tools/emit/df_gradient_kernels.py), its shape that of
+// cpp-final:src/integrals/eri/density_fitting/gradient/gradient_launch.cu's
+// Cartesian three_center_gradient_class as three_center.h forks its energy
+// launcher, and over their uncontracted twins ssxeri3<la, lb, lP>, which the
+// Hessian reads (docs/hessian.md). gradient_launch.cu defines them;
+// fb_integrals.h includes this, and devtools/rust-bindings.py reads it into
+// fb-integrals-sys. Plain C: no templates, no vendor types.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

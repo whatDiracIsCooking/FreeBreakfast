@@ -27,8 +27,8 @@
 
 #include "hessenberg_qr/hessenberg_qr.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -656,10 +656,7 @@ __global__ void hessenberg_qr_kernel(const int32_t n, const double *__restrict__
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" size_t fb_hessenberg_qr_workspace_bytes(const int32_t m) {
-  using namespace free_breakfast::device;
   if (m < 1 || m > kQrOrder) {
     return 0;
   }
@@ -671,8 +668,6 @@ extern "C" fb_launch_status fb_hessenberg_qr(const wwr_stream stream, const int3
                                              double *values, double *vectors, const int32_t ldv,
                                              int32_t *unconverged, void *workspace,
                                              const size_t workspace_bytes) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::device;
   if (m < 1 || m > kQrOrder || k < 1 || k > m || lda < m || ldv < m || a == nullptr ||
       values == nullptr || vectors == nullptr || unconverged == nullptr || workspace == nullptr ||
       reinterpret_cast<uintptr_t>(workspace) % FB_DEVICE_ALIGNMENT != 0 ||
@@ -689,7 +684,7 @@ extern "C" fb_launch_status fb_hessenberg_qr(const wwr_stream stream, const int3
   // QR is a chain of small updates, each spread over its threads.
   hessenberg_qr_kernel<<<1, kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
       m, a, int64_t{lda}, k, values, vectors, int64_t{ldv}, unconverged, h, z, y);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::device

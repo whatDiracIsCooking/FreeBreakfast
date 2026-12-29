@@ -42,13 +42,13 @@ __device__ inline void triangle_strings(const int32_t element, int32_t &a, int32
   // The root of a (a + 1) / 2 = element, then one step either way for the
   // double's rounding.
   a = static_cast<int32_t>((sqrt((8.0 * static_cast<double>(element)) + 1.0) - 1.0) * 0.5);
-  while (static_cast<int64_t>(a) * (a + 1) / 2 > element) {
+  while (math::triangle_len(static_cast<int64_t>(a)) > element) {
     --a;
   }
-  while (static_cast<int64_t>(a + 1) * (a + 2) / 2 <= element) {
+  while (math::triangle_len(static_cast<int64_t>(a + 1)) <= element) {
     ++a;
   }
-  b = element - static_cast<int32_t>(static_cast<int64_t>(a) * (a + 1) / 2);
+  b = element - static_cast<int32_t>(math::triangle_len(static_cast<int64_t>(a)));
 }
 
 } // namespace free_breakfast::ci::device

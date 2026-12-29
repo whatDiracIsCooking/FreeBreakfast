@@ -24,6 +24,8 @@
 
 #include <runtime.h>
 
+namespace free_breakfast::device {
+
 namespace {
 
 // Element k of the triangle, (p, q) with k = p (p + 1) / 2 + q, from
@@ -33,17 +35,17 @@ namespace {
 // double's rounding.
 __global__ void pack_lower_kernel(const int64_t n, const double *__restrict__ full,
                                   double *__restrict__ packed) {
-  const int64_t total = (n * (n + 1)) / 2;
+  const int64_t total = math::triangle_len(n);
   const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
-  for (int64_t k = free_breakfast::device::item(); k < total; k += stride) {
+  for (int64_t k = item(); k < total; k += stride) {
     int64_t p = static_cast<int64_t>((sqrt((8.0 * static_cast<double>(k)) + 1.0) - 1.0) / 2.0);
-    while ((p * (p + 1)) / 2 > k) {
+    while (math::triangle_len(p) > k) {
       --p;
     }
     while (((p + 1) * (p + 2)) / 2 <= k) {
       ++p;
     }
-    const int64_t q = k - ((p * (p + 1)) / 2);
+    const int64_t q = k - math::triangle_len(p);
     const double lower = full[p + (n * q)];
     packed[k] = p == q ? lower : lower + full[q + (n * p)];
   }
@@ -61,8 +63,9 @@ extern "C" fb_launch_status fb_pack_lower(const wwr_stream stream, const int32_t
   }
   const int64_t n64 = n;
   // The C ABI's stream is the runtime's, behind a void *.
-  pack_lower_kernel<<<free_breakfast::device::strided_blocks((n64 * (n64 + 1)) / 2),
-                      free_breakfast::kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
-      n64, full, packed);
-  return free_breakfast::device::launched();
+  pack_lower_kernel<<<strided_blocks(math::triangle_len(n64)), kFourWarps, 0,
+                      static_cast<wwr::wwrStream_t>(stream)>>>(n64, full, packed);
+  return launched();
 }
+
+} // namespace free_breakfast::device

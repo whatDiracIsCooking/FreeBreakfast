@@ -1,25 +1,25 @@
-/* The conventional ERI's launch wrappers: one class of the full four-index
- * (mn|ls), spherical on all four indices, into a row batch of the packed
- * lower triangle, and one class of a scatter pass of G or X into one
- * (docs/conventional_eri.md, "The packing", "The layout", "The build").
- * No C++ bridge to fork: the C++ tree has no conventional mode, so this
- * header and conventional_launch.cu are the workspace's own, over
- * FelizJueves's eri/full_eri units (tools/emit/conventional_kernels.py).
- * fb_integrals.h includes this, and devtools/rust-bindings.py reads it into
- * fb-integrals-sys. Plain C: no templates, no vendor types.
- *
- * THE PACKING. Spherical AO pairs m >= n are numbered
- * pidx(m, n) = m (m + 1) / 2 + n, symmetric in its arguments, and
- * n_pp = n_ao (n_ao + 1) / 2 of them. A row batch [row0, row0 + n_row) of
- * the packed matrix A[pidx(m, n)][pidx(l, s)] = (mn|ls) is the dense
- * n_row x n_col rectangle, row-major, element (r, c), c <= r, at
- * (r - row0) n_col + c, n_col at least row0 + n_row; the upper half of its
- * diagonal square is neither written nor read. */
+// The conventional ERI's launch wrappers: one class of the full four-index
+// (mn|ls), spherical on all four indices, into a row batch of the packed
+// lower triangle, and one class of a scatter pass of G or X into one
+// (docs/conventional_eri.md, "The packing", "The layout", "The build").
+// No C++ bridge to fork: the C++ tree has no conventional mode, so this
+// header and conventional_launch.cu are the workspace's own, over
+// FelizJueves's eri/full_eri units (tools/emit/conventional_kernels.py).
+// fb_integrals.h includes this, and devtools/rust-bindings.py reads it into
+// fb-integrals-sys. Plain C: no templates, no vendor types.
+//
+// THE PACKING. Spherical AO pairs m >= n are numbered
+// pidx(m, n) = m (m + 1) / 2 + n, symmetric in its arguments, and
+// n_pp = n_ao (n_ao + 1) / 2 of them. A row batch [row0, row0 + n_row) of
+// the packed matrix A[pidx(m, n)][pidx(l, s)] = (mn|ls) is the dense
+// n_row x n_col rectangle, row-major, element (r, c), c <= r, at
+// (r - row0) n_col + c, n_col at least row0 + n_row; the upper half of its
+// diagonal square is neither written nor read.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

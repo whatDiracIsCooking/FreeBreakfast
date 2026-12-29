@@ -28,8 +28,8 @@
 
 #include "pair_energies/pair_energies.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -153,15 +153,12 @@ __global__ void __launch_bounds__(kFourWarps)
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_mp2_pair_energies(const wwr_stream stream, const int32_t n_occ,
                                                  const int32_t n_vir, const int32_t i0,
                                                  const int32_t ni, const int32_t j0,
                                                  const int32_t nj, const double *const v,
                                                  const double *const eps_occ,
                                                  const double *const eps_vir, double *const pairs) {
-  using namespace free_breakfast;
   // Subtractions, so no sum of two counts can overflow.
   if (n_occ < 1 || n_vir < 1 || ni < 1 || nj < 1 || i0 < 0 || j0 < 0 || ni > n_occ - i0 ||
       nj > n_occ - j0 || v == nullptr || eps_occ == nullptr || eps_vir == nullptr ||
@@ -174,10 +171,10 @@ extern "C" fb_launch_status fb_mp2_pair_energies(const wwr_stream stream, const 
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // The C ABI's stream is the runtime's, behind a void *.
-  device::pair_energies_kernel<<<static_cast<uint32_t>(tiles), kFourWarps, 0,
-                                 static_cast<wwr::wwrStream_t>(stream)>>>(
-      n_occ, n_vir, i0, ni, j0, v, eps_occ, eps_vir, pairs);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  pair_energies_kernel<<<static_cast<uint32_t>(tiles), kFourWarps, 0,
+                         static_cast<wwr::wwrStream_t>(stream)>>>(n_occ, n_vir, i0, ni, j0, v,
+                                                                  eps_occ, eps_vir, pairs);
+  return launched();
 }
+
+} // namespace free_breakfast::device

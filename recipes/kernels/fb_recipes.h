@@ -1,7 +1,7 @@
-/* libfb_recipes_kernels.so's one C header: every recipes launch wrapper
- * the workspace has forked, and the header devtools/rust-bindings.py reads into
- * fb-recipes's committed bindings (docs/gpu_layer.md, "From bridge
- * to C ABI"). */
+// libfb_recipes_kernels.so's one C header: every recipes launch wrapper
+// the workspace has forked, and the header devtools/rust-bindings.py reads into
+// fb-recipes's committed bindings (docs/gpu_layer.md, "From bridge
+// to C ABI").
 #pragma once
 
 #include "axpy/axpy.h"

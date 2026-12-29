@@ -19,10 +19,12 @@
 
 #include "eri/density_fitting/packed/packed.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 #include <runtime.h>
+
+namespace free_breakfast::device {
 
 namespace {
 
@@ -62,11 +64,8 @@ __global__ void packed_gather_kernel(const int32_t n_ao, const int32_t n_columns
 // One thread per column on x, kFourWarps to a block, and one block row per
 // aux function on y, up to kMaxBlocks.
 dim3 grid_for(const int32_t n_columns, const int32_t b) {
-  return {
-      free_breakfast::math::idivup(static_cast<uint32_t>(n_columns), free_breakfast::kFourWarps),
-      static_cast<uint32_t>(b) < free_breakfast::kMaxBlocks ? static_cast<uint32_t>(b)
-                                                            : free_breakfast::kMaxBlocks,
-      1};
+  return {math::idivup(static_cast<uint32_t>(n_columns), kFourWarps),
+          static_cast<uint32_t>(b) < kMaxBlocks ? static_cast<uint32_t>(b) : kMaxBlocks, 1};
 }
 
 // The launch of either element: the refusal, then one thread per (column,
@@ -80,10 +79,10 @@ fb_launch_status launch(const wwr_stream stream, const int32_t n_ao, const int32
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // The C ABI's stream is the runtime's, behind a void *.
-  packed_gather_kernel<T><<<grid_for(n_columns, b), free_breakfast::kFourWarps, 0,
-                            static_cast<wwr::wwrStream_t>(stream)>>>(n_ao, n_columns, b, rows, cols,
-                                                                     weights, packed, slab);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  packed_gather_kernel<T>
+      <<<grid_for(n_columns, b), kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
+          n_ao, n_columns, b, rows, cols, weights, packed, slab);
+  return launched();
 }
 
 } // namespace
@@ -103,3 +102,5 @@ extern "C" fb_launch_status fb_packed_gather_f32(const wwr_stream stream, const 
                                                  float *slab) {
   return launch(stream, n_ao, n_columns, b, rows, cols, weights, packed, slab);
 }
+
+} // namespace free_breakfast::device

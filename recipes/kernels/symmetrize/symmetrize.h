@@ -1,14 +1,14 @@
-/* The symmetrize launch wrapper: the C header forked from
- * cpp-final:src/recipes/symmetrize/symmetrize_bridge.h, its mirror alone (the
- * average, symmetrize, had no Rust caller). symmetrize.cu defines it;
- * fb_recipes.h includes this, and devtools/rust_bindings.py reads it into
- * fb-recipes. Plain C: no templates, no vendor types. */
+// The symmetrize launch wrapper: the C header forked from
+// cpp-final:src/recipes/symmetrize/symmetrize_bridge.h, its mirror alone (the
+// average, symmetrize, had no Rust caller). symmetrize.cu defines it;
+// fb_recipes.h includes this, and devtools/rust_bindings.py reads it into
+// fb-recipes. Plain C: no templates, no vendor types.
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

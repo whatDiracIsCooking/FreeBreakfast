@@ -1,7 +1,7 @@
-/* libfb_ci_kernels.so's one C header: every determinant-CI launch wrapper,
- * one header a kernel family, and the header devtools/rust-bindings.py reads
- * into fb-ci's committed bindings (docs/gpu_layer.md, "From bridge to C
- * ABI"). */
+// libfb_ci_kernels.so's one C header: every determinant-CI launch wrapper,
+// one header a kernel family, and the header devtools/rust-bindings.py reads
+// into fb-ci's committed bindings (docs/gpu_layer.md, "From bridge to C
+// ABI").
 #pragma once
 
 #include "rdm/rdm.h"

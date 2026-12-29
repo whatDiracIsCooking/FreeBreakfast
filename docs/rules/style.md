@@ -28,6 +28,14 @@ division) are [`core.md`](core.md)'s, "The GPU layer".
 | Rule | Stated | Checked by |
 |---|---|---|
 | A hand-written kernel source's names follow the naming table: `lower_case` namespaces, functions, variables and parameters, `CamelCase` types and enumerators, `kCamelCase` constants, `FBF_` macros, and `fb_` and `FB_` for the C ABI's | [`style.md`](../style.md), "Naming" | `devtools/kernel-tidy.sh`; `tests/pytest/test_kernel_tidy.py::test_each_row_of_the_naming_table_is_held` |
+| The status of a launch is `launch.cuh`'s `launched()`: no other kernel source calls `wwr_get_last_error()` | [`style.md`](../style.md), "Launch shape and integer rounding" | `devtools/check-kernel-style.py`; `tests/pytest/test_check_kernel_style.py::test_flags_the_rule` |
+| A packed triangle's length and index are `primitives.h`'s `math::triangle_len`, `math::lower_index` and `math::lower_column_index`, never a hand-written `x * (x + 1) / 2` | [`style.md`](../style.md), "Launch shape and integer rounding" | `devtools/check-kernel-style.py`; `tests/pytest/test_check_kernel_style.py::test_flags_the_rule` |
+| No constant renames `kFourWarps` | [`style.md`](../style.md), "Launch shape and integer rounding" | `devtools/check-kernel-style.py`; `tests/pytest/test_check_kernel_style.py::test_flags_the_rule` |
+| No kernel source writes `using namespace` | [`style.md`](../style.md), "Namespaces" | `devtools/check-kernel-style.py`; `tests/pytest/test_check_kernel_style.py::test_flags_the_rule` |
+| A `__global__` kernel is defined in a namespace whose leaf is `device` | [`style.md`](../style.md), "Namespaces" | `devtools/check-kernel-style.py`; `tests/pytest/test_check_kernel_style.py::test_flags_the_rule` |
+| A hand-written kernel source has no block comment | [`style.md`](../style.md), "Comments" | `devtools/check-kernel-style.py`; `tests/pytest/test_check_kernel_style.py::test_flags_the_rule` |
+| A header's `///` comment above a declaration opens with its brief, a first line of text, and a plain-C header never tags it `@brief` | [`style.md`](../style.md), "Comments" | `devtools/check-kernel-style.py`; `tests/pytest/test_check_kernel_style.py::test_flags_the_rule` |
+| An entry of `check-kernel-style.py`'s `EXEMPT_FILES` names a file of the tree and a rule, with its reason | [`style.md`](../style.md), "What is enforced, and where" | `tests/pytest/test_check_kernel_style.py::test_an_exemption_that_matches_no_file_fails`; `tests/pytest/test_check_kernel_style.py::test_the_table_names_files_of_this_tree_each_with_a_reason` |
 
 ## Python
 

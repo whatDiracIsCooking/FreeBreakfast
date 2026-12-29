@@ -34,8 +34,8 @@
 
 #include "amplitudes/amplitudes.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -137,14 +137,11 @@ __global__ void __launch_bounds__(kFourWarps)
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_mp2_amplitudes(const wwr_stream stream, const int32_t n_occ,
                                               const int32_t n_vir, const int32_t i0,
                                               const int32_t ni, const int32_t j0, const int32_t nj,
                                               const double *const eps_occ,
                                               const double *const eps_vir, double *const row) {
-  using namespace free_breakfast;
   // Subtractions, so no sum of two counts can overflow.
   if (n_occ < 1 || n_vir < 1 || ni < 1 || nj < 1 || i0 < 0 || j0 < 0 || ni > n_occ - i0 ||
       nj > n_occ - j0 || eps_occ == nullptr || eps_vir == nullptr || row == nullptr) {
@@ -159,12 +156,10 @@ extern "C" fb_launch_status fb_mp2_amplitudes(const wwr_stream stream, const int
   const size_t tile = static_cast<size_t>(n_vir) * static_cast<size_t>(n_vir);
   double *const first = row + (tile * static_cast<size_t>(j0));
   // The C ABI's stream is the runtime's, behind a void *.
-  device::tiles_kernel<<<static_cast<uint32_t>(tiles), kFourWarps, 0,
-                         static_cast<wwr::wwrStream_t>(stream)>>>(
-      n_vir, nj, n_occ, 2.0, -1.0, eps_occ + i0, eps_occ + j0, eps_vir, first);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  tiles_kernel<<<static_cast<uint32_t>(tiles), kFourWarps, 0,
+                 static_cast<wwr::wwrStream_t>(stream)>>>(n_vir, nj, n_occ, 2.0, -1.0, eps_occ + i0,
+                                                          eps_occ + j0, eps_vir, first);
+  return launched();
 }
 
 extern "C" fb_launch_status fb_mp2_combine_tiles(const wwr_stream stream, const int32_t n_occ,
@@ -173,7 +168,6 @@ extern "C" fb_launch_status fb_mp2_combine_tiles(const wwr_stream stream, const 
                                                  const int32_t nj, const double direct,
                                                  const double exchange, const double *const eps_occ,
                                                  const double *const eps_vir, double *const row) {
-  using namespace free_breakfast;
   if (n_occ < 1 || n_vir < 1 || ni < 1 || nj < 1 || i0 < 0 || j0 < 0 || ni > n_occ - i0 ||
       nj > n_occ - j0 || (eps_occ == nullptr) != (eps_vir == nullptr) || row == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -186,25 +180,26 @@ extern "C" fb_launch_status fb_mp2_combine_tiles(const wwr_stream stream, const 
   double *const first = row + (tile * static_cast<size_t>(j0));
   // With no energies the kernel reads neither eps_i nor eps_j.
   const bool divide = eps_vir != nullptr;
-  device::tiles_kernel<<<static_cast<uint32_t>(tiles), kFourWarps, 0,
-                         static_cast<wwr::wwrStream_t>(stream)>>>(
+  tiles_kernel<<<static_cast<uint32_t>(tiles), kFourWarps, 0,
+                 static_cast<wwr::wwrStream_t>(stream)>>>(
       n_vir, nj, n_occ, direct, exchange, divide ? eps_occ + i0 : nullptr,
       divide ? eps_occ + j0 : nullptr, eps_vir, first);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_mp2_density_factors(const wwr_stream stream, const int32_t n_vir,
                                                    const int32_t n_tiles, double *const tiles) {
-  using namespace free_breakfast;
   if (n_vir < 1 || n_tiles < 1 || tiles == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // sqrt(3) / 6, to the last bit of a double.
   constexpr double kRootThreeOverSix = 0.28867513459481288225;
   // One row of n_tiles tiles, no divisor: the orbital energies are not read.
-  device::tiles_kernel<<<static_cast<uint32_t>(n_tiles), kFourWarps, 0,
-                         static_cast<wwr::wwrStream_t>(stream)>>>(
+  tiles_kernel<<<static_cast<uint32_t>(n_tiles), kFourWarps, 0,
+                 static_cast<wwr::wwrStream_t>(stream)>>>(
       n_vir, n_tiles, 0, 0.5 + kRootThreeOverSix, 0.5 - kRootThreeOverSix, nullptr, nullptr,
       nullptr, tiles);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::device

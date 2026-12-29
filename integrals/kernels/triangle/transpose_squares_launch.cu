@@ -25,6 +25,8 @@
 
 #include <runtime.h>
 
+namespace free_breakfast::device {
+
 namespace {
 
 // Element e, (k, r, c, p) at ((k n + r) n + c) nb + p: consecutive threads
@@ -34,7 +36,7 @@ __global__ void transpose_squares_kernel(const int64_t n_mat, const int64_t n, c
                                          double *__restrict__ x) {
   const int64_t total = n_mat * n * n * nb;
   const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
-  for (int64_t e = free_breakfast::device::item(); e < total; e += stride) {
+  for (int64_t e = item(); e < total; e += stride) {
     const int64_t block = e / nb;
     const int64_t p = e - (block * nb);
     const int64_t c = block % n;
@@ -65,8 +67,9 @@ extern "C" fb_launch_status fb_transpose_squares(const wwr_stream stream, const 
   }
   const int64_t total = int64_t{n_mat} * n * n * nb;
   // The C ABI's stream is the runtime's, behind a void *.
-  transpose_squares_kernel<<<free_breakfast::device::strided_blocks(total),
-                             free_breakfast::kFourWarps, 0,
+  transpose_squares_kernel<<<strided_blocks(total), kFourWarps, 0,
                              static_cast<wwr::wwrStream_t>(stream)>>>(n_mat, n, nb, x);
-  return free_breakfast::device::launched();
+  return launched();
 }
+
+} // namespace free_breakfast::device

@@ -95,6 +95,8 @@ def test_the_kernel_source_extensions_are_one_list() -> None:
     assert hooks["shared-mem"]["files"] == rf"\.({kernel})$"
     assert hooks["int-types"]["files"] == rf"\.({with_cpp})$"
     assert hooks["ceil-div"]["files"] == rf"\.({with_cpp})$"
+    assert hooks["kernel-style"]["files"] == rf"\.({kernel})$"
+    assert hooks["kernel-style"]["exclude"] == "^experimental/"
     assert hooks["format"]["files"] == rf"\.({with_cpp}|py)$"
     lint = (_ROOT / ".github" / "workflows" / "ci.yml").read_text()
     lint = lint.split("\n  lint:\n", 1)[1].split("\n  link-free:\n", 1)[0]
@@ -103,12 +105,13 @@ def test_the_kernel_source_extensions_are_one_list() -> None:
             r"'\*\.(\w+)'",
             lint.split(f"name: {name}\n", 1)[1].split("\n      - ", 1)[0],
         )
-        for name in ("int-types", "shared-mem", "ceil-div")
+        for name in ("int-types", "shared-mem", "ceil-div", "kernel-style")
     }
     assert globs == {
         "int-types": ["cpp", *exts],
         "shared-mem": exts,
         "ceil-div": ["cpp", *exts],
+        "kernel-style": exts,
     }
     for path in (".editorconfig", ".pre-commit-config.yaml", "devtools/format.sh"):
         text = (_ROOT / path).read_text()

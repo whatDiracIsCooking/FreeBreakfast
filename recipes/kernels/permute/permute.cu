@@ -23,8 +23,8 @@
 
 #include "permute/permute.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -72,15 +72,12 @@ __global__ void __launch_bounds__(kFourWarps)
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_recipes_permute(const wwr_stream stream, const int32_t rank,
                                                const int64_t *const dims,
                                                const int64_t *const in_strides,
                                                const int64_t *const out_strides, const double alpha,
                                                const double *const input, const double beta,
                                                double *const out) {
-  using namespace free_breakfast;
   if (rank < 0 || rank > FB_RECIPES_PERMUTE_MAX_RANK || input == nullptr || out == nullptr ||
       (rank > 0 && (dims == nullptr || in_strides == nullptr || out_strides == nullptr))) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -89,7 +86,7 @@ extern "C" fb_launch_status fb_recipes_permute(const wwr_stream stream, const in
   // which takes 2^31 - 1 blocks: n is checked against that bound an extent
   // at a time, so the product cannot overflow.
   constexpr int64_t kMaxElements = int64_t{0x7fffffff} * int64_t{kFourWarps};
-  device::Shape shape{};
+  Shape shape{};
   int64_t n = 1;
   for (int32_t k = 0; k < rank; ++k) {
     if (dims[k] < 0 || in_strides[k] < 0 || out_strides[k] < 0) {
@@ -109,11 +106,10 @@ extern "C" fb_launch_status fb_recipes_permute(const wwr_stream stream, const in
   }
   const int64_t blocks = math::idivup(n, int64_t{kFourWarps});
   // The C ABI's stream is the runtime's, behind a void *.
-  device::permute_kernel<<<static_cast<uint32_t>(blocks), kFourWarps, 0,
-                           static_cast<wwr::wwrStream_t>(stream)>>>(shape, rank, n, alpha, input,
-                                                                    beta, out);
-  // The launch just enqueued, as a status: the C ABI's own
-  // wwr_get_last_error(), whose wwr_status values are fb_launch_status's
-  // positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  permute_kernel<<<static_cast<uint32_t>(blocks), kFourWarps, 0,
+                   static_cast<wwr::wwrStream_t>(stream)>>>(shape, rank, n, alpha, input, beta,
+                                                            out);
+  return launched();
 }
+
+} // namespace free_breakfast::device

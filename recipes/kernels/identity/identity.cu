@@ -40,11 +40,8 @@ __global__ void __launch_bounds__(kFourWarps)
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_identity_f64(const wwr_stream stream, const int64_t n,
                                             double *const matrix) {
-  using namespace free_breakfast;
   if (n == 0) {
     return FB_LAUNCH_SUCCESS;
   }
@@ -55,7 +52,9 @@ extern "C" fb_launch_status fb_identity_f64(const wwr_stream stream, const int64
   }
   const int64_t count = n * n;
   // The C ABI's stream is the runtime's, behind a void *.
-  device::identity_kernel<<<device::strided_blocks(count), kFourWarps, 0,
-                            static_cast<wwr::wwrStream_t>(stream)>>>(n, count, matrix);
-  return device::launched();
+  identity_kernel<<<strided_blocks(count), kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
+      n, count, matrix);
+  return launched();
 }
+
+} // namespace free_breakfast::device

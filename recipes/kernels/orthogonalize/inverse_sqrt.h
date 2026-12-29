@@ -1,12 +1,12 @@
-/* The inverse square root's launch wrapper: the C header forked from
- * cpp-final:src/recipes/orthogonalize/inverse_sqrt_bridge.h. inverse_sqrt.cu
- * defines it; fb_recipes.h includes this, and devtools/rust_bindings.py reads
- * it into fb-recipes. Plain C: no templates, no vendor types. */
+// The inverse square root's launch wrapper: the C header forked from
+// cpp-final:src/recipes/orthogonalize/inverse_sqrt_bridge.h. inverse_sqrt.cu
+// defines it; fb_recipes.h includes this, and devtools/rust_bindings.py reads
+// it into fb-recipes. Plain C: no templates, no vendor types.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

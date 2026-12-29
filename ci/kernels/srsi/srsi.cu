@@ -26,8 +26,8 @@
 
 #include "srsi/srsi.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -35,6 +35,8 @@
 #include <runtime.h>
 
 namespace free_breakfast::ci::device {
+
+using free_breakfast::device::launched;
 
 namespace {
 
@@ -341,11 +343,8 @@ bool shape_ok(const int32_t nb, const int32_t nv, const int32_t nc, const int32_
 
 } // namespace
 
-} // namespace free_breakfast::ci::device
-
 extern "C" size_t fb_ci_srsi_finish_workspace_bytes(const int32_t nb, const int32_t nv,
                                                     const int32_t nc) {
-  using namespace free_breakfast::ci::device;
   if (nb < 0 || nv < 0 || nc < 0) {
     return 0;
   }
@@ -360,7 +359,6 @@ extern "C" fb_launch_status fb_ci_srsi_finish(const wwr_stream stream, const int
                                               const double *const ec, const bool has_dead,
                                               const double dead, double *const partials,
                                               const size_t partials_bytes, double *const out) {
-  using namespace free_breakfast::ci::device;
   using free_breakfast::kFourWarps;
   if (!shape_ok(nb, nv, nc, m, b0) || y == nullptr || lambda == nullptr || ev == nullptr ||
       ec == nullptr || partials == nullptr || out == nullptr ||
@@ -374,7 +372,7 @@ extern "C" fb_launch_status fb_ci_srsi_finish(const wwr_stream stream, const int
   finish_kernel<<<static_cast<uint32_t>(blocks), kFourWarps, 0, on>>>(
       tuples, nv, nc, m, y, lambda, ev + b0, ev, ec, has_dead, dead, partials);
   finish_fold_kernel<<<1, kFourWarps, 0, on>>>(blocks, partials, out);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
@@ -383,7 +381,6 @@ fb_ci_srsi_terms(const wwr_stream stream, const int32_t nb, const int32_t nv, co
                  const double *const ys, const double *const lambda, const double *const ev,
                  const double *const ec, double *const a_terms, double *const y_terms,
                  double *const w, double *const delta, double *const dots, double *const sums) {
-  using namespace free_breakfast::ci::device;
   using free_breakfast::kFourWarps;
   if (!shape_ok(nb, nv, nc, m, b0) || nbra < 0 || y == nullptr || (nbra > 0 && ys == nullptr) ||
       lambda == nullptr || ev == nullptr || ec == nullptr || a_terms == nullptr ||
@@ -402,5 +399,7 @@ fb_ci_srsi_terms(const wwr_stream stream, const int32_t nb, const int32_t nv, co
   }
   terms_sums_kernel<<<static_cast<uint32_t>(outputs), kFourWarps, 0, on>>>(tuples, nb, nv, nc, b0,
                                                                            nbra, dots, sums);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::ci::device

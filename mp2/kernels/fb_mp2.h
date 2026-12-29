@@ -1,6 +1,6 @@
-/* libfb_mp2_kernels.so's one C header: every DF-MP2 launch wrapper, and the
- * header devtools/rust-bindings.py reads into fb-mp2's committed bindings
- * (docs/gpu_layer.md, "From bridge to C ABI"). */
+// libfb_mp2_kernels.so's one C header: every DF-MP2 launch wrapper, and the
+// header devtools/rust-bindings.py reads into fb-mp2's committed bindings
+// (docs/gpu_layer.md, "From bridge to C ABI").
 #pragma once
 
 #include "amplitudes/amplitudes.h"

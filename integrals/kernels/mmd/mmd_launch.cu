@@ -58,6 +58,8 @@ static_assert(sizeof(fb_primitive_pair_class_view) == 176 &&
               "fb_primitive_pair_class_view's layout changed: update fb-integrals-sys's "
               "assertions");
 
+namespace free_breakfast::device {
+
 namespace {
 
 // Host record r's shell pair and its two primitives' indices.
@@ -106,7 +108,7 @@ __device__ double product_centre(const double alpha, const double a, const doubl
   const double c_lo = alpha_first ? a : b;
   const double e_hi = alpha_first ? beta : alpha;
   const double c_hi = alpha_first ? b : a;
-  return free_breakfast::math::fma(e_hi, c_hi, e_lo * c_lo) / zeta;
+  return math::fma(e_hi, c_hi, e_lo * c_lo) / zeta;
 }
 
 // Record k from host record k: one thread per record, the stores coalesced.
@@ -135,8 +137,7 @@ __global__ void mmd_records_kernel(const int32_t n_rec, const fb_primitive_pair_
   out.pb_x[k] = px - src.c_x[b];
   out.pb_y[k] = py - src.c_y[b];
   out.pb_z[k] = pz - src.c_z[b];
-  out.s[k] = src.coefficient[rp.ia] * src.coefficient[rp.ib] *
-             free_breakfast::math::pow(free_breakfast::kPi<double> / zeta, 1.5);
+  out.s[k] = src.coefficient[rp.ia] * src.coefficient[rp.ib] * math::pow(kPi<double> / zeta, 1.5);
   out.ea[k] = alpha;
   out.eb[k] = beta;
   out.off_a[k] = src.ao_offset[a];
@@ -166,9 +167,9 @@ extern "C" fb_launch_status fb_mmd_records(const wwr_stream stream, const int32_
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // The C ABI's stream is the runtime's, behind a void *.
-  mmd_records_kernel<<<free_breakfast::device::item_blocks(n_rec), free_breakfast::kFourWarps, 0,
-                       static_cast<wwr::wwrStream_t>(stream)>>>(n_rec, *src, *out);
-  return free_breakfast::device::launched();
+  mmd_records_kernel<<<item_blocks(n_rec), kFourWarps, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
+      n_rec, *src, *out);
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ordered_pair_bound(const wwr_stream stream,
@@ -184,9 +185,11 @@ extern "C" fb_launch_status fb_ordered_pair_bound(const wwr_stream stream,
   // states it; the mapping is not part of the numerical contract.
   constexpr uint32_t kThreads = 32;
   const auto kernel = record_bound_kernels[cls->la][cls->lb];
-  const uint32_t blocks = free_breakfast::math::idivup(static_cast<uint32_t>(cls->n_rec), kThreads);
+  const uint32_t blocks = math::idivup(static_cast<uint32_t>(cls->n_rec), kThreads);
   kernel<<<blocks, kThreads, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
       cls->n_rec, cls->zeta, cls->pa_x, cls->pa_y, cls->pa_z, cls->pb_x, cls->pb_y, cls->pb_z,
       cls->s, bound);
-  return free_breakfast::device::launched();
+  return launched();
 }
+
+} // namespace free_breakfast::device

@@ -19,8 +19,8 @@
 
 #include "diis/diis_solve.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -138,13 +138,9 @@ __global__ void diis_solve_kernel(const int32_t m, const int32_t ld, const int32
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_diis_solve(const wwr_stream stream, const int32_t m,
                                           const int32_t ld, const int32_t newest,
                                           const double *gram, double *coeff, int32_t *singular) {
-  using namespace free_breakfast;
-  using namespace free_breakfast::device;
   if (m < 1 || ld < m || ld >= kDiisSolveMaxDim || newest < 0 || newest >= m || gram == nullptr ||
       coeff == nullptr || singular == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -153,7 +149,7 @@ extern "C" fb_launch_status fb_diis_solve(const wwr_stream stream, const int32_t
   // system is in its shared memory.
   diis_solve_kernel<<<1, kWarpSize, 0, static_cast<wwr::wwrStream_t>(stream)>>>(m, ld, newest, gram,
                                                                                 coeff, singular);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::device

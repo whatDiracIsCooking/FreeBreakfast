@@ -1,27 +1,27 @@
-/* The determinant CI's state-averaged 2-RDM: the gather of the one-replacement
- * intermediate D, unpacked over the orbital pairs, and Gamma's assembly from
- * M = sum w D^T D and gamma, forked from cpp-final:src/ci/rdm/ci_rdm.cu; and
- * one vector's 3-RDM and contracted 4-RDMs, and two vectors' transition
- * 3-RDM: the gather of R and L2 (between a bra and a ket), the
- * consume's copy of (tu|vw), fdm2 and the wedge, and their adjoints, of
- * one vector and between two, forked from cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu. rdm.cu
- * defines them, fb_ci.h includes this, and devtools/rust-bindings.py reads
- * it into fb-ci. Plain C: no templates, no vendor types.
- *
- * The layout and the link tables are the sigma's (sigma/sigma.h), but for
- * the pairs: D's column of the pair (p, q) is p n + q, every ordered pair, as
- * Gamma's q and v are not symmetric in a contraction with integrals. */
+// The determinant CI's state-averaged 2-RDM: the gather of the one-replacement
+// intermediate D, unpacked over the orbital pairs, and Gamma's assembly from
+// M = sum w D^T D and gamma, forked from cpp-final:src/ci/rdm/ci_rdm.cu; and
+// one vector's 3-RDM and contracted 4-RDMs, and two vectors' transition
+// 3-RDM: the gather of R and L2 (between a bra and a ket), the
+// consume's copy of (tu|vw), fdm2 and the wedge, and their adjoints, of
+// one vector and between two, forked from cpp-final:src/nevpt2/rdm/nevpt2_rdm.cu. rdm.cu
+// defines them, fb_ci.h includes this, and devtools/rust-bindings.py reads
+// it into fb-ci. Plain C: no templates, no vendor types.
+//
+// The layout and the link tables are the sigma's (sigma/sigma.h), but for
+// the pairs: D's column of the pair (p, q) is p n + q, every ordered pair, as
+// Gamma's q and v are not symmetric in a contraction with integrals.
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"
 
-/* fb_ci_space, a restricted space's tables (docs/rasscf.md, "The space"). */
+// fb_ci_space, a restricted space's tables (docs/rasscf.md, "The space").
 #include "sigma/sigma.h"
 
 #ifdef __cplusplus

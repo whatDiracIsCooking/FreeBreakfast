@@ -201,6 +201,20 @@ repos:
         language: script
         files: '\.(cpp|cu|cuh|h)$'
 
+  # The kernel half of docs/style.md that no other tool holds: launched(),
+  # the packed triangle's names, no `using namespace`, no block comment, a
+  # header comment's brief, no alias of kFourWarps, kernels in a `device`
+  # namespace. Not over experimental/, whose prototypes are not the kernel
+  # libraries'. Stdlib-only, reusing int-types' comment/literal blanking.
+  - repo: local
+    hooks:
+      - id: kernel-style
+        name: kernel-source style (staged device code)
+        entry: devtools/check-kernel-style.py
+        language: script
+        files: '\.(cu|cuh|h)$'
+        exclude: '^experimental/'
+
   # The push gate. `stages: [pre-push]` means it runs at `git push`, not on
   # commit. It always runs and decides for itself what to test: pre-commit
   # exports the pushed range as PRE_COMMIT_FROM_REF/PRE_COMMIT_TO_REF, and

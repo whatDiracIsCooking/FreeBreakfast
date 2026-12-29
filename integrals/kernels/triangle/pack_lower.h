@@ -1,21 +1,21 @@
-/* A square packed into a lower triangle on the device as the conventional
- * ERI's packed pairs, each pair's two elements summed, one launch for its
- * density and its product. Its inverse without the sum, the unpack, is the
- * runtime's own (core/kernels/triangle/unpack_lower.h). No C++ bridge to
- * fork: the C++ tree builds these on the device square, so this header and
- * pack_lower_launch.cu are the workspace's own. fb_integrals.h includes
- * this, and devtools/rust-bindings.py reads it into fb-integrals-sys. Plain
- * C: no templates, no vendor types.
- *
- * THE LAYOUT. Element (p, q), q <= p, of the triangle at p (p + 1) / 2 + q;
- * the full matrix n x n, contiguous (leading dimension n), column-major.
- * Every index is computed in 64 bits, so no product of n is held to an
- * int32. */
+// A square packed into a lower triangle on the device as the conventional
+// ERI's packed pairs, each pair's two elements summed, one launch for its
+// density and its product. Its inverse without the sum, the unpack, is the
+// runtime's own (core/kernels/triangle/unpack_lower.h). No C++ bridge to
+// fork: the C++ tree builds these on the device square, so this header and
+// pack_lower_launch.cu are the workspace's own. fb_integrals.h includes
+// this, and devtools/rust-bindings.py reads it into fb-integrals-sys. Plain
+// C: no templates, no vendor types.
+//
+// THE LAYOUT. Element (p, q), q <= p, of the triangle at p (p + 1) / 2 + q;
+// the full matrix n x n, contiguous (leading dimension n), column-major.
+// Every index is computed in 64 bits, so no product of n is held to an
+// int32.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

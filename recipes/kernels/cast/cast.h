@@ -1,15 +1,15 @@
-/* The precision casts' launch wrappers: the workspace's own, with no C++
- * ancestor. cast.cu defines them; fb_recipes.h includes this, and
- * devtools/rust_bindings.py reads it into fb-recipes. Plain C: no
- * templates, no vendor types. One kernel template in cast.cu, one entry per
- * instantiation, the two element types named by a suffix, source first
- * (docs/gpu_layer.md, "From bridge to C ABI"). */
+// The precision casts' launch wrappers: the workspace's own, with no C++
+// ancestor. cast.cu defines them; fb_recipes.h includes this, and
+// devtools/rust_bindings.py reads it into fb-recipes. Plain C: no
+// templates, no vendor types. One kernel template in cast.cu, one entry per
+// instantiation, the two element types named by a suffix, source first
+// (docs/gpu_layer.md, "From bridge to C ABI").
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream and wwr_half, the C ABI's stream handle and half
- * (deps/WarpWraps/src/capi/gen). */
+// wwr_stream and wwr_half, the C ABI's stream handle and half
+// (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

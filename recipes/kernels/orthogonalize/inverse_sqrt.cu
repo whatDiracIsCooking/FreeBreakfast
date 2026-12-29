@@ -19,8 +19,8 @@
 
 #include "orthogonalize/inverse_sqrt.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -66,12 +66,9 @@ __global__ void inverse_sqrt_kernel(double *const data, const uint32_t count, co
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_inverse_sqrt(const wwr_stream stream, const uint32_t count,
                                             double *data, const double floor,
                                             const double *floor_scale) {
-  using namespace free_breakfast;
   if (count == 0) {
     return FB_LAUNCH_SUCCESS;
   }
@@ -79,10 +76,9 @@ extern "C" fb_launch_status fb_inverse_sqrt(const wwr_stream stream, const uint3
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // The C ABI's stream is the runtime's, behind a void *.
-  device::inverse_sqrt_kernel<<<math::idivup(count, kFourWarps), kFourWarps, 0,
-                                static_cast<wwr::wwrStream_t>(stream)>>>(data, count, floor,
-                                                                         floor_scale);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  inverse_sqrt_kernel<<<math::idivup(count, kFourWarps), kFourWarps, 0,
+                        static_cast<wwr::wwrStream_t>(stream)>>>(data, count, floor, floor_scale);
+  return launched();
 }
+
+} // namespace free_breakfast::device

@@ -1,12 +1,12 @@
-/* The coupled-cluster t1-dressing of a batch of three-index rows, the
- * dress phase's: B~_Q = (1 - t) B_Q (1 + t) by its blocks. dress.cu defines
- * it; fb_cc.h includes this, and devtools/rust-bindings.py reads it into
- * fb-cc. Plain C: no templates, no vendor types. */
+// The coupled-cluster t1-dressing of a batch of three-index rows, the
+// dress phase's: B~_Q = (1 - t) B_Q (1 + t) by its blocks. dress.cu defines
+// it; fb_cc.h includes this, and devtools/rust-bindings.py reads it into
+// fb-cc. Plain C: no templates, no vendor types.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

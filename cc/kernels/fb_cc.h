@@ -1,6 +1,6 @@
-/* libfb_cc_kernels.so's one C header: every coupled-cluster launch wrapper,
- * and the header devtools/rust-bindings.py reads into fb-cc's committed
- * bindings (docs/gpu_layer.md, "From bridge to C ABI"). */
+// libfb_cc_kernels.so's one C header: every coupled-cluster launch wrapper,
+// and the header devtools/rust-bindings.py reads into fb-cc's committed
+// bindings (docs/gpu_layer.md, "From bridge to C ABI").
 #pragma once
 
 #include "dress/dress.h"

@@ -1,12 +1,12 @@
-/* The DF-MP2 density and response phases' launch wrappers, a row of tiles
- * turned in place: the workspace's own, with no C++ ancestor. amplitudes.cu defines
- * them; fb_mp2.h includes this, and devtools/rust-bindings.py reads it into
- * fb-mp2. Plain C: no templates, no vendor types. */
+// The DF-MP2 density and response phases' launch wrappers, a row of tiles
+// turned in place: the workspace's own, with no C++ ancestor. amplitudes.cu defines
+// them; fb_mp2.h includes this, and devtools/rust-bindings.py reads it into
+// fb-mp2. Plain C: no templates, no vendor types.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

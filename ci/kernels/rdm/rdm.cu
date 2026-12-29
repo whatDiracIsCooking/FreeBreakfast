@@ -81,9 +81,6 @@
 // item_blocks and strided_blocks, after the standard headers.
 #include "launch.cuh"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
-
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
 
@@ -92,6 +89,7 @@
 namespace free_breakfast::ci::device {
 
 using free_breakfast::device::item_blocks;
+using free_breakfast::device::launched;
 using free_breakfast::device::strided_blocks;
 
 namespace {
@@ -271,7 +269,7 @@ __device__ void l2_pairs(const int64_t nn, const int64_t j, int64_t &pq, int64_t
 
 // The rows of L2 a column: the wedge's n² (n² + 1) / 2, or every pair's n⁴.
 __device__ int64_t l2_rows(const bool wedge, const int64_t nn) {
-  return wedge ? (nn * (nn + 1)) / 2 : nn * nn;
+  return wedge ? math::triangle_len(nn) : nn * nn;
 }
 
 // The two-hop L2's row of the pair (pq, rs): the wedge's (wedge_row), -1
@@ -1086,7 +1084,7 @@ __global__ void __launch_bounds__(kFourWarps)
 __global__ void __launch_bounds__(kFourWarps)
     rdm3_mirror_kernel(const int32_t m, const double sigma, double *const y) {
   const int64_t element = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
-  if (element >= static_cast<int64_t>(m) * (m + 1) / 2) {
+  if (element >= math::triangle_len(static_cast<int64_t>(m))) {
     return;
   }
   int32_t a = 0;
@@ -1357,19 +1355,17 @@ __global__ void __launch_bounds__(kFourWarps)
 // The rows of a vector in the layout: its every determinant, or the
 // triangle's. Under 2^63 for counts under 2^31.
 int64_t vector_rows(const bool symmetric, const int32_t n_alpha, const int32_t n_beta) {
-  return symmetric ? static_cast<int64_t>(n_alpha) * (n_alpha + 1) / 2
+  return symmetric ? math::triangle_len(static_cast<int64_t>(n_alpha))
                    : static_cast<int64_t>(n_alpha) * n_beta;
 }
 
 // The rows of a two-hop L2 column over nn = n² pairs: the wedge's
 // nn (nn + 1) / 2, or every pair's nn².
 int64_t l2_row_count(const bool wedge, const int64_t nn) {
-  return wedge ? (nn * (nn + 1)) / 2 : nn * nn;
+  return wedge ? math::triangle_len(nn) : nn * nn;
 }
 
 } // namespace
-
-} // namespace free_breakfast::ci::device
 
 extern "C" fb_launch_status
 fb_ci_rdm_gather_d(const wwr_stream stream, const bool symmetric, const int32_t n,
@@ -1377,7 +1373,6 @@ fb_ci_rdm_gather_d(const wwr_stream stream, const bool symmetric, const int32_t 
                    const int32_t alpha_per, const uint64_t *const beta_links,
                    const int32_t beta_per, const fb_ci_space *const space, const int32_t row_begin,
                    const int32_t rows, const double *const c, double *const d) {
-  using namespace free_breakfast::ci::device;
   Shape shape = Shape::Full;
   if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || (symmetric && n_alpha != n_beta) ||
       !shape_of(symmetric, space, shape) || alpha_per < 0 || beta_per < 0 || row_begin < 0 ||
@@ -1408,26 +1403,21 @@ fb_ci_rdm_gather_d(const wwr_stream stream, const bool symmetric, const int32_t 
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, tables, row_begin, rows,
         c, d);
   }
-  // The launch just enqueued, as a status: the C ABI's own
-  // wwr_get_last_error(), whose wwr_status values are fb_launch_status's
-  // positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_rdm_assemble(const wwr_stream stream, const int32_t n,
                                                const double *const m, const double *const gamma,
                                                double *const gamma2) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || m == nullptr || gamma == nullptr || gamma2 == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   const int64_t elements = int64_t{n} * n * n * n;
   rdm_assemble_kernel<<<item_blocks(elements), free_breakfast::kFourWarps, 0,
                         static_cast<::wwr::wwrStream_t>(stream)>>>(n, m, gamma, gamma2);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
-namespace free_breakfast::ci::device {
 namespace {
 
 // The two-hop gather's launches for one fold and one choice of L2's rows:
@@ -1444,15 +1434,14 @@ fb_launch_status two_hop(const wwr_stream stream, const int32_t n, const int32_t
       <<<strided_blocks(int64_t{width} * alpha_per), kFourWarps, 0, on>>>(
           n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, bra, ket,
           r, l2);
-  if (const auto status = static_cast<fb_launch_status>(wwr_get_last_error());
-      status != FB_LAUNCH_SUCCESS) {
+  if (const auto status = launched(); status != FB_LAUNCH_SUCCESS) {
     return status;
   }
   rdm3_gather_kernel<false, Folded, Wedge>
       <<<strided_blocks(int64_t{width} * beta_per), kFourWarps, 0, on>>>(
           n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, bra, ket,
           r, l2);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 // The two-hop gather's transposes, as two_hop's.
@@ -1468,19 +1457,17 @@ fb_launch_status two_hop_adjoint(const wwr_stream stream, const int32_t n, const
       <<<strided_blocks(int64_t{width} * alpha_per), kFourWarps, 0, on>>>(
           n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar,
           l2_bar, r_y, l2_y);
-  if (const auto status = static_cast<fb_launch_status>(wwr_get_last_error());
-      status != FB_LAUNCH_SUCCESS) {
+  if (const auto status = launched(); status != FB_LAUNCH_SUCCESS) {
     return status;
   }
   rdm3_gather_adjoint_kernel<false, Folded, Wedge>
       <<<strided_blocks(int64_t{width} * beta_per), kFourWarps, 0, on>>>(
           n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, r_bar,
           l2_bar, r_y, l2_y);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 } // namespace
-} // namespace free_breakfast::ci::device
 
 extern "C" fb_launch_status
 fb_ci_rdm3_gather(const wwr_stream stream, const bool folded, const bool wedge, const int32_t n,
@@ -1488,7 +1475,6 @@ fb_ci_rdm3_gather(const wwr_stream stream, const bool folded, const bool wedge, 
                   const int32_t alpha_per, const uint64_t *const beta_links, const int32_t beta_per,
                   const int32_t begin, const int32_t width, const double *const bra,
                   const double *const ket, double *const r, double *const l2) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || (folded && n_alpha != n_beta) ||
       alpha_per < 0 || beta_per < 0 || begin < 0 || width < 0 ||
       int64_t{begin} + width > vector_rows(folded, n_alpha, n_beta) || alpha_links == nullptr ||
@@ -1504,8 +1490,7 @@ fb_ci_rdm3_gather(const wwr_stream stream, const bool folded, const bool wedge, 
   const int64_t l2_len = l2_row_count(wedge, nn) * width;
   zero_kernel<<<strided_blocks(r_len), free_breakfast::kFourWarps, 0, on>>>(r_len, r);
   zero_kernel<<<strided_blocks(l2_len), free_breakfast::kFourWarps, 0, on>>>(l2_len, l2);
-  if (const auto status = static_cast<fb_launch_status>(wwr_get_last_error());
-      status != FB_LAUNCH_SUCCESS) {
+  if (const auto status = launched(); status != FB_LAUNCH_SUCCESS) {
     return status;
   }
   const auto args = [&](auto launch) {
@@ -1518,7 +1503,6 @@ fb_ci_rdm3_gather(const wwr_stream stream, const bool folded, const bool wedge, 
   return folded ? args(two_hop<true, false>) : args(two_hop<false, false>);
 }
 
-namespace free_breakfast::ci::device {
 namespace {
 
 // The one-hop gather's launch for one choice of rows, fold and space: one
@@ -1538,7 +1522,7 @@ fb_launch_status one_hop(const wwr_stream stream, const int32_t n, const int32_t
          static_cast<::wwr::wwrStream_t>(stream)>>>(n, n_alpha, n_beta, alpha_links, alpha_per,
                                                     beta_links, beta_per, space, begin, width,
                                                     sigma, c, phi_tilde, out);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 // one_hop over the plain layouts, folded or not, or over a space.
@@ -1576,7 +1560,6 @@ int64_t one_hop_columns(const bool folded, const fb_ci_space *const space, const
 }
 
 } // namespace
-} // namespace free_breakfast::ci::device
 
 extern "C" fb_launch_status
 fb_ci_rdm3_gather_phi(const wwr_stream stream, const bool folded, const int32_t n,
@@ -1584,7 +1567,6 @@ fb_ci_rdm3_gather_phi(const wwr_stream stream, const bool folded, const int32_t 
                       const uint64_t *const alpha_links, const int32_t alpha_per,
                       const uint64_t *const beta_links, const int32_t beta_per,
                       const fb_ci_space *const space, const double *const c, double *const phi) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 ||
       (folded && n_alpha != n_beta) || (space != nullptr && (folded || !space_ok(*space))) ||
       alpha_per < 0 || beta_per < 0 || int64_t{n_alpha} * n_beta > INT32_MAX ||
@@ -1602,14 +1584,13 @@ fb_ci_rdm3_gather_phi(const wwr_stream stream, const bool folded, const int32_t 
 extern "C" fb_launch_status fb_ci_rdm3_pair_index(const wwr_stream stream, const int32_t n,
                                                   const int32_t count, const uint64_t *const links,
                                                   const int32_t per, double *const index) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOneHopOrbitals || count < 1 || per < 0 || links == nullptr ||
       index == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   rdm3_pair_index_kernel<<<item_blocks(int64_t{n} * n * count), free_breakfast::kFourWarps, 0,
                            static_cast<::wwr::wwrStream_t>(stream)>>>(n, count, links, per, index);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
@@ -1619,7 +1600,6 @@ fb_ci_rdm3_gather_b(const wwr_stream stream, const int32_t parity, const bool wi
                     const uint64_t *const beta_links, const int32_t beta_per,
                     const fb_ci_space *const space, const int32_t begin, const int32_t width,
                     const double *const c, const double *const phi_tilde, double *const b) {
-  using namespace free_breakfast::ci::device;
   const bool folded = parity != 0;
   const auto sigma = static_cast<double>(parity);
   if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 || parity < -1 || parity > 1 ||
@@ -1649,7 +1629,6 @@ fb_ci_rdm3_gather_l2(const wwr_stream stream, const int32_t parity, const bool w
                      const double *const alpha_index, const double *const beta_index,
                      const fb_ci_space *const space, const int32_t begin, const int32_t width,
                      const double *const phi, double *const l2) {
-  using namespace free_breakfast::ci::device;
   const bool folded = parity != 0;
   const auto sigma = static_cast<double>(parity);
   if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 || parity < -1 || parity > 1 ||
@@ -1665,36 +1644,34 @@ fb_ci_rdm3_gather_l2(const wwr_stream stream, const int32_t parity, const bool w
   const int64_t items = int64_t{n} * n * n * n * width;
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
   const uint32_t grid = strided_blocks(items);
-  constexpr auto kBlock = free_breakfast::kFourWarps;
   // The plain layouts read no table: a zero space.
   const fb_ci_space tables = space != nullptr ? *space : fb_ci_space{};
   if (space != nullptr && wedge) {
-    rdm3_one_hop_l2_kernel<false, true, true><<<grid, kBlock, 0, on>>>(
+    rdm3_one_hop_l2_kernel<false, true, true><<<grid, kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_index, beta_index, tables, begin, width, sigma, phi, l2);
   } else if (space != nullptr) {
-    rdm3_one_hop_l2_kernel<false, false, true><<<grid, kBlock, 0, on>>>(
+    rdm3_one_hop_l2_kernel<false, false, true><<<grid, kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_index, beta_index, tables, begin, width, sigma, phi, l2);
   } else if (folded && wedge) {
-    rdm3_one_hop_l2_kernel<true, true, false><<<grid, kBlock, 0, on>>>(
+    rdm3_one_hop_l2_kernel<true, true, false><<<grid, kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_index, beta_index, tables, begin, width, sigma, phi, l2);
   } else if (folded) {
-    rdm3_one_hop_l2_kernel<true, false, false><<<grid, kBlock, 0, on>>>(
+    rdm3_one_hop_l2_kernel<true, false, false><<<grid, kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_index, beta_index, tables, begin, width, sigma, phi, l2);
   } else if (wedge) {
-    rdm3_one_hop_l2_kernel<false, true, false><<<grid, kBlock, 0, on>>>(
+    rdm3_one_hop_l2_kernel<false, true, false><<<grid, kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_index, beta_index, tables, begin, width, sigma, phi, l2);
   } else {
-    rdm3_one_hop_l2_kernel<false, false, false><<<grid, kBlock, 0, on>>>(
+    rdm3_one_hop_l2_kernel<false, false, false><<<grid, kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_index, beta_index, tables, begin, width, sigma, phi, l2);
   }
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_rdm3_rebuild(const wwr_stream stream, const int32_t n,
                                                const int32_t tensors, const int32_t tensor,
                                                const double *const out, const double *const y,
                                                double *const x) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOneHopOrbitals || (tensors != 1 && tensors != 3) || tensor < 0 ||
       tensor >= tensors || out == nullptr || y == nullptr || x == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -1702,14 +1679,13 @@ extern "C" fb_launch_status fb_ci_rdm3_rebuild(const wwr_stream stream, const in
   const int64_t n6 = int64_t{n} * n * n * n * n * n;
   rdm3_rebuild_kernel<<<strided_blocks(n6), free_breakfast::kFourWarps, 0,
                         static_cast<::wwr::wwrStream_t>(stream)>>>(n, tensors, tensor, out, y, x);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_rdm3_traced_dm2(const wwr_stream stream, const int32_t n,
                                                   const int32_t electrons, const int32_t tensors,
                                                   const double *const out, const double *const dm1,
                                                   double *const dm2) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOneHopOrbitals || electrons < 0 || (tensors != 1 && tensors != 3) ||
       out == nullptr || dm1 == nullptr || dm2 == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -1717,51 +1693,47 @@ extern "C" fb_launch_status fb_ci_rdm3_traced_dm2(const wwr_stream stream, const
   rdm3_traced_dm2_kernel<<<item_blocks(int64_t{n} * n * n * n), free_breakfast::kFourWarps, 0,
                            static_cast<::wwr::wwrStream_t>(stream)>>>(n, electrons, tensors, out,
                                                                       dm1, dm2);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_rdm3_consume_eri(const wwr_stream stream, const int32_t n,
                                                    const double *const eri, double *const consume) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || eri == nullptr || consume == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   const int64_t elements = int64_t{n} * n * n * n;
   rdm3_consume_eri_kernel<<<item_blocks(elements), free_breakfast::kFourWarps, 0,
                             static_cast<::wwr::wwrStream_t>(stream)>>>(n, eri, consume);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_rdm3_fdm2(const wwr_stream stream, const bool ac,
                                             const bool transition, const int32_t n,
                                             const double *const eri, const double *const dm3,
                                             double *const fdm2) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || eri == nullptr || dm3 == nullptr || fdm2 == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   const int64_t elements = int64_t{n} * n * n * n;
   rdm3_fdm2_kernel<<<item_blocks(elements), free_breakfast::kFourWarps, 0,
                      static_cast<::wwr::wwrStream_t>(stream)>>>(ac, transition, n, eri, dm3, fdm2);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_rdm3_wedge(const wwr_stream stream, const int32_t n,
                                              const double *const fdm2, double *const f3) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || fdm2 == nullptr || f3 == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   rdm3_wedge_kernel<<<item_blocks(int64_t{n} * n), free_breakfast::kFourWarps, 0,
                       static_cast<::wwr::wwrStream_t>(stream)>>>(n, fdm2, f3);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status fb_ci_rdm3_wedge_adjoint(const wwr_stream stream, const int32_t n,
                                                      const double *const f3_bar,
                                                      double *const raw_bar,
                                                      double *const fdm2_bar) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || f3_bar == nullptr || raw_bar == nullptr || fdm2_bar == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
@@ -1769,20 +1741,19 @@ extern "C" fb_launch_status fb_ci_rdm3_wedge_adjoint(const wwr_stream stream, co
   const int64_t n4 = int64_t{n} * n * n * n;
   rdm3_wedge_raw_adjoint_kernel<<<item_blocks(n4 * n * n), free_breakfast::kFourWarps, 0, on>>>(
       n, f3_bar, raw_bar);
-  const auto raw = static_cast<fb_launch_status>(wwr_get_last_error());
+  const auto raw = launched();
   if (raw != FB_LAUNCH_SUCCESS) {
     return raw;
   }
   rdm3_wedge_fdm2_adjoint_kernel<<<item_blocks(n4), free_breakfast::kFourWarps, 0, on>>>(n, f3_bar,
                                                                                          fdm2_bar);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
 fb_ci_rdm3_fdm2_adjoint(const wwr_stream stream, const int32_t n, const double *const eri,
                         const double *const fdm2_ca_bar, const double *const fdm2_ac_bar,
                         const double *const dm3_bar, double *const dm3_total_bar) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || eri == nullptr || fdm2_ca_bar == nullptr ||
       fdm2_ac_bar == nullptr || dm3_bar == nullptr || dm3_total_bar == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -1791,14 +1762,13 @@ fb_ci_rdm3_fdm2_adjoint(const wwr_stream stream, const int32_t n, const double *
   rdm3_fdm2_adjoint_kernel<<<item_blocks(elements), free_breakfast::kFourWarps, 0,
                              static_cast<::wwr::wwrStream_t>(stream)>>>(
       n, eri, fdm2_ca_bar, fdm2_ac_bar, dm3_bar, dm3_total_bar);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
 fb_ci_rdm3_eri_adjoint(const wwr_stream stream, const int32_t n, const double *const dm3,
                        const double *const fdm2_ca_bar, const double *const fdm2_ac_bar,
                        const double *const consume_bar, double *const eri_bar) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || dm3 == nullptr || fdm2_ca_bar == nullptr ||
       fdm2_ac_bar == nullptr || consume_bar == nullptr || eri_bar == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -1807,7 +1777,7 @@ fb_ci_rdm3_eri_adjoint(const wwr_stream stream, const int32_t n, const double *c
   rdm3_eri_adjoint_kernel<<<item_blocks(elements), free_breakfast::kFourWarps, 0,
                             static_cast<::wwr::wwrStream_t>(stream)>>>(
       n, dm3, fdm2_ca_bar, fdm2_ac_bar, consume_bar, eri_bar);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
@@ -1817,7 +1787,6 @@ fb_ci_rdm3_gather_adjoint(const wwr_stream stream, const bool folded, const bool
                           const uint64_t *const beta_links, const int32_t beta_per,
                           const int32_t begin, const int32_t width, const double *const r_bar,
                           const double *const l2_bar, double *const r_y, double *const l2_y) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || (folded && n_alpha != n_beta) ||
       alpha_per < 0 || beta_per < 0 || begin < 0 || width < 0 ||
       int64_t{begin} + width > vector_rows(folded, n_alpha, n_beta) || alpha_links == nullptr ||
@@ -1840,15 +1809,14 @@ fb_ci_rdm3_gather_adjoint(const wwr_stream stream, const bool folded, const bool
 
 extern "C" fb_launch_status fb_ci_rdm3_mirror(const wwr_stream stream, const int32_t parity,
                                               const int32_t m, double *const y) {
-  using namespace free_breakfast::ci::device;
   if ((parity != 1 && parity != -1) || m < 1 || y == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
-  const int64_t elements = int64_t{m} * (m + 1) / 2;
+  const int64_t elements = math::triangle_len(int64_t{m});
   rdm3_mirror_kernel<<<item_blocks(elements), free_breakfast::kFourWarps, 0,
                        static_cast<::wwr::wwrStream_t>(stream)>>>(m, static_cast<double>(parity),
                                                                   y);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
@@ -1857,7 +1825,6 @@ fb_ci_rdm3_gather_phi_adjoint(const wwr_stream stream, const bool folded, const 
                               const uint64_t *const alpha_links, const int32_t alpha_per,
                               const uint64_t *const beta_links, const int32_t beta_per,
                               const double *const phi_bar, double *const c_bar) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 ||
       (folded && n_alpha != n_beta) || alpha_per < 0 || beta_per < 0 ||
       int64_t{n_alpha} * n_beta > INT32_MAX || alpha_links == nullptr || beta_links == nullptr ||
@@ -1874,10 +1841,9 @@ fb_ci_rdm3_gather_phi_adjoint(const wwr_stream stream, const bool folded, const 
     rdm3_gather_phi_adjoint_kernel<false><<<grid, free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, rows, phi_bar, c_bar);
   }
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
-namespace free_breakfast::ci::device {
 namespace {
 
 // The transposed one-hop gather of B's launch for one fold and one choice
@@ -1894,7 +1860,7 @@ fb_launch_status b_adjoint(const wwr_stream stream, const int32_t n, const int32
       <<<grid, kFourWarps, 0, static_cast<::wwr::wwrStream_t>(stream)>>>(
           n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, begin, width, sigma,
           b_bar, c_bar, phi_tilde_bar);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 // The transposed one-hop gather of L2's launch for one fold and one choice
@@ -1906,15 +1872,14 @@ fb_launch_status l2_adjoint(const wwr_stream stream, const int32_t n, const int3
                             const int32_t width, const double sigma, const double *const l2_bar,
                             double *const phi_bar) {
   const int64_t nn = int64_t{n} * n;
-  const uint32_t grid = strided_blocks((Wedge ? (nn * (nn + 1)) / 2 : nn * nn) * width);
+  const uint32_t grid = strided_blocks((Wedge ? math::triangle_len(nn) : nn * nn) * width);
   rdm3_gather_l2_adjoint_kernel<Folded, Wedge>
       <<<grid, kFourWarps, 0, static_cast<::wwr::wwrStream_t>(stream)>>>(
           n, n_alpha, n_beta, alpha_index, beta_index, begin, width, sigma, l2_bar, phi_bar);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 } // namespace
-} // namespace free_breakfast::ci::device
 
 extern "C" fb_launch_status
 fb_ci_rdm3_gather_b_adjoint(const wwr_stream stream, const int32_t parity, const bool with_w,
@@ -1923,7 +1888,6 @@ fb_ci_rdm3_gather_b_adjoint(const wwr_stream stream, const int32_t parity, const
                             const uint64_t *const beta_links, const int32_t beta_per,
                             const int32_t begin, const int32_t width, const double *const b_bar,
                             double *const c_bar, double *const phi_tilde_bar) {
-  using namespace free_breakfast::ci::device;
   const bool folded = parity != 0;
   const auto sigma = static_cast<double>(parity);
   if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 || parity < -1 || parity > 1 ||
@@ -1952,7 +1916,6 @@ fb_ci_rdm3_gather_l2_adjoint(const wwr_stream stream, const int32_t parity, cons
                              const double *const alpha_index, const double *const beta_index,
                              const int32_t begin, const int32_t width, const double *const l2_bar,
                              double *const phi_bar) {
-  using namespace free_breakfast::ci::device;
   const bool folded = parity != 0;
   const auto sigma = static_cast<double>(parity);
   if (n < 1 || n > kMaxOneHopOrbitals || n_alpha < 1 || n_beta < 1 || parity < -1 || parity > 1 ||
@@ -1978,7 +1941,6 @@ extern "C" fb_launch_status fb_ci_rdm3_rebuild_adjoint(const wwr_stream stream, 
                                                        const int32_t tensors, const int32_t tensor,
                                                        const double *const x_bar,
                                                        double *const out_bar, double *const y_bar) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOneHopOrbitals || (tensors != 1 && tensors != 3) || tensor < 0 ||
       tensor >= tensors || x_bar == nullptr || out_bar == nullptr || y_bar == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -1988,20 +1950,18 @@ extern "C" fb_launch_status fb_ci_rdm3_rebuild_adjoint(const wwr_stream stream, 
   rdm3_rebuild_adjoint_out_kernel<<<strided_blocks(l2_row_count(true, nn) * nn),
                                     free_breakfast::kFourWarps, 0, on>>>(n, tensors, tensor, x_bar,
                                                                          out_bar);
-  if (const auto status = static_cast<fb_launch_status>(wwr_get_last_error());
-      status != FB_LAUNCH_SUCCESS) {
+  if (const auto status = launched(); status != FB_LAUNCH_SUCCESS) {
     return status;
   }
   rdm3_commutator_adjoint_kernel<<<item_blocks(nn * nn), free_breakfast::kFourWarps, 0, on>>>(
       n, nn, x_bar, y_bar);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
 fb_ci_rdm3_traced_dm2_adjoint(const wwr_stream stream, const int32_t n, const int32_t electrons,
                               const int32_t tensors, const double *const dm2_bar,
                               double *const out_bar, double *const dm1_bar) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOneHopOrbitals || electrons < 0 || (tensors != 1 && tensors != 3) ||
       dm2_bar == nullptr || out_bar == nullptr || dm1_bar == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -2010,18 +1970,17 @@ fb_ci_rdm3_traced_dm2_adjoint(const wwr_stream stream, const int32_t n, const in
   const int64_t nn = int64_t{n} * n;
   if (electrons == 0) {
     zero_kernel<<<strided_blocks(nn), free_breakfast::kFourWarps, 0, on>>>(nn, dm1_bar);
-    return static_cast<fb_launch_status>(wwr_get_last_error());
+    return launched();
   }
   rdm3_trace_adjoint_kernel<<<strided_blocks(l2_row_count(true, nn) * n),
                               free_breakfast::kFourWarps, 0, on>>>(n, electrons, tensors, dm2_bar,
                                                                    out_bar);
-  if (const auto status = static_cast<fb_launch_status>(wwr_get_last_error());
-      status != FB_LAUNCH_SUCCESS) {
+  if (const auto status = launched(); status != FB_LAUNCH_SUCCESS) {
     return status;
   }
   rdm3_commutator_adjoint_kernel<<<item_blocks(nn), free_breakfast::kFourWarps, 0, on>>>(
       n, 1, dm2_bar, dm1_bar);
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
 
 extern "C" fb_launch_status
@@ -2030,7 +1989,6 @@ fb_ci_rdm3_dm1_adjoint(const wwr_stream stream, const bool transpose, const int3
                        const uint64_t *const alpha_links, const int32_t alpha_per,
                        const uint64_t *const beta_links, const int32_t beta_per,
                        const double *const dm1_bar, const double *const v, double *const y) {
-  using namespace free_breakfast::ci::device;
   if (n < 1 || n > kMaxOrbitals || n_alpha < 1 || n_beta < 1 || alpha_per < 0 || beta_per < 0 ||
       alpha_links == nullptr || beta_links == nullptr || dm1_bar == nullptr || v == nullptr ||
       y == nullptr) {
@@ -2045,5 +2003,7 @@ fb_ci_rdm3_dm1_adjoint(const wwr_stream stream, const bool transpose, const int3
     rdm3_dm1_adjoint_kernel<false><<<strided_blocks(items), free_breakfast::kFourWarps, 0, on>>>(
         n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, dm1_bar, v, y);
   }
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return launched();
 }
+
+} // namespace free_breakfast::ci::device

@@ -14,8 +14,8 @@
 
 #include "dot/dot.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched(), the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -59,12 +59,9 @@ __global__ void column_dots_kernel(const uint64_t n, const uint64_t m, const dou
 
 } // namespace
 
-} // namespace free_breakfast::device
-
 extern "C" fb_launch_status fb_column_dots_f64(const wwr_stream stream, const uint64_t n,
                                                const uint64_t m, const double *x, const double *y,
                                                double *into) {
-  using namespace free_breakfast;
   if (m == 0) {
     return FB_LAUNCH_SUCCESS;
   }
@@ -75,9 +72,9 @@ extern "C" fb_launch_status fb_column_dots_f64(const wwr_stream stream, const ui
   // A grid past the axis limit strides the rest of the columns.
   const auto blocks = static_cast<uint32_t>(m < kMaxBlocks ? m : kMaxBlocks);
   // The C ABI's stream is the runtime's, behind a void *.
-  device::column_dots_kernel<<<blocks, device::kDotWarps * kWarpSize, 0,
-                               static_cast<wwr::wwrStream_t>(stream)>>>(n, m, x, y, into);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  column_dots_kernel<<<blocks, kDotWarps * kWarpSize, 0, static_cast<wwr::wwrStream_t>(stream)>>>(
+      n, m, x, y, into);
+  return launched();
 }
+
+} // namespace free_breakfast::device

@@ -1,23 +1,23 @@
-/* Packed lower triangles unpacked into the full symmetric matrices on the
- * device: what the host integrals write (S, T + V, the fitting metric) is
- * that triangle, so a host step uploads half the bytes and the device
- * writes the square (fb_core_gpu::flow::upload_triangle), and the CCSD
- * dress phase's batch of the MO store's (ij|Q) and (ab|Q) rows crosses the
- * link packed and is unpacked into blocks of its dense rows. No C++ bridge
- * to fork: the C++ tree builds these on the device square, so this header
- * and unpack_lower_launch.cu are the workspace's own. fb_core.h includes
- * this, and devtools/rust-bindings.py reads it into fb-core-gpu. Plain C:
- * no templates, no vendor types.
- *
- * THE LAYOUT. Element (p, q), q <= p, of a triangle at p (p + 1) / 2 + q,
- * as fb-integrals-host's *_into write it, and triangle r of a batch
- * r d (d + 1) / 2 past the first. Every index is computed in 64 bits, so
- * no product of d is held to an int32. */
+// Packed lower triangles unpacked into the full symmetric matrices on the
+// device: what the host integrals write (S, T + V, the fitting metric) is
+// that triangle, so a host step uploads half the bytes and the device
+// writes the square (fb_core_gpu::flow::upload_triangle), and the CCSD
+// dress phase's batch of the MO store's (ij|Q) and (ab|Q) rows crosses the
+// link packed and is unpacked into blocks of its dense rows. No C++ bridge
+// to fork: the C++ tree builds these on the device square, so this header
+// and unpack_lower_launch.cu are the workspace's own. fb_core.h includes
+// this, and devtools/rust-bindings.py reads it into fb-core-gpu. Plain C:
+// no templates, no vendor types.
+//
+// THE LAYOUT. Element (p, q), q <= p, of a triangle at p (p + 1) / 2 + q,
+// as fb-integrals-host's *_into write it, and triangle r of a batch
+// r d (d + 1) / 2 past the first. Every index is computed in 64 bits, so
+// no product of d is held to an int32.
 #pragma once
 
 #include <stdint.h>
 
-/* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
+// wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen).
 #include "common.h"
 
 #include "fb_launch.h"

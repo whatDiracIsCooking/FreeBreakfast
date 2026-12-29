@@ -31,6 +31,8 @@
 namespace free_breakfast::cc::device {
 
 using free_breakfast::device::item;
+using free_breakfast::device::item_blocks;
+using free_breakfast::device::launched;
 
 namespace {
 
@@ -85,14 +87,11 @@ __global__ void __launch_bounds__(kFourWarps)
 
 } // namespace
 
-} // namespace free_breakfast::cc::device
-
 extern "C" fb_launch_status fb_cc_dress(const wwr_stream stream, const int64_t m,
                                         const int32_t n_frz, const int32_t n_act,
                                         const int32_t n_vir, const double *const t,
                                         const int64_t ld_t, const double *const b,
                                         double *const bt) {
-  using namespace free_breakfast;
   if (m < 0 || n_frz < 0 || n_act < 0 || n_vir < 0 || ld_t < int64_t{n_act} || t == nullptr ||
       b == nullptr || bt == nullptr) {
     return FB_LAUNCH_INVALID_ARGUMENT;
@@ -108,17 +107,18 @@ extern "C" fb_launch_status fb_cc_dress(const wwr_stream stream, const int64_t m
   if (m > kMaxElements / (n * n)) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
-  const cc::device::Orbitals o{int64_t{n_frz}, int64_t{n_act}, int64_t{n_vir}, n, ld_t};
+  const Orbitals o{int64_t{n_frz}, int64_t{n_act}, int64_t{n_vir}, n, ld_t};
   // The C ABI's stream is the runtime's, behind a void *.
   const auto raw = static_cast<wwr::wwrStream_t>(stream);
   const int64_t all = m * n * n;
-  cc::device::right_kernel<<<device::item_blocks(all), kFourWarps, 0, raw>>>(o, all, t, b, bt);
-  const fb_launch_status right = device::launched();
+  right_kernel<<<item_blocks(all), kFourWarps, 0, raw>>>(o, all, t, b, bt);
+  const fb_launch_status right = launched();
   const int64_t virtual_rows = m * int64_t{n_vir} * n;
   if (right != FB_LAUNCH_SUCCESS || virtual_rows == 0 || n_act == 0) {
     return right;
   }
-  cc::device::left_kernel<<<device::item_blocks(virtual_rows), kFourWarps, 0, raw>>>(
-      o, virtual_rows, t, bt);
-  return device::launched();
+  left_kernel<<<item_blocks(virtual_rows), kFourWarps, 0, raw>>>(o, virtual_rows, t, bt);
+  return launched();
 }
+
+} // namespace free_breakfast::cc::device
