@@ -40,20 +40,21 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut, part, split_at_mut,
+    DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, part, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::root_rotation::{GAP_FLOOR, MAX_CUBIC_ROTATION};
-use fb_mcscf::zvector::{BlockTenants, Lambda, rotating_pairs};
+use fb_mcscf::zvector::{BlockTenants, rotating_pairs};
 
-use super::super::adjoint::{Functional, put, read};
+use super::super::adjoint::{Functional, read};
 use super::super::hessian_tangents::Degenerate;
 use super::super::zc;
 use super::qd_pairs_share::{
     Ci, Frame, Point, qd_pairs_gradient, qd_pairs_share_scratch, symmetric,
 };
+use super::solve::{BlockRun, CasRows, Need, Phi, PhiTenants, phi_column, solve_columns};
 use super::zc_response::zc_response;
 
 /// What [`qd_solve`] returns, each a coordinate's column after another.
@@ -69,7 +70,7 @@ pub struct QdResponses {
     /// The largest |ζ^A|.
     pub max_zeta: f64,
     /// Z^A over [`Pairs`]' packed order, in the solve's coordinates, as
-    /// [`Lambda`] holds it.
+    /// [`Lambda`](fb_mcscf::zvector::Lambda) holds it.
     pub orbital: Vec<f64>,
     /// {z_r}^A, every root's full layout side by side, likewise.
     pub ci: Vec<f64>,
@@ -113,14 +114,22 @@ pub fn qd_solve_scratch(
     )
 }
 
-/// The equal pairs of `weights`, r < s in order: each `(r, s)` and its
-/// index among every pair.
-fn equal_pairs(weights: &[f64]) -> Vec<((usize, usize), usize)> {
+/// An equal pair r < s of the roots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EqualPair {
+    r: usize,
+    s: usize,
+    /// Its index among every pair.
+    at: usize,
+}
+
+/// The equal pairs of `weights`, r < s in order.
+fn equal_pairs(weights: &[f64]) -> Vec<EqualPair> {
     let n = weights.len();
     let every = (0..n).flat_map(|r| (r + 1..n).map(move |s| (r, s)));
     (every.zip(rotating_pairs(weights)).enumerate())
         .filter(|(_, (_, rotates))| !rotates)
-        .map(|(at, (pair, _))| (pair, at))
+        .map(|(at, ((r, s), _))| EqualPair { r, s, at })
         .collect()
 }
 
@@ -129,8 +138,8 @@ fn equal_pairs(weights: &[f64]) -> Vec<((usize, usize), usize)> {
 ///
 /// # Errors
 /// As the module's doc says.
-fn divisions(equal: &[((usize, usize), usize)], energies: &[f64], theta: &[f64]) -> Status {
-    for &((r, s), _) in equal {
+fn divisions(equal: &[EqualPair], energies: &[f64], theta: &[f64]) -> Status {
+    for &EqualPair { r, s, .. } in equal {
         let gap = energies[s] - energies[r];
         if gap.abs() < GAP_FLOOR {
             return Err(Error::numerical(format!(
@@ -144,7 +153,7 @@ fn divisions(equal: &[((usize, usize), usize)], energies: &[f64], theta: &[f64])
         return Ok(());
     }
     for (x, column) in theta.chunks_exact(equal.len()).enumerate() {
-        for (&((r, s), _), value) in equal.iter().zip(column) {
+        for (&EqualPair { r, s, .. }, value) in equal.iter().zip(column) {
             if value.abs() > MAX_CUBIC_ROTATION {
                 return Err(Error::numerical(format!(
                     "nevpt2 cubic response: the equal-weight roots {r} and {s} mix at {:.3e} per \
@@ -158,6 +167,188 @@ fn divisions(equal: &[((usize, usize), usize)], energies: &[f64], theta: &[f64])
         }
     }
     Ok(())
+}
+
+/// ζ^A_sr = −b^A_θsr / (E_s − E_r), an `equal` pair in order a coordinate.
+///
+/// b^A's `rows` are `per` a coordinate over `k` of them, its pairs' from
+/// `pairs_at`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the responses are held on the host, as the Hessian's λ^x"
+)]
+fn zetas(
+    rows: &[f64],
+    energies: &[f64],
+    equal: &[EqualPair],
+    k: usize,
+    per: usize,
+    pairs_at: usize,
+) -> Vec<f64> {
+    let mut zeta = Vec::with_capacity(k * equal.len());
+    for x in 0..k {
+        for &EqualPair { r, s, at } in equal {
+            zeta.push(-rows[x * per + pairs_at + at] / (energies[s] - energies[r]));
+        }
+    }
+    zeta
+}
+
+/// The doubles Φ's adjoint and its tenants take over `nr` roots, `ny`
+/// doubles side by side: [`qd_solve_scratch`]'s less the pairs' share's.
+fn adjoint_need(f: &Functional, nr: usize, ny: usize, sigma: &Sigma<'_>) -> Need {
+    let (m2, a) = (f.n_mo() * f.n_mo(), f.counts.act);
+    let (full, l) = (CiLayout::Full, ny / nr);
+    let lens = zc::lens(f, nr, (l, sigma.scratch_len(full), sigma.staging_len()));
+    Need {
+        device: 3 * m2 + f.counts.aux * m2 + ny + a * a + lens.0,
+        host: lens.1.max(m2).max(ny),
+        work: lens.2,
+    }
+}
+
+/// ∇⟨c_s|H|c_r⟩ over the rows at `point`, an `equal` pair at a time.
+///
+/// # Errors
+/// The pairs' gradient's.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a unit p, a value a pair, and a column an equal pair on the host"
+)]
+#[track_caller]
+fn equal_gradients<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    phi: &Phi<'_>,
+    point: &Point<'_>,
+    equal: &[EqualPair],
+    ci: &mut Ci<'_, '_, '_, '_>,
+    scratch: &mut PartMut<'_, f64>,
+    host: &mut Option<H>,
+) -> Result<Vec<Vec<f64>>> {
+    let nr = phi.weights.len();
+    let mut gradients = Vec::with_capacity(equal.len());
+    for pair in equal {
+        let mut unit = vec![0.0; nr * (nr - 1) / 2];
+        unit[pair.at] = 1.0;
+        let frame = Frame {
+            f: phi.f,
+            pairs: phi.pairs,
+            coefficient: &symmetric(&unit, nr),
+            n_det: point.roots.len() / nr,
+        };
+        let g = qd_pairs_gradient(gpu, &frame, point, ci, scratch, host)?;
+        gradients.push(g.rows);
+    }
+    Ok(gradients)
+}
+
+/// What joins Φ's rows in the right-hand side, on the host.
+struct Terms<'a> {
+    /// b^A's rows, every pair r < s a row.
+    rows: &'a [f64],
+    /// z^c,A and ζ^A, a coordinate after another.
+    zc: &'a [f64],
+    zeta: &'a [f64],
+    /// [`equal_gradients`]'.
+    gradients: &'a [Vec<f64>],
+    /// The roots, side by side.
+    roots: &'a [f64],
+}
+
+/// What [`qd_right_hand_side`] returns.
+struct QdRhs {
+    rows: CasRows<Vec<f64>>,
+    /// 𝒲's active block, a coordinate after another.
+    w: Vec<f64>,
+}
+
+/// The right-hand side b^A_cas + f_xᵀ z^c,A + Σ ζ^A ∇⟨c_s|H|c_r⟩, a
+/// coordinate at a time.
+///
+/// # Errors
+/// [`phi_column`]'s or a read's failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "the responses are held on the host, as the Hessian's λ^x"
+)]
+#[track_caller]
+fn qd_right_hand_side<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    phi: &Phi<'_>,
+    ci: &mut Ci<'_, '_, '_, '_>,
+    terms: &Terms<'_>,
+    tenants: &mut PhiTenants<'_>,
+    host: &mut Option<H>,
+) -> Result<QdRhs> {
+    let (m2, a2) = (tenants.x.len(), tenants.w_act.len());
+    let (nr, count, ny) = (phi.weights.len(), phi.pairs.count(), phi.roots.len());
+    let (l, n_pairs, n_equal) = (ny / nr, nr * (nr - 1) / 2, terms.gradients.len());
+    let per = count + ny + n_pairs;
+    let k = terms.zc.len() / m2;
+    let rotating: Vec<usize> = (rotating_pairs(phi.weights).enumerate())
+        .filter_map(|(at, rotates)| rotates.then_some(at))
+        .collect();
+    let pair_of: Vec<(usize, usize)> = (0..nr)
+        .flat_map(|r| (r + 1..nr).map(move |s| (r, s)))
+        .collect();
+    let root = |r: usize| &terms.roots[r * l..(r + 1) * l];
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let n_rot = rotating.len();
+    let mut w_cols = Vec::with_capacity(k * a2);
+    let (mut rhs_o, mut rhs_c, mut rhs_t) = (
+        vec![0.0; k * count],
+        vec![0.0; k * ny],
+        vec![0.0; k * n_rot],
+    );
+    for col in 0..k {
+        let z = &terms.zc[col * m2..(col + 1) * m2];
+        phi_column(gpu, phi, ci, z, tenants, host)?;
+        let x_host = read(gpu, host, &part(&tenants.x, 0, m2))?;
+        let y_host = read(gpu, host, &part(&tenants.y, 0, ny))?;
+        w_cols.extend(read(gpu, host, &part(&tenants.w_act, 0, a2))?);
+        let mut column = terms.rows[col * per..(col + 1) * per].to_vec();
+        for (g, z) in terms.gradients.iter().zip(&terms.zeta[col * n_equal..]) {
+            column.iter_mut().zip(g).for_each(|(c, g)| *c += z * g);
+        }
+        let o = &mut rhs_o[col * count..(col + 1) * count];
+        o.copy_from_slice(&column[..count]);
+        phi.add_antisymmetric(&x_host, o);
+        let ys = |r: usize| &y_host[r * l..(r + 1) * l];
+        for r in 0..nr {
+            // b's, ζ's and Φ's rows together, Q-projected: the solve's CI
+            // rows are off every root.
+            let ci = &mut rhs_c[col * ny + r * l..col * ny + (r + 1) * l];
+            ci.copy_from_slice(&column[count + r * l..count + (r + 1) * l]);
+            ci.iter_mut().zip(ys(r)).for_each(|(c, y)| *c += y);
+            for t in 0..nr {
+                let along = dot(root(t), ci);
+                ci.iter_mut()
+                    .zip(root(t))
+                    .for_each(|(c, u)| *c -= along * u);
+            }
+        }
+        for (j, &at) in rotating.iter().enumerate() {
+            let (r, s) = pair_of[at];
+            rhs_t[col * n_rot + j] =
+                column[count + ny + at] + dot(root(s), ys(r)) - dot(root(r), ys(s));
+        }
+    }
+    Ok(QdRhs {
+        rows: CasRows {
+            orbital: rhs_o,
+            ci: rhs_c,
+            theta: rhs_t,
+        },
+        w: w_cols,
+    })
 }
 
 /// Solves the responses z^c,A, ζ^A and (Z, {z_r}, Θ)^A (the module's) over
@@ -220,19 +411,11 @@ fn divisions(equal: &[((usize, usize), usize)], energies: &[f64], theta: &[f64])
 #[debug_requires(tolerance > 0.0, "a positive tolerance")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the solve and its stop, b^A and the gaps, the point and its sigma, and the scratches"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "z^c,A and ζ^A, the pairs' gradients, Φ's rows a coordinate, then the solve"
-)]
-#[expect(
     clippy::type_complexity,
-    reason = "the point's integrals on gpu0 and on the host, and its roots"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     reason = "the responses are held on the host, as the Hessian's λ^x"
 )]
 #[track_caller]
@@ -256,215 +439,108 @@ pub fn qd_solve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (m2, qm2, a2) = (m * m, c.aux * m * m, c.act * c.act);
     let pairs = Pairs::new(m, c.core, c.act)?;
     let weights = relaxed.weights.to_vec();
-    let nr = weights.len();
-    let (count, ny) = (pairs.count(), roots.len());
-    let l = ny / nr;
-    let n_pairs = nr * (nr - 1) / 2;
-    let per = count + ny + n_pairs;
+    let (nr, count, ny) = (weights.len(), pairs.count(), roots.len());
+    let per = count + ny + nr * (nr - 1) / 2;
     let k = koo.len() / m2;
     let equal = equal_pairs(&weights);
-    let rotating: Vec<usize> = (rotating_pairs(&weights).enumerate())
-        .filter_map(|(at, rotates)| rotates.then_some(at))
-        .collect();
-    let pair_of: Vec<(usize, usize)> = (0..nr)
-        .flat_map(|r| (r + 1..nr).map(move |s| (r, s)))
-        .collect();
 
     divisions(&equal, energies, theta)?;
     let mut zc = vec![0.0; k * m2];
     let max_zc = zc_response(f, koo, epsilon, pc, &mut zc)?;
-    let mut zeta = Vec::with_capacity(k * equal.len());
-    for x in 0..k {
-        for &((r, s), at) in &equal {
-            zeta.push(-rows[x * per + count + ny + at] / (energies[s] - energies[r]));
-        }
-    }
+    let zeta = zetas(rows, energies, &equal, k, per, count + ny);
     let max_zeta = zeta.iter().fold(0.0_f64, |l, z| l.max(z.abs()));
 
-    let full = CiLayout::Full;
-    let lens = zc::lens(f, nr, (l, sigma.scratch_len(full), sigma.staging_len()));
-    let room = host.as_ref().map_or(0, HostSlice::len);
-    let need = (
-        3 * m2 + qm2 + ny + a2 + lens.0,
-        lens.1.max(m2).max(ny),
-        lens.2,
-    );
-    if scratch.len() < need.0 || room < need.1 || work.len() < need.2 {
-        return Err(Error::config(format!(
-            "nevpt2 cubic QD response: the scratch holds {} doubles, the host end {room} and the \
-             work {}, under the {}, {} and {} it takes",
-            scratch.len(),
-            work.len(),
-            need.0,
-            need.1,
-            need.2
-        )));
-    }
-    let (mut z, mut rest) = split_at_mut(scratch, m2);
-    let (mut h_bar, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut x, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut lambda, mut rest) = split_at_mut(&mut rest, qm2);
-    let (mut y, mut rest) = split_at_mut(&mut rest, ny);
-    let (mut w_act, mut rest) = split_at_mut(&mut rest, a2);
+    adjoint_need(f, nr, ny, sigma).refuse_under(
+        "nevpt2 cubic QD response",
+        scratch.len(),
+        host,
+        work.len(),
+    )?;
+    let (z, mut rest) = split_at_mut(scratch, m2);
+    let (h_bar, mut rest) = split_at_mut(&mut rest, m2);
+    let (x, mut rest) = split_at_mut(&mut rest, m2);
+    let (lambda, mut rest) = split_at_mut(&mut rest, qm2);
+    let (y, mut rest) = split_at_mut(&mut rest, ny);
+    let (w_act, rest) = split_at_mut(&mut rest, a2);
     let (mi, qmi) = (
         i32::try_from(m).map_err(|_| Error::config("nevpt2 cubic QD response: n_mo past i32"))?,
         i32::try_from(c.aux * m)
             .map_err(|_| Error::config("nevpt2 cubic QD response: n_aux n_mo past i32"))?,
     );
+    let phi = Phi {
+        f,
+        pairs: &pairs,
+        h_mo,
+        b_mo,
+        roots,
+        weights: &weights,
+        m: mi,
+        qm: qmi,
+    };
+    let mut tenants = PhiTenants {
+        z,
+        h_bar,
+        x,
+        lambda,
+        y,
+        w_act,
+        rest,
+        work,
+    };
+    let mut ci = Ci {
+        sigma,
+        alpha: strings.0,
+        beta: strings.1,
+    };
 
     // ∇⟨c_s|H|c_r⟩ over the rows, an equal pair at a time.
     let c_host = read(held.gpu(0), host, &roots)?;
-    let mut gradients = Vec::with_capacity(equal.len());
     let point = Point {
         h: h_host,
         b: b_host,
         roots: &c_host,
     };
-    for &(_, at) in &equal {
-        let mut unit = vec![0.0; n_pairs];
-        unit[at] = 1.0;
-        let frame = Frame {
-            f,
-            pairs: &pairs,
-            coefficient: &symmetric(&unit, nr),
-            n_det: l,
-        };
-        let mut ci = Ci {
-            sigma: &mut *sigma,
-            alpha: strings.0,
-            beta: strings.1,
-        };
-        let g = qd_pairs_gradient(held.gpu(0), &frame, &point, &mut ci, &mut rest, host)?;
-        gradients.push(g.rows);
-    }
+    let gpu = &*held.gpu(0);
+    let gradients = equal_gradients(gpu, &phi, &point, &equal, &mut ci, &mut tenants.rest, host)?;
 
     // The right-hand side, b^A_cas + f_xᵀ z^c,A + Σ ζ^A ∇⟨c_s|H|c_r⟩, a
     // coordinate at a time.
-    let root = |r: usize| &c_host[r * l..(r + 1) * l];
-    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    let n_rot = rotating.len();
-    let mut w_cols = Vec::with_capacity(k * a2);
-    let (mut rhs_o, mut rhs_c, mut rhs_t) = (
-        vec![0.0; k * count],
-        vec![0.0; k * ny],
-        vec![0.0; k * n_rot],
-    );
-    for col in 0..k {
-        let gpu = &*held.gpu(0);
-        put(
-            gpu,
-            host,
-            &mut z,
-            zc[col * m2..(col + 1) * m2].iter().copied(),
-        )?;
-        let stream = gpu.stream();
-        stream.zero(&mut h_bar)?;
-        stream.zero(&mut lambda)?;
-        stream.zero(&mut y)?;
-        zc::adjoint(
-            gpu,
-            f,
-            (h_mo, b_mo),
-            (&mut *sigma, strings),
-            (&weights, roots),
-            part(&z, 0, m2),
-            (&mut h_bar, &mut lambda, &mut y, &mut w_act),
-            (&mut *host, &mut *work),
-            &mut rest,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, mi, mi, mi, 2.0, &h_mo, mi, &h_bar, mi, 0.0, &mut x, mi,
-        )?;
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, qmi, 2.0, &b_mo, qmi, &lambda, qmi, 1.0, &mut x, mi,
-        )?;
-        let x_host = read(gpu, host, &part(&x, 0, m2))?;
-        let y_host = read(gpu, host, &part(&y, 0, ny))?;
-        w_cols.extend(read(gpu, host, &part(&w_act, 0, a2))?);
-        let mut column = rows[col * per..(col + 1) * per].to_vec();
-        for (g, z) in gradients.iter().zip(&zeta[col * equal.len()..]) {
-            column.iter_mut().zip(g).for_each(|(c, g)| *c += z * g);
-        }
-        let o = &mut rhs_o[col * count..(col + 1) * count];
-        o.copy_from_slice(&column[..count]);
-        for q in 0..m {
-            for p in q + 1..m {
-                if let Some(at) = pairs.position(p, q) {
-                    o[at] += x_host[p + m * q] - x_host[q + m * p];
-                }
-            }
-        }
-        let ys = |r: usize| &y_host[r * l..(r + 1) * l];
-        for r in 0..nr {
-            // b's, ζ's and Φ's rows together, Q-projected: the solve's CI
-            // rows are off every root.
-            let ci = &mut rhs_c[col * ny + r * l..col * ny + (r + 1) * l];
-            ci.copy_from_slice(&column[count + r * l..count + (r + 1) * l]);
-            ci.iter_mut().zip(ys(r)).for_each(|(c, y)| *c += y);
-            for t in 0..nr {
-                let along = dot(root(t), ci);
-                ci.iter_mut()
-                    .zip(root(t))
-                    .for_each(|(c, u)| *c -= along * u);
-            }
-        }
-        for (j, &at) in rotating.iter().enumerate() {
-            let (r, s) = pair_of[at];
-            rhs_t[col * n_rot + j] =
-                column[count + ny + at] + dot(root(s), ys(r)) - dot(root(r), ys(s));
-        }
-    }
+    let terms = Terms {
+        rows,
+        zc: &zc,
+        zeta: &zeta,
+        gradients: &gradients,
+        roots: &c_host,
+    };
+    let rhs = qd_right_hand_side(gpu, &phi, &mut ci, &terms, &mut tenants, host)?;
 
     // A_SAᵀ (Z, {z_r}, Θ)^A = −rhs, every column held under τ.
-    let (mut orbital, mut ci, mut theta_a) = (
-        vec![0.0; k * count],
-        vec![0.0; k * ny],
-        vec![0.0; k * n_rot],
-    );
-    let (mut products, mut residuals) = (vec![0; k], vec![0.0; k]);
-    let mut into = Lambda {
-        orbital: &mut orbital,
-        ci: &mut ci,
-        theta: &mut theta_a,
-        products: &mut products,
-        residuals: &mut residuals,
-    };
-    block.solve(
-        held,
+    let mut run = BlockRun {
+        block,
         relaxed,
-        (&rhs_o, &rhs_c, &rhs_t),
         diagonal,
         tolerance,
-        None,
-        None,
-        &mut into,
-    )?;
-    if let Some((col, r)) =
-        (residuals.iter().enumerate()).find(|(_, r)| r.is_nan() || **r > tolerance)
-    {
-        return Err(Error::numerical(format!(
-            "nevpt2 cubic QD response: (Z, {{z_r}}, Θ)^A's column {col}'s unreduced residual is \
-             {r:.3e} after {} products, above the response tolerance {tolerance:e}",
-            products[col]
-        )));
-    }
-    let most = residuals.iter().fold(0.0_f64, |m, r| m.max(*r));
+    };
+    let solved = solve_columns(held, &mut run, &rhs.rows.borrowed(), k, |col| {
+        format!("nevpt2 cubic QD response: (Z, {{z_r}}, Θ)^A's column {col}")
+    })?;
+    let most = solved.residuals.iter().fold(0.0_f64, |m, r| m.max(*r));
     log::info!(
         "nevpt2 cubic QD response: max |z^c,A| {max_zc:.3e}, max |ζ^A| {max_zeta:.3e}; (Z, {{z_r}}, \
          Θ)^A over {k} columns, {} products, the largest unreduced residual {most:.3e}",
-        products.iter().sum::<usize>()
+        solved.products.iter().sum::<usize>()
     );
     Ok(QdResponses {
         zc,
         max_zc,
         zeta,
         max_zeta,
-        orbital,
-        ci,
-        theta: theta_a,
-        w: w_cols,
-        products,
-        residuals,
+        orbital: solved.rows.orbital,
+        ci: solved.rows.ci,
+        theta: solved.rows.theta,
+        w: rhs.w,
+        products: solved.products,
+        residuals: solved.residuals,
     })
 }
 
@@ -477,15 +553,13 @@ mod tests {
     #[test]
     fn the_equal_pairs_are_the_pairs_that_do_not_rotate() {
         let third = 1.0 / 3.0;
+        let pair = |r, s, at| EqualPair { r, s, at };
         assert_eq!(
             equal_pairs(&[third; 3]),
-            [((0, 1), 0), ((0, 2), 1), ((1, 2), 2)]
+            [pair(0, 1, 0), pair(0, 2, 1), pair(1, 2, 2)]
         );
-        assert_eq!(
-            equal_pairs(&[0.5, 0.3, 0.2]),
-            [] as [((usize, usize), usize); 0]
-        );
-        assert_eq!(equal_pairs(&[0.4, 0.4, 0.2]), [((0, 1), 0)]);
+        assert_eq!(equal_pairs(&[0.5, 0.3, 0.2]), []);
+        assert_eq!(equal_pairs(&[0.4, 0.4, 0.2]), [pair(0, 1, 0)]);
     }
 
     /// Two roots under the gap's floor are refused naming them, and so is a
@@ -493,7 +567,7 @@ mod tests {
     /// within both passes.
     #[test]
     fn a_degenerate_or_fast_mixing_equal_pair_is_refused_naming_it() {
-        let equal = [((0, 1), 0)];
+        let equal = [EqualPair { r: 0, s: 1, at: 0 }];
         let gap = divisions(&equal, &[-1.0, -1.0 + 1e-9], &[0.1, 0.1, 0.1])
             .unwrap_err()
             .to_string();
