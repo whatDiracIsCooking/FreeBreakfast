@@ -39,7 +39,7 @@ use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{CubicResponseSpans, EriManager, FirstDerivatives};
-use fb_scf::cubic::{response_bytes, response_widths};
+use fb_scf::cubic::{Widths, response_bytes, response_widths};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -114,12 +114,9 @@ fn widths(shared: &Shared) -> (usize, usize, usize) {
         return (0, 0, 0);
     };
     let dims = &shared.dims;
-    response_widths(
-        &dims.eri,
-        aux,
-        (dims.n_atom, dims.n_beta),
-        run_limit(shared, aux),
-    )
+    let limit = run_limit(shared, aux);
+    let Widths { s, b, a } = response_widths(&dims.eri, aux, dims.n_atom, dims.n_beta, limit);
+    (s, b, a)
 }
 
 /// The bytes a run of `s` atoms at blocks of `b` left factors is sized
@@ -135,7 +132,12 @@ fn run_limit(shared: &Shared, aux: &BasisSet) -> u64 {
     } else {
         let dims = &shared.dims;
         let every = 3 * dims.n_atom;
-        let bytes = response_bytes(&dims.eri, aux, (dims.n_atom, dims.n_beta), (1, every, 1));
+        let widths = Widths {
+            s: 1,
+            b: every,
+            a: 1,
+        };
+        let bytes = response_bytes(&dims.eri, aux, dims.n_atom, dims.n_beta, widths);
         eri_limit(shared).max(bytes)
     }
 }

@@ -32,7 +32,9 @@ use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, rows_under};
 use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::v_potential_en::point_charges;
-use fb_scf::cubic::{one_electron, one_electron_tenants};
+use fb_scf::cubic::{
+    FirstOrder, Host, Scf, SecondDerivatives, Terms, one_electron, one_electron_tenants,
+};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -125,7 +127,10 @@ impl Step<MainBus> for OneElectronCubicStep {
             POTENTIAL_PAIR_BOUND,
         );
         let runs = second_derivative_runs(shared, &layout).unwrap_or_default();
-        let n = (dims.n_ao, dims.n_beta);
+        let n = fb_scf::Dims {
+            n: dims.n_ao,
+            o: dims.n_beta,
+        };
         let (pinned, _) = one_electron_tenants(n, weight_run(shared), &layout, &runs);
         budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
         let x = 3 * dims.n_atom;
@@ -154,12 +159,15 @@ impl Step<MainBus> for OneElectronCubicStep {
             view.read(HessianResponseStep),
         );
         let dims = &shared.dims;
-        let (n, n_occ) = (dims.n_ao, dims.n_beta);
+        let orbitals = fb_scf::Dims {
+            n: dims.n_ao,
+            o: dims.n_beta,
+        };
         let layout = store.layout();
         let runs = second_derivative_runs(shared, layout);
         let width = weight_run(shared);
         if let Some(runs) = &runs {
-            let (_, spans) = one_electron_tenants((n, n_occ), width, layout, runs);
+            let (_, spans) = one_electron_tenants(orbitals, width, layout, runs);
             log::info!(
                 "step '{}': {} runs of coordinates, the second derivatives {} runs of atoms at a \
                  time each, in {} bytes",
@@ -172,17 +180,34 @@ impl Step<MainBus> for OneElectronCubicStep {
         let [s_x, f_x] = response.first_order();
         let (third, second) = (&mut out.third, &mut out.second);
         one_electron(
-            (scratch, width),
-            (&shared.basis, &shared.molecule, shared.host_pool()),
-            (layout, runs.as_deref()),
-            [store.kinetic(), store.potential(), store.overlap()],
-            (n, n_occ, dims.n_atom),
-            (scf.c(), scf.epsilon(), scf.d()),
-            (response.u(), s_x, f_x),
-            (
-                &mut third.each_mut().map(|t| &mut t[..]),
-                &mut second.each_mut().map(|t| &mut t[..]),
-            ),
+            scratch,
+            width,
+            Host {
+                basis: &shared.basis,
+                molecule: &shared.molecule,
+                n_atom: dims.n_atom,
+                pool: shared.host_pool(),
+            },
+            Scf {
+                dims: orbitals,
+                c: scf.c(),
+                epsilon: scf.epsilon(),
+                d: scf.d(),
+            },
+            FirstOrder {
+                u_x: response.u(),
+                s_x,
+                f_x,
+            },
+            SecondDerivatives {
+                layout,
+                runs: runs.as_deref(),
+                store: [store.kinetic(), store.potential(), store.overlap()],
+            },
+            Terms {
+                third: &mut third.each_mut().map(|t| &mut t[..]),
+                second: &mut second.each_mut().map(|t| &mut t[..]),
+            },
         );
         Ok(())
     }
