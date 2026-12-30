@@ -20,8 +20,8 @@ use fb_integrals_sys::{
 };
 
 use super::gradient::{
-    Carved, Columns, CoulombPair, Kernel, OneStore, PassGpu, Plan, Records, ResidentScratch, Space,
-    Store, Terms, copies_of, copy_parts, records, three_center,
+    Carved, Columns, CoulombPair, GpuRecords, Kernel, OneStore, PassGpu, Plan, Records,
+    ResidentScratch, Space, Store, Terms, copies_of, copy_parts, records, three_center,
 };
 use super::layout::{ScratchLayout, scratch_layout_past, share};
 use super::manager::GpuState;
@@ -117,8 +117,12 @@ impl<'s> OnGpu<'s> {
     ) -> Result<Self> {
         let g = gpu.gpu();
         let sl = cubic_scratch(d, bases.0.natoms() as usize, pairs, past);
-        let (bra, (aux_dev, aux_rec, aux_sph)) =
-            records(d, bases, threshold, gpu, scratch, sl.base)?;
+        let GpuRecords {
+            bra,
+            aux_dev,
+            aux_rec,
+            aux_sph,
+        } = records(d, bases.into(), threshold, gpu, scratch, sl.base)?;
         Ok(OnGpu {
             bra,
             aux_dev,

@@ -14,7 +14,9 @@ use fb_integrals_sys::{
     three_center_derivative_class, three_center_derivative_stack,
 };
 
-use crate::df_eri::gradient::{Carved, GpuRecords, ResidentScratch, aux_funcs, launches, records};
+use crate::df_eri::gradient::{
+    Bases, Carved, GpuRecords, ResidentScratch, aux_funcs, launches, records,
+};
 use crate::df_eri::layout::{Regions, scratch_layout_past};
 use crate::df_eri::split::Split;
 use crate::df_eri::{EriDims, for_each_pair};
@@ -150,14 +152,8 @@ pub(super) fn walk_records<'c, 's>(
     let (lease, past, carved) = scratch.parts(call, |c| matches!(c, Carved::Transform(_)));
     if matches!(carved, Carved::Nothing) {
         let at = scratch_layout_past(d, past);
-        let (bra, (aux_dev, aux_rec, aux_sph)) =
-            records(d, (basis, aux), threshold, gpu, lease, at)?;
-        *carved = Carved::Transform(Box::new(GpuRecords {
-            bra,
-            aux_dev,
-            aux_rec,
-            aux_sph,
-        }));
+        let formed = records(d, Bases { basis, aux }, threshold, gpu, lease, at)?;
+        *carved = Carved::Transform(Box::new(formed));
     }
     let Carved::Transform(recs) = carved else {
         unreachable!("the scratch holds the records")
