@@ -229,7 +229,9 @@ error names this project. Keep `CUDA_ARCH` in `docker/Dockerfile.cuda` at 80+.
 ## Sanitizers
 
 The crates' sanitizers run weekly, in `devtools/test.py weekly` on a
-systemd timer (`docs/testing.md`, "The weekly run"): compute-sanitizer memcheck
+systemd timer (`docs/testing.md`, "The weekly run"), after the heavy cases,
+the device cases over 300 s that the nightly leaves to it (`docs/testing.md`,
+"Heavy cases"): compute-sanitizer memcheck
 over tier 4 but `fb-steps`, ASan and LSan over tier 4 on the pinned
 nightly, the property tests at `PROPTEST_CASES=100000`, Miri over the
 link-free crates it can finish, and the mutant round. CUDA only; each

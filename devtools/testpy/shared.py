@@ -407,15 +407,27 @@ def run_phase(
 
 
 def fast_env() -> dict[str, str]:
-    # The slow cases return at once (docs/testing.md, "Slow cases").
-    return dict(os.environ, FREE_BREAKFAST_FAST_TESTS="1")
+    # The slow cases return at once (docs/testing.md, "Slow cases"), the
+    # heavy ones among them, whose switch no gate carries.
+    env = dict(os.environ, FREE_BREAKFAST_FAST_TESTS="1")
+    env.pop("FREE_BREAKFAST_HEAVY_TESTS", None)
+    return env
 
 
 def full_env() -> dict[str, str]:
-    """The nightly's: nothing skips, whatever the caller's shell exported."""
+    """The nightly's: no slow case skips and every heavy one does
+    (docs/testing.md, "Heavy cases"), whatever the caller's shell
+    exported."""
     env = dict(os.environ)
     env.pop("FREE_BREAKFAST_FAST_TESTS", None)
+    env.pop("FREE_BREAKFAST_HEAVY_TESTS", None)
     return env
+
+
+def heavy_env() -> dict[str, str]:
+    """The weekly's heavy leg's and the coverage run's: nothing skips, the
+    heavy cases included."""
+    return dict(full_env(), FREE_BREAKFAST_HEAVY_TESTS="1")
 
 
 # A phase killed at its deadline, as timeout(1) reports one.
@@ -501,6 +513,7 @@ def _git(cwd: Path, *args: str) -> str:
 # that hold unsafe, the mutant round 3 h 20), room for a cold build;
 # together 13 h.
 WEEKLY_DEADLINES: dict[str, float] = {
+    "heavy": 2 * 3600.0,
     "memcheck": 3 * 3600.0,
     "asan": 1.5 * 3600.0,
     "properties": 3600.0,

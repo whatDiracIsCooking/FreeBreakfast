@@ -104,7 +104,10 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
                    --only, the selected ones); nothing is fetched or run
 
 weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
-  nightly's outer half, in WEEKLY_WORKTREE; then, CUDA only, the memcheck
+  nightly's outer half, in WEEKLY_WORKTREE; then the heavy leg: the cases
+  docs/testing.md's "Heavy cases" lists, by name, on the card under its
+  lock with FREE_BREAKFAST_HEAVY_TESTS set, a listed case that failed or
+  did not run failing it; then, CUDA only, the memcheck
   leg: the self-check (recipes/gpu/tests/planted_oob.rs, built by its
   planted-oob feature alone, must fail under the runner by memcheck's count)
   and then the test binaries of every tier-4 crate but those
@@ -147,7 +150,8 @@ coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
   under its lock (`--crate`: those named, each in its tier), the gates'
   commands instrumented in LLVM's continuous mode (a child that aborts
   still counts), without FREE_BREAKFAST_FAST_TESTS (the slow cases run, as
-  the nightly's do), built in target/coverage-<backend>; the two
+  the nightly's do) and with FREE_BREAKFAST_HEAVY_TESTS (the heavy ones run,
+  as the weekly's heavy leg's do), built in target/coverage-<backend>; the two
   runs' profiles merged into one LCOV report, the files
   devtools/coverage_exclude.toml lists (each with its reason) left out, and
   the lines it lists, by their text, rewritten out of the report.
