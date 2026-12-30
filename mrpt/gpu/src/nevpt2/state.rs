@@ -69,7 +69,10 @@ use crate::integrals::mo_blocks;
 use crate::integrals::{Counts, h2e_scratch, mo_blocks_scratch, streamed_scratch};
 use crate::intermediates::reversed_f3_scratch;
 
+mod body;
 mod coupled;
+mod couplings;
+mod root;
 mod run;
 
 /// gpu0, where it runs.
@@ -231,7 +234,6 @@ impl Spans {
         le!(n_frozen, n_core) && le!(n_core + n_act, dims.n_ao),
         "the frozen core is the core's, the spaces the orbitals'"
     )]
-    #[expect(clippy::too_many_lines, reason = "one span a tenant")]
     pub fn new(
         device: &mut Layout,
         pinned: &mut Layout,
@@ -252,7 +254,7 @@ impl Spans {
             roots,
             tile,
         };
-        let (n, q, nc, a, v) = (s.n, s.q, s.nc, s.a, s.v);
+        let (n, q, nc, a) = (s.n, s.q, s.nc, s.a);
         let (m, a2, a4, a6) = (n, a * a, a.pow(4), a.pow(6));
         let counts = s.counts();
         let (h_eff, eri) = (device.span(a2), device.span(a4));
@@ -260,14 +262,7 @@ impl Spans {
         let active_space = EriManager::active_space_scratch(device, dims, (m, a));
         let (gamma, gamma2) = (device.span(a2), device.span(a4));
         let rdm = device.span(rdm::scratch_len(a, s.dim));
-        let count = Pairs::new(m, nc, a)?.count();
-        let matrices = [
-            device.span(m * m),
-            device.span(m * m),
-            device.span(m * m),
-            device.span(count),
-        ];
-        let fock = device.span(fock::scratch_len(n, m, a));
+        let (matrices, fock) = fock_spans(device, &s)?;
         let (f, r, c_r) = (device.span(m * m), device.span(m * m), device.span(n * m));
         let canonical = device.span(canonical::scratch_len(n, (m, nc, a), &mut lwork)?);
         let info = device.span(2);
@@ -279,22 +274,7 @@ impl Spans {
         let (mo_device, mo_pinned) = mo_blocks_scratch(&counts);
         let mo = device.span(mo_device);
         let (h2e, h2e_scratch) = (device.span(a4), device.span(h2e_scratch(a)));
-        let one = [
-            device.span(a2),
-            device.span(v * a),
-            device.span(a * counts.core),
-            device.span(v * counts.core),
-        ];
-        let bytes = match v {
-            0 => 0,
-            _ => contract_bytes(
-                "rbq,baq->ra",
-                &Block::whole(&[v, a, q]),
-                &Block::whole(&[a, a, q]),
-                &Block::whole(&[v, a]),
-            )?,
-        };
-        let contraction_span = device.span(bytes.div_ceil(size_of::<f64>()));
+        let (one, contraction_span) = one_electron_spans(device, &s)?;
         let dm2 = device.span(a4);
         let dm3 = [device.span(a6), device.span(a6), device.span(a6)];
         let delta = device.span(a2);
@@ -446,6 +426,41 @@ impl Spans {
 pub struct Tenants<'a> {
     spans: Spans,
     scratch: &'a Lease<'a>,
+}
+
+/// `fock::build`'s matrices, F^I, F^A, F and g, then its scratch.
+fn fock_spans(device: &mut Layout, s: &Shape) -> Result<([Span<f64>; 4], Span<f64>)> {
+    let (n, m, nc, a) = (s.n, s.n, s.nc, s.a);
+    let count = Pairs::new(m, nc, a)?.count();
+    let matrices = [
+        device.span(m * m),
+        device.span(m * m),
+        device.span(m * m),
+        device.span(count),
+    ];
+    Ok((matrices, device.span(fock::scratch_len(n, m, a))))
+}
+
+/// The one-electron blocks, h1e, `h1e_v_sr`, `h1e_v_si` and `h1e_v_sir`,
+/// then the scratch of Σ_b (rb|ba)'s contraction.
+fn one_electron_spans(device: &mut Layout, s: &Shape) -> Result<([Span<f64>; 4], Span<f64>)> {
+    let (q, a, v, core) = (s.q, s.a, s.v, s.counts().core);
+    let one = [
+        device.span(a * a),
+        device.span(v * a),
+        device.span(a * core),
+        device.span(v * core),
+    ];
+    let bytes = match v {
+        0 => 0,
+        _ => contract_bytes(
+            "rbq,baq->ra",
+            &Block::whole(&[v, a, q]),
+            &Block::whole(&[a, a, q]),
+            &Block::whole(&[v, a]),
+        )?,
+    };
+    Ok((one, device.span(bytes.div_ceil(size_of::<f64>()))))
 }
 
 /// The `(device, pinned)` doubles of the class walk's scratch: the whole
