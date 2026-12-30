@@ -162,7 +162,8 @@ pub(in crate::df_eri) fn records<'s>(
         d,
         aux,
         gpu.stream(),
-        (scratch.device(g, base.aux), scratch.pinned(g, base.h_aux)),
+        scratch.device(g, base.aux),
+        scratch.pinned(g, base.h_aux),
     )?;
     let bra = BraRecords::form(
         basis,
