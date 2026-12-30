@@ -251,7 +251,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
             )));
         }
         let s = response_atoms(shared, budget.gpus());
-        let t = hessian::response_tenants((&dims.eri, dims.n_atom), s);
+        let t = hessian::response_tenants(&dims.eri, dims.n_atom, s);
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         // The fit runs on every GPU, in the same place past the records.
