@@ -1,7 +1,9 @@
-//! A QD state's body (`docs/nevpt2_cubic.md`, "A QD state", "One root,
-//! assembled"): [`qd_body`], term (i)'s Lagrangian L\[W\]'s parts past
-//! k = 3 at one symmetric W, its two sides in one layout and the twelve
-//! parts summed by [`accumulate`], the QD sibling of
+//! Computes a QD state's body (`docs/nevpt2_cubic.md`, "A QD state", "One
+//! root, assembled").
+//!
+//! It is [`qd_body`], term (i)'s Lagrangian L\[W\]'s parts past k = 3 at
+//! one symmetric W, its two sides in one layout and the twelve parts
+//! summed by [`accumulate`], the QD sibling of
 //! [`one_root`](super::one_root::one_root).
 //!
 //! - [`casscf`]: E_ρ's places at ρ = diag W, the Z terms, the κ_oo rows,
@@ -38,10 +40,11 @@ use fb_mcscf::df_cubic::K2Inputs;
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 
-/// [`qd_body`]'s tenants of the caller's step scratch: the skeleton's at
-/// the region's start, which the caller reserves first, then past the
-/// caller's layouts [`functional::Spans`] and past those
-/// [`casscf::Spans`], so a lease carves each byte once.
+/// Holds [`qd_body`]'s tenants of the caller's step scratch.
+///
+/// They are the skeleton's at the region's start, which the caller
+/// reserves first, then past the caller's layouts [`functional::Spans`]
+/// and past those [`casscf::Spans`], so a lease carves each byte once.
 pub struct Spans {
     functional: functional::Spans,
     casscf: casscf::Spans,
@@ -131,9 +134,10 @@ pub struct Tenants<'a> {
     pub casscf: casscf::Tenants<'a>,
 }
 
-/// Term (i)'s cubic at one symmetric W into `total`, symmetrized: the
-/// twelve parts the sides compute added onto `parts`, the CASSCF side's
-/// eight ([`casscf::casscf`]'s seven in its order, then
+/// Writes term (i)'s cubic at one symmetric W into `total`, symmetrized.
+///
+/// It is the twelve parts the sides compute added onto `parts`, the CASSCF
+/// side's eight ([`casscf::casscf`]'s seven in its order, then
 /// [`casscf::zeta_third`]'s) and then the functional side's
 /// `skeleton_second`, `rotation`, `product` and `multiplier_zc`; and the
 /// sum by [`accumulate`] of `k3`, the caller's k = 3 arrays (none where it

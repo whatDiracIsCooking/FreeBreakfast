@@ -38,10 +38,11 @@ use fb_mcscf::df_cubic::K2Inputs;
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 
-/// [`one_root`]'s tenants of the caller's step scratch: the skeleton's at
-/// the region's start, which the caller reserves first, then past the
-/// caller's layouts [`functional::Spans`] and past those
-/// [`casscf::Spans`], so a lease carves each byte once.
+/// Holds [`one_root`]'s tenants of the caller's step scratch.
+///
+/// They are the skeleton's at the region's start, which the caller
+/// reserves first, then past the caller's layouts [`functional::Spans`]
+/// and past those [`casscf::Spans`], so a lease carves each byte once.
 pub struct Spans {
     functional: functional::Spans,
     casscf: casscf::Spans,
@@ -114,12 +115,14 @@ pub struct Tenants<'a> {
     casscf: casscf::Tenants<'a>,
 }
 
-/// One root's cubic into `total`, symmetrized: the eight parts the sides
-/// compute added onto `parts`, in `cubic.json`'s `terms` order past k = 3
-/// (`cas`, `z_terms`, `skeleton_second`, `rotation`, `product`,
-/// `koo_rows`, `multiplier_z`, `multiplier_zc`), and the sum by
-/// [`accumulate`] of k = 3's `(e3, skeleton)` and those. Returns the
-/// product's raw asymmetry, the sum's asymmetry and its sum rule.
+/// Writes one root's cubic into `total`, symmetrized.
+///
+/// It is the eight parts the sides compute added onto `parts`, in
+/// `cubic.json`'s `terms` order past k = 3 (`cas`, `z_terms`,
+/// `skeleton_second`, `rotation`, `product`, `koo_rows`, `multiplier_z`,
+/// `multiplier_zc`), and the sum by [`accumulate`] of k = 3's `(e3,
+/// skeleton)` and those. Returns the product's raw asymmetry, the sum's
+/// asymmetry and its sum rule.
 ///
 /// The arguments are [`functional::functional`]'s, its `root` strings the
 /// CASSCF side's too, then [`casscf::casscf`]'s past its tenants and

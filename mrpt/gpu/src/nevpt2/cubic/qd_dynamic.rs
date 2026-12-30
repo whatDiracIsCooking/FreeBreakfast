@@ -1,9 +1,11 @@
-//! A QD state's body at dynamic weights (`docs/nevpt2_cubic.md`,
-//! "Dynamic weights", eq. dw3): [`body`], term (i)'s parts past k = 3, its
-//! two sides in [`qd_body`]'s one layout, the functional one
-//! ([`qd_body::functional`]) along the weight slot; and the other side,
-//! [`casscf`], every term that is not E^corr's or Φ^SA's, over
-//! [`qd_body::casscf`] at the mix v = ρ + W′ᵀ b in ρ's place, with
+//! Computes a QD state's body at dynamic weights (`docs/nevpt2_cubic.md`,
+//! "Dynamic weights", eq. dw3).
+//!
+//! It holds [`body`], term (i)'s parts past k = 3, its two sides in
+//! [`qd_body`]'s one layout, the functional one ([`qd_body::functional`])
+//! along the weight slot; and the other side, [`casscf`], every term that
+//! is not E^corr's or Φ^SA's, over [`qd_body::casscf`] at the mix v = ρ +
+//! W′ᵀ b in ρ's place, with
 //!
 //! - **the cross terms** Σ_(AB|C) Σ_r (ẇ^A_r λ̃^C·D_B g_r + ẇ^B_r λ̃^C·D_A
 //!   g_r), D_B g_r along (κ_nr, c) in the global frame from the own-frame
@@ -99,12 +101,14 @@ pub(super) fn hold(w: DynamicWeights, energies: &[f64], weights: &[f64]) -> Stat
     weight_floor(w, energies)
 }
 
-/// The CASSCF side at dynamic weights (the module's) added onto `into`'s
-/// eight, each `(3 n_atom)³` at `(A n + B) n + C`:
-/// [`qd_body::casscf`](super::qd_body::casscf::casscf)'s first six, E_ρ's
-/// three at the mix, then the cross terms and [`dynamic_third`]. The inputs
-/// are that function's, at the converged weights, with `shares` b^A's E_ρ,
-/// Z, pairs and weights' shares summed, μ held; ζ is zero.
+/// Adds the CASSCF side at dynamic weights (the module's) onto `into`'s
+/// eight, each `(3 n_atom)³` at `(A n + B) n + C`.
+///
+/// They are [`qd_body::casscf`](super::qd_body::casscf::casscf)'s first
+/// six, E_ρ's three at the mix, then the cross terms and
+/// [`dynamic_third`]. The inputs are that function's, at the converged
+/// weights, with `shares` b^A's E_ρ, Z, pairs and weights' shares summed,
+/// μ held; ζ is zero.
 ///
 /// # Errors
 /// `Unsupported` where two converged weights agree, and [`dynamic_third`]'s,
@@ -221,8 +225,10 @@ pub fn casscf(
     dynamic_third(Some(rates.weights), scalars, third)
 }
 
-/// Term (i)'s cubic past k = 3 at dynamic weights into `total`, eq. dw3
-/// symmetrized: the twelve parts the sides compute added onto `parts`,
+/// Writes term (i)'s cubic past k = 3 at dynamic weights into `total`, eq.
+/// dw3 symmetrized.
+///
+/// It is the twelve parts the sides compute added onto `parts`,
 /// [`casscf`]'s eight in its order and then the functional side's
 /// `skeleton_second`, `rotation`, `product` and `multiplier_zc`, and the
 /// sum by [`accumulate`] of `k3`, the caller's k = 3 arrays (none where it

@@ -1,6 +1,7 @@
-//! The multiplier responses at a QD state at dynamic weights
-//! (`docs/nevpt2_cubic.md`, "Dynamic weights", eqs. dw3 and muA): with
-//! the weights' rows ω of b^A and v^A = b^A_ω + p^Φ\[z^c,A\],
+//! Solves the multiplier responses at a QD state at dynamic weights
+//! (`docs/nevpt2_cubic.md`, "Dynamic weights", eqs. dw3 and muA).
+//!
+//! With the weights' rows ω of b^A and v^A = b^A_ω + p^Φ\[z^c,A\],
 //! p^Φ_r\[z\] = ⟨𝒲(z), γ_r⟩ Φ^SA's weight derivative at z,
 //!
 //! ```text
@@ -77,12 +78,14 @@ pub fn qd_dynamic_solve_scratch(
     )
 }
 
-/// The responses of the module's doc over the coordinates of b^A, `(rows,
-/// koo)` as [`qd_solve`] takes them and `omega` its weights' rows, R a
-/// coordinate; `gradients` G, the roots' energy gradients over κ_nr's
-/// packed pairs side by side, and `dynamic` the weights' function, none
-/// at fixed weights; the rest [`qd_solve`]'s, `scratch`, the host end and
-/// `work` holding [`qd_dynamic_solve_scratch`]'s.
+/// Solves the responses of the module's doc over the coordinates of b^A.
+///
+/// b^A is `(rows, koo)` as [`qd_solve`] takes them and `omega` its
+/// weights' rows, R a coordinate; `gradients` G, the roots' energy
+/// gradients over κ_nr's packed pairs side by side, and `dynamic` the
+/// weights' function, none at fixed weights; the rest [`qd_solve`]'s,
+/// `scratch`, the host end and `work` holding
+/// [`qd_dynamic_solve_scratch`]'s.
 ///
 /// # Errors
 /// [`qd_solve`]'s; `InvalidConfig` for a scratch or a host end under the

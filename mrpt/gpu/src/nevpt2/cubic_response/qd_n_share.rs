@@ -1,7 +1,9 @@
-//! N's share of b^A at a QD state (`docs/nevpt2_cubic.md`, "The 2n+1
-//! form", eq. bx, "A QD state"): D_A of N's part of L[W^P]_x, N =
-//! E^corr\[W^P\] + Φ^SA at the held z^c, over a run of coordinates, from the
-//! QD product along their tangents t_A at W^P.
+//! Computes N's share of b^A at a QD state (`docs/nevpt2_cubic.md`, "The
+//! 2n+1 form", eq. bx, "A QD state").
+//!
+//! It is D_A of N's part of L[W^P]_x, N = E^corr\[W^P\] + Φ^SA at the held
+//! z^c, over a run of coordinates, from the QD product along their
+//! tangents t_A at W^P.
 //!
 //! N's part of L_x at the moved orbitals and roots, in their own frame, is
 //! the orbital source A's entries on the orbital rows and, from the raw
@@ -53,13 +55,16 @@ pub struct QdNShare {
     pub koo: Vec<f64>,
 }
 
-/// b^A's N share at a QD state over the coordinates of `product`, a
+/// Returns b^A's N share at a QD state over the coordinates of `product`.
+///
+/// `product` is a
 /// [`super::super::hessian_product::qd_sc_hessian_product`]'s or
 /// `qd_pc_hessian_product`'s at W^P and z^c along the tangents t_A whose
 /// raw CI parts are `c_dot` (every root's, a coordinate's after another),
-/// at the orthonormal `roots` and their raw adjoint `y_bar` (E^corr\[W^P\]'s
-/// and Φ^SA's), each `n` roots of `n_det` side by side on the host; the
-/// product read through the host end, a coordinate's Ȧ and y at a time.
+/// at the orthonormal `roots` and their raw adjoint `y_bar`
+/// (E^corr\[W^P\]'s and Φ^SA's), each `n` roots of `n_det` side by side on
+/// the host; the product read through the host end, a coordinate's Ȧ and y
+/// at a time.
 ///
 /// # Errors
 /// `InvalidConfig` for a host end under one coordinate's Ȧ or y;

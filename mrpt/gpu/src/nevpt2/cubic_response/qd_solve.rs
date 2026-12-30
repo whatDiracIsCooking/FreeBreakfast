@@ -1,8 +1,9 @@
-//! The multiplier responses at a QD state (`docs/nevpt2_cubic.md`, "A QD
-//! state", eqs. zcx, zetax and zx), term (i)'s at L\[W\] over the state
-//! average, in the transposed block-triangular order: z^c,A first, by
-//! [`super::zc_response`] at ε = diag f^SA; then over the equal-weight
-//! rotations' rows θ_sr of b^A
+//! Solves the multiplier responses at a QD state (`docs/nevpt2_cubic.md`,
+//! "A QD state", eqs. zcx, zetax and zx).
+//!
+//! They are term (i)'s at L\[W\] over the state average, in the transposed
+//! block-triangular order: z^c,A first, by [`super::zc_response`] at ε =
+//! diag f^SA; then over the equal-weight rotations' rows θ_sr of b^A
 //!
 //! ```text
 //! ζ^A_sr = −b^A_θsr / (E_s − E_r)
@@ -80,9 +81,11 @@ pub struct QdResponses {
     pub residuals: Vec<f64>,
 }
 
-/// The `(device, host, work)` doubles [`qd_solve`] takes past the block
-/// solve's own over `roots` roots of the strings `sizing` was laid out
-/// for: z^c,A's column, Φ's adjoint and X, and the larger of
+/// Returns the `(device, host, work)` doubles [`qd_solve`] takes past the
+/// block solve's own over `roots` roots of the strings `sizing` was laid
+/// out for.
+///
+/// They are z^c,A's column, Φ's adjoint and X, and the larger of
 /// [`zc::adjoint_scratch`]'s and [`qd_pairs_share_scratch`]'s; on the host
 /// its end and its work, the end at least a column of X and every root.
 #[must_use]
@@ -154,17 +157,20 @@ fn divisions(equal: &[((usize, usize), usize)], energies: &[f64], theta: &[f64])
     Ok(())
 }
 
-/// z^c,A, ζ^A and (Z, {z_r}, Θ)^A (the module's) over the coordinates of
-/// b^A at the QD state's W, `(rows, koo)` as [`super::qd_source`]'s
-/// [`Source`](super::source::Source) holds them (every pair r < s a row), with `epsilon` diag f^SA and `pc` as
-/// [`zc_response`] takes them, the CASSCF `energies` and the equal pairs'
-/// θ^A `theta` (an equal pair a coordinate), at the point's MO integrals
-/// on gpu0 and on the host and its orthonormal `roots`, every root's side
-/// by side: Φ's adjoint and the pairs' gradients through `sigma`, a spare
-/// sigma over `strings` whose integrals this rewrites; then `block`'s
-/// solve on `relaxed`, H̃ at the state average's weights, `diagonal` H's
-/// over the pairs, every column to `tolerance`. `scratch`, the host end
-/// and `work` hold [`qd_solve_scratch`]'s.
+/// Solves the responses z^c,A, ζ^A and (Z, {z_r}, Θ)^A (the module's) over
+/// the coordinates of b^A at the QD state's W.
+///
+/// b^A is `(rows, koo)` as [`super::qd_source`]'s
+/// [`Source`](super::source::Source) holds them (every pair r < s a row),
+/// with `epsilon` diag f^SA and `pc` as [`zc_response`] takes them, the
+/// CASSCF `energies` and the equal pairs' θ^A `theta` (an equal pair a
+/// coordinate), at the point's MO integrals on gpu0 and on the host and
+/// its orthonormal `roots`, every root's side by side: Φ's adjoint and the
+/// pairs' gradients through `sigma`, a spare sigma over `strings` whose
+/// integrals this rewrites; then `block`'s solve on `relaxed`, H̃ at the
+/// state average's weights, `diagonal` H's over the pairs, every column to
+/// `tolerance`. `scratch`, the host end and `work` hold
+/// [`qd_solve_scratch`]'s.
 ///
 /// # Errors
 /// The module's refusals and [`zc_response`]'s, before any device work;

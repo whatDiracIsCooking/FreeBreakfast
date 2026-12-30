@@ -1,11 +1,13 @@
-//! The CASSCF parts along (κ_nr, c) at one root or a state average
+//! Builds the CASSCF parts along (κ_nr, c) at one root or a state average
 //! (`docs/nevpt2_cubic.md`, "One root, assembled", "A QD state", "The κ_oo
-//! rows at third order"): `cas`, E_cas's state-specific k = 2, 1 and 0 at
-//! the Hessian's CP columns (one root's alone), and `z_terms`, Z's at the
-//! Lagrangian's (Z, {z_r}, Θ), each `(3 n_atom)³` at `(A n + B) n + C`.
-//! The CP columns carry no κ_oo, so the two are Ψ^nr's CASSCF share past
-//! k = 3, in the CASSCF cubic's global form (`docs/casscf_cubic.md`, "A
-//! state average's root"): z·∇_λ E at e^K.
+//! rows at third order").
+//!
+//! They are `cas`, E_cas's state-specific k = 2, 1 and 0 at the Hessian's
+//! CP columns (one root's alone), and `z_terms`, Z's at the Lagrangian's
+//! (Z, {z_r}, Θ), each `(3 n_atom)³` at `(A n + B) n + C`. The CP columns
+//! carry no κ_oo, so the two are Ψ^nr's CASSCF share past k = 3, in the
+//! CASSCF cubic's global form (`docs/casscf_cubic.md`, "A state average's
+//! root"): z·∇_λ E at e^K.
 //!
 //! Both run over one layout ([`spans`]): the averaged one at the point's
 //! weights, which `df_cubic`'s z entries take, `cas` at z = z^x = 0.
@@ -46,11 +48,13 @@ use fb_mcscf::df_cubic::{
     k2_averaged, k2_z,
 };
 
-/// [`groups`]' layout, the next tenants of `layouts` on gpu0: [`K2Spans`]
-/// then [`K10Spans`], averaged at `weights` (at root 0 of them; `[1.0]`
-/// one root's), for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals of
-/// the manager of `dims` and the roots' strings `sets`, the walks in runs
-/// of at most `most` atoms. The manager is made at a least holding
+/// Lays out [`groups`], the next tenants of `layouts` on gpu0: [`K2Spans`]
+/// then [`K10Spans`].
+///
+/// They are averaged at `weights` (at root 0 of them; `[1.0]` one root's),
+/// for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals of the manager
+/// of `dims` and the roots' strings `sets`, the walks in runs of at most
+/// `most` atoms. The manager is made at a least holding
 /// `df_cubic::response_least`.
 ///
 /// # Errors
@@ -83,15 +87,16 @@ pub fn spans(
     Ok((k2, k10))
 }
 
-/// `cas` and `z_terms` (the module's) added into `into`, at `input`'s
-/// point and CP columns and the Lagrangian's multiplier `z` in the
-/// operator's layout at every pair's rotation (the packed pairs, every
-/// root's CI rows, then Θ at every pair r < s; an equal pair's zero, the
-/// module's), `zero` the null z^x: on
-/// gpu0 under the manager's lock and every GPU's, `sigma` and `sets` the
-/// roots' CI tables, the tenants [`spans`]' carved. At a state average
-/// the point is the average's and `cas`, root I's own terms at I's
-/// one-hot point, is not taken: `into[0]` is left as it is.
+/// Adds the parts `cas` and `z_terms` (the module's) into `into`.
+///
+/// They are taken at `input`'s point and CP columns and the Lagrangian's
+/// multiplier `z` in the operator's layout at every pair's rotation (the
+/// packed pairs, every root's CI rows, then Θ at every pair r < s; an
+/// equal pair's zero, the module's), `zero` the null z^x: on gpu0 under
+/// the manager's lock and every GPU's, `sigma` and `sets` the roots' CI
+/// tables, the tenants [`spans`]' carved. At a state average the point is
+/// the average's and `cas`, root I's own terms at I's one-hot point, is
+/// not taken: `into[0]` is left as it is.
 ///
 /// # Errors
 /// `df_cubic`'s k = 2, 1 and 0 and their z entries' (`Unsupported` for a
@@ -196,17 +201,19 @@ pub fn groups(
     Ok(())
 }
 
-/// Each coordinate's frame multiplier λ_M^C (`docs/nevpt2_cubic.md`, "The
-/// κ_oo rows at third order", eq. frame) in the operator's layout at
-/// `weights`, `count + n_roots dim + n_Θ` a coordinate: M = [κ^C, K(Z)]'s
+/// Returns each coordinate's frame multiplier λ_M^C in the operator's
+/// layout at `weights` (`docs/nevpt2_cubic.md`, "The κ_oo rows at third
+/// order", eq. frame).
+///
+/// It is `count + n_roots dim + n_Θ` a coordinate: M = [κ^C, K(Z)]'s
 /// nonredundant block packed by `pairs`; its active block X carried to
 /// each root c_r (`roots` side by side over the strings `sets`,
-/// `Layout::Full`'s determinants) as X̂ c_r = Σ_tu X_tu E_tu c_r, its
-/// part off every root in root r's CI rows and its part along c_s,
-/// Θ_sr = ⟨c_s|X̂|c_r⟩, at each rotating pair r < s
-/// (`zvector::rotating_pairs`; an equal pair has no row); its inactive
-/// block dropped. `kappa` is the coordinates' κ, `n_mo²` column-major
-/// each, and `z` the Lagrangian's packed orbital multiplier.
+/// `Layout::Full`'s determinants) as X̂ c_r = Σ_tu X_tu E_tu c_r, its part
+/// off every root in root r's CI rows and its part along c_s, Θ_sr =
+/// ⟨c_s|X̂|c_r⟩, at each rotating pair r < s (`zvector::rotating_pairs`;
+/// an equal pair has no row); its inactive block dropped. `kappa` is the
+/// coordinates' κ, `n_mo²` column-major each, and `z` the Lagrangian's
+/// packed orbital multiplier.
 ///
 /// ```
 /// use fb_ci::strings::StringSet;
@@ -313,15 +320,16 @@ pub fn frame_multipliers(
     out
 }
 
-/// Each coordinate's CI-chart multiplier at a state average, in the
-/// operator's layout at every pair's rotation, its orbital rows zero:
-/// the CI half of what the multiplier term's λ̃^C adds to λ^C when λ^C is
-/// solved over the Rayleigh rows
-/// `Σ_r 2 w_r z_r·(H − E_r) c_r + Σ_{r<s} 2 (w_r − w_s) Θ_sr ⟨c_s|H|c_r⟩`
-/// at z_r held, and Z's k = 2, 1 and 0 ([`groups`]) are along the global
-/// chart d/dε E_SA(e^{x + ελ}). With (ξ^C, Θ^C) a column of `columns` and
-/// (z, Θ) the Lagrangian's `z`, over `third_derivative`'s chart (c_r gains
-/// ξ_r + Σ_s Θ_sr c_s, Θ antisymmetric):
+/// Returns each coordinate's CI-chart multiplier at a state average, in
+/// the operator's layout at every pair's rotation, its orbital rows zero.
+///
+/// It is the CI half of what the multiplier term's λ̃^C adds to λ^C when
+/// λ^C is solved over the Rayleigh rows `Σ_r 2 w_r z_r·(H − E_r) c_r +
+/// Σ_{r<s} 2 (w_r − w_s) Θ_sr ⟨c_s|H|c_r⟩` at z_r held, and Z's k = 2, 1
+/// and 0 ([`groups`]) are along the global chart d/dε E_SA(e^{x + ελ}).
+/// With (ξ^C, Θ^C) a column of `columns` and (z, Θ) the Lagrangian's `z`,
+/// over `third_derivative`'s chart (c_r gains ξ_r + Σ_s Θ_sr c_s, Θ
+/// antisymmetric):
 ///
 /// ```text
 /// root r's CI rows:  ½ Σ_s (ξ^C_s Θ_sr − Θ^C_sr z_s)
@@ -415,12 +423,13 @@ pub fn chart_multipliers(
     out
 }
 
-/// Each coordinate's shift of ζ^C at the equal pairs, a value a pair r < s
-/// in ζ's layout and zero at a rotating pair: [`chart_multipliers`]' pair
-/// row where 2 (w_r − w_s) ⟨c_s|H|c_r⟩ is no row of g_SA. The Rayleigh rows
-/// at z_r held have z_r's part along the moved c_s, which leaves
-/// 2 (w_r ξ_s·z_r + w_s ξ_r·z_s) ⟨c_s|H|c_r⟩ to first order, so the
-/// multiplier term takes ζ's constraint at ζ^C plus
+/// Returns each coordinate's shift of ζ^C at the equal pairs, a value a
+/// pair r < s in ζ's layout and zero at a rotating pair.
+///
+/// It is [`chart_multipliers`]' pair row where 2 (w_r − w_s) ⟨c_s|H|c_r⟩
+/// is no row of g_SA. The Rayleigh rows at z_r held have z_r's part along
+/// the moved c_s, which leaves 2 (w_r ξ_s·z_r + w_s ξ_r·z_s) ⟨c_s|H|c_r⟩
+/// to first order, so the multiplier term takes ζ's constraint at ζ^C plus
 ///
 /// ```text
 /// 2 (w_r ξ^C_s·z_r + w_s ξ^C_r·z_s)
@@ -516,15 +525,18 @@ fn excite(
     }
 }
 
-/// Eq. koo3's rows (`koo::koo_rows`) at the source term `x_n`, the
-/// coordinates' `kappa` (κ_nr, κ_oo), `n_mo²` column-major each, and W^A
-/// from each coordinate's packed covectors over `pairs`, half of each on
-/// its entry of ∇_K's antisymmetric matrix: `shares` b^A's E_cas and Z
-/// shares, in the own frame along the whole x^A, and `gamma` the CASSCF
-/// operator's orbital rows at λ^A, with at an equal-weight average ζ^A's
-/// ∇_K T, Σ_sr ζ^A_sr g^(sr). W^A is their sum plus [M_A, G] on the
-/// nonredundant block, M_A = κ_oo^A + ½ κ_nr^A and G = −½ (X_N − X_Nᵀ)
-/// (`docs/nevpt2_cubic.md`, "The κ_oo rows at third order", eq. wsh).
+/// Returns Eq. koo3's rows (`koo::koo_rows`) at the source term `x_n`, the
+/// coordinates' `kappa` and W^A from each coordinate's packed covectors
+/// over `pairs`.
+///
+/// `kappa` is (κ_nr, κ_oo), `n_mo²` column-major each. The covectors, half
+/// of each on its entry of ∇_K's antisymmetric matrix, are `shares` b^A's
+/// E_cas and Z shares, in the own frame along the whole x^A, and `gamma`
+/// the CASSCF operator's orbital rows at λ^A, with at an equal-weight
+/// average ζ^A's ∇_K T, Σ_sr ζ^A_sr g^(sr). W^A is their sum plus [M_A, G]
+/// on the nonredundant block, M_A = κ_oo^A + ½ κ_nr^A and G = −½ (X_N −
+/// X_Nᵀ) (`docs/nevpt2_cubic.md`, "The κ_oo rows at third order", eq.
+/// wsh).
 ///
 /// ```
 /// use fb_mrpt::nevpt2::cubic::cas_parts::rows;

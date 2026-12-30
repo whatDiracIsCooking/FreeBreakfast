@@ -1,9 +1,11 @@
-//! A QD state's term (i) past k = 3 along the Hessian's kept tangents
-//! (`docs/nevpt2_cubic.md`, "A QD state", "The 2n+1 form"): b^A, the
-//! multiplier responses z^c,A, ζ^A and (Z, {z_r}, Θ)^A and the body's
-//! twelve parts at one symmetric W, by [`qd_response()`] over [`Spans`]'
-//! tenants, the QD sibling of [`response`](super::response::response()).
-//! SC's or PC's, by [`Spans`]' `pc`.
+//! Computes a QD state's term (i) past k = 3 along the Hessian's kept
+//! tangents (`docs/nevpt2_cubic.md`, "A QD state", "The 2n+1 form").
+//!
+//! It is b^A, the multiplier responses z^c,A, ζ^A and (Z, {z_r}, Θ)^A and
+//! the body's twelve parts at one symmetric W, by [`qd_response()`] over
+//! [`Spans`]' tenants, the QD sibling of
+//! [`response`](super::response::response()). SC's or PC's, by [`Spans`]'
+//! `pc`.
 //!
 //! **A pair of roots** r < s, s inner, is either of two kinds by
 //! [`rotating_pairs`]. A rotating one has a multiplier Θ_sr and a CP
@@ -147,10 +149,12 @@ pub struct Report {
     pub z_norm: f64,
 }
 
-/// θ^A_sr = ⟨c_s|ċ^A_r⟩ at each equal pair r < s of `weights`, a coordinate
-/// after another, from the orthonormal `roots` and the tangents' `c_dot`,
-/// each root's part `dim` long: ċ^A_r = ξ^A_r + Σ_s θ^A_sr c_s with ξ^A_r
-/// off every root.
+/// Returns the equal pairs' rotations θ^A_sr = ⟨c_s|ċ^A_r⟩, one for each
+/// equal pair r < s of `weights`, a coordinate after another, from the
+/// orthonormal `roots` and the tangents' `c_dot`.
+///
+/// Each root's part is `dim` long: ċ^A_r = ξ^A_r + Σ_s θ^A_sr c_s with
+/// ξ^A_r off every root.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::cubic::qd_response::equal_rotations;
@@ -185,12 +189,14 @@ pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[
         .collect()
 }
 
-/// b^A, z^c,A, (Z, {z_r}, Θ)^A and the body's twelve parts into `into` and
-/// `parts_into` at the caller's point (the strings, the core energy and
-/// the active-space integrals, h_MO and B_MO, the average's Fock matrices,
-/// γ and Γ, and H̃'s diagonal) and H̃ `relaxed` over it, on gpu0 under the
-/// manager's lock and every GPU's, in `spans`' and `body`'s tenants of
-/// `scratch`:
+/// Writes the responses b^A, z^c,A and (Z, {z_r}, Θ)^A and the body's
+/// twelve parts into `into` and `parts_into` at the caller's point and H̃
+/// `relaxed` over it.
+///
+/// The point is the strings, the core energy and the active-space
+/// integrals, h_MO and B_MO, the average's Fock matrices, γ and Γ, and
+/// H̃'s diagonal. It runs on gpu0 under the manager's lock and every
+/// GPU's, in `spans`' and `body`'s tenants of `scratch`:
 ///
 /// 1. the coordinates' (h^A, τ^A, W^A), an atom at a time
 ///    ([`derivative::Tenants::integrals`](fb_mcscf::derivative::Tenants::integrals))

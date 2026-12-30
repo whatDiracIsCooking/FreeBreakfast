@@ -1,8 +1,10 @@
-//! Eq. qd3 (`docs/nevpt2_cubic.md`, "A QD state"): QD state P's
-//! eigenvalue of H_eff to third order past term (i), R_Pᵀ H_eff^ABC R_P,
-//! from every pair's first-derivative coupling h^A_QQ′ (the diagonal each
-//! state's gradient), state P's second-derivative couplings h^AB_PQ (eq.
-//! hab) and the gaps Δ_Q = E_P − E_Q, over n coordinates, on the host:
+//! Computes QD state P's eigenvalue of H_eff to third order past term (i),
+//! R_Pᵀ H_eff^ABC R_P, Eq. qd3 (`docs/nevpt2_cubic.md`, "A QD state").
+//!
+//! It is built from every pair's first-derivative coupling h^A_QQ′ (the
+//! diagonal each state's gradient), state P's second-derivative couplings
+//! h^AB_PQ (eq. hab) and the gaps Δ_Q = E_P − E_Q, over n coordinates, on
+//! the host:
 //!
 //! ```text
 //! second:  Σ_(AB|C) Σ_{Q≠P} 2 h^AB_PQ h^C_QP / Δ_Q
@@ -36,12 +38,13 @@ pub struct EigenvalueThird {
     pub chi: f64,
 }
 
-/// Eq. qd3's terms past term (i) for QD state `state` of H_eff's
-/// `energies`: `first` every h^A_QQ′, (Q, Q′) of coordinate A at
-/// `Q + m Q′ + m² A` over the m states, symmetric in (Q, Q′); `second`
-/// state P's h^AB_PQ, Q's `n²` at `Q n²`, (A, B) at `A + n B`, P's own
-/// block not read. Both in the eigenvectors' signs and the caller's
-/// coordinates.
+/// Returns Eq. qd3's terms past term (i) for QD state `state` of H_eff's
+/// `energies`.
+///
+/// `first` is every h^A_QQ′, (Q, Q′) of coordinate A at `Q + m Q′ + m² A`
+/// over the m states, symmetric in (Q, Q′); `second` state P's h^AB_PQ,
+/// Q's `n²` at `Q n²`, (A, B) at `A + n B`, P's own block not read. Both
+/// in the eigenvectors' signs and the caller's coordinates.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::cubic::eigenvalue::eigenvalue_third;

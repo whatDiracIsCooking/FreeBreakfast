@@ -1,7 +1,8 @@
-//! b^A at a QD state (`docs/nevpt2_cubic.md`, "The 2n+1 form", eqs. bx
-//! and zetax, "A QD state"): D_A L[W^P]_x at the QD state's
-//! multipliers over a run of coordinates, in the fixture's own frame, as
-//! the sum of L's shares.
+//! Builds b^A at a QD state (`docs/nevpt2_cubic.md`, "The 2n+1 form", eqs.
+//! bx and zetax, "A QD state").
+//!
+//! It is D_A L[W^P]_x at the QD state's multipliers over a run of
+//! coordinates, in the fixture's own frame, as the sum of L's shares.
 //!
 //! - **N's**, [`super::qd_n_share`], and **E_ρ's** at ρ = W^P,
 //!   [`super::rho_share`]: the (κ_nr, {ξ_r}, Θ) rows and the κ_oo rows.

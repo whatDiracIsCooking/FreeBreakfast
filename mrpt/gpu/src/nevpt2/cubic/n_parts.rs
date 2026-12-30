@@ -1,10 +1,12 @@
-//! N's three parts at one root (`docs/nevpt2_cubic.md`, "The correlation
-//! energy's third derivative", "One root, assembled"): `skeleton_second`
-//! (k = 2 of N, [`skeleton_second`] at the first-order adjoints 𝔞^C),
-//! `rotation` (eq. rot3, [`rotation_terms`]) and `product` (N‴ over every
-//! triple, [`product_terms`]), each `(3 n_atom)³` at `(A n + B) n + C`,
-//! named as `cubic.json`'s `terms` names them. With k = 3's skeleton,
-//! ⟨N_I, I^ABC⟩, their sum is eq. nabc's D_ABC N.
+//! Builds N's three parts at one root (`docs/nevpt2_cubic.md`, "The
+//! correlation energy's third derivative", "One root, assembled").
+//!
+//! They are `skeleton_second` (k = 2 of N, [`skeleton_second`] at the
+//! first-order adjoints 𝔞^C), `rotation` (eq. rot3, [`rotation_terms`])
+//! and `product` (N‴ over every triple, [`product_terms`]), each `(3
+//! n_atom)³` at `(A n + B) n + C`, named as `cubic.json`'s `terms` names
+//! them. With k = 3's skeleton, ⟨N_I, I^ABC⟩, their sum is eq. nabc's
+//! D_ABC N.
 //!
 //! Every coordinate's tangent and first-order adjoint is held at once:
 //! [`rotation_terms`] pairs each 𝔞^C with every coordinate's κ and t, and
@@ -31,10 +33,12 @@ use fb_mcscf::adjoint_xy::{Skeleton, Tenants};
 /// The GPU the parts run on, the build's.
 const GPU0: usize = 0;
 
-/// The `(device, pinned)` doubles [`n_parts`]' first scratch and host end
-/// take over `n` coordinates: the larger of [`skeleton_second_scratch`]'s
-/// and [`rotation_scratch`]'s at one root. The product's chunk is its own
-/// ([`line_len`](super::product::line_len) a line).
+/// Returns the `(device, pinned)` doubles [`n_parts`]' first scratch and
+/// host end take over `n` coordinates: the larger of
+/// [`skeleton_second_scratch`]'s and [`rotation_scratch`]'s at one root.
+///
+/// The product's chunk is its own ([`line_len`](super::product::line_len)
+/// a line).
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};

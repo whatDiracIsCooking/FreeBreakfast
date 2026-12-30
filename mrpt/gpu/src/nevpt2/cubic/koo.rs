@@ -20,15 +20,17 @@
 use contracts::debug_requires;
 use fb_core::eq;
 
-/// Eq. koo3's rows over the k coordinates (the module's ordered term),
-/// `k³` at `(A k + B) k + C`, symmetric by its sum over the orderings. At
-/// the source term X_N (`n_mo²`, of N's adjoint at the point); `kappa`
+/// Returns Eq. koo3's rows over the k coordinates (the module's ordered
+/// term), `k³` at `(A k + B) k + C`, symmetric by its sum over the
+/// orderings.
+///
+/// At the source term X_N (`n_mo²`, of N's adjoint at the point); `kappa`
 /// the coordinates' (κ_nr, κ_oo), antisymmetric on their own blocks; and
 /// `w` each coordinate's W^A = Ψ̇^A + Γ̂^A, ∇_K's antisymmetric matrix
-/// (half the packed covector on each entry) on the nonredundant block,
-/// eq. wsh's b^A_cas + b^A_Z + [M_A, G] + A_cas (Z, z)^A with
-/// M_A = κ_oo^A + ½ κ_nr^A, as `cas_parts::rows` builds it. Every matrix
-/// `n_mo²` column-major, a coordinate each.
+/// (half the packed covector on each entry) on the nonredundant block, eq.
+/// wsh's b^A_cas + b^A_Z + [M_A, G] + A_cas (Z, z)^A with M_A = κ_oo^A + ½
+/// κ_nr^A, as `cas_parts::rows` builds it. Every matrix `n_mo²`
+/// column-major, a coordinate each.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::cubic::koo::koo_rows;

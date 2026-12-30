@@ -1,8 +1,10 @@
-//! The NEVPT2 cubic's own parts, for the steps to assemble
+//! Builds the NEVPT2 cubic's own parts, for the steps to assemble
 //! (`docs/nevpt2_cubic.md`, "The correlation energy's third derivative",
-//! "One root, assembled"): each `(3 n_atom)³` in the coordinates the
-//! caller's stacks are in, at `(A n + B) n + C`, symmetric in (A, B, C)
-//! by its sum over the six orderings.
+//! "One root, assembled").
+//!
+//! Each is `(3 n_atom)³` in the coordinates the caller's stacks are in, at
+//! `(A n + B) n + C`, symmetric in (A, B, C) by its sum over the six
+//! orderings.
 //!
 //! - [`rotation`]: eq. rot3, t's parts with κ and no second- or
 //!   third-derivative integral, at N's adjoint and at each coordinate's
@@ -72,8 +74,10 @@ use crate::nevpt2::hessian::{rotation_scratch, rotation_terms};
 use crate::nevpt2::hessian_product::{phi_tangent, phi_tangent_scratch};
 use crate::nevpt2::zc;
 
-/// One root's cubic from its parts (`docs/nevpt2_cubic.md`, "One root,
-/// assembled"), each `x³` at `(A x + B) x + C` over the x = 3 n_atom
+/// Sums one root's cubic from its parts into `total` and symmetrizes it
+/// (`docs/nevpt2_cubic.md`, "One root, assembled").
+///
+/// Each part is `x³` at `(A x + B) x + C` over the x = 3 n_atom
 /// coordinates: their sum into `total`, symmetrized by [`symmetrize`];
 /// returns the sum's largest asymmetry before it and the symmetrized
 /// form's [`sum_rule`].
@@ -104,14 +108,16 @@ pub fn accumulate(parts: &[&[f64]], total: &mut [f64], x: usize) -> (f64, f64) {
     (symmetrize(total, x), sum_rule(total, x))
 }
 
-/// Σ_(AB|C) λ^C·D_AB g over the coordinates C of `run`, added onto
-/// `into`, `n³` at `(A n + B) n + C` (`docs/nevpt2_cubic.md`, "The 2n+1
+/// Adds the multiplier term Σ_(AB|C) λ^C·D_AB g over the coordinates C of
+/// `run` onto `into` (`docs/nevpt2_cubic.md`, "The 2n+1 form").
+///
+/// `into` is `n³` at `(A n + B) n + C` (`docs/nevpt2_cubic.md`, "The 2n+1
 /// form", "One root, assembled"'s `multiplier_z` and `multiplier_zc`).
-/// `z_terms` writes coordinate C's λ^C·D_AB g into `block`, `n²` at
-/// `A n + B`: for g_cas the Hessian's Z terms at λ^C
-/// ([`sa_terms::Tenants::z_terms`](fb_mcscf::sa_terms::Tenants::z_terms), the
-/// operator built at λ^C), run at eq. koo3's λ̂^C = (Z^C + [κ_oo^C, Z],
-/// z^C) for the term along (κ_nr, c); for f, [`phi_parts`] at z^c,C,
+/// `z_terms` writes coordinate C's λ^C·D_AB g into `block`, `n²` at `A n +
+/// B`: for g_cas the Hessian's Z terms at λ^C
+/// ([`sa_terms::Tenants::z_terms`](fb_mcscf::sa_terms::Tenants::z_terms),
+/// the operator built at λ^C), run at eq. koo3's λ̂^C = (Z^C + [κ_oo^C,
+/// Z], z^C) for the term along (κ_nr, c); for f, [`phi_parts`] at z^c,C,
 /// whose skeleton [`skeleton_second`] adds at Φ's adjoint.
 ///
 /// ```
@@ -160,9 +166,10 @@ where
     Ok(())
 }
 
-/// The `(device, host end, host work)` doubles [`phi_parts`] takes over
-/// `n` coordinates at `f`'s shape over the sigma `sigma` lays out: the
-/// largest of [`zc::adjoint_scratch`]'s at one root,
+/// Returns the `(device, host end, host work)` doubles [`phi_parts`] takes
+/// over `n` coordinates at `f`'s shape over the sigma `sigma` lays out.
+///
+/// They are the largest of [`zc::adjoint_scratch`]'s at one root,
 /// [`phi_tangent_scratch`]'s and [`rotation_scratch`]'s, and the product's
 /// `n²` pairing and c·y^c.
 ///
@@ -194,24 +201,25 @@ pub fn phi_parts_scratch(f: &Functional, sigma: &SigmaSpans, n: usize) -> (usize
     )
 }
 
-/// Φ's Hessian parts at the inactive multipliers `z` (`n_mo²` on gpu0)
-/// over the n coordinates into `block`, `n²` at `A n + B`
-/// (`docs/nevpt2_cubic.md`, "The 2n+1 form"'s ⟨z^c,C, D_AB f⟩;
-/// `docs/nevpt2_hessian.md`, "The Hessian-vector product", "The rotation
-/// cross terms and the κ_oo rows"): the product's Φ share ⟨t_A, H_Φ t_B⟩,
-/// [`phi_tangent`] along each t_B paired with t_A's Ḃ and ċ, less the
-/// sphere's (ċ_A·ċ_B)(c·y^c) of the Rayleigh-normalized functional (the
-/// Hessian's product's "The product on the sphere"), and τκ and κκ
-/// by [`rotation_terms`] at Φ's adjoint. Φ's adjoint at z, [`zc::adjoint`]
-/// at one root of weight 1 and nothing else, is left in `adjoint` (h̄^Φ,
-/// Λ^Φ, y^c, 𝒲) for the skeleton, ⟨I^AB, a^Φ⟩, which this leaves to
-/// [`skeleton_second`] there with no κ. The κ_oo rows' z share is not Φ's
-/// and is not added (eq. koo3 carries it). The point is `(h_mo, b_mo)`
-/// and the root `vector`; `tangents` are the coordinates' ḣ, Ḃ, ċ (off
-/// the root), κ (the total) and κ_nr, stacked a coordinate each as
-/// the Hessian's product takes them; `product` holds Λ̇ and ẏ along every
-/// t_B, written here. All on gpu0, on `gpu`'s stream; `scratch`, the host
-/// end and `work` hold [`phi_parts_scratch`]'s.
+/// Writes Φ's Hessian parts at the inactive multipliers `z` over the n
+/// coordinates into `block`, `n²` at `A n + B`.
+///
+/// `z` is `n_mo²` on gpu0. The parts are (`docs/nevpt2_cubic.md`, "The
+/// 2n+1 form"'s ⟨z^c,C, D_AB f⟩; `docs/nevpt2_hessian.md`, "The
+/// Hessian-vector product", "The rotation cross terms and the κ_oo rows")
+/// the product's Φ share ⟨t_A, H_Φ t_B⟩, [`phi_tangent`] along each t_B
+/// paired with t_A's Ḃ and ċ, less the sphere's (ċ_A·ċ_B)(c·y^c) of the
+/// Rayleigh-normalized functional (the Hessian's product's "The product on
+/// the sphere"), and τκ and κκ by [`rotation_terms`] at Φ's adjoint. Φ's
+/// adjoint at z, [`zc::adjoint`] at one root of weight 1 and nothing else,
+/// is left in `adjoint` (h̄^Φ, Λ^Φ, y^c, 𝒲) for the skeleton, ⟨I^AB, a^Φ⟩,
+/// which this leaves to [`skeleton_second`] there with no κ. The κ_oo
+/// rows' z share is not Φ's and is not added (eq. koo3 carries it). The
+/// point is `(h_mo, b_mo)` and the root `vector`; `tangents` are the
+/// coordinates' ḣ, Ḃ, ċ (off the root), κ (the total) and κ_nr, stacked a
+/// coordinate each as the Hessian's product takes them; `product` holds Λ̇
+/// and ẏ along every t_B, written here. All on gpu0, on `gpu`'s stream;
+/// `scratch`, the host end and `work` hold [`phi_parts_scratch`]'s.
 ///
 /// # Errors
 /// `InvalidConfig` for an extent past the BLAS's 32-bit dispatch, before

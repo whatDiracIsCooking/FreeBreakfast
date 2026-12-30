@@ -320,10 +320,12 @@ impl Spans {
     }
 }
 
-/// [`qd_response`](super::qd_response())'s host arrays, on the caller's
-/// heap: the point's h, B, roots and N's y, and a stencil point's B; P, the projected stacks and
-/// the packed CP columns; the RDMs, the average's then each root's; the
-/// skeleton's pieces and the cubics the body writes.
+/// Holds [`qd_response`](super::qd_response())'s host arrays, on the
+/// caller's heap.
+///
+/// They are the point's h, B, roots and N's y, and a stencil point's B; P,
+/// the projected stacks and the packed CP columns; the RDMs, the average's
+/// then each root's; the skeleton's pieces and the cubics the body writes.
 pub struct Host {
     pub(super) h_mo: HeapBuf<f64>,
     pub(super) b_mo: HeapBuf<f64>,

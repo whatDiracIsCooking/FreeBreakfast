@@ -1,5 +1,7 @@
-//! N's share of b^A at one root (`docs/nevpt2_cubic.md`, "The 2n+1 form",
-//! eq. bx): D_A of N's part of L_x, N = E_corr + Φ at the gradient's
+//! Computes N's share of b^A at one root (`docs/nevpt2_cubic.md`, "The
+//! 2n+1 form", eq. bx).
+//!
+//! It is D_A of N's part of L_x, N = E_corr + Φ at the gradient's
 //! multipliers, over a run of coordinates, from the Hessian's product
 //! along their tangents t_A.
 //!
@@ -35,9 +37,10 @@ pub struct NShare {
     pub koo: Vec<f64>,
 }
 
-/// b^A's N share over the coordinates of `product`, a
-/// [`super::super::hessian_product::sc_hessian_product`]'s or
-/// `pc_hessian_product`'s along their tangents t_A (the root's part
+/// Returns b^A's N share over the coordinates of `product`.
+///
+/// `product` is a [`super::super::hessian_product::sc_hessian_product`]'s
+/// or `pc_hessian_product`'s along their tangents t_A (the root's part
 /// orthogonal to the root) at the point, laid out as there over `n_det`
 /// determinants; read through the host end, a coordinate's Ȧ and ẏ at a
 /// time.

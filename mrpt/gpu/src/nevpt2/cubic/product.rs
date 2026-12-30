@@ -1,6 +1,8 @@
-//! N‴(t_A, t_B, t_C) over every triple (`docs/nevpt2_cubic.md`, "The
-//! second line tangent", eq. line), by polarization of a second line
-//! tangent g″ of the gradient's adjoint, the caller's closure: SC's
+//! Computes the third derivative N‴(t_A, t_B, t_C) over every triple, by
+//! polarization of a second line tangent of the gradient's adjoint
+//! (`docs/nevpt2_cubic.md`, "The second line tangent", eq. line).
+//!
+//! The second line tangent g″ is the caller's closure: SC's
 //! [`sc_cubic_product`](crate::nevpt2::cubic_product::sc_cubic_product),
 //! PC's or a QD state's alike. Along the n lines t_A and the n (n − 1)
 //! lines t_A ± t_B (A < B),
@@ -48,12 +50,13 @@ use fb_mcscf::home;
 /// [`product_terms`]' name in its errors.
 const WHO: &str = "nevpt2::cubic::product_terms";
 
-/// The device doubles one line of a chunk takes over `n` coordinates at
-/// `f`'s shape over `n_det` determinants: the line's ḣ, Ḃ and ċ, its
-/// product ([`product_len`]), its pairing with the coordinates and its
-/// coefficients over them. [`product_terms`] runs as many lines a chunk as
-/// its scratch holds, at least one; its host end holds `n` doubles a line
-/// of the chunk.
+/// Returns the device doubles one line of a chunk takes over `n`
+/// coordinates at `f`'s shape over `n_det` determinants.
+///
+/// They are the line's ḣ, Ḃ and ċ, its product ([`product_len`]), its
+/// pairing with the coordinates and its coefficients over them.
+/// [`product_terms`] runs as many lines a chunk as its scratch holds, at
+/// least one; its host end holds `n` doubles a line of the chunk.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -116,12 +119,14 @@ fn refusal(empty: &[EmptyReport]) -> Status {
     }
 }
 
-/// N‴ over every triple of the `n` coordinates whose tangents are `stacks`
-/// (ḣ, Ḃ and ċ, `n_mo²`, `n_aux n_mo²` and `n_det` a coordinate, on gpu0,
-/// and the weight slot's ẇ, a number a root and coordinate on the host, or
-/// `None` at fixed weights) added onto `into`, `n³` at `(A n + B) n + C`,
-/// symmetrized (the module's); it returns the raw tensor's largest
-/// |T_ABC − T_ACB|, which `raw`, `n³` on the host, holds after the call.
+/// Adds the third derivative N‴ over every triple of the `n` coordinates
+/// whose tangents are `stacks` onto `into`, symmetrized (the module's).
+///
+/// `stacks` is ḣ, Ḃ and ċ, `n_mo²`, `n_aux n_mo²` and `n_det` a
+/// coordinate, on gpu0, and the weight slot's ẇ, a number a root and
+/// coordinate on the host, or `None` at fixed weights; `into` is `n³` at
+/// `(A n + B) n + C`. It returns the raw tensor's largest |T_ABC − T_ACB|,
+/// which `raw`, `n³` on the host, holds after the call.
 ///
 /// `product` writes one line's g″ into its second argument,
 /// [`product_len`] doubles laid out as

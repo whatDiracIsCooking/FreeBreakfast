@@ -1,8 +1,9 @@
-//! Z's share of b^A at one root (`docs/nevpt2_cubic.md`, "The 2n+1 form",
-//! eq. bx): D_A of Z·g's part of L_x at the gradient's multipliers
-//! λ = (Z, z), over a run of coordinates, in the fixture's own frame
-//! (L_x's rows along C′ e^δ and e^𝒦 c′ at the moved point), its two parts
-//! apart.
+//! Computes Z's share of b^A at one root (`docs/nevpt2_cubic.md`, "The
+//! 2n+1 form", eq. bx).
+//!
+//! It is D_A of Z·g's part of L_x at the gradient's multipliers λ = (Z,
+//! z), over a run of coordinates, in the fixture's own frame (L_x's rows
+//! along C′ e^δ and e^𝒦 c′ at the moved point), its two parts apart.
 //!
 //! **The joint part** is the derivative of λ·∇E_cas over one exponential
 //! C e^K, K and the CI generator together: I^A λ from
@@ -66,12 +67,14 @@ pub struct ZShare {
     pub frame: Vec<f64>,
 }
 
-/// The `(device, host)` doubles [`z_share`] takes over `k` coordinates at
-/// `(n_mo, n_core, n_act)` orbitals over the strings `sizing` was laid
-/// out for: the columns and two covectors a coordinate, a product's two
+/// Returns the `(device, host)` doubles [`z_share`] takes over `k`
+/// coordinates at `(n_mo, n_core, n_act)` orbitals over the strings
+/// `sizing` was laid out for.
+///
+/// They are the columns and two covectors a coordinate, a product's two
 /// columns and two covectors, six CI vectors, γ and the larger of a
-/// sigma's and the transition RDM's scratch; on the host, a sigma's
-/// table or a column, whichever is larger.
+/// sigma's and the transition RDM's scratch; on the host, a sigma's table
+/// or a column, whichever is larger.
 ///
 /// # Errors
 /// [`Pairs::new`]'s.
@@ -92,14 +95,17 @@ pub fn z_share_scratch(
     ))
 }
 
-/// b^A's Z share (the module's doc) over the k coordinates of `kappa` and
-/// `c_dot`: each x^A's total κ (`n_mo²` column-major, κ_nr + κ_oo) and
-/// c^A (the root's full layout, off the root), on the host, with the
-/// coordinates' `(h, tau, w)` on gpu0 as [`ThirdDerivative::apply_integrals`]
-/// takes them. `third` is built along λ = (`z_o`, `z_c`) at the root `c`
-/// of weight 1 and `relaxed` at the same point and root; `sigma` is a
-/// spare sigma over `sets`, whose integrals this rewrites. `scratch` and
-/// the host end hold [`z_share_scratch`]'s.
+/// Returns b^A's Z share (the module's doc) over the k coordinates of
+/// `kappa` and `c_dot`.
+///
+/// They are each x^A's total κ (`n_mo²` column-major, κ_nr + κ_oo) and c^A
+/// (the root's full layout, off the root), on the host, with the
+/// coordinates' `(h, tau, w)` on gpu0 as
+/// [`ThirdDerivative::apply_integrals`] takes them. `third` is built along
+/// λ = (`z_o`, `z_c`) at the root `c` of weight 1 and `relaxed` at the
+/// same point and root; `sigma` is a spare sigma over `sets`, whose
+/// integrals this rewrites. `scratch` and the host end hold
+/// [`z_share_scratch`]'s.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under

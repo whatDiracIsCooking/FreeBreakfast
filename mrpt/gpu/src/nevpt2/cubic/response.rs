@@ -1,7 +1,9 @@
-//! The one-root SC or PC cubic past k = 3 along the Hessian's kept
-//! tangents (`docs/nevpt2_cubic.md`, "Steps", "The 2n+1 form"): b^A, the
-//! multiplier responses z^c,A and (Z, z)^A and the eight parts, by
-//! [`response`] over [`Spans`]' tenants, `nevpt2_cubic_response`'s body.
+//! Computes the one-root SC or PC cubic past k = 3 along the Hessian's
+//! kept tangents (`docs/nevpt2_cubic.md`, "Steps", "The 2n+1 form").
+//!
+//! It is b^A, the multiplier responses z^c,A and (Z, z)^A and the eight
+//! parts, by [`response`] over [`Spans`]' tenants,
+//! `nevpt2_cubic_response`'s body.
 //!
 //! - `calls`: the products, N's walk backwards and the degenerate-pair
 //!   records, SC's or PC's.
@@ -119,11 +121,13 @@ pub(in crate::nevpt2::cubic) fn up<'l>(
     )?)
 }
 
-/// b^A, z^c,A, (Z, z)^A and the eight parts into `into` and `parts_into`
-/// at the caller's point (the strings, the core energy and the
-/// active-space integrals, h_MO and B_MO, the Fock matrices, γ and Γ, and
-/// H̃'s diagonal) and H̃ `relaxed` over it, on gpu0 under the manager's
-/// lock and every GPU's, in `spans`' and `body`'s tenants of `scratch`:
+/// Writes the responses b^A, z^c,A and (Z, z)^A and the eight parts into
+/// `into` and `parts_into` at the caller's point and H̃ `relaxed` over it.
+///
+/// The point is the strings, the core energy and the active-space
+/// integrals, h_MO and B_MO, the Fock matrices, γ and Γ, and H̃'s
+/// diagonal. It runs on gpu0 under the manager's lock and every GPU's, in
+/// `spans`' and `body`'s tenants of `scratch`:
 ///
 /// 1. the coordinates' (h^A, τ^A, W^A), an atom at a time
 ///    ([`derivative::Tenants::integrals`](fb_mcscf::derivative::Tenants::integrals))

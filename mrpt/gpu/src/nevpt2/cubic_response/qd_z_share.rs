@@ -1,9 +1,11 @@
-//! Z's share of b^A at a QD state (`docs/nevpt2_cubic.md`, "The 2n+1
-//! form", eq. bx, "A QD state"): D_A of Z·g's part of L[W^P]_x, Z·g_SA +
-//! Σ_r 2 w_r z_r·(H − E_r) c_r at the held λ = (Z, {z_r}), over a run of
-//! coordinates, in the fixture's own frame (L_x's rows along C′ e^δ and
-//! the roots' exponential over the moved roots c′), its two parts apart:
-//! [`super::z_share`] at the state average. Θ's term is the pairs' share.
+//! Computes Z's share of b^A at a QD state (`docs/nevpt2_cubic.md`, "The
+//! 2n+1 form", eq. bx, "A QD state").
+//!
+//! It is D_A of Z·g's part of L[W^P]_x, Z·g_SA + Σ_r 2 w_r z_r·(H − E_r)
+//! c_r at the held λ = (Z, {z_r}), over a run of coordinates, in the
+//! fixture's own frame (L_x's rows along C′ e^δ and the roots' exponential
+//! over the moved roots c′), its two parts apart: [`super::z_share`] at
+//! the state average. Θ's term is the pairs' share.
 //!
 //! **The joint part** is I^A λ + 𝒯(·, x^A, λ) from the state average's
 //! [`ThirdDerivative`], its columns (κ_nr^A, ċ^A_r, Θ^A_sr), Θ^A_sr =
@@ -67,12 +69,14 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::third_derivative::{Rotations, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
 
-/// The `(device, host)` doubles [`qd_z_share`] takes over `k` coordinates
-/// at `(n_mo, n_core, n_act)` orbitals and `n_roots` roots over the
-/// strings `sizing` was laid out for: the columns and two covectors a
-/// coordinate, a product's two columns and two covectors, eight blocks of
-/// the roots, γ and the larger of a sigma's and the transition RDM's
-/// scratch; on the host, a sigma's table or a column, whichever is larger.
+/// Returns the `(device, host)` doubles [`qd_z_share`] takes over `k`
+/// coordinates at `(n_mo, n_core, n_act)` orbitals and `n_roots` roots
+/// over the strings `sizing` was laid out for.
+///
+/// They are the columns and two covectors a coordinate, a product's two
+/// columns and two covectors, eight blocks of the roots, γ and the larger
+/// of a sigma's and the transition RDM's scratch; on the host, a sigma's
+/// table or a column, whichever is larger.
 ///
 /// # Errors
 /// [`Pairs::new`]'s.

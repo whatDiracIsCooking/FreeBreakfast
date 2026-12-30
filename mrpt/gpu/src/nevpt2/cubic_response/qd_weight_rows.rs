@@ -1,7 +1,9 @@
-//! b^A's weights' rows at a QD state at dynamic weights
-//! (`docs/nevpt2_cubic.md`, "Dynamic weights"): D_A L_ω with μ held,
-//! L_ω = p_r + a_r + μ_r, over a run of coordinates, in the fixture's own
-//! frame, the ω that [`super::qd_dynamic_solve`] takes,
+//! Builds b^A's weights' rows at a QD state at dynamic weights
+//! (`docs/nevpt2_cubic.md`, "Dynamic weights").
+//!
+//! They are D_A L_ω with μ held, L_ω = p_r + a_r + μ_r, over a run of
+//! coordinates, in the fixture's own frame, the ω that
+//! [`super::qd_dynamic_solve`] takes,
 //!
 //! ```text
 //! b^A_ω,r = ṗ^A_r + D_A a_r,   a_r = Z·g_r + 2 z_r·(H − E_r) c_r
@@ -38,14 +40,17 @@ pub fn qd_weight_rows_scratch(sizing: &SigmaSpans, n_act: usize, roots: usize) -
     rho_share_scratch(sizing, n_act, roots)
 }
 
-/// b^A's ω rows (the module's doc), R a coordinate, root r's at `r + R x`,
-/// over the k coordinates of the MO tangents `(h_dot, b_dot, c_dot)` at
-/// the integrals `(h_mo, b_mo)` and the orthonormal `roots` as
-/// [`rho_share`] takes them, the product's `p_dot` along the same
-/// coordinates ([`super::super::hessian_product::QdScHessianProduct`]'s,
-/// or the PC one's) and the held multipliers `(z_o, z_c)`, Z over
-/// [`Pairs`]' packed order and z every root's full layout; `sigma`,
-/// `sets`, `scratch`, `b_line` and the host end as [`rho_share`] takes them, at
+/// Returns b^A's ω rows (the module's doc), R a coordinate, root r's at
+/// `r + R x`.
+///
+/// They are taken over the k coordinates of the MO tangents `(h_dot,
+/// b_dot, c_dot)` at the integrals `(h_mo, b_mo)` and the orthonormal
+/// `roots` as [`rho_share`] takes them, the product's `p_dot` along the
+/// same coordinates
+/// ([`super::super::hessian_product::QdScHessianProduct`]'s, or the PC
+/// one's) and the held multipliers `(z_o, z_c)`, Z over [`Pairs`]' packed
+/// order and z every root's full layout; `sigma`, `sets`, `scratch`,
+/// `b_line` and the host end as [`rho_share`] takes them, at
 /// [`qd_weight_rows_scratch`]'s.
 ///
 /// # Errors
