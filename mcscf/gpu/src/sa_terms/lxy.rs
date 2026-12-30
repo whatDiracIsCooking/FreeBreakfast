@@ -92,10 +92,6 @@ impl Tenants<'_> {
         reason = "the manager's passes, the walk and the CI, the two parts, the integrals, the fit, the point, the active space, z and out"
     )]
     #[track_caller]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the pieces of L_xy added into one matrix, each reusing the tenants of the piece before"
-    )]
     pub fn lxy(
         &mut self,
         manager: &EriManager,
@@ -120,15 +116,17 @@ impl Tenants<'_> {
             .take()
             .expect("the spans were laid out with Spans::with_lxy");
         let n_atom = bases.0.natoms() as usize;
-        let (n3, a2, a4, o) = (3 * n_atom, a * a, a.pow(4), nc + a);
+        let (n3, o) = (3 * n_atom, nc + a);
         let (nn, n2) = (n3 * n3, n * n);
-        let (gamma, rest) = lxy.host.split_at_mut(a2);
-        let (gamma2, rest) = rest.split_at_mut(a4);
-        let (fock, rest) = rest.split_at_mut(n3 * m * m);
-        let (pieces_c, rest) = rest.split_at_mut(2 * (3 * nn + 2 * n2));
-        let (explicit_c, _) = rest.split_at_mut(2 * (4 * nn + q * q));
-        let (pieces_c, pieces_o) = pieces_c.split_at_mut(3 * nn + 2 * n2);
-        let (explicit_c, explicit_o) = explicit_c.split_at_mut(4 * nn + q * q);
+        let HostEnds {
+            gamma,
+            gamma2,
+            fock,
+            pieces_c,
+            pieces_o,
+            explicit_c,
+            explicit_o,
+        } = HostEnds::carve(&mut lxy.host, self.shape, n_atom);
         let done = (|| -> Status {
             self.z_c(
                 manager,
@@ -194,30 +192,15 @@ impl Tenants<'_> {
             )
         })();
         if done.is_ok() {
-            for (to, from) in pieces_c
-                .iter_mut()
-                .zip(&*pieces_o)
-                .chain(explicit_c.iter_mut().zip(&*explicit_o))
-            {
-                *to += from;
-            }
-            let (terms, ao) = pieces_c.split_at(3 * nn);
-            let (density, weight) = ao.split_at(n2);
-            let (blocks, w) = explicit_c.split_at(4 * nn);
-            let host = [
-                kinetic_hessian(bases.0, density),
-                potential_en_hessian(bases.0, charges, density),
-                overlap_hessian(bases.0, weight)
-                    .into_iter()
-                    .map(|x| -x)
-                    .collect(),
-                metric_hessian(bases.1, w),
-            ];
-            for (i, to) in out.iter_mut().enumerate() {
-                *to = (0..3).map(|k| terms[k * nn + i]).sum::<f64>()
-                    + (0..4).map(|k| blocks[k * nn + i]).sum::<f64>()
-                    + host.iter().map(|h| h[i]).sum::<f64>();
-            }
+            let pieces = Summed {
+                nn,
+                n2,
+                pieces_c,
+                pieces_o,
+                explicit_c,
+                explicit_o,
+            };
+            pieces.total(bases.0, bases.1, charges, out);
         }
         self.lxy = Some(lxy);
         done
@@ -343,6 +326,92 @@ impl Tenants<'_> {
             terms.h_io = Some(y);
         }
         done
+    }
+}
+
+/// [`Tenants::lxy`]'s host ends carved: z_c's γ_T, Γ_T and F^\[x\]_T, then
+/// z_c's and z_o's pieces of `exy` and of `hessian_explicit`.
+struct HostEnds<'h> {
+    gamma: &'h mut [f64],
+    gamma2: &'h mut [f64],
+    fock: &'h mut [f64],
+    pieces_c: &'h mut [f64],
+    pieces_o: &'h mut [f64],
+    explicit_c: &'h mut [f64],
+    explicit_o: &'h mut [f64],
+}
+
+impl<'h> HostEnds<'h> {
+    /// The ends over `host`, [`Spans::with_lxy`](super::Spans::with_lxy)'s
+    /// span for `n_atom` atoms, in its order.
+    fn carve(host: &'h mut [f64], shape: Shape, n_atom: usize) -> Self {
+        let Shape { n, m, a, q, .. } = shape;
+        let (n3, a2, a4) = (3 * n_atom, a * a, a.pow(4));
+        let (nn, n2) = (n3 * n3, n * n);
+        let (gamma, rest) = host.split_at_mut(a2);
+        let (gamma2, rest) = rest.split_at_mut(a4);
+        let (fock, rest) = rest.split_at_mut(n3 * m * m);
+        let (pieces_c, rest) = rest.split_at_mut(2 * (3 * nn + 2 * n2));
+        let (explicit_c, _) = rest.split_at_mut(2 * (4 * nn + q * q));
+        let (pieces_c, pieces_o) = pieces_c.split_at_mut(3 * nn + 2 * n2);
+        let (explicit_c, explicit_o) = explicit_c.split_at_mut(4 * nn + q * q);
+        Self {
+            gamma,
+            gamma2,
+            fock,
+            pieces_c,
+            pieces_o,
+            explicit_c,
+            explicit_o,
+        }
+    }
+}
+
+/// z_c's and z_o's pieces of `exy` and of `hessian_explicit` once their
+/// passes are done, which [`Tenants::lxy`] sums: `nn` a block of `(3
+/// n_atom)²`, `n2` one of `n_ao²`.
+struct Summed<'h> {
+    nn: usize,
+    n2: usize,
+    pieces_c: &'h mut [f64],
+    pieces_o: &'h mut [f64],
+    explicit_c: &'h mut [f64],
+    explicit_o: &'h mut [f64],
+}
+
+impl Summed<'_> {
+    /// L_xy's z part into `out`: z_o's pieces added onto z_c's, then the
+    /// connection's three blocks, the explicit pass's four and the host's
+    /// kinetic, nuclear-attraction, overlap and metric terms at the summed
+    /// D^AO, W and W_PQ, over the orbital basis `basis`, the fitting basis
+    /// `aux` and the nuclei `charges`.
+    fn total(self, basis: &BasisSet, aux: &BasisSet, charges: &[PointCharge], out: &mut [f64]) {
+        let (nn, n2) = (self.nn, self.n2);
+        for (to, from) in self
+            .pieces_c
+            .iter_mut()
+            .zip(&*self.pieces_o)
+            .chain(self.explicit_c.iter_mut().zip(&*self.explicit_o))
+        {
+            *to += from;
+        }
+        let (terms, ao) = self.pieces_c.split_at(3 * nn);
+        let (density, weight) = ao.split_at(n2);
+        let (blocks, w) = self.explicit_c.split_at(4 * nn);
+        let host = [
+            kinetic_hessian(basis, density),
+            potential_en_hessian(basis, charges, density),
+            overlap_hessian(basis, weight)
+                .into_iter()
+                .map(|x| -x)
+                .collect(),
+            metric_hessian(aux, w),
+        ];
+        for (i, to) in out.iter_mut().enumerate() {
+            *to = (0..3).map(|k| terms[k * nn + i]).sum::<f64>()
+                + (0..4).map(|k| blocks[k * nn + i]).sum::<f64>()
+                + host.iter().map(|h| h[i]).sum::<f64>();
+        }
     }
 }
 

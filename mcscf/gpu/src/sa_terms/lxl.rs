@@ -138,7 +138,7 @@ impl Tenants<'_> {
             start = run.end;
         }
         if let Some(rhs) = rhs {
-            self.add(rhs, (op.rotations(), op.weights()), out);
+            self.add(rhs, op.rotations(), op.weights(), out);
         }
         Ok(())
     }
@@ -204,7 +204,7 @@ impl Tenants<'_> {
         }
         self.apply(held, op, out)?;
         if let Some(rhs) = rhs {
-            self.add(rhs, (op.rotations(), op.weights()), out);
+            self.add(rhs, op.rotations(), op.weights(), out);
         }
         Ok(())
     }
@@ -243,7 +243,7 @@ impl Tenants<'_> {
     /// `rhs` added to every coordinate's column of `out` in the operator's
     /// layout, Θ at the pairs `rotations` makes parameters at its
     /// `weights`, the module's Θ rule.
-    fn add(&self, rhs: &Rhs<'_>, (rotations, weights): (Rotations, &[f64]), out: &mut [f64]) {
+    fn add(&self, rhs: &Rhs<'_>, rotations: Rotations, weights: &[f64], out: &mut [f64]) {
         let Shape {
             count,
             dim,
