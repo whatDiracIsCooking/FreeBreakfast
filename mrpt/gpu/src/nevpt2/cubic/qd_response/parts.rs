@@ -351,7 +351,7 @@ pub(super) fn parts<'l>(
             &mut h.total,
         )?,
         Some(dynamic) => {
-            let back = dynamic.back(i.mu, (rows, x));
+            let back = dynamic.back(i.mu, rows, x);
             qd_dynamic::body(
                 &mut tenants,
                 f,

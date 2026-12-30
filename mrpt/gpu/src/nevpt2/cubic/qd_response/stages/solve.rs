@@ -11,6 +11,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::third_derivative::{self, Rotations, ThirdDerivative};
 use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
 
+use super::super::dynamic::{ShareEnds, ShareInputs};
 use super::super::parts::{Inputs as PartInputs, Tenants as PartTenants, parts};
 use super::super::{GPU0, equal_rotations, expand, project};
 use super::{
@@ -223,15 +224,25 @@ impl<'l> Line<'_, 'l, '_> {
             )?,
             Some((dynamic, kept)) => dynamic.shares(
                 held.gpu(GPU0),
-                f,
-                (energies, &rho, kept),
-                (rows, x),
-                (h_dot, b_dot, c_dot),
+                &ShareInputs {
+                    f,
+                    energies,
+                    rho: &rho,
+                    kept,
+                    rows,
+                    x,
+                    h_dot,
+                    b_dot,
+                    c_dot,
+                    sets: strings,
+                },
                 omega,
-                (&mut *sigma, strings),
-                &mut part_mut(work, 0, work_len),
-                &mut *end,
-                host,
+                ShareEnds {
+                    sigma: &mut *sigma,
+                    scratch: &mut part_mut(work, 0, work_len),
+                    end: &mut *end,
+                    host,
+                },
             )?,
         };
         let (at_point, at_roots) = (
