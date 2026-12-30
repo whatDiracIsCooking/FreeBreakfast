@@ -108,7 +108,7 @@ use fb_integrals_host::v_potential_en_cubic::potential_en_cubic_into;
 pub use fit::{fit_bytes, fit_width};
 pub use tensor::{normal_modes, normal_modes_tenants, reduced_constant, sum_groups};
 
-use crate::{GPU0, energy_weighted_density};
+use crate::{Dims, GPU0, energy_weighted_density};
 
 /// [`one_electron`]'s pinned scratch, in its layout's order.
 ///
@@ -120,11 +120,12 @@ use crate::{GPU0, energy_weighted_density};
 /// the layout's bytes; [`one_electron`] carves the spans again.
 #[must_use]
 pub fn one_electron_tenants(
-    (n, n_occ): (usize, usize),
+    dims: Dims,
     width: usize,
     layout: &HessianLayout,
     runs: &[Range<usize>],
 ) -> (Layout, [Span<f64>; 8]) {
+    let Dims { n, o: n_occ } = dims;
     let space = runs
         .iter()
         .map(|atoms| {
@@ -145,46 +146,103 @@ pub fn one_electron_tenants(
     (l, [w, d_run, w_run, u, b, y, y_bar, run])
 }
 
+/// The molecule [`one_electron`] differentiates, and the pool it runs on.
+#[derive(Clone, Copy)]
+pub struct Host<'a> {
+    /// The orbital basis.
+    pub basis: &'a BasisSet,
+    /// The molecule.
+    pub molecule: &'a Molecule,
+    /// Its atoms.
+    pub n_atom: usize,
+    /// The host pool.
+    pub pool: &'a HostPool,
+}
+
+/// The SCF's orbitals, each matrix `n × n` column-major, the occupied
+/// orbitals first.
+#[derive(Clone, Copy)]
+pub struct Scf<'a> {
+    /// The AOs and the occupied orbitals.
+    pub dims: Dims,
+    /// C.
+    pub c: &'a [f64],
+    /// ε.
+    pub epsilon: &'a [f64],
+    /// D.
+    pub d: &'a [f64],
+}
+
+/// The first-order quantities, a coordinate after the other.
+#[derive(Clone, Copy)]
+pub struct FirstOrder<'a> {
+    /// The CPHF's U^x, `n_vir × n_occ` a coordinate.
+    pub u_x: &'a [f64],
+    /// S^x, `n²` a coordinate.
+    pub s_x: &'a [f64],
+    /// `F^[x]`, `n²` a coordinate.
+    pub f_x: &'a [f64],
+}
+
+/// Where the second derivatives come from.
+#[derive(Clone, Copy)]
+pub struct SecondDerivatives<'a> {
+    /// The store's layout.
+    pub layout: &'a HessianLayout,
+    /// The runs of atoms each built in turn (the module doc's "Past the
+    /// host cap"), where the caller holds no store.
+    pub runs: Option<&'a [Range<usize>]>,
+    /// T, V and S whole in `layout`'s order; unread with `runs`.
+    pub store: [&'a [f64]; 3],
+}
+
+/// Where [`one_electron`]'s terms go, `(3 n_atom)³` each.
+pub struct Terms<'a, 'b> {
+    /// E3's `Σ D d³T`, `Σ D d³V`, `−Σ W d³S` and `d³V_nn`.
+    pub third: &'a mut [&'b mut [f64]; 4],
+    /// E2's `Σ_(xy|z) ⟨D^z, T^xy⟩`, `Σ_(xy|z) ⟨D^z, V^xy⟩` and
+    /// `−Σ_(xy|z) ⟨W^z, S^xy⟩`.
+    pub second: &'a mut [&'b mut [f64]; 3],
+}
+
 /// The one-electron part of the cubic (the module doc's "E3", "E2"), on
 /// the host pool.
 ///
-/// E3's `Σ D d³T`, `Σ D d³V`, `−Σ W d³S` and `d³V_nn` go into `third`, and
-/// E2's `Σ_(xy|z) ⟨D^z, T^xy⟩`, `Σ_(xy|z) ⟨D^z, V^xy⟩` and
-/// `−Σ_(xy|z) ⟨W^z, S^xy⟩` into `second`, from the SCF's C, ε and D
-/// (`n × n` column-major, the occupied orbitals first), the CPHF's U^x
-/// (`n_vir × n_occ` a coordinate) and the first-order S^x and `F^[x]`
-/// (`n²` a coordinate). The weights are formed `width`
-/// coordinates a run into the pinned scratch at
-/// [`one_electron_tenants`]; `store` is the second derivatives' T, V and
-/// S whole in `layout`'s order, or, with `runs` (the module doc's "Past the host
-/// cap"), unread, each run of atoms built in turn.
+/// E3's and E2's terms go into `into`, from the SCF's C, ε and D, the
+/// CPHF's U^x and the first-order S^x and `F^[x]`. The weights are formed
+/// `width` coordinates a run into the pinned scratch at
+/// [`one_electron_tenants`]; the second derivatives are `second`'s store,
+/// or each of its runs of atoms built in turn.
 #[debug_requires(
-    le!(n * n, c.len()) && le!(n, epsilon.len()) && le!(n_occ, n),
+    le!(scf.dims.n * scf.dims.n, scf.c.len())
+        && le!(scf.dims.n, scf.epsilon.len())
+        && le!(scf.dims.o, scf.dims.n),
     "C and ε hold n orbitals, the occupied among them"
 )]
 #[debug_requires(
-    le!(n * n * 3 * n_atom, s_x.len()) && le!(n * n * 3 * n_atom, f_x.len()),
+    le!(scf.dims.n * scf.dims.n * 3 * host.n_atom, first.s_x.len())
+        && le!(scf.dims.n * scf.dims.n * 3 * host.n_atom, first.f_x.len()),
     "S^x and F^[x] hold every coordinate"
 )]
 #[debug_requires(le!(1, width), "a run holds a coordinate")]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the body's inputs, each a group of what its step read or carved"
-)]
 pub fn one_electron(
-    (scratch, width): (&Lease<'_>, usize),
-    (basis, molecule, pool): (&BasisSet, &Molecule, &HostPool),
-    (layout, runs): (&HessianLayout, Option<&[Range<usize>]>),
-    store: [&[f64]; 3],
-    (n, n_occ, n_atom): (usize, usize, usize),
-    (c, epsilon, d): (&[f64], &[f64], &[f64]),
-    (u_x, s_x, f_x): (&[f64], &[f64], &[f64]),
-    (third, second): (&mut [&mut [f64]; 4], &mut [&mut [f64]; 3]),
+    scratch: &Lease<'_>,
+    width: usize,
+    host: Host<'_>,
+    scf: Scf<'_>,
+    first: FirstOrder<'_>,
+    second: SecondDerivatives<'_>,
+    into: Terms<'_, '_>,
 ) {
+    let (basis, molecule, n_atom, pool) = (host.basis, host.molecule, host.n_atom, host.pool);
+    let (Dims { n, o: n_occ }, c, epsilon, d) = (scf.dims, scf.c, scf.epsilon, scf.d);
+    let FirstOrder { u_x, s_x, f_x } = first;
+    let (layout, runs, store) = (second.layout, second.runs, second.store);
+    let Terms { third, second } = into;
     let x3 = 3 * n_atom;
     let [kinetic_store, potential_store, overlap_store] = store;
     let (_, [w, d_run, w_run, u, b, y, y_bar, space]) =
-        one_electron_tenants((n, n_occ), width, layout, runs.unwrap_or_default());
+        one_electron_tenants(scf.dims, width, layout, runs.unwrap_or_default());
     let [mut w, mut d_run, mut w_run] = [w, d_run, w_run].map(|s| scratch.pinned(GPU0, s));
     let [mut u, mut b, mut y, mut y_bar] = [u, b, y, y_bar].map(|s| scratch.pinned(GPU0, s));
     let mut space = scratch.pinned(GPU0, space);
@@ -311,40 +369,51 @@ fn symmetric_product(n: usize, n_occ: usize, scale: f64, y: &[f64], c: &[f64], m
     }
 }
 
-/// `cubic_response`'s widths `(s, b, a)` within `limit` bytes (the
-/// module doc's "The widths"), each the [`widest`].
+/// `cubic_response`'s widths (the module doc's "The widths").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Widths {
+    /// The atoms a run.
+    pub s: usize,
+    /// The left factors a block.
+    pub b: usize,
+    /// The atoms of `B^[z]` a slab.
+    pub a: usize,
+}
+
+/// `cubic_response`'s widths within `limit` bytes (the module doc's "The
+/// widths"), each the [`widest`].
 ///
 /// They are the most atoms a run,
 /// `s`, from one to `n_atom`, at a block of one left factor and `B^[z]` an
 /// atom at a time; at it the most left factors a block, `b`, at most
 /// `3 n_atom`; then the most atoms of `B^[z]` a slab, `a`, at most `s`;
 /// each with every BLAS extent a 32-bit index and its
-/// [`response_bytes`], the device's alone, within `limit`. `(0, 0, 0)`
+/// [`response_bytes`], the device's alone, within `limit`. All zero
 /// when a run of one atom at a block of one does not fit.
 #[must_use]
 pub fn response_widths(
     dims: &EriDims,
     aux: &BasisSet,
-    (n_atom, n_occ): (usize, usize),
+    n_atom: usize,
+    n_occ: usize,
     limit: u64,
-) -> (usize, usize, usize) {
-    let bytes = |w| {
-        let device = response_bytes(dims, aux, (n_atom, n_occ), w);
+) -> Widths {
+    let bytes = |(s, b, a)| {
+        let device = response_bytes(dims, aux, n_atom, n_occ, Widths { s, b, a });
         (usize::try_from(device).unwrap_or(usize::MAX), 0)
     };
     let fit = |s, b| extents_fit(dims, n_atom, n_occ, s, b);
     let atoms: Vec<usize> = (1..=n_atom).filter(|&s| fit(s, 1)).collect();
     let Some(s) = widest(&atoms, (limit, limit), |s| bytes((s, 1, 1))) else {
-        return (0, 0, 0);
+        return Widths::default();
     };
     let blocks: Vec<usize> = (1..=3 * n_atom).filter(|&b| fit(s, b)).collect();
     let b = widest(&blocks, (limit, limit), |b| bytes((s, b, 1))).unwrap_or(0);
     let a = widest(&Vec::from_iter(1..=s), (limit, limit), |a| bytes((s, b, a))).unwrap_or(0);
-    (s, b, a)
+    Widths { s, b, a }
 }
 
-/// The bytes a `cubic_response` run at the widths `(s, b, a)` is sized
-/// within.
+/// The bytes a `cubic_response` run at `widths` is sized within.
 ///
 /// They are its own buffers on gpu0 ([`CubicResponseSpans::own`]) beside
 /// the least of the calls a run makes of the ERI buffer
@@ -353,9 +422,11 @@ pub fn response_widths(
 pub fn response_bytes(
     dims: &EriDims,
     aux: &BasisSet,
-    (n_atom, n_occ): (usize, usize),
-    (s, b, a): (usize, usize, usize),
+    n_atom: usize,
+    n_occ: usize,
+    widths: Widths,
 ) -> u64 {
+    let Widths { s, b, a } = widths;
     let least = EriManager::rhf_cubic_response_least(dims, aux, n_occ, (s, b)).0;
     let own = CubicResponseSpans::new(dims, (n_atom, n_occ), (s, b, a)).own();
     (least + own) as u64
