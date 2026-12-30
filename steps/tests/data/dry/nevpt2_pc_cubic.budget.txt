@@ -22,7 +22,7 @@ overlap                    1.32 KiB            -            -
 scf                        2.74 KiB            -     2.74 KiB
 outputs (sum)              1.33 MiB   523.84 KiB     3.08 MiB
 scratch (packed)          62.44 MiB     6.62 MiB            -
-  plain sum              100.10 MiB    19.76 MiB            -
+  plain sum              100.11 MiB    19.76 MiB            -
   lower bound             62.44 MiB     6.62 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                 87.91 KiB            -            -
@@ -30,7 +30,7 @@ total                    191.86 MiB     7.14 MiB     3.08 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 62.44 MiB, plain sum 100.10 MiB, lower bound 62.44 MiB (nevpt2_cubic_response)
+scratch device 0: packed 62.44 MiB, plain sum 100.11 MiB, lower bound 62.44 MiB (nevpt2_cubic_response)
   casscf                 277.75 KiB at offset 0 B
   casscf_hessian_response   372.00 KiB at offset 0 B
   core_hamiltonian            768 B at offset 147.75 KiB
