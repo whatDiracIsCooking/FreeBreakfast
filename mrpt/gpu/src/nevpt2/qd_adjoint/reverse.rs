@@ -38,7 +38,7 @@ pub(super) fn add(
 }
 
 /// What the reverse pass reads throughout.
-pub(super) struct Reverse<'r, 'a, 'd> {
+pub(super) struct Reverse<'r, 'a, 'd, V> {
     pub(super) gpu: &'r GpuResources,
     pub(super) f: &'r Functional,
     pub(super) weights: &'r [f64],
@@ -47,6 +47,10 @@ pub(super) struct Reverse<'r, 'a, 'd> {
     /// The roots' swap parity, as `rdm3` was given it.
     pub(super) parity: Parity,
     pub(super) qd: &'r QdBuilt<'a>,
+    /// The roots' vectors, root r at `[r n_det, (r + 1) n_det)`.
+    pub(super) vectors: &'r V,
+    /// The hand-off's front of the scratch through the walk.
+    pub(super) handoff: usize,
 }
 
 /// A streamed reverse's stage: four device slots, the two pinned ends, and
@@ -58,17 +62,217 @@ pub(super) type Stage<'s, 'p, H> = (
     BPieces<'s, 's, H>,
 );
 
-impl Reverse<'_, '_, '_> {
+/// A transition pair a walk handed over, of seed `seed`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Held {
+    seed: usize,
+    bra: usize,
+    ket: usize,
+}
+
+/// A streamed seed's Λ target before its bar sub-slots are carved: its
+/// B_aa, B_ca and B_va bars and its Λ.
+struct StreamedSeed<'s, 'p, 'o> {
+    resident: [&'s mut PartMut<'p, f64>; 3],
+    lambda: &'s mut LambdaAt<'o>,
+}
+
+/// Every seed's side of the walk: its bar sets, its ȳ and its Λ target,
+/// streamed, whole on gpu0 (with the frozen count) or by the block bars.
+struct Seeds<'s, 'p, 'o> {
+    sets: Vec<Vec<EnergyBars<'s>>>,
+    ys: Vec<&'s mut PartMut<'o, f64>>,
+    streamed_at: Vec<StreamedSeed<'s, 'p, 'o>>,
+    blocks_of: Vec<MoBlocks<PartMut<'s, f64>>>,
+    wholes: Vec<(PartMut<'s, f64>, usize)>,
+}
+
+/// One seed's bars after the walk: its shared arrays', its roots' own and
+/// the orbital energies'.
+struct SeedBars<'s, 'p> {
+    shared: &'s mut [PartMut<'p, f64>; 27],
+    own: &'s mut [PartMut<'p, f64>],
+    e_core: Vec<f64>,
+    e_virt: Vec<f64>,
+}
+
+/// One seed's bar sets, one a root: the first takes the shared fields'
+/// bars `first` and the orbital energies', each later one its own five
+/// and none.
+fn seed_sets<'s>(
+    first: [PartMut<'s, f64>; 5],
+    own: &'s mut [PartMut<'_, f64>],
+    e_core: &'s mut [f64],
+    e_virt: &'s mut [f64],
+) -> Result<Vec<EnergyBars<'s>>> {
+    let mut first = Some(first);
+    let mut energies = Some((e_core, e_virt));
+    own.chunks_mut(OWN_RUNS)
+        .map(|chunk| {
+            let [dm1, dm2, dm3, f3ca, f3ac, x1, x2, x3, x4, x5] =
+                <&mut [PartMut<'_, f64>; OWN_RUNS]>::try_from(chunk).map_err(|_| {
+                    Error::config("nevpt2 QD adjoint: a root's bars are not laid out")
+                })?;
+            let [h1e, h2e, h1e_v_sr, h1e_v_si, h1e_v_sir] = first
+                .take()
+                .unwrap_or_else(|| [x1, x2, x3, x4, x5].map(|b| whole(b)));
+            let (e_core, e_virt): (&mut [f64], &mut [f64]) =
+                energies.take().unwrap_or((&mut [], &mut []));
+            Ok(EnergyBars {
+                h1e,
+                h2e,
+                h1e_v_sr,
+                h1e_v_si,
+                h1e_v_sir,
+                dm1: whole(dm1),
+                dm2: whole(dm2),
+                dm3: whole(dm3),
+                f3ca: whole(f3ca),
+                f3ac: whole(f3ac),
+                e_core,
+                e_virt,
+            })
+        })
+        .collect()
+}
+
+/// The hand-off through a walk: each transition pair's bars folded onto
+/// its seed's ȳ_bra and ȳ_ket as it comes, or, streamed, held in `pass`
+/// as handed over and folded after the walk.
+struct Handed<'h, 'r, 'a, 'd, 'o, V> {
+    at: &'h Reverse<'r, 'a, 'd, V>,
+    streamed: bool,
+    /// The hand-off's front of the scratch.
+    pass: PartMut<'h, f64>,
+    /// Each seed's ȳ.
+    ys: Vec<&'h mut PartMut<'o, f64>>,
+    /// `trans_rdm3_adjoint`'s tile.
+    tile_len: usize,
+    /// Streamed, each seed's pairs as handed over, in order.
+    held: Vec<Held>,
+}
+
+impl<V: DeviceSlice<f64>> Handed<'_, '_, '_, '_, '_, V> {
+    /// The walk's hand-off of `(bra, ket)`'s dm1, dm2 and dm3 bars at
+    /// seed `seed`: streamed, copied into the pair's slot of `pass`; else
+    /// dm2's and dm3's copied, traced and folded onto the seed's ȳ.
+    fn hand_over(
+        &mut self,
+        seed: usize,
+        bra: usize,
+        ket: usize,
+        got: [Part<'_, f64>; 3],
+    ) -> Status {
+        let Handed {
+            at,
+            streamed,
+            pass,
+            ys,
+            tile_len,
+            held,
+        } = self;
+        let gpu = at.gpu;
+        let a = at.qd.built.shape.a;
+        let (n2, n4, n6) = (a * a, a.pow(4), a.pow(6));
+        let pair = Held { seed, bra, ket };
+        let handoff = scope!("hand-off");
+        let [dm1_b, dm2_b, dm3_b] = got;
+        if *streamed {
+            let plen = transition_len(a);
+            let k = held.len();
+            if (k + 1) * plen > pass.len() {
+                return Err(Error::config(format!(
+                    "nevpt2 QD adjoint: the walk hands over pair {k}, past the {} its roots' \
+                     ordered pairs hold",
+                    pass.len() / plen.max(1)
+                )));
+            }
+            let mut slot = part_mut(pass, k * plen, plen);
+            let (mut t1, mut rest) = split_at_mut(&mut slot, n2);
+            let (mut t2, mut t3) = split_at_mut(&mut rest, n4);
+            gpu.stream().copy_device(&mut t1, &dm1_b)?;
+            gpu.stream().copy_device(&mut t2, &dm2_b)?;
+            gpu.stream().copy_device(&mut t3, &dm3_b)?;
+            held.push(pair);
+            return handoff.end([gpu.stream()]);
+        }
+        let (mut t2, mut rest) = split_at_mut(pass, n4);
+        let (mut t3, mut room) = split_at_mut(&mut rest, n6);
+        gpu.stream().copy_device(&mut t2, &dm2_b)?;
+        gpu.stream().copy_device(&mut t3, &dm3_b)?;
+        at.traced(*tile_len, pair, dm1_b, &mut t2, &mut t3, &mut room)?;
+        at.folded(*tile_len, ys, pair, &t3, &mut room)?;
+        handoff.end([gpu.stream()])
+    }
+
+    /// Streamed, the held pairs folded in the walk's room `work`, in
+    /// order: each pair's traces, then (J, I)'s dm3 bar reversed onto
+    /// (I, J)'s where the room holds the reversal's a⁶, so the two take
+    /// one `trans_rdm3_adjoint` ([`super::reversal::reversed`]).
+    fn fold_held(&mut self, work: &mut PartMut<'_, f64>) -> Status {
+        let Handed {
+            at,
+            pass,
+            ys,
+            tile_len,
+            held,
+            ..
+        } = self;
+        let (at, tile_len) = (*at, *tile_len);
+        let gpu = at.gpu;
+        let a = at.qd.built.shape.a;
+        let (n2, n4, n6) = (a * a, a.pow(4), a.pow(6));
+        let plen = transition_len(a);
+        let fold = scope!("hand-off");
+        let merge = work.len() >= n6;
+        for (i, &pair) in held.iter().enumerate() {
+            let other = Held {
+                seed: pair.seed,
+                bra: pair.ket,
+                ket: pair.bra,
+            };
+            let partner = held.iter().position(|&p| p == other).filter(|_| merge);
+            if pair.bra > pair.ket && partner.is_some() {
+                continue;
+            }
+            let Some(j) = partner else {
+                let mut slot = part_mut(pass, i * plen, plen);
+                let (t1, mut rest) = split_at_mut(&mut slot, n2);
+                let (mut t2, mut t3) = split_at_mut(&mut rest, n4);
+                at.traced(tile_len, pair, part(&t1, 0, n2), &mut t2, &mut t3, work)?;
+                at.folded(tile_len, ys, pair, &t3, work)?;
+                continue;
+            };
+            // The two slots apart, (I, J)'s and (J, I)'s.
+            let (lo, hi) = (i.min(j), i.max(j));
+            let (mut front, mut back) = split_at_mut(pass, hi * plen);
+            let mut lo_slot = part_mut(&mut front, lo * plen, plen);
+            let mut hi_slot = part_mut(&mut back, 0, plen);
+            let (mine, theirs) = match i == lo {
+                true => (&mut lo_slot, &mut hi_slot),
+                false => (&mut hi_slot, &mut lo_slot),
+            };
+            let (m1, mut m_rest) = split_at_mut(mine, n2);
+            let (mut m2, mut m3) = split_at_mut(&mut m_rest, n4);
+            at.traced(tile_len, pair, part(&m1, 0, n2), &mut m2, &mut m3, work)?;
+            let (o1, mut o_rest) = split_at_mut(theirs, n2);
+            let (mut o2, mut o3) = split_at_mut(&mut o_rest, n4);
+            at.traced(tile_len, other, part(&o1, 0, n2), &mut o2, &mut o3, work)?;
+            let mut tmp = part_mut(work, 0, n6);
+            reverse_dm3_onto(gpu, a, &mut o3, &mut tmp, &mut m3)?;
+            at.folded(tile_len, ys, pair, &m3, work)?;
+        }
+        fold.end([gpu.stream()])
+    }
+}
+
+impl<V: DeviceSlice<f64>> Reverse<'_, '_, '_, V> {
     /// The walk over every seed, then each seed's builders backwards, over
     /// `runs`: each seed's shared arrays' bars, then each root's
     /// [`OWN_RUNS`], a seed after another; `outs` each seed's h̄, Λ and ȳ.
     /// Streamed, seed i's B_cv and B_vc bars take sub-slot i of each of the
     /// stage's two bar slots, a k-th of it. It returns the walk's result
     /// and each seed's γ̄_SA and ⟨γ̄_SA, γ_r⟩ a root.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "each seed's bars and target, the hand-off, the walk and the streamed fold, in order"
-    )]
     pub(super) fn reverse<H, T>(
         &self,
         walk: impl FnOnce(
@@ -82,30 +286,19 @@ impl Reverse<'_, '_, '_> {
         ) -> Result<T>,
         runs: &mut [PartMut<'_, f64>],
         outs: &mut [Out<'_>],
-        (vectors, handoff): (&impl DeviceSlice<f64>, usize),
-        (host, mut stage): (&mut Option<H>, Option<Stage<'_, '_, H>>),
+        host: &mut Option<H>,
+        mut stage: Option<Stage<'_, '_, H>>,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Result<SeedsBack<T>>
     where
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     {
         let Reverse {
-            gpu,
-            f,
-            strings,
-            n_det,
-            parity,
-            qd,
-            ..
+            gpu, f, n_det, qd, ..
         } = *self;
         let s = qd.built.shape;
         let streamed = stage.is_some();
         let k = outs.len();
-        let a = s.a;
-        let (n2, n4, n6) = (a * a, a.pow(4), a.pow(6));
-        let per_electron = 1.0 / f.electrons as f64;
-        let vector = |r: usize| part(vectors, r * n_det, n_det);
-        let delta = qd.built.get(Field::DeltaA);
         let per = runs.len() / k.max(1);
         if k == 0 || per * k != runs.len() {
             return Err(Error::config(format!(
@@ -123,225 +316,44 @@ impl Reverse<'_, '_, '_> {
         let mut energies: Vec<(Vec<f64>, Vec<f64>)> =
             (0..k).map(|_| (vec![0.0; s.c], vec![0.0; s.v])).collect();
         let walked = {
-            let mut sets: Vec<Vec<EnergyBars<'_>>> = Vec::new();
-            let mut ontos: Vec<WalkOnto<'_, '_, H>> = Vec::new();
-            let mut ys: Vec<&mut PartMut<'_, f64>> = Vec::new();
-            // Streamed, each seed's B_aa, B_ca and B_va bars and Λ.
-            let mut streamed_at = Vec::new();
-            let mut blocks_of: Vec<MoBlocks<PartMut<'_, f64>>> = Vec::new();
-            let mut wholes: Vec<(PartMut<'_, f64>, usize)> = Vec::new();
-            for ((chunk, out), (e_core, e_virt)) in runs
-                .chunks_mut(per)
-                .zip(outs.iter_mut())
-                .zip(energies.iter_mut())
-            {
-                let (shared, own) = chunk.split_at_mut(Field::ALL.len());
-                let shared: &mut [PartMut<'_, f64>; 27] = shared.try_into().map_err(|_| {
-                    Error::config("nevpt2 QD adjoint: the shared bars are not laid out")
-                })?;
-                let [
-                    aa_b,
-                    ca_b,
-                    va_b,
-                    cv_b,
-                    vc_b,
-                    ..,
-                    h2e_b,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    h1e_b,
-                    sr_b,
-                    _,
-                    _,
-                    _,
-                    _,
-                    si_b,
-                    sir_b,
-                ] = shared;
-                let mut first = Some([h1e_b, h2e_b, sr_b, si_b, sir_b].map(|b| whole(b)));
-                let mut energies = Some((&mut e_core[..], &mut e_virt[..]));
-                let bars = own
-                    .chunks_mut(OWN_RUNS)
-                    .map(|chunk| {
-                        let [dm1, dm2, dm3, f3ca, f3ac, x1, x2, x3, x4, x5] =
-                            <&mut [PartMut<'_, f64>; OWN_RUNS]>::try_from(chunk).map_err(|_| {
-                                Error::config("nevpt2 QD adjoint: a root's bars are not laid out")
-                            })?;
-                        let [h1e, h2e, h1e_v_sr, h1e_v_si, h1e_v_sir] = first
-                            .take()
-                            .unwrap_or_else(|| [x1, x2, x3, x4, x5].map(|b| whole(b)));
-                        let (e_core, e_virt): (&mut [f64], &mut [f64]) =
-                            energies.take().unwrap_or((&mut [], &mut []));
-                        Ok(EnergyBars {
-                            h1e,
-                            h2e,
-                            h1e_v_sr,
-                            h1e_v_si,
-                            h1e_v_sir,
-                            dm1: whole(dm1),
-                            dm2: whole(dm2),
-                            dm3: whole(dm3),
-                            f3ca: whole(f3ca),
-                            f3ac: whole(f3ac),
-                            e_core,
-                            e_virt,
-                        })
-                    })
-                    .collect::<Result<Vec<EnergyBars<'_>>>>()?;
-                sets.push(bars);
-                let (_, lambda, y) = out;
-                ys.push(y);
-                match lambda {
-                    _ if streamed => streamed_at.push(([aa_b, ca_b, va_b], lambda)),
-                    LambdaAt::Device(lambda) => {
-                        let len = lambda.len();
-                        wholes.push((part_mut(lambda, 0, len), f.frozen));
-                    }
-                    LambdaAt::Rows(_) => {
-                        blocks_of.push(frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]));
-                    }
-                }
-            }
-            let (mut pass, mut work) = split_at_mut(scratch, handoff);
-            // A pair's bars folded onto ȳ_bra and ȳ_ket: dm1's and dm2's
-            // into dm3's (`t2`, `t3`, copies), then dm3's by
-            // `trans_rdm3_adjoint`, over `room`'s two vectors and one tile.
-            let tile_len = handoff_tile(f, n_det)?;
-            // dm1's and dm2's bars into dm3's, over `room`'s tile.
-            let traced = |(bra, ket): (usize, usize),
-                          dm1_b: Part<'_, f64>,
-                          (t2, t3): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
-                          room: &mut PartMut<'_, f64>|
-             -> Status {
-                let [_, dm2, dm3] = qd.pair(bra, ket);
-                let mut tile = part_mut(room, 2 * n_det, tile_len);
-                traces_adjoint(
-                    gpu,
-                    (a, per_electron),
-                    delta,
-                    (dm2, dm3),
-                    dm1_b,
-                    t2,
-                    t3,
-                    &mut tile,
-                )
+            let Seeds {
+                mut sets,
+                ys,
+                streamed_at,
+                mut blocks_of,
+                mut wholes,
+            } = self.seeds(streamed, per, runs, outs, &mut energies)?;
+            let (pass, mut work) = split_at_mut(scratch, self.handoff);
+            let mut handed = Handed {
+                at: self,
+                streamed,
+                pass,
+                ys,
+                tile_len: handoff_tile(f, n_det)?,
+                held: Vec::new(),
             };
-            // dm3's bar by `trans_rdm3_adjoint` onto seed `seed`'s ȳ_bra
-            // and ȳ_ket.
-            let mut folded = |seed: usize,
-                              (bra, ket): (usize, usize),
-                              t3: &PartMut<'_, f64>,
-                              room: &mut PartMut<'_, f64>|
-             -> Status {
-                let (mut bra_bar, mut rest) = split_at_mut(room, n_det);
-                let (mut ket_bar, mut rest) = split_at_mut(&mut rest, n_det);
-                let mut tile = part_mut(&mut rest, 0, tile_len);
-                trans_rdm3_adjoint(
-                    gpu,
-                    strings,
-                    (&vector(bra), &vector(ket)),
-                    (parity, parity),
-                    t3,
-                    (&mut bra_bar, &mut ket_bar),
-                    &mut tile,
-                )?;
-                let y = &mut *ys[seed];
-                add(gpu, &bra_bar, &mut part_mut(y, bra * n_det, n_det))?;
-                add(gpu, &ket_bar, &mut part_mut(y, ket * n_det, n_det))
-            };
-            // Streamed, each seed's pairs' bars held as handed over, in order.
-            let plen = transition_len(a);
-            let mut handed: Vec<(usize, (usize, usize))> = Vec::new();
             let mut transition =
                 |seed: usize, bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
-                    let handoff = scope!("hand-off");
-                    let [dm1_b, dm2_b, dm3_b] = got;
-                    if streamed {
-                        let k = handed.len();
-                        if (k + 1) * plen > pass.len() {
-                            return Err(Error::config(format!(
-                                "nevpt2 QD adjoint: the walk hands over pair {k}, past the {} \
-                                 its roots' ordered pairs hold",
-                                pass.len() / plen.max(1)
-                            )));
-                        }
-                        let mut slot = part_mut(&mut pass, k * plen, plen);
-                        let (mut t1, mut rest) = split_at_mut(&mut slot, n2);
-                        let (mut t2, mut t3) = split_at_mut(&mut rest, n4);
-                        gpu.stream().copy_device(&mut t1, &dm1_b)?;
-                        gpu.stream().copy_device(&mut t2, &dm2_b)?;
-                        gpu.stream().copy_device(&mut t3, &dm3_b)?;
-                        handed.push((seed, (bra, ket)));
-                        return handoff.end([gpu.stream()]);
-                    }
-                    let (mut t2, mut rest) = split_at_mut(&mut pass, n4);
-                    let (mut t3, mut room) = split_at_mut(&mut rest, n6);
-                    gpu.stream().copy_device(&mut t2, &dm2_b)?;
-                    gpu.stream().copy_device(&mut t3, &dm3_b)?;
-                    traced((bra, ket), dm1_b, (&mut t2, &mut t3), &mut room)?;
-                    folded(seed, (bra, ket), &t3, &mut room)?;
-                    handoff.end([gpu.stream()])
+                    handed.hand_over(seed, bra, ket, got)
                 };
             let walk_scope = scope!("qd walk backwards");
             let mut sets: Vec<&mut [EnergyBars<'_>]> =
                 sets.iter_mut().map(Vec::as_mut_slice).collect();
-            let got = if let Some((slots, [end, bars_end], b)) = &mut stage {
-                // Each bar slot carved into k sub-slots, seed i's the
-                // i-th of each; the source's runs capped at one.
-                let slot = slots.len() / 4;
-                let sub = slot / k;
-                let (mut from, onto) = split_at_mut(*slots, 2 * slot);
-                let source = source(&s, &qd.built, b.reborrow(), &mut from, end).runs_within(sub);
-                let bars_end = Cell::from_mut(&mut **bars_end);
-                let lens: Vec<usize> = std::iter::repeat_n(sub, k)
-                    .chain(std::iter::once(slot - k * sub))
-                    .chain(std::iter::repeat_n(sub, k))
-                    .collect();
-                cut(
-                    onto,
-                    &lens,
-                    Vec::new(),
-                    |subs: &mut [PartMut<'_, f64>]| {
-                        let (cvs, vcs) = subs.split_at_mut(k);
-                        let mut targets = Vec::new();
-                        for ((resident, lambda), (cv, vc)) in streamed_at
-                            .into_iter()
-                            .zip(cvs.iter_mut().zip(vcs[1..].iter_mut()))
-                        {
-                            let LambdaAt::Rows(lambda) = lambda else {
-                                return Err(other_target());
-                            };
-                            targets.push(frame_streamed(
-                                &s,
-                                resident,
-                                [whole(cv), whole(vc)],
-                                lambda.reborrow(),
-                                bars_end,
-                            ));
-                        }
-                        let got = walk(
-                            qd,
-                            Some(&source),
-                            &mut sets,
-                            targets.iter_mut().map(WalkOnto::Streamed).collect(),
-                            &mut transition,
-                            host,
-                            &mut work,
-                        )?;
-                        let _flush = scope!("bars flush");
-                        for target in &mut targets {
-                            target.flush(gpu)?;
-                        }
-                        Ok(got)
-                    },
-                )?
+            let run = |source: Option<&Streamed<'_, H>>, ontos: Vec<WalkOnto<'_, '_, H>>| {
+                walk(
+                    qd,
+                    source,
+                    &mut sets,
+                    ontos,
+                    &mut transition,
+                    host,
+                    &mut work,
+                )
+            };
+            let got = if let Some(stage) = &mut stage {
+                self.walk_streamed(run, stage, streamed_at)?
             } else {
+                let mut ontos: Vec<WalkOnto<'_, '_, H>> = Vec::new();
                 ontos.extend(
                     wholes
                         .iter_mut()
@@ -351,52 +363,10 @@ impl Reverse<'_, '_, '_> {
                 if ontos.len() != k {
                     return Err(other_target());
                 }
-                walk(qd, None, &mut sets, ontos, &mut transition, host, &mut work)?
+                run(None, ontos)?
             };
             walk_scope.end([gpu.stream()])?;
-            // Streamed, the held pairs folded in the walk's room, in order:
-            // each pair's traces, then (J, I)'s dm3 bar reversed onto
-            // (I, J)'s where the room holds the reversal's a⁶, so the two
-            // take one `trans_rdm3_adjoint` ([`reversed`]).
-            let fold = scope!("hand-off");
-            let merge = work.len() >= n6;
-            for (i, &(seed, pair)) in handed.iter().enumerate() {
-                let partner = handed
-                    .iter()
-                    .position(|&p| p == (seed, (pair.1, pair.0)))
-                    .filter(|_| merge);
-                if pair.0 > pair.1 && partner.is_some() {
-                    continue;
-                }
-                let Some(j) = partner else {
-                    let mut slot = part_mut(&mut pass, i * plen, plen);
-                    let (t1, mut rest) = split_at_mut(&mut slot, n2);
-                    let (mut t2, mut t3) = split_at_mut(&mut rest, n4);
-                    traced(pair, part(&t1, 0, n2), (&mut t2, &mut t3), &mut work)?;
-                    folded(seed, pair, &t3, &mut work)?;
-                    continue;
-                };
-                // The two slots apart, (I, J)'s and (J, I)'s.
-                let (lo, hi) = (i.min(j), i.max(j));
-                let (mut front, mut back) = split_at_mut(&mut pass, hi * plen);
-                let mut lo_slot = part_mut(&mut front, lo * plen, plen);
-                let mut hi_slot = part_mut(&mut back, 0, plen);
-                let (mine, theirs) = match i == lo {
-                    true => (&mut lo_slot, &mut hi_slot),
-                    false => (&mut hi_slot, &mut lo_slot),
-                };
-                let (m1, mut m_rest) = split_at_mut(mine, n2);
-                let (mut m2, mut m3) = split_at_mut(&mut m_rest, n4);
-                traced(pair, part(&m1, 0, n2), (&mut m2, &mut m3), &mut work)?;
-                let (o1, mut o_rest) = split_at_mut(theirs, n2);
-                let (mut o2, mut o3) = split_at_mut(&mut o_rest, n4);
-                let other = (pair.1, pair.0);
-                traced(other, part(&o1, 0, n2), (&mut o2, &mut o3), &mut work)?;
-                let mut tmp = part_mut(&mut work, 0, n6);
-                reverse_dm3_onto(gpu, a, &mut o3, &mut tmp, &mut m3)?;
-                folded(seed, pair, &m3, &mut work)?;
-            }
-            fold.end([gpu.stream()])?;
+            handed.fold_held(&mut work)?;
             got
         };
 
@@ -415,29 +385,232 @@ impl Reverse<'_, '_, '_> {
             let shared: &mut [PartMut<'_, f64>; 27] = shared.try_into().map_err(|_| {
                 Error::config("nevpt2 QD adjoint: the shared bars are not laid out")
             })?;
-            let (h_bar, lambda, y) = out;
-            let (gamma_bar, weight_bars) = self.back(
-                (shared, own),
-                (e_core, e_virt),
-                (h_bar, lambda.reborrow(), y),
-                (vectors, b_host),
-                host,
-                scratch,
-            )?;
-            got.push((gamma_bar, weight_bars));
+            let bars = SeedBars {
+                shared,
+                own,
+                e_core,
+                e_virt,
+            };
+            got.push(self.back(bars, out, b_host, host, scratch)?);
         }
         Ok((walked, got))
     }
 
-    /// One seed's builders backwards after the walk, over its shared bars
-    /// `shared` and its roots' `own`, the walk's orbital energies' bars,
-    /// onto its h̄, Λ and ȳ: γ̄_SA and ⟨γ̄_SA, γ_r⟩ a root.
+    /// Every seed's side of the walk over `runs`, `per` a seed, and
+    /// `outs`: its bar sets over its shared and own bars and `energies`,
+    /// its ȳ, and its Λ target by its kind.
+    fn seeds<'s, 'p, 'o>(
+        &self,
+        streamed: bool,
+        per: usize,
+        runs: &'s mut [PartMut<'p, f64>],
+        outs: &'s mut [Out<'o>],
+        energies: &'s mut [(Vec<f64>, Vec<f64>)],
+    ) -> Result<Seeds<'s, 'p, 'o>> {
+        let s = self.qd.built.shape;
+        let mut sets: Vec<Vec<EnergyBars<'_>>> = Vec::new();
+        let mut ys: Vec<&mut PartMut<'_, f64>> = Vec::new();
+        // Streamed, each seed's B_aa, B_ca and B_va bars and Λ.
+        let mut streamed_at = Vec::new();
+        let mut blocks_of: Vec<MoBlocks<PartMut<'_, f64>>> = Vec::new();
+        let mut wholes: Vec<(PartMut<'_, f64>, usize)> = Vec::new();
+        for ((chunk, out), (e_core, e_virt)) in runs
+            .chunks_mut(per)
+            .zip(outs.iter_mut())
+            .zip(energies.iter_mut())
+        {
+            let (shared, own) = chunk.split_at_mut(Field::ALL.len());
+            let shared: &mut [PartMut<'_, f64>; 27] = shared.try_into().map_err(|_| {
+                Error::config("nevpt2 QD adjoint: the shared bars are not laid out")
+            })?;
+            let [
+                aa_b,
+                ca_b,
+                va_b,
+                cv_b,
+                vc_b,
+                ..,
+                h2e_b,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                h1e_b,
+                sr_b,
+                _,
+                _,
+                _,
+                _,
+                si_b,
+                sir_b,
+            ] = shared;
+            let first = [h1e_b, h2e_b, sr_b, si_b, sir_b].map(|b| whole(b));
+            sets.push(seed_sets(first, own, e_core, e_virt)?);
+            let (_, lambda, y) = out;
+            ys.push(y);
+            match lambda {
+                _ if streamed => streamed_at.push(StreamedSeed {
+                    resident: [aa_b, ca_b, va_b],
+                    lambda,
+                }),
+                LambdaAt::Device(lambda) => {
+                    let len = lambda.len();
+                    wholes.push((part_mut(lambda, 0, len), self.f.frozen));
+                }
+                LambdaAt::Rows(_) => {
+                    blocks_of.push(frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]));
+                }
+            }
+        }
+        Ok(Seeds {
+            sets,
+            ys,
+            streamed_at,
+            blocks_of,
+            wholes,
+        })
+    }
+
+    /// The streamed walk: each of the stage's two bar slots carved into a
+    /// sub-slot a seed, seed i's the i-th of each, the source's runs
+    /// capped at one, `run` over the source and the seeds' targets, then
+    /// each target's bars flushed.
+    fn walk_streamed<H, T>(
+        &self,
+        run: impl FnOnce(Option<&Streamed<'_, H>>, Vec<WalkOnto<'_, '_, H>>) -> Result<T>,
+        stage: &mut Stage<'_, '_, H>,
+        seeds: Vec<StreamedSeed<'_, '_, '_>>,
+    ) -> Result<T>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    {
+        let Reverse { gpu, qd, .. } = *self;
+        let s = qd.built.shape;
+        let k = seeds.len();
+        let (slots, [end, bars_end], b) = stage;
+        let slot = slots.len() / 4;
+        let sub = slot / k;
+        let (mut from, onto) = split_at_mut(*slots, 2 * slot);
+        let source = source(&s, &qd.built, b.reborrow(), &mut from, end).runs_within(sub);
+        let bars_end = Cell::from_mut(&mut **bars_end);
+        let lens: Vec<usize> = std::iter::repeat_n(sub, k)
+            .chain(std::iter::once(slot - k * sub))
+            .chain(std::iter::repeat_n(sub, k))
+            .collect();
+        cut(
+            onto,
+            &lens,
+            Vec::new(),
+            |subs: &mut [PartMut<'_, f64>]| {
+                let (cvs, vcs) = subs.split_at_mut(k);
+                let mut targets = Vec::new();
+                for (seed, (cv, vc)) in seeds
+                    .into_iter()
+                    .zip(cvs.iter_mut().zip(vcs[1..].iter_mut()))
+                {
+                    let LambdaAt::Rows(lambda) = seed.lambda else {
+                        return Err(other_target());
+                    };
+                    targets.push(frame_streamed(
+                        &s,
+                        seed.resident,
+                        [whole(cv), whole(vc)],
+                        lambda.reborrow(),
+                        bars_end,
+                    ));
+                }
+                let got = run(
+                    Some(&source),
+                    targets.iter_mut().map(WalkOnto::Streamed).collect(),
+                )?;
+                let _flush = scope!("bars flush");
+                for target in &mut targets {
+                    target.flush(gpu)?;
+                }
+                Ok(got)
+            },
+        )
+    }
+
+    /// `pair`'s dm1 and dm2 bars into its dm3's (`t2`, `t3`, copies), over
+    /// `room`'s tile of `tile_len` past its two vectors.
+    fn traced(
+        &self,
+        tile_len: usize,
+        pair: Held,
+        dm1_b: Part<'_, f64>,
+        t2: &mut PartMut<'_, f64>,
+        t3: &mut PartMut<'_, f64>,
+        room: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let Reverse {
+            gpu, f, n_det, qd, ..
+        } = *self;
+        let a = qd.built.shape.a;
+        let per_electron = 1.0 / f.electrons as f64;
+        let delta = qd.built.get(Field::DeltaA);
+        let [_, dm2, dm3] = qd.pair(pair.bra, pair.ket);
+        let mut tile = part_mut(room, 2 * n_det, tile_len);
+        traces_adjoint(
+            gpu,
+            (a, per_electron),
+            delta,
+            (dm2, dm3),
+            dm1_b,
+            t2,
+            t3,
+            &mut tile,
+        )
+    }
+
+    /// `pair`'s dm3 bar `t3` by `trans_rdm3_adjoint` onto its seed's
+    /// ȳ_bra and ȳ_ket in `ys`, over `room`'s two vectors and one tile.
+    fn folded(
+        &self,
+        tile_len: usize,
+        ys: &mut [&mut PartMut<'_, f64>],
+        pair: Held,
+        t3: &PartMut<'_, f64>,
+        room: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let Reverse {
+            gpu,
+            strings,
+            n_det,
+            parity,
+            vectors,
+            ..
+        } = *self;
+        let vector = |r: usize| part(vectors, r * n_det, n_det);
+        let Held { seed, bra, ket } = pair;
+        let (mut bra_bar, mut rest) = split_at_mut(room, n_det);
+        let (mut ket_bar, mut rest) = split_at_mut(&mut rest, n_det);
+        let mut tile = part_mut(&mut rest, 0, tile_len);
+        trans_rdm3_adjoint(
+            gpu,
+            strings,
+            (&vector(bra), &vector(ket)),
+            (parity, parity),
+            t3,
+            (&mut bra_bar, &mut ket_bar),
+            &mut tile,
+        )?;
+        let y = &mut *ys[seed];
+        add(gpu, &bra_bar, &mut part_mut(y, bra * n_det, n_det))?;
+        add(gpu, &ket_bar, &mut part_mut(y, ket * n_det, n_det))
+    }
+
+    /// One seed's builders backwards after the walk, over its `bars`, onto
+    /// its h̄, Λ and ȳ `out`: γ̄_SA and ⟨γ̄_SA, γ_r⟩ a root.
     fn back<H, S>(
         &self,
-        (shared, own): (&mut [PartMut<'_, f64>; 27], &mut [PartMut<'_, f64>]),
-        (e_core, e_virt): (Vec<f64>, Vec<f64>),
-        (h_bar, lambda, y): (&mut PartMut<'_, f64>, LambdaAt<'_>, &mut PartMut<'_, f64>),
-        (vectors, b_host): (&impl DeviceSlice<f64>, Option<&[f64]>),
+        bars: SeedBars<'_, '_>,
+        out: &mut Out<'_>,
+        b_host: Option<&[f64]>,
         host: &mut Option<H>,
         scratch: &mut S,
     ) -> Result<(Vec<f64>, Vec<f64>)>
@@ -453,7 +626,16 @@ impl Reverse<'_, '_, '_> {
             n_det,
             parity,
             qd,
+            vectors,
+            ..
         } = *self;
+        let SeedBars {
+            shared,
+            own,
+            e_core,
+            e_virt,
+        } = bars;
+        let (h_bar, lambda, y) = out;
         let a = qd.built.shape.a;
         let (n2, n4, n6) = (a * a, a.pow(4), a.pow(6));
         let per_electron = 1.0 / f.electrons as f64;
@@ -531,7 +713,7 @@ impl Reverse<'_, '_, '_> {
             shared,
             (e_core, e_virt),
             (&[Field::Dm1, Field::Dm2], rdms),
-            (h_bar, lambda),
+            (h_bar, lambda.reborrow()),
             host,
             scratch,
         )
