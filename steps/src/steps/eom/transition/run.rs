@@ -6,7 +6,8 @@
 //! time its two densities and their moments on gpu0, and one read of
 //! every root's moments and r0 at the end.
 
-use fb_cc::eom::transition::TransitionPhase;
+use fb_cc::ccsd::Vector;
+use fb_cc::eom::transition::{Integrals, Results, Root, TransitionPhase};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{GpuResources, OP_N, OP_T, Pending, blas_extent, part, part_mut};
@@ -128,7 +129,11 @@ fn shared_up<'s, 'l>(
         scratch.device(GPU0, s.work),
     );
     let t1 = part(&ground, l2, ov);
-    phase.ground(gpu, cut.q, &b, &t1, (&mut g, &mut f_ov), &mut work)?;
+    let to = Integrals {
+        g: &mut g,
+        f_ov: &mut f_ov,
+    };
+    phase.ground(gpu, cut.q, &b, &t1, to, &mut work)?;
     let rest = Rooted {
         d0k: s.d0k,
         dk0: s.dk0,
@@ -197,6 +202,20 @@ pub(super) fn run(
     } = shared_up(gpu, view, &phase, &cut, scratch, s)?;
     let (t2, t1) = (part(&ground, 0, l2), part(&ground, l2, ov));
     let (lambda2, lambda1) = (part(&ground, l2 + ov, l2), part(&ground, 2 * l2 + ov, ov));
+    let (t, lambda) = (
+        Vector {
+            singles: t1,
+            doubles: t2,
+        },
+        Vector {
+            singles: lambda1,
+            doubles: lambda2,
+        },
+    );
+    let integrals = Integrals {
+        g: part(&g, 0, l2),
+        f_ov: part(&f_ov, 0, ov),
+    };
 
     // A root at a time: its vectors up, its densities and their moments.
     let (mut d0k, mut dk0) = (scratch.device(GPU0, s.d0k), scratch.device(GPU0, s.dk0));
@@ -223,23 +242,33 @@ pub(super) fn run(
         if let Some(ups) = ups.take() {
             let _hosts = turn_read!(ups)?;
         }
-        let (r2, r1) = (part(&root, 0, l2), part(&root, l2, ov));
-        let (vl2, vl1) = (part(&root, l2 + ov, l2), part(&root, 2 * l2 + ov, ov));
+        let right = Vector {
+            singles: part(&root, l2, ov),
+            doubles: part(&root, 0, l2),
+        };
+        let left = Vector {
+            singles: part(&root, 2 * l2 + ov, ov),
+            doubles: part(&root, l2 + ov, l2),
+        };
         let mut r0 = part_mut(&mut results, 6 * roots + k, 1);
         staging = phase.d0k(
             gpu,
             ring,
             staging,
-            eom.omega()[k],
-            (&t1, &t2),
-            (&lambda1, &lambda2),
-            (&r1, &r2),
-            (&f_ov, &g),
-            &mut d0k,
-            &mut r0,
+            &Root {
+                omega: eom.omega()[k],
+                t,
+                l: lambda,
+                r: right,
+                integrals,
+            },
+            Results {
+                d: &mut d0k,
+                r0: &mut r0,
+            },
             &mut work,
         )?;
-        phase.dk0(gpu, (&t1, &t2), (&vl1, &vl2), &mut dk0, &mut work)?;
+        phase.dk0(gpu, t, left, &mut dk0, &mut work)?;
         let mut m = part_mut(&mut results, 6 * k, 3);
         phase.moments(gpu, &r, &d0k, &mut m, &mut work)?;
         let mut m = part_mut(&mut results, 6 * k + 3, 3);

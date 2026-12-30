@@ -63,12 +63,13 @@
 #![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 mod common;
 
-use common::{case, dims, dress, flat, store, turn_blocks};
-use fb_cc::ccsd::OrbitalCounts;
+use common::{case, dims, dress, flat, store, turn_blocks, whole};
 use fb_cc::ccsd::dress::DressPhase;
-use fb_cc::eom::transition::TransitionPhase;
+use fb_cc::ccsd::{OrbitalCounts, Vector};
+use fb_cc::eom::transition::{Integrals, Results, Root, TransitionPhase};
 use fb_core::testing::Seeded;
-use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::budget::Budget;
+use fb_core_gpu::device::{ForkStream, GpuResources, Part};
 use fb_core_gpu::testing::{download, ledger, upload};
 
 /// `n_frz`, `n_act`, `n_vir`: one frozen orbital, so its row is checked.
@@ -181,6 +182,23 @@ fn the_traces_are_the_reference_coefficients() {
     let mut scratch = budget.device::<f64>(0, phase.device_len());
     stream.fill(&mut scratch, 0xFF).unwrap();
     let mut staging = Some(budget.pinned::<f64>(0, phase.staging_len()));
+    let t = Vector {
+        singles: whole(&d_t1),
+        doubles: whole(&d_t2),
+    };
+    let root = Root {
+        omega,
+        t,
+        l: t,
+        r: Vector {
+            singles: whole(&d_r1),
+            doubles: whole(&d_r2),
+        },
+        integrals: Integrals {
+            g: whole(&d_g),
+            f_ov: whole(&d_f_ov),
+        },
+    };
     let mut d0k = |lam1: &[f64], lam2: &[f64]| {
         let (d_lam1, d_lam2) = (up(lam1), up(lam2));
         let mut d = budget.device::<f64>(0, n * n);
@@ -191,13 +209,17 @@ fn the_traces_are_the_reference_coefficients() {
                 &held,
                 &ring,
                 staging.take().unwrap(),
-                omega,
-                (&d_t1, &d_t2),
-                (&d_lam1, &d_lam2),
-                (&d_r1, &d_r2),
-                (&d_f_ov, &d_g),
-                &mut d,
-                &mut r0,
+                &Root {
+                    l: Vector {
+                        singles: whole(&d_lam1),
+                        doubles: whole(&d_lam2),
+                    },
+                    ..root
+                },
+                Results {
+                    d: &mut d,
+                    r0: &mut r0,
+                },
                 &mut scratch,
             ))
             .unwrap(),
@@ -212,7 +234,20 @@ fn the_traces_are_the_reference_coefficients() {
     drop(d0k);
     let mut d = budget.device::<f64>(0, n * n);
     stream.fill(&mut d, 0xFF).unwrap();
-    (phase.dk0(&held, (&d_t1, &d_t2), (&d_l1, &d_l2), &mut d, &mut scratch)).unwrap();
+    (phase.dk0(
+        &held,
+        Vector {
+            singles: whole(&d_t1),
+            doubles: whole(&d_t2),
+        },
+        Vector {
+            singles: whole(&d_l1),
+            doubles: whole(&d_l2),
+        },
+        &mut d,
+        &mut scratch,
+    ))
+    .unwrap();
     let dk0 = download(&budget, 0, stream, &d).unwrap();
 
     let miss_r0 = [r0_biorthogonal, r0_unscaled].map(|x| (x - r0).abs() / r0.abs());
@@ -264,6 +299,40 @@ fn relative(got: &[f64], want: &[f64]) -> f64 {
     norm(&diff) / norm(want)
 }
 
+/// `D^{0k}` and r0 of `root`, then `D^{k0}` of the left vector `left` at
+/// `root`'s amplitudes, each down from buffers of NaN bytes on `on`'s GPU
+/// and ring stream, at `n` orbitals.
+fn densities(
+    phase: &TransitionPhase,
+    budget: &Budget<'_>,
+    held: &GpuResources,
+    ring: &ForkStream,
+    n: usize,
+    root: &Root<'_>,
+    left: Vector<Part<'_, f64>>,
+) -> (Vec<f64>, f64, Vec<f64>) {
+    let stream = held.stream();
+    let mut scratch = budget.device::<f64>(0, phase.device_len());
+    stream.fill(&mut scratch, 0xFF).unwrap();
+    let staging = budget.pinned::<f64>(0, phase.staging_len());
+    let (mut d, mut r0) = (budget.device::<f64>(0, n * n), budget.device::<f64>(0, 1));
+    stream.fill(&mut d, 0xFF).unwrap();
+    let to = Results {
+        d: &mut d,
+        r0: &mut r0,
+    };
+    let staging = (phase.d0k(held, ring, staging, root, to, &mut scratch)).unwrap();
+    drop(staging);
+    let (d0k, r0) = (
+        download(budget, 0, stream, &d).unwrap(),
+        download(budget, 0, stream, &r0).unwrap()[0],
+    );
+    stream.fill(&mut d, 0xFF).unwrap();
+    (phase.dk0(held, root.t, left, &mut d, &mut scratch)).unwrap();
+    let dk0 = download(budget, 0, stream, &d).unwrap();
+    (d0k, r0, dk0)
+}
+
 /// The dense script's frozen-core water: `D^{0k}`, `D^{k0}` and r0 of its
 /// lowest root against the JSON's at [`BAR`], and their traces at
 /// [`TRACE_BAR`].
@@ -312,34 +381,32 @@ fn the_transition_densities_match_the_dense_scripts() {
     let (d_r1, d_r2, d_l1, d_l2) = (up(&r1), up(&r2), up(&l1), up(&l2));
     let (d_f_ov, d_g) = (up(&f_ov), up(&g));
 
-    let phase = TransitionPhase::new(f, o, v);
-    let mut scratch = budget.device::<f64>(0, phase.device_len());
-    stream.fill(&mut scratch, 0xFF).unwrap();
-    let staging = budget.pinned::<f64>(0, phase.staging_len());
-    let (mut d, mut r0) = (budget.device::<f64>(0, n * n), budget.device::<f64>(0, 1));
-    stream.fill(&mut d, 0xFF).unwrap();
-    let staging = (phase.d0k(
-        &held,
-        &ring,
-        staging,
+    let t = Vector {
+        singles: whole(&d_t1),
+        doubles: whole(&d_t2),
+    };
+    let root_k = Root {
         omega,
-        (&d_t1, &d_t2),
-        (&d_lam1, &d_lam2),
-        (&d_r1, &d_r2),
-        (&d_f_ov, &d_g),
-        &mut d,
-        &mut r0,
-        &mut scratch,
-    ))
-    .unwrap();
-    drop(staging);
-    let (d0k, r0) = (
-        download(&budget, 0, stream, &d).unwrap(),
-        download(&budget, 0, stream, &r0).unwrap()[0],
-    );
-    stream.fill(&mut d, 0xFF).unwrap();
-    (phase.dk0(&held, (&d_t1, &d_t2), (&d_l1, &d_l2), &mut d, &mut scratch)).unwrap();
-    let dk0 = download(&budget, 0, stream, &d).unwrap();
+        t,
+        l: Vector {
+            singles: whole(&d_lam1),
+            doubles: whole(&d_lam2),
+        },
+        r: Vector {
+            singles: whole(&d_r1),
+            doubles: whole(&d_r2),
+        },
+        integrals: Integrals {
+            g: whole(&d_g),
+            f_ov: whole(&d_f_ov),
+        },
+    };
+    let left = Vector {
+        singles: whole(&d_l1),
+        doubles: whole(&d_l2),
+    };
+    let phase = TransitionPhase::new(f, o, v);
+    let (d0k, r0, dk0) = densities(&phase, &budget, &held, &ring, n, &root_k, left);
 
     // r0's scale: its two terms' Cauchy–Schwarz bound.
     let at = |i: usize, j: usize, a: usize, b: usize| b + v * (a + v * (j + o * i));

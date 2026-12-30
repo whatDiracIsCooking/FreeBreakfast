@@ -23,7 +23,41 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, contract, permute};
 
+use crate::ccsd::Vector;
 use crate::ccsd::residual::scratch;
+
+/// The two integrals r0 reads, at the amplitudes.
+#[derive(Clone, Copy)]
+pub struct Integrals<G, F = G> {
+    /// The undressed `(ia|jb)` at `[i, j, a, b]`.
+    pub g: G,
+    /// F̃'s active–virtual block, `F̃_kc` at `c + v k`.
+    pub f_ov: F,
+}
+
+/// A root's operands, each on the phase's GPU in the residual phase's
+/// layouts: singles `o × v` (`x_ia` at `a + v i`), doubles `[i, j, a, b]`.
+#[derive(Clone, Copy)]
+pub struct Root<'a> {
+    /// The root's ω.
+    pub omega: f64,
+    /// The amplitudes.
+    pub t: Vector<Part<'a, f64>>,
+    /// The ground state's multipliers.
+    pub l: Vector<Part<'a, f64>>,
+    /// The root's right vector.
+    pub r: Vector<Part<'a, f64>>,
+    /// The two integrals r0 reads.
+    pub integrals: Integrals<Part<'a, f64>>,
+}
+
+/// A root's two results on the phase's GPU.
+pub struct Results<'a, D, R> {
+    /// `D^{0k}`, `n_mo × n_mo` row-major.
+    pub d: &'a mut D,
+    /// r0, one double.
+    pub r0: &'a mut R,
+}
 
 /// EOM-CCSD's one-particle transition densities of one root on gpu0, over
 /// `n_frz` frozen and `n_act` active occupied orbitals and `n_vir`
@@ -262,11 +296,11 @@ impl TransitionPhase {
         (ov * ov).saturating_add(scratch(&[s.f_ov, s.f_ov_swapped]))
     }
 
-    /// The two integrals r0 reads ([`d0k`](TransitionPhase::d0k)), on
-    /// `gpu`'s stream, enqueue-only: `g`, the undressed `(ia|jb)` at `[i,
-    /// j, a, b]`, from `b_vo`, the MO store's `(ai|Q)` (`n_aux` rows of
+    /// The two integrals r0 reads ([`d0k`](TransitionPhase::d0k)) into
+    /// `to`, on `gpu`'s stream, enqueue-only: `to.g`, the undressed
+    /// `(ia|jb)` at `[i, j, a, b]`, from `b_vo`, the MO store's `(ai|Q)` (`n_aux` rows of
     /// `n_vir n_occ` at `a + n_vir i`, i over every occupied orbital), by
-    /// one gemm over its active columns; and `f_ov`, F̃'s active–virtual
+    /// one gemm over its active columns; and `to.f_ov`, F̃'s active–virtual
     /// block at `c + v k` at the amplitudes' `t1`:
     ///
     /// ```text
@@ -284,8 +318,8 @@ impl TransitionPhase {
     #[debug_requires(
         eq!(b_vo.len(), n_aux * self.n_vir * self.n_occ())
             && eq!(t1.len(), self.n_act * self.n_vir)
-            && eq!(f_ov.len(), t1.len())
-            && eq!(g.len(), t1.len() * t1.len())
+            && eq!(to.f_ov.len(), t1.len())
+            && eq!(to.g.len(), t1.len() * t1.len())
             && le!(self.ground_len(), scratch.len()),
         "the store's (ai|Q), t1 and F̃_ov o × v, (ia|jb) o × o × v × v, the scratch the phase's"
     )]
@@ -295,9 +329,10 @@ impl TransitionPhase {
         n_aux: usize,
         b_vo: &impl DeviceSlice<f64>,
         t1: &impl DeviceSlice<f64>,
-        (g, f_ov): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        to: Integrals<&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>>,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
+        let Integrals { g, f_ov } = to;
         let (o, v, row) = (self.n_act, self.n_vir, self.n_vir * self.n_occ());
         let ov = o * v;
         let extent = |x| blas_extent("the transition densities' (ia|jb): an extent", x);
@@ -356,59 +391,48 @@ impl TransitionPhase {
         contract(gpu, -1.0, s, (d, &ba), (r, &bb), 0.0, (out, &bo), scratch)
     }
 
-    /// r0 and `D^{0k}` of the root at `omega` with right vector `(r1,
-    /// r2)`, on `gpu`'s stream: r0 into `r0`, one double, and `D^{0k}`
-    /// into `d`, `n_mo × n_mo` row-major. The occupied diagonal's ones go
+    /// r0 and `D^{0k}` of `root`, on `gpu`'s stream, into `to`. The occupied diagonal's ones go
     /// up through `staging`, a ring of one on `ring`, which comes back
     /// once that copy has run; nothing comes down.
-    ///
-    /// The operands, each on this GPU in the residual phase's layouts: the
-    /// amplitudes `(t1, t2)` and the ground state's `(λ1, λ2)`, singles
-    /// `o × v` (`x_ia` at `a + v i`) and doubles `[i, j, a, b]`; `f_ov`,
-    /// F̃'s active–virtual block (`F̃_kc` at `c + v k`); `g`, the undressed
-    /// `(ia|jb)` at `[i, j, a, b]`.
     ///
     /// # Errors
     /// A contraction's, a permute's or the copy's failure.
     #[debug_requires(
-        eq!(t1.len(), self.n_act * self.n_vir)
-            && eq!(l1.len(), t1.len())
-            && eq!(r1.len(), t1.len())
-            && eq!(f_ov.len(), t1.len()),
+        eq!(root.t.singles.len(), self.n_act * self.n_vir)
+            && eq!(root.l.singles.len(), root.t.singles.len())
+            && eq!(root.r.singles.len(), root.t.singles.len())
+            && eq!(root.integrals.f_ov.len(), root.t.singles.len()),
         "the singles and F̃_ov are o × v"
     )]
     #[debug_requires(
-        eq!(t2.len(), t1.len() * t1.len())
-            && eq!(l2.len(), t2.len())
-            && eq!(r2.len(), t2.len())
-            && eq!(g.len(), t2.len()),
+        eq!(root.t.doubles.len(), root.t.singles.len() * root.t.singles.len())
+            && eq!(root.l.doubles.len(), root.t.doubles.len())
+            && eq!(root.r.doubles.len(), root.t.doubles.len())
+            && eq!(root.integrals.g.len(), root.t.doubles.len()),
         "the doubles and (ia|jb) are o × o × v × v"
     )]
     #[debug_requires(
-        eq!(d.len(), self.n_mo() * self.n_mo())
-            && eq!(r0.len(), 1)
+        eq!(to.d.len(), self.n_mo() * self.n_mo())
+            && eq!(to.r0.len(), 1)
             && le!(self.device_len(), scratch.len())
             && le!(self.staging_len(), staging.len()),
         "D is n_mo × n_mo, r0 one double, the scratch and staging the phase's"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the root's inputs and its two results"
     )]
     pub fn d0k<S: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         gpu: &GpuResources,
         ring: &ForkStream,
         mut staging: S,
-        omega: f64,
-        (t1, t2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (l1, l2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (r1, r2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (f_ov, g): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        d: &mut impl DeviceSliceMut<f64>,
-        r0: &mut impl DeviceSliceMut<f64>,
+        root: &Root<'_>,
+        to: Results<'_, impl DeviceSliceMut<f64>, impl DeviceSliceMut<f64>>,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Result<S> {
+        let omega = root.omega;
+        let (t1, t2) = (&root.t.singles, &root.t.doubles);
+        let (l1, l2) = (&root.l.singles, &root.l.doubles);
+        let (r1, r2) = (&root.r.singles, &root.r.doubles);
+        let (f_ov, g) = (&root.integrals.f_ov, &root.integrals.g);
+        let Results { d, r0 } = to;
         let (n, no, ov) = (self.n_mo(), self.n_occ(), self.n_act * self.n_vir);
         let sp = self.specs();
         let (mut fb, mut rest) = split_at_mut(scratch, n * n);
@@ -474,18 +498,18 @@ impl TransitionPhase {
         up.home()
     }
 
-    /// `D^{k0}` of the left vector `(l1, l2)`, on `gpu`'s stream, into `d`,
+    /// `D^{k0}` of the left vector `l`, on `gpu`'s stream, into `d`,
     /// `n_mo × n_mo` row-major: `𝒰(F̄(L; t2))`, with no reference part.
-    /// The amplitudes and L in [`d0k`](TransitionPhase::d0k)'s layouts, on
-    /// this GPU. Enqueue-only.
+    /// The amplitudes `t` and L in [`Root`]'s layouts, on this GPU.
+    /// Enqueue-only.
     ///
     /// # Errors
     /// A contraction's or a permute's failure.
     #[debug_requires(
-        eq!(t1.len(), self.n_act * self.n_vir)
-            && eq!(l1.len(), t1.len())
-            && eq!(t2.len(), t1.len() * t1.len())
-            && eq!(l2.len(), t2.len()),
+        eq!(t.singles.len(), self.n_act * self.n_vir)
+            && eq!(l.singles.len(), t.singles.len())
+            && eq!(t.doubles.len(), t.singles.len() * t.singles.len())
+            && eq!(l.doubles.len(), t.doubles.len()),
         "the singles are o × v and the doubles o × o × v × v"
     )]
     #[debug_requires(
@@ -495,11 +519,13 @@ impl TransitionPhase {
     pub fn dk0(
         &self,
         gpu: &GpuResources,
-        (t1, t2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (l1, l2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        t: Vector<Part<'_, f64>>,
+        l: Vector<Part<'_, f64>>,
         d: &mut impl DeviceSliceMut<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
+        let (t1, t2) = (&t.singles, &t.doubles);
+        let (l1, l2) = (&l.singles, &l.doubles);
         let (n, ov) = (self.n_mo(), self.n_act * self.n_vir);
         let (_, mut rest) = split_at_mut(scratch, n * n);
         let (mut x, mut rest) = split_at_mut(&mut rest, n * n);
