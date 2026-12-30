@@ -6,6 +6,7 @@ use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_mp2::hessian;
+use fb_mp2::lagrangian::Integrals;
 
 use super::{Mp2HessianAmplitudesStep, Mp2HessianResponseOutput, Mp2HessianResponseStep};
 use crate::bus::MainBus;
@@ -47,12 +48,19 @@ pub(super) fn compute(
     let manager = view.read(EriStep);
     let manager = manager.fitted()?;
     hessian::response_part(
-        manager,
-        (&dims.eri, &shared.basis, aux),
-        shared.host_pool(),
+        &hessian::Engine {
+            eri: Integrals {
+                manager,
+                dims: &dims.eri,
+                basis: &shared.basis,
+            },
+            aux,
+            pool: shared.host_pool(),
+        },
         held,
         scratch,
-        ((nf, a, v), out.atoms),
+        hessian::Spaces { nf, a, v },
+        out.atoms,
         &hessian::ResponseInputs {
             eps: scf.epsilon(),
             c_device: scf.c_device(),
