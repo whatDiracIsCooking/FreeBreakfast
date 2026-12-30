@@ -36,14 +36,14 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, part,
-    part_mut, split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
 use super::pc::NO_LIFT;
-use super::walk_parts::sijrs_at_trace;
+use super::walk_parts::{in_dispatch, sijrs_at_trace};
 use crate::class;
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
@@ -512,10 +512,6 @@ pub fn pc_effective_hamiltonian_uniform_lifts_scratch(
     reason = "the point, the roots, the directions and the tenants"
 )]
 #[expect(
-    clippy::too_many_lines,
-    reason = "the checks, then per direction the generators, every pair's Γ″ and the classes"
-)]
-#[expect(
     clippy::disallowed_methods,
     reason = "small scratch: the report and the n × n coefficient blocks per direction"
 )]
@@ -537,6 +533,89 @@ where
     let given: Vec<Option<EnergyInputs<'_>>> = pairs.iter().copied().map(Some).collect();
     let n = states(UNIFORM_LIFT_WHO, &given)?;
     let dim = roots.len() / n;
+    let lengths = LiftLengths {
+        roots: roots.len(),
+        scratch: scratch.len(),
+        host: host.as_ref().map_or(0, HostSlice::len),
+        info: info.len(),
+    };
+    uniform_lift_extents(gpu, counts, n, &lengths, directions)?;
+    let act = counts.act;
+    let lens = [act * act, act.pow(4), act.pow(6)];
+    let rdms: usize = lens.iter().sum();
+    let (di, ni) = (
+        in_dispatch(UNIFORM_LIFT_WHO, dim)?,
+        in_dispatch(UNIFORM_LIFT_WHO, n)?,
+    );
+    let (second, mut rest) = split_at_mut(scratch, n * n * rdms);
+    let (other, mut rest) = split_at_mut(&mut rest, rdms);
+    let (gens, mut rest) = split_at_mut(&mut rest, dim * n);
+    let (ku, mut rest) = split_at_mut(&mut rest, dim * n);
+    let (gram, mut rest) = split_at_mut(&mut rest, n * n);
+    let (cu, mut rest) = split_at_mut(&mut rest, n * n);
+    let (coef, work) = split_at_mut(&mut rest, n * n);
+    let point = UniformLifts {
+        gpu,
+        counts,
+        strings,
+        pairs,
+        refs: pairs.iter().collect(),
+        floor,
+        roots,
+        n,
+        dim,
+        di,
+        ni,
+        lens,
+    };
+    let mut tenants = LiftTenants {
+        host,
+        host_info,
+        info,
+        second,
+        other,
+        gens,
+        ku,
+        gram,
+        cu,
+        coef,
+        work,
+    };
+    let mut out = Vec::with_capacity(directions.len());
+    for &(entries, c_dot) in directions {
+        let mut lifts = [NO_LIFT; 8];
+        if point.generators(&c_dot, &mut tenants)? {
+            point.seconds(&mut tenants)?;
+            point.classes(entries, &mut tenants, &mut lifts)?;
+        }
+        out.push(lifts);
+    }
+    Ok(out)
+}
+
+/// The lengths [`pc_effective_hamiltonian_uniform_lifts`] is given, as its
+/// refusal reads them.
+struct LiftLengths {
+    /// The roots' doubles.
+    roots: usize,
+    /// The scratch's doubles.
+    scratch: usize,
+    /// The host end's doubles, none taken as 0.
+    host: usize,
+    /// The solver's status' `i32`s.
+    info: usize,
+}
+
+/// Refuses roots, directions, a scratch or a host end that are not `n`
+/// states' uniform lifts'.
+fn uniform_lift_extents(
+    gpu: &GpuResources,
+    counts: &Counts,
+    n: usize,
+    given: &LiftLengths,
+    directions: &[(&[EnergyInputs<'_>], Part<'_, f64>)],
+) -> Status {
+    let dim = given.roots / n;
     let big = Class::ALL
         .iter()
         .filter(|&&c| c != Class::Sijrs)
@@ -545,15 +624,15 @@ where
         .unwrap_or(1);
     let lwork = syevd_lwork(1..=big.max(1), |k| gpu.syevd_lwork(k))?;
     let (need, pinned) = pc_effective_hamiltonian_uniform_lifts_scratch(counts, dim, n, lwork)?;
-    let room = host.as_ref().map_or(0, HostSlice::len);
-    if dim * n != roots.len()
+    let room = given.host;
+    if dim * n != given.roots
         || dim == 0
         || directions
             .iter()
-            .any(|(e, c)| e.len() != n * n || c.len() != roots.len())
-        || scratch.len() < need
+            .any(|(e, c)| e.len() != n * n || c.len() != given.roots)
+        || given.scratch < need
         || room < pinned
-        || info.is_empty()
+        || given.info == 0
     {
         return Err(Error::config(format!(
             "{UNIFORM_LIFT_WHO}: {n} states take {} roots' doubles and, per direction, {} \
@@ -561,61 +640,167 @@ where
              {pinned}; given {} roots' doubles, a scratch of {} and a host end of {room}",
             n * dim.max(1),
             n * n,
-            roots.len(),
-            scratch.len()
+            given.roots,
+            given.scratch
         )));
     }
-    let act = counts.act;
-    let lens = [act * act, act.pow(4), act.pow(6)];
-    let rdms: usize = lens.iter().sum();
-    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
-    let fits = |x: usize| {
-        i32::try_from(x).map_err(|_| {
-            Error::config(format!(
-                "{UNIFORM_LIFT_WHO}: {x} is past the BLAS's 32-bit dispatch"
-            ))
-        })
-    };
-    let (di, ni) = (fits(dim)?, fits(n)?);
-    let (mut second, mut rest) = split_at_mut(scratch, n * n * rdms);
-    let (mut other, mut rest) = split_at_mut(&mut rest, rdms);
-    let (mut gens, mut rest) = split_at_mut(&mut rest, dim * n);
-    let (mut ku, mut rest) = split_at_mut(&mut rest, dim * n);
-    let (mut gram, mut rest) = split_at_mut(&mut rest, n * n);
-    let (mut cu, mut rest) = split_at_mut(&mut rest, n * n);
-    let (mut coef, mut work) = split_at_mut(&mut rest, n * n);
-    let refs: Vec<&EnergyInputs<'_>> = pairs.iter().collect();
-    let mut out = Vec::with_capacity(directions.len());
-    for &(entries, c_dot) in directions {
+    Ok(())
+}
+
+/// What every direction's lift of
+/// [`pc_effective_hamiltonian_uniform_lifts`] reads: the point, the root
+/// set and the extents.
+struct UniformLifts<'a> {
+    /// The guard.
+    gpu: &'a GpuResources,
+    /// The spaces.
+    counts: &'a Counts,
+    /// The CI's α and β strings.
+    strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    /// The point's entries, n × n row-major.
+    pairs: &'a [EnergyInputs<'a>],
+    /// `pairs`, each borrowed.
+    refs: Vec<&'a EnergyInputs<'a>>,
+    /// The metric's floor.
+    floor: f64,
+    /// The model states, `dim × n` column-major.
+    roots: Part<'a, f64>,
+    /// The states.
+    n: usize,
+    /// The determinants.
+    dim: usize,
+    /// `dim` as the BLAS takes it.
+    di: i32,
+    /// `n` as the BLAS takes it.
+    ni: i32,
+    /// dm1's, dm2's and dm3's doubles.
+    lens: [usize; 3],
+}
+
+/// The host ends and the carved scratch of
+/// [`pc_effective_hamiltonian_uniform_lifts`].
+struct LiftTenants<'a, 's, H, I, N> {
+    /// The doubles' host end.
+    host: &'a mut Option<H>,
+    /// The solver's status' host end.
+    host_info: &'a mut Option<I>,
+    /// The solver's status.
+    info: &'a mut N,
+    /// Every pair's Γ″: dm1, dm2 and dm3, pair after pair.
+    second: PartMut<'s, f64>,
+    /// One more set of RDMs.
+    other: PartMut<'s, f64>,
+    /// The generators' U, `dim × n`.
+    gens: PartMut<'s, f64>,
+    /// K U, `dim × n`.
+    ku: PartMut<'s, f64>,
+    /// An n × n product, read back.
+    gram: PartMut<'s, f64>,
+    /// Cᵀ U, n × n.
+    cu: PartMut<'s, f64>,
+    /// An n × n coefficient block, written from the host.
+    coef: PartMut<'s, f64>,
+    /// `trans_rdm3`'s and the lifts' scratch.
+    work: PartMut<'s, f64>,
+}
+
+impl UniformLifts<'_> {
+    /// Forms the generators' U = Ċ − C sym(Cᵀ Ċ) of the raw `c_dot` and,
+    /// where the direction moves the root set past its round-off, K U;
+    /// returns whether it does.
+    #[track_caller]
+    fn generators<H, I, N>(
+        &self,
+        c_dot: &Part<'_, f64>,
+        t: &mut LiftTenants<'_, '_, H, I, N>,
+    ) -> Result<bool>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    {
+        let Self {
+            gpu,
+            n,
+            dim,
+            di,
+            ni,
+            ..
+        } = *self;
+        let roots = &self.roots;
         // U = Ċ − C sym(Cᵀ Ċ): the generators' u_r.
         gpu.gemm(
-            OP_T, OP_N, ni, ni, di, 1.0, &roots, di, &c_dot, di, 0.0, &mut gram, ni,
+            OP_T,
+            OP_N,
+            ni,
+            ni,
+            di,
+            1.0,
+            roots,
+            di,
+            c_dot,
+            di,
+            0.0,
+            &mut t.gram,
+            ni,
         )?;
-        let g = read(gpu, host, &gram)?;
+        let g = read(gpu, t.host, &t.gram)?;
         let sym = (0..n * n).map(|k| 0.5 * (g[k] + g[(k % n) * n + k / n]));
-        put(gpu, host, &mut coef, sym)?;
-        gpu.stream().copy_device(&mut gens, &c_dot)?;
+        put(gpu, t.host, &mut t.coef, sym)?;
+        gpu.stream().copy_device(&mut t.gens, c_dot)?;
         gpu.gemm(
-            OP_N, OP_N, di, ni, ni, -1.0, &roots, di, &coef, ni, 1.0, &mut gens, di,
+            OP_N,
+            OP_N,
+            di,
+            ni,
+            ni,
+            -1.0,
+            roots,
+            di,
+            &t.coef,
+            ni,
+            1.0,
+            &mut t.gens,
+            di,
         )?;
         gpu.gemm(
-            OP_T, OP_N, ni, ni, di, 1.0, &c_dot, di, &c_dot, di, 0.0, &mut gram, ni,
+            OP_T,
+            OP_N,
+            ni,
+            ni,
+            di,
+            1.0,
+            c_dot,
+            di,
+            c_dot,
+            di,
+            0.0,
+            &mut t.gram,
+            ni,
         )?;
-        let raw = read(gpu, host, &gram)?;
+        let raw = read(gpu, t.host, &t.gram)?;
         gpu.gemm(
-            OP_T, OP_N, ni, ni, di, 1.0, &roots, di, &gens, di, 0.0, &mut cu, ni,
+            OP_T, OP_N, ni, ni, di, 1.0, roots, di, &t.gens, di, 0.0, &mut t.cu, ni,
         )?;
         gpu.gemm(
-            OP_T, OP_N, ni, ni, di, 1.0, &gens, di, &gens, di, 0.0, &mut gram, ni,
+            OP_T,
+            OP_N,
+            ni,
+            ni,
+            di,
+            1.0,
+            &t.gens,
+            di,
+            &t.gens,
+            di,
+            0.0,
+            &mut t.gram,
+            ni,
         )?;
-        let (cu_h, uu_h) = (read(gpu, host, &cu)?, read(gpu, host, &gram)?);
-        let mut lifts = [NO_LIFT; 8];
+        let (cu_h, uu_h) = (read(gpu, t.host, &t.cu)?, read(gpu, t.host, &t.gram)?);
         // A direction that moves the root set only at its round-off has
         // no path.
         let largest = |m: &[f64]| (0..n).map(|r| m[r + r * n]).fold(0.0, f64::max);
         if largest(&uu_h) <= f64::EPSILON.powi(2) * dim as f64 * largest(&raw) {
-            out.push(lifts);
-            continue;
+            return Ok(false);
         }
         // K U = U A − C B: A = Cᵀ U, B_rN = ξ_r·u_N = (Uᵀ U − Aᵀ A)_rN.
         let b = (0..n * n).map(|k| {
@@ -625,75 +810,107 @@ where
                     .map(|s| cu_h[s + r * n] * cu_h[s + col * n])
                     .sum::<f64>()
         });
-        put(gpu, host, &mut coef, b)?;
+        put(gpu, t.host, &mut t.coef, b)?;
         gpu.gemm(
-            OP_N, OP_N, di, ni, ni, 1.0, &gens, di, &cu, ni, 0.0, &mut ku, di,
+            OP_N, OP_N, di, ni, ni, 1.0, &t.gens, di, &t.cu, ni, 0.0, &mut t.ku, di,
         )?;
         gpu.gemm(
-            OP_N, OP_N, di, ni, ni, -1.0, &roots, di, &coef, ni, 1.0, &mut ku, di,
+            OP_N, OP_N, di, ni, ni, -1.0, roots, di, &t.coef, ni, 1.0, &mut t.ku, di,
         )?;
-        // Pair (M, N)'s Γ″ = Γ(K u_M, c_N) + Γ(c_M, K u_N) + 2 Γ(u_M, u_N).
+        Ok(true)
+    }
+
+    /// Forms every pair (M, N)'s Γ″ = Γ(K u_M, c_N) + Γ(c_M, K u_N) + 2
+    /// Γ(u_M, u_N) in `t.second`.
+    #[track_caller]
+    fn seconds<H, I, N>(&self, t: &mut LiftTenants<'_, '_, H, I, N>) -> Status {
+        let Self {
+            gpu, n, dim, lens, ..
+        } = *self;
+        let rdms: usize = lens.iter().sum();
         for p in 0..n * n {
             let _pair = scope!("pair Γ″");
             let (m, k) = (p / n, p % n);
-            let (c_m, c_k) = (part(&roots, m * dim, dim), part(&roots, k * dim, dim));
-            let (u_m, u_k) = (part(&gens, m * dim, dim), part(&gens, k * dim, dim));
-            let (ku_m, ku_k) = (part(&ku, m * dim, dim), part(&ku, k * dim, dim));
-            let mut slot = part_mut(&mut second, p * rdms, rdms);
-            for (t, (bra, ket)) in [(&ku_m, &c_k), (&c_m, &ku_k), (&u_m, &u_k)]
+            let (c_m, c_k) = (
+                part(&self.roots, m * dim, dim),
+                part(&self.roots, k * dim, dim),
+            );
+            let (u_m, u_k) = (part(&t.gens, m * dim, dim), part(&t.gens, k * dim, dim));
+            let (ku_m, ku_k) = (part(&t.ku, m * dim, dim), part(&t.ku, k * dim, dim));
+            let mut slot = part_mut(&mut t.second, p * rdms, rdms);
+            for (x, (bra, ket)) in [(&ku_m, &c_k), (&c_m, &ku_k), (&u_m, &u_k)]
                 .into_iter()
                 .enumerate()
             {
-                let (mut g1, mut rest) = split_at_mut(&mut other, lens[0]);
+                let (mut g1, mut rest) = split_at_mut(&mut t.other, lens[0]);
                 let (mut g2, mut g3) = split_at_mut(&mut rest, lens[1]);
                 trans_rdm3(
                     gpu,
-                    strings,
+                    self.strings,
                     (bra, ket),
                     (Parity::None, Parity::None),
                     (&mut g1, &mut g2, &mut g3),
-                    &mut work,
+                    &mut t.work,
                 )?;
-                if t == 0 {
-                    gpu.stream().copy_device(&mut slot, &other)?;
+                if x == 0 {
+                    gpu.stream().copy_device(&mut slot, &t.other)?;
                 } else {
                     let whole = Block::whole(&[rdms]);
-                    let alpha = if t == 1 { 1.0 } else { 2.0 };
-                    permute(gpu, alpha, (&other, &whole), 1.0, (&mut slot, &whole))?;
+                    let alpha = if x == 1 { 1.0 } else { 2.0 };
+                    permute(gpu, alpha, (&t.other, &whole), 1.0, (&mut slot, &whole))?;
                 }
             }
         }
-        let seconds: Vec<EnergyInputs<'_>> = pairs
+        Ok(())
+    }
+
+    /// Lifts each class with a solve along the root set's path, `entries`
+    /// each pair's Γ′ and `t.second` its Γ″, into `lifts`.
+    #[track_caller]
+    fn classes<H, I, N>(
+        &self,
+        entries: &[EnergyInputs<'_>],
+        t: &mut LiftTenants<'_, '_, H, I, N>,
+        lifts: &mut [Lift; 8],
+    ) -> Status
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+        N: DeviceSliceMut<i32>,
+    {
+        let lens = self.lens;
+        let rdms: usize = lens.iter().sum();
+        let seconds: Vec<EnergyInputs<'_>> = self
+            .pairs
             .iter()
             .enumerate()
             .map(|(p, pair)| EnergyInputs {
-                dm1: part(&second, p * rdms, lens[0]),
-                dm2: part(&second, p * rdms + lens[0], lens[1]),
-                dm3: part(&second, p * rdms + lens[0] + lens[1], lens[2]),
+                dm1: part(&t.second, p * rdms, lens[0]),
+                dm2: part(&t.second, p * rdms + lens[0], lens[1]),
+                dm3: part(&t.second, p * rdms + lens[0] + lens[1], lens[2]),
                 ..*pair
             })
             .collect();
         let path: Vec<(&EnergyInputs<'_>, &EnergyInputs<'_>)> =
             entries.iter().zip(&seconds).collect();
         for (x, &class) in Class::ALL.iter().enumerate() {
-            if class == Class::Sijrs || !walked(class, counts) {
+            if class == Class::Sijrs || !walked(class, self.counts) {
                 continue;
             }
             let (lift, _) = class_uniform_lift(
-                gpu,
-                (class, counts),
-                (&refs, &path),
-                floor,
-                (&mut *host, &mut *host_info),
-                &mut work,
-                &mut *info,
+                self.gpu,
+                (class, self.counts),
+                (&self.refs, &path),
+                self.floor,
+                (&mut *t.host, &mut *t.host_info),
+                &mut t.work,
+                &mut *t.info,
             )
             .map_err(|e| e.with_context(UNIFORM_LIFT_WHO))?;
             lifts[x] = lift;
         }
-        out.push(lifts);
+        Ok(())
     }
-    Ok(out)
 }
 
 /// [`pc_effective_hamiltonian_uniform_lifts`]' name in its errors.
