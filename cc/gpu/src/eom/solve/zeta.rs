@@ -1,11 +1,12 @@
-//! ζˣ = L_tt tˣ over every GPU on a started sigma ([`Sigma::zeta`]), the
-//! Λ residual's tangent in t at fixed λ (`docs/ccsd_hessian.md`, "The
-//! first-order quantities"), summed as
-//! [`hessian::lambda`](crate::ccsd::hessian::lambda)'s module doc says.
-//! Its own cut, apart from the sigma's so a solve that never asks for ζ
-//! holds none of it: [`Phases`], with its least, laid into the caller's
-//! layouts beside the sigma's on every GPU ([`Tenants::new`],
-//! [`OnGpu`]), and its host buffers, [`Work`] at [`Work::lens`].
+//! ζˣ = L_tt tˣ over every GPU on a started sigma ([`Sigma::zeta`]), the Λ
+//! residual's tangent in t at fixed λ (`docs/ccsd_hessian.md`, "The
+//! first-order quantities").
+//!
+//! It is summed as [`hessian::lambda`](crate::ccsd::hessian::lambda)'s module
+//! doc says. Its own cut, apart from the sigma's so a solve that never asks
+//! for ζ holds none of it: [`Phases`], with its least, laid into the caller's
+//! layouts beside the sigma's on every GPU ([`Tenants::new`], [`OnGpu`]), and
+//! its host buffers, [`Work`] at [`Work::lens`].
 
 use contracts::debug_requires;
 use fb_core::eq;
@@ -208,9 +209,10 @@ pub struct OnGpu<'l> {
     h_land: Option<PinnedScratch<'l, f64>>,
 }
 
-/// ζ's host buffers, on the heap, charged by a caller's budget: the
-/// exchanged `B̃ˣ_vv` and `B̃_vv`, the ladder's part's tangent, g1's
-/// shares, Λ2's ladder slices, g2's rows and the ladder's term gathered,
+/// The host buffers of ζ, held on the heap and charged by a caller's budget.
+///
+/// They are the exchanged `B̃ˣ_vv` and `B̃_vv`, the ladder's part's tangent,
+/// g1's shares, Λ2's ladder slices, g2's rows and the ladder's term gathered,
 /// and zeros for the Fock blocks a term leaves out.
 pub struct Work {
     slab_x: HeapBuf<f64>,

@@ -1,14 +1,15 @@
-//! The Λ phase of the closed-shell DF-CCSD gradient
-//! (`docs/ccsd_gradient.md`, "Λ"): every term of Λ2's residual but its
-//! ladder, a task a block of active occupied orbitals ([`LambdaPhase`]),
-//! beside Λ1's, which the density phase forms by aux batch over Γ̃3's
-//! blocks
+//! The Λ phase of the closed-shell DF-CCSD gradient (`docs/ccsd_gradient.md`,
+//! "Λ").
+//!
+//! It holds every term of Λ2's residual but its ladder, a task a block of
+//! active occupied orbitals ([`LambdaPhase`]), beside Λ1's, which the density
+//! phase forms by aux batch over Γ̃3's blocks
 //! ([`DensityPhase::run_lambda_share`](crate::ccsd::density::DensityPhase::run_lambda_share));
-//! the host's copy of `B̃_vv` with its virtual indices exchanged, over
-//! which the ladder phase forms Λ2's ladder
-//! ([`LambdaPhase::exchange`]); the start `λ = t`; and the gather of the
-//! tasks' rows, on the host or onto gpu0. Written from the safe wrappers alone: the
-//! contraction and the permute-add of this crate.
+//! the host's copy of `B̃_vv` with its virtual indices exchanged, over which
+//! the ladder phase forms Λ2's ladder ([`LambdaPhase::exchange`]); the start
+//! `λ = t`; and the gather of the tasks' rows, on the host or onto gpu0.
+//! Written from the safe wrappers alone: the contraction and the permute-add
+//! of this crate.
 //!
 //! And the Λ iteration over them ([`iterate`]), the `ccsd_lambda`
 //! step's body: the start at the converged amplitudes, then the turns, the
@@ -44,9 +45,10 @@ use fb_recipes::einsum::{Block, contract, permute};
 use super::residual::{Spec, scratch};
 
 /// The Λ phase of a closed-shell DF-CCSD gradient on one GPU, cut from the
-/// device bytes its caller grants beside the amplitudes' resident tensors:
-/// the occupied block width, and how many virtual rows of `B̃_vv` it holds
-/// at once.
+/// device bytes its caller grants beside the amplitudes' resident tensors.
+///
+/// The cut is the occupied block width, and how many virtual rows of `B̃_vv`
+/// it holds at once.
 ///
 /// With `λ̄ = 2 λ2` and the page's adjoints of the residual's
 /// intermediates, formed once a share, whole, from `λ1`, `λ2`, `t2` and `u`

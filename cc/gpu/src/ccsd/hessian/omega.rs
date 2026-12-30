@@ -1,7 +1,8 @@
-//! ξ, the amplitudes' residual Ω's tangent in its integrals at fixed t
-//! (`docs/ccsd_hessian.md`, "The first-order quantities"): the right-hand
-//! side of the first-order amplitudes' equation `A t^x = −ξ^x`, one GPU's
-//! share of every term but the ladder's ([`run_share`]).
+//! ξ, the tangent of the amplitudes' residual Ω in its integrals at fixed t
+//! (`docs/ccsd_hessian.md`, "The first-order quantities").
+//!
+//! It is the right-hand side of the first-order amplitudes' equation `A t^x =
+//! −ξ^x`, one GPU's share of every term but the ladder's ([`run_share`]).
 //!
 //! ξ is the right sigma's R1 family (`docs/eom_ccsd.md`, "The right
 //! sigma") at the caller's first-order blocks, R2 absent, with the
@@ -27,11 +28,13 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, ForkStream, GpuResources,
 use crate::ccsd::Vv;
 use crate::eom::right::{Along, RightPhase};
 
-/// Enqueue one GPU's share of ξ on `gpu`'s stream, `phase` cut and dealt
-/// as for [`RightPhase::run_share`], whose `share`, `ring`, `staging`,
-/// `scratch` and `out` these are: each task writes its rows I of `out`,
-/// `Ŝˣ`'s then ξ1's, and the caller downloads, [`RightPhase::gather`]s or
-/// places them on gpu0 by [`RightPhase::gather_rest`], as for σ.
+/// Enqueues one GPU's share of ξ on `gpu`'s stream.
+///
+/// `phase` is cut and dealt as for [`RightPhase::run_share`], whose `share`,
+/// `ring`, `staging`, `scratch` and `out` these are: each task writes its
+/// rows I of `out`, `Ŝˣ`'s then ξ1's, and the caller downloads,
+/// [`RightPhase::gather`]s or places them on gpu0 by
+/// [`RightPhase::gather_rest`], as for σ.
 ///
 /// Every term is the right sigma's arithmetic with one integral first
 /// order at a time:

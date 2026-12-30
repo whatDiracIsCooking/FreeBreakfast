@@ -27,26 +27,30 @@ pub struct Cut {
 }
 
 /// The residual phase's occupied block the default grant holds, `B̃_vv`
-/// resident, or every active occupied orbital where there are fewer
-/// (`[ccsd] mem_per_gpu`, [`Cut::wide`]). Blocks of one orbital were 58 %
-/// of tetracene's iteration, every orbital in one block 33 %
-/// (`docs/measured/ccsd.md`, "Measured"); eight is a few tasks on any
-/// molecule the page serves, and its bytes grow as `o v²` beside a
+/// resident, or every active occupied orbital where there are fewer (`[ccsd]
+/// mem_per_gpu`, [`Cut::wide`]).
+///
+/// Blocks of one orbital were 58 % of tetracene's iteration, every orbital in
+/// one block 33 % (`docs/measured/ccsd.md`, "Measured"); eight is a few tasks
+/// on any molecule the page serves, and its bytes grow as `o v²` beside a
 /// resident set that grows as `o² v²`.
 pub const RESIDUAL_BLOCK: usize = 8;
 
 /// The density phase's aux batch the default grant holds, or every aux row
-/// where there are fewer ([`Cut::density_grant`]). A batch's contractions
-/// read the `o² v²` intermediates once whatever its rows, two flops a row
-/// for each eight bytes read: a batch of one row is bound by the memory,
-/// and 128 rows, 32 flops a byte, are past an A100's fp64 ridge, about 13.
-/// A row is about `5 n_mo²` doubles of the phase's scratch.
+/// where there are fewer ([`Cut::density_grant`]).
+///
+/// A batch's contractions read the `o² v²` intermediates once whatever its
+/// rows, two flops a row for each eight bytes read: a batch of one row is
+/// bound by the memory, and 128 rows, 32 flops a byte, are past an A100's
+/// fp64 ridge, about 13. A row is about `5 n_mo²` doubles of the phase's
+/// scratch.
 pub const DENSITY_BATCH: usize = 128;
 
-/// The three phases, cut from one grant, the same on every GPU, and
-/// whether `B̃_vv` is held on every GPU beside them through the turn: the
-/// dress phase writes it there and the ladder and residual phases read it
-/// in place (`docs/ccsd.md`, "The phases").
+/// The three phases, cut from one grant, the same on every GPU, and whether
+/// `B̃_vv` is held on every GPU beside them through the turn.
+///
+/// Where it is held, the dress phase writes it there and the ladder and
+/// residual phases read it in place (`docs/ccsd.md`, "The phases").
 #[derive(Clone, Copy, Debug)]
 pub struct Phases {
     /// The dress phase.
@@ -241,10 +245,12 @@ impl Cut {
     }
 }
 
-/// The step's scratch, one layout for `mem_budget`'s declaration and the
-/// body's carving: on every GPU first, the resident tensors then the
-/// phases' one scratch, `device_common` and `pinned_common` bytes; then
-/// on gpu0 alone, beside the grant, the update's.
+/// The step's scratch as one layout, which `mem_budget`'s declaration and the
+/// body's carving both read.
+///
+/// It holds on every GPU first, the resident tensors then the phases' one
+/// scratch, `device_common` and `pinned_common` bytes; then on gpu0 alone,
+/// beside the grant, the update's.
 pub struct Tenants {
     /// Every device span, gpu0's beside the grant last.
     pub device: Layout,

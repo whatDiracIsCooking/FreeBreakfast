@@ -1,6 +1,8 @@
 //! The first-order densities (`docs/ccsd_hessian.md`, "The first-order
-//! quantities", "The Hessian"): the unrelaxed D and Γ3's two families at
-//! first order, returned apart, since the Hessian weights them apart.
+//! quantities", "The Hessian").
+//!
+//! They are the unrelaxed D and Γ3's two families at first order, returned
+//! apart, since the Hessian weights them apart.
 //!
 //! - **The tangent in t**, `𝒟^(x) = (∂D/∂t · t^x, ∂Γ3/∂t · t^x)` at fixed
 //!   B and λ, is [`Tangent`]'s: the density phase's batch with `t^x` in

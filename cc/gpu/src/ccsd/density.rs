@@ -1,10 +1,12 @@
-//! The density phase of the DF-CCSD gradient: the one-particle density D
-//! and the three-index density `Γ3_Q,pq = Σ_rs Γ_pqrs B_Q,rs` from `t1`,
-//! `t2`, `λ1` and `λ2`, by blocks of the t1-dressed B and undressed; and
-//! the generalized Fock matrix `F^g` and the electronic energy of any D
-//! and Γ3 of that shape ([`DensityPhase`]; `docs/ccsd_gradient.md`, "The
-//! dressed densities", "The generalized Fock matrix and the invariance").
-//! Written from the safe wrappers alone.
+//! The density phase of the DF-CCSD gradient: the unrelaxed densities, the
+//! generalized Fock matrix and the electronic energy.
+//!
+//! It forms the one-particle density D and the three-index density `Γ3_Q,pq =
+//! Σ_rs Γ_pqrs B_Q,rs` from `t1`, `t2`, `λ1` and `λ2`, by blocks of the
+//! t1-dressed B and undressed; and the generalized Fock matrix `F^g` and the
+//! electronic energy of any D and Γ3 of that shape ([`DensityPhase`];
+//! `docs/ccsd_gradient.md`, "The dressed densities", "The generalized Fock
+//! matrix and the invariance"). Written from the safe wrappers alone.
 //!
 //! And the densities over it ([`densities`], [`finish`]), the
 //! `ccsd_density` step's body, at the converged t and λ, with its cut and

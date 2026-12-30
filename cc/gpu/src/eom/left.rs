@@ -1,8 +1,10 @@
-//! The left vectors of EOM-CCSD (`docs/eom_ccsd.md`, "The left sigma",
-//! "The solver"), the `eom_left` step's body: `fb-recipes`' nonsymmetric
-//! Davidson on gpu0 with the left sigma ([`Sigma`]) as its product,
-//! started from the right vectors ([`solve`]), and the left vectors then
-//! made biorthonormal to the right ones ([`biorthonormalize`]).
+//! The left vectors of EOM-CCSD (`docs/eom_ccsd.md`, "The left sigma", "The
+//! solver"), the `eom_left` step's body.
+//!
+//! It is `fb-recipes`' nonsymmetric Davidson on gpu0 with the left sigma
+//! ([`Sigma`]) as its product, started from the right vectors ([`solve`]),
+//! and the left vectors then made biorthonormal to the right ones
+//! ([`biorthonormalize`]).
 //!
 //! **The left sigma** is the Λ iteration's turn
 //! ([`crate::ccsd::lambda`]) over every GPU with L in λ's place and the
@@ -105,10 +107,12 @@ pub struct Layout {
     staging: Span<f64>,
 }
 
-/// The layout at `cut`, `p`, `roots` and a subspace of `subspace` vectors
-/// of `cut.column()` doubles. Each GPU's tenants are
-/// [`lambda::gpu_of`]'s and gpu0's [`lambda::gpu0_of`]'s of its
-/// `tenants`; the Davidson's [`Layout::carve`]'s.
+/// Lays out the left solve's scratch at `cut`, `p`, `roots` and a subspace of
+/// `subspace` vectors of `cut.column()` doubles.
+///
+/// Each GPU's tenants are [`lambda::gpu_of`]'s and gpu0's
+/// [`lambda::gpu0_of`]'s of its `tenants`; the Davidson's
+/// [`Layout::carve`]'s.
 ///
 /// # Errors
 /// `InvalidConfig` naming `[eom] space` for a subspace past the projected
@@ -161,10 +165,12 @@ pub struct Solver<'l> {
     staging: PinnedScratch<'l, f64>,
 }
 
-/// A left sigma over every GPU at the amplitudes (the module doc, "The
-/// left sigma"): the Λ turn's context, the amplitudes, each GPU's tenants
-/// and the turn's host buffers. L and σ are on gpu0, one `o² v² + o v`
-/// vector each, `[L2, L1]` in the amplitudes' `[t2, t1]` order.
+/// A left sigma over every GPU at the amplitudes (the module doc, "The left
+/// sigma").
+///
+/// It holds the Λ turn's context, the amplitudes, each GPU's tenants and the
+/// turn's host buffers. L and σ are on gpu0, one `o² v² + o v` vector each,
+/// `[L2, L1]` in the amplitudes' `[t2, t1]` order.
 pub struct Sigma<'a, 'l> {
     turn: lambda::Context<'a>,
     t1: &'a [f64],
@@ -310,16 +316,18 @@ impl<'a, 'l> Sigma<'a, 'l> {
     }
 }
 
+/// Runs the left solve at `ctx` and returns its iterations.
+///
 /// The left solve at `ctx`: the left sigma's start, the Davidson over its
 /// turn from the right vectors, `right`'s `r1` (`roots × o × v`) and `r2`
-/// (`roots × o × o × v × v`), and the Ritz vectors down into `l1` and
-/// `l2` in the same layouts, ω ascending into `omega` and each root's
-/// residual norm into `residuals`, `roots` their length; `diagonal` takes
-/// the preconditioner's d, `o² v² + o v`. `held` holds every GPU, `rings`
-/// their ring streams and `gpus` their tenants, gpu0 first, with gpu0's
-/// own `zero` and the Davidson's `solver`, all of one [`layout_of`] at
-/// `ctx`'s cut and phases; `work` the Λ turn's host buffers; `core_h` and
-/// `c_mo` as [`Sigma::start`] reads them. Its iterations.
+/// (`roots × o × o × v × v`), and the Ritz vectors down into `l1` and `l2` in
+/// the same layouts, ω ascending into `omega` and each root's residual norm
+/// into `residuals`, `roots` their length; `diagonal` takes the
+/// preconditioner's d, `o² v² + o v`. `held` holds every GPU, `rings` their
+/// ring streams and `gpus` their tenants, gpu0 first, with gpu0's own `zero`
+/// and the Davidson's `solver`, all of one [`layout_of`] at `ctx`'s cut and
+/// phases; `work` the Λ turn's host buffers; `core_h` and `c_mo` as
+/// [`Sigma::start`] reads them. Its iterations.
 ///
 /// # Errors
 /// A phase's, a copy's or the solve's failure, its statuses among them (a
@@ -438,16 +446,17 @@ fn subtract(x: &mut [f64], len: usize, (dst, src): (usize, usize), f: f64) {
     }
 }
 
-/// The left vectors `l1` and `l2` made biorthonormal to the right ones
-/// `r1` and `r2` (`docs/eom_ccsd.md`, "The moments and the strength"),
-/// each `roots × o × v` and `roots × o × o × v × v` at `cut`: over each
-/// degenerate group of roots, consecutive ω, ascending, each within
-/// `window` of the one before, the group's left vectors replaced by `O⁻¹
-/// L`, O the group's pairings `L_j·R_k`, by elimination with no pivoting,
-/// so `L_k·R_k = 1` and the group's other pairings vanish; a group of one
-/// is scaled. Every pairing `L_j·R_k` after it into `overlaps`, `roots ×
-/// roots` row-major by j, and the largest `|L_j·R_k|`, j ≠ k, returned;
-/// zero for one root.
+/// Makes the left vectors `l1` and `l2` biorthonormal to the right ones `r1`
+/// and `r2` (`docs/eom_ccsd.md`, "The moments and the strength").
+///
+/// The vectors are each `roots × o × v` and `roots × o × o × v × v` at `cut`:
+/// over each degenerate group of roots, consecutive ω, ascending, each within
+/// `window` of the one before, the group's left vectors replaced by `O⁻¹ L`,
+/// O the group's pairings `L_j·R_k`, by elimination with no pivoting, so
+/// `L_k·R_k = 1` and the group's other pairings vanish; a group of one is
+/// scaled. Every pairing `L_j·R_k` after it into `overlaps`, `roots × roots`
+/// row-major by j, and the largest `|L_j·R_k|`, j ≠ k, returned; zero for one
+/// root.
 ///
 /// ```
 /// use fb_cc::ccsd::iteration::Cut;
