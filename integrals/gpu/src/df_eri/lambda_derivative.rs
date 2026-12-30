@@ -10,9 +10,10 @@ use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, fits_i32, le, lt};
-use fb_core_gpu::budget::{DeviceTenant, Lease, LockId, ManagerId};
+use fb_core_gpu::budget::{DeviceScratch, DeviceTenant, Lease, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, OP_N, OP_T, Part, blas_extent, part,
+    part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_recipes::Parity;
@@ -262,7 +263,6 @@ impl EriManager {
         clippy::too_many_arguments,
         reason = "a manager's call, its inputs spelled out"
     )]
-    #[expect(clippy::too_many_lines, reason = "the call, step for step")]
     #[requires(
         fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
         "n_ao² is a 32-bit extent"
@@ -324,15 +324,8 @@ impl EriManager {
         let d = dims;
         Self::derivatives_reach(d)?;
         let (basis, aux) = bases;
-        let (n, q) = (d.n_ao, d.n_aux);
-        let n2 = n * n;
-        let Store {
-            slab: s_host,
-            left,
-            right,
-            scale,
-        } = store;
-        let (n_occ, k) = (left.len() / n, right.len() / n);
+        let (n, n2) = (d.n_ao, d.n_ao * d.n_ao);
+        let (n_occ, k) = (store.left.len() / n, store.right.len() / n);
         let pairs = coulomb.len();
         let mut state = self
             .state
@@ -375,183 +368,346 @@ impl EriManager {
         let room = (st.buf.len(), st.pinned.len());
         if l.r.bytes() > room.0 || l.p.bytes() > room.1 || !extents_fit(d, (n_occ, k), nb_max) {
             let least = Self::lambda_derivative_least(d, aux, (n_occ, k), pairs);
-            return Err(Error::unsupported(format!(
-                "[eri] mem_per_gpu: the store of {n_occ} × {k} orbitals against the derivative \
-                 integrals takes {} bytes of the ERI buffer and {} of its pinned staging, and \
-                 they hold {} and {}; raise it, and make the manager with \
-                 EriManager::lambda_derivative_least (EriManager::lambda_derivative_fits asks \
-                 the same of a plan)",
-                least.0, least.1, room.0, room.1
-            )));
+            return Err(refused(n_occ, k, &least.into(), &room.into()));
         }
 
         let (ring, pinned, buf) = (&st.ring[0], &mut st.pinned, &mut st.buf);
-        let mut ds = buf.tenant(&l.r.span::<f64>(l.ds, pairs * n2));
-        let mut sb = buf.tenant(&l.r.span::<f64>(l.sb, nb_max * n_occ * k));
-        let mut vb = buf.tenant(&l.r.span::<f64>(l.vb, nb_max * pairs));
-        let mut h = buf.tenant(&l.r.span::<f64>(l.h, nb_max * n * n_occ.max(k)));
-        let mut g = buf.tenant(&l.r.span::<f64>(l.g, nb_max * n2));
-        let mut x = buf.tenant(&l.r.span::<f64>(l.x, 3 * n2 * nb_max));
-        let mut cells_dev = buf.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
+        let mut card = Card {
+            gpu,
+            ring,
+            pinned,
+            l: &l,
+            ds: buf.tenant(&l.r.span::<f64>(l.ds, pairs * n2)),
+            sb: buf.tenant(&l.r.span::<f64>(l.sb, nb_max * n_occ * k)),
+            vb: buf.tenant(&l.r.span::<f64>(l.vb, nb_max * pairs)),
+            h: buf.tenant(&l.r.span::<f64>(l.h, nb_max * n * n_occ.max(k))),
+            g: buf.tenant(&l.r.span::<f64>(l.g, nb_max * n2)),
+            x: buf.tenant(&l.r.span::<f64>(l.x, 3 * n2 * nb_max)),
+            cells: buf.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1)),
+        };
         // The extents: `n_ao²`'s contract, and `extents_fit` the rest.
-        let (ni, pi, n2i) = (
-            blas_extent("n", n)?,
-            blas_extent("pairs", pairs)?,
-            blas_extent("n2", n2)?,
-        );
+        let call = Call {
+            n,
+            q: d.n_aux,
+            n2,
+            n_occ,
+            k,
+            pairs,
+            ni: blas_extent("n", n)?,
+            pi: blas_extent("pairs", pairs)?,
+            n2i: blas_extent("n2", n2)?,
+            coulomb,
+            store,
+        };
 
-        // 1. Each pair's density symmetrised.
-        for (r, (_, density)) in coulomb.iter().enumerate() {
-            fb_recipes::symmetrize(
-                gpu,
-                n,
-                (0.5, Parity::Symmetric),
-                density,
-                &mut part_mut(&mut ds, r * n2, n2),
-            )?;
-        }
+        symmetrized(&mut card, &call)?;
 
         let aux_atoms = atom_blocks(aux);
         let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
+        let recs = Records {
+            d,
+            aux,
+            kept: &kept,
+            bra_recs: &bra_recs,
+            bra: &bra,
+            aux_dev: &aux_dev,
+            aux_rec: &aux_rec,
+            aux_sph: &aux_sph,
+            aux_atoms: &aux_atoms,
+            orbital: &orbital,
+        };
         let n_atom = orbital.len();
         let mut first = 0;
         while first < n_atom {
             let run = first..(first + most).min(n_atom);
             let cols = 3 * run.len() * n2;
             gpu.stream().zero(&mut part_mut(slab, 0, cols))?;
-            // The run's orbital rows, and the kept pairs with a shell on
-            // them: all an aux atom outside the run reads of X.
-            let rows_of_run = orbital[run.start].start..orbital[run.end - 1].end;
-            let run_kept = kept_on(&kept, &rows_of_run);
-            for (block_atom, (shells, funcs)) in aux_atoms.iter().enumerate() {
-                let nb = funcs.len();
-                if nb == 0 {
-                    continue;
-                }
-                // 2. B's weight.
-                let (p0, nbi) = (funcs.start, blas_extent("nb", nb)?);
-                let (len_s, len_v) = (nb * n_occ * k, nb * pairs);
-                let mut h_s = pinned.tenant(&l.p.span::<f64>(l.h_s, len_s));
-                for (to, column) in h_s.chunks_mut(nb).zip(s_host.chunks(q)) {
-                    to.copy_from_slice(&column[p0..p0 + nb]);
-                }
-                let mut h_v = pinned.tenant(&l.p.span::<f64>(l.h_v, len_v));
-                for (to, (v, _)) in h_v.chunks_mut(nb).zip(coulomb) {
-                    to.copy_from_slice(&v[p0..p0 + nb]);
-                }
-                // Up on the ring stream behind gpu0's work so far, which
-                // last read the rows, and joined back before the gemms.
-                ring.fork_from(gpu.stream())?;
-                let s_up = ring
-                    .stream()
-                    .upload(&mut part_mut(&mut sb, 0, len_s), h_s)?;
-                let v_up = ring
-                    .stream()
-                    .upload(&mut part_mut(&mut vb, 0, len_v), h_v)?;
-                ring.record_join()?;
-                ring.join_into(gpu.stream())?;
-                drop(ring_wait!(s_up)?);
-                drop(ring_wait!(v_up)?);
-                weight(
-                    gpu,
-                    (n, nb, n_occ, k),
-                    (&part(&sb, 0, len_s), &left, &right, scale),
-                    &mut h,
-                    &mut g,
-                )?;
-                // The pairs: G += Σ_r d_r ⊗ vec ½ (D_r + D_rᵀ).
-                gpu.gemm(
-                    OP_N,
-                    OP_T,
-                    nbi,
-                    n2i,
-                    pi,
-                    1.0,
-                    &part(&vb, 0, len_v),
-                    nbi,
-                    &ds,
-                    n2i,
-                    1.0,
-                    &mut g,
-                    nbi,
-                )?;
-
-                // 3. The walk.
-                let whole = run.contains(&block_atom);
-                let (bk, br) = if whole {
-                    (&kept, 0..n)
-                } else {
-                    (&run_kept, rows_of_run.clone())
-                };
-                derivative_block(
-                    gpu,
-                    ring,
-                    (d, aux, bk, &bra_recs),
-                    (&bra, &aux_dev, &aux_rec, &aux_sph),
-                    (shells, funcs, br, false),
-                    (pinned, &l.p, l.h_cells),
-                    &mut cells_dev,
-                    &mut x,
-                )?;
-                let gb = part(&g, 0, nb * n2);
-                for kc in 0..3 {
-                    let xk = part(&x, kc * n2 * nb, n2 * nb);
-                    // [P on A]: every row, onto the block's own atom's
-                    // coordinate; [m on A] and [n on A]: each run atom's
-                    // rows, off its own.
-                    let terms = (whole.then_some((block_atom, 0..n, 1.0)).into_iter())
-                        .chain(run.clone().map(|a| (a, orbital[a].clone(), -1.0)));
-                    for (a, rows, alpha) in terms {
-                        if rows.is_empty() {
-                            continue;
-                        }
-                        let at = (3 * (a - run.start) + kc) * n2;
-                        let mut z = part_mut(slab, at, n2);
-                        // X_mn: Z[rows, :] += alpha X[:, rows]ᵀ G over (P, n).
-                        let nbi_ni = blas_extent("nb * n", nb * n)?;
-                        gpu.gemm(
-                            OP_T,
-                            OP_N,
-                            blas_extent("rows.len()", rows.len())?,
-                            ni,
-                            nbi_ni,
-                            alpha,
-                            &part(&xk, nb * n * rows.start, nb * n * rows.len()),
-                            nbi_ni,
-                            &gb,
-                            nbi_ni,
-                            1.0,
-                            &mut part_mut(&mut z, rows.start, n2 - rows.start),
-                            ni,
-                        )?;
-                        // X_nm: Z += alpha X_nᵀ G_n over P, a row n at a time.
-                        for row in rows {
-                            let at = nb * n * row;
-                            gpu.gemm(
-                                OP_T,
-                                OP_N,
-                                ni,
-                                ni,
-                                nbi,
-                                alpha,
-                                &part(&xk, at, nb * n),
-                                nbi,
-                                &part(&gb, at, nb * n),
-                                nbi,
-                                1.0,
-                                &mut z,
-                                ni,
-                            )?;
-                        }
-                    }
-                }
-            }
+            run_slab(&mut card, &call, &recs, &run, slab)?;
             // 4. The run carried out.
             carry(gpu, run.clone(), part(&*slab, 0, cols))?;
             first = run.end;
         }
         Ok(())
     }
+}
+
+/// Bytes of the ERI buffer and of its pinned staging.
+struct Bytes {
+    buf: usize,
+    pinned: usize,
+}
+
+/// The pair as the manager's leasts and rooms spell it, the buffer first.
+impl From<(usize, usize)> for Bytes {
+    fn from(pair: (usize, usize)) -> Self {
+        Self {
+            buf: pair.0,
+            pinned: pair.1,
+        }
+    }
+}
+
+/// The refusal of a store of `n_occ × k` orbitals whose `least` bytes the
+/// manager's `room` does not hold.
+fn refused(n_occ: usize, k: usize, least: &Bytes, room: &Bytes) -> Error {
+    Error::unsupported(format!(
+        "[eri] mem_per_gpu: the store of {n_occ} × {k} orbitals against the derivative \
+         integrals takes {} bytes of the ERI buffer and {} of its pinned staging, and \
+         they hold {} and {}; raise it, and make the manager with \
+         EriManager::lambda_derivative_least (EriManager::lambda_derivative_fits asks \
+         the same of a plan)",
+        least.buf, least.pinned, room.buf, room.pinned
+    ))
+}
+
+/// gpu0's side of a call: its streams, the pinned staging, the layout and
+/// the layout's tenants of the ERI buffer.
+struct Card<'a> {
+    gpu: &'a GpuResources,
+    ring: &'a ForkStream,
+    pinned: &'a mut PinnedBuf<u8>,
+    l: &'a LambdaDerivativeLayout,
+    ds: DeviceTenant<f64>,
+    sb: DeviceTenant<f64>,
+    vb: DeviceTenant<f64>,
+    h: DeviceTenant<f64>,
+    g: DeviceTenant<f64>,
+    x: DeviceTenant<f64>,
+    cells: DeviceTenant<i32>,
+}
+
+/// A call's extents, its Coulomb pairs and its store.
+///
+/// `ni`, `pi` and `n2i` are `n`, `pairs` and `n2 = n²` as the BLAS takes
+/// them.
+struct Call<'a> {
+    n: usize,
+    q: usize,
+    n2: usize,
+    n_occ: usize,
+    k: usize,
+    pairs: usize,
+    ni: i32,
+    pi: i32,
+    n2i: i32,
+    coulomb: &'a [CoulombPair<'a>],
+    store: Store<'a>,
+}
+
+/// The records a call formed, the kept pairs with their work, and the
+/// atoms' blocks: each aux atom's shells and functions, each atom's
+/// orbital functions.
+struct Records<'a> {
+    d: &'a EriDims,
+    aux: &'a BasisSet,
+    kept: &'a [Vec<[i32; 4]>],
+    bra_recs: &'a [usize],
+    bra: &'a BraRecords<'a>,
+    aux_dev: &'a DeviceScratch<'a, f64>,
+    aux_rec: &'a [i32],
+    aux_sph: &'a [i32],
+    aux_atoms: &'a [(Range<usize>, Range<usize>)],
+    orbital: &'a [Range<usize>],
+}
+
+/// 1. Each pair's density symmetrised, into the card's `ds`.
+fn symmetrized(card: &mut Card<'_>, call: &Call<'_>) -> Status {
+    let (n, n2) = (call.n, call.n2);
+    for (r, (_, density)) in call.coulomb.iter().enumerate() {
+        fb_recipes::symmetrize(
+            card.gpu,
+            n,
+            (0.5, Parity::Symmetric),
+            density,
+            &mut part_mut(&mut card.ds, r * n2, n2),
+        )?;
+    }
+    Ok(())
+}
+
+/// One aux atom against a run: its `nb` functions, `nbi` as the BLAS takes
+/// it, and `whole`, whether the atom is in the run.
+struct Block {
+    atom: usize,
+    nb: usize,
+    nbi: i32,
+    whole: bool,
+}
+
+/// One run of atoms' columns into `slab`: every aux atom's weight, its
+/// walk, and its X against the weight onto the run's coordinates.
+fn run_slab(
+    card: &mut Card<'_>,
+    call: &Call<'_>,
+    recs: &Records<'_>,
+    run: &Range<usize>,
+    slab: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (n, orbital) = (call.n, recs.orbital);
+    // The run's orbital rows, and the kept pairs with a shell on
+    // them: all an aux atom outside the run reads of X.
+    let rows_of_run = orbital[run.start].start..orbital[run.end - 1].end;
+    let run_kept = kept_on(recs.kept, &rows_of_run);
+    for (block_atom, (shells, funcs)) in recs.aux_atoms.iter().enumerate() {
+        let nb = funcs.len();
+        if nb == 0 {
+            continue;
+        }
+        // 2. B's weight.
+        let nbi = blas_extent("nb", nb)?;
+        block_weight(card, call, funcs, nbi)?;
+
+        // 3. The walk.
+        let whole = run.contains(&block_atom);
+        let (bk, br) = if whole {
+            (recs.kept, 0..n)
+        } else {
+            (&run_kept[..], rows_of_run.clone())
+        };
+        derivative_block(
+            card.gpu,
+            card.ring,
+            (recs.d, recs.aux, bk, recs.bra_recs),
+            (recs.bra, recs.aux_dev, recs.aux_rec, recs.aux_sph),
+            (shells, funcs, br, false),
+            (&mut *card.pinned, &card.l.p, card.l.h_cells),
+            &mut card.cells,
+            &mut card.x,
+        )?;
+        let block = Block {
+            atom: block_atom,
+            nb,
+            nbi,
+            whole,
+        };
+        contract(card, call, &block, run, orbital, slab)?;
+    }
+    Ok(())
+}
+
+/// An aux atom's weight into the card's `g`: its rows of the store and of
+/// the pairs' vectors staged and up, [`weight`], then the pairs' term.
+fn block_weight(card: &mut Card<'_>, call: &Call<'_>, funcs: &Range<usize>, nbi: i32) -> Status {
+    let (gpu, ring, l) = (card.gpu, card.ring, card.l);
+    let (nb, p0) = (funcs.len(), funcs.start);
+    let (len_s, len_v) = (nb * call.n_occ * call.k, nb * call.pairs);
+    let mut h_s = card.pinned.tenant(&l.p.span::<f64>(l.h_s, len_s));
+    for (to, column) in h_s.chunks_mut(nb).zip(call.store.slab.chunks(call.q)) {
+        to.copy_from_slice(&column[p0..p0 + nb]);
+    }
+    let mut h_v = card.pinned.tenant(&l.p.span::<f64>(l.h_v, len_v));
+    for (to, (v, _)) in h_v.chunks_mut(nb).zip(call.coulomb) {
+        to.copy_from_slice(&v[p0..p0 + nb]);
+    }
+    // Up on the ring stream behind gpu0's work so far, which
+    // last read the rows, and joined back before the gemms.
+    ring.fork_from(gpu.stream())?;
+    let s_up = ring
+        .stream()
+        .upload(&mut part_mut(&mut card.sb, 0, len_s), h_s)?;
+    let v_up = ring
+        .stream()
+        .upload(&mut part_mut(&mut card.vb, 0, len_v), h_v)?;
+    ring.record_join()?;
+    ring.join_into(gpu.stream())?;
+    drop(ring_wait!(s_up)?);
+    drop(ring_wait!(v_up)?);
+    weight(
+        gpu,
+        call,
+        nb,
+        &part(&card.sb, 0, len_s),
+        &mut card.h,
+        &mut card.g,
+    )?;
+    // The pairs: G += Σ_r d_r ⊗ vec ½ (D_r + D_rᵀ).
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        nbi,
+        call.n2i,
+        call.pi,
+        1.0,
+        &part(&card.vb, 0, len_v),
+        nbi,
+        &card.ds,
+        call.n2i,
+        1.0,
+        &mut card.g,
+        nbi,
+    )
+}
+
+/// An aux atom's X against its weight onto the run's columns of `slab`,
+/// a coordinate at a time.
+fn contract(
+    card: &Card<'_>,
+    call: &Call<'_>,
+    block: &Block,
+    run: &Range<usize>,
+    orbital: &[Range<usize>],
+    slab: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (gpu, n, n2, ni) = (card.gpu, call.n, call.n2, call.ni);
+    let Block {
+        atom: block_atom,
+        nb,
+        nbi,
+        whole,
+    } = *block;
+    let gb = part(&card.g, 0, nb * n2);
+    for kc in 0..3 {
+        let xk = part(&card.x, kc * n2 * nb, n2 * nb);
+        // [P on A]: every row, onto the block's own atom's
+        // coordinate; [m on A] and [n on A]: each run atom's
+        // rows, off its own.
+        let terms = (whole.then_some((block_atom, 0..n, 1.0)).into_iter())
+            .chain(run.clone().map(|a| (a, orbital[a].clone(), -1.0)));
+        for (a, rows, alpha) in terms {
+            if rows.is_empty() {
+                continue;
+            }
+            let at = (3 * (a - run.start) + kc) * n2;
+            let mut z = part_mut(slab, at, n2);
+            // X_mn: Z[rows, :] += alpha X[:, rows]ᵀ G over (P, n).
+            let nbi_ni = blas_extent("nb * n", nb * n)?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                blas_extent("rows.len()", rows.len())?,
+                ni,
+                nbi_ni,
+                alpha,
+                &part(&xk, nb * n * rows.start, nb * n * rows.len()),
+                nbi_ni,
+                &gb,
+                nbi_ni,
+                1.0,
+                &mut part_mut(&mut z, rows.start, n2 - rows.start),
+                ni,
+            )?;
+            // X_nm: Z += alpha X_nᵀ G_n over P, a row n at a time.
+            for row in rows {
+                let at = nb * n * row;
+                gpu.gemm(
+                    OP_T,
+                    OP_N,
+                    ni,
+                    ni,
+                    nbi,
+                    alpha,
+                    &part(&xk, at, nb * n),
+                    nbi,
+                    &part(&gb, at, nb * n),
+                    nbi,
+                    1.0,
+                    &mut z,
+                    ni,
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// An aux atom's weight from the store alone, into `g`:
@@ -563,11 +719,14 @@ impl EriManager {
 /// `H2_P,m,p = Σ_i S_P,ip L_mi` then `Σ_p H2_m R_np`.
 fn weight(
     gpu: &GpuResources,
-    (n, nb, n_occ, k): (usize, usize, usize, usize),
-    (sb, left, right, scale): (&Part<'_, f64>, &Part<'_, f64>, &Part<'_, f64>, f64),
+    call: &Call<'_>,
+    nb: usize,
+    sb: &Part<'_, f64>,
     h: &mut DeviceTenant<f64>,
     g: &mut DeviceTenant<f64>,
 ) -> Status {
+    let (n, n_occ, k) = (call.n, call.n_occ, call.k);
+    let (left, right, scale) = (&call.store.left, &call.store.right, call.store.scale);
     let (ni, nbi, oi, ki) = (
         blas_extent("n", n)?,
         blas_extent("nb", nb)?,
