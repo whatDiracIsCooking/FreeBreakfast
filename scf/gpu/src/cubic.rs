@@ -105,11 +105,10 @@ use fb_integrals_host::s_overlap_cubic::overlap_cubic_into;
 use fb_integrals_host::t_kinetic_cubic::kinetic_cubic_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_cubic::potential_en_cubic_into;
-
-use crate::{GPU0, energy_weighted_density};
-
 pub use fit::{fit_bytes, fit_width};
 pub use tensor::{normal_modes, normal_modes_tenants, reduced_constant, sum_groups};
+
+use crate::{GPU0, energy_weighted_density};
 
 /// [`one_electron`]'s pinned scratch, in its layout's order.
 ///

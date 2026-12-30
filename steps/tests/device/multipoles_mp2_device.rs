@@ -31,13 +31,13 @@
 
 use std::marker::PhantomData;
 
-use crate::common;
-
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals_host::r_moment::components;
 use fb_steps::{Config, Mp2, Mp2Step, Multipoles, ScfStep, run};
+
+use crate::common;
 
 /// The fixture the SCF is loaded from (`tests/data/runs`).
 const CASE: &str = "h2o_skew_ccpvdz";

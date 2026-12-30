@@ -19,8 +19,6 @@
 //!   bytes and the cap's in the message; and under 5 GiB, which holds the
 //!   two, `mp2_lagrangian`'s refuses the transposed Γ the same way.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
@@ -29,6 +27,8 @@ use fb_steps::{
     Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step, OrthogonalizerStep, OverlapStep,
     ScfStep,
 };
+
+use crate::common;
 
 /// `xyz`'s config in cc-pVDZ / cc-pVDZ-JKFIT with `[scf]`, `eri` appended
 /// to `[eri]` and `tables` after them, the tables present read; then

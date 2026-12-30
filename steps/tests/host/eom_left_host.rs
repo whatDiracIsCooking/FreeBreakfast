@@ -3,11 +3,11 @@
 //! `ccsd_lambda`, `eom_left` and `eom_transition` after `eom`, and the two
 //! EOM tables are refused by rule 4 where `properties` is not true.
 
-use crate::common;
-
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, Run, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ / cc-pVDZ-JKFIT with `tables`, parsed and run on a
 /// dry budget.

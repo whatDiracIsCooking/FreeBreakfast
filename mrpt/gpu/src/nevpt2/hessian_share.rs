@@ -55,7 +55,6 @@ use fb_core::{eq, le};
 use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::sa_terms::Rhs;
 use fb_mcscf::third_derivative::Rotations;

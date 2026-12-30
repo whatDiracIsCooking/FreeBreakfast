@@ -11,12 +11,12 @@
 
 #![forbid(unsafe_code)]
 
-use crate::common;
-
 use std::time::Duration;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::ScopeTime;
+
+use crate::common;
 
 /// How many times a phase closes in one run.
 #[derive(Clone, Copy, Debug)]

@@ -100,8 +100,9 @@ pub(crate) fn jacobi_svd(mut a: Vec<f64>, rows: usize, cols: usize) -> Svd {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use fb_core::testing::Seeded;
+
+    use super::*;
 
     /// A reproducible matrix of uniform entries in [−1, 1), column-major.
     fn random(rows: usize, cols: usize, seed: u64) -> Vec<f64> {

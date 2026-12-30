@@ -10,6 +10,7 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
+use fb_mcscf::dynamic_weights::DynamicWeights;
 
 use super::Host;
 use crate::nevpt2::adjoint::Functional;
@@ -19,7 +20,6 @@ use crate::nevpt2::cubic::response::cartesian::expand;
 use crate::nevpt2::cubic_response::qd_weight_rows::add_root;
 use crate::nevpt2::cubic_response::qd_weight_share::{Moving, qd_weight_share};
 use crate::nevpt2::cubic_response::rho_share::{QdRhoShare, rho_share};
-use fb_mcscf::dynamic_weights::DynamicWeights;
 
 /// The weights' function and each root's scalars at the Lagrangian's
 /// (Z, {z_r}, Θ), R roots over every Cartesian, n of them.

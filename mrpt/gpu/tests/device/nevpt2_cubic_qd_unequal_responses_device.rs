@@ -41,6 +41,12 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_cubic::qd::point::Point;
+use common::nevpt2_cubic::qd::{lx, responses};
+use common::nevpt2_cubic::responses::{Dense, Solved};
+use common::nevpt2_cubic::{self, Manifest};
+use fb_core::primitives::max_abs;
 use serde_json::{Value, json};
 
 use crate::common;
@@ -49,14 +55,6 @@ use crate::nevpt2_cubic_responses_device::{
     numbers, quadratic, residuals, symmetry,
     the_committed_responses_hold_and_the_guard_fails_on_a_changed_input_of, visibility,
 };
-
-use common::fd;
-use common::nevpt2_cubic::qd::lx;
-use common::nevpt2_cubic::qd::point::Point;
-use common::nevpt2_cubic::qd::responses;
-use common::nevpt2_cubic::responses::{Dense, Solved};
-use common::nevpt2_cubic::{self, Manifest};
-use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the set is `qd_unequal_responses`, its
 /// point's `qd_unequal_point`.

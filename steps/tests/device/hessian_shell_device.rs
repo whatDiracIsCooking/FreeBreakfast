@@ -11,16 +11,16 @@
 //! of its largest element, not bitwise: the loading run makes the SCF, the
 //! gradient, the explicit pass and the CPHF again on the card.
 
-use crate::common;
 use std::marker::PhantomData;
-
-use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::Bus;
-use fb_steps::{Hessian, HessianShellOutput, HessianShellStep, Run, Scf};
 
 use common::max_abs_difference;
 use fb_core::primitives::max_abs;
 use fb_core::testing::bits;
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
+use fb_steps::{Hessian, HessianShellOutput, HessianShellStep, Run, Scf};
+
+use crate::common;
 
 /// The bar of one run's Hessian against another's, of its largest element:
 /// `hessian_device.rs`'s `SAME_BAR`.

@@ -41,6 +41,7 @@ use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut, split_at_mut};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mrpt::nevpt2::hessian_product::uniform_pair_fold_tangent;
@@ -48,7 +49,6 @@ use fb_mrpt::nevpt2::qd_adjoint::{uniform_pair_fold, uniform_pair_fold_scratch};
 
 use crate::common::fd;
 use crate::common::qd_point::ledger;
-use fb_core_gpu::testing::{download, upload};
 
 /// The goldens' cases: the name, the active electrons of each spin, and
 /// the vectors' declared swap parity.

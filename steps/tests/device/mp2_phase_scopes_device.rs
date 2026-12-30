@@ -12,13 +12,13 @@
 
 #![forbid(unsafe_code)]
 
-use crate::common;
-
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::GradientTable;
+
+use crate::common;
 
 /// Each step, whether it runs under the gradient rather than the energy,
 /// and its stages, in the order they first close on a GPU's thread:

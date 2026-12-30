@@ -43,6 +43,7 @@ pub use conventional::{
     G_PASSES, PairIndex, Pass, Term, X_PASSES, conventional_eri_class, conventional_eri_pass,
     pair_index, pass_tasks, row_tasks,
 };
+use fb_kernel_abi::Backend;
 pub use mmd_records::{
     RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, ket_at, mmd_records,
     rank_at, rec_begin_at, record_bound, shells_len, tables_len,
@@ -55,8 +56,6 @@ pub use three_center_gradient::{three_center_gradient_class, three_center_gradie
 pub use three_center_hessian::{three_center_hessian_class, three_center_hessian_stack};
 pub use three_center_spherical::three_center_spherical_class;
 pub use transpose_squares::transpose_squares;
-
-use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_integrals_kernels.so` this process loaded is the
 /// one these bindings describe.

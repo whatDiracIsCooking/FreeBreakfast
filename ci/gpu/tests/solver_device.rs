@@ -39,6 +39,7 @@
 
 mod oracles;
 
+use std::f64::consts::FRAC_1_SQRT_2;
 use std::sync::Arc;
 
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
@@ -57,7 +58,6 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing::ledger;
 use oracles::host_spin_square;
 use oracles::space::host_spin_square_space;
-use std::f64::consts::FRAC_1_SQRT_2;
 
 /// The solves' relative tolerance, the C++ tree's.
 const TOLERANCE: f64 = 1e-12;

@@ -14,12 +14,12 @@
     reason = "a test's small host arrays, outside any step's body"
 )]
 
-use crate::common;
-
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, MainBus, run};
+
+use crate::common;
 
 /// The config of water, or its cation, in cc-pVDZ with the request
 /// `tables` and `[eri]`'s `eri` keys.

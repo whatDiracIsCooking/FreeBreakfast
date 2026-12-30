@@ -17,12 +17,12 @@
 //!   gpu0, is quadratic in the molecule; its bytes are the example's dry
 //!   golden's (`tests/data/dry/rasci.budget.txt`).
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, RasciStep, Run, run};
+
+use crate::common;
 
 /// Water in 6-31G over cc-pVDZ-JKFIT, `eri` the `[eri]` table's keys and
 /// `tables` after them.

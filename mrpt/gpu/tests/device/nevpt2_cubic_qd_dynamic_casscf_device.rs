@@ -35,21 +35,20 @@
 
 use std::time::Instant;
 
+use common::nevpt2_cubic::qd::b_shares;
+use common::nevpt2_cubic::qd::body_casscf::seen_in;
+use common::nevpt2_cubic::qd::body_probe::{self, along};
+use common::nevpt2_cubic::qd::dynamic_side::{mix, scalars, side};
+use common::nevpt2_cubic::qd::point::Point;
+use common::nevpt2_cubic::qd::rows_bar::rows_bar_of;
+use common::nevpt2_cubic::qd::straight::directions;
+use common::nevpt2_cubic::straight::TRIPLES;
+use common::nevpt2_cubic::{Manifest, read_in};
+use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
 use fb_core::testing::max_abs_diff;
 
 use crate::common;
-use common::nevpt2_cubic::qd::body_casscf::seen_in;
-use common::nevpt2_cubic::qd::dynamic_side::{mix, scalars, side};
-use common::nevpt2_cubic::qd::straight::directions;
-
-use common::nevpt2_cubic::qd::b_shares;
-use common::nevpt2_cubic::qd::body_probe::{self, along};
-use common::nevpt2_cubic::qd::point::Point;
-use common::nevpt2_cubic::qd::rows_bar::rows_bar_of;
-use common::nevpt2_cubic::straight::TRIPLES;
-use common::nevpt2_cubic::{Manifest, read_in};
-use common::nevpt2_water::Contraction;
 
 /// The eight parts, in `casscf`'s order.
 const NAMES: [&str; 8] = [

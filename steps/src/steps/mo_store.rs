@@ -411,13 +411,13 @@ mod tests {
         reason = "a test's host data, outside any step's body"
     )]
 
-    use super::*;
     use std::path::Path;
 
     use fb_core_gpu::budget::Backing;
     use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
     use fb_integrals::df_eri::pair_columns;
 
+    use super::*;
     use crate::bus::Config;
     use crate::steps::core_hamiltonian::CoreHamiltonianStep;
     use crate::steps::guess::GuessStep;

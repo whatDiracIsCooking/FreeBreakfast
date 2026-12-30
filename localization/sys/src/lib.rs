@@ -22,11 +22,10 @@ mod bindings;
 mod sweep;
 
 pub use bindings::*;
+use fb_kernel_abi::Backend;
 pub use sweep::{
     Angles, Schedule, pm_functional, pm_populations, pm_schedule, pm_schedule_len, pm_sweep,
 };
-
-use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_localization_kernels.so` this process loaded is the one
 /// these bindings describe.

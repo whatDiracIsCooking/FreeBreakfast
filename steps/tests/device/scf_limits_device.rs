@@ -6,13 +6,12 @@
 //! with no positive eigenvalue is refused before the first turn
 //! (`fb_scf::Loop::run`'s `# Errors`).
 
-use crate::common;
-
+use common::{ENERGY_BAR, WATER_ENERGY, converged, energy};
 use fb_core::error_handling::{Error, ErrorKind};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{ScfStep, run};
 
-use common::{ENERGY_BAR, WATER_ENERGY, converged, energy};
+use crate::common;
 
 const WATER: &str = "h2o.xyz";
 

@@ -9,9 +9,6 @@
 //! (`docs/step_files.md`, "Config", "What is written"; `docs/step.md`,
 //! "The four rules").
 
-use crate::common;
-use fb_steps::Mp2;
-
 use std::path::PathBuf;
 
 use fb_core::error_handling::ErrorKind;
@@ -20,12 +17,14 @@ use fb_core_gpu::flow::Step;
 use fb_steps::{
     Config, CoreHamiltonianStep, Densities, DfGradient, DfHessian, DfHessianTable, EriStep,
     Gradient, GuessStep, Hessian, HessianResponseStep, HessianResponseTable, HessianShellStep,
-    HessianShellTable, HessianTable, LocalizationStep, MainBus, MetricStep, MoStoreStep,
+    HessianShellTable, HessianTable, LocalizationStep, MainBus, MetricStep, MoStoreStep, Mp2,
     Mp2DensityStep, Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2LagrangianStep,
     Mp2PairsStep, Mp2ResponseStep, Mp2ResponseTable, Mp2Step, Mp2Table, Multipoles,
     OneElectronGradient, OneElectronHessian, OrthogonalizerStep, OverlapStep, ResponseHessianStep,
     Scf, ScfStep, plan,
 };
+
+use crate::common;
 
 /// Every step's name, the name of its table.
 const STEPS: [&str; 29] = [

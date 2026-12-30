@@ -66,7 +66,6 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
     split_at_mut,
 };
-
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 
 use crate::nevpt2::adjoint::{Functional, read};

@@ -6,10 +6,9 @@
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use crate::budget::Resident;
-use crate::budget::bytes;
 use crate::budget::ledger::{Column, Ledger, ScratchPool, UnitClaim, WORKSPACE, locked};
 use crate::budget::raw::live::peak_bytes;
+use crate::budget::{Resident, bytes};
 
 impl Ledger {
     /// Each physical device the gpus are on, in the order of its first gpu:

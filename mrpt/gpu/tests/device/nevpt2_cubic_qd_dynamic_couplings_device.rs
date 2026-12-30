@@ -61,6 +61,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
+use common::fd;
+use common::nevpt2_cubic::qd::couplings::{
+    self, COORDINATE, Couplings, Geometry, Numerator, PAIRS, unit,
+};
+use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
+use common::nevpt2_cubic::skeleton::RUNGS;
+use common::nevpt2_cubic::total::{Reference, reference_path};
+use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_water::Contraction;
 use serde_json::json;
 
 use crate::common;
@@ -69,15 +78,6 @@ use crate::nevpt2_cubic_qd_unequal_couplings_device::{
     the_ladders_hold_and_the_guard_fails_on_a_changed_point,
 };
 use crate::nevpt2_cubic_straight_device::name;
-use common::nevpt2_cubic::qd::couplings::{COORDINATE, unit};
-
-use common::fd;
-use common::nevpt2_cubic::qd::couplings::{self, Couplings, Geometry, Numerator, PAIRS};
-use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
-use common::nevpt2_cubic::skeleton::RUNGS;
-use common::nevpt2_cubic::total::{Reference, reference_path};
-use common::nevpt2_cubic::{self, Manifest};
-use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix: the set is `qd_dynamic_couplings`, its
 /// point's `qd_dynamic_point`.

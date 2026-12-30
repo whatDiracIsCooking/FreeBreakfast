@@ -27,6 +27,13 @@
 
 use std::sync::Mutex;
 
+use common::nevpt2_cubic::point::PC_FLOOR;
+use common::nevpt2_cubic::qd::point::{Point, Qd};
+use common::nevpt2_cubic::qd::straight::directions;
+use common::nevpt2_cubic::read_in;
+use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
+use common::pass::{download, upload};
+use common::reference_point;
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
@@ -54,15 +61,6 @@ use fb_mrpt::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint, zc};
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_cubic::qd::straight::directions;
-
-use common::nevpt2_cubic::point::PC_FLOOR;
-use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::nevpt2_cubic::read_in;
-use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
-use common::pass::{download, upload};
-use common::reference_point;
 
 /// The directions the QD Hessian product takes at once.
 const K: usize = 4;

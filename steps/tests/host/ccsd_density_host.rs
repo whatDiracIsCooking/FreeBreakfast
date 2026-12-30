@@ -16,12 +16,12 @@
 //!   `Unsupported` from `ccsd_density`'s `mem_budget` naming Γ3's bytes
 //!   and the cap's.
 
-use crate::common;
-
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{CcsdDensityStep, Config, Run, run};
+
+use crate::common;
 
 /// `xyz`'s `[ccsd]` with `[gradient]` in `basis` over `aux`, `tables`
 /// appended.

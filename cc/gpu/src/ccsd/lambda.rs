@@ -25,14 +25,12 @@ mod gpu0;
 mod start;
 mod turn;
 
-pub use cut::{
-    Gpu0, OnGpu, Phases, Tenants, Work, gpu_of, gpu0_of, layout_of, least, phases, wide,
-};
-pub use turn::{Context, Converged, Options, iterate};
-
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
+pub use cut::{
+    Gpu0, OnGpu, Phases, Tenants, Work, gpu_of, gpu0_of, layout_of, least, phases, wide,
+};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, le, lt};
@@ -41,6 +39,7 @@ use fb_core_gpu::device::{
     split_at_mut,
 };
 use fb_recipes::einsum::{Block, contract, permute};
+pub use turn::{Context, Converged, Options, iterate};
 
 use super::residual::{Spec, scratch};
 

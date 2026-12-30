@@ -39,8 +39,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use common::qd_point::{OnCard, Point, bar_buffers, corner, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, part, part_mut, syevd_lwork};
@@ -52,6 +50,8 @@ use fb_mrpt::integrals::{
 };
 use fb_mrpt::nevpt2::pc_adjoint;
 use fb_mrpt::nevpt2::sc_adjoint::{self, EnergyBars};
+
+use crate::common;
 
 /// The block bars onto Λ against the whole Λ, relative to its largest
 /// element.

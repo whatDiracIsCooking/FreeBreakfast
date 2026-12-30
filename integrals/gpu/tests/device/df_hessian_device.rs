@@ -102,8 +102,6 @@
 
 // The references alone, not `common`: its allocation record would watch
 // the probes' bodies, which stage on the heap as a test's may.
-use crate::common::fd;
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -124,6 +122,8 @@ use fb_integrals::df_eri::{
     CrossSide, EriDims, EriManager, GradientInto, HessianInto, Localized, ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
+
+use crate::common::fd;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;

@@ -6,13 +6,13 @@
 //! exactly symmetric or antisymmetric; a transpose rounds nothing, so it
 //! is the host's bit for bit.
 
-use crate::common;
-
 use common::gpu0;
 use fb_core::primitives::max_abs;
 use fb_core::testing::{Seeded, assert_within, bits};
 use fb_core_gpu::testing::{download, ledger, upload};
 use fb_recipes::{Parity, symmetrize, symmetrize_in_place, transpose};
+
+use crate::common;
 
 /// The unit roundoff of `f64`.
 const U: f64 = f64::EPSILON / 2.0;

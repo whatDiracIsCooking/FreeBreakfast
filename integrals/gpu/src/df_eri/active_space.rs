@@ -9,6 +9,7 @@
 use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::triangle_len;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, LockId, ManagerId, Span};
 use fb_core_gpu::device::{
@@ -19,7 +20,6 @@ use fb_core_gpu::flow::Held;
 use super::layout::Regions;
 use super::{Density, EriDims, EriManager, GPU0, JkSum};
 use crate::stride;
-use fb_core::primitives::triangle_len;
 
 /// Holds what [`EriManager::active_space`] leaves on gpu0 beside E_core.
 ///

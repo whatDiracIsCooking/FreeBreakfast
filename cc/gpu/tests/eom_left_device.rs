@@ -58,14 +58,13 @@ mod common;
 use std::sync::Arc;
 
 use common::{case, dims, dress, flat, h_mo, left_probes, misses, probes, store, turn_blocks};
-use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::density::DensityPhase;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::ccsd::lambda;
 use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
+use fb_cc::ccsd::{Vv, lambda};
 use fb_cc::eom::{left, solve};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Layout, Lease, Ledger, LockId, Span};

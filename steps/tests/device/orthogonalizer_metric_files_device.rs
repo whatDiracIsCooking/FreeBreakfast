@@ -22,8 +22,8 @@
     reason = "a test's host data, outside any step's body"
 )]
 
-use crate::common;
-
+use common::ENERGY_BAR;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Step};
 use fb_steps::{
@@ -31,8 +31,7 @@ use fb_steps::{
     ScfStep, run,
 };
 
-use common::ENERGY_BAR;
-use fb_core::testing::bits;
+use crate::common;
 
 /// Water's chain to the SCF under the NaN fill, `[<step>]` last.
 fn text(step: &str) -> String {

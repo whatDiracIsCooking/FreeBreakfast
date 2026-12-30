@@ -20,6 +20,12 @@
     reason = "a test's own buffers and host arrays; it reads its results back"
 )]
 
+use common::nevpt2_cubic::qd::b_shares::{self, PARTS_DYNAMIC};
+use common::nevpt2_cubic::qd::card::{at_point, functional};
+use common::nevpt2_cubic::qd::lx;
+use common::nevpt2_cubic::qd::point::Point;
+use common::nevpt2_cubic::read_in;
+use common::nevpt2_water::{BATCH, Contraction};
 use fb_core_gpu::device::{part, part_mut};
 use fb_mrpt::nevpt2::cubic_response::qd_weight_rows::{qd_weight_rows, qd_weight_rows_scratch};
 use fb_mrpt::nevpt2::hessian_product::{
@@ -29,13 +35,6 @@ use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use crate::common;
 use crate::nevpt2_cubic_dynamic_response_device::{committed_omega, responses_hold};
-use common::nevpt2_cubic::qd::card::{at_point, functional};
-
-use common::nevpt2_cubic::qd::b_shares::{self, PARTS_DYNAMIC};
-use common::nevpt2_cubic::qd::lx;
-use common::nevpt2_cubic::qd::point::Point;
-use common::nevpt2_cubic::read_in;
-use common::nevpt2_water::{BATCH, Contraction};
 
 /// The b^A set and its shares'.
 const B_SET: &str = "qd_dynamic_b";

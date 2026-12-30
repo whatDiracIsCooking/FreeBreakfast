@@ -187,10 +187,6 @@ mod split;
 mod transform;
 mod transform_derivative;
 
-pub(crate) use layout::Regions;
-pub(crate) use manager::GpuState;
-pub(crate) use rotation::rotate;
-
 pub use active_space::{ActiveSpaceInto, ActiveSpaceScratch};
 pub use cubic::CubicInto;
 pub use dims::{ClassDim, EriDims, for_each_pair};
@@ -200,11 +196,14 @@ pub(crate) use fragments::{Fragment, broadcast, reduce};
 pub use gradient::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch, Store};
 pub use hessian::{CrossSide, HessianInto, Localized};
 pub use kept_exchange::KeptExchange;
+pub(crate) use layout::Regions;
 pub use manager::EriManager;
+pub(crate) use manager::GpuState;
 pub use pass::pair_columns;
 pub use rhf_cubic::{CubicFitSpans, sum_splits};
 pub use rhf_cubic_e1::{CubicE1Buffers, FirstDerivatives};
 pub use rhf_cubic_response::{CubicResponseSpans, z_block};
+pub(crate) use rotation::rotate;
 
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;

@@ -1,5 +1,6 @@
-use super::Double3;
 use std::mem::{align_of, offset_of, size_of};
+
+use super::Double3;
 
 /// `core_vocabulary_host.cpp`'s layout asserts, for the one `Vec` ported:
 /// the order fixes the size, and each component is a `double`.

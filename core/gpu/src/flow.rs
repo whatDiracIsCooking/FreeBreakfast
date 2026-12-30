@@ -136,14 +136,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard};
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Result, Status};
-use fb_core::lt;
-
-use crate::budget::{Budget, Demand, Ledger, ManagerId, locked};
-use crate::device::GpuResources;
-
 pub use dag::{Dag, Plan, StepTime};
 pub use fan_out::fan_out;
+use fb_core::error_handling::{Result, Status};
+use fb_core::lt;
 /// A scope's level, [`ScopeTime::level`]'s type: re-exported so that
 /// [`scope!`](crate::scope)'s expansion names it, and a caller needs no
 /// `log` edge for its scopes.
@@ -160,6 +156,9 @@ pub use upload::{staging, upload, upload_triangle};
 #[cfg(feature = "test-support")]
 pub use wrapper::controls;
 pub use wrapper::{GpuStreams, Held, StepStreams};
+
+use crate::budget::{Budget, Demand, Ledger, ManagerId, locked};
+use crate::device::GpuResources;
 
 /// Where a step runs, fixed before budget mode: stealing moves which thread
 /// runs a step, never this.

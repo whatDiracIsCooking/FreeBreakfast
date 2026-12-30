@@ -43,8 +43,6 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
 use common::{SENTINEL, device, filled, pinned, read, refusal};
@@ -60,6 +58,8 @@ use fb_integrals_sys::{
     bra_at, centre_at, check_library, conventional_eri_class, conventional_eri_pass, ket_at,
     mmd_records, pair_index, pass_tasks, rank_at, rec_begin_at, row_tasks, shells_len, tables_len,
 };
+
+use crate::common;
 
 const PAIR: usize = FB_CONVENTIONAL_PAIR_FIELDS as usize;
 const TASK: usize = FB_CONVENTIONAL_TASK_FIELDS as usize;

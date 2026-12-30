@@ -59,8 +59,6 @@
 
 use std::time::Instant;
 
-use crate::common;
-
 use common::fd::direction;
 use common::nevpt2_cubic::qd::point::{Point, turned};
 use common::nevpt2_cubic::qd::share::{
@@ -68,6 +66,8 @@ use common::nevpt2_cubic::qd::share::{
 };
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
+
+use crate::common;
 
 /// The bar, of the compared arrays' largest element: the same terms in
 /// another order.

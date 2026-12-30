@@ -20,15 +20,13 @@ use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient;
 use fb_mcscf::orbital_pairs::Pairs;
 
+use super::tenants::PreludeSpans;
 use crate::bus::Config;
 use crate::steps::GPU0;
 use crate::steps::densities::{Nevpt2, Scf};
 use crate::steps::gradient::sum::Gradient;
 use crate::steps::nac::Nac;
-use crate::steps::nevpt2::response::Coupling;
-use crate::steps::nevpt2::response::{coupling_states, solves_state};
-
-use super::tenants::PreludeSpans;
+use crate::steps::nevpt2::response::{Coupling, coupling_states, solves_state};
 
 /// The QD states `DfGradient<Casscf>` makes a pass of each (beside a
 /// coupling, where [`solves_state`]): `[gradient] roots`' count, else one.

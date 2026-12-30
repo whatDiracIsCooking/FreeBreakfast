@@ -37,6 +37,15 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
+use common::nevpt2_cubic::assembly::{PARTS, assembly, in_plane_stack, inputs, projected, split};
+use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_cubic::read;
+use common::nevpt2_cubic::total::{self, Reference};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::nevpt2_water::{
+    self as water, BATCH, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
+use common::pass::{download_part, upload};
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
@@ -70,16 +79,6 @@ use fb_mrpt::nevpt2::zc;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_cubic::assembly::{PARTS, assembly, in_plane_stack, inputs, projected, split};
-use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_cubic::read;
-use common::nevpt2_cubic::total::{self, Reference};
-use common::nevpt2_reference_point::{self as reference_point, GAUGE};
-use common::nevpt2_water::{
-    self as water, BATCH, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
-};
-use common::pass::{download_part, upload};
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];

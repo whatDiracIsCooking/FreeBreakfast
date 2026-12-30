@@ -142,8 +142,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::triangle_len;
-use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::primitives::{max_abs, triangle_len, unpack_lower};
 use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,

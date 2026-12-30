@@ -73,29 +73,26 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::zvector::rotating_pairs;
-use fb_mrpt::nevpt2::cubic::cas_parts;
-
-use crate::common;
-
-use common::nevpt2_cubic::Manifest;
 use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::multiplier::{Along, Second, Term, pairs};
-use common::nevpt2_cubic::qd::b_shares;
 use common::nevpt2_cubic::qd::body_casscf::{
     Bare, H, chart_inputs, combined, probe_at, probe_of, seen_in, shifted, third_seen, x_rho,
     zeta_along, zeta_shifts,
 };
 use common::nevpt2_cubic::qd::body_probe::{along, tag};
-use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::rows_bar::rows_bar;
 use common::nevpt2_cubic::qd::straight::directions;
-use common::nevpt2_cubic::read_in;
+use common::nevpt2_cubic::qd::{b_shares, multiplier as qd_multiplier};
 use common::nevpt2_cubic::straight::TRIPLES;
 use common::nevpt2_cubic::total::Reference;
+use common::nevpt2_cubic::{Manifest, read_in};
 use common::nevpt2_water::Contraction;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::zvector::rotating_pairs;
+use fb_mrpt::nevpt2::cubic::cas_parts;
+
+use crate::common;
 
 /// The parts `casscf` returns, in its order, then `zeta_third`'s.
 const NAMES: [&str; 8] = [

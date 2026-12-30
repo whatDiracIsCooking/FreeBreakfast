@@ -32,6 +32,15 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_cubic::qd::b as qd_b;
+use common::nevpt2_cubic::qd::b_shares::{self, PARTS_DYNAMIC as PARTS, TERMS_DYNAMIC as TERMS};
+use common::nevpt2_cubic::qd::lx::{self, EvaluatedDynamic};
+use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
+use common::nevpt2_cubic::{self, Manifest};
+use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
+use fb_core::testing::fd::extrapolated;
 use serde_json::{Value, json};
 
 use crate::common;
@@ -43,16 +52,6 @@ use crate::nevpt2_cubic_qd_unequal_b_device::{
 };
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::committed_b;
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, key};
-use fb_core::stencil::FIRST_5;
-use fb_core::testing::fd::extrapolated;
-
-use common::fd;
-use common::nevpt2_cubic::qd::b as qd_b;
-use common::nevpt2_cubic::qd::b_shares::{self, PARTS_DYNAMIC as PARTS, TERMS_DYNAMIC as TERMS};
-use common::nevpt2_cubic::qd::lx::{self, EvaluatedDynamic};
-use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
-use common::nevpt2_cubic::{self, Manifest};
-use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "qd_dynamic_b_shares";

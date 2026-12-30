@@ -53,12 +53,14 @@
 
 use std::collections::BTreeMap;
 
+use common::water::{self, Cas, EriS, Run, Shared};
+use common::{fd, singlet};
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{DeviceSlice, OP_N, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -67,10 +69,6 @@ use fb_mrpt::nevpt2::tangent::builders_tangent;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::water::{self, Cas, EriS, Run, Shared};
-use common::{fd, singlet};
-use fb_core_gpu::device::OP_N;
 
 const TEST: &str = "nevpt2_hessian_tangents_device";
 /// The step, the inputs' seed and the guard weights' seeds.

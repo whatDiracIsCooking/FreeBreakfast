@@ -54,6 +54,11 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_cubic::qd::b::{cross_irrep, in_plane, orbital_irreps};
+use common::nevpt2_cubic::qd::point::{DOUBLET_SA3, EQUAL, Point};
+use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_water::{self as water, Contraction};
 use fb_ci::strings::StringSet;
 use fb_core::dense::jacobi;
 use fb_core::stencil::FIRST_5;
@@ -65,12 +70,6 @@ use crate::nevpt2_cubic_qd_unequal_point_device::{
     AT_E_P, BAR, DIRECTIONS, H, PARAMETERS, STATIONARY, WEIGHTS, ZERO, bars, blocks, difference,
     guard as both, key, lens, moved_by, parameter, stacked,
 };
-
-use common::fd;
-use common::nevpt2_cubic::qd::b::{cross_irrep, in_plane, orbital_irreps};
-use common::nevpt2_cubic::qd::point::{DOUBLET_SA3, EQUAL, Point};
-use common::nevpt2_cubic::{self, Manifest};
-use common::nevpt2_water::{self as water, Contraction};
 
 /// The set.
 const SET: &str = "qd_doublet_point";

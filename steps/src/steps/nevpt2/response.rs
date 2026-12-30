@@ -27,15 +27,30 @@ pub(in crate::steps) mod tenants;
 mod uniform;
 mod walks;
 
+pub(crate) use coupling::Coupling;
+pub(crate) use edge::Gaps;
+pub(in crate::steps::nevpt2) use edge::order;
 use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Budget, Lease};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::{budget::Budget, budget::Lease, device::part, scope};
+use fb_core_gpu::scope;
 use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::adjoint::Built;
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
-pub(in crate::steps::nevpt2) use qd::derivative_state;
+use files::{files, report};
+use keep::keep;
+pub(crate) use nac::{solves_state, states as coupling_states};
+pub use options::{Nevpt2ResponseStart, Nevpt2ResponseTable};
+pub use output::Nevpt2ResponseOutput;
+use prelude::{Point, prelude};
+pub(in crate::steps::nevpt2) use qd::{derivative_state, multipliers, spectrum};
+use tenants::{functional, layout};
+use walks::walk_back as walk;
 
-use super::{Nevpt2Step, options::Contraction, tenants::space};
+use super::Nevpt2Step;
+use super::options::Contraction;
+use super::tenants::space;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self as step_files, File};
 use crate::steps::casscf::CasscfStep;
@@ -45,18 +60,6 @@ use crate::steps::eri::EriStep;
 use crate::steps::nac::Nac;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
-pub(crate) use coupling::Coupling;
-pub(crate) use edge::Gaps;
-pub(in crate::steps::nevpt2) use edge::order;
-use files::{files, report};
-use keep::keep;
-pub(crate) use nac::{solves_state, states as coupling_states};
-pub use options::{Nevpt2ResponseStart, Nevpt2ResponseTable};
-pub use output::Nevpt2ResponseOutput;
-use prelude::{Point, prelude};
-pub(in crate::steps::nevpt2) use qd::{multipliers, spectrum};
-use tenants::{functional, layout};
-use walks::walk_back as walk;
 
 /// The `nevpt2_response` step is `[gradient]`'s target beside `[nevpt2]` over
 /// a one-root `[casscf]` (`docs/nevpt2_gradient.md`, "Steps").

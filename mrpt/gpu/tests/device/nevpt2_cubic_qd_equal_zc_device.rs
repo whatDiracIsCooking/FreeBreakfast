@@ -33,12 +33,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::json;
-
-use crate::common;
-use crate::nevpt2_cubic_qd_unequal_b_device::{coordinate_widths, sc_step, unit};
-use crate::nevpt2_cubic_zc_device::{WEIGHTS, guarded, premise, the_committed_ladders_hold};
-
 use common::fd;
 use common::nevpt2_cubic::point::PC_FLOOR;
 use common::nevpt2_cubic::qd::point::Point;
@@ -47,6 +41,11 @@ use common::nevpt2_cubic::zc::{At, Ladder, STEPS};
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
+use serde_json::json;
+
+use crate::common;
+use crate::nevpt2_cubic_qd_unequal_b_device::{coordinate_widths, sc_step, unit};
+use crate::nevpt2_cubic_zc_device::{WEIGHTS, guarded, premise, the_committed_ladders_hold};
 
 /// The set's files' prefix: the set is `qd_equal_zc`, its point's
 /// `qd_equal_point`.

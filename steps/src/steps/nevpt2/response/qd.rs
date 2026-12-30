@@ -9,17 +9,16 @@
 pub(super) mod seeds;
 mod states;
 
-pub(in crate::steps::nevpt2) use states::derivative_state;
-pub(super) use states::{budget, end, line, states};
-
 use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
 use fb_core::primitives::max_abs;
-use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::{device::Part, flow::Held, scope};
+use fb_core_gpu::budget::{DeviceScratch, HeapBuf, PinnedScratch};
+use fb_core_gpu::device::Part;
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::scope;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
@@ -28,16 +27,16 @@ use fb_mrpt::nevpt2::adjoint::{BRead, Functional};
 use fb_mrpt::nevpt2::lagrangian::{QdLagrangian, Tenants, state};
 use fb_mrpt::nevpt2::qd::heff;
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
-
-use fb_core_gpu::budget::HeapBuf;
+use seeds::backwards;
 use serde::{Deserialize, Serialize};
+pub(in crate::steps::nevpt2) use states::derivative_state;
+pub(super) use states::{budget, end, line, states};
 
 use super::dynamic::Weighted;
 use super::edge::{Edge, refuse};
 use super::output::{Nevpt2ResponseOutput, Report};
 use super::walks::{Elements, forward, qd_forward};
 use crate::steps::GPU0;
-use seeds::backwards;
 
 /// QD state `k`'s Lagrangian into `out`'s `at`-th state (`docs/nevpt2_gradient.md`, "Steps") at the QD point's
 /// `spectrum`, E\[W\]'s elements and H_eff's eigenpairs ([`spectrum`]'s, which the caller runs once

@@ -10,11 +10,10 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::Result;
+use fb_core_gpu::flow::View;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mrpt::nevpt2::hessian::{Coordinates, dynamic_first, dynamic_second};
 use fb_mrpt::nevpt2::hessian_tangents::weight_tangents;
-
-use fb_core_gpu::flow::View;
 
 use super::coordinates::to_cartesian;
 use super::qd_product::QdTerms;

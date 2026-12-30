@@ -17,9 +17,8 @@ use fb_mcscf::df_hessian::{
     BodyInputs, BodyOut, BodyTenants, FirstDerivatives, HessianStacks, ResponseZ, ZetaOut,
 };
 
-use super::beside_qd;
-use super::dynamic;
 use super::tenants::{body_spans, core_first, first_derivatives, layout_weights};
+use super::{beside_qd, dynamic};
 use crate::bus::{MainBus, Shared};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;

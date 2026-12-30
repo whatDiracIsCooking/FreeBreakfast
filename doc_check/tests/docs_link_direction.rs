@@ -8,8 +8,9 @@
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{line_of, workspace_root};
 use std::path::{Path, PathBuf};
+
+use fb_doc_check::{line_of, workspace_root};
 
 /// The path that points into the agents' tree.
 const AGENT_PATH: &str = ".claude/";

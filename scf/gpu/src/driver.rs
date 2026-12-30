@@ -10,6 +10,12 @@ use fb_core_gpu::device::{GpuResources, Part, PartMut, Pending, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{Density, JkSum};
+use fb_orbital_opt::follow::{FollowSpans, MAX_FOLLOWS, davidson_start};
+use fb_orbital_opt::gdm::{
+    Algorithm, Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar,
+    shortened,
+};
+use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans, updated};
 use fb_recipes::diis::{Diis, DiisRing, EnergyRing};
 
 use crate::diis::drop_the_guess;
@@ -19,12 +25,6 @@ use crate::orbital_hessian::{HessianSpans, OrbitalHessian};
 use crate::roothaan::closed_density;
 use crate::turn::Turn;
 use crate::{Accelerator, GPU0, OP_N, Options};
-use fb_orbital_opt::follow::{FollowSpans, MAX_FOLLOWS, davidson_start};
-use fb_orbital_opt::gdm::{
-    Algorithm, Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar,
-    shortened,
-};
-use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans, updated};
 
 /// The guess's factor keeps the eigenvalues of D above this fraction of
 /// the largest: the C++ floor. The SAD density's

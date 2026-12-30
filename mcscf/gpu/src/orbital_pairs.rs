@@ -52,8 +52,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
 
-use crate::OP_T;
-use crate::as_i32;
+use crate::{OP_T, as_i32};
 
 /// The spaces of a CASSCF's or a RASSCF's orbitals, and the packed order
 /// of their non-redundant pairs (the module's doc).

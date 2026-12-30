@@ -55,6 +55,20 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
+use common::nevpt2_cubic::assembly::split;
+use common::nevpt2_cubic::qd::body_casscf::{third_seen, x_rho};
+use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
+use common::nevpt2_cubic::qd::rows_bar::rows_bar;
+use common::nevpt2_cubic::qd::straight::directions;
+use common::nevpt2_cubic::qd::{b_shares, share};
+use common::nevpt2_cubic::straight::TRIPLES;
+use common::nevpt2_cubic::total::Reference;
+use common::nevpt2_cubic::{Manifest, read_in};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
+use common::pass::{download, download_part, upload};
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Result, Status};
@@ -74,24 +88,6 @@ use fb_mrpt::nevpt2::cubic::cas_parts;
 use fb_mrpt::nevpt2::cubic::qd_body::casscf::{self, Spans};
 
 use crate::common;
-
-use common::nevpt2_cubic::Manifest;
-use common::nevpt2_cubic::qd::b_shares;
-use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
-use common::nevpt2_cubic::qd::rows_bar::rows_bar;
-use common::nevpt2_cubic::qd::share;
-use common::nevpt2_cubic::total::Reference;
-use common::nevpt2_reference_point::{self as reference_point, GAUGE};
-use common::nevpt2_water::{
-    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
-};
-use common::pass::{download, download_part, upload};
-
-use common::nevpt2_cubic::assembly::split;
-use common::nevpt2_cubic::qd::body_casscf::{third_seen, x_rho};
-use common::nevpt2_cubic::qd::straight::directions;
-use common::nevpt2_cubic::read_in;
-use common::nevpt2_cubic::straight::TRIPLES;
 
 /// `qd_unequal_third`'s e_rho row, and the rows the rest of the parts
 /// are: orbital, ci and pairs, of its seven terms.

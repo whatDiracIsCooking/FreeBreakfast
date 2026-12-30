@@ -49,8 +49,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -69,6 +67,7 @@ use fb_mrpt::nevpt2::pc_second::class_energy_second;
 use super::nevpt2_pc_hvp_device::{
     OnCard, Point, VARIANT, direction, ledger, load, lwork, with_bars,
 };
+use crate::common;
 
 const TEST: &str = "nevpt2_pc_second_device";
 /// Check (a)'s step, the weight's seed and the seeds of ẋ and ẍ.

@@ -2,16 +2,14 @@
 //! state, and its accessors; its files are the `files` module's.
 
 use contracts::debug_requires;
-use fb_core::lt;
-use fb_core_gpu::budget::{Claim, DeviceBuf, HeapBuf};
-use fb_core_gpu::device::{DeviceSlice, Part, part};
-use fb_mcscf::zvector::rotating_pairs;
-use serde::{Deserialize, Serialize};
-
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::Budget;
+use fb_core::lt;
+use fb_core_gpu::budget::{Budget, Claim, DeviceBuf, HeapBuf};
+use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::zvector::rotating_pairs;
+use serde::{Deserialize, Serialize};
 
 use super::b_mo;
 use super::coupling::Coupling;

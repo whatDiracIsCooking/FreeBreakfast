@@ -22,16 +22,15 @@
     reason = "a test's host reference, outside any step's body"
 )]
 
-use crate::common;
-
+use common::max_abs_difference;
+use fb_core::dense::{ascending, jacobi};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Backing, device_margin};
 use fb_core_gpu::flow::{Bus, Executor};
 use fb_scf::EIGENVALUE_FLOOR;
 use fb_steps::{MainBus, OrthogonalizerStep, plan};
 
-use common::max_abs_difference;
-use fb_core::dense::{ascending, jacobi};
-use fb_core::primitives::max_abs;
+use crate::common;
 
 /// The bar: X's error relative to its largest element.
 const BAR: f64 = 1e-10;

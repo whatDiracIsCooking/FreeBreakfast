@@ -46,6 +46,12 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_cubic::qd::point::{Point, Qd};
+use common::nevpt2_cubic::qd::straight::{self, directions};
+use common::nevpt2_cubic::straight::{self as one_root, SEEDS, TRIPLES, Third};
+use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_water::Contraction;
 use serde_json::json;
 
 use crate::common;
@@ -53,12 +59,6 @@ use crate::nevpt2_cubic_qd_unequal_b_device::sc_step;
 use crate::nevpt2_cubic_straight_device::{
     COLUMNS, PRODUCT, name, rows, settled, the_guard_fails_on_a_changed_point_of,
 };
-use common::fd;
-use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::nevpt2_cubic::qd::straight::{self, directions};
-use common::nevpt2_cubic::straight::{self as one_root, SEEDS, TRIPLES, Third};
-use common::nevpt2_cubic::{self, Manifest};
-use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix: the set is `qd_unequal_straight`, its point's
 /// `qd_unequal_point`.

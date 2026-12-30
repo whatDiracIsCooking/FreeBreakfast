@@ -18,13 +18,13 @@
 //! Each part and the total within 1e-9 of the total's largest element,
 //! that rounding's bar, and its worst printed.
 
-use crate::common;
-
-use fb_core_gpu::budget::Backing;
 use std::marker::PhantomData;
 
 use fb_core::primitives::max_abs;
+use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, Config, Hessian, run};
+
+use crate::common;
 
 /// Two plans' rounding of the same arithmetic in one process, relative
 /// to the total's largest element.

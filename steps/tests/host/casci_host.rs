@@ -17,12 +17,12 @@
 //! - At a fixed active space what the step holds, its declared scratch,
 //!   is quadratic in the molecule.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{CasciStep, Config, Run, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ, `molecule` appended to `[molecule]`, `eri` the
 /// `[eri]` table's keys and `tables` after them.

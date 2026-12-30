@@ -34,6 +34,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease, LockId, Pinne
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, staging, upload};
 use fb_io::sad::builtin_sad_density;
 use fb_stamps::SadStampLookup;
+use orbitals::{check_orbitals, orbitals_density, orbitals_layout};
 use serde::Deserialize;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -41,7 +42,6 @@ use crate::files::{self, File};
 use crate::registry::Table;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::{Entry, GPU0, host_copy, read_file};
-use orbitals::{check_orbitals, orbitals_density, orbitals_layout};
 
 mod orbitals;
 

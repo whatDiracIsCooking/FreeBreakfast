@@ -16,12 +16,13 @@
 //! **f64 sums alone.** Every row a collective moves in this tree is `f64`
 //! and every reduction a sum.
 
-use contracts::requires;
-use fb_core::error_handling::{Error, Status, check_or_abort};
-use fb_core::{eq, fits_i32, lt};
 use std::ops::Deref;
 use std::panic::Location;
 use std::sync::Mutex;
+
+use contracts::requires;
+use fb_core::error_handling::{Error, Status, check_or_abort};
+use fb_core::{eq, fits_i32, lt};
 use wwr_sys::{wwr_ccl_comm, wwr_ccl_data_type, wwr_ccl_red_op, wwr_ccl_result};
 
 use crate::device::gpu::GpuResources;

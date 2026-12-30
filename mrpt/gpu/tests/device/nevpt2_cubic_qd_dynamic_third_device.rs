@@ -25,6 +25,14 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_cubic::qd::point::Point;
+use common::nevpt2_cubic::qd::straight::directions;
+use common::nevpt2_cubic::qd::third::{self, Corners, TERMS_DYNAMIC as TERMS};
+use common::nevpt2_cubic::skeleton::{Ladder, RUNGS};
+use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
+use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_water::Contraction;
 use serde_json::{Value, json};
 
 use crate::common;
@@ -34,14 +42,6 @@ use crate::nevpt2_cubic_qd_unequal_third_device::{
     settled, the_first_difference_is_the_gradient,
 };
 use crate::nevpt2_cubic_straight_device::name;
-use common::fd;
-use common::nevpt2_cubic::qd::point::Point;
-use common::nevpt2_cubic::qd::straight::directions;
-use common::nevpt2_cubic::qd::third::{self, Corners, TERMS_DYNAMIC as TERMS};
-use common::nevpt2_cubic::skeleton::{Ladder, RUNGS};
-use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
-use common::nevpt2_cubic::{self, Manifest};
-use common::nevpt2_water::Contraction;
 
 /// The set.
 const SET: &str = "qd_dynamic_third";

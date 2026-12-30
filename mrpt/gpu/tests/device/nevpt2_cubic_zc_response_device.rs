@@ -24,6 +24,10 @@
     reason = "a test's own host arrays; it reads its results back, the harness waits"
 )]
 
+use common::nevpt2_cubic::b::{self, inactive_pairs};
+use common::nevpt2_cubic::point::Point;
+use common::nevpt2_cubic::{self, straight};
+use common::nevpt2_water::Contraction;
 use fb_core::error_handling::ErrorKind;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -31,11 +35,6 @@ use fb_mrpt::nevpt2::cubic_response::zc_response::zc_response;
 use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
 
 use crate::common;
-
-use common::nevpt2_cubic::b::{self, inactive_pairs};
-use common::nevpt2_cubic::point::Point;
-use common::nevpt2_cubic::{self, straight};
-use common::nevpt2_water::Contraction;
 
 /// A record of the pair (`p`, `q`) along `coordinate` with f^(A)_pq `f`.
 fn record(coordinate: usize, (p, q): (usize, usize), f: f64) -> Degenerate {

@@ -34,8 +34,6 @@
     reason = "a test's own configs, outside any step's body"
 )]
 
-use crate::common;
-
 use fb_core::primitives::max_abs;
 use fb_core_gpu::flow::{Bus, Plan};
 use fb_steps::{
@@ -43,6 +41,8 @@ use fb_steps::{
     Mp2Step, ScfStep,
 };
 use serde_json::Value;
+
+use crate::common;
 
 /// The first-order unrelaxed density against the reference, absolute.
 const DENSITY_BAR: f64 = 1e-6;

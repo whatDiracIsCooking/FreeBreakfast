@@ -504,9 +504,10 @@ pub fn lu_solve(a: &mut [f64], x: &mut [f64], n: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use fb_core::error_handling::ErrorKind;
+
     use super::{correct, lu_solve, woodbury};
     use crate::dynamic_weights::DynamicWeights;
-    use fb_core::error_handling::ErrorKind;
 
     /// The LU against a known solution with a pivot swap, and a singular
     /// system refused.

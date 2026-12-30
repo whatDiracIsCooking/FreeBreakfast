@@ -485,8 +485,9 @@ pub(crate) fn assert_within(got: &[f64], want: &[f64], bar: f64, label: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_negligible, l_max, tail_bound, two_shells};
     use fb_basis::BasisSet;
+
+    use super::{is_negligible, l_max, tail_bound, two_shells};
 
     /// At `scale` 1, or below it, the screen is `mu r² >= tail_bound(order)`
     /// to the last bit, the test S, T and the plane waves made before they

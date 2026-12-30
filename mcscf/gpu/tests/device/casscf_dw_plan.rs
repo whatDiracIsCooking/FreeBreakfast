@@ -86,7 +86,6 @@ use fb_mcscf::df_hessian::{
     FIELD_TERMS, FirstDerivatives, HessianStacks, ResponseZ, body, cp_columns, cp_layout,
     cp_response_with, path_hessian, root_path, stack_columns, total,
 };
-use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
@@ -95,7 +94,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::zvector::{Lambda, Solved, response_tolerance_for, rotating_pairs};
-use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
+use fb_mcscf::{derivative, dynamic_response, exy, hessian_explicit, sa_terms};
 
 use crate::common;
 

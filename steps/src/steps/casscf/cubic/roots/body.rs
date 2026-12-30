@@ -1,6 +1,8 @@
 //! `casscf_cubic_roots`' `compute`: each root's three passes over its
 //! own regions (`Laying::root`), the host ends of the `Carry` reused.
 
+use std::marker::PhantomData;
+
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Error, Status};
@@ -14,12 +16,9 @@ use fb_mcscf::df_hessian::{self, BodyInputs, BodyOut, HessianStacks};
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::super::response::{At, Averaged, groups, pack};
-use super::path;
 use super::spans::{Laying, RootSpans};
-use super::{CasscfCubicRootsOutput, CasscfCubicRootsStep, dynamic};
+use super::{CasscfCubicRootsOutput, CasscfCubicRootsStep, dynamic, path};
 use crate::bus::MainBus;
-use std::marker::PhantomData;
-
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::cubic::df_cubic::FromStore;
 use crate::steps::casscf::cubic::response::CasscfCubicResponseStep;

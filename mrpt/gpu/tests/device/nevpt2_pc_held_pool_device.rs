@@ -19,8 +19,6 @@
 
 use std::ops::Deref;
 
-use crate::common;
-
 use common::fd;
 use common::qd_point::{OnCard, bar_buffers, ledger, load};
 use fb_core_gpu::budget::DeviceBuf;
@@ -34,6 +32,8 @@ use fb_mrpt::nevpt2::pc_adjoint::{
     pc_effective_hamiltonian_adjoint_scratch,
 };
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
+
+use crate::common;
 
 /// The case.
 const CASE: &str = "h6_631g_sa2";

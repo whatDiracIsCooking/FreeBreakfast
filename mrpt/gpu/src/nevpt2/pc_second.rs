@@ -210,10 +210,9 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
-
 use span::Leak;
 
 use super::pc::{dispatch, relative_cut};
@@ -230,7 +229,6 @@ use super::sc_adjoint::EnergyBars;
 use super::sc_hvp::{LINE, line_step, metric_step, moved, shift, shifted_lens};
 use crate::class::{Batch, Class, shares, sizes, tuples};
 use crate::integrals::{Counts, MoBlocks};
-use fb_core_gpu::device::{OP_N, OP_T};
 
 /// Builds the second derivative of the bars of `class` at the state
 /// `inputs` over the MO blocks `blocks` on gpu0, along the line whose

@@ -38,14 +38,13 @@ use fb_integrals::df_eri::EriManager;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_mcscf::derivative::{self, Point, Stacks};
 use fb_mcscf::dynamic_hessian::right_hand_side;
+pub(crate) use fb_mcscf::testing::reference_point::*;
 use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 use fb_mrpt::nevpt2::hessian_tangents::{
     qd_tangents, qd_tangents_scratch, tangents, tangents_scratch, weight_tangents,
 };
 
 use super::nevpt2_water::{self as water, SaPoint, Shape as _, Shared};
-
-pub(crate) use fb_mcscf::testing::reference_point::*;
 
 /// What [`Physical::run`] reads off the point, every Cartesian
 /// coordinate's: the derivative's MO integrals (h^x and τ^x `n_mo²` a

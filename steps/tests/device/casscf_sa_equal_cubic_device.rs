@@ -21,12 +21,12 @@
     reason = "a test's own config, run and host sums, outside any step's body"
 )]
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfCubicResponseStep, Config, run};
+
+use crate::common;
 
 /// The cubic's bound on an eliminated pair's mixing rate, per bohr.
 const MIXING: f64 = 1.0;

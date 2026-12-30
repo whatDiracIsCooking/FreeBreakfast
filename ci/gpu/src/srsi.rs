@@ -23,7 +23,6 @@
 #![forbid(unsafe_code)]
 
 use crate::FB_CI_SRSI_FINISH_FIELDS;
-
 pub use crate::launch::srsi::{finish, finish_workspace_len, terms};
 
 /// The doubles of [`finish`]'s output.

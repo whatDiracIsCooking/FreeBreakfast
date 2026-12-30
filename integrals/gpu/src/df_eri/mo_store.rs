@@ -11,13 +11,13 @@ use std::ops::Range;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{lower_index, triangle_len};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{LockId, ManagerId};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_core_gpu::flow::Held;
 
 use super::{EriDims, EriManager};
-use fb_core::primitives::{lower_index, triangle_len};
 
 /// The block a transform of the build fills.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

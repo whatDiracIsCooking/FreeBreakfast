@@ -14,14 +14,12 @@ use fb_core_gpu::budget::{Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, OP_N, Part, PartMut, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::zvector;
-
-use crate::steps::GPU0;
+use fb_mcscf::{dynamic_response, zvector};
 
 use super::coupled;
+use crate::steps::GPU0;
 
 /// How `casscf_response` solves: the functional's one Z-vector
 /// ([`zvector::Spans::new`]) or by the coupled solve

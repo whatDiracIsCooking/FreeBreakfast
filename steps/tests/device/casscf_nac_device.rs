@@ -34,14 +34,14 @@
 //! over `fb_mcscf::nac`'s `numerator`, `csf_term` and `combine`, and the
 //! four combinations of `mult_ediff` and `use_etfs` its unit test's.
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, Config, Nac, Run, run};
+
+use crate::common;
 
 /// The numerator, the CSF term and the total, of the total's largest.
 const COUPLING_BAR: f64 = 1e-8;

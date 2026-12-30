@@ -7,12 +7,12 @@
 //! wrote, read back with no arithmetic between them, and its packed
 //! triangle is the build's own, S being exactly symmetric.
 
-use crate::common;
-
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, CoreHamiltonianStep, OverlapStep, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ, the overlap alone, its table last.
 const OVERLAP: &str = "[molecule]\nxyz = \"h2o.xyz\"\n\

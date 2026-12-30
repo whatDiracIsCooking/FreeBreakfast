@@ -22,12 +22,11 @@
 //!   are `nevpt2_cubic_host`'s); an aux shell
 //!   past the cubic kernels' l = 8, `Unsupported` naming the momentum.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
-
 use fb_steps::{CasscfStep, Config, Run, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ over cc-pVDZ-JKFIT, `molecule` appended to
 /// `[molecule]` and `tables` after `[eri]`.

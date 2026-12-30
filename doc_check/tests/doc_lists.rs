@@ -35,6 +35,9 @@
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
 use fb_doc_check::graph::package_graph;
 use fb_doc_check::items::{self, Crates};
 use fb_doc_check::{
@@ -43,8 +46,6 @@ use fb_doc_check::{
 };
 use guppy::graph::DependencyDirection;
 use guppy::graph::feature::StandardFeatures;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// The document whose "Build and test" sorts the members by what they link.
 const BUILD_DOC: &str = "docs/build.md";

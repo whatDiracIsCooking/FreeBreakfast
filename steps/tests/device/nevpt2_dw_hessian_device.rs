@@ -70,8 +70,6 @@
 //! Every case is a cc-pVDZ chain to the Hessian, slow
 //! (`docs/testing.md`, "Slow cases").
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -81,6 +79,8 @@ use fb_core_gpu::budget::Backing;
 use fb_steps::{
     Casscf, CasscfStep, Config, DYNAMIC_CORRECTIONS_OFF, Hessian, Run, WEIGHT_SLOT_OFF, run,
 };
+
+use crate::common;
 
 /// The reference, under `fb-mcscf`'s test data.
 const REFERENCE: &str = "../mcscf/gpu/tests/data/nevpt2_hessian_dw/h2co_skew_ccpvdz_sa3_dw.json";

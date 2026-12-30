@@ -30,6 +30,9 @@ use fb_integrals::df_eri::EriManager;
 use fb_mrpt::caspt2::Options;
 use fb_mrpt::caspt2::state::{Reference, Results};
 use fb_mrpt::intermediates::Lowerings;
+use options::Multistate;
+use record::{RECORD, record, report, set_record};
+use tenants::{Body, Over, layout, space};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -39,9 +42,6 @@ use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::nevpt2::response::tenants::integrals;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
-use options::Multistate;
-use record::{RECORD, record, report, set_record};
-use tenants::{Body, Over, layout, space};
 
 /// Runs the state-specific CASPT2 (`[caspt2]`), the run's method over one of
 /// four references (`docs/caspt2.md`, "The four references"), RASPT2 over a

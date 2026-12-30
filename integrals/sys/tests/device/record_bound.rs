@@ -16,12 +16,12 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use crate::common;
-
 use common::{device, pinned, refusal};
 use fb_core_gpu::device::{Stream, part};
 use fb_core_gpu::testing;
 use fb_integrals_sys::{RECORD_F64_FIELDS, RECORD_I32_FIELDS, mmd_records, record_bound};
+
+use crate::common;
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]

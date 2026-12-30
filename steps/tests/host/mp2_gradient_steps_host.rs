@@ -19,13 +19,14 @@
 //!   calls, naming the key (on water setup's J/K least is the largest), and gly10's store and partner past a 9 GiB host
 //!   cap that holds B_ia, Γ_ia and its transposed copy, naming the bytes.
 
-use crate::common;
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::{Config, DfGradient, EriManager, EriStep, MainBus, Mp2, plan};
+
+use crate::common;
 
 /// `xyz`'s `[mp2]` with `[gradient]` in cc-pVDZ / cc-pVDZ-JKFIT,
 /// `molecule` appended to `[molecule]`, `eri` to `[eri]` and `tables`

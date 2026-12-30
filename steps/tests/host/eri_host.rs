@@ -25,12 +25,12 @@
     reason = "a test's own ledger, outside any step's body"
 )]
 
-use crate::common;
-
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, bytes};
 use fb_core_gpu::flow::{Bus, Executor};
 use fb_steps::{DEFAULT_MEM_PER_GPU, Dims, EriManager, EriStep, MainBus, plan};
+
+use crate::common;
 
 /// Water's plan with `[eri]` given `mem_per_gpu` and `ring`, set up and
 /// budgeted dry.

@@ -10,15 +10,15 @@
 //! Slow: `the_doublets_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
 
+use common::nevpt2_cubic::point::{DOUBLET, Point};
+use common::nevpt2_cubic::total::in_plane;
+use common::nevpt2_water::Contraction;
+
 use crate::common;
 use crate::nevpt2_cubic_b_shares_device::{
     generator, the_parts_sum_to_the_gradient_and_hold_the_guard_at,
     the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input_of,
 };
-
-use common::nevpt2_cubic::point::{DOUBLET, Point};
-use common::nevpt2_cubic::total::in_plane;
-use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix.
 const PREFIX: &str = "doublet_";

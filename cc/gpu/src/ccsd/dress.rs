@@ -27,7 +27,6 @@ use fb_core_gpu::device::{
     part, part_mut, split_at_mut,
 };
 use fb_core_gpu::launch::unpack_lower_batch;
-
 use fb_recipes::einsum::{Block, contract, permute};
 
 use crate::dress;
@@ -1132,8 +1131,9 @@ fn fock_part(
 mod tests {
     //! The phase's cut (host arithmetic, no device).
 
-    use super::*;
     use fb_core::error_handling::ErrorKind;
+
+    use super::*;
 
     /// `docs/rules/cc.md`, "The DF-CCSD energy": a grant one byte under the
     /// least is refused as `InvalidConfig` naming the bytes; the least

@@ -127,8 +127,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{PinnedBuf, widest};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
-    syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, blas_extent, part,
+    part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
@@ -139,7 +139,6 @@ use crate::integrals::{Counts, ExtBlock, MoBlocks, slab};
 use crate::intermediates::{Intermediate, make, make_transition};
 use crate::nevpt2::pc::{self, ClassEnergy, Cut, Poles, Walk, finish_shifted};
 use crate::nevpt2::sc::{self, EnergyInputs};
-use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
 
 /// The metric's intermediates of a class, each after those it reads: the
 /// last is S itself, or (Srs's) S's regrouping source; Srsi's S is dm1,

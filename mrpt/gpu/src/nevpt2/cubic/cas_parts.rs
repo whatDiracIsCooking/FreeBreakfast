@@ -38,15 +38,14 @@ use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::Layout;
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
-
-use crate::nevpt2::cubic::koo::koo_rows;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::zvector::rotating_pairs;
-
 use fb_mcscf::df_cubic::{
     K2Average, K2Inputs, K2Spans, K2Tenants, K10Inputs, K10Spans, K10Tenants, k0, k0_z, k1, k1_z,
     k2_averaged, k2_z,
 };
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::zvector::rotating_pairs;
+
+use crate::nevpt2::cubic::koo::koo_rows;
 
 /// Lays out [`groups`], the next tenants of `layouts` on gpu0: [`K2Spans`]
 /// then [`K10Spans`].
@@ -598,10 +597,10 @@ mod tests {
     use fb_core::dense::{ascending, jacobi, matmul};
     use fb_core::stencil::SECOND_7;
     use fb_core::testing::Seeded;
-
-    use super::{chart_multipliers, excite, frame_multipliers, zeta_shifts};
     use fb_mcscf::orbital_pairs::Pairs;
     use fb_mcscf::zvector::rotating_pairs;
+
+    use super::{chart_multipliers, excite, frame_multipliers, zeta_shifts};
 
     /// At one root the frame's CI rows are X̂ c₀ itself, ⟨c₀|X̂|c₀⟩ = 0 (X
     /// antisymmetric), within 1e-14 of the largest: the one-root output.

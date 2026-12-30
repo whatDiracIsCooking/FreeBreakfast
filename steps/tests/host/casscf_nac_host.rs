@@ -12,13 +12,13 @@
 //!   `[gradient]`, `InvalidConfig` at `[nac]`'s line; `[nac]` under the
 //!   SCF, `InvalidConfig` naming the property the method has none of.
 
-use crate::common;
+use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
-use std::marker::PhantomData;
-
 use fb_steps::{Casscf, Config, Nac, Run, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ over cc-pVDZ-JKFIT, its CAS(4,4) with `casscf`
 /// further keys, then `tables`.

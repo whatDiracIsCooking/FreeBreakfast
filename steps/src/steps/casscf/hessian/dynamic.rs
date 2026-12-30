@@ -12,18 +12,17 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::flow::Step;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::zvector::rotating_pairs;
-
-use crate::bus::Shared;
-use crate::steps::casscf::CasscfStep;
-use crate::steps::densities::Casscf;
-use crate::steps::hessian::df::DfHessian;
-
 // A converged weight under it is refused (`docs/casscf_hessian.md`,
 // "Dynamic weights"): A's CI rows for root r scale with w_r, so its CP
 // columns' error at a residual τ grows as τ / w_r, and past it the bound
 // on the response tolerance does not hold the Hessian's bar. One floor,
 // the NEVPT2 Hessian's too.
 use fb_mrpt::nevpt2::hessian_tangents::WEIGHT_FLOOR;
+
+use crate::bus::Shared;
+use crate::steps::casscf::CasscfStep;
+use crate::steps::densities::Casscf;
+use crate::steps::hessian::df::DfHessian;
 
 /// Whether the dynamically weighted stacks walk a root at a time: `false`
 /// where every root's, `roots` times `one`, and the `kept` per-root

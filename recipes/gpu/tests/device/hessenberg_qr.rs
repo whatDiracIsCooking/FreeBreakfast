@@ -2,13 +2,13 @@
 //! real part of a nonsymmetric matrix against the QR's rounding bound, and a
 //! complex pair against its hand-written value.
 
-use crate::common;
-
 use common::{device, gpu0, host, ledger};
 use fb_core::testing::{Seeded, fast_tests};
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::GpuResources;
 use fb_recipes::{FB_HESSENBERG_QR_MAX_ORDER, hessenberg_qr, hessenberg_qr_workspace_bytes};
+
+use crate::common;
 
 /// What one call gives back: `values` (2k: the real parts, then the
 /// imaginary ones), `vectors` (`ldv × k`) and the flag.

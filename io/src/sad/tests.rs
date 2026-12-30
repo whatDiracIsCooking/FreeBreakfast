@@ -5,9 +5,8 @@
 //! recompute a stamp, `baked_matches_computed_for_hco` among them, are
 //! `fb-stamps`' `tests/baked_stamps.rs`: they need its SCF.
 
-use crate::basis::resolve_basis;
-
 use super::*;
+use crate::basis::resolve_basis;
 
 #[test]
 #[cfg_attr(

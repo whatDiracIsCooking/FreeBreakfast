@@ -80,9 +80,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common;
-use fb_core::primitives::{max_abs, unpack_lower};
-
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -94,6 +91,7 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Solver as CiSolver, Solving};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::testing::{Seeded, fast_tests};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -106,13 +104,14 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, GradientInto};
 use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::gradient;
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
-use fb_mcscf::nac;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_mcscf::solve::{self, Options};
 use fb_mcscf::zvector::{self, response_tolerance_for};
+use fb_mcscf::{gradient, nac};
+
+use crate::common;
 
 /// The caller's Z-vector tolerance, scaled by each pair's gap.
 const TOLERANCE: f64 = 1e-10;

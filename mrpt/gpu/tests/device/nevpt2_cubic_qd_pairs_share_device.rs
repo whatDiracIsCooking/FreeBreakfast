@@ -21,6 +21,12 @@
     reason = "a test's own buffers and host arrays; it reads its results back"
 )]
 
+use common::fd;
+use common::nevpt2_cubic::b::inactive_pairs;
+use common::nevpt2_cubic::qd::card::at_point;
+use common::nevpt2_cubic::qd::point::{Point, Qd};
+use common::nevpt2_cubic::qd::{b_shares, lx};
+use common::qd_point::ledger;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
@@ -34,14 +40,6 @@ use fb_mrpt::nevpt2::cubic_response::qd_pairs_share::{
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::SET;
-use common::nevpt2_cubic::qd::card::at_point;
-
-use common::fd;
-use common::nevpt2_cubic::b::inactive_pairs;
-use common::nevpt2_cubic::qd::b_shares;
-use common::nevpt2_cubic::qd::lx;
-use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::qd_point::ledger;
 
 /// The fixture's part of the pairs' share, `b_shares::PARTS`' index.
 const PAIRS: usize = 3;

@@ -40,20 +40,19 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, HostSlice, HostSliceMut, Part, PartMut, part, split_at_mut,
+    DeviceSlice, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut, part, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mcscf::root_rotation::{GAP_FLOOR, MAX_CUBIC_ROTATION};
+use fb_mcscf::zvector::{BlockTenants, Lambda, rotating_pairs};
 
 use super::super::adjoint::{Functional, put, read};
 use super::super::hessian_tangents::Degenerate;
 use super::super::zc;
 use super::qd_pairs_share::{qd_pairs_gradient, qd_pairs_share_scratch};
 use super::zc_response::zc_response;
-use fb_core_gpu::device::{OP_N, OP_T};
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::root_rotation::{GAP_FLOOR, MAX_CUBIC_ROTATION};
-use fb_mcscf::zvector::{BlockTenants, Lambda, rotating_pairs};
 
 /// What [`qd_solve`] returns, each a coordinate's column after another.
 #[derive(Clone, Debug, PartialEq)]

@@ -59,6 +59,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::{corrected, fd, kappa_of, pyscf_rows, rotated};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -85,7 +86,6 @@ use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_recipes::LinearOperator;
 
 use crate::common;
-use common::{corrected, fd, kappa_of, pyscf_rows, rotated};
 
 /// The roots against the fixture's, in hartree.
 pub(crate) const ENERGY_BAR: f64 = 1e-8;

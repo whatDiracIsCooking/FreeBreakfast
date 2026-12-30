@@ -67,12 +67,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-use crate::nevpt2_pc_hvp_device::{
-    OnCard, Point, VARIANT, case_dir, direction, ledger, load, lwork, must, weight, with_bars,
-};
-use fb_core_gpu::testing::{download, upload};
-
 use std::collections::BTreeMap;
 
 use common::fd;
@@ -80,9 +74,9 @@ use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
-use fb_core_gpu::budget::DeviceBuf;
-use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch};
+use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc::ClassEnergy;
@@ -91,6 +85,11 @@ use fb_mrpt::nevpt2::pc_adjoint::{
 };
 use fb_mrpt::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at, hvp_scratch};
 use fb_mrpt::nevpt2::sc_hvp;
+
+use crate::common;
+use crate::nevpt2_pc_hvp_device::{
+    OnCard, Point, VARIANT, case_dir, direction, ledger, load, lwork, must, weight, with_bars,
+};
 
 const TEST: &str = "nevpt2_pc_hvp_walk_device";
 /// The bars' step, the weight's seed (`nevpt2_pc_hvp_device.rs`'s) and the

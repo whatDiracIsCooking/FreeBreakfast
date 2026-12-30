@@ -78,6 +78,8 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Shared};
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::dense::matmul;
@@ -106,9 +108,6 @@ use fb_mrpt::nevpt2::zc;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::fd;
-use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Shared};
 
 const TEST: &str = "nevpt2_hessian_product_device";
 /// The step, the samples' seed and the directions' seeds.

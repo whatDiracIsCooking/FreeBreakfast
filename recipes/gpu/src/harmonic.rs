@@ -62,10 +62,9 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::types::Double3;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::device::{GpuResources, OP_N, OP_T, part, part_mut};
 
 use crate::orient_columns;
-use fb_core_gpu::device::{OP_N, OP_T};
 
 /// The GPU the analysis runs on: the privileged one.
 const GPU0: usize = 0;

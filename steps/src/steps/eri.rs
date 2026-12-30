@@ -399,7 +399,6 @@ pub(crate) mod tests {
         reason = "a test's host data, outside any step's body"
     )]
 
-    use super::*;
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
 
@@ -415,6 +414,7 @@ pub(crate) mod tests {
     // it, under `CONTROL`.
     use fb_integrals::df_eri::{DROP_THE_FIT_EVENT, Density, JkSum};
 
+    use super::*;
     use crate::bus::Config;
     use crate::steps::GPU0;
 

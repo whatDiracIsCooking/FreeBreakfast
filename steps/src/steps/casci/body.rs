@@ -13,8 +13,7 @@ use fb_mcscf::{casci, ras};
 
 use super::CasciOutput;
 use super::dipoles::{self, Dipoles};
-use super::options::CasciStart;
-use super::options::report;
+use super::options::{CasciStart, report};
 use crate::bus::{MainBus, Shared};
 use crate::steps::casscf::options::ORBITALS;
 use crate::steps::casscf::rasscf::ORBITALS as RAS_ORBITALS;

@@ -40,6 +40,9 @@
 
 use std::time::Instant;
 
+use common::nevpt2_cubic::qd::point::{DYNAMIC, Point};
+use common::nevpt2_cubic::straight::SEEDS;
+use common::{fd, nevpt2_cubic};
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use serde_json::json;
@@ -48,10 +51,6 @@ use crate::common;
 use crate::common::casscf_dw_plan::{
     At, CpS, TOLERANCE, ZS, hessian, paths_on, root_bodies, root_paths,
 };
-use common::fd;
-use common::nevpt2_cubic;
-use common::nevpt2_cubic::qd::point::{DYNAMIC, Point};
-use common::nevpt2_cubic::straight::SEEDS;
 
 /// The direction pairs of `qd_dynamic_scalars`' second array, as indices
 /// into `SEEDS`.

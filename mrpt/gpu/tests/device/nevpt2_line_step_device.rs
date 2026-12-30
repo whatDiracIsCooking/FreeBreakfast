@@ -28,8 +28,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use std::time::Instant;
 
 use common::{fd, qd_point};
@@ -44,6 +42,7 @@ use super::{
     nevpt2_qd_second_device as qd, nevpt2_sc_hvp_device as sc,
     nevpt2_sc_second_device as sc_second,
 };
+use crate::common;
 
 /// The bars at two steps, relative to the largest element compared.
 const BAR: f64 = 1e-10;

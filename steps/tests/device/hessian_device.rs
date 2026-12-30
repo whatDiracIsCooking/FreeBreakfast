@@ -119,28 +119,27 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-use fb_steps::Scf;
 use std::marker::PhantomData;
-
-use fb_basis::molecule::atom::Element;
-use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
-use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::Bus;
-use fb_steps::{
-    Config, EriManager, EriStep, Gradient, GradientTable, Hessian, HessianResponseStep,
-    HessianTable, MainBus, ScfStep, run,
-};
-use serde_json::{Value, json};
 
 use common::dimer::{
     AtDefaults, REDUCED_EXPONENT, at_defaults, column_sensitivities, largest_distance,
     orbital_hessian_bounds,
 };
 use common::{fd, max_abs_difference};
+use fb_basis::molecule::atom::Element;
+use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 use fb_core::dense::jacobi;
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
+use fb_steps::{
+    Config, EriManager, EriStep, Gradient, GradientTable, Hessian, HessianResponseStep,
+    HessianTable, MainBus, Scf, ScfStep, run,
+};
+use serde_json::{Value, json};
+
+use crate::common;
 
 /// The bar on each element of a term and of the total, hartree/bohr².
 const TERM_BAR: f64 = 1e-7;

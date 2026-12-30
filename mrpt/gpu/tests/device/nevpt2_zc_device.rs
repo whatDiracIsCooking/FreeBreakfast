@@ -65,6 +65,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::fd;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
@@ -74,6 +75,7 @@ use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::lower_index;
 use fb_core::stencil::FIRST_5;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -85,16 +87,12 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
-
 use fb_mcscf::canonical;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{BMo, BPieces, BRead, Functional, TILE_BYTES, orbital_source};
 use fb_mrpt::nevpt2::zc;
 
 use crate::common;
-
-use common::fd;
-use fb_core::primitives::lower_index;
 
 /// The roots and the state average's weights, unequal.
 const ROOTS: usize = 3;

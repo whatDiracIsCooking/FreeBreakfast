@@ -38,13 +38,12 @@
 //! before writing it, or allocates on the plain heap, fails here. Well
 //! under a second of the step on an RTX A6000.
 
-use crate::common;
-
 use std::marker::PhantomData;
 
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::Bus;
-use fb_core_gpu::flow::{Dag, Executor};
+use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
@@ -56,8 +55,7 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use common::max_abs_difference;
-use fb_core::primitives::max_abs;
+use crate::common;
 
 /// The bar on each component of a term, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;

@@ -31,6 +31,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::pyscf_rows;
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -63,7 +64,6 @@ use fb_mcscf::sa_terms::{self, Transition};
 use fb_mcscf::{exy, hessian_explicit};
 
 use crate::common;
-use common::pyscf_rows;
 
 /// Path agreement, relative to the largest element.
 const PATH_BAR: f64 = 1e-10;

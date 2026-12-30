@@ -53,6 +53,7 @@ use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Class;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc_lift::{LIFT_STEP, Lift, class_uniform_lift, uniform_lift_scratch};
@@ -63,7 +64,6 @@ use fb_mrpt::nevpt2::sc::EnergyInputs;
 
 use crate::common::fd::direction;
 use crate::common::qd_point::{OnCard, Point, case_dir, ledger, load, must};
-use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
 /// The open-shell cation SA-3.

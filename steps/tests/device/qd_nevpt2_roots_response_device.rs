@@ -29,8 +29,6 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-
 use std::path::PathBuf;
 
 use fb_core::error_handling::{ErrorKind, Status};
@@ -41,6 +39,8 @@ use fb_steps::{
     CasscfStep, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, Nevpt2ResponseStep,
     OrthogonalizerStep, OverlapStep, ScfStep,
 };
+
+use crate::common;
 
 /// The bar of each state's top level and the coupling's numerator (the
 /// module's "The bars").

@@ -22,8 +22,6 @@
 //!   the same tolerance), and a record written at the request is refused
 //!   by a load without it.
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
@@ -34,6 +32,8 @@ use fb_steps::{
     Nevpt2EigenvectorResponseStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep,
     PairRequest, ScfStep,
 };
+
+use crate::common;
 
 /// The case.
 const CASE: &str = "h2co_skew_ccpvdz_sa3_weighted";

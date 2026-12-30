@@ -37,10 +37,10 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSlice, HostSliceMut, Part, part};
+use fb_mcscf::orbital_pairs::Pairs;
 
 use super::super::adjoint::{Functional, read};
 use super::super::hessian_product::product_len;
-use fb_mcscf::orbital_pairs::Pairs;
 
 /// What [`qd_n_share`] returns, each a coordinate's column after another.
 #[derive(Clone, Debug, PartialEq)]

@@ -33,15 +33,15 @@
     reason = "a test's own configs and host checks, outside any step's body"
 )]
 
-use crate::common;
-use crate::common::nevpt2_cubic::{along_cube, array, point};
-
 use std::marker::PhantomData;
 use std::time::Instant;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Casscf, CasscfStep, Config, Cubic};
+
+use crate::common;
+use crate::common::nevpt2_cubic::{along_cube, array, point};
 
 /// The run directory the SCF and the CASSCF load from.
 const CASE: &str = "h2o_skew_ccpvdz";

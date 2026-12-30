@@ -57,7 +57,8 @@ use fb_integrals_host::v_potential_en::PointCharge;
 use fb_recipes::congruence;
 
 use crate::cubic::densities::{self, FirstOrder, STENCIL};
-use crate::cubic::{self, k2::Weighted};
+use crate::cubic::k2::Weighted;
+use crate::cubic::{self};
 use crate::derivative::{self, Point};
 use crate::orbital_pairs::Pairs;
 use crate::sa_terms::{self, Transition};

@@ -26,7 +26,6 @@
 
 use std::path::{Path, PathBuf};
 
-use super::fd;
 use fb_core::primitives::{max_abs, permuted};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part};
@@ -36,6 +35,8 @@ use fb_mrpt::class::Batch;
 use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::qd::sc_effective_hamiltonian;
 use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs, class_energies_scratch};
+
+use super::fd;
 
 /// The seeds of a case's core and virtual rotations.
 pub(crate) const MIXED_SEEDS: [u64; 2] = [777, 778];

@@ -48,10 +48,12 @@
 //!   [`mo_store_bar`]'s bar from the SCFs' convergence and the transforms'
 //!   rounding.
 
-use crate::common;
 use std::marker::PhantomData;
 
+use common::max_abs_difference;
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::{max_abs, triangle_len};
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{
@@ -61,10 +63,7 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use common::max_abs_difference;
-use fb_core::primitives::max_abs;
-use fb_core::primitives::triangle_len;
-use fb_core::testing::bits;
+use crate::common;
 
 /// The bar of one run's Hessian against another's, of its largest element:
 /// `hessian_device.rs`'s `SAME_BAR`.

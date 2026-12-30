@@ -44,7 +44,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("steps/src/steps/nevpt2.rs", 401),
     ("steps/src/steps/nevpt2/hessian/files.rs", 402),
     ("steps/src/steps/nevpt2/hessian/response.rs", 401),
-    ("steps/src/steps/nevpt2/response.rs", 402),
+    ("steps/src/steps/nevpt2/response.rs", 405),
     ("steps/src/steps/scf/mod.rs", 686),
     ("steps/src/steps/scf/stability.rs", 461),
 ];

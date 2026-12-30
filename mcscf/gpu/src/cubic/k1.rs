@@ -39,19 +39,17 @@
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::eq;
 use fb_core::error_handling::{Result, Status};
-use fb_core::le;
+use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
-use crate::derivative;
-use crate::home;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::{self, Rotations, ThirdDerivative};
+use crate::{derivative, home};
 
 /// The GPU the operator and the walk's outputs live on.
 const GPU0: usize = 0;

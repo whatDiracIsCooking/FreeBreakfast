@@ -26,14 +26,14 @@
 //!
 //! Slow: `nevpt2_cubic_multiplier_device`'s fast case is the harness's.
 
-use crate::common;
-
 use common::nevpt2_cubic::assembly::zc_probe::probe_at;
 use common::nevpt2_cubic::multiplier::bilinear;
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::straight::{TRIPLES, directions};
 use common::nevpt2_water::Contraction;
+
+use crate::common;
 
 /// Check (b)'s bar, of each part's largest: the same terms in another
 /// order.

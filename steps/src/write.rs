@@ -306,8 +306,9 @@ fn write_text(path: &Path, text: &str) -> Status {
 #[cfg(test)]
 #[expect(clippy::let_underscore_must_use, reason = "a test module")]
 mod tests {
-    use super::write_json;
     use serde_json::json;
+
+    use super::write_json;
 
     /// Every `.npy` or `.json` file a step names in `src/steps/` is in
     /// this module's table: each string literal `"<name>.npy"` or

@@ -177,11 +177,8 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::nevpt2_reference;
-
 use std::path::{Path, PathBuf};
 
-use crate::common::water::TOLERANCE;
 use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::permuted;
 use fb_core::testing::fast_tests;
@@ -202,6 +199,9 @@ use fb_mrpt::nevpt2::qd::{
 };
 use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs, class_energies, class_energies_scratch};
 use nevpt2_reference::{Ask, Reference, System, Variant, gradient};
+
+use crate::common::water::TOLERANCE;
+use crate::nevpt2_reference;
 
 /// Every case of `qd_nevpt2/`, the skew water cation's SA-3 doublet and
 /// methylene's SA-3 triplet the open shells.

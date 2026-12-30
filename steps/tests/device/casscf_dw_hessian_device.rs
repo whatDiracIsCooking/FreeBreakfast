@@ -80,24 +80,22 @@
 //! Each β, the walk and the QD case are slow cases, which return at once
 //! under `FREE_BREAKFAST_FAST_TESTS` (`docs/testing.md`, "Slow cases").
 
-use crate::common;
-
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-
 use std::sync::atomic::Ordering;
 
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
-use std::marker::PhantomData;
-
-use fb_core::primitives::max_abs;
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep, Config, CoreHamiltonianStep,
     DERIVATIVE_STACKS_CAP, DYNAMIC_CORRECTIONS_OFF, DfHessian, EriStep, GuessStep, Hessian,
     HessianShellStep, MainBus, MetricStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep,
     ScfStep,
 };
+
+use crate::common;
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.
 const CONV_TOL_GRAD: f64 = 1e-9;

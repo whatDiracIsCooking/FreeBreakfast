@@ -13,12 +13,6 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_m
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
-
-use super::calls::{At, qd_cubic_product};
-use super::spans::RootSpans;
-use super::{GPU0, Host, Inputs as RunInputs, PcEnds, expand, up};
-use crate::nevpt2::cubic::qd_body::{self, qd_body};
-use crate::nevpt2::cubic::qd_dynamic;
 use fb_mcscf::adjoint_xy::Skeleton;
 use fb_mcscf::derivative::Point as DerivativePoint;
 use fb_mcscf::df_cubic::K2Inputs;
@@ -27,6 +21,12 @@ use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
+
+use super::calls::{At, qd_cubic_product};
+use super::spans::RootSpans;
+use super::{GPU0, Host, Inputs as RunInputs, PcEnds, expand, up};
+use crate::nevpt2::cubic::qd_body::{self, qd_body};
+use crate::nevpt2::cubic::qd_dynamic;
 
 /// What [`parts`] reads beside the caller's inputs.
 pub(super) struct Inputs<'a> {

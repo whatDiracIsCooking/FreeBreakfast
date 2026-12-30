@@ -43,17 +43,16 @@
 
 use std::collections::BTreeMap;
 
-use fb_ci::strings::StringSet;
-use serde_json::{Value, json};
-
-use crate::common;
-
 use common::fd;
 use common::nevpt2_cubic::b::{self, Evaluated};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::{self as water, Contraction};
+use fb_ci::strings::StringSet;
 use fb_core::primitives::max_abs;
+use serde_json::{Value, json};
+
+use crate::common;
 
 /// The set's files' prefix: the water's set is `b`, its point's `point`.
 const PREFIX: &str = "";

@@ -19,9 +19,10 @@
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use fb_doc_check::graph::{Graph, parse_rules, read_graph, read_sources};
 use fb_doc_check::{holds_unsafe, unsafe_list, workspace_root};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// Why a member is a crate of its own rather than a module of a neighbour
 /// (`docs/testing.md`, "Selection: the workspace graph is the selection

@@ -10,13 +10,13 @@
 
 #![forbid(unsafe_code)]
 
-use crate::common;
-
 use std::time::Duration;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::ScopeTime;
 use fb_steps::GradientTable;
+
+use crate::common;
 
 /// A phase: its scope's name, and the names of the stages it holds.
 type Phase = (&'static str, &'static [&'static str]);

@@ -12,12 +12,12 @@
 //! - `[ccsd_response] tolerance` at 0, below it or not a number,
 //!   `InvalidConfig` at setup naming the key.
 
-use crate::common;
-
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, Run, run};
+
+use crate::common;
 
 /// Water's `[ccsd]` with `[gradient]` in cc-pVDZ, `tables` appended.
 fn text(tables: &str) -> String {

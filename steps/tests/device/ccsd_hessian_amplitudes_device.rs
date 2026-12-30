@@ -66,10 +66,7 @@
     reason = "a test's own configs and host reads, outside any step's body"
 )]
 
-use crate::common;
-
-use fb_core::primitives::max_abs;
-use fb_core::primitives::symmetrize;
+use fb_core::primitives::{max_abs, symmetrize};
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan};
@@ -79,6 +76,8 @@ use fb_steps::{
     MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
+
+use crate::common;
 
 /// t^x against the reference, absolute.
 const REFERENCE_BAR: f64 = 1e-7;

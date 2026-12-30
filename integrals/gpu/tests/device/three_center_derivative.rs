@@ -39,8 +39,6 @@
     reason = "a test's own ledger and host arrays, outside any step's body; it reads its result back, the harness waits"
 )]
 
-use crate::common::cut;
-
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::primitives::max_abs;
@@ -58,6 +56,8 @@ use fb_integrals_sys::{
     rank_at, rec_begin_at, shells_len, tables_len, three_center_derivative_class,
     three_center_gradient_class,
 };
+
+use crate::common::cut;
 
 /// The bar, in `ε √N` of the largest product (module docs).
 const FACTOR: f64 = 16.0;

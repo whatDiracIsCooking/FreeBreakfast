@@ -80,17 +80,17 @@
 
 use std::f64::consts::PI;
 
+use contracts::debug_requires;
+use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers};
+use fb_core::le;
+use fb_core::primitives::{lower_index, triangle_len};
+
 use crate::boys::{MAX_ORDER, boys};
 use crate::hermite::{HermiteCoulomb, hermite_expansion, is_far};
 use crate::shells::{
     Center, ShellData, centers, is_negligible, l_max, norm2, pair_is_negligible, per_center, small,
     sub, via_cartesian,
 };
-use contracts::debug_requires;
-use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers};
-use fb_core::le;
-use fb_core::primitives::lower_index;
-use fb_core::primitives::triangle_len;
 
 /// A point charge: a nucleus, at `position` in bohr, of charge `charge`
 /// (its Z).
@@ -614,9 +614,9 @@ pub fn potential_en_via_cartesian(basis: &BasisSet, charges: &[PointCharge]) -> 
 #[cfg(test)]
 #[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests {
-    use super::*;
     use fb_core::primitives::max_abs;
 
+    use super::*;
     use crate::shells::{assert_within, count_pairs, cross_block, place, through_i, two_shells};
 
     /// How many of `basis`'s shell pairs `A >= B` [`potential_en`] leaves zero

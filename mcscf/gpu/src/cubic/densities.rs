@@ -54,9 +54,8 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
-use crate::OP_N;
-use crate::as_i32;
 use crate::hessian_explicit::{self, Pieces};
+use crate::{OP_N, as_i32};
 
 /// Lists the points of the second-order parts (the module's), each `(k,
 /// explicit weight, connection weight)` at s_k = k h, the weights times h.

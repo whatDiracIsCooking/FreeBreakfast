@@ -39,10 +39,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::json;
-
-use crate::common;
-
 use common::fd;
 use common::nevpt2_cubic::point::{Case, Point};
 use common::nevpt2_cubic::skeleton::{self, RUNGS};
@@ -50,6 +46,9 @@ use common::nevpt2_cubic::straight::{TRIPLES, directions};
 use common::nevpt2_cubic::third::{self, COLUMNS, Set, TERMS, THIRD, rows};
 use common::nevpt2_cubic::{self, Manifest, b};
 use common::nevpt2_water::Contraction;
+use serde_json::json;
+
+use crate::common;
 
 /// The ladder's ratio, 4 within a fifth, checked past ten error bars.
 const RATIO: (f64, f64) = (4.0, 0.8);

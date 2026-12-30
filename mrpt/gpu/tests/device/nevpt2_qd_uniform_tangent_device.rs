@@ -52,9 +52,12 @@ use std::cell::RefCell;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
+use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -77,9 +80,6 @@ use fb_mrpt::nevpt2::tangent::qd_uniform_outputs_len;
 
 use crate::common::qd_point::{case_dir, ledger, must};
 use crate::common::{fd, spin_square};
-use fb_core::primitives::max_abs;
-use fb_core::testing::max_abs_diff;
-use fb_core_gpu::testing::{download, upload};
 
 /// The open-shell cation SA-3.
 const CASE: &str = "h2o_skew_cation_sto3g_sa3";

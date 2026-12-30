@@ -35,8 +35,6 @@
     reason = "a test's own configs and host checks, outside any step's body"
 )]
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -45,6 +43,8 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Casscf, CasscfStep, Config, Cubic};
 use serde_json::Value;
+
+use crate::common;
 
 /// `fb-mrpt`'s cubic harness data, `dir`'s file `file`.
 fn harness(dir: &str, file: &str) -> PathBuf {

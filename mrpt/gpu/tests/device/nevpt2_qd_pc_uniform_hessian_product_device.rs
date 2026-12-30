@@ -57,9 +57,11 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
+use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -67,18 +69,15 @@ use fb_mrpt::nevpt2::hessian_product::{
     product_len, qd_pc_uniform_hessian_product, qd_pc_uniform_hessian_product_pool,
     qd_pc_uniform_hessian_product_scratch,
 };
-use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{HeldPool, uniform_adjoint_scratch};
 use fb_mrpt::nevpt2::qd_adjoint::{
     QdAdjoint, active_hamiltonian, arrays_len, builders, pc_effective_hamiltonian_uniform_adjoint,
     qd_adjoint_uniform_streamed, streamed_lens, uniform_streamed_scratch,
 };
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::nevpt2::{pc, zc};
 
 use crate::common::qd_point::{case_dir, ledger, must};
 use crate::common::{fd, spin_square};
-use fb_core::primitives::max_abs;
-use fb_core_gpu::testing::{download, upload};
 
 /// The open-shell cation SA-3.
 const CASE: &str = "h2o_skew_cation_sto3g_sa3";

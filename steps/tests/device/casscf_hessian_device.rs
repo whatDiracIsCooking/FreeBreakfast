@@ -84,13 +84,13 @@
     reason = "a test's own configs, plans and host sums, outside any step's body; the harness waits"
 )]
 
-use crate::common;
-
+use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::Arc;
 
 use fb_basis::molecule::nuclear_repulsion_hessian;
 use fb_core::error_handling::Result;
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, widest};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
@@ -100,14 +100,13 @@ use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
-use std::marker::PhantomData;
-
-use fb_core::primitives::max_abs;
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, DfHessian, EriStep,
     GuessStep, Hessian, HessianShellStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep,
     ScfStep,
 };
+
+use crate::common;
 
 /// E_xy against the fixture's, hartree/bohr².
 const EXY_BAR: f64 = 1e-7;

@@ -27,15 +27,15 @@
 //! guard, within 1e-9 hartree, two converged chains' bar
 //! (`common::ENERGY_BAR`).
 
-use crate::common;
-use crate::common::fd;
-
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, Config, Gradient, Nevpt2Step, run};
 use serde_json::{Value, json};
+
+use crate::common;
+use crate::common::fd;
 
 /// The central difference's step, bohr.
 const STEP: f64 = 1e-3;

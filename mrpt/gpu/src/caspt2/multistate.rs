@@ -43,6 +43,7 @@ use fb_core::{eq, le};
 use fb_core_gpu::budget::{Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, syevd_lwork};
 use fb_core_gpu::{scope, turn_read};
+use fb_mcscf::ras;
 
 use super::state::{self, Reference, restricted_dimensions};
 use super::{
@@ -50,7 +51,6 @@ use super::{
     effective_hamiltonian, model_dm1, model_dm1_len, model_fock, rotate, rotation, xdw,
 };
 use crate::class;
-use fb_mcscf::ras;
 
 /// gpu0, where it runs.
 const GPU0: usize = 0;

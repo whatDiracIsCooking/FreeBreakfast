@@ -79,6 +79,11 @@
 
 use std::collections::BTreeMap;
 
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa,
+    SaPoint, Shared, TOLERANCE,
+};
+use common::{fd, rotated, singlet};
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core::stencil::FIRST_5;
@@ -96,12 +101,6 @@ use fb_mrpt::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_water::{
-    self as water, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa,
-    SaPoint, Shared, TOLERANCE,
-};
-use common::{fd, rotated, singlet};
 
 const TEST: &str = "nevpt2_qd_coupling_device";
 /// The step and the seeds the reference was taken at: no random W (0),

@@ -370,8 +370,9 @@ fn lowest(energies: &[f64]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use fb_core::error_handling::ErrorKind;
+
+    use super::*;
 
     /// β not positive and finite is refused, naming the key.
     #[test]

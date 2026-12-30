@@ -45,8 +45,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, LEFT, Part, PartMut,
-    blas_extent, part, part_mut, split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, LEFT, OP_N, OP_T, Part,
+    PartMut, blas_extent, part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 
@@ -57,7 +57,6 @@ use super::sigma_it::{basis, tuples};
 use super::sigma_ta::{TaPair, Toward, sigma_ta, sigma_ta_scratch};
 use super::{Inputs, Shift, Space, sigma_ia, sigma_it};
 use crate::class::{Batch, Class};
-use fb_core_gpu::device::{OP_N, OP_T};
 
 /// The classes in PySCF's order, the order of the amplitudes and of
 /// [`Solution::classes`].

@@ -36,17 +36,16 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::response_tolerance_for;
 
+use super::coupling::{gap, pair};
+pub use super::files::CasscfResponseOutput;
+use super::files::{response_files, response_lines, root};
+use super::tenants::{columns, response_layout, space_of};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
-
-use super::coupling::{gap, pair};
-pub use super::files::CasscfResponseOutput;
-use super::files::{response_files, response_lines, root};
-use super::tenants::{columns, response_layout, space_of};
 
 /// The `casscf_response` step runs on gpu0 under the manager's lock and every
 /// GPU's.

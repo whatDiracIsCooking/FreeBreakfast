@@ -50,6 +50,8 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
@@ -59,9 +61,8 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mrpt::class::Class;
-use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mrpt::nevpt2::hessian_product::{
-    product_len, qd_sc_hessian_product, qd_sc_hessian_product_scratch,
+    product_len, qd_sc_hessian_product, qd_sc_hessian_product_pool, qd_sc_hessian_product_scratch,
 };
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::qd_adjoint::{adjoint_scratch, arrays_len};
@@ -69,16 +70,12 @@ use fb_mrpt::nevpt2::qd_hvp::QdEmptyReport;
 use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_scratch;
 use fb_mrpt::nevpt2::zc;
 
-use crate::common;
-use crate::common::nevpt2_water::Shape as _;
-
-use common::fd;
-use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
-
 use super::nevpt2_qd_hessian_product_device::{
     Bufs, Fields, GAUGE, Held3, SA2, SEED, W, adjoint, direction, dot, download, fields, held3,
     multipliers, projected, samples, upload, weight_direction,
 };
+use crate::common;
+use crate::common::nevpt2_water::Shape as _;
 
 const TEST: &str = "nevpt2_qd_partner_weight_device";
 /// The difference's step, Λ's samples' seed (`nevpt2_qd_hessian_product_device`'s,

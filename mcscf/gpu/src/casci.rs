@@ -27,8 +27,6 @@
 //! scratch among them; C, the strings and the sigma are the caller's
 //! tenants.
 
-use crate::home;
-use crate::ras;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
@@ -41,6 +39,8 @@ use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
+
+use crate::{home, ras};
 
 /// The GPU the CASCI runs on: the privileged one.
 const GPU0: usize = 0;

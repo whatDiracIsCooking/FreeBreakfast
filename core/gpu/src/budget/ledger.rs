@@ -6,7 +6,6 @@
 mod handle;
 mod table;
 
-pub use handle::Budget;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, Weak};
@@ -15,6 +14,7 @@ use contracts::{debug_ensures, debug_requires};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Status};
 use fb_core::pack::{self, Packed, Region};
+pub use handle::Budget;
 
 use crate::budget::buffers::{DeviceBuf, Grant, Resident};
 use crate::budget::lease::{Lease, LeaseRegion};

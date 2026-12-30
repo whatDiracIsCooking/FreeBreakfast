@@ -30,6 +30,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::pyscf_rows;
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -57,7 +58,6 @@ use fb_mcscf::transport::{transport, work_len};
 use fb_mcscf::zvector::{BlockSpans, Lambda, response_tolerance_for, rotating_pairs};
 
 use crate::common;
-use common::pyscf_rows;
 
 /// Each column's tolerance.
 const TOLERANCE: f64 = 1e-10;

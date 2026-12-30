@@ -17,12 +17,12 @@
 //!   carried start's 1.3e-2 and 2.1e-2, `experimental/zvector_solves`'
 //!   `casscf_start.md`): under 1e-3 and fewer macro iterations.
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, run};
+
+use crate::common;
 
 /// The extrapolated start's energy against the carried start's, hartree.
 const RESTART_BAR: f64 = 1e-10;

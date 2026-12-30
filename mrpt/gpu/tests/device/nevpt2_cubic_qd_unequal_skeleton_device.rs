@@ -47,19 +47,17 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
-
-use crate::common;
-use fb_core::testing::fd::extrapolated;
-
 use common::fd;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
-use common::nevpt2_cubic::qd::skeleton::TRIPLES;
-use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid};
+use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid, TRIPLES};
 use common::nevpt2_cubic::skeleton::{ARRAYS, Ladder, RUNGS};
 use common::nevpt2_cubic::straight::SEEDS;
 use common::nevpt2_cubic::{self, Manifest, total};
 use common::nevpt2_water::Contraction;
+use fb_core::testing::fd::extrapolated;
+use serde_json::{Value, json};
+
+use crate::common;
 
 /// The set.
 const SET: &str = "qd_unequal_skeleton";

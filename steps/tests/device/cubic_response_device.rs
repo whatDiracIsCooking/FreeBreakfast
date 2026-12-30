@@ -34,8 +34,8 @@
 //! cc-pVDZ-JKFIT sized within a set key, its own device scratch past the
 //! run's calls' least within it, and the run's width with the key unset.
 
-use crate::common;
-
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Backing, Kind, LockId, ManagerId};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_integrals::df_eri::EriManager;
@@ -45,8 +45,7 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use common::max_abs_difference;
-use fb_core::primitives::max_abs;
+use crate::common;
 
 /// E0 against the reference implementation, of its largest element.
 const REFERENCE_BAR: f64 = 1e-8;

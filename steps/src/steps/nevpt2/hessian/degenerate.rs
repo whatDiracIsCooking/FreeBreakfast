@@ -15,7 +15,8 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian::{Coordinates, degenerate_pairs, degenerate_terms};
-use fb_mrpt::nevpt2::{hessian_tangents::Degenerate, pc_adjoint::HeldPool};
+use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
+use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use super::product::Pc;
 use super::tenants::BATCH;

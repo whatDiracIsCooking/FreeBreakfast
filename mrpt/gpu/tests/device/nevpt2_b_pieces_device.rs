@@ -34,6 +34,7 @@ use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, Part, part, part_mut};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
 use fb_mrpt::integrals::{Counts, streamed_scratch};
 use fb_mrpt::nevpt2::adjoint::{BPieces, Functional, sc_adjoint_streamed};
@@ -46,7 +47,6 @@ use fb_mrpt::nevpt2::sc_adjoint::{
 use crate::common::fd;
 use crate::common::qd_point::ledger;
 use crate::nevpt2_adjoint_device::{same_split, split_inputs};
-use fb_core_gpu::testing::{download, upload};
 
 const AUX: usize = 10;
 const CORE: usize = 5;

@@ -60,6 +60,7 @@ use fb_core::error_handling::Result;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -71,11 +72,9 @@ use fb_mrpt::nevpt2::qd_adjoint::{
     qd_adjoint_uniform_streamed, streamed_lens, uniform_f3s, uniform_streamed_scratch,
 };
 
-use crate::common::qd_point::rotation;
-use crate::common::qd_point::{OnCard, Point, RDMS, SHARED, case_dir, ledger, must};
+use crate::common::qd_point::{OnCard, Point, RDMS, SHARED, case_dir, ledger, must, rotation};
 use crate::common::{fd, singlet, spin_square};
 use crate::nevpt2_qd_device::uniform_eigenvalues;
-use fb_core_gpu::testing::{download, upload};
 
 /// The goldens' cases, each SA-3 at equal weights: two closed shells
 /// and the open shell.

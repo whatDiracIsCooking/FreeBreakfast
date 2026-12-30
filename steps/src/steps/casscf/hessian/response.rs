@@ -44,14 +44,12 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::sa_terms;
 use fb_mcscf::zvector::rotating_pairs;
 
-use super::CouplingPairs;
 use super::cp::{block_pass_least, cp_columns};
-use super::cp_body;
 pub use super::files::CasscfHessianResponseOutput;
 use super::files::FIELD_TERMS;
 use super::hessian_files::response_files;
-use super::stack_columns;
 use super::tenants::{atoms, layout_weights, own};
+use super::{CouplingPairs, cp_body, stack_columns};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;

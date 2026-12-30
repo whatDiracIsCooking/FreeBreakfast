@@ -17,12 +17,12 @@
 //!   `InvalidConfig` naming the step's table: its files hold the fused
 //!   terms alone.
 
-use crate::common;
-
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, Run, run};
+
+use crate::common;
 
 /// Water's `[ccsd]` with `[gradient]` in cc-pVDZ, `eri` in `[eri]` and
 /// `tables` appended.

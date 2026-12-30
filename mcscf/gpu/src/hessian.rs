@@ -91,6 +91,9 @@
 //! not H's diagonal, and the reference's is ([`host_len_with_subspaces`]'s
 //! read brings F^I's active block and those `H_act` elements down too).
 
+use std::ops::DerefMut;
+use std::slice;
+
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
@@ -104,8 +107,6 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager, JkSum};
 use fb_recipes::{LinearOperator, Parity};
-use std::ops::DerefMut;
-use std::slice;
 
 use crate::fock::Matrices;
 use crate::orbital_pairs::Pairs;

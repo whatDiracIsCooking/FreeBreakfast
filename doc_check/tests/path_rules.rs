@@ -16,12 +16,13 @@
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
 use fb_doc_check::graph::{
     Graph, KERNELS_ACTION, RULES_FN, Rule, parse_rules, read_graph, rule_actions,
 };
 use fb_doc_check::{workspace_dirs, workspace_root};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 /// One alternative of a rule's pattern as a path: `^` and `$` dropped and
 /// `\.` unescaped, with `[^/]+` (one path component) split out: the part

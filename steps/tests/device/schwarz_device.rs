@@ -18,12 +18,11 @@
 //! `eri_device.rs`'s `the_screen_zeroes_only_columns_under_the_threshold_on_benzene`
 //! is its family's representative at the gates.
 
-use crate::common;
-
-use fb_steps::{EriStep, ScfStep};
-
 use common::{BENZENE_ENERGY as RECORDED, converged};
 use fb_core::testing::fast_tests;
+use fb_steps::{EriStep, ScfStep};
+
+use crate::common;
 
 /// The energy bar between the two thresholds, hartree.
 const BAR: f64 = 1e-10;

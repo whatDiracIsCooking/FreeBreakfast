@@ -23,8 +23,7 @@
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_core::error_handling::ErrorKind;
-use fb_core::primitives::max_abs;
-use fb_core::primitives::triangle_len;
+use fb_core::primitives::{max_abs, triangle_len};
 use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, part};

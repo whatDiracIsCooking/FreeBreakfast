@@ -43,6 +43,9 @@
 
 use std::sync::OnceLock;
 
+use common::nevpt2_water::{
+    self as water, Cas, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE,
+};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
@@ -52,10 +55,6 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 
 use crate::common;
-
-use common::nevpt2_water::{
-    self as water, Cas, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE,
-};
 
 /// The dynamic weights' β, Eh⁻¹, and the roots.
 const BETA: f64 = 3.0;

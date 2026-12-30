@@ -14,9 +14,10 @@
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{workspace_members, workspace_root};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use fb_doc_check::{workspace_members, workspace_root};
 use toml::{Table, Value};
 
 /// A manifest, parsed.

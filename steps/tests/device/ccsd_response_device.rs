@@ -37,8 +37,6 @@
     reason = "a test's own configs and host reads, outside any step's body"
 )]
 
-use crate::common;
-
 use fb_core::primitives::{lower_index, triangle_len};
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
@@ -46,6 +44,8 @@ use fb_steps::{
     CcsdDensityStep, CcsdResponseStep, CcsdStep, Config, MoStoreStep, Run, ScfStep, run,
 };
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on z, D_rel and W against the reference.
 const BAR: f64 = 1e-8;

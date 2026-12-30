@@ -83,9 +83,8 @@ use super::super::super::singlet;
 use super::super::b::inactive_pairs;
 use super::super::point::PC_FLOOR;
 use super::super::responses::{Dense, Solved};
-use super::b as qd_b;
-use super::lx;
 use super::point::{Point, Qd};
+use super::{b as qd_b, lx};
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()

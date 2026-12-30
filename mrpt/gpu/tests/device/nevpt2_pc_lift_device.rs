@@ -42,6 +42,9 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use common::fd;
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
+use common::reference_point::{GAUGE, Golden};
 use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
@@ -59,10 +62,6 @@ use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::fd;
-use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
-use common::reference_point::{GAUGE, Golden};
 
 /// The golden.
 const CASE: &str = "hcn_sto3g";

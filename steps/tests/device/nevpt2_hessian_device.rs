@@ -61,20 +61,18 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-use crate::common::nevpt2_hessian::{fixtures, key, reference, rows};
-
+use std::marker::PhantomData;
 use std::path::Path;
 
+use fb_core::primitives::{max_abs, symmetrize};
 use fb_core_gpu::budget::Backing;
-use std::marker::PhantomData;
-
-use fb_core::primitives::max_abs;
-use fb_core::primitives::symmetrize;
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, DfHessian, Hessian,
     Nevpt2HessianResponseStep, Nevpt2HessianSkeletonStep, Run, run,
 };
+
+use crate::common;
+use crate::common::nevpt2_hessian::{fixtures, key, reference, rows};
 
 /// The CASSCF's energy against the reference's, hartree.
 const ENERGY_BAR: f64 = 1e-8;

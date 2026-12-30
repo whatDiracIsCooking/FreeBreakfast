@@ -78,13 +78,11 @@ use std::ffi::{CStr, c_int, c_void};
 use std::marker::PhantomData;
 use std::panic::Location;
 
+pub(crate) use ccl::join_clique;
+pub use ccl::reduce;
 use fb_core::error_handling::{Error, Result, Status, check_or_abort};
 use fb_core::log::{self, LogLevel};
 use fb_kernel_abi::LaunchStatus;
-use wwr_sys::wwr_status;
-
-pub(crate) use ccl::join_clique;
-pub use ccl::reduce;
 pub use fork::ForkStream;
 pub use gpu::{
     Blas, GpuResources, HANDLE_WORKSPACE_BYTES, LEFT, LOWER, NON_UNIT, OP_N, OP_T, RIGHT, UPPER,
@@ -99,6 +97,7 @@ pub use slice::{
 #[cfg(feature = "test-support")]
 pub use stream::{Capture, Launched};
 pub use stream::{Event, Pending, Stream, sync_meter, upload_each};
+use wwr_sys::wwr_status;
 /// The BLAS mode enums [`GpuResources`]' calls and the recipes take
 /// (`gemm`'s operations, `dgmm`'s and `trsm`'s side, `trsm`'s fill and
 /// diagonal), and the half the recipes' `cast` converts to and from,

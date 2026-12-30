@@ -47,8 +47,7 @@ use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriMana
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::fourth_derivative::{FourthDerivative, Spans};
 
-use crate::common::fd;
-use crate::common::pyscf_rows;
+use crate::common::{fd, pyscf_rows};
 
 /// The difference against ℰ⁽⁴⁾, relative to the largest summand.
 const BAR: f64 = 1e-10;

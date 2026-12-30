@@ -18,12 +18,12 @@
 //! - A subspace past gpu0's device cap, the budget's refusal naming `[eom]
 //!   space` and the Davidson's bytes, as `--budget-only` is.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, EomStep, MainBus, Run, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ / cc-pVDZ-JKFIT, `molecule` appended to `[molecule]`,
 /// `eri` to `[eri]` and `tables` after them.

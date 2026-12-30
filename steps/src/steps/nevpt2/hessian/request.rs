@@ -5,6 +5,7 @@
 
 use std::marker::PhantomData;
 
+use fb_core_gpu::budget::{Budget, HeapBuf};
 use fb_core_gpu::flow::Demands;
 
 use super::eigenvector::{Nevpt2EigenvectorResponseStep, PairRequest};
@@ -13,8 +14,6 @@ use super::qd_pairs::BLOCKS;
 use super::response::Nevpt2HessianResponseStep;
 use super::rho_zeta::PARTS;
 use super::skeleton::Nevpt2HessianSkeletonStep;
-use fb_core_gpu::budget::{Budget, HeapBuf};
-
 use crate::bus::{Dims, MainBus, Shared};
 use crate::files::{File, HostArray};
 use crate::steps::casscf::CasscfStep;

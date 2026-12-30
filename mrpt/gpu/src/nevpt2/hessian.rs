@@ -178,9 +178,10 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
     part, part_mut, split_at_mut,
 };
-use fb_recipes::einsum::{Block, permute};
-
 use fb_core_gpu::turn_read;
+use fb_mcscf::dynamic_weights::DynamicWeights;
+use fb_mcscf::root_rotation::GAP_FLOOR as ROOT_GAP_FLOOR;
+use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{Functional, read};
 use super::hessian_product::{
@@ -191,8 +192,6 @@ use super::hessian_tangents::{CLUSTER, Degenerate, weight_floor};
 use super::pc_adjoint::HeldPool;
 use super::sc_hvp::{EmptyReport, POPULATED};
 use crate::class::Batch;
-use fb_mcscf::dynamic_weights::DynamicWeights;
-use fb_mcscf::root_rotation::GAP_FLOOR as ROOT_GAP_FLOOR;
 
 /// The coordinates' rows are orthonormal to this (Q Qᵀ = 1), so that
 /// Q H Qᵀ is the Hessian in them.

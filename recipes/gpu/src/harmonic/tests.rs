@@ -12,7 +12,6 @@
 //! end-to-end Hessian. The projected modes' eigenvalues are the
 //! projection's rounding, `ε` of the largest times the order, held under
 //! 1e-10 of it.
-use super::*;
 use std::sync::Arc;
 
 use fb_core::constants::ISOTOPE_MASSES;
@@ -22,6 +21,8 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use serde_json::Value;
+
+use super::*;
 
 /// A frequency's distance from PySCF's, cm⁻¹.
 const FREQUENCY_TOLERANCE: f64 = 1e-3;

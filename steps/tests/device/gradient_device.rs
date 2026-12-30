@@ -47,19 +47,18 @@
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
 
-use crate::common;
-use fb_steps::Scf;
 use std::marker::PhantomData;
-
-use fb_core_gpu::budget::Backing;
-use fb_steps::{Config, EriStep, Gradient, GradientTable, ScfStep, ScfTable, run};
-use serde_json::Value;
 
 use common::dimer::{
     REDUCED_EXPONENT, TIGHT_COMMUTATOR, at_defaults, column_sensitivities, convergence_error,
     largest_distance,
 };
 use common::max_abs_difference;
+use fb_core_gpu::budget::Backing;
+use fb_steps::{Config, EriStep, Gradient, GradientTable, Scf, ScfStep, ScfTable, run};
+use serde_json::Value;
+
+use crate::common;
 
 /// The bar on each component of the total, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;

@@ -29,12 +29,12 @@
     reason = "a test's own input files, outside any step's body"
 )]
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, RasscfStep, Run, run};
+
+use crate::common;
 
 /// The examples' ammonia, two N–H bonds stretched, in 6-31G over
 /// cc-pVDZ-JKFIT, `eri` the `[eri]` table's keys and `tables` after them.

@@ -18,12 +18,12 @@
 //! - A set `[ccsd] mem_per_gpu` the amplitudes take but Λ does not,
 //!   `InvalidConfig` from `ccsd_lambda`'s `mem_budget` naming the key.
 
-use crate::common;
-
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{CcsdLambdaStep, CcsdStep, Config, MainBus, Run, run};
+
+use crate::common;
 
 /// Water's `[ccsd]` with `molecule` appended to `[molecule]` and `tables`
 /// after `[eri]`.

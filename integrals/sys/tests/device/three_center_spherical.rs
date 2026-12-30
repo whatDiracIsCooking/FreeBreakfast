@@ -17,8 +17,6 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
 use common::{SENTINEL, device, filled, pinned, read, refusal};
@@ -26,6 +24,8 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::device::Stream;
 use fb_core_gpu::testing;
 use fb_integrals_sys::{check_library, three_center_spherical_class};
+
+use crate::common;
 
 /// The class the reference holds.
 const CLASS: (i32, i32, i32) = (1, 2, 2);

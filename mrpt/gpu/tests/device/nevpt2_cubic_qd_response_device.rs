@@ -33,6 +33,21 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
+use common::nevpt2_cubic::b::inactive_pairs;
+use common::nevpt2_cubic::point::PC_FLOOR;
+use common::nevpt2_cubic::qd::body::{COLUMNS, EIGENVALUE, NAMES, REFERENCE, SKELETON, k3_at};
+use common::nevpt2_cubic::qd::body_functional::{contract, stacks};
+use common::nevpt2_cubic::qd::body_probe::{self, Rates};
+use common::nevpt2_cubic::qd::point::{Point, Qd};
+use common::nevpt2_cubic::qd::straight::directions;
+use common::nevpt2_cubic::straight::PAIRS;
+use common::nevpt2_cubic::total::Reference;
+use common::nevpt2_cubic::{Manifest, read_in};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
+use common::pass::upload;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
@@ -42,12 +57,11 @@ use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{adjoint_xy, df_cubic, exy, hessian_explicit, sa_terms};
-use fb_mrpt::nevpt2::cubic::accumulate;
-use fb_mrpt::nevpt2::cubic::qd_body;
 use fb_mrpt::nevpt2::cubic::qd_response::{
     Dynamic, Host, Inputs, Lagrangian, Report, Spans, qd_response,
 };
 use fb_mrpt::nevpt2::cubic::response::Pc;
+use fb_mrpt::nevpt2::cubic::{accumulate, qd_body};
 use fb_mrpt::nevpt2::cubic_product::qd_pc_cubic_product_pool;
 use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
@@ -55,22 +69,6 @@ use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
 use crate::nevpt2_cubic_qd_solve_device::worst;
-use common::nevpt2_cubic::qd::body::{COLUMNS, EIGENVALUE, NAMES, REFERENCE, SKELETON, k3_at};
-use common::nevpt2_cubic::qd::body_functional::{contract, stacks};
-use common::nevpt2_cubic::qd::straight::directions;
-
-use common::nevpt2_cubic::b::inactive_pairs;
-use common::nevpt2_cubic::point::PC_FLOOR;
-use common::nevpt2_cubic::qd::body_probe::{self, Rates};
-use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::nevpt2_cubic::straight::PAIRS;
-use common::nevpt2_cubic::total::Reference;
-use common::nevpt2_cubic::{Manifest, read_in};
-use common::nevpt2_reference_point::{self as reference_point, GAUGE};
-use common::nevpt2_water::{
-    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
-};
-use common::pass::upload;
 
 /// The response tolerance τ, the page's ceiling.
 pub(crate) const TAU: f64 = 1e-10;

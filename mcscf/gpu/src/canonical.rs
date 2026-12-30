@@ -22,6 +22,8 @@
 //! order k, so R is orthogonal and `Rᵀ F R` diagonal in the two blocks to
 //! a few k ε relative to F; the active block of R is the identity exactly.
 
+use std::ops::DerefMut;
+
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, fits_i32, le};
@@ -30,10 +32,8 @@ use fb_core_gpu::device::{
     syevd_lwork,
 };
 use fb_core_gpu::turn_read;
-use std::ops::DerefMut;
 
-use crate::OP_N;
-use crate::as_i32;
+use crate::{OP_N, as_i32};
 
 /// Returns the device scratch [`canonicalize`] takes, in elements, at `n_ao`
 /// AOs over `n_mo` orbitals of which `n_core` are core and `n_act` active.

@@ -21,8 +21,6 @@
 //! roundoff, and a change to the integral that moves it further is a
 //! change the reference has not seen.
 
-use crate::common;
-
 use std::collections::BTreeMap;
 
 use common::{displaced, fd, same_bits_on_one_and_eight_threads, skew_water};
@@ -37,6 +35,8 @@ use fb_integrals_host::t_kinetic::kinetic;
 use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
 use fb_integrals_host::v_potential_en::{point_charges, potential_en};
 use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
+
+use crate::common;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;

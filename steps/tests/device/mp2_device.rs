@@ -31,13 +31,13 @@
     reason = "a test's own configs and host reads, outside any step's body"
 )]
 
-use crate::common;
-
 use fb_core::testing::bits;
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, EriManager, EriStep, Mp2PairsStep, Mp2Step, Run, ScfStep, run};
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar between two placements of one calculation, hartree.
 const PLACEMENT_BAR: f64 = 1e-11;

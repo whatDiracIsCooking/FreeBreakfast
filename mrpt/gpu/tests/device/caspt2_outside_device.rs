@@ -49,6 +49,7 @@ use std::path::Path;
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::primitives::{lower_index, triangle_len};
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
@@ -59,7 +60,6 @@ use fb_mrpt::integrals::Counts;
 
 use crate::caspt2_fixture::{Case, Raw, ledger, state};
 use crate::nevpt2_reference::{json, npy};
-use fb_core::primitives::{lower_index, triangle_len};
 
 /// Each E2 and correlation part against OpenMolcas's, hartree.
 const BAR: f64 = 2e-4;

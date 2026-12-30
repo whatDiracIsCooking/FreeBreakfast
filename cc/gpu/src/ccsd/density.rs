@@ -18,12 +18,10 @@ mod cut;
 mod run;
 mod tangent;
 
-pub use cut::{Gpu0, OnGpu, Phases, Tenants, Work, layout_of, lens};
-pub use run::{densities, finish};
-
 use std::ops::{Deref, DerefMut};
 
 use contracts::debug_requires;
+pub use cut::{Gpu0, OnGpu, Phases, Tenants, Work, layout_of, lens};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::{chunk_ranges, lower_index, triangle_len};
 use fb_core::{eq, fits_i32, le, lt};
@@ -33,9 +31,9 @@ use fb_core_gpu::device::{
     Ring, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
-use fb_recipes::identity;
-
 use fb_recipes::einsum::{Block, contract, most_bytes, permute};
+use fb_recipes::identity;
+pub use run::{densities, finish};
 
 /// The closed-shell DF-CCSD gradient's density phase, cut from the device
 /// bytes its caller grants: the ladder family's virtual block width and

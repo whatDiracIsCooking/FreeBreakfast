@@ -42,16 +42,15 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
-
-use crate::common;
-
 use common::fd;
 use common::nevpt2_cubic::point::{self, Case, Point, WATER};
 use common::nevpt2_cubic::responses::{self, Dense, Solved};
 use common::nevpt2_cubic::{self, Manifest, b};
 use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
+use serde_json::{Value, json};
+
+use crate::common;
 
 /// The set, its files' prefix: the water's set is `responses`, its point's
 /// `point`.

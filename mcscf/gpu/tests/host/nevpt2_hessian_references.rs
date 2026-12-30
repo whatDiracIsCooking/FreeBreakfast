@@ -4,9 +4,9 @@
 //! with its recorded bar, against the cases' table in `tests/data/README.md`.
 //! The host alone; the bytes are `tests/pytest/test_nevpt2_gradient_reference.py`'s.
 
-use crate::common;
-
 use common::nevpt2_hessian::{CASES, Quantity, Scheme, read};
+
+use crate::common;
 
 /// A case's atom count, CAS (electrons, orbitals), the weights' count, and
 /// the Hessians it records.

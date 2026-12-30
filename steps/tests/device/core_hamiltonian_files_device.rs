@@ -16,14 +16,13 @@
 //! This is its family's representative, the case of a loaded H, so it is
 //! no slow case (`docs/testing.md`, "Slow cases").
 
-use crate::common;
-
+use common::ENERGY_BAR;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{CoreHamiltonianStep, Run, ScfStep};
 
-use common::ENERGY_BAR;
-use fb_core::testing::bits;
+use crate::common;
 
 /// Water's chain to the SCF under the NaN fill, `[core_hamiltonian]` last.
 const TEXT: &str = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[scf]\n\

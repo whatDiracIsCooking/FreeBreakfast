@@ -34,11 +34,13 @@
 //! so it is held key by key, not byte for byte. Nothing reads the cubic,
 //! so its round trip is its whole test.
 
-use crate::common;
 use std::marker::PhantomData;
 
+use common::max_abs_difference;
 use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Step};
 use fb_steps::{
@@ -47,9 +49,7 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use common::max_abs_difference;
-use fb_core::primitives::max_abs;
-use fb_core::testing::bits;
+use crate::common;
 
 /// The bar of one run's cubic against another's, of its largest element:
 /// `hessian_files_device.rs`'s `SAME_BAR` for the Hessian.

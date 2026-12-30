@@ -10,17 +10,17 @@
 //! Slow: `the_qd_doublet_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point`
 //! is its fast representative.
 
+use common::fd;
+use common::nevpt2_cubic::qd::b::in_plane;
+use common::nevpt2_cubic::qd::point::Point;
+use common::nevpt2_water::Contraction;
+
 use crate::common;
 use crate::common::nevpt2_cubic::straight::SEEDS;
 use crate::nevpt2_cubic_qd_unequal_couplings_device::{
     Over, generate_over, the_couplings_are_the_numerators_over,
     the_ladders_hold_and_the_guard_fails_on_a_changed_point_over,
 };
-
-use common::fd;
-use common::nevpt2_cubic::qd::b::in_plane;
-use common::nevpt2_cubic::qd::point::Point;
-use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix: the set is `qd_doublet_couplings`, its point's
 /// `qd_doublet_point`.

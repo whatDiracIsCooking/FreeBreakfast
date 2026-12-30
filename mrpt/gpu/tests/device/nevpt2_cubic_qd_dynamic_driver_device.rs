@@ -28,26 +28,25 @@
 
 use std::time::Instant;
 
+use common::nevpt2_cubic::qd::body::{
+    COLUMNS, CONTROL, DYNAMIC_NAMES, EIGENVALUE, REFERENCE, k3_at,
+};
+use common::nevpt2_cubic::qd::body_functional::contract;
+use common::nevpt2_cubic::qd::body_probe::{self, Rates};
+use common::nevpt2_cubic::qd::couplings::unit;
+use common::nevpt2_cubic::qd::dynamic_side::dynamic_side;
+use common::nevpt2_cubic::qd::point::Point;
+use common::nevpt2_cubic::qd::straight::directions;
+use common::nevpt2_cubic::qd::total;
+use common::nevpt2_cubic::qd::total::{ROWS, energies_bar};
+use common::nevpt2_cubic::straight::PAIRS;
+use common::nevpt2_cubic::total::Reference;
+use common::nevpt2_cubic::{Manifest, read_in};
 use fb_mrpt::nevpt2::cubic::accumulate;
 
 use crate::common;
 use crate::nevpt2_cubic_qd_response_device::{Got, TAU, check_responses, run};
 use crate::nevpt2_cubic_qd_solve_device::worst;
-use common::nevpt2_cubic::qd::body::{
-    COLUMNS, CONTROL, DYNAMIC_NAMES, EIGENVALUE, REFERENCE, k3_at,
-};
-use common::nevpt2_cubic::qd::body_functional::contract;
-use common::nevpt2_cubic::qd::couplings::unit;
-use common::nevpt2_cubic::qd::dynamic_side::dynamic_side;
-use common::nevpt2_cubic::qd::straight::directions;
-use common::nevpt2_cubic::qd::total::{ROWS, energies_bar};
-
-use common::nevpt2_cubic::qd::body_probe::{self, Rates};
-use common::nevpt2_cubic::qd::point::Point;
-use common::nevpt2_cubic::qd::total;
-use common::nevpt2_cubic::straight::PAIRS;
-use common::nevpt2_cubic::total::Reference;
-use common::nevpt2_cubic::{Manifest, read_in};
 
 /// The point's fixtures.
 const AT: &str = "qd_dynamic";

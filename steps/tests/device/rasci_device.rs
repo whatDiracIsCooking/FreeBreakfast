@@ -11,14 +11,13 @@
 //! Every run is NaN-filled and under the allocation record
 //! (`tests/common`), about a second on an RTX A6000.
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
+use common::max_abs_difference;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, RasciStep, RasscfStep, run};
 
-use common::max_abs_difference;
+use crate::common;
 
 /// The roots against the reference's, hartree: the CASCI's bar, first
 /// order in the run's own SCF's error (`docs/rasscf.md`, "The bars").

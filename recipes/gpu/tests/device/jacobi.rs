@@ -1,11 +1,11 @@
 //! `fb_recipes::jacobi` on GPU 0 (tier 4): the eigenpairs of a symmetric
 //! matrix against Jacobi's rounding bound.
 
-use crate::common;
-
 use common::{device, gpu0, host, ledger};
 use fb_core::testing::Seeded;
 use fb_recipes::{JACOBI_MAX_ORDER, jacobi};
+
+use crate::common;
 
 /// `jacobi`'s eigenpairs of a symmetric matrix with entries of order one,
 /// at orders 1, 24 and the kernel's largest, against Jacobi's rounding

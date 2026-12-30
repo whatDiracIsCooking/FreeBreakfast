@@ -27,15 +27,14 @@
     reason = "a test's host data, outside any step's body"
 )]
 
-use crate::common;
-
+use common::ENERGY_BAR;
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals::conventional::Slab;
 use fb_steps::{Eri, EriStep, Run, ScfStep};
 
-use common::ENERGY_BAR;
-use fb_core::primitives::triangle_len;
+use crate::common;
 
 /// Water's chain to the SCF under the NaN fill, `[eri]` last with
 /// `keys`.

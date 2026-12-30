@@ -32,15 +32,13 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use common::nevpt2_cubic::qd::point::Point;
+use common::{fd, kappa_of, rotated};
 use fb_ci::strings::StringSet;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::nevpt2::cubic::cas_parts;
 
 use crate::common;
-
-use common::fd;
-use common::nevpt2_cubic::qd::point::Point;
-use common::{kappa_of, rotated};
 
 /// The roots' seeded share, and its seed (one a root past it).
 const MIX: f64 = 0.3;

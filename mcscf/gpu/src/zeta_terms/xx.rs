@@ -79,9 +79,8 @@ use fb_recipes::LinearOperator;
 
 use crate::fock::{self, Matrices};
 use crate::hessian::{self, Hessian};
-use crate::nac;
 use crate::orbital_pairs::Pairs;
-use crate::{OP_N, OP_T, as_i32, home};
+use crate::{OP_N, OP_T, as_i32, home, nac};
 
 /// The GPU the share runs on past the manager's passes.
 const GPU0: usize = 0;

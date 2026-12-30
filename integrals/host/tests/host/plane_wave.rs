@@ -18,8 +18,6 @@
 //! few off every axis reach every term). **The thread count** changes no
 //! bit.
 
-use crate::common;
-
 use common::{BAR, basis, data, geometry, same_bits_on_one_and_eight_threads};
 use fb_basis::BasisSet;
 use fb_core::constants::BOHR_PER_ANGSTROM;
@@ -28,6 +26,8 @@ use fb_core::testing::max_abs_diff;
 use fb_integrals_host::plane_wave::{plane_wave, plane_wave_into, plane_wave_via_cartesian};
 use fb_integrals_host::r_moment::{components, moment_into};
 use fb_integrals_host::s_overlap::overlap;
+
+use crate::common;
 
 const DIR: &str = "plane_wave";
 

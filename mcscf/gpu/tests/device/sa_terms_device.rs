@@ -68,6 +68,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::{pyscf_rows, singlet};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -100,7 +101,6 @@ use fb_mcscf::third_derivative::{self, Rotations, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::common;
-use common::{pyscf_rows, singlet};
 
 /// L_xλ λ^y against `lxl_lambda`, hartree/bohr² absolute.
 const BAR: f64 = 1e-7;

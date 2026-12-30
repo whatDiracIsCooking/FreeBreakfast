@@ -39,8 +39,6 @@
 //! M^(e − 1_k)`, the overlap where `e − 1_k` is zero, within 1e-12 of `max
 //! |G|`. **The thread count** changes no bit.
 
-use crate::common;
-
 use std::collections::BTreeMap;
 
 use common::{BAR, basis, data, displaced, fd, molecule, same_bits_on_one_and_eight_threads};
@@ -50,6 +48,8 @@ use fb_core::primitives::{lower_index, max_abs};
 use fb_integrals_host::r_moment::{MAX_ORDER, components, moment_into};
 use fb_integrals_host::r_moment_gradient::moment_gradient;
 use fb_integrals_host::s_overlap::overlap;
+
+use crate::common;
 
 /// The references' origin, bohr: `data/r_moment/reference.py`'s `ORIGIN`.
 const ORIGIN: [f64; 3] = [0.7, -0.4, 0.25];

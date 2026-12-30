@@ -33,13 +33,14 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
+use fb_core::testing::max_abs_diff;
+
 use crate::common::fd;
 use crate::nevpt2_qd_pc_cubic_product_device::{Ask, Eval, evaluate, qd_pc_point};
 use crate::nevpt2_qd_sc_cubic_product_device::{WEIGHTS, line};
 use crate::nevpt2_sc_cubic_product_device::{BAR, GUARD, NAMES, key};
-use fb_core::primitives::max_abs;
-use fb_core::stencil::FIRST_5;
-use fb_core::testing::max_abs_diff;
 
 const TEST: &str = "nevpt2_qd_pc_cubic_weight_device";
 /// Check (a)'s step, `nevpt2_qd_pc_cubic_product_device`'s 2⁻¹⁵ (the kept

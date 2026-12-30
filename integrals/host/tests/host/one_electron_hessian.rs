@@ -36,8 +36,6 @@
 //! bit, by construction, and V's to the rounding of the two triangles'
 //! sums.
 
-use crate::common;
-
 use std::collections::BTreeMap;
 
 use common::{displaced, fd, random_symmetric, same_bits_on_one_and_eight_threads, skew_water};
@@ -52,6 +50,8 @@ use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
 use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
+
+use crate::common;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;

@@ -63,11 +63,10 @@ use fb_integrals_host::pool::HostPool;
 
 use crate::cubic::explicit;
 use crate::cubic::exyz::{self, Connection};
-use crate::derivative;
 use crate::df_hessian::FirstDerivatives;
 use crate::exy::occupied_rdms;
 use crate::gradient::{self, whole};
-use crate::{OP_N, OP_T, as_i32, home};
+use crate::{OP_N, OP_T, as_i32, derivative, home};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;

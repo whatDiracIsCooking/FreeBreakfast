@@ -28,15 +28,15 @@ use fb_core_gpu::device::{
     DeviceSlice, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut, part, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mcscf::zvector::{BlockTenants, Lambda};
 
 use super::super::adjoint::{Functional, put, read};
 use super::super::hessian_tangents::Degenerate;
 use super::super::zc;
 use super::source::Source;
 use super::zc_response::zc_response;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::zvector::{BlockTenants, Lambda};
 
 /// What [`solve`] returns, each a coordinate's column after another.
 #[derive(Clone, Debug, PartialEq)]

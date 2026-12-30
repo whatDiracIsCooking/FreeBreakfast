@@ -51,6 +51,10 @@
 
 use std::collections::BTreeMap;
 
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Moved, Multipliers, Run, Shared, TOLERANCE, Terms,
+};
+use common::{fd, rotated, singlet};
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core::stencil::FIRST_5;
@@ -63,11 +67,6 @@ use fb_mrpt::nevpt2::lagrangian::Spans;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_water::{
-    self as water, Cas, Contraction, EriS, Moved, Multipliers, Run, Shared, TOLERANCE, Terms,
-};
-use common::{fd, rotated, singlet};
 
 const TEST: &str = "nevpt2_lagrangian_stationarity_device";
 /// The step and the directions' seeds the reference was taken at: the

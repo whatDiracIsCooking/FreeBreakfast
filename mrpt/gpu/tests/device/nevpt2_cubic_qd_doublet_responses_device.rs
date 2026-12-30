@@ -23,6 +23,12 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_cubic::qd::b::cross_irrep;
+use common::nevpt2_cubic::qd::point::Point;
+use common::nevpt2_cubic::qd::{lx, responses};
+use common::nevpt2_cubic::{self, Manifest};
+use fb_core::primitives::max_abs;
 use serde_json::{Value, json};
 
 use crate::common;
@@ -31,14 +37,6 @@ use crate::nevpt2_cubic_responses_device::{
     DIRECTIONS, T, WEIGHTS, committed, directions, first_line, guarded, numbers, read, residuals,
     symmetry, visibility,
 };
-
-use common::fd;
-use common::nevpt2_cubic::qd::b::cross_irrep;
-use common::nevpt2_cubic::qd::lx;
-use common::nevpt2_cubic::qd::point::Point;
-use common::nevpt2_cubic::qd::responses;
-use common::nevpt2_cubic::{self, Manifest};
-use fb_core::primitives::max_abs;
 
 /// The set's files' prefix: the set is `qd_doublet_responses`, its
 /// point's `qd_doublet_point`.

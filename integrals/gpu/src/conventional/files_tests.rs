@@ -43,7 +43,8 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
-use fb_core::primitives::max_abs;
+use fb_core::primitives::{lower_index as pidx, max_abs};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
@@ -55,8 +56,6 @@ use fb_core_gpu::testing;
 
 use super::{ConventionalManager, Slab};
 use crate::df_eri::{Density, EriDims, GPU0, JkSum};
-use fb_core::primitives::lower_index as pidx;
-use fb_core::testing::fast_tests;
 
 /// The ring's depth.
 const DEPTH: usize = 2;

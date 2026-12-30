@@ -62,8 +62,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common::fd;
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -72,8 +70,7 @@ use fb_basis::molecule::Molecule;
 use fb_core::dense::matmul;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::unpack_lower;
-use fb_core::testing::Seeded;
-use fb_core::testing::fast_tests;
+use fb_core::testing::{Seeded, fast_tests};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part};
@@ -88,6 +85,8 @@ use fb_integrals_host::df_metric_hessian::{
     metric_derivative_into, metric_first_into, metric_first_len, metric_hessian,
 };
 use fb_integrals_host::pool::HostPool;
+
+use crate::common::fd;
 
 /// The difference's step and the third difference's, bohr.
 const H: f64 = 1e-4;

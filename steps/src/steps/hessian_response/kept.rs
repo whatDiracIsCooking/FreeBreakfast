@@ -20,6 +20,7 @@
 //! solves each block's CPHF through them.
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, part_mut};
 use fb_core_gpu::flow::Held;
@@ -33,7 +34,6 @@ use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::hessian::pieces::{Localizing, localize};
 use crate::steps::scf::ScfOutput;
-use fb_core::primitives::triangle_len;
 
 /// `[scf.response] kept_pair_threshold`, τ, where it is set.
 pub(crate) fn threshold(shared: &Shared) -> Option<f64> {

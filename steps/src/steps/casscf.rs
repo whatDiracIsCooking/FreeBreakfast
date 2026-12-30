@@ -31,12 +31,15 @@ mod tenants;
 
 use std::path::PathBuf;
 
+use body::{compute, demands, mem_budget};
 use fb_ci::strings::{Space as CiSpace, StringSet};
-use fb_core::error_handling::Result;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::ras;
+use options::{CI, CasscfStart, ORBITAL_ENERGIES, ORBITALS, RDM1, RECORD, dim};
+pub use rasscf::RasscfStep;
+use record::{record, report, set_record};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -46,10 +49,6 @@ use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::selection::Space;
 use crate::steps::{Entry, StepKind};
-use body::{compute, demands, mem_budget};
-use options::{CI, CasscfStart, ORBITAL_ENERGIES, ORBITALS, RDM1, RECORD, dim};
-pub use rasscf::RasscfStep;
-use record::{record, report, set_record};
 
 /// The state-averaged DF-CASSCF (`[casscf]`), the run's method: `casscf`,
 /// after the SCF, RHF or ROHF, an all-GPU step that reaches the other GPUs

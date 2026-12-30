@@ -34,13 +34,13 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, Run, run};
+
+use crate::common;
 
 /// The gradient's and the energy's bar, and the coupling's numerator's
 /// (the module's "The bars").

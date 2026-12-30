@@ -44,9 +44,6 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use serde_json::{Value, json};
-
-use crate::common;
 use common::fd;
 use common::nevpt2_cubic::qd::body_functional::{contract, probe, stacks};
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
@@ -57,6 +54,9 @@ use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{self, Manifest, read_in};
 use common::nevpt2_water::Contraction;
+use serde_json::{Value, json};
+
+use crate::common;
 
 /// The set, the rows' set and the point's prefix.
 const SET: &str = "qd_unequal_invariant_n";

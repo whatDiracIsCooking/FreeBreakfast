@@ -10,9 +10,10 @@
 //! allocation's padding and the case passes, which is why only the
 //! weekly's self-check selects it.
 
-use fb_recipes::{FB_LAUNCH_SUCCESS, fb_cast_f32_f64};
 use std::ffi::c_void;
 use std::ptr::null_mut;
+
+use fb_recipes::{FB_LAUNCH_SUCCESS, fb_cast_f32_f64};
 use wwr_sys::wwr_status::WWR_STATUS_SUCCESS;
 
 /// The elements the cast is told to write.

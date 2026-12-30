@@ -63,13 +63,13 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-
-use super::super::adjoint::{put, read};
-use super::z_share::ZShare;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::third_derivative::{Rotations, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
+
+use super::super::adjoint::{put, read};
+use super::z_share::ZShare;
 
 /// Returns the `(device, host)` doubles [`qd_z_share`] takes over `k`
 /// coordinates at `(n_mo, n_core, n_act)` orbitals and `n_roots` roots

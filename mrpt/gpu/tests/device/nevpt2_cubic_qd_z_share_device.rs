@@ -25,6 +25,12 @@
 
 use std::sync::Mutex;
 
+use common::nevpt2_cubic::b::inactive_pairs;
+use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
+use common::nevpt2_cubic::qd::{b_shares, lx};
+use common::pass::upload;
+use common::reference_point::GAUGE;
+use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
@@ -35,15 +41,7 @@ use fb_mcscf::third_derivative::{Rotations, Spans, ThirdDerivative};
 use fb_mrpt::nevpt2::cubic_response::qd_z_share::{qd_z_share, qd_z_share_scratch};
 use fb_mrpt::nevpt2::cubic_response::z_share::ZShare;
 
-use crate::common;
-use crate::nevpt2_cubic_qd_unequal_b_shares_device as unequal;
-
-use common::nevpt2_cubic::b::inactive_pairs;
-use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
-use common::nevpt2_cubic::qd::{b_shares, lx};
-use common::pass::upload;
-use common::reference_point::GAUGE;
-use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
+use crate::{common, nevpt2_cubic_qd_unequal_b_shares_device as unequal};
 
 /// What the probe takes from the point, on the host: C₀, the roots and
 /// weights, each contraction's λ = (Z, {z_r}), the coordinates' integral

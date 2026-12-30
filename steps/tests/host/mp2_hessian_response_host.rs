@@ -11,8 +11,6 @@
 //!   `hessian_response` keeps no whole stacks: `InvalidConfig` naming
 //!   `"mp2_hessian"`.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
@@ -22,6 +20,8 @@ use fb_steps::{
     Mp2HessianResponseStep, Mp2LagrangianStep, Mp2PairsStep, Mp2ResponseStep, Mp2Step,
     OrthogonalizerStep, OverlapStep, ScfStep,
 };
+
+use crate::common;
 
 /// Water's config in cc-pVDZ / cc-pVDZ-JKFIT under `[mp2]` with `[hessian]`, `tables` after `[scf]`.
 fn config(tables: &str) -> Config {

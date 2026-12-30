@@ -36,8 +36,6 @@
     reason = "a test's own configs, outside any step's body"
 )]
 
-use crate::common;
-
 use fb_core::primitives::max_abs;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
@@ -45,6 +43,8 @@ use fb_steps::{
     Mp2HessianResponseStep,
 };
 use serde_json::Value;
+
+use crate::common;
 
 /// The response part against the dense script's, of its largest element.
 const PART_BAR: f64 = 1e-9;

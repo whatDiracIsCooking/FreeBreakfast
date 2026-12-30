@@ -37,9 +37,10 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-
+use common::max_abs_difference;
 use fb_basis::molecule::nuclear_repulsion_cubic;
+use fb_core::dense::matmul;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, StepTime};
 use fb_integrals_host::s_overlap_cubic::overlap_cubic;
@@ -52,9 +53,7 @@ use fb_steps::{
     ScfStep,
 };
 
-use common::max_abs_difference;
-use fb_core::dense::matmul;
-use fb_core::primitives::max_abs;
+use crate::common;
 
 /// E2 against the difference, and the batched store against the whole,
 /// of each term's largest element.

@@ -32,8 +32,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::fock::{self, Matrices};
-use crate::gradient::{self, MoAdjoint};
 use fb_basis::molecule::nuclear_repulsion_gradient;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
@@ -45,6 +43,8 @@ use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager, GradientInto};
 
 use super::water::{SaPoint, Shared};
+use crate::fock::{self, Matrices};
+use crate::gradient::{self, MoAdjoint};
 
 /// The functional one pass differentiates.
 #[derive(Clone, Copy)]

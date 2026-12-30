@@ -41,13 +41,13 @@
 //! The CASSCF is converged once, by the first pair's run, held to the
 //! reference's roots at 1e-7 hartree, and loaded by every other.
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, Nac, Nevpt2, Nevpt2ResponseStep, ScfStep, run};
+
+use crate::common;
 
 /// A compared value's least bar (the module's "The bars").
 const BAR: f64 = 1e-6;

@@ -41,11 +41,10 @@
 //! is slow (`docs/testing.md`, "Slow cases") past its dry budgets; the
 //! generator, `writes_the_difference_references`, is seven energy chains.
 
-use crate::common;
-use crate::qd_nevpt2_term_p_device as term_p;
-
 use std::path::Path;
 
+use common::fd;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan};
 use fb_steps::{
@@ -53,10 +52,9 @@ use fb_steps::{
     Nevpt2EigenvectorResponseStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, ScfStep,
     run,
 };
-
-use common::fd;
-use fb_core::testing::fast_tests;
 use term_p::{GUARD, STATE};
+
+use crate::{common, qd_nevpt2_term_p_device as term_p};
 
 const TEST: &str = "qd_nevpt2_dw_term_p_device";
 /// The step the reference was taken at, h = 2⁻¹¹ bohr; no random Γ and

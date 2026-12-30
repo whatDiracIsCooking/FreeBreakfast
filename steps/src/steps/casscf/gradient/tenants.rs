@@ -7,18 +7,14 @@
 use fb_basis::BasisSet;
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
-use fb_ci::strings::StringSet;
+use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span};
-use fb_mcscf::fock;
-use fb_mcscf::gradient;
+use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 use fb_mcscf::hessian::{self, host_len};
-use fb_mcscf::nac;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
-use fb_mcscf::zvector;
-
-use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
+use fb_mcscf::{fock, gradient, nac, zvector};
 
 use super::dynamic::{self, Solves};
 use crate::bus::{Dims, Shared};
@@ -26,7 +22,6 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::options::ResponseSolve;
 use crate::steps::eri::EriStep;
 use crate::steps::selection::Space;
-use fb_ci::strings::StringSpans;
 
 /// The step's scratch on gpu0, one layout for `mem_budget`'s declaration
 /// and the body's carving: [`gradient::Spans`]' first (a state average's

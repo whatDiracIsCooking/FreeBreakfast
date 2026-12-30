@@ -38,15 +38,14 @@
 //! representatives, so they are no slow cases (`docs/testing.md`, "Slow
 //! cases").
 
-use crate::common;
-
+use common::{ENERGY_BAR, max_abs_difference};
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, GuessStep, OverlapStep, ScfStep, run};
 
-use common::{ENERGY_BAR, max_abs_difference};
-use fb_core::primitives::max_abs;
-use fb_core::testing::bits;
+use crate::common;
 
 /// D's bar, relative to its largest element: `rohf_device.rs`'s.
 const DENSITY_BAR: f64 = 1e-12;

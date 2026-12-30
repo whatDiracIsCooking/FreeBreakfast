@@ -75,6 +75,8 @@
 
 mod oracles;
 
+use std::path::{Path, PathBuf};
+
 use fb_ci::rdm::{
     Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3,
     trans_rdm3_adjoint, trans_rdm3_f3, trans_rdm3_f3_adjoint,
@@ -88,7 +90,6 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
 use oracles::space::{LOWER_SPACES, RAS_SPACES, Ras, RasSpec};
 use oracles::{host_rdm3, host_trans_rdm1, host_trans_rdm3};
-use std::path::{Path, PathBuf};
 
 /// A random unit vector of `dim`.
 fn unit(dim: usize, rng: &mut Seeded) -> Vec<f64> {

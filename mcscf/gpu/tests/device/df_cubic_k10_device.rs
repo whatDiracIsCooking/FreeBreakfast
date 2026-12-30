@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use common::pyscf_rows;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
@@ -50,7 +51,6 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::df_cubic::{K10Inputs, K10Spans, k0, k1, k10_least};
 
 use crate::common;
-use common::pyscf_rows;
 
 /// The ring of the manager's passes.
 const RING: usize = 2;

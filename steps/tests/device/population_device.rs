@@ -30,13 +30,13 @@
 //! `population.json`'s, serde_json writing each double in its shortest
 //! round-trip form and reading it back exactly, so bitwise.
 
-use crate::common;
-
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{PopulationStep, run};
 use serde_json::Value;
+
+use crate::common;
 
 /// The C++ step's bar on the IAO charges.
 const CHARGE_BAR: f64 = 1e-7;

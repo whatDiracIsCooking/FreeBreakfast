@@ -101,6 +101,7 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, PartMut, part,
     part_mut, split_at_mut,
@@ -108,8 +109,6 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::divide_t1;
 use fb_recipes::einsum::{Block, permute};
-
-use fb_core::error_handling::{Error, Result, Status};
 
 use super::adjoint::{put, read};
 use super::sc::{

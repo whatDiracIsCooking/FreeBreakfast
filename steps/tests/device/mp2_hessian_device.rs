@@ -92,7 +92,6 @@
     reason = "a test's own configs, outside any step's body"
 )]
 
-use crate::common;
 use std::marker::PhantomData;
 
 use fb_core::error_handling::ErrorKind;
@@ -105,6 +104,8 @@ use fb_steps::{
     Mp2HessianAmplitudesStep, Mp2HessianResponseStep, Mp2Step, Run, ScfStep,
 };
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on an element against the Richardson reference,
 /// hartree/bohr².

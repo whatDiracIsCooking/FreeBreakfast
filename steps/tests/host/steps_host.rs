@@ -31,13 +31,13 @@
 //! store; each loading MP2 step naming the file an empty `input` lacks,
 //! and a loaded `mp2_response` under `"mp2_hessian"`.
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use fb_basis::{Shell, ShellStamp};
 use fb_core::error_handling::{ErrorKind, Result, Status};
+use fb_core::primitives::triangle_len;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{
     Backing, Budget, Cap, Caps, Kind, Layout, Lease, Ledger, RECORD_THRESHOLD,
 };
@@ -45,15 +45,14 @@ use fb_core_gpu::device::HANDLE_WORKSPACE_BYTES;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-
-use fb_core::primitives::triangle_len;
-use fb_core::testing::fast_tests;
 use fb_stamps::accd::coulomb_distance;
 use fb_steps::{
     CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, Densities, DfHessian, EriManager, EriStep, Gradient,
     GuessStep, Hessian, HessianResponseStep, HessianShellStep, MainBus, MetricStep,
     OneElectronGradient, OneElectronHessian, OrthogonalizerStep, OverlapStep, Scf, ScfStep, plan,
 };
+
+use crate::common;
 
 const ALIGN: u64 = 256;
 

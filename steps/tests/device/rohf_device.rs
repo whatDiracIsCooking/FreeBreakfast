@@ -32,14 +32,13 @@
 //! that reads scratch before writing it, or allocates on the plain heap,
 //! fails here. One run each, well under a second on an RTX 3080.
 
-use crate::common;
-
+use common::{ENERGY_BAR, max_abs_difference};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{EriStep, ScfStep, ScfTable, run};
 
-use common::{ENERGY_BAR, max_abs_difference};
-use fb_core::primitives::max_abs;
+use crate::common;
 
 /// The orbital energy bar, hartree.
 const EPSILON_BAR: f64 = 1e-6;

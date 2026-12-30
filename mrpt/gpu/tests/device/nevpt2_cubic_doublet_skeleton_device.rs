@@ -51,12 +51,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
-
-use crate::common;
-use fb_core::testing::fd::extrapolated;
-
-use crate::nevpt2_cubic_third_device::across_irreps;
 use common::fd;
 use common::nevpt2_cubic::point::{DOUBLET, Point};
 use common::nevpt2_cubic::skeleton::{ARRAYS, Functionals, Grid, Ladder, RUNGS};
@@ -64,6 +58,11 @@ use common::nevpt2_cubic::straight::directions;
 use common::nevpt2_cubic::total::{self, in_plane};
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::Contraction;
+use fb_core::testing::fd::extrapolated;
+use serde_json::{Value, json};
+
+use crate::common;
+use crate::nevpt2_cubic_third_device::across_irreps;
 
 /// The set.
 const SET: &str = "doublet_skeleton";

@@ -26,6 +26,8 @@
 //! the cos and sinc diagonals, Lipschitz in θ² with constants under one,
 //! carry over to `exp(κ)`: `exp(κ)ᵀ exp(κ)` is the identity to it.
 
+use std::ops::DerefMut;
+
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{fits_i32, le};
@@ -33,7 +35,6 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Pending, part, split_at_mut,
 };
 use fb_core_gpu::turn_read;
-use std::ops::DerefMut;
 
 use crate::{OP_N, OP_T, RIGHT, as_i32};
 

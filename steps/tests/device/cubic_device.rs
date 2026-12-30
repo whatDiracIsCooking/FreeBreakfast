@@ -101,13 +101,19 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-use std::marker::PhantomData;
-
 use std::f64::consts::SQRT_2;
+use std::marker::PhantomData;
 use std::path::Path;
 
+use common::centres::{centres, gamma, seeded_factors};
+use common::dimer::{
+    REDUCED_EXPONENT, TIGHT_COMMUTATOR, at_defaults, column_sensitivities, largest_distance,
+    orbital_hessian_bounds, stretched_dimer,
+};
+use common::max_abs_difference;
 use fb_basis::{BasisSet, SolidHarmonics};
+use fb_core::primitives::max_abs;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
@@ -116,14 +122,7 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use common::centres::{centres, gamma, seeded_factors};
-use common::dimer::{
-    REDUCED_EXPONENT, TIGHT_COMMUTATOR, at_defaults, column_sensitivities, largest_distance,
-    orbital_hessian_bounds, stretched_dimer,
-};
-use common::max_abs_difference;
-use fb_core::primitives::max_abs;
-use fb_core::testing::fast_tests;
+use crate::common;
 
 /// The run's tolerances over the reference's: the generator's `TIGHT`.
 const TIGHT: f64 = 30.0;

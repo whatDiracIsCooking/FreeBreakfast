@@ -7,16 +7,15 @@
 mod blas;
 mod solver;
 
-pub use blas::Blas;
-pub use solver::syevd_lwork;
-
 use std::ffi::c_void;
 use std::panic::Location;
 use std::sync::Mutex;
 
+pub use blas::Blas;
 use contracts::requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status, check_or_abort};
+pub use solver::syevd_lwork;
 use wwr_sys::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_handle, wwr_blas_operation,
     wwr_blas_side_mode, wwr_blas_status, wwr_solver_handle, wwr_solver_status,

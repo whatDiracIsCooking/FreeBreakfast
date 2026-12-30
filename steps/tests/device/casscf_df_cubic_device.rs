@@ -22,22 +22,21 @@
     reason = "a test's own configs, plans and host checks, outside any step's body; the harness waits"
 )]
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use fb_core::error_handling::Result;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
-
-use fb_core::primitives::max_abs;
 use fb_steps::{
     Casscf, CasscfStep, Config, CoreHamiltonianStep, DfCubic, DfHessian, EriStep, GuessStep,
     HessianShellStep, MainBus, MetricStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
+
+use crate::common;
 
 /// The harness's case.
 const CASE: &str = "h2o_631g";

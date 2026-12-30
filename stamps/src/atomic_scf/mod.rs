@@ -11,11 +11,10 @@ mod one_electron;
 mod radial;
 pub(crate) mod svd;
 
-use fb_basis::Shell;
-use fb_core::error_handling::{Error, Result};
-
 use angular_block::{angular_blocks, angular_density};
 use diis::AtomicDiis;
+use fb_basis::Shell;
+use fb_core::error_handling::{Error, Result};
 use gemm::gemm_nn;
 use integrals::atomic_integrals;
 use radial::TwoElectron;

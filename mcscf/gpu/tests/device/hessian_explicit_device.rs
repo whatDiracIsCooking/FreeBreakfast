@@ -29,6 +29,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::pyscf_rows;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
@@ -51,7 +52,6 @@ use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessia
 use fb_mcscf::hessian_explicit::{self, Pieces, Spans};
 
 use crate::common;
-use common::pyscf_rows;
 
 /// The pieces against the fixture, relative to each one's largest element.
 const FIXTURE_BAR: f64 = 1e-9;

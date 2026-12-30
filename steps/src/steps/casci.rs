@@ -29,6 +29,9 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::ras;
+pub use options::KeepReference;
+use options::{CasciStart, RDM1, RECORD, record, report, set_record};
+pub use rasci::RasciStep;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -37,9 +40,6 @@ use crate::steps::eri::EriStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::selection::Space;
 use crate::steps::{Entry, StepKind};
-pub use options::KeepReference;
-use options::{CasciStart, RDM1, RECORD, record, report, set_record};
-pub use rasci::RasciStep;
 
 /// Runs the CASCI (`[casci]`), the run's method, after the SCF, RHF or ROHF.
 ///

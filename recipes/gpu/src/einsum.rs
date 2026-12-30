@@ -37,7 +37,8 @@
 mod block;
 mod contraction;
 
-pub use crate::bindings::FB_RECIPES_PERMUTE_MAX_RANK;
-pub use crate::launch::einsum::permute;
 pub use block::Block;
 pub use contraction::{contract, contract_bytes, most_bytes};
+
+pub use crate::bindings::FB_RECIPES_PERMUTE_MAX_RANK;
+pub use crate::launch::einsum::permute;

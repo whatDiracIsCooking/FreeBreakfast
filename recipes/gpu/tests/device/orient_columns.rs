@@ -3,13 +3,13 @@
 //! symmetry-blocked matrix whose symmetry zeros carry round-off, where
 //! syevd's own signs follow that round-off.
 
-use crate::common;
-
 use std::collections::BTreeSet;
 
 use common::{device, gpu0, host, ledger};
 use fb_core::testing::Seeded;
 use fb_recipes::orient_columns;
+
+use crate::common;
 
 /// The tie window `orient_columns` documents, relative to a column's
 /// largest magnitude.

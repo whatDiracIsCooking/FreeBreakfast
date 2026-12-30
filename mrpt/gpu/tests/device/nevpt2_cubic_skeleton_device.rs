@@ -51,17 +51,16 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
-
-use crate::common;
-use fb_core::testing::fd::extrapolated;
-
 use common::fd;
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::skeleton::{Functionals, Grid, Ladder, RUNGS};
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
+use fb_core::testing::fd::extrapolated;
+use serde_json::{Value, json};
+
+use crate::common;
 
 /// The set.
 const SET: &str = "skeleton";

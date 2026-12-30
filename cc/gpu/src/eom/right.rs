@@ -26,10 +26,9 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, contract, permute};
 
 use crate::ccsd::Vv;
-use crate::ccsd::residual::scratch;
-
 #[cfg(doc)]
 use crate::ccsd::residual::ResidualPhase;
+use crate::ccsd::residual::scratch;
 
 /// Holds the cut of the right phase of an EOM-CCSD right sigma on one GPU.
 ///

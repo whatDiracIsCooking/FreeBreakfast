@@ -20,11 +20,11 @@
 //! - An `[eri] mem_per_gpu` a byte under the plan's least, `Unsupported`
 //!   naming the key, on a dry budget, before the SCF runs.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, Run, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ over cc-pVDZ-JKFIT, `eri` the `[eri]` table's further
 /// keys, its CAS(4,4) with `casscf` further keys, then `tables`.

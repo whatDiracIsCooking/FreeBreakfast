@@ -71,9 +71,6 @@
 //! and one third derivative through l = 8, about 7 s in the nightly's
 //! debug build.
 
-use crate::common;
-use fb_core::testing::fast_tests;
-
 use std::collections::BTreeMap;
 
 use common::{
@@ -82,8 +79,11 @@ use common::{
 use fb_basis::molecule::Molecule;
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::primitives::max_abs;
+use fb_core::testing::fast_tests;
 use fb_integrals_host::df_metric_cubic::metric_cubic;
 use fb_integrals_host::df_metric_hessian::{metric_hessian, metric_second_into};
+
+use crate::common;
 
 /// The step of the central difference, bohr.
 const H: f64 = 4e-4;

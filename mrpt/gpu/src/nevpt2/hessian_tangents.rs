@@ -129,18 +129,18 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, blas_extent, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
-
-use super::adjoint::{Field, Functional, read};
-use super::tangent::{builders_tangent, qd_builders_tangent, qd_outputs_len};
-use super::zc::{GAP_FLOOR, ZERO_SOURCE};
-use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::root_rotation::{GAP_FLOOR as ROOT_GAP_FLOOR, MAX_ROTATION};
 use fb_mcscf::zvector::rotating_pairs;
+
+use super::adjoint::{Field, Functional, read};
+use super::tangent::{builders_tangent, qd_builders_tangent, qd_outputs_len};
+use super::zc::{GAP_FLOOR, ZERO_SOURCE};
 
 /// The largest off-diagonal |f_pq| over the core or the virtuals of
 /// orbitals still canonical; a canonicalized CASSCF's sits at round-off.

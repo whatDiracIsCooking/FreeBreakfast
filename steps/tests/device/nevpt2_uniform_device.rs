@@ -34,13 +34,13 @@
 //!   arithmetic over another slice of the same loaded orbitals, apart by
 //!   rounding at a class energy of 0.1 hartree.
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, Nevpt2Step, Perturbers, run};
+
+use crate::common;
 
 /// The equal-weight SA-3's run directory.
 const FIXTURE: &str = "h2co_skew_ccpvdz_sa3";

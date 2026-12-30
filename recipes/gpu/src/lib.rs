@@ -71,6 +71,7 @@ mod transpose;
 
 pub use bindings::*;
 pub use congruence::{congruence, congruence_strided};
+use fb_kernel_abi::Backend;
 pub use launch::denominators::{divide_t1, divide_t2};
 pub use launch::{
     Axpby, CHOLESKY_TILE, Cast, JACOBI_MAX_ORDER, axpby, axpy, cast, cholesky, column_dots, dot,
@@ -79,8 +80,6 @@ pub use launch::{
 };
 pub use operator::LinearOperator;
 pub use transpose::{Parity, symmetrize, symmetrize_in_place, transpose};
-
-use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_recipes_kernels.so` this process loaded is the one
 /// these bindings describe.

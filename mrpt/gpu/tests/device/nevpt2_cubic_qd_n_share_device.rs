@@ -28,6 +28,13 @@
     reason = "a test's own buffers and host arrays; it reads its results back"
 )]
 
+use common::nevpt2_cubic::b::inactive_pairs;
+use common::nevpt2_cubic::point::PC_FLOOR;
+use common::nevpt2_cubic::qd::card::{Card, at_point, functional};
+use common::nevpt2_cubic::qd::point::{Point, Qd};
+use common::nevpt2_cubic::qd::{b_shares, lx};
+use common::nevpt2_water::{BATCH, Contraction};
+use common::qd_point::ledger;
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::Result;
 use fb_core_gpu::device::{GpuResources, part, part_mut};
@@ -45,15 +52,6 @@ use fb_mrpt::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint, zc};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::SET;
-
-use common::nevpt2_cubic::b::inactive_pairs;
-use common::nevpt2_cubic::point::PC_FLOOR;
-use common::nevpt2_cubic::qd::b_shares;
-use common::nevpt2_cubic::qd::card::{Card, at_point, functional};
-use common::nevpt2_cubic::qd::lx;
-use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::nevpt2_water::{BATCH, Contraction};
-use common::qd_point::ledger;
 
 /// The directions the product takes at once.
 const K: usize = 4;

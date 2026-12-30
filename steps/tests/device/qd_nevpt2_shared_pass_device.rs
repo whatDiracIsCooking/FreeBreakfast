@@ -28,14 +28,14 @@
 //!   processes do (2.3e-11); the bar sits about 4.5 times over that floor. A slow case, the nightly's
 //!   (`docs/testing.md`, "Slow cases"), the ring its representative.
 
-use crate::common;
-
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, PASS_AN_ADJOINT, run};
+
+use crate::common;
 
 /// Each state's gradient and the coupling against the pass an adjoint's,
 /// of the largest element, on the ring (the module's "The bar").

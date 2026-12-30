@@ -16,6 +16,8 @@ pub(in crate::nevpt2::cubic) mod cartesian;
 mod parts;
 mod spans;
 
+use calls::{At, PcEnds, coordinate_records, hessian_product};
+pub use cartesian::{Host, project};
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -25,8 +27,11 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::v_potential_en::PointCharge;
-
-pub use cartesian::{Host, project};
+use fb_mcscf::fock::Matrices;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mcscf::third_derivative::ThirdDerivative;
+use parts::{Inputs as PartInputs, parts};
 pub use spans::{Pc, Spans};
 
 use crate::nevpt2::adjoint::Functional;
@@ -40,12 +45,6 @@ use crate::nevpt2::hessian_product::product_len;
 use crate::nevpt2::hessian_tangents::Degenerate;
 use crate::nevpt2::pc_adjoint::HeldPool;
 use crate::nevpt2::sc_hvp::EmptyReport;
-use calls::{At, PcEnds, coordinate_records, hessian_product};
-use fb_mcscf::fock::Matrices;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::third_derivative::ThirdDerivative;
-use parts::{Inputs as PartInputs, parts};
 
 /// The GPU the body runs on.
 const GPU0: usize = 0;

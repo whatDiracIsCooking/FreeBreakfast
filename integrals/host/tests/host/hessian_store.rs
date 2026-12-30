@@ -54,9 +54,6 @@
 //! from every pair, within `4 max |M|` times the dropped pairs' summed
 //! bound (the module's "V's kept pairs"), an estimate.
 
-use crate::common;
-use fb_core::testing::fast_tests;
-
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -66,6 +63,7 @@ use common::{
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::primitives::{max_abs, triangle_len};
+use fb_core::testing::fast_tests;
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::{
     metric_derivative_into, metric_first_contract, metric_first_gather, metric_first_into,
@@ -82,6 +80,8 @@ use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
 use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
+
+use crate::common;
 
 /// The seed of M.
 const SEED: u64 = 0x2500;

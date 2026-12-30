@@ -25,13 +25,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use serde_json::json;
-
-use crate::common;
-use crate::nevpt2_cubic_multiplier_device::{COLUMNS, STATIONARY, guarded, row, settled};
 use common::fd;
-use common::nevpt2_cubic::multiplier::{Along, pairs};
-use common::nevpt2_cubic::multiplier::{RUNGS, Second, Term};
+use common::nevpt2_cubic::multiplier::{Along, RUNGS, Second, Term, pairs};
 use common::nevpt2_cubic::qd::b::in_plane;
 use common::nevpt2_cubic::qd::multiplier::{self as qd_multiplier, as_multipliers};
 use common::nevpt2_cubic::qd::point::{Point, Qd};
@@ -40,6 +35,10 @@ use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
 use common::nevpt2_cubic::{self, Manifest, read_in};
 use common::nevpt2_water::{Contraction, Multipliers};
 use fb_core::testing::fd::extrapolated;
+use serde_json::json;
+
+use crate::common;
+use crate::nevpt2_cubic_multiplier_device::{COLUMNS, STATIONARY, guarded, row, settled};
 
 /// The set.
 const SET: &str = "qd_doublet_multiplier";

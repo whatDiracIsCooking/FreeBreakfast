@@ -43,6 +43,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::{fd, pyscf_rows};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -79,7 +80,6 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zeta_terms::{self, Polarized, xyz};
 
 use crate::common;
-use common::{fd, pyscf_rows};
 
 /// The case of `casscf_hessian.json`.
 const CASE: &str = "h2o_631g_sa2";

@@ -34,8 +34,10 @@
 )]
 
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mrpt::nevpt2::qd_adjoint::arrays_len;
@@ -45,8 +47,6 @@ use fb_mrpt::nevpt2::tangent::{
 
 use crate::common::fd;
 use crate::common::qd_point::ledger;
-use fb_core::primitives::max_abs;
-use fb_core_gpu::testing::{download, upload};
 
 /// The class walk's frame: every space present, the active one over every
 /// index pattern of the f3 reversal's rows.

@@ -56,17 +56,16 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStart, CasscfStep, Config, Nevpt2EigenvectorResponseStep, Nevpt2Step, run};
 
 use common::{ANGSTROM_PER_BOHR, fd};
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
+use fb_core_gpu::budget::Backing;
+use fb_steps::{CasscfStart, CasscfStep, Config, Nevpt2EigenvectorResponseStep, Nevpt2Step, run};
+
+use crate::common;
 
 const TEST: &str = "qd_nevpt2_term_p_device";
 /// The step the reference was taken at; no random Γ and no seeded

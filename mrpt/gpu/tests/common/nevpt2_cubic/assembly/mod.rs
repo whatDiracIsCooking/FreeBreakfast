@@ -9,18 +9,15 @@ pub(crate) mod n_probe;
 pub(crate) mod z_probe;
 pub(crate) mod zc_probe;
 
+use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_cubic::{read, total};
+use common::nevpt2_water::{self as water, Contraction};
 use fb_ci::strings::StringSet;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::nevpt2::cubic::{accumulate, cas_parts};
 
+use self::{z_probe as multiplier_z, zc_probe as multiplier_zc};
 use crate::common;
-
-use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_cubic::{read, total};
-use common::nevpt2_water::{self as water, Contraction};
-
-use self::z_probe as multiplier_z;
-use self::zc_probe as multiplier_zc;
 
 /// The parts' names, in [`Assembly::parts`]' order.
 pub(crate) const PARTS: [&str; 10] = [

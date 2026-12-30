@@ -38,6 +38,8 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use common::fd;
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
@@ -53,9 +55,6 @@ use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::fd;
-use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
 
 /// The coordinates.
 const K: usize = 2;

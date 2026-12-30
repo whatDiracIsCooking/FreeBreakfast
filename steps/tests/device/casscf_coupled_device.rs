@@ -24,14 +24,14 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, Config, Gradient, Nac, run};
+
+use crate::common;
 
 /// Every term and the total, hartree/bohr; the coupling's, of its total's
 /// largest.

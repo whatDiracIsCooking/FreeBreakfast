@@ -52,7 +52,7 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
-use fb_core::primitives::max_abs;
+use fb_core::primitives::{lower_index as pidx, max_abs};
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{
     Backing, Budget, Cap, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -65,7 +65,6 @@ use fb_core_gpu::testing;
 
 use super::{ConventionalManager, Slab};
 use crate::df_eri::{Density, EriDims, GPU0, JkSum};
-use fb_core::primitives::lower_index as pidx;
 
 /// The bar, relative to the slab's largest element.
 const BAR: f64 = 1e-10;
@@ -1477,8 +1476,9 @@ fn a_limit_under_the_least_is_refused_naming_the_key_its_value_and_the_least() {
 /// `⌈√W⌉²` record pairs, `W = ⌈Σ work / T⌉`.
 #[test]
 fn a_launchs_split_covers_each_task_once() {
-    use super::build::{SubPairs, plan_split, write_split};
     use fb_integrals_sys::FB_CONVENTIONAL_SPLIT_TARGET;
+
+    use super::build::{SubPairs, plan_split, write_split};
 
     const PAIR: usize = 4;
     const ROLE: usize = 5;

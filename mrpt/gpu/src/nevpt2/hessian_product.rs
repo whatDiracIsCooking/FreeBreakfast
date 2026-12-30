@@ -325,6 +325,7 @@
 use std::cell::RefCell;
 use std::ops::DerefMut;
 
+use Field as F;
 use contracts::debug_requires;
 use fb_ci::rdm::{
     Parity, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3,
@@ -376,12 +377,9 @@ use super::tangent::{
     builders_tangent, qd_builders_tangent, qd_builders_tangent_uniform, qd_outputs_len,
     qd_uniform_outputs_len,
 };
-use super::zc;
-use super::{pc, pc_adjoint, pc_hvp, sc_hvp};
+use super::{pc, pc_adjoint, pc_hvp, sc_hvp, zc};
 use crate::class::{Batch, Class, shares, sizes, tuples};
 use crate::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
-
-use Field as F;
 
 /// The scratch's head [`adjoint_tangent`] holds across a direction: dm3's
 /// zero bar, `n_act⁶`; two spare bars of y and the moved vector, `n_det`

@@ -5,10 +5,9 @@
 //! are `fb_cc::ccsd::iteration`'s; `mem_budget` declares that
 //! layout and the body carves it.
 
+pub(crate) use fb_cc::ccsd::iteration::{Cut, Phases, tenants};
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::flow::Step;
-
-pub(crate) use fb_cc::ccsd::iteration::{Cut, Phases, tenants};
 
 use super::CcsdStep;
 use crate::bus::Shared;

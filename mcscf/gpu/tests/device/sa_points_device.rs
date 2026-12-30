@@ -22,6 +22,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, SA_POINTS, Sa, Shared};
 use fb_core::error_handling::{Result, Status};
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
@@ -30,8 +31,6 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_mcscf::dynamic_weights::DynamicWeights;
 
 use crate::common::{self, fd};
-
-use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, SA_POINTS, Sa, Shared};
 
 /// The state-averaged energies' bar. Both solves stop under the cases'
 /// |g| < 1e-8, and E_SA = Σ_r w_r E_r is stationary in the orbitals and

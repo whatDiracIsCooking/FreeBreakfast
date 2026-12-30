@@ -11,13 +11,13 @@
 //! Slow: `the_doublets_committed_responses_hold_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
 
+use common::nevpt2_cubic::point::DOUBLET;
+
 use crate::common;
 use crate::nevpt2_cubic_responses_device::{
     generator, the_committed_responses_hold_and_the_guard_fails_on_a_changed_input_of,
     the_operator_is_the_hessian_and_the_solve_holds_at,
 };
-
-use common::nevpt2_cubic::point::DOUBLET;
 
 /// The set's files' prefix.
 const PREFIX: &str = "doublet_";

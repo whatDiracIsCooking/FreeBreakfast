@@ -16,8 +16,6 @@
 //! `the_planned_cubic_is_the_harnesss_and_round_trips` is its fast
 //! representative.
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
@@ -27,6 +25,8 @@ use fb_steps::{
     Casscf, CasscfCubicResponseStep, CasscfHessianResponseStep, CasscfStep, Config, Cubic, Hessian,
     run,
 };
+
+use crate::common;
 
 /// "The residuals"' worked ‖A⁻¹‖.
 const A_INVERSE_NORM: f64 = 20.0;

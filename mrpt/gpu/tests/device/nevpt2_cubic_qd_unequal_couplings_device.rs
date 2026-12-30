@@ -58,12 +58,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::json;
-
-use crate::common;
-use crate::common::nevpt2_cubic::straight::SEEDS;
-use crate::nevpt2_cubic_straight_device::name;
-
 use common::fd;
 use common::nevpt2_cubic::qd::couplings::{
     self, Couplings, Geometry, Numerator, PAIRS, Richardson,
@@ -72,6 +66,11 @@ use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::skeleton::RUNGS;
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::Contraction;
+use serde_json::json;
+
+use crate::common;
+use crate::common::nevpt2_cubic::straight::SEEDS;
+use crate::nevpt2_cubic_straight_device::name;
 
 /// The set's files' prefix: the set is `qd_unequal_couplings`, its
 /// point's `qd_unequal_point`.

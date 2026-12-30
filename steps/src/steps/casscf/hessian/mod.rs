@@ -61,18 +61,16 @@ pub(crate) mod sum;
 mod tenants;
 mod total;
 
-pub(crate) use fb_mcscf::df_hessian::stack_columns;
-
 pub(crate) use body::zeta_of;
 pub(crate) use coupling::Coupling;
 pub use coupling::CouplingPairs;
 pub(crate) use cp::{block_pass_least, cp_columns};
 pub(crate) use dynamic::refused as dynamic_refused;
+use fb_core_gpu::budget::Budget;
+pub(crate) use fb_mcscf::df_hessian::stack_columns;
 pub(crate) use tenants::{
     atoms, every_first, hessian_least, layout_weights, nevpt2_refused, own, refused,
 };
-
-use fb_core_gpu::budget::Budget;
 
 use crate::Nevpt2Step;
 use crate::bus::Config;

@@ -47,7 +47,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, blas_extent, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
@@ -55,7 +56,6 @@ use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 use super::{FockBlock, Inputs};
 use crate::class::Class;
 use crate::integrals::Counts;
-use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
 
 /// The pairs f_it couples, the class with the extra core hole first.
 pub const PAIRS: [(Class, Class); 5] = [

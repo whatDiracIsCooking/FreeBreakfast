@@ -42,19 +42,18 @@
     reason = "a test's own configs and host reads, outside any step's body"
 )]
 
-use crate::common;
-use fb_steps::Scf;
 use std::marker::PhantomData;
 
-use fb_core::primitives::max_abs;
-use fb_core::primitives::{lower_index, triangle_len};
+use fb_core::primitives::{lower_index, max_abs, triangle_len};
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{
-    Ccsd, CcsdDensityStep, CcsdStep, Config, DfGradient, EriStep, Gradient, MoStoreStep, Run,
+    Ccsd, CcsdDensityStep, CcsdStep, Config, DfGradient, EriStep, Gradient, MoStoreStep, Run, Scf,
     ScfStep, run,
 };
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on a component against the Richardson reference, hartree/bohr.
 const REFERENCE_BAR: f64 = 1e-7;

@@ -27,6 +27,10 @@
     reason = "a test's own host arrays; it reads its results back"
 )]
 
+use common::nevpt2_cubic::b::inactive_pairs;
+use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
+use common::nevpt2_cubic::qd::{b_shares, lx};
+use common::water;
 use fb_mrpt::nevpt2::cubic_response::qd_source::qd_source;
 use fb_mrpt::nevpt2::cubic_response::z_share::ZShare;
 
@@ -37,11 +41,6 @@ use crate::nevpt2_cubic_qd_pairs_share_device::{coefficients, pairs_share_at};
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::committed_b;
 use crate::nevpt2_cubic_qd_unequal_lx_device::key;
 use crate::nevpt2_cubic_qd_z_share_device::{Extra, Probe};
-
-use common::nevpt2_cubic::b::inactive_pairs;
-use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
-use common::nevpt2_cubic::qd::{b_shares, lx};
-use common::water;
 
 /// The shares `qd_source` sums, in its order: what a dropped one is called.
 const SHARES: [&str; 5] = ["N", "E_ρ", "Z's joint", "Z's frame", "the pairs'"];

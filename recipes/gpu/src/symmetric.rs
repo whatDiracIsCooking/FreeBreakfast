@@ -17,10 +17,11 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, RIGHT, part, part_mut,
+};
 
 use crate::inverse_sqrt;
-use fb_core_gpu::device::{OP_N, OP_T, RIGHT};
 
 /// The GPU the functions run on.
 const GPU0: usize = 0;

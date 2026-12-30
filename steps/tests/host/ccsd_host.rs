@@ -18,12 +18,12 @@
 //! - The host buffers past the host cap, `Unsupported` from `ccsd`'s
 //!   `mem_budget` naming their bytes and the cap's, as `--budget-only` is.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{CcsdDensityStep, CcsdLambdaStep, CcsdStep, Config, MainBus, Run, run};
+
+use crate::common;
 
 /// `[ccsd]` over `xyz` in `basis` / cc-pVDZ-JKFIT, `molecule` appended to
 /// `[molecule]`, `eri` to `[eri]` and `tables` after them.

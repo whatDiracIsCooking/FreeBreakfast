@@ -42,12 +42,10 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use contracts::debug_ensures;
-use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::permuted;
-
 #[cfg(doc)]
 use fb_core::error_handling::ErrorKind;
-use fb_core::primitives::lower_index;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{lower_index, permuted};
 
 /// The 6-byte magic that opens every `.npy` file: `kMagic`.
 const MAGIC: &[u8; 6] = b"\x93NUMPY";

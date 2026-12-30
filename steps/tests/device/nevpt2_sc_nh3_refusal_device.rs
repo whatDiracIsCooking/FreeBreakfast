@@ -33,13 +33,13 @@
 //! the SC chain in coordinates through the same product, is its fast
 //! representative.
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, run};
+
+use crate::common;
 
 /// The golden.
 const CASE: &str = "nh3_cs_sto3g";

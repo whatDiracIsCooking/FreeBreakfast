@@ -1,6 +1,7 @@
+use std::f64::consts::PI;
+
 use super::*;
 use crate::moments_tests::row_of;
-use std::f64::consts::PI;
 
 /// The block for momentum `l` against libcint's (PySCF's) cart2sph
 /// block, given row by row (rows in `cartesian_powers` order, columns

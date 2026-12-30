@@ -21,6 +21,12 @@
 
 use std::sync::Mutex;
 
+use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_cubic::{self, b, b_shares, straight};
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+};
+use common::reference_point::GAUGE;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
@@ -33,13 +39,6 @@ use fb_mrpt::nevpt2::cubic_response::solve::{Responses, solve, solve_scratch};
 use fb_mrpt::nevpt2::cubic_response::source::{Source, source};
 
 use crate::common;
-
-use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_cubic::{self, b, b_shares, straight};
-use common::nevpt2_water::{
-    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
-};
-use common::reference_point::GAUGE;
 
 /// The response tolerance τ: the page's ceiling on `[casscf]
 /// response_tolerance` ("The residuals").

@@ -46,7 +46,7 @@
 //!   at most V's `dropped_bound`, both far under the bar. Its subject is
 //!   the step's host cap, `hessian_shell`'s store against its limit.
 
-use crate::common;
+use std::path::{Path, PathBuf};
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
@@ -57,7 +57,8 @@ use fb_steps::{
     ScfStep,
 };
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+
+use crate::common;
 
 /// H_resp against PySCF's, hartree/bohr².
 const H_BAR: f64 = 1e-7;

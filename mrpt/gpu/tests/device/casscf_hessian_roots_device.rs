@@ -63,6 +63,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use common::{pyscf_rows, singlet};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -100,7 +101,6 @@ use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 use fb_mrpt::nevpt2::hessian_share::{every_pair, share};
 
 use crate::common;
-use common::{pyscf_rows, singlet};
 
 /// E_xy with its z part against `exy + exy_z`, hartree/bohr².
 const SA_EXY_BAR: f64 = 1e-7;

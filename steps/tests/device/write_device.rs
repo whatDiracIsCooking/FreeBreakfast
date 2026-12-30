@@ -25,18 +25,17 @@
 //! family's representative, the one case of the chain, so it is no slow
 //! case (`docs/testing.md`, "Slow cases").
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, Run, ScfStep, run};
 use serde_json::Value;
 
-use common::max_abs_difference;
-use fb_core::primitives::max_abs;
-use fb_core::testing::bits;
+use crate::common;
 
 /// D's bar, relative to its largest element: `rohf_device.rs`'s.
 const DENSITY_BAR: f64 = 1e-12;
