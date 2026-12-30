@@ -30,6 +30,72 @@ pub(crate) struct Localizing {
     pub(crate) h_order: Span<i32>,
 }
 
+/// Each orbital's Mulliken centroid `Σ_A R_A Σ_{μ ∈ A} C_μi W_μi`, bohr,
+/// into the head of `cent`, three an orbital.
+fn mulliken_centroids(shared: &Shared, h_c: &[f64], h_w: &[f64], cent: &mut [f64]) {
+    let (n, o) = (shared.dims.n_ao, shared.dims.n_beta);
+    let basis = &shared.basis;
+    let (n_shells, atoms) = (basis.nshells(), shared.molecule.atoms());
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Molecule::new refuses more atoms than an i32 counts"
+    )]
+    let start = |a: usize| {
+        let shell = if a < atoms.len() {
+            basis.atom_shell_offset(a as u32)
+        } else {
+            n_shells
+        };
+        if shell < n_shells {
+            basis.ao_offset_sphe(shell) as usize
+        } else {
+            n
+        }
+    };
+    cent.fill(0.0);
+    for (a, atom) in atoms.iter().enumerate() {
+        let r = [atom.position.x, atom.position.y, atom.position.z];
+        for i in 0..o {
+            let q: f64 = (start(a)..start(a + 1))
+                .map(|m| h_c[m + n * i] * h_w[m + n * i])
+                .sum();
+            for k in 0..3 {
+                cent[3 * i + k] += q * r[k];
+            }
+        }
+    }
+}
+
+/// The principal axis of the `o` centroids at the head of `cent`, by
+/// power iteration from the widest coordinate.
+fn principal_axis(cent: &[f64], o: usize) -> [f64; 3] {
+    let mean: [f64; 3] =
+        std::array::from_fn(|k| (0..o).map(|i| cent[3 * i + k]).sum::<f64>() / o as f64);
+    let mut cov = [[0.0; 3]; 3];
+    for i in 0..o {
+        for (k, row) in cov.iter_mut().enumerate() {
+            for (l, v) in row.iter_mut().enumerate() {
+                *v += (cent[3 * i + k] - mean[k]) * (cent[3 * i + l] - mean[l]);
+            }
+        }
+    }
+    // The principal axis by power iteration from the widest coordinate.
+    let widest = (0..3)
+        .max_by(|&a, &b| cov[a][a].total_cmp(&cov[b][b]))
+        .unwrap_or(0);
+    let mut axis = [0.0; 3];
+    axis[widest] = 1.0;
+    for _ in 0..200 {
+        let next: [f64; 3] = std::array::from_fn(|k| (0..3).map(|l| cov[k][l] * axis[l]).sum());
+        let norm = next.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if norm == 0.0 {
+            break;
+        }
+        axis = next.map(|v| v / norm);
+    }
+    axis
+}
+
 /// The cross terms' localized orbitals on gpu0 (`docs/hessian.md`, "The
 /// passes", item 2): the SCF's occupied C localized by Pipek-Mezey at
 /// the localization's defaults but a looser stop (any orthogonal U is
@@ -42,7 +108,6 @@ pub(crate) struct Localizing {
 /// # Errors
 /// An enqueue's, a copy's or the localization's failure
 /// (`MaxIterationsExceeded` past its sweeps).
-#[expect(clippy::too_many_lines, reason = "the localization, step for step")]
 pub(crate) fn localize<'l>(
     gpu: &GpuResources,
     shared: &Shared,
@@ -92,60 +157,8 @@ pub(crate) fn localize<'l>(
     // Each orbital's Mulliken centroid, bohr, then its place along the
     // centroids' principal axis.
     let mut cent = scratch.pinned(GPU0, spans.h_centroids);
-    let basis = &shared.basis;
-    let (n_shells, atoms) = (basis.nshells(), shared.molecule.atoms());
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "Molecule::new refuses more atoms than an i32 counts"
-    )]
-    let start = |a: usize| {
-        let shell = if a < atoms.len() {
-            basis.atom_shell_offset(a as u32)
-        } else {
-            n_shells
-        };
-        if shell < n_shells {
-            basis.ao_offset_sphe(shell) as usize
-        } else {
-            n
-        }
-    };
-    cent.fill(0.0);
-    for (a, atom) in atoms.iter().enumerate() {
-        let r = [atom.position.x, atom.position.y, atom.position.z];
-        for i in 0..o {
-            let q: f64 = (start(a)..start(a + 1))
-                .map(|m| h_c[m + n * i] * h_w[m + n * i])
-                .sum();
-            for k in 0..3 {
-                cent[3 * i + k] += q * r[k];
-            }
-        }
-    }
-    let mean: [f64; 3] =
-        std::array::from_fn(|k| (0..o).map(|i| cent[3 * i + k]).sum::<f64>() / o as f64);
-    let mut cov = [[0.0; 3]; 3];
-    for i in 0..o {
-        for (k, row) in cov.iter_mut().enumerate() {
-            for (l, v) in row.iter_mut().enumerate() {
-                *v += (cent[3 * i + k] - mean[k]) * (cent[3 * i + l] - mean[l]);
-            }
-        }
-    }
-    // The principal axis by power iteration from the widest coordinate.
-    let widest = (0..3)
-        .max_by(|&a, &b| cov[a][a].total_cmp(&cov[b][b]))
-        .unwrap_or(0);
-    let mut axis = [0.0; 3];
-    axis[widest] = 1.0;
-    for _ in 0..200 {
-        let next: [f64; 3] = std::array::from_fn(|k| (0..3).map(|l| cov[k][l] * axis[l]).sum());
-        let norm = next.iter().map(|v| v * v).sum::<f64>().sqrt();
-        if norm == 0.0 {
-            break;
-        }
-        axis = next.map(|v| v / norm);
-    }
+    mulliken_centroids(shared, &h_c, &h_w, &mut cent);
+    let axis = principal_axis(&cent, o);
     for i in 0..o {
         cent[3 * o + i] = (0..3).map(|k| cent[3 * i + k] * axis[k]).sum();
     }
