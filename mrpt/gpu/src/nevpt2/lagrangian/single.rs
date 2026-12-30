@@ -654,16 +654,21 @@ impl<'a> Tenants<'a> {
         };
         let worst = match (self.gated, self.gate.as_mut()) {
             (true, Some(gate)) => gate.residues(
-                manager,
-                (dims, basis),
-                held,
-                &f,
-                (c, h_ao),
-                strings,
+                super::gate::GatePoint {
+                    manager,
+                    dims,
+                    basis,
+                    held,
+                    f: &f,
+                    c,
+                    h_ao,
+                    strings,
+                    room: &mut self.scratch,
+                },
                 &over,
                 Source::Device(part(&self.a, 0, mm)),
-                (z_o, z_c),
-                &mut self.scratch,
+                z_o,
+                z_c,
             )?,
             _ => [0.0; 6],
         };

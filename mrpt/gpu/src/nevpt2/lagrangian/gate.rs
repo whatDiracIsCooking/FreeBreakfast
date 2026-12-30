@@ -200,18 +200,18 @@ impl Tenants<'_> {
             zeta: &[],
             theta: &[],
         };
-        let worst = gate.residues(
+        let point = GatePoint {
             manager,
-            (dims, basis),
+            dims,
+            basis,
             held,
-            &self.f,
-            (c, h_ao),
+            f: &self.f,
+            c,
+            h_ao,
             strings,
-            &over,
-            Source::Host(a),
-            (z_o, z_c),
-            &mut self.scratch,
-        )?;
+            room: &mut self.scratch,
+        };
+        let worst = gate.residues(point, &over, Source::Host(a), z_o, z_c)?;
         refuse(&worst)
     }
 }
@@ -312,6 +312,21 @@ pub(super) struct Over<'s> {
     pub(super) omega: f64,
     pub(super) zeta: &'s [f64],
     pub(super) theta: &'s [f64],
+}
+
+/// Where the gate's Focks are built: the manager's call, the functional,
+/// the orbitals and the core Hamiltonian on gpu0, the roots' string sets
+/// and the room, the Lagrangian's one scratch ([`FockPoint::run`]'s).
+pub(super) struct GatePoint<'g, 'h, R> {
+    pub(super) manager: &'g EriManager,
+    pub(super) dims: &'g EriDims,
+    pub(super) basis: &'g BasisSet,
+    pub(super) held: &'g mut Held<'h>,
+    pub(super) f: &'g Functional,
+    pub(super) c: Part<'g, f64>,
+    pub(super) h_ao: Part<'g, f64>,
+    pub(super) strings: (&'g DeviceStringSet<'g>, &'g DeviceStringSet<'g>),
+    pub(super) room: &'g mut R,
 }
 
 /// The gate's RDM tenants: one vector, one pair of RDMs, `aa` and `a4`
@@ -592,29 +607,30 @@ impl<R: DeviceSliceMut<f64>> FockPoint<'_, '_, '_, R> {
 
 impl Gate<'_> {
     /// The six blocks' largest |A^L_pq| (the module's "The symmetry gate")
-    /// at the orbitals `c`, the core Hamiltonian `h_ao`, the Lagrangian
-    /// `over` its roots over `strings`, A from `a` and the multipliers Z
-    /// (`z_o`) and z (`z_c`, every root's), unrefused: F at the mix's and
-    /// ζ's RDMs plus z's transition RDMs at the weights, Θ folded into z,
-    /// its core ω times; F′ at the weighted RDMs. Each Fock in `room`
-    /// ([`FockPoint::run`]'s).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the manager's call, the point, the Lagrangian, A, the multipliers and the room"
-    )]
-    pub(super) fn residues(
+    /// at `point`, the Lagrangian `over` its roots over the point's string
+    /// sets, A from `a` and the multipliers Z (`z_o`) and z (`z_c`, every
+    /// root's), unrefused: F at the mix's and ζ's RDMs plus z's transition
+    /// RDMs at the weights, Θ folded into z, its core ω times; F′ at the
+    /// weighted RDMs. Each Fock in the point's room.
+    pub(super) fn residues<R: DeviceSliceMut<f64>>(
         &mut self,
-        manager: &EriManager,
-        (dims, basis): (&EriDims, &BasisSet),
-        held: &mut Held<'_>,
-        f: &Functional,
-        (c, h_ao): (Part<'_, f64>, Part<'_, f64>),
-        strings: (&DeviceStringSet, &DeviceStringSet),
+        point: GatePoint<'_, '_, R>,
         over: &Over<'_>,
         a: Source<'_>,
-        (z_o, z_c): (&[f64], &[f64]),
-        room: &mut impl DeviceSliceMut<f64>,
+        z_o: &[f64],
+        z_c: &[f64],
     ) -> Result<[f64; 6]> {
+        let GatePoint {
+            manager,
+            dims,
+            basis,
+            held,
+            f,
+            c,
+            h_ao,
+            strings,
+            room,
+        } = point;
         let (m, nc, act) = (f.n_mo(), f.frozen + f.counts.core, f.counts.act);
         let (mm, aa, a4, count) = (m * m, act * act, act.pow(4), z_o.len());
         let (dim, roots) = (over.dim, over.weights.len());
