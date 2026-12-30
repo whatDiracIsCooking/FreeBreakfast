@@ -1,7 +1,9 @@
-//! The dipoles between two sets of CI states over one set of orbitals, a
-//! restricted reference's roots J and a CASCI's roots I in the same three
-//! subspaces at limits of their own (`docs/rasscf.md`, "Transition
-//! dipoles"), on gpu0: the body of `fb-steps`' `[rasci]
+//! Computes the dipoles between two sets of CI states over one set of
+//! orbitals.
+//!
+//! The states are a restricted reference's roots J and a CASCI's roots I in
+//! the same three subspaces at limits of their own (`docs/rasscf.md`,
+//! "Transition dipoles"), on gpu0: the body of `fb-steps`' `[rasci]
 //! transition_dipoles`.
 //!
 //! The two spaces are laid over the string sets of the smallest space that

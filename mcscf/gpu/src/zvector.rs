@@ -1,7 +1,8 @@
-//! One root's Lagrange multipliers in a state-averaged CASSCF, on gpu0: the
-//! single-column `zvector` of `cpp-final:src/response/zvector`
-//! (`docs/casscf_gradient.md`, "The state-averaged Lagrangian"). The
-//! averaged energy is stationary in the orbitals and the CI, root I's is
+//! Solves for one root's Lagrange multipliers in a state-averaged CASSCF, on
+//! gpu0 (`docs/casscf_gradient.md`, "The state-averaged Lagrangian").
+//!
+//! It is the single-column `zvector` of `cpp-final:src/response/zvector`.
+//! The averaged energy is stationary in the orbitals and the CI, root I's is
 //! not, so its gradient takes the multipliers (z_o, z_c) of
 //!
 //! ```text
@@ -263,13 +264,14 @@ const RESTART: f64 = 0.5;
 const RESPONSE_PER_TOLERANCE: f64 = 1e-2;
 const RESPONSE_FLOOR: f64 = 1e-10;
 
-/// The CI response's tolerance inside H̃
+/// Returns the CI response's tolerance inside H̃
 /// ([`RelaxedHessian::response_tolerance`]) for a Z-vector whose true
-/// residual is held to `tolerance`: 1e-2 of it, at least 1e-10. Each
-/// product's error is about 0.04 ‖z‖ times the response's, and it goes
+/// residual is held to `tolerance`: 1e-2 of it, at least 1e-10.
+///
+/// Each product's error is about 0.04 ‖z‖ times the response's, and it goes
 /// into z as well as into the check (`cpp-final:src/response/zvector`, "The
-/// solve"). The solves here relax it product by product as their
-/// directions shrink (the module's "Inexact products").
+/// solve"). The solves here relax it product by product as their directions
+/// shrink (the module's "Inexact products").
 ///
 /// ```
 /// use fb_mcscf::zvector::response_tolerance_for;
@@ -879,14 +881,15 @@ pub struct BlockTenants<'a> {
     h_work: PinnedScratch<'a, f64>,
 }
 
-/// What a dynamically weighted average adds to the CP operator, the
-/// rank-R `G W′ Gᵀ` (`docs/casscf_hessian.md`, "Dynamic weights"): the
-/// weights and the roots' energies W′ is taken at, G the roots' orbital
-/// gradients over the pairs side by side (`count R`), and the roots'
+/// Holds what a dynamically weighted average adds to the CP operator, the
+/// rank-R `G W′ Gᵀ` (`docs/casscf_hessian.md`, "Dynamic weights").
+///
+/// That is the weights and the roots' energies W′ is taken at, G the roots'
+/// orbital gradients over the pairs side by side (`count R`), and the roots'
 /// Z-vectors z_r = −Y_r = −A⁻¹ g_r as
 /// [`dynamic_response::Tenants::solve`](crate::dynamic_response::Tenants::solve)
-/// leaves them: z_o (`count R`), z_c (a root's `R L` block a root) and Θ
-/// (`R (R − 1) / 2` a root, every pair).
+/// leaves them: z_o (`count R`), z_c (a root's `R L` block a root) and Θ (`R
+/// (R − 1) / 2` a root, every pair).
 pub struct Dynamic<'d> {
     /// The weight function and the energies at which W′ is taken.
     pub weights: (DynamicWeights, &'d [f64]),
@@ -896,9 +899,11 @@ pub struct Dynamic<'d> {
     pub z: (Part<'d, f64>, Part<'d, f64>, &'d [f64]),
 }
 
-/// The block solve's results, the caller's host stacks over its columns:
-/// λ_o over the pairs (`count` a column), λ_c (`R L` a column, root r's
-/// from `r L`, the full layout), Θ (a rotating pair a column, in
+/// Holds the block solve's results, the caller's host stacks over its
+/// columns.
+///
+/// They are λ_o over the pairs (`count` a column), λ_c (`R L` a column, root
+/// r's from `r L`, the full layout), Θ (a rotating pair a column, in
 /// [`rotating_pairs`]' order), and each column's products of H̃ and its
 /// unreduced residual.
 pub struct Lambda<'s> {

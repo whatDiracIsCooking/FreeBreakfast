@@ -1,7 +1,8 @@
-//! What a nonadiabatic coupling between roots I and J of a state average
-//! adds to the Lagrangian's densities, on gpu0: the port of
-//! `cpp-final:src/mcscf/transition` and of the pair's part of
-//! `cpp-final:src/mcscf/nac` (`docs/casscf_gradient.md`, "The coupling").
+//! Computes what a nonadiabatic coupling between roots I and J of a state
+//! average adds to the Lagrangian's densities, on gpu0.
+//!
+//! It is the port of `cpp-final:src/mcscf/transition` and of the pair's part
+//! of `cpp-final:src/mcscf/nac` (`docs/casscf_gradient.md`, "The coupling").
 //!
 //! ```text
 //! d_IJ = ⟨I|∂J/∂R⟩ = h_IJ / (E_J − E_I) + d^CSF_IJ
@@ -84,10 +85,12 @@ const ANTISYMMETRY: f64 = 1e-12;
 const GAP_FLOOR: f64 = 1e-2;
 const GAP_CEILING: f64 = 1.0;
 
-/// The Z-vector's tolerance for the coupling of two roots `gap` =
-/// E_J − E_I apart: `response_tolerance` times |gap| taken in [1e-2, 1]
-/// hartree, since h_IJ is divided by the gap after the solve
-/// (`docs/casscf_gradient.md`, "The coupling").
+/// Returns the Z-vector's tolerance for the coupling of two roots `gap` =
+/// E_J − E_I apart.
+///
+/// It is `response_tolerance` times |gap| taken in [1e-2, 1] hartree, since
+/// h_IJ is divided by the gap after the solve (`docs/casscf_gradient.md`,
+/// "The coupling").
 ///
 /// ```
 /// use fb_mcscf::nac::tolerance;
@@ -102,18 +105,19 @@ pub fn tolerance(response_tolerance: f64, gap: f64) -> f64 {
     response_tolerance * gap.abs().clamp(GAP_FLOOR, GAP_CEILING)
 }
 
-/// The transition orbital gradient g^(IJ) = g(γ^IJ, Γ^IJ) − g(0, 0) into
-/// `into` over the packed pairs ([`crate::orbital_pairs`]), from
-/// `gradient`, [`crate::fock::build`]'s g at the symmetrized transition
-/// RDMs (`fb_ci::rdm::trans_rdm12` of the pair), and `inactive`, its F^I
-/// (`n_mo × n_mo`), all on `gpu`'s stream. At zero RDMs F is 2 F^I in its
-/// core columns and zero elsewhere, so only the pairs (p, i), i core, move,
-/// each by −4 F^I_pi: one `geam` over the packed vector's core block, rows
-/// `[n_core, n_mo)` of the core columns, and a copy of the rest. It is the
-/// coupling's Z-vector right-hand side, with no CI and no rotation part at
-/// any weights (`docs/casscf_gradient.md`, "The coupling"), and PySCF's
-/// `gen_g_hop_active` orbital vector by (p, q). The transition RDMs are
-/// symmetric in I and J, so g^(IJ) = g^(JI).
+/// Writes the transition orbital gradient g^(IJ) = g(γ^IJ, Γ^IJ) − g(0, 0)
+/// into `into` over the packed pairs ([`crate::orbital_pairs`]).
+///
+/// It is formed from `gradient`, [`crate::fock::build`]'s g at the
+/// symmetrized transition RDMs (`fb_ci::rdm::trans_rdm12` of the pair), and
+/// `inactive`, its F^I (`n_mo × n_mo`), all on `gpu`'s stream. At zero RDMs
+/// F is 2 F^I in its core columns and zero elsewhere, so only the pairs (p,
+/// i), i core, move, each by −4 F^I_pi: one `geam` over the packed vector's
+/// core block, rows `[n_core, n_mo)` of the core columns, and a copy of the
+/// rest. It is the coupling's Z-vector right-hand side, with no CI and no
+/// rotation part at any weights (`docs/casscf_gradient.md`, "The coupling"),
+/// and PySCF's `gen_g_hop_active` orbital vector by (p, q). The transition
+/// RDMs are symmetric in I and J, so g^(IJ) = g^(JI).
 ///
 /// # Errors
 /// An enqueue's failure.
@@ -160,27 +164,29 @@ pub fn transition_gradient(
     )
 }
 
-/// The device scratch [`csf_matrix`] takes, in doubles, at `n_ao` AOs,
-/// `n_act` active orbitals and CI vectors of `dim` in the full layout:
-/// `fb_ci::rdm::trans_rdm1`'s, γ and `γᵀ − γ` (`n_act²` each) and
+/// Returns the device scratch [`csf_matrix`] takes, in doubles, at `n_ao`
+/// AOs, `n_act` active orbitals and CI vectors of `dim` in the full layout.
+///
+/// It holds `fb_ci::rdm::trans_rdm1`'s, γ and `γᵀ − γ` (`n_act²` each) and
 /// `C_a (γᵀ − γ)` (`n_ao × n_act`).
 #[must_use]
 pub fn scratch_len(n_ao: usize, n_act: usize, dim: usize) -> usize {
     rdm::scratch_len(n_act, dim) + 2 * n_act * n_act + n_ao * n_act
 }
 
-/// The CSF term's matrix `Dᵀ − D = C_a (γᵀ − γ) C_aᵀ` into `into`,
-/// `n_ao × n_ao` column-major on `gpu`'s stream, at γ =
-/// `fb_ci::rdm::trans_rdm1(bra, ket)` (γ_pq = ⟨bra|E_pq|ket⟩, the transpose
-/// of PySCF's `trans_rdm1(bra, ket)`), D = C_a γ C_aᵀ, `c_act` the active
-/// orbitals (`n_ao × n_act`), the roots in the full layout over `sets`.
-/// The host reads it back for the coupling's CSF term
-/// `d^CSF_IJ = ½ G[Dᵀ − D]`, G `fb_integrals_host`'s
+/// Writes the CSF term's matrix `Dᵀ − D = C_a (γᵀ − γ) C_aᵀ` into `into`,
+/// `n_ao × n_ao` column-major on `gpu`'s stream.
+///
+/// It is taken at γ = `fb_ci::rdm::trans_rdm1(bra, ket)` (γ_pq =
+/// ⟨bra|E_pq|ket⟩, the transpose of PySCF's `trans_rdm1(bra, ket)`), D = C_a
+/// γ C_aᵀ, `c_act` the active orbitals (`n_ao × n_act`), the roots in the
+/// full layout over `sets`. The host reads it back for the coupling's CSF
+/// term `d^CSF_IJ = ½ G[Dᵀ − D]`, G `fb_integrals_host`'s
 /// `overlap_half_gradient` (`docs/casscf_gradient.md`, "The coupling").
-/// Against PySCF's `nac_csf`: its `castm1 = trans_rdm1ᵀ − trans_rdm1` is
-/// `γ − γᵀ`, so its `tm1` is `D − Dᵀ`, minus this matrix, and its
-/// `_nac_csf` contracts `get_ovlp`, `−⟨∂m|n⟩`, with ½: the same term.
-/// It changes sign with the pair's order and with either root's phase.
+/// Against PySCF's `nac_csf`: its `castm1 = trans_rdm1ᵀ − trans_rdm1` is `γ
+/// − γᵀ`, so its `tm1` is `D − Dᵀ`, minus this matrix, and its `_nac_csf`
+/// contracts `get_ovlp`, `−⟨∂m|n⟩`, with ½: the same term. It changes sign
+/// with the pair's order and with either root's phase.
 ///
 /// # Errors
 /// The failure of an enqueue, a launch, a gemv, the `geam` or a gemm.
@@ -258,10 +264,12 @@ fn add_pair(
     )
 }
 
-/// A coupling's numerator into `numerator`, `n_atom × 3` at `3 A + k`,
-/// hartree/bohr, from a derivative pass's `(d, energy_weighted, w_pq,
-/// three_center)` at the pair's Lagrangian (`docs/casscf_gradient.md`,
-/// "The coupling"):
+/// Writes a coupling's numerator into `numerator`, `n_atom × 3` at `3 A +
+/// k`, hartree/bohr.
+///
+/// It is built from a derivative pass's `(d, energy_weighted, w_pq,
+/// three_center)` at the pair's Lagrangian (`docs/casscf_gradient.md`, "The
+/// coupling"):
 ///
 /// ```text
 /// h_IJ = Σ D dT + Σ D dV − Σ W dS + Σ Γ_P,mn d(mn|P)/dR + Σ W_PQ d(P|Q)/dR
@@ -286,12 +294,13 @@ pub fn numerator(
     numerators(sets, &[pass], None, numerator);
 }
 
-/// [`numerator`] at each of `passes` into its row of `into`, `n_atom × 3`
-/// a pass in their order. With `one_electron` each pass's kinetic,
-/// potential and overlap terms are the caller's, as
-/// `df_gradient::one_electron_sweep` gives them; without, one sweep of
-/// each integral's derivatives for every pass computes them. The
-/// integrals' rayon tasks run in the pool this is called in.
+/// Runs [`numerator`] at each of `passes` into its row of `into`, `n_atom ×
+/// 3` a pass in their order.
+///
+/// With `one_electron` each pass's kinetic, potential and overlap terms are
+/// the caller's, as `df_gradient::one_electron_sweep` gives them; without,
+/// one sweep of each integral's derivatives for every pass computes them.
+/// The integrals' rayon tasks run in the pool this is called in.
 #[debug_requires(
     passes.iter().all(|p| Some(into.len()) == p.3.len().checked_mul(passes.len())),
     "a row of n_atom × 3 a pass, as its three-center term"
@@ -339,12 +348,14 @@ pub fn numerators(
     }
 }
 
-/// The CSF term `½ G[M]` into `csf`, `n_atom × 3` at `3 A + k`, bohr⁻¹, of
-/// a basis-motion matrix `matrix` over `basis`, `n_ao²` column-major, G
-/// the overlap's half derivative (`overlap_half_gradient`): the CASSCF
-/// coupling's d^CSF_IJ at [`csf_matrix`]'s `Dᵀ − D`, and the QD-NEVPT2
-/// coupling's at each piece's [`motion_matrix`]. The integrals' rayon
-/// tasks run in the pool this is called in.
+/// Writes the CSF term `½ G[M]` of a basis-motion matrix `matrix` over
+/// `basis` into `csf`, `n_atom × 3` at `3 A + k`, bohr⁻¹.
+///
+/// `matrix` is `n_ao²` column-major and G the overlap's half derivative
+/// (`overlap_half_gradient`): the CASSCF coupling's d^CSF_IJ at
+/// [`csf_matrix`]'s `Dᵀ − D`, and the QD-NEVPT2 coupling's at each piece's
+/// [`motion_matrix`]. The integrals' rayon tasks run in the pool this is
+/// called in.
 #[debug_requires(
     eq!(Some(matrix.len()), (basis.nao_sphe() as usize).checked_mul(basis.nao_sphe() as usize)),
     "the matrix is n_ao × n_ao"
@@ -356,10 +367,12 @@ pub fn csf_term(basis: &BasisSet, matrix: &[f64], csf: &mut [f64]) {
     }
 }
 
-/// d_IJ into `total` from the numerator `h`, the CSF term `csf` and the
-/// gap E_J − E_I by `(mult_ediff, use_etfs)` (`docs/casscf_gradient.md`,
-/// "The coupling", the options' table): `h / gap + csf`, `h / gap` without
-/// the CSF term, and each times the gap under `mult_ediff`.
+/// Writes d_IJ into `total` from the numerator `h`, the CSF term `csf` and
+/// the gap E_J − E_I by `(mult_ediff, use_etfs)`.
+///
+/// By the options' table (`docs/casscf_gradient.md`, "The coupling"): `h /
+/// gap + csf`, `h / gap` without the CSF term, and each times the gap under
+/// `mult_ediff`.
 ///
 /// ```
 /// use fb_mcscf::nac::combine;
@@ -386,14 +399,17 @@ pub fn combine(total: &mut [f64], (h, csf): (&[f64], &[f64]), gap: f64, options:
     }
 }
 
-/// The combination's pair coefficients P into `into` from `t`, T over the roots,
-/// `n_roots × n_roots` column-major (T_MN at `M + n_roots N`, M the bra),
-/// at the roots' `energies`: `P_MN = P_NM = T_MN / (E_N − E_M)` off the
-/// diagonal, 0 on it, in P's layout, so that [`crate::gradient::Tenants`]'
-/// fold `Σ_rs P_rs (γ^(rs), Γ^(rs))` is `Σ_{M<N} 2 T_MN / (E_N − E_M)
-/// (γ^(MN), Γ^(MN))`, the pairs' numerators over their gaps as one
-/// functional (the module's "A combination of couplings"). Each element is
-/// T's antisymmetric part, `½ (T_MN − T_NM)`, over the gap.
+/// Writes the combination's pair coefficients P into `into` from `t`, T over
+/// the roots.
+///
+/// `t` is `n_roots × n_roots` column-major (T_MN at `M + n_roots N`, M the
+/// bra), at the roots' `energies`: `P_MN = P_NM = T_MN / (E_N − E_M)` off
+/// the diagonal, 0 on it, in P's layout, so that
+/// [`crate::gradient::Tenants`]' fold `Σ_rs P_rs (γ^(rs), Γ^(rs))` is
+/// `Σ_{M<N} 2 T_MN / (E_N − E_M) (γ^(MN), Γ^(MN))`, the pairs' numerators
+/// over their gaps as one functional (the module's "A combination of
+/// couplings"). Each element is T's antisymmetric part, `½ (T_MN − T_NM)`,
+/// over the gap.
 ///
 /// ```
 /// use fb_mcscf::nac::pair_coefficients;
@@ -452,16 +468,18 @@ pub fn pair_coefficients(t: &[f64], energies: &[f64], into: &mut [f64]) -> Statu
     Ok(())
 }
 
-/// D^X's orbital right-hand side into `into` over the packed pairs
-/// ([`crate::orbital_pairs`]): `gradient` plus `D^X_pq − D^X_qp` at each
-/// pair p > q, the gradient of `Σ_xy D^X_xy κ_xy` along the packed x_pq, in
-/// A's place (`docs/nevpt2_gradient.md`, "The Z-vector's right-hand
-/// sides"). `d_x` is D^X, `n_mo × n_mo` column-major (D^X_xy at
-/// `x + n_mo y`, x the bra's orbital, as γ^MN_xy = ⟨M|E_xy|N⟩), any block;
-/// only its two non-redundant blocks and their transposes are read.
-/// `gradient` is the rest of the right-hand side (the combination's
-/// Σ P_rs g^(rs), or zeros for D^X alone). Two `geam`s a block on `gpu`'s
-/// stream, the difference through `scratch`, at least the pairs' count.
+/// Writes D^X's orbital right-hand side into `into` over the packed pairs
+/// ([`crate::orbital_pairs`]).
+///
+/// It is `gradient` plus `D^X_pq − D^X_qp` at each pair p > q, the gradient
+/// of `Σ_xy D^X_xy κ_xy` along the packed x_pq, in A's place
+/// (`docs/nevpt2_gradient.md`, "The Z-vector's right-hand sides"). `d_x` is
+/// D^X, `n_mo × n_mo` column-major (D^X_xy at `x + n_mo y`, x the bra's
+/// orbital, as γ^MN_xy = ⟨M|E_xy|N⟩), any block; only its two non-redundant
+/// blocks and their transposes are read. `gradient` is the rest of the
+/// right-hand side (the combination's Σ P_rs g^(rs), or zeros for D^X
+/// alone). Two `geam`s a block on `gpu`'s stream, the difference through
+/// `scratch`, at least the pairs' count.
 ///
 /// # Errors
 /// The failure of a `geam`.
@@ -532,24 +550,27 @@ pub fn density_gradient(
     Ok(())
 }
 
-/// The device scratch [`motion_matrix`] takes, in doubles, at `n_ao` AOs,
-/// `n_mo` orbitals, `n_act` active ones and CI vectors of `dim` in the full
-/// layout: a pair's ([`scratch_len`]) or `C (D^Xᵀ − D^X)` (`n_ao × n_mo`),
+/// Returns the device scratch [`motion_matrix`] takes, in doubles, at `n_ao`
+/// AOs, `n_mo` orbitals, `n_act` active ones and CI vectors of `dim` in the
+/// full layout.
+///
+/// It is a pair's ([`scratch_len`]) or `C (D^Xᵀ − D^X)` (`n_ao × n_mo`),
 /// whichever is longer, the two in turn.
 #[must_use]
 pub fn motion_scratch_len(n_ao: usize, n_mo: usize, n_act: usize, dim: usize) -> usize {
     scratch_len(n_ao, n_act, dim).max(n_ao * n_mo)
 }
 
-/// A combination's basis-motion matrix `C (Mᵀ − M) Cᵀ` into `into`,
-/// `n_ao × n_ao` column-major on `gpu`'s stream, M = D^X plus γ^T in the
-/// active block, γ^T = Σ_MN T_MN γ^MN at γ^MN = `trans_rdm1(M, N)`: the
-/// host's `½ G[·]` of it (`fb_integrals_host`'s `overlap_half_gradient`)
-/// is the combination's CSF term and D^X's basis motion together, d^CSF_IJ
-/// at T = `½ (e_I e_Jᵀ − e_J e_Iᵀ)` (the module's "A combination of
-/// couplings"; [`csf_matrix`]'s at that pair). `roots` are the
-/// `t.len().isqrt()` roots in the full layout, side by side, over `sets`;
-/// `t` is T as [`pair_coefficients`] takes it; `d_x` D^X as
+/// Writes a combination's basis-motion matrix `C (Mᵀ − M) Cᵀ` into `into`,
+/// `n_ao × n_ao` column-major on `gpu`'s stream.
+///
+/// Here M = D^X plus γ^T in the active block, γ^T = Σ_MN T_MN γ^MN at γ^MN =
+/// `trans_rdm1(M, N)`: the host's `½ G[·]` of it (`fb_integrals_host`'s
+/// `overlap_half_gradient`) is the combination's CSF term and D^X's basis
+/// motion together, d^CSF_IJ at T = `½ (e_I e_Jᵀ − e_J e_Iᵀ)` (the module's
+/// "A combination of couplings"; [`csf_matrix`]'s at that pair). `roots` are
+/// the `t.len().isqrt()` roots in the full layout, side by side, over
+/// `sets`; `t` is T as [`pair_coefficients`] takes it; `d_x` D^X as
 /// [`density_gradient`] takes it, or none; `c` the orbitals, `n_ao × n_mo`,
 /// columns `[n_core, n_core + n_act)` the active ones. D^X's part is two
 /// gemms into `C (D^Xᵀ − D^X)` and one against Cᵀ; then each pair M < N of

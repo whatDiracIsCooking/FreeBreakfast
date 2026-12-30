@@ -1,10 +1,12 @@
-//! The core and the virtual orbitals canonicalized over a given MO-basis
-//! Fock F on a GPU: the port of `cpp-final:src/pipeline/casscf`'s
+//! Canonicalizes the core and the virtual orbitals over a given MO-basis
+//! Fock matrix F on a GPU.
+//!
+//! It is the port of `cpp-final:src/pipeline/casscf`'s
 //! `canonicalize_core_virtual` and `canonicalize_block`, which took a
-//! caller's Fock too. Each of the two spaces' columns of C is rotated to
-//! the eigenvectors of F's block over it, by ascending eigenvalue, one
-//! `syevd` a space; the active orbitals are left as they are, so a CI over
-//! them, its RDMs and its energy stay. The rotation is
+//! caller's Fock too. Each of the two spaces' columns of C is rotated to the
+//! eigenvectors of F's block over it, by ascending eigenvalue, one `syevd` a
+//! space; the active orbitals are left as they are, so a CI over them, its
+//! RDMs and its energy stay. The rotation is
 //!
 //! ```text
 //! R = diag(V_core, 1_act, V_virt),   C ← C R,   Rᵀ F R = diag(ε_core) ⊕ F_act,act ⊕ diag(ε_virt),
@@ -33,12 +35,13 @@ use std::ops::DerefMut;
 use crate::OP_N;
 use crate::as_i32;
 
-/// The device scratch [`canonicalize`] takes at `n_ao` AOs over `n_mo`
-/// orbitals of which `n_core` core and `n_act` active, in elements: the
-/// eigenvalues (`n_mo`), the larger space's block and its eigenvectors
-/// (`k²`), C's columns of it rotated (`n_ao k`), and `syevd`'s work at the
-/// two spaces' orders, which `lwork` gives (a guard's `syevd_lwork` in a
-/// body, the budget's in `mem_budget`).
+/// Returns the device scratch [`canonicalize`] takes, in elements, at `n_ao`
+/// AOs over `n_mo` orbitals of which `n_core` are core and `n_act` active.
+///
+/// It holds the eigenvalues (`n_mo`), the larger space's block and its
+/// eigenvectors (`k²`), C's columns of it rotated (`n_ao k`), and `syevd`'s
+/// work at the two spaces' orders, which `lwork` gives (a guard's
+/// `syevd_lwork` in a body, the budget's in `mem_budget`).
 ///
 /// # Errors
 /// `lwork`'s refusal.
@@ -54,13 +57,15 @@ pub fn scratch_len(
     Ok(n_mo + k * k + n_ao * k + syevd_lwork(blocks, lwork)?.max(1))
 }
 
-/// The core and the virtual orbitals of `c` (`n_ao × n_mo`, column-major:
-/// core, active, virtual) canonicalized over `fock`, the symmetric
-/// `n_mo × n_mo` F in those orbitals, on `gpu`'s stream (the module's
-/// route): `c` becomes C R in place, `r` (`n_mo × n_mo`) R, and `energies`
-/// (`n_mo`) the orbital energies, each space's eigenvalues ascending and
-/// F's diagonal over the active orbitals. `scratch` is at least
-/// [`scratch_len`]'s, `info` the two eigensolves' flags.
+/// Canonicalizes the core and the virtual orbitals of `c` over `fock` on
+/// `gpu`'s stream (the module's route).
+///
+/// `c` is `n_ao × n_mo`, column-major (core, active, virtual), and `fock`
+/// the symmetric `n_mo × n_mo` F in those orbitals: `c` becomes C R in
+/// place, `r` (`n_mo × n_mo`) R, and `energies` (`n_mo`) the orbital
+/// energies, each space's eigenvalues ascending and F's diagonal over the
+/// active orbitals. `scratch` is at least [`scratch_len`]'s, `info` the two
+/// eigensolves' flags.
 ///
 /// **One read**: the energies and the flags come down into `host` and
 /// `host_info`, joined into one wait after the eigensolves; then `host`'s

@@ -1,8 +1,10 @@
-//! The two-step, state-averaged CASSCF loop on gpu0, over the SCF's
-//! `EriManager`: the port of `cpp-final:src/mcscf/solve` over
-//! `fb-orbital-opt`'s generalized TRAH in place of the C++ tree's own
-//! subspace code (`docs/casscf.md`, "The loop", "The step"). Each macro
-//! iteration, at the current C:
+//! Runs the two-step, state-averaged CASSCF loop on gpu0, over the SCF's
+//! `EriManager`.
+//!
+//! It is the port of `cpp-final:src/mcscf/solve` over `fb-orbital-opt`'s
+//! generalized TRAH in place of the C++ tree's own subspace code
+//! (`docs/casscf.md`, "The loop", "The step"). Each macro iteration, at the
+//! current C:
 //!
 //! 1. **The integrals**, [`EriManager::active_space`]: E_core, h_eff,
 //!    (tu|vw), ppaa and papa; h_eff and (tu|vw) read once into the sigma.
@@ -274,11 +276,12 @@ pub struct Solution {
     pub iterations: Vec<Iteration>,
 }
 
-/// The floor of the CI's relative residual tolerance near convergence
-/// (`docs/casscf.md`, "The loop"): `tolerance`, the CI's
-/// own floor, tightened until the absolute residual it allows, about
-/// that times `max(1, |energy|)`, is 1e-2 of `conv_tol_grad`, and never
-/// below 1e-14 relative.
+/// Returns the floor of the CI's relative residual tolerance near
+/// convergence (`docs/casscf.md`, "The loop").
+///
+/// It is `tolerance`, the CI's own floor, tightened until the absolute
+/// residual it allows, about that times `max(1, |energy|)`, is 1e-2 of
+/// `conv_tol_grad`, and never below 1e-14 relative.
 ///
 /// ```
 /// use fb_mcscf::solve::ci_tolerance_for;
@@ -318,10 +321,11 @@ fn scheduled(floor: f64, last: f64, trial: f64) -> f64 {
     floor.max(CI_LOOSEST.min(CI_PER_GRADIENT * expected * expected))
 }
 
-/// The CI response's relative stop in the step at a point of gradient
-/// norm `norm` (`docs/casscf.md`, "The response's stop"): `share ‖g‖`,
-/// held between 1e-8, the C++ tree's fixed stop, and 1e-4. A `share` of 0
-/// is that fixed stop at every step.
+/// Returns the CI response's relative stop in the step at a point of
+/// gradient norm `norm` (`docs/casscf.md`, "The response's stop").
+///
+/// It is `share ‖g‖`, held between 1e-8, the C++ tree's fixed stop, and
+/// 1e-4. A `share` of 0 is that fixed stop at every step.
 ///
 /// ```
 /// use fb_mcscf::solve::response_tolerance_for;
@@ -349,12 +353,13 @@ fn micro_norm(tail: f64, norm: f64, conv_tol_grad: f64) -> f64 {
     }
 }
 
-/// The weights of `n_roots` roots: `weights` when they are `n_roots`
-/// non-negative numbers summing to 1 within 1e-12, equal ones `1 /
-/// n_roots` when it is empty; what [`Tenants::solve`] starts at, and what
-/// a step's setup refuses by before anything is allocated. With `dynamic`
-/// weights `weights` must be empty, and the equal ones stand until the
-/// first CI's energies set them.
+/// Resolves the weights of `n_roots` roots from the caller's `weights`.
+///
+/// They are `weights` when they are `n_roots` non-negative numbers summing
+/// to 1 within 1e-12, equal ones `1 / n_roots` when it is empty; what
+/// [`Tenants::solve`] starts at, and what a step's setup refuses by before
+/// anything is allocated. With `dynamic` weights `weights` must be empty,
+/// and the equal ones stand until the first CI's energies set them.
 ///
 /// ```
 /// use fb_mcscf::dynamic_weights::DynamicWeights;

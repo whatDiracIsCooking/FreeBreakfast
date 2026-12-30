@@ -1,9 +1,10 @@
-//! The CASCI at fixed orbitals on gpu0, over the SCF's `EriManager`
-//! (`docs/casscf.md`, "The energy at fixed orbitals"): the body of
-//! `fb-steps`' `[casci]`, beside the loop that `[casscf]` runs
-//! ([`crate::solve`]), so the steps hold their wiring alone: the body of
-//! `cpp-final:src/pipeline/casci` over density fitting. At the
-//! orbitals in `c`, core, active and the rest:
+//! Runs the CASCI at fixed orbitals on gpu0, over the SCF's `EriManager`
+//! (`docs/casscf.md`, "The energy at fixed orbitals").
+//!
+//! It is the body of `fb-steps`' `[casci]`, beside the loop that `[casscf]`
+//! runs ([`crate::solve`]), so the steps hold their wiring alone: the body
+//! of `cpp-final:src/pipeline/casci` over density fitting. At the orbitals
+//! in `c`, core, active and the rest:
 //!
 //! 1. E_core, h_eff and (tu|vw) by [`EriManager::active_space`], read on
 //!    the host once into the sigma;
@@ -50,12 +51,15 @@ const CI_TOLERANCE: f64 = 1e-12;
 /// The CI's most Davidson iterations, the C++ tree's.
 const CI_ITERATIONS: usize = 100;
 
-/// The CI's determinants over `n_act` active orbitals holding `nelec =
-/// (N_α, N_β)`: a CAS's two sets ([`StringSet::new`]) and no space for
-/// `ras` `None`; over the restricted space `ras` (`docs/rasscf.md`, "The
-/// space"), each spin's set at one more hole and one more electron than
-/// its limits, and the space and its extended space over the two, for
-/// `fb-ci`'s [`SigmaSpans::restricted`] and the device tables'
+/// Returns the CI's determinants over `n_act` active orbitals holding
+/// `nelec = (N_α, N_β)` electrons, of a CAS or of the restricted space
+/// `ras`.
+///
+/// They are a CAS's two sets ([`StringSet::new`]) and no space for `ras`
+/// `None`; over the restricted space `ras` (`docs/rasscf.md`, "The space"),
+/// each spin's set at one more hole and one more electron than its limits,
+/// and the space and its extended space over the two, for `fb-ci`'s
+/// [`SigmaSpans::restricted`] and the device tables'
 /// [`DeviceStringSet::upload_space`].
 ///
 /// ```

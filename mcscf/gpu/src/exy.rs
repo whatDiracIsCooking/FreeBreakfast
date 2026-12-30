@@ -1,8 +1,10 @@
-//! The CASSCF Hessian's fixed-parameter second derivative's connection
-//! terms: the port of `cpp-final:src/hessian/df_casscf_exy.cpp`, its
-//! rotation included ([`Tenants::rotated`]), over the SCF's `EriManager` and no kernel of its own. At
-//! fixed orbital rotations and CI, the orbitals follow the symmetric
-//! connection to second order (`docs/casscf_hessian.md`, "E_xy"),
+//! Computes the connection terms of the CASSCF Hessian's fixed-parameter
+//! second derivative, over the SCF's `EriManager` and no kernel of its own.
+//!
+//! It is the port of `cpp-final:src/hessian/df_casscf_exy.cpp`, its rotation
+//! included ([`Tenants::rotated`]). At fixed orbital rotations and CI, the
+//! orbitals follow the symmetric connection to second order
+//! (`docs/casscf_hessian.md`, "E_xy"),
 //!
 //! ```text
 //! τ^x  = −½ S^x,      τ^xy = −½ S^xy + ⅜ (S^x S^y + S^y S^x)        in the MO basis
@@ -60,10 +62,11 @@ use crate::{OP_N, OP_T, as_i32, as_i64, home};
 /// The GPU everything past the manager's transform runs on.
 const GPU0: usize = 0;
 
-/// The `(device, pinned)` bytes of the ERI buffer [`Tenants::build`]'s one
-/// manager call takes at its least: [`EriManager::transform`] of C by C,
-/// `n_mo × n_mo`. What the `eri` step makes the buffer at for a plan that
-/// calls it.
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the one
+/// manager call of [`Tenants::build`] needs at the least.
+///
+/// The call is [`EriManager::transform`] of C by C, `n_mo × n_mo`. What the
+/// `eri` step makes the buffer at for a plan that calls it.
 #[must_use]
 pub fn least(dims: &EriDims, n_mo: usize) -> (usize, usize) {
     EriManager::transform_least(dims, (n_mo, n_mo))
@@ -110,14 +113,16 @@ struct Shape {
     chunk: usize,
 }
 
-/// [`Tenants::build`]'s tenants of the caller's step scratch, on gpu0
-/// alone (its one manager call takes none), the next tenants of the
-/// caller's layouts: on the device D and Γ over
-/// the occupied orbitals, B over every MO pair and over the occupied ones,
-/// G, h and F in the MO basis, `−sym(F)`, an `n_ao × n_mo` product, one
-/// coordinate's AO S^x, the τ stack, `−sym(F) τ` (then F^\[x\]), Y, the R
-/// stack, a run's `R Γ`, the V stack, `h τ_occ`, the four Gram matrices
-/// and D^AO and W; pinned, the host's raw Γ and one end for every copy.
+/// Holds the layout of the tenants [`Tenants::build`] lays in the caller's
+/// step scratch, on gpu0 alone (its one manager call takes none), the next
+/// tenants of the caller's layouts.
+///
+/// On the device D and Γ over the occupied orbitals, B over every MO pair
+/// and over the occupied ones, G, h and F in the MO basis, `−sym(F)`, an
+/// `n_ao × n_mo` product, one coordinate's AO S^x, the τ stack, `−sym(F) τ`
+/// (then F^\[x\]), Y, the R stack, a run's `R Γ`, the V stack, `h τ_occ`,
+/// the four Gram matrices and D^AO and W; pinned, the host's raw Γ and one
+/// end for every copy.
 pub struct Spans {
     shape: Shape,
     d_occ: Span<f64>,
