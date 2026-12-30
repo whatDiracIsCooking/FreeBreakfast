@@ -74,7 +74,7 @@ const MAX_ORBITALS: usize = 64;
 
 /// One past the largest count a device table indexes with: addresses,
 /// list offsets and a CI vector's elements are `int32_t` on the device.
-const INDEX_END: u64 = 1 << 31;
+const INDEX_END: usize = 1 << 31;
 
 /// One term of a string's single-replacement list:
 /// `a†_p a_q |I⟩ = sign |J⟩`, J at address `target` in the same set.
@@ -146,7 +146,7 @@ pub struct StringSet {
     max_electrons: usize,
     /// `binom[i (N + 1) + j] = C(i, j)` for i ≤ n and j ≤ N, saturated at
     /// `INDEX_END`.
-    binom: Vec<u64>,
+    binom: Vec<usize>,
     classes: Vec<Class>,
     strings: Vec<u64>,
     replacements: Vec<Replacement>,
@@ -224,9 +224,9 @@ impl StringSet {
         }
         let n2 = n - n1 - n3;
         // Pascal's triangle to C(n, N), saturated at INDEX_END: C(64, 32)
-        // overflows even a u64, and once a count does not fit only that
+        // overflows even 64 bits, and once a count does not fit only that
         // matters.
-        let mut binom = vec![0_u64; (n + 1) * (n_e + 1)];
+        let mut binom = vec![0_usize; (n + 1) * (n_e + 1)];
         let at = |i: usize, j: usize| i * (n_e + 1) + j;
         for i in 0..=n {
             binom[at(i, 0)] = 1;
@@ -236,7 +236,7 @@ impl StringSet {
         }
         let (max_holes, max_electrons) = (max_holes.min(n1), max_electrons.min(n3));
         let mut classes = Vec::new();
-        let mut total = 0_u64;
+        let mut total = 0_usize;
         for holes in 0..=max_holes {
             let in1 = n1 - holes;
             for electrons in 0..=max_electrons {
@@ -252,24 +252,24 @@ impl StringSet {
                 classes.push(Class {
                     holes,
                     electrons,
-                    first: total as usize,
-                    count: count as usize,
+                    first: total,
+                    count,
                 });
                 total = INDEX_END.min(total + count);
             }
         }
-        let per = (n_e * (n - n_e + 1)) as u64;
+        let per = n_e * (n - n_e + 1);
         if total >= INDEX_END || total * per >= INDEX_END {
             return Err(Error::config(format!(
                 "ci strings: {n_e} electrons in {n} orbitals are more strings or links than \
                  an int32_t counts"
             )));
         }
-        let mut strings = Vec::with_capacity(total as usize);
+        let mut strings = Vec::with_capacity(total);
         for class in &classes {
             let (in1, in3) = (n1 - class.holes, class.electrons);
             let in2 = n_e - in1 - in3;
-            let in_space = |k: usize, n_s: usize| ascending(k, binom[at(n_s, k)] as usize);
+            let in_space = |k: usize, n_s: usize| ascending(k, binom[at(n_s, k)]);
             let (ras1, ras2) = (in_space(in1, n1), in_space(in2, n2));
             for &r3 in &in_space(in3, n3) {
                 for &r2 in &ras2 {
@@ -302,18 +302,25 @@ impl StringSet {
         reason = "a StringSet is made where its device copy is sized, in a step's mem_budget, never in its run (docs/memory.md, \"The budget\")"
     )]
     fn lists(&self) -> Vec<Replacement> {
-        let n = self.n_orbitals;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "restricted refuses more than 64 orbitals"
+        )]
+        let n = self.n_orbitals as u8;
         let mut out = Vec::with_capacity(self.count() * self.per_string());
         for (address, &s) in self.strings.iter().enumerate() {
             let occupied = || (0..n).filter(move |o| s >> o & 1 == 1);
             let empty = || (0..n).filter(move |o| s >> o & 1 == 0);
-            // Under INDEX_END, by `restricted`'s count check.
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "restricted refuses a count at or past INDEX_END"
+            )]
             let target = address as u32;
             out.extend(occupied().map(|q| Replacement {
                 target,
                 sign: 1,
-                p: q as u8,
-                q: q as u8,
+                p: q,
+                q,
             }));
             for q in occupied() {
                 for p in empty() {
@@ -321,16 +328,20 @@ impl StringSet {
                     // Bits lo + 1 .. hi − 1; hi ≤ 63, so no shift reaches 64.
                     let between = ((1_u64 << hi) - 1) & !((1_u64 << (lo + 1)) - 1);
                     let to = (s & !(1 << q)) | (1 << p);
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "an address of the set, which restricted holds under INDEX_END"
+                    )]
+                    let target = self.address(to).map_or(u32::MAX, |a| a as u32);
                     out.push(Replacement {
-                        // An address of the set is under INDEX_END.
-                        target: self.address(to).map_or(u32::MAX, |a| a as u32),
+                        target,
                         sign: if (s & between).count_ones().is_multiple_of(2) {
                             1
                         } else {
                             -1
                         },
-                        p: p as u8,
-                        q: q as u8,
+                        p,
+                        q,
                     });
                 }
             }
@@ -396,7 +407,7 @@ impl StringSet {
         // Within its class a string is RAS3's pattern, then RAS2's, then
         // RAS1's, most significant first: a mixed radix over the three
         // subspaces' own ranks. Each count is at most the class's.
-        let at = |i: usize, j: usize| self.binom[i * (self.n_electrons + 1) + j] as usize;
+        let at = |i: usize, j: usize| self.binom[i * (self.n_electrons + 1) + j];
         let (c1, c2) = (at(n1, in1), at(n2, in2));
         Some(class.first + (self.rank(ras3) * c2 + self.rank(ras2)) * c1 + self.rank(ras1))
     }
@@ -409,7 +420,7 @@ impl StringSet {
         let mut k = 0;
         while rest != 0 {
             let o = rest.trailing_zeros() as usize;
-            address += self.binom[o * (self.n_electrons + 1) + k + 1] as usize;
+            address += self.binom[o * (self.n_electrons + 1) + k + 1];
             rest &= rest - 1;
             k += 1;
         }
@@ -435,12 +446,18 @@ impl StringSet {
 /// `bits` moved up by `k` places; 0 when k is 64, where every pattern of a
 /// subspace past the string's end is.
 fn shifted_up(bits: u64, k: usize) -> u64 {
-    bits.checked_shl(k as u32).unwrap_or(0)
+    u32::try_from(k)
+        .ok()
+        .and_then(|k| bits.checked_shl(k))
+        .unwrap_or(0)
 }
 
 /// `bits` moved down by `k` places; 0 when k is 64.
 fn shifted_down(bits: u64, k: usize) -> u64 {
-    bits.checked_shr(k as u32).unwrap_or(0)
+    u32::try_from(k)
+        .ok()
+        .and_then(|k| bits.checked_shr(k))
+        .unwrap_or(0)
 }
 
 /// The pattern of the `k` lowest bits.
@@ -560,19 +577,19 @@ impl Space {
         max_electrons: usize,
     ) -> Result<Space> {
         let mut blocks = Vec::new();
-        let mut dimension = 0_u64;
+        let mut dimension = 0_usize;
         for (a, ca) in alpha.classes.iter().enumerate() {
             for (b, cb) in beta.classes.iter().enumerate() {
                 if (min_holes..=max_holes).contains(&(ca.holes + cb.holes))
                     && ca.electrons + cb.electrons <= max_electrons
                 {
                     blocks.push(Block {
-                        first: dimension as usize,
+                        first: dimension,
                         alpha: a,
                         beta: b,
                     });
                     // Each count is under INDEX_END, so the product fits.
-                    dimension = INDEX_END.min(dimension + (ca.count * cb.count) as u64);
+                    dimension = INDEX_END.min(dimension + ca.count * cb.count);
                 }
             }
         }
@@ -588,7 +605,7 @@ impl Space {
             alpha: alpha.classes.clone(),
             beta: beta.classes.clone(),
             blocks,
-            dimension: dimension as usize,
+            dimension,
         })
     }
 
@@ -769,7 +786,7 @@ impl<'a> DeviceStringSet<'a> {
         space.alpha == set.classes && extended.alpha == set.classes && space.beta == extended.beta,
         "a space and its extended space over this set as their alpha set"
     )]
-    #[debug_requires(
+    #[requires(
         le!(set.classes.len(), MAX_CLASSES) && le!(space.beta.len(), MAX_CLASSES),
         "a class fits the byte the kernels read it from"
     )]
@@ -800,13 +817,21 @@ impl<'a> DeviceStringSet<'a> {
             }
             for (b, block) in over.blocks.iter().enumerate() {
                 let (ca, cb) = (over.alpha[block.alpha], over.beta[block.beta]);
-                // Each under INDEX_END, by `restricted`'s and `Space::new`'s
-                // checks.
-                let words = [block.first, ca.first, ca.count, cb.first, cb.count];
-                for (w, &value) in words.iter().enumerate() {
-                    put_i32(tables, base + BLOCK_WORDS * b + w, value as i32);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "restricted refuses a count, and Space::new a dimension, at or past INDEX_END; a block holds a determinant, so there are no more blocks than that"
+                )]
+                let words = [block.first, ca.first, ca.count, cb.first, cb.count, b]
+                    .map(|value| value as i32);
+                for (w, &value) in words[..BLOCK_WORDS].iter().enumerate() {
+                    put_i32(tables, base + BLOCK_WORDS * b + w, value);
                 }
-                put_i32(tables, lookup + block.alpha * n_beta + block.beta, b as i32);
+                put_i32(
+                    tables,
+                    lookup + block.alpha * n_beta + block.beta,
+                    words[BLOCK_WORDS],
+                );
             }
         }
         self.space = Some((
@@ -946,22 +971,42 @@ impl<'a> DeviceStringSet<'a> {
                 std::ptr::null()
             }
         };
-        // The counts are under INDEX_END and MAX_CLASSES.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "a set's classes are at most 33², and Space::new refuses a dimension at or past INDEX_END, which holds a determinant a block at least"
+        )]
+        let [
+            n_classes_alpha,
+            n_classes_beta,
+            n_row_pairs,
+            row_dimension,
+            n_read_pairs,
+            read_dimension,
+        ] = [
+            self.classes,
+            n_beta,
+            blocks[rows],
+            dimension[rows],
+            blocks[read],
+            dimension[read],
+        ]
+        .map(|count| count as i32);
         Some(fb_ci_space {
             alpha_classes: classes(self),
             beta_classes: classes(beta),
-            n_classes_alpha: self.classes as i32,
-            n_classes_beta: n_beta as i32,
+            n_classes_alpha,
+            n_classes_beta,
             row_pairs: blocks_of(rows).as_ptr().cast::<i32>(),
-            n_row_pairs: blocks[rows] as i32,
-            row_dimension: dimension[rows] as i32,
+            n_row_pairs,
+            row_dimension,
             read_pairs: blocks_of(read).as_ptr().cast::<i32>(),
             read_lookup: blocks_of(read)
                 .as_ptr()
                 .cast::<i32>()
                 .wrapping_add(BLOCK_WORDS * self.pairs),
-            n_read_pairs: blocks[read] as i32,
-            read_dimension: dimension[read] as i32,
+            n_read_pairs,
+            read_dimension,
         })
     }
 }
