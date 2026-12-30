@@ -9,6 +9,7 @@ use fb_core_gpu::device::ForkStream;
 use fb_core_gpu::flow::{Held, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::hessian::{self, Buffers};
+use fb_mp2::lagrangian::Integrals;
 
 use super::super::sizing;
 use super::{Mp2HessianAmplitudesOutput, Mp2HessianAmplitudesStep};
@@ -132,12 +133,22 @@ pub(super) fn compute(
         .collect::<Result<_>>()?;
     let [u_field, mu_field, g_field] = response.field();
     hessian::amplitudes_part(
-        manager,
-        (&dims.eri, &shared.basis, aux),
-        shared.host_pool(),
-        (held, &rings),
+        &hessian::Engine {
+            eri: Integrals {
+                manager,
+                dims: &dims.eri,
+                basis: &shared.basis,
+            },
+            aux,
+            pool: shared.host_pool(),
+        },
+        hessian::Gpus {
+            held,
+            rings: &rings,
+        },
         scratch,
-        ((nf, a, v), &out.sizing),
+        hessian::Spaces { nf, a, v },
+        &out.sizing,
         &hessian::Inputs {
             c: scf.c(),
             eps: scf.epsilon(),
