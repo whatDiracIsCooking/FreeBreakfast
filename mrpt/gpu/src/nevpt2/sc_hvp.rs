@@ -186,7 +186,7 @@ use empty::empties;
 pub(super) use empty::{DEFECT, Line, partner_scores_into};
 pub use empty::{EmptyReport, POPULATED, Rounding};
 #[cfg(test)]
-pub(super) use empty::{Pair, partner_scores};
+pub(super) use empty::{Pair, Seconds, partner_scores};
 pub(super) use shift::{line_step, metric_step, moved, shift};
 #[cfg(test)]
 use walk::Multipliers;
@@ -338,10 +338,10 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         blocks,
         inputs,
         batch,
-        bars: &mut *bars,
-        lambda: &mut *lambda,
+        bars,
+        lambda,
         frozen,
-        host: &mut *host,
+        host,
     };
     let along = Along {
         blocks: direction.0,
@@ -349,18 +349,7 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     };
     let (energy, line, _) = class_hvp(&mut pass, &along, scratch)?;
     let lines: Vec<(Class, Line)> = line.map(|l| (class, l)).into_iter().collect();
-    empties(
-        gpu,
-        counts,
-        (blocks, inputs),
-        (direction, &[]),
-        batch,
-        &lines,
-        bars,
-        (lambda, frozen),
-        host,
-        scratch,
-    )?;
+    empties(&mut pass, &along, &[], &lines, scratch)?;
     Ok(energy)
 }
 
@@ -416,36 +405,26 @@ pub fn class_energies_hvp_partnered<
         blocks: direction.0,
         inputs: direction.1,
     };
+    let mut pass = Pass {
+        gpu,
+        class: Class::ALL[0],
+        counts,
+        blocks,
+        inputs,
+        batch,
+        bars,
+        lambda,
+        frozen,
+        host,
+    };
     for &class in &Class::ALL {
-        let mut pass = Pass {
-            gpu,
-            class,
-            counts,
-            blocks,
-            inputs,
-            batch,
-            bars: &mut *bars,
-            lambda: &mut *lambda,
-            frozen,
-            host: &mut *host,
-        };
+        pass.class = class;
         let (energy, line, largest) = class_hvp(&mut pass, &along, scratch)?;
         classes.push(energy);
         lines.extend(line.map(|l| (class, l)));
         rounding = Rounding::larger(rounding, largest);
     }
-    let report = empties(
-        gpu,
-        counts,
-        (blocks, inputs),
-        (direction, partners),
-        batch,
-        &lines,
-        bars,
-        (lambda, frozen),
-        host,
-        scratch,
-    )?;
+    let report = empties(&mut pass, &along, partners, &lines, scratch)?;
     Ok((eight(classes)?, EmptyReport { rounding, ..report }))
 }
 
@@ -531,8 +510,8 @@ mod tests {
     use fb_core_gpu::device::GpuResources;
 
     use super::{
-        LINE, Line, Multipliers, Pair, STEP_DIVISOR, class_energies_hvp_scratch, partner_scores,
-        partner_scores_into, rungs, rungs_into,
+        LINE, Line, Multipliers, Pair, STEP_DIVISOR, Seconds, class_energies_hvp_scratch,
+        partner_scores, partner_scores_into, rungs, rungs_into,
     };
     use crate::class::{Batch, Class};
     use crate::nevpt2::sc::{perturbers, walked};
@@ -804,20 +783,31 @@ mod tests {
         let scale = 1e-6;
         let pair = ((&dot_blocks, &dot_inputs), (&v_blocks, &v_inputs));
         let scores = with_bars(&budget, stream, |bars, lambda| {
-            partner_scores(
-                &gpu,
-                c,
-                (&blocks, &inputs),
-                pair,
-                Batch::Budget,
-                (&lines, &n_u, &h_u, scale),
+            let mut pass = Pass {
+                gpu: &gpu,
+                class: Class::ALL[0],
+                counts: c,
+                blocks: &blocks,
+                inputs: &inputs,
+                batch: Batch::Budget,
                 bars,
-                (lambda, 0),
-                &mut host,
-                &mut work,
-            )
-            .unwrap()
-            .expect("the partner moves the point")
+                lambda,
+                frozen: 0,
+                host: &mut host,
+            };
+            let partner = Along {
+                blocks: &v_blocks,
+                inputs: &v_inputs,
+            };
+            let of = Seconds {
+                lines: &lines,
+                n: &n_u,
+                h: &h_u,
+                scale,
+            };
+            partner_scores(&mut pass, &direction, &partner, &of, &mut work)
+                .unwrap()
+                .expect("the partner moves the point")
         });
         let lens: Vec<usize> = lines.iter().map(|(_, l)| l.base.norm.len()).collect();
         let most = lens.iter().copied().max().unwrap_or(0);
