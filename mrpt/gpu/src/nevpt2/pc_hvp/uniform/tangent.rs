@@ -49,7 +49,7 @@ struct Kets {
     live: Vec<bool>,
 }
 
-impl<X: DeviceSlice<f64>, Y: DeviceSlice<f64>, B: Deref<Target = [f64]>> Line<'_, X, Y, B> {
+impl<X: DeviceSlice<f64>, Y: DeviceSlice<f64>, B: Deref<Target = [f64]>> Line<'_, '_, X, Y, B> {
     /// The multipliers' tangent of every pair-closed batch: every root's
     /// ȳ̇, the orbital energies' bars and H̄′'s on the host, Ṁ and Ṁ_Δ on
     /// the device, zeroed first.

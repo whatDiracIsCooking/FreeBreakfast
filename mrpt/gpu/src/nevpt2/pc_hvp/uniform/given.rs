@@ -7,6 +7,7 @@ use std::ops::{Deref, DerefMut};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{DeviceSlice, HostSliceMut, PartMut};
 
+use super::lends::Lends;
 use super::{Extents, Given};
 use crate::class::{Class, shares, sizes, tuples};
 use crate::nevpt2::pc::relative_cut;
@@ -72,6 +73,21 @@ impl<X: DeviceSlice<f64>, Y: DeviceSlice<f64>, B: Deref<Target = [f64]>> Given<'
             host_len,
         };
         Ok(Some((n, turn)))
+    }
+
+    /// What the pool lends and how the walks' rows are laid, at the sizes
+    /// `n`.
+    pub(super) fn lends(&self, n: &Extents) -> Lends<'_, B> {
+        Lends {
+            pool: self.pool,
+            counts: self.counts,
+            base: self.base,
+            roots: n.roots,
+            big: n.big,
+            m: n.m,
+            sh: n.sh,
+            total: n.total,
+        }
     }
 
     /// Refuses a base walk that keeps no mode or too many, one without its
