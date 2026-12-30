@@ -5,7 +5,6 @@
 use std::ops::Range;
 
 use contracts::{debug_requires, requires};
-use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{LockId, ManagerId};
@@ -13,7 +12,7 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part_
 use fb_core_gpu::flow::Held;
 
 use super::walk::{Call, NoRider};
-use crate::df_eri::gradient::ResidentScratch;
+use crate::df_eri::gradient::{Bases, ResidentScratch};
 use crate::df_eri::transform_derivative::Rider;
 use crate::df_eri::{EriDims, EriManager};
 
@@ -180,7 +179,7 @@ impl EriManager {
         "the caller declared the manager's lock"
     )]
     #[debug_requires(
-        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.0.natoms() as usize),
+        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.basis.natoms() as usize),
         "the atoms are a run of at least one of the molecule's"
     )]
     #[debug_requires(
@@ -197,9 +196,9 @@ impl EriManager {
     #[debug_requires(le!(1, most), "a run holds an atom at the least")]
     #[debug_requires(
         le!(Self::reached(dims, || {
-            Self::jk_derivative_least(dims, bases.1, 1 + usize::from(factors.1.is_some()), 1)
+            Self::jk_derivative_least(dims, bases.aux, 1 + usize::from(factors.1.is_some()), 1)
         }).0, self.least.0) && le!(Self::reached(dims, || {
-            Self::jk_derivative_least(dims, bases.1, 1 + usize::from(factors.1.is_some()), 1)
+            Self::jk_derivative_least(dims, bases.aux, 1 + usize::from(factors.1.is_some()), 1)
         }).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
@@ -207,7 +206,7 @@ impl EriManager {
     pub fn jk_derivative(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         atoms: Range<usize>,
@@ -219,8 +218,8 @@ impl EriManager {
         let alone: Option<&mut NoRider<'_>> = None;
         let call = Call {
             dims,
-            basis: bases.0,
-            aux: bases.1,
+            basis: bases.basis,
+            aux: bases.aux,
             atoms,
             densities: &[(factors.0, factors.1)],
             k: factors.2,
@@ -290,7 +289,7 @@ impl EriManager {
         "the caller declared the manager's lock"
     )]
     #[debug_requires(
-        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.0.natoms() as usize),
+        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.basis.natoms() as usize),
         "the atoms are a run of at least one of the molecule's"
     )]
     #[debug_requires(lt!(0, factors.0.len()), "at least one density")]
@@ -308,9 +307,9 @@ impl EriManager {
     #[debug_requires(le!(1, most), "a run holds an atom at the least")]
     #[debug_requires(
         le!(Self::reached(dims, || {
-            Self::jk_derivative_least(dims, bases.1, 1 + usize::from(factors.0[0].1.is_some()), 1)
+            Self::jk_derivative_least(dims, bases.aux, 1 + usize::from(factors.0[0].1.is_some()), 1)
         }).0, self.least.0) && le!(Self::reached(dims, || {
-            Self::jk_derivative_least(dims, bases.1, 1 + usize::from(factors.0[0].1.is_some()), 1)
+            Self::jk_derivative_least(dims, bases.aux, 1 + usize::from(factors.0[0].1.is_some()), 1)
         }).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
@@ -318,7 +317,7 @@ impl EriManager {
     pub fn jk_derivative_densities(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         atoms: Range<usize>,
@@ -336,8 +335,8 @@ impl EriManager {
         let alone: Option<&mut NoRider<'_>> = None;
         let call = Call {
             dims,
-            basis: bases.0,
-            aux: bases.1,
+            basis: bases.basis,
+            aux: bases.aux,
             atoms,
             densities: factors.0,
             k: factors.1,
@@ -405,7 +404,7 @@ impl EriManager {
     )]
     #[requires(eq!(m1.len(), 3 * dims.n_aux * dims.n_aux), "M¹ is 3 n_aux²")]
     #[requires(
-        le!(1, most) && le!(most, bases.0.natoms() as usize),
+        le!(1, most) && le!(most, bases.basis.natoms() as usize),
         "a run is at least one atom and at most every atom"
     )]
     #[requires(
@@ -424,7 +423,7 @@ impl EriManager {
         "the caller declared the manager's lock"
     )]
     #[debug_requires(
-        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.0.natoms() as usize),
+        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.basis.natoms() as usize),
         "the atoms are a run of at least one of the molecule's"
     )]
     #[debug_requires(
@@ -441,14 +440,14 @@ impl EriManager {
         le!(Self::reached(dims, || {
             Self::jk_derivative_and_transform_least(
                 dims,
-                bases.1,
+                bases.aux,
                 1 + usize::from(factors.1.is_some()),
                 (n_left, n_right),
             )
         }).0, self.least.0) && le!(Self::reached(dims, || {
             Self::jk_derivative_and_transform_least(
                 dims,
-                bases.1,
+                bases.aux,
                 1 + usize::from(factors.1.is_some()),
                 (n_left, n_right),
             )
@@ -459,7 +458,7 @@ impl EriManager {
     pub fn jk_derivative_and_transform(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         atoms: Range<usize>,
@@ -484,8 +483,8 @@ impl EriManager {
         };
         let call = Call {
             dims,
-            basis: bases.0,
-            aux: bases.1,
+            basis: bases.basis,
+            aux: bases.aux,
             atoms,
             densities: &[(factors.0, factors.1)],
             k: factors.2,

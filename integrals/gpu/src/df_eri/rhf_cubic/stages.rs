@@ -511,7 +511,7 @@ impl Call<'_> {
             let stores = if kind == 0 { &d.zt } else { &d.yt[yt_y] };
             self.eri.three_center_walk(
                 self.dims,
-                (self.basis, self.aux),
+                Bases::new(self.basis, self.aux),
                 held,
                 t_scratch,
                 (part(&d.cz[cz_c], 0, no * kc), self.c_o),

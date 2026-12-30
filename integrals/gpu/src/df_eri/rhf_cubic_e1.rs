@@ -32,6 +32,7 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
 
 use super::{EriDims, EriManager, ResidentScratch};
+use crate::df_eri::gradient::Bases;
 
 /// gpu0, where the left factors and the buffers live.
 const GPU0: usize = 0;
@@ -284,7 +285,7 @@ impl EriManager {
         };
         self.jk_derivative_first_order(
             dims,
-            (basis, aux),
+            Bases::new(basis, aux),
             held,
             records,
             0..n_atom,

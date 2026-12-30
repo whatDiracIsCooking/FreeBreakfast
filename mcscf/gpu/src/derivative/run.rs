@@ -13,7 +13,7 @@ use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager};
 
 use super::assembly::{
     Focks, Operator, Orbitals, Perturbed, Reference, Rows, SigmaTenants, active_eri, assemble,
@@ -339,7 +339,7 @@ impl Tenants<'_> {
         if nc > 0 {
             manager.jk_derivative(
                 dims,
-                bases,
+                Bases::new(bases.0, bases.1),
                 held,
                 records,
                 atoms.clone(),
@@ -400,7 +400,7 @@ impl Tenants<'_> {
         let block = q * m * a;
         manager.jk_derivative_and_transform(
             dims,
-            bases,
+            Bases::new(bases.0, bases.1),
             held,
             records,
             atoms.clone(),

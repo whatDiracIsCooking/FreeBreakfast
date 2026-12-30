@@ -365,7 +365,7 @@ pub fn mo_stacks(
     let carry = carried.iter().flatten().any(|whole| !whole.is_empty());
     manager.jk_derivative(
         dims,
-        (sources.basis, sources.aux),
+        fb_integrals::df_eri::Bases::new(sources.basis, sources.aux),
         held,
         &mut ResidentScratch::new(sources.scratch, (0, 0)),
         0..sources.n_atom,

@@ -14,7 +14,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{EriDims, EriManager, FitOf, ResidentScratch};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, FitOf, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
 use fb_recipes::congruence;
@@ -463,7 +463,7 @@ fn jk_at_p(
     };
     cx.eri.manager.jk_derivative(
         cx.eri.dims,
-        (cx.eri.basis, cx.aux),
+        Bases::new(cx.eri.basis, cx.aux),
         held,
         &mut ResidentScratch::new(scratch, cx.fit),
         0..cx.x_all / 3,
