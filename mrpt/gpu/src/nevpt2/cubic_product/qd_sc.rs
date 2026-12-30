@@ -134,8 +134,8 @@ pub fn qd_sc_cubic_product_scratch(
 ) -> Result<(usize, usize, usize)> {
     let (ad, ap) = sc_effective_hamiltonian_adjoint_scratch(&f.counts, batch)?;
     let (hd, hp) = sc_effective_hamiltonian_hvp_scratch(&f.counts, batch)?;
-    let second = sc_effective_hamiltonian_second_scratch(&f.counts, batch, 0)?;
-    qd_line_scratch(f, sigma, roots, (ad.max(hd), ap.max(hp)), second)
+    let (sd, sp) = sc_effective_hamiltonian_second_scratch(&f.counts, batch, 0)?;
+    qd_line_scratch(f, sigma, roots, ad.max(hd), ap.max(hp), sd, sp)
 }
 
 /// Returns SC-QD-NEVPT2's second line tangent of E\[W\] + Φ^SA's adjoint

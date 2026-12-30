@@ -54,25 +54,28 @@ fn qd_held_len(f: &Functional, n: usize, n_det: usize) -> usize {
 /// The `(device, pinned, host work)` doubles of the QD line's scratch at
 /// `f`'s shape over `roots` roots and the sigma `sigma` lays out: its held
 /// head beside the most of [`qd_adjoint_tangent_scratch`]'s at the pair
-/// walks' `walks`, the bars' second tangent's `second`, the builders'
-/// second tangent's ([`Functional::tangent_scratch`]), a seeded pass's and
-/// Φ^SA's at the roots ([`zc::adjoint_scratch`]), which take the rest in
-/// turn; the host end the most of theirs, and the host work Φ^SA's.
+/// walks' `(walks_device, walks_pinned)`, the bars' second tangent's
+/// `(second_device, second_pinned)`, the builders' second tangent's
+/// ([`Functional::tangent_scratch`]), a seeded pass's and Φ^SA's at the
+/// roots ([`zc::adjoint_scratch`]), which take the rest in turn; the host
+/// end the most of theirs, and the host work Φ^SA's.
 pub(super) fn qd_line_scratch(
     f: &Functional,
     sigma: &SigmaSpans,
     roots: usize,
-    walks: (usize, usize),
-    (sd, sp): (usize, usize),
+    walks_device: usize,
+    walks_pinned: usize,
+    second_device: usize,
+    second_pinned: usize,
 ) -> Result<(usize, usize, usize)> {
     let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
-    let (td, tp) = qd_adjoint_tangent_scratch(f, roots, n_det, walks)?;
+    let (td, tp) = qd_adjoint_tangent_scratch(f, roots, n_det, (walks_device, walks_pinned))?;
     let (bd, bp) = f.tangent_scratch(n_det)?;
     let (pd, pp) = qd_adjoint::adjoint_scratch(f, n_det, (0, 0))?;
     let zc = zc::adjoint_scratch(f, roots, sigma);
     Ok((
-        qd_held_len(f, roots, n_det) + td.max(sd).max(bd).max(pd).max(zc.0),
-        tp.max(sp).max(bp).max(pp).max(zc.1),
+        qd_held_len(f, roots, n_det) + td.max(second_device).max(bd).max(pd).max(zc.0),
+        tp.max(second_pinned).max(bp).max(pp).max(zc.1),
         zc.2,
     ))
 }
