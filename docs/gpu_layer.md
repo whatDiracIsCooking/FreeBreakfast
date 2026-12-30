@@ -830,6 +830,7 @@ GPUs onto one of them.
   `fb_mp2::ResponsePhase::run_share`,
   `fb_mp2::ResponsePhase::run_task`, `fb_mp2::response_phase::stages::stream`,
   `fb_cc::ccsd::ladder::LadderPhase::run`,
+  `fb_cc::ccsd::ladder::LadderPhase::rows_up`,
   `fb_cc::ccsd::dress::DressPhase::run`,
   `fb_cc::ccsd::dress::DressPhase::dressed_rows`,
   `fb_cc::ccsd::dress::DressPhase::bring_down`,
