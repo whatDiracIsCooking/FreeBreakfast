@@ -83,7 +83,7 @@ recipes/gpu tests 5 1 0 11
 scf/gpu code 1 12 0 104
 scf/gpu tests 2 0 0 7
 stamps tests 1 0 0 0
-steps code 32 15 21 359
+steps code 32 14 20 350
 steps tests 26 0 0 71
 ";
 

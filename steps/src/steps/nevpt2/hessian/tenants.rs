@@ -321,8 +321,17 @@ pub(super) fn layout(
     let qd = match quasi {
         true => Some(
             measured.of(Composite::Qd, (&mut device, &mut pinned), |d, p| {
-                let (shape, ks) = ((orbitals, dim, count), (weights.clone(), x));
-                qd::layout((d, p), &dims.eri, (&sigma, sets), shape, ks)
+                let (dims, sigma, k) = (&dims.eri, &sigma, x);
+                let shape = qd::Shape {
+                    dims,
+                    sigma,
+                    sets,
+                    orbitals,
+                    dim,
+                    count,
+                    k,
+                };
+                qd::layout(d, p, &shape, weights.clone())
             })?,
         ),
         false => None,

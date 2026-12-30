@@ -66,7 +66,9 @@ pub(super) fn compute(
     let (count, dim) = (pairs.count(), sets.0.count() * sets.1.count());
     // A QD state's roots and rotations ([`qd::roots`]), else one root.
     let casscf = view.read(CasscfStep);
-    let (weights, mut qd_pair, mut qd_zeta, roots, rotations) = qd::roots(&mut t, &casscf);
+    let own = qd::roots(&mut t, &casscf);
+    let (weights, mut qd_pair, mut qd_zeta) = (own.weights, own.pair, own.own);
+    let (roots, rotations) = (own.n, own.rotations);
     let (quasi, weights) = (qd_pair.is_some(), &weights[..]);
     let rd = roots * dim;
     let theta_len = rotations.slots(weights);
