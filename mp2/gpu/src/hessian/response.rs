@@ -19,7 +19,7 @@ use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
 use fb_recipes::congruence;
 
-use super::{FirstOrder, GEMM, dot, dot_rows, fock_block, orbital_response};
+use super::{Engine, FirstOrder, GEMM, Spaces, dot, dot_rows, fock_block, orbital_response};
 use crate::lagrangian::Integrals;
 use crate::relaxation::Counts;
 
@@ -103,8 +103,7 @@ pub struct ResponseBuffers {
 /// then the eight terms of every pair into `out.terms` and the field's
 /// into `out.field_terms`. `held` holds every GPU's lock and the
 /// manager's, `scratch` is the lease [`response_tenants`] laid out at
-/// runs of `s` atoms, `(nf, a, v)` the frozen, active and virtual
-/// orbitals, `pool` runs the M¹ gather.
+/// runs of `s` atoms; `with.pool` runs the M¹ gather.
 ///
 /// # Errors
 /// The manager's, a gemm's, a trsm's or a copy's failure; `Unsupported`
@@ -113,20 +112,25 @@ pub struct ResponseBuffers {
 /// # Panics
 /// If a pinned host end is held by a copy, which the sequence never
 /// leaves.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "its callers are outside this file group"
-)]
 pub fn response_part(
-    manager: &EriManager,
-    (eri, basis, aux): (&EriDims, &BasisSet, &BasisSet),
-    pool: &HostPool,
+    with: &Engine<'_>,
     held: &mut Held<'_>,
     scratch: &Lease<'_>,
-    ((nf, a, v), s): ((usize, usize, usize), usize),
+    spaces: Spaces,
+    s: usize,
     inp: &ResponseInputs<'_>,
     out: &mut ResponseBuffers,
 ) -> Status {
+    let Engine {
+        eri: Integrals {
+            manager,
+            dims: eri,
+            basis,
+        },
+        aux,
+        pool,
+    } = *with;
+    let Spaces { nf, a, v } = spaces;
     let n_atom = aux.natoms() as usize;
     let (n, q) = (eri.n_ao, eri.n_aux);
     let o = nf + a;
