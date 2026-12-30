@@ -245,18 +245,32 @@ pub fn sc_adjoint<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reverse_in(
         gpu,
         f,
-        (integrals.0, Some(integrals.1.into())),
-        strings,
-        (vector, parity),
+        Inputs {
+            h_mo: integrals.0,
+            b_in: Some(integrals.1.into()),
+            ci: CiVector {
+                alpha: strings.0,
+                beta: strings.1,
+                vector,
+                parity,
+            },
+        },
         |built, _, bars, onto, host, scratch| match onto {
             WalkOnto::Whole(lambda, frozen) => walk(built, bars, (lambda, frozen), host, scratch),
             WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
         },
-        (arrays, bars),
-        (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), y),
-        host,
-        None,
-        scratch,
+        Outputs {
+            arrays,
+            bars,
+            h_bar,
+            lambda: LambdaAt::Device(part_mut(lambda, 0, len)),
+            y,
+        },
+        Work {
+            host,
+            stage: None,
+            scratch,
+        },
     )
 }
 
@@ -319,18 +333,32 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reverse_in(
         gpu,
         f,
-        (integrals.0, Some(integrals.1.into())),
-        strings,
-        (vector, parity),
+        Inputs {
+            h_mo: integrals.0,
+            b_in: Some(integrals.1.into()),
+            ci: CiVector {
+                alpha: strings.0,
+                beta: strings.1,
+                vector,
+                parity,
+            },
+        },
         |built, _, energy_bars, onto, host, scratch| match onto {
             WalkOnto::Bars(blocks) => walk(built, energy_bars, blocks, host, scratch),
             WalkOnto::Whole(..) | WalkOnto::Streamed(_) => Err(other_target()),
         },
-        (arrays, bars),
-        (h_bar, LambdaAt::Rows(lambda.into()), y),
-        host,
-        None,
-        scratch,
+        Outputs {
+            arrays,
+            bars,
+            h_bar,
+            lambda: LambdaAt::Rows(lambda.into()),
+            y,
+        },
+        Work {
+            host,
+            stage: None,
+            scratch,
+        },
     )
 }
 
@@ -417,24 +445,38 @@ pub fn sc_adjoint_streamed<'r, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64
     reverse_in(
         gpu,
         f,
-        (h_mo, None),
-        strings,
-        (vector, parity),
+        Inputs {
+            h_mo,
+            b_in: None,
+            ci: CiVector {
+                alpha: strings.0,
+                beta: strings.1,
+                vector,
+                parity,
+            },
+        },
         |built, source, energy_bars, onto, host, scratch| match (onto, source) {
             (WalkOnto::Streamed(target), Some(source)) => {
                 walk(built, source, energy_bars, target, host, scratch)
             }
             _ => Err(other_target()),
         },
-        (arrays, bars),
-        (h_bar, lambda.at(), y),
-        host,
-        Some(Stage {
-            slots: stage.0,
-            ends: stage.1,
-            b: b.into(),
-        }),
-        scratch,
+        Outputs {
+            arrays,
+            bars,
+            h_bar,
+            lambda: lambda.at(),
+            y,
+        },
+        Work {
+            host,
+            stage: Some(Stage {
+                slots: stage.0,
+                ends: stage.1,
+                b: b.into(),
+            }),
+            scratch,
+        },
     )
 }
 
@@ -511,15 +553,29 @@ pub(in crate::nevpt2) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f
     reverse_in(
         gpu,
         f,
-        (integrals.0, Some(integrals.1.into())),
-        strings,
-        (vector, parity),
+        Inputs {
+            h_mo: integrals.0,
+            b_in: Some(integrals.1.into()),
+            ci: CiVector {
+                alpha: strings.0,
+                beta: strings.1,
+                vector,
+                parity,
+            },
+        },
         |built, _, bars, onto, host, scratch| walk(built, bars, onto, host, scratch),
-        buffers,
-        adjoints,
-        host,
-        None,
-        scratch,
+        Outputs {
+            arrays: buffers.0,
+            bars: buffers.1,
+            h_bar: adjoints.0,
+            lambda: adjoints.1,
+            y: adjoints.2,
+        },
+        Work {
+            host,
+            stage: None,
+            scratch,
+        },
     )
 }
 
@@ -539,17 +595,11 @@ pub(in crate::nevpt2) fn lent<H: DerefMut<Target = [f64]>>(
 /// [`reverse`], or, with a `stage` and B's host end beside it,
 /// [`sc_adjoint_streamed`]'s: the walk handed the streamed source over
 /// the stage.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "builders', the walk, the bars and the three adjoints"
-)]
 #[track_caller]
 fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
-    (h_mo, b_in): (Part<'_, f64>, Option<BMo<'_>>),
-    strings: (&DeviceStringSet, &DeviceStringSet),
-    (vector, parity): (&impl DeviceSlice<f64>, Parity),
+    from: Inputs<'_, '_, '_, impl DeviceSlice<f64>>,
     walk: impl FnOnce(
         &Built<'_>,
         Option<&Streamed<'_, H>>,
@@ -558,16 +608,21 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut Option<H>,
         &mut PartMut<'_, f64>,
     ) -> Result<ClassEnergies>,
-    (arrays, bars): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    (h_bar, mut lambda, y): (
-        &mut impl DeviceSliceMut<f64>,
-        LambdaAt<'_>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
-    host: &mut Option<H>,
-    mut stage: Option<Stage<'_, '_, '_, H>>,
-    scratch: &mut impl DeviceSliceMut<f64>,
+    onto: Outputs<
+        '_,
+        '_,
+        impl DeviceSliceMut<f64>,
+        impl DeviceSliceMut<f64>,
+        impl DeviceSliceMut<f64>,
+        impl DeviceSliceMut<f64>,
+    >,
+    work: Work<'_, '_, '_, '_, H, impl DeviceSliceMut<f64>>,
 ) -> Result<(ClassEnergies, Vec<f64>)> {
+    let Inputs { h_mo, b_in, ci } = from;
+    let (strings, vector, parity) = ((ci.alpha, ci.beta), ci.vector, ci.parity);
+    let (arrays, bars, h_bar, y) = (onto.arrays, onto.bars, onto.h_bar, onto.y);
+    let (host, scratch) = (work.host, work.scratch);
+    let (mut lambda, mut stage) = (onto.lambda, work.stage);
     let streamed = stage.is_some();
     let (s, (need, pinned)) = match streamed {
         true => (
@@ -633,12 +688,6 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         reason = "the orbital energies' bars, a double an orbital"
     )]
     let (mut e_core, mut e_virt) = (vec![0.0; s.c], vec![0.0; s.v]);
-    let ci = CiVector {
-        alpha: strings.0,
-        beta: strings.1,
-        vector,
-        parity,
-    };
     let frame = WalkBack {
         gpu,
         f,
@@ -670,6 +719,32 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     )?;
     let epsilon = built.epsilon;
     Ok((energies, epsilon))
+}
+
+/// What the reverse pass reads: h and B in the MO basis, B absent where
+/// the stage lends it, and the CI vector.
+struct Inputs<'a, 'b, 's, V> {
+    h_mo: Part<'a, f64>,
+    b_in: Option<BMo<'b>>,
+    ci: CiVector<'a, 's, V>,
+}
+
+/// What the reverse pass writes: the builders' arrays and their bars,
+/// then h̄, Λ and y.
+struct Outputs<'a, 'l, A, R, X, Y> {
+    arrays: &'a mut A,
+    bars: &'a mut R,
+    h_bar: &'a mut X,
+    lambda: LambdaAt<'l>,
+    y: &'a mut Y,
+}
+
+/// What the reverse pass works in: the host end, the streamed walk's
+/// stage where B is streamed, and the device scratch.
+struct Work<'a, 's, 'p, 'b, H, S> {
+    host: &'a mut Option<H>,
+    stage: Option<Stage<'s, 'p, 'b, H>>,
+    scratch: &'a mut S,
 }
 
 /// The streamed walk's stage: the device slots its sources and bars
