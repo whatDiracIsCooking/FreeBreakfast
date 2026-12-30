@@ -36,12 +36,9 @@ use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
+use crate::{CasscfResponseOutput, Nevpt2EigenvectorResponseOutput, Nevpt2ResponseOutput};
 
 /// The step's `compute` (its doc).
-#[expect(
-    clippy::too_many_lines,
-    reason = "the step's stages over one lease, with the arms a QD plan adds to each"
-)]
 pub(super) fn compute(
     out: &mut CasscfHessianResponseOutput,
     view: &View<'_, MainBus, CasscfHessianResponseStep>,
@@ -79,19 +76,7 @@ pub(super) fn compute(
     let kept = if out.pairs_h_lambda.is_empty() {
         Vec::new()
     } else {
-        (0..pairs)
-            .map(|at| {
-                let pair = ev.as_deref().and_then(|ev| ev.pair(at)).ok_or_else(|| {
-                    Error::config(format!(
-                        "the {} step: coupling pair {at}'s multipliers are \
-                         nevpt2_eigenvector_response's under coupling_pairs, which the plan \
-                         does not keep",
-                        CasscfHessianResponseStep::NAME
-                    ))
-                })?;
-                Ok([pair.z, pair.z_ci, pair.theta])
-            })
-            .collect::<Result<Vec<_>>>()?
+        kept_pairs(ev.as_deref(), pairs)?
     };
     let t = cp_layout(
         (&mut Layout::new(), &mut Layout::new()),
@@ -130,29 +115,7 @@ pub(super) fn compute(
             energy_x: stacks.energy_x(),
             z_g_x: stacks.z_g_x(),
         },
-        z: match (&qd, &z) {
-            (Some(l), _) => {
-                let (z_o, z_c) = l.multipliers();
-                Some(CpZ {
-                    z_o: part(z_o, 0, z_o.len()),
-                    z_c: part(z_c, 0, z_c.len()),
-                    theta: l.theta(0),
-                    mix: l.mix(0),
-                    roots: l.roots(),
-                })
-            }
-            (None, Some(z)) => {
-                let (z_o, z_c) = z.z();
-                Some(CpZ {
-                    z_o: part(z_o, 0, z_o.len()),
-                    z_c: part(z_c, 0, z_c.len()),
-                    theta: z.theta(),
-                    mix: z.mix(),
-                    roots: z.roots(),
-                })
-            }
-            (None, None) => None,
-        },
+        z: cp_z(qd.as_deref(), z.as_deref()),
     };
     // g_s·λ^x, and beside a QD [nevpt2] each root's D_x a_r past it.
     let half = out.g_lambda.len() / if qd.is_some() { 2 } else { 1 };
@@ -185,4 +148,60 @@ pub(super) fn compute(
         every_first(shared, aux, &store, to);
     };
     cp_response(x, held, (t, scratch), first, &mut into)
+}
+
+/// Each of the `pairs` coupling pairs' kept (Z, z, Θ),
+/// `nevpt2_eigenvector_response`'s.
+///
+/// # Errors
+/// `InvalidConfig` for a pair the plan keeps no multipliers of.
+fn kept_pairs(
+    ev: Option<&Nevpt2EigenvectorResponseOutput>,
+    pairs: usize,
+) -> Result<Vec<[&[f64]; 3]>> {
+    (0..pairs)
+        .map(|at| {
+            let pair = ev.and_then(|ev| ev.pair(at)).ok_or_else(|| {
+                Error::config(format!(
+                    "the {} step: coupling pair {at}'s multipliers are \
+                     nevpt2_eigenvector_response's under coupling_pairs, which the plan does \
+                     not keep",
+                    CasscfHessianResponseStep::NAME
+                ))
+            })?;
+            Ok([pair.z, pair.z_ci, pair.theta])
+        })
+        .collect()
+}
+
+/// The multipliers the columns are at: the QD Lagrangian's z, mix and
+/// roots' solves (`qd`) in `casscf_response`'s place (`z`), none with
+/// neither.
+fn cp_z<'a>(
+    qd: Option<&'a Nevpt2ResponseOutput>,
+    z: Option<&'a CasscfResponseOutput>,
+) -> Option<CpZ<'a>> {
+    match (qd, z) {
+        (Some(l), _) => {
+            let (z_o, z_c) = l.multipliers();
+            Some(CpZ {
+                z_o: part(z_o, 0, z_o.len()),
+                z_c: part(z_c, 0, z_c.len()),
+                theta: l.theta(0),
+                mix: l.mix(0),
+                roots: l.roots(),
+            })
+        }
+        (None, Some(z)) => {
+            let (z_o, z_c) = z.z();
+            Some(CpZ {
+                z_o: part(z_o, 0, z_o.len()),
+                z_c: part(z_c, 0, z_c.len()),
+                theta: z.theta(),
+                mix: z.mix(),
+                roots: z.roots(),
+            })
+        }
+        (None, None) => None,
+    }
 }
