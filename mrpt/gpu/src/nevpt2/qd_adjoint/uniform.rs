@@ -60,7 +60,7 @@ use super::super::sc_adjoint::EnergyBars;
 use super::adjoint::{BPieces, Field, Functional, LambdaMo, capped, other_target, tile_of, whole};
 use super::dm3_traces::traces_adjoint;
 use super::entries::{QdAdjoint, qd_adjoint_streamed};
-use super::forward::QdBuilt;
+use super::forward::{Inputs, QdBuilt};
 #[cfg(doc)]
 use super::model_hamiltonian::{active_hamiltonian, pc_effective_hamiltonian_uniform_adjoint};
 use super::reversal::{
@@ -192,7 +192,7 @@ pub fn uniform_pair_fold_scratch(f: &Functional, n_det: usize, parity: Parity) -
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the strings, the vectors, the point, both orders' bars, the three outputs and the work"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn uniform_pair_fold(
@@ -427,10 +427,9 @@ pub fn uniform_f3s(
 /// [`qd_adjoint`]'s.
 #[debug_requires(eq!(h_bar.len(), f.n_mo() * f.n_mo()), "h̄ is n_mo²")]
 #[debug_requires(eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux), "Λ is n_aux n_mo²")]
-#[expect(clippy::too_many_arguments, reason = "qd_adjoint_streamed's")]
 #[expect(
-    clippy::too_many_lines,
-    reason = "the front, the walk over every pair's bars, then the pairs' fold, in order"
+    clippy::too_many_arguments,
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn qd_adjoint_uniform_streamed<'r, 'b, H, T>(
@@ -475,7 +474,6 @@ where
             n * n_det
         )));
     }
-    let per_electron = 1.0 / f.electrons as f64;
     let plen = uniform_pair_len(a);
     let (mut y_pairs, mut rest) = split_at_mut(scratch, n * n_det);
     let (mut f3s, mut rest) = split_at_mut(&mut rest, pairs_f3s_len(a, n));
@@ -483,6 +481,15 @@ where
     let pairs_len = n * n.saturating_sub(1) * plen + others;
     let (mut held, mut rest) = split_at_mut(&mut rest, pairs_len);
     let (mut eri_bar, mut rest) = split_at_mut(&mut rest, a4);
+    let at = Inputs {
+        gpu,
+        f,
+        weights,
+        h_mo,
+        strings,
+        vectors,
+        parity,
+    };
     let got = qd_adjoint_streamed(
         gpu,
         f,
@@ -513,122 +520,11 @@ where
                 |runs: &mut [PartMut<'_, f64>]| -> Result<T> {
                     let (runs, extra) = runs.split_at_mut(n * n.saturating_sub(1) * 10);
                     let walked = {
-                        let mut chunks = runs.chunks_mut(10);
-                        let mut extras = extra.chunks_mut(2);
-                        let mut own = bars.iter_mut();
-                        let mut sets: Vec<EnergyBars<'_>> = Vec::new();
-                        for at in 0..n * n {
-                            if at % (n + 1) == 0 {
-                                let b = own.next().ok_or_else(other_target)?;
-                                // Root r > 0's own h1eff and h2e bars, held
-                                // here: its set's are empty.
-                                let (h1e, h2e) = if at == 0 {
-                                    (whole(&mut b.h1e), whole(&mut b.h2e))
-                                } else {
-                                    let [h1e, h2e] = <&mut [PartMut<'_, f64>; 2]>::try_from(
-                                        extras.next().ok_or_else(other_target)?,
-                                    )
-                                    .map_err(|_| other_target())?;
-                                    (whole(h1e), whole(h2e))
-                                };
-                                sets.push(EnergyBars {
-                                    h1e,
-                                    h2e,
-                                    h1e_v_sr: whole(&mut b.h1e_v_sr),
-                                    h1e_v_si: whole(&mut b.h1e_v_si),
-                                    h1e_v_sir: whole(&mut b.h1e_v_sir),
-                                    dm1: whole(&mut b.dm1),
-                                    dm2: whole(&mut b.dm2),
-                                    dm3: whole(&mut b.dm3),
-                                    f3ca: whole(&mut b.f3ca),
-                                    f3ac: whole(&mut b.f3ac),
-                                    e_core: &mut b.e_core[..],
-                                    e_virt: &mut b.e_virt[..],
-                                });
-                            } else {
-                                let chunk = chunks.next().ok_or_else(other_target)?;
-                                let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] =
-                                    <&mut [PartMut<'_, f64>; 10]>::try_from(chunk)
-                                        .map_err(|_| other_target())?;
-                                sets.push(EnergyBars {
-                                    h1e: whole(h1e),
-                                    h2e: whole(h2e),
-                                    h1e_v_sr: whole(sr),
-                                    h1e_v_si: whole(si),
-                                    h1e_v_sir: whole(sir),
-                                    dm1: whole(dm1),
-                                    dm2: whole(dm2),
-                                    dm3: whole(dm3),
-                                    f3ca: whole(f3ca),
-                                    f3ac: whole(f3ac),
-                                    e_core: &mut [],
-                                    e_virt: &mut [],
-                                });
-                            }
-                        }
+                        let mut sets = uniform_sets(n, runs, extra, bars)?;
                         walk(qd, &pairs, source, &mut sets, target, host, work)?
                     };
-                    // Every other set's h1eff and h2e bars onto the first's.
-                    {
-                        let first = bars.first_mut().ok_or_else(other_target)?;
-                        let held = runs.chunks(10).map(|c| (&c[0], &c[1]));
-                        for (h1e, h2e) in held.chain(extra.chunks(2).map(|c| (&c[0], &c[1]))) {
-                            add(gpu, h1e, &mut first.h1e)?;
-                            add(gpu, h2e, &mut first.h2e)?;
-                        }
-                    }
-
-                    // Each unordered pair I < J folded onto ȳ_I, ȳ_J and
-                    // (tu|vw)'s bar.
-                    let _fold = scope!("uniform pairs backwards");
-                    let (eri, delta) = (qd.built.get(Field::Eri), qd.built.get(Field::DeltaA));
-                    let vector = |r: usize| part(vectors, r * n_det, n_det);
-                    let index =
-                        |bra: usize, ket: usize| bra * (n - 1) + ket - usize::from(ket > bra);
-                    for (bra, ket) in off_diagonal(n).filter(|(i, j)| i < j) {
-                        let (lo, hi) = (index(bra, ket), index(ket, bra));
-                        let (front, back) = runs.split_at_mut(hi * 10);
-                        let [.., m1, m2, m3, mca, mac] = <&mut [PartMut<'_, f64>; 10]>::try_from(
-                            &mut front[lo * 10..lo * 10 + 10],
-                        )
-                        .map_err(|_| other_target())?;
-                        let [.., o1, o2, o3, oca, oac] =
-                            <&mut [PartMut<'_, f64>; 10]>::try_from(&mut back[..10])
-                                .map_err(|_| other_target())?;
-                        for (pair, d1, d2, d3) in [
-                            ((bra, ket), m1, &mut *m2, &mut *m3),
-                            ((ket, bra), o1, &mut *o2, &mut *o3),
-                        ] {
-                            let [_, dm2, dm3] = qd.pair(pair.0, pair.1);
-                            traces_adjoint(
-                                gpu,
-                                (a, per_electron),
-                                delta,
-                                (dm2, dm3),
-                                part(d1, 0, a2),
-                                d2,
-                                d3,
-                                work,
-                            )?;
-                        }
-                        let (mut y_bra, mut rest) = split_at_mut(&mut y_pairs, ket * n_det);
-                        let mut y_ket = part_mut(&mut rest, 0, n_det);
-                        uniform_pair_fold(
-                            gpu,
-                            f,
-                            strings,
-                            ((vector(bra), vector(ket)), parity),
-                            (eri, delta, qd.pair(bra, ket)[2]),
-                            [m3, mca, mac],
-                            (o3, part(oca, 0, a6), part(oac, 0, a6)),
-                            (
-                                &mut part_mut(&mut y_bra, bra * n_det, n_det),
-                                &mut y_ket,
-                                &mut eri_bar,
-                            ),
-                            work,
-                        )?;
-                    }
+                    held_onto_first(gpu, runs, extra, bars)?;
+                    at.pairs_backwards(qd, runs, &mut y_pairs, &mut eri_bar, work)?;
                     Ok(walked)
                 },
             )?;
@@ -652,4 +548,159 @@ where
     )?;
     add(gpu, &y_pairs, y)?;
     Ok(got)
+}
+
+/// The walk's n × n bar sets, row-major: root r's own from `bars` at
+/// `(r, r)`, with the h1eff and h2e bars of a root r > 0 from `extra`, two
+/// runs a root; each transition pair's from `runs`, ten runs a pair, with
+/// no orbital energies' bars.
+fn uniform_sets<'s>(
+    n: usize,
+    runs: &'s mut [PartMut<'_, f64>],
+    extra: &'s mut [PartMut<'_, f64>],
+    bars: &'s mut [EnergyBars<'_>],
+) -> Result<Vec<EnergyBars<'s>>> {
+    let mut chunks = runs.chunks_mut(10);
+    let mut extras = extra.chunks_mut(2);
+    let mut own = bars.iter_mut();
+    let mut sets: Vec<EnergyBars<'_>> = Vec::new();
+    for at in 0..n * n {
+        if at % (n + 1) == 0 {
+            let b = own.next().ok_or_else(other_target)?;
+            // Root r > 0's own h1eff and h2e bars, held
+            // here: its set's are empty.
+            let (h1e, h2e) = if at == 0 {
+                (whole(&mut b.h1e), whole(&mut b.h2e))
+            } else {
+                let [h1e, h2e] =
+                    <&mut [PartMut<'_, f64>; 2]>::try_from(extras.next().ok_or_else(other_target)?)
+                        .map_err(|_| other_target())?;
+                (whole(h1e), whole(h2e))
+            };
+            sets.push(EnergyBars {
+                h1e,
+                h2e,
+                h1e_v_sr: whole(&mut b.h1e_v_sr),
+                h1e_v_si: whole(&mut b.h1e_v_si),
+                h1e_v_sir: whole(&mut b.h1e_v_sir),
+                dm1: whole(&mut b.dm1),
+                dm2: whole(&mut b.dm2),
+                dm3: whole(&mut b.dm3),
+                f3ca: whole(&mut b.f3ca),
+                f3ac: whole(&mut b.f3ac),
+                e_core: &mut b.e_core[..],
+                e_virt: &mut b.e_virt[..],
+            });
+        } else {
+            let chunk = chunks.next().ok_or_else(other_target)?;
+            let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] =
+                <&mut [PartMut<'_, f64>; 10]>::try_from(chunk).map_err(|_| other_target())?;
+            sets.push(EnergyBars {
+                h1e: whole(h1e),
+                h2e: whole(h2e),
+                h1e_v_sr: whole(sr),
+                h1e_v_si: whole(si),
+                h1e_v_sir: whole(sir),
+                dm1: whole(dm1),
+                dm2: whole(dm2),
+                dm3: whole(dm3),
+                f3ca: whole(f3ca),
+                f3ac: whole(f3ac),
+                e_core: &mut [],
+                e_virt: &mut [],
+            });
+        }
+    }
+    Ok(sets)
+}
+
+/// Every other set's h1eff and h2e bars, the pairs' in `runs` and the
+/// roots' in `extra`, onto the first set's.
+fn held_onto_first(
+    gpu: &GpuResources,
+    runs: &[PartMut<'_, f64>],
+    extra: &[PartMut<'_, f64>],
+    bars: &mut [EnergyBars<'_>],
+) -> Status {
+    let first = bars.first_mut().ok_or_else(other_target)?;
+    let held = runs.chunks(10).map(|c| (&c[0], &c[1]));
+    for (h1e, h2e) in held.chain(extra.chunks(2).map(|c| (&c[0], &c[1]))) {
+        add(gpu, h1e, &mut first.h1e)?;
+        add(gpu, h2e, &mut first.h2e)?;
+    }
+    Ok(())
+}
+
+impl<V: DeviceSlice<f64>> Inputs<'_, '_, V> {
+    /// Each unordered pair I < J of `runs` folded onto ȳ_I and ȳ_J in
+    /// `y_pairs` and onto (tu|vw)'s bar `eri_bar`: both orders' traces
+    /// backwards, then [`uniform_pair_fold`].
+    fn pairs_backwards(
+        &self,
+        qd: &QdBuilt<'_>,
+        runs: &mut [PartMut<'_, f64>],
+        y_pairs: &mut PartMut<'_, f64>,
+        eri_bar: &mut PartMut<'_, f64>,
+        work: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let Inputs {
+            gpu,
+            f,
+            strings,
+            vectors,
+            parity,
+            ..
+        } = *self;
+        let (n, a, n_det) = (self.weights.len(), f.counts.act, self.n_det());
+        let (a2, a6) = (a * a, a.pow(6));
+        let per_electron = 1.0 / f.electrons as f64;
+        let _fold = scope!("uniform pairs backwards");
+        let (eri, delta) = (qd.built.get(Field::Eri), qd.built.get(Field::DeltaA));
+        let vector = |r: usize| part(vectors, r * n_det, n_det);
+        let index = |bra: usize, ket: usize| bra * (n - 1) + ket - usize::from(ket > bra);
+        for (bra, ket) in off_diagonal(n).filter(|(i, j)| i < j) {
+            let (lo, hi) = (index(bra, ket), index(ket, bra));
+            let (front, back) = runs.split_at_mut(hi * 10);
+            let [.., m1, m2, m3, mca, mac] =
+                <&mut [PartMut<'_, f64>; 10]>::try_from(&mut front[lo * 10..lo * 10 + 10])
+                    .map_err(|_| other_target())?;
+            let [.., o1, o2, o3, oca, oac] =
+                <&mut [PartMut<'_, f64>; 10]>::try_from(&mut back[..10])
+                    .map_err(|_| other_target())?;
+            for (pair, d1, d2, d3) in [
+                ((bra, ket), m1, &mut *m2, &mut *m3),
+                ((ket, bra), o1, &mut *o2, &mut *o3),
+            ] {
+                let [_, dm2, dm3] = qd.pair(pair.0, pair.1);
+                traces_adjoint(
+                    gpu,
+                    (a, per_electron),
+                    delta,
+                    (dm2, dm3),
+                    part(d1, 0, a2),
+                    d2,
+                    d3,
+                    work,
+                )?;
+            }
+            let (mut y_bra, mut rest) = split_at_mut(y_pairs, ket * n_det);
+            let mut y_ket = part_mut(&mut rest, 0, n_det);
+            uniform_pair_fold(
+                gpu,
+                f,
+                strings,
+                ((vector(bra), vector(ket)), parity),
+                (eri, delta, qd.pair(bra, ket)[2]),
+                [m3, mca, mac],
+                (o3, part(oca, 0, a6), part(oac, 0, a6)),
+                (
+                    &mut part_mut(&mut y_bra, bra * n_det, n_det),
+                    &mut y_ket,
+                    eri_bar,
+                ),
+                work,
+            )?;
+        }
+        Ok(())
+    }
 }
