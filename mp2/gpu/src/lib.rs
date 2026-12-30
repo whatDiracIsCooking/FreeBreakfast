@@ -122,7 +122,7 @@ pub use df_gradient::DfGradient;
 use fb_kernel_abi::Backend;
 pub use lagrangian::Lagrangian;
 pub use launch::{BlockPair, amplitudes, combine_tiles, density_factors, pair_energies};
-pub use pair_phase::{PairPhase, sum};
+pub use pair_phase::{PairPhase, Share, Sources, sum};
 pub use relaxation::{relaxed_densities, relaxed_mo, x_without_z};
 pub use response_phase::ResponsePhase;
 

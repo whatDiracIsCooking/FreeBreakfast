@@ -137,7 +137,7 @@ use fb_integrals_host::df_gradient::{
     one_electron_terms, sum as df_gradient_sum, two_electron_term,
 };
 use fb_mp2::{
-    DensityPhase, DfGradient, Lagrangian, PairPhase, relaxed_densities, relaxed_mo, sum,
+    DensityPhase, DfGradient, Lagrangian, PairPhase, Sources, relaxed_densities, relaxed_mo, sum,
     x_without_z,
 };
 use serde_json::Value;
@@ -479,9 +479,11 @@ impl Step<Run> for Probe {
                     gpu,
                     ring,
                     scratch.pinned(k, t.pair_staging),
-                    b_ia,
-                    &part(&eps, 0, a),
-                    &part(&eps, a, v),
+                    &Sources {
+                        b_ia,
+                        eps_occ: part(&eps, 0, a),
+                        eps_vir: part(&eps, a, v),
+                    },
                     &mut scratch.device(k, t.pair_scratch),
                     &mut pairs,
                 )?;

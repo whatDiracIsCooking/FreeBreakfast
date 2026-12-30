@@ -11,10 +11,10 @@
 
 use fb_core::primitives::lower_index;
 use fb_core::testing::Seeded;
-use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::device::{ForkStream, GpuResources, part};
 use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::testing::{download, ledger, upload};
-use fb_mp2::{PairPhase, sum};
+use fb_mp2::{PairPhase, Share, Sources, sum};
 
 /// 140 auxiliary functions, 7 active occupied orbitals and 130 virtuals:
 /// an odd occupied count, so a block of two leaves a ragged last block; a
@@ -135,9 +135,11 @@ fn the_pair_energies_match_the_hosts_resident_streamed_and_ragged() {
                 &held,
                 &ring,
                 staging,
-                &b_ia,
-                &d_occ,
-                &d_vir,
+                &Sources {
+                    b_ia: &b_ia,
+                    eps_occ: part(&d_occ, 0, o),
+                    eps_vir: part(&d_vir, 0, v),
+                },
                 &mut scratch,
                 &mut pairs,
             )
@@ -235,17 +237,19 @@ fn two_gpus_shares_gather_to_the_one_gpu_runs_pair_energies() {
             let shares = fan_out(
                 work,
                 |(k, (held, ring, d_occ, d_vir), mut scratch, mut pairs, staging)| {
-                    let staging = phase.run_share(
-                        (k, n),
-                        held,
+                    let share = Share {
+                        k,
+                        n_gpus: n,
+                        gpu: held,
                         ring,
-                        staging,
+                    };
+                    let from = Sources {
                         b_ia,
-                        d_occ,
-                        d_vir,
-                        &mut scratch,
-                        &mut pairs,
-                    )?;
+                        eps_occ: part(d_occ, 0, o),
+                        eps_vir: part(d_vir, 0, v),
+                    };
+                    let staging =
+                        phase.run_share(share, staging, &from, &mut scratch, &mut pairs)?;
                     drop(staging);
                     download(&budget, k, held.stream(), &pairs)
                 },
