@@ -89,64 +89,86 @@ pub(super) struct QdRoom<'r, 'b, 'l, 't, 's, H> {
     pub(super) scratch: &'r mut PartMut<'s, f64>,
 }
 
+/// What the QD line's body reads from its caller: the guard, the
+/// functional, the point, the string sets, the weights and the roots, z,
+/// the line with its weight slot, and the product's name in its errors.
+#[derive(Clone, Copy)]
+pub(super) struct QdInputs<'a> {
+    pub(super) gpu: &'a GpuResources,
+    pub(super) f: &'a Functional,
+    pub(super) h_mo: Part<'a, f64>,
+    pub(super) b_mo: Part<'a, f64>,
+    pub(super) strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    pub(super) weights: &'a [f64],
+    pub(super) vectors: Part<'a, f64>,
+    pub(super) z: Part<'a, f64>,
+    pub(super) h_dot: Part<'a, f64>,
+    pub(super) b_dot: Part<'a, f64>,
+    pub(super) c_dot: Part<'a, f64>,
+    pub(super) w_dot: Option<&'a [f64]>,
+    pub(super) who: &'a str,
+}
+
+/// The pair walks a QD line's body runs, SC-QD's or PC-QD's, each given
+/// what it writes.
+pub(super) trait QdLineWalks<H> {
+    /// What the walk backwards returns.
+    type Walked;
+    /// What the second order reports along the line.
+    type Report;
+    /// What the bars' second tangent reports.
+    type Second;
+
+    /// The pair walk backwards at the value `qd`.
+    fn walk_back(
+        &mut self,
+        qd: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<Self::Walked>;
+
+    /// The pair walks' second order at `x` along `along`.
+    fn second_order(
+        &mut self,
+        x: &QdBuilt<'_>,
+        along: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<Self::Report>;
+
+    /// The pair walks' bars' second tangent at the value `v` along the
+    /// builders' first and second tangents `first` and `second`, onto
+    /// zeroed sets and Λ̈.
+    fn bars_second(
+        &mut self,
+        v: &QdBuilt<'_>,
+        first: &QdBuilt<'_>,
+        second: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<Self::Second>;
+}
+
 /// The QD second line tangent's one body over the pair walks `walks` (the
-/// module's "A QD state"): the pair walk backwards, its second order along
-/// the line and the bars' second tangent along the builders' first and
-/// second tangents onto zeroed sets and Λ̈, each handed every ordered
-/// pair's transition bars' hand-off, which keeps them. It returns
-/// [`qd_adjoint()`](crate::nevpt2::qd_adjoint::qd_adjoint)'s result, Φ^SA, the
-/// second order's along the line and the bars' second tangent's; `who`
-/// names the product in its errors.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the public products', and the walks"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the three walks' closures, their arguments spelled out once"
-)]
+/// module's "A QD state"), onto `product`.
+///
+/// The pair walk backwards, its second order along the line and the bars'
+/// second tangent are each handed every ordered pair's transition bars'
+/// hand-off, which keeps them. It returns
+/// [`qd_adjoint()`](crate::nevpt2::qd_adjoint::qd_adjoint)'s result, Φ^SA, p̈, the
+/// second order's along the line and the bars' second tangent's.
 #[track_caller]
-pub(super) fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
-    gpu: &GpuResources,
-    f: &Functional,
-    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (weights, vectors): (&[f64], Part<'_, f64>),
-    (z, who): (Part<'_, f64>, &str),
-    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+pub(super) fn qd_line_product<
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    W: QdLineWalks<H>,
+>(
+    inputs: QdInputs<'_>,
+    sigma: &mut Sigma<'_>,
     product: &mut impl DeviceSliceMut<f64>,
-    (host, work): (&mut Option<H>, &mut [f64]),
+    host: &mut Option<H>,
+    work: &mut [f64],
     scratch: &mut impl DeviceSliceMut<f64>,
-    (walk, hvp, second): (
-        impl FnOnce(
-            &QdBuilt<'_>,
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<T>,
-        impl FnMut(
-            &QdBuilt<'_>,
-            &QdBuilt<'_>,
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<R>,
-        impl FnOnce(
-            &QdBuilt<'_>,
-            (&QdBuilt<'_>, &QdBuilt<'_>),
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<S>,
-    ),
-) -> Result<(QdAdjoint<T>, f64, Vec<f64>, R, S)> {
-    let (n, n_det) = (weights.len(), vectors.len() / weights.len());
+    walks: &mut W,
+) -> Result<Walked<W::Walked, W::Report, W::Second>> {
+    let (f, weights, who) = (inputs.f, inputs.weights, inputs.who);
+    let (n, n_det) = (weights.len(), inputs.vectors.len() / weights.len());
     let held = qd_held_len(f, n, n_det);
     if scratch.len() < held {
         return Err(Error::config(format!(
@@ -154,9 +176,8 @@ pub(super) fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T
             scratch.len()
         )));
     }
-    let (h_dot, b_dot, c_dot, w_dot) = line;
     // ẇ = 0 is no weight slot: the fixed-weight path, bitwise.
-    let w_dot = w_dot.filter(|d| d.iter().any(|&x| x != 0.0));
+    let w_dot = inputs.w_dot.filter(|d| d.iter().any(|&x| x != 0.0));
     let moved = weight_reach(w_dot, weights, who)?;
     let x = Extents::new(f, n, n_det, who)?;
     let (m2, bq, ny, a) = (x.m2, x.bq, x.ny, x.a);
@@ -227,23 +248,11 @@ pub(super) fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T
         work_d,
     };
     let line = QdLine {
-        gpu,
-        f,
+        i: QdInputs { w_dot, ..inputs },
         x,
-        weights,
-        h_mo,
-        b_mo,
-        strings,
-        vectors,
-        z,
-        h_dot,
-        b_dot,
-        c_dot,
-        w_dot,
         moved,
-        who,
     };
-    line.run(&mut carved, &mut ends, product, walk, hvp, second)
+    line.run(&mut carved, &mut ends, product, walks)
 }
 
 /// What the body returns: the adjoint's result, Φ^SA, p̈, the second
@@ -413,26 +422,13 @@ struct KeptHosts {
     host2: EnergyHost,
 }
 
-/// What the QD line's stages read: the guard, the functional and the
-/// extents, the weights, the point, the string sets, the roots, z, the
-/// line with its weight slot and how far that moves a weight, and the
-/// product's name in its errors.
+/// What the QD line's stages read: the caller's inputs, their weight slot
+/// none where it moves nothing, the extents and how far the slot moves a
+/// weight.
 struct QdLine<'a> {
-    gpu: &'a GpuResources,
-    f: &'a Functional,
+    i: QdInputs<'a>,
     x: Extents,
-    weights: &'a [f64],
-    h_mo: Part<'a, f64>,
-    b_mo: Part<'a, f64>,
-    strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
-    vectors: Part<'a, f64>,
-    z: Part<'a, f64>,
-    h_dot: Part<'a, f64>,
-    b_dot: Part<'a, f64>,
-    c_dot: Part<'a, f64>,
-    w_dot: Option<&'a [f64]>,
     moved: f64,
-    who: &'a str,
 }
 
 /// One ordered pair's transition bars `got` (dm1, dm2, dm3) of `n` roots

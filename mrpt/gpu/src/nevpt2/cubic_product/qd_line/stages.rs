@@ -1,6 +1,7 @@
 //! Holds the stages of a QD state's second line tangent, in the body's
 //! order, each a method of [`QdLine`] over the held head.
 
+use std::cell::RefCell;
 use std::ops::DerefMut;
 
 use fb_ci::rdm::Parity;
@@ -12,8 +13,8 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::line::{Out, WEIGHTS};
 use super::{
-    Carved, Ends, Extents, KeptHosts, ODD, QdLine, Walked, keep_sets, keep_transition, moved_onto,
-    seed_sets,
+    Carved, Ends, Extents, KeptHosts, ODD, QdLine, QdLineWalks, QdRoom, Walked, keep_sets,
+    keep_transition, moved_onto, seed_sets,
 };
 use crate::nevpt2::adjoint::{read, symmetrize};
 use crate::nevpt2::hessian_product::{qd_adjoint_tangent, qd_orthonormal, source_tangent};
@@ -27,38 +28,13 @@ impl QdLine<'_> {
     /// roots' overlaps, the first tangent, the step, Φ^SA's, the bars'
     /// second tangent, the passes, and X and A.
     #[track_caller]
-    pub(super) fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
+    pub(super) fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, W: QdLineWalks<H>>(
         &self,
         c: &mut Carved<'_>,
         e: &mut Ends<'_, '_, H>,
         product: &mut impl DeviceSliceMut<f64>,
-        walk: impl FnOnce(
-            &QdBuilt<'_>,
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<T>,
-        hvp: impl FnMut(
-            &QdBuilt<'_>,
-            &QdBuilt<'_>,
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<R>,
-        second: impl FnOnce(
-            &QdBuilt<'_>,
-            (&QdBuilt<'_>, &QdBuilt<'_>),
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<S>,
-    ) -> Result<Walked<T, R, S>> {
+        walks: &mut W,
+    ) -> Result<Walked<W::Walked, W::Report, W::Second>> {
         let Extents {
             m2,
             bq,
@@ -68,15 +44,15 @@ impl QdLine<'_> {
             ..
         } = self.x;
         qd_orthonormal(
-            self.gpu,
-            &self.vectors,
+            self.i.gpu,
+            &self.i.vectors,
             (n32, d32),
             &mut e.gram,
             &mut *e.host,
-            self.who,
+            self.i.who,
         )?;
         let mut k = KeptHosts::default();
-        let (adjoint, report) = self.first_tangent(c, e, &mut k, walk, hvp)?;
+        let (adjoint, report) = self.first_tangent(c, e, &mut k, walks)?;
         let step = self.step(e)?;
         let phi = self.phi_share(c, e, step)?;
         let (h_out, mut rest) = split_at_mut(product, m2);
@@ -90,7 +66,7 @@ impl QdLine<'_> {
             x_out,
             a_out,
         };
-        let empty = self.second_tangent(c, e, &mut o, &mut k, second)?;
+        let empty = self.second_tangent(c, e, &mut o, &mut k, walks)?;
         let p_ddot = self.passes(c, e, &mut o, &k, step)?;
         self.source(c, &mut o)?;
         Ok((adjoint, phi, p_ddot, report, empty))
@@ -101,47 +77,33 @@ impl QdLine<'_> {
     /// each, kept as they are handed over. It returns the adjoint's result
     /// and the second order's along the line.
     #[track_caller]
-    fn first_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
+    fn first_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, W: QdLineWalks<H>>(
         &self,
         c: &mut Carved<'_>,
         e: &mut Ends<'_, '_, H>,
         k: &mut KeptHosts,
-        walk: impl FnOnce(
-            &QdBuilt<'_>,
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<T>,
-        mut hvp: impl FnMut(
-            &QdBuilt<'_>,
-            &QdBuilt<'_>,
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<R>,
-    ) -> Result<(QdAdjoint<T>, R)> {
-        let (gpu, who) = (self.gpu, self.who);
+        walks: &mut W,
+    ) -> Result<(QdAdjoint<W::Walked>, W::Report)> {
+        let (gpu, who) = (self.i.gpu, self.i.who);
         let Extents { n, outputs, .. } = self.x;
         let (p0, p1, e0, e1) = (&mut c.p0, &mut c.p1, &mut c.e0, &mut c.e1);
         let KeptHosts {
             lens, host0, host1, ..
         } = k;
+        // Both walks are handed over at once, and run in turn.
+        let walks = RefCell::new(walks);
         let (adjoint, mut reports, _) = qd_adjoint_tangent(
             gpu,
-            self.f,
-            self.weights,
-            (self.h_mo, self.b_mo),
-            self.strings,
-            &self.vectors,
-            (self.h_dot, self.b_dot, self.c_dot, self.w_dot),
+            self.i.f,
+            self.i.weights,
+            (self.i.h_mo, self.i.b_mo),
+            self.i.strings,
+            &self.i.vectors,
+            (self.i.h_dot, self.i.b_dot, self.i.c_dot, self.i.w_dot),
             (
                 |qd: &QdBuilt<'_>,
                  sets: &mut [EnergyBars<'_>],
-                 lambda: (&mut PartMut<'_, f64>, usize),
+                 (lambda, frozen): (&mut PartMut<'_, f64>, usize),
                  transition: &mut Handoff<'_>,
                  host: &mut Option<H>,
                  scratch: &mut PartMut<'_, f64>| {
@@ -149,14 +111,22 @@ impl QdLine<'_> {
                         keep_transition(gpu, (n, bra, ket), got, p0)?;
                         transition(bra, ket, got)
                     };
-                    let walked = walk(qd, sets, lambda, &mut kept, host, scratch)?;
+                    let room = QdRoom {
+                        sets: &mut *sets,
+                        lambda,
+                        frozen,
+                        transition: &mut kept,
+                        host,
+                        scratch,
+                    };
+                    let walked = walks.borrow_mut().walk_back(qd, room)?;
                     *lens = keep_sets(gpu, sets, e0, host0)?;
                     Ok(walked)
                 },
                 |x: &QdBuilt<'_>,
                  along: &QdBuilt<'_>,
                  sets: &mut [EnergyBars<'_>],
-                 lambda: (&mut PartMut<'_, f64>, usize),
+                 (lambda, frozen): (&mut PartMut<'_, f64>, usize),
                  transition: &mut Handoff<'_>,
                  host: &mut Option<H>,
                  scratch: &mut PartMut<'_, f64>| {
@@ -164,7 +134,15 @@ impl QdLine<'_> {
                         keep_transition(gpu, (n, bra, ket), got, p1)?;
                         transition(bra, ket, got)
                     };
-                    let got = hvp(x, along, sets, lambda, &mut kept, host, scratch)?;
+                    let room = QdRoom {
+                        sets: &mut *sets,
+                        lambda,
+                        frozen,
+                        transition: &mut kept,
+                        host,
+                        scratch,
+                    };
+                    let got = walks.borrow_mut().second_order(x, along, room)?;
                     keep_sets(gpu, sets, e1, host1)?;
                     Ok(got)
                 },
@@ -194,7 +172,7 @@ impl QdLine<'_> {
         &self,
         e: &mut Ends<'_, '_, H>,
     ) -> Result<Option<f64>> {
-        let gpu = self.gpu;
+        let gpu = self.i.gpu;
         let mut ratio = |d: &Part<'_, f64>, x: &Part<'_, f64>, len: i32| -> Result<f64> {
             let dd = e.inner(gpu, d, d, len)?;
             Ok(match dd {
@@ -202,33 +180,34 @@ impl QdLine<'_> {
                 _ => (dd / e.inner(gpu, x, x, len)?).sqrt(),
             })
         };
-        let r = ratio(&self.h_dot, &self.h_mo, self.x.mi)?
-            .max(ratio(&self.b_dot, &self.b_mo, self.x.bqi)?)
-            .max(ratio(&self.c_dot, &self.vectors, self.x.y32)?)
+        let r = ratio(&self.i.h_dot, &self.i.h_mo, self.x.mi)?
+            .max(ratio(&self.i.b_dot, &self.i.b_mo, self.x.bqi)?)
+            .max(ratio(&self.i.c_dot, &self.i.vectors, self.x.y32)?)
             .max(self.moved);
         Ok((r > 0.0).then(|| (1.0 / (8.0 * r)).log2().round().exp2()))
     }
 
     /// The weights at `at` along the line, w + s ẇ.
     fn weights_at(&self, at: f64) -> Vec<f64> {
-        match self.w_dot {
+        match self.i.w_dot {
             Some(d) => self
+                .i
                 .weights
                 .iter()
                 .zip(d)
                 .map(|(w, d)| w + at * d)
                 .collect(),
-            None => self.weights.to_vec(),
+            None => self.i.weights.to_vec(),
         }
     }
 
     /// The inputs at `at` along the line, into the shifted point's runs.
     #[track_caller]
     fn shift(&self, c: &mut Carved<'_>, at: f64) -> Status {
-        let gpu = self.gpu;
-        moved_onto(gpu, at, (&self.h_mo, &self.h_dot), &mut c.h_s)?;
-        moved_onto(gpu, at, (&self.b_mo, &self.b_dot), &mut c.b_s)?;
-        moved_onto(gpu, at, (&self.vectors, &self.c_dot), &mut c.c_s)
+        let gpu = self.i.gpu;
+        moved_onto(gpu, at, (&self.i.h_mo, &self.i.h_dot), &mut c.h_s)?;
+        moved_onto(gpu, at, (&self.i.b_mo, &self.i.b_dot), &mut c.b_s)?;
+        moved_onto(gpu, at, (&self.i.vectors, &self.i.c_dot), &mut c.c_s)
     }
 
     /// Φ^SA's adjoint onto E\[W\]'s, and its first tangent onto theirs by
@@ -241,17 +220,17 @@ impl QdLine<'_> {
         e: &mut Ends<'_, '_, H>,
         step: Option<f64>,
     ) -> Result<f64> {
-        let (gpu, f, h_mo, strings) = (self.gpu, self.f, self.h_mo, self.strings);
+        let (gpu, f, h_mo, strings) = (self.i.gpu, self.i.f, self.i.h_mo, self.i.strings);
         let Extents { m2, bq, ny, .. } = self.x;
         let stream = gpu.stream();
         let whole_m = Block::whole(&[m2]);
         let phi = zc::adjoint(
             gpu,
             f,
-            (h_mo, self.b_mo),
+            (h_mo, self.i.b_mo),
             (&mut *e.sigma, strings),
-            (self.weights, self.vectors),
-            self.z,
+            (self.i.weights, self.i.vectors),
+            self.i.z,
             (&mut c.h_bar, &mut c.lambda, &mut c.y, &mut c.w_act),
             (&mut *e.host, &mut *e.work),
             &mut e.work_d,
@@ -265,7 +244,7 @@ impl QdLine<'_> {
                     permute(
                         gpu,
                         sign * weight / t,
-                        (&self.z, &whole_m),
+                        (&self.i.z, &whole_m),
                         0.0,
                         (&mut c.z_s, &whole_m),
                     )?;
@@ -287,29 +266,22 @@ impl QdLine<'_> {
     }
 
     /// Ë along the line: the builders' first and second tangents, then the
-    /// pair walks' bars' second tangent by `second` onto a zeroed set laid
+    /// pair walks' bars' second tangent by `walks` onto a zeroed set laid
     /// as Ē's, its blocks' onto Λ̈ symmetrized, each pair's transition bars
-    /// kept. It returns what `second` does.
+    /// kept. It returns what the walks' second tangent does.
     #[track_caller]
-    fn second_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, S>(
+    fn second_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, W: QdLineWalks<H>>(
         &self,
         c: &mut Carved<'_>,
         e: &mut Ends<'_, '_, H>,
         o: &mut Out<'_>,
         k: &mut KeptHosts,
-        second: impl FnOnce(
-            &QdBuilt<'_>,
-            (&QdBuilt<'_>, &QdBuilt<'_>),
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<S>,
-    ) -> Result<S> {
-        let (gpu, f, weights, who) = (self.gpu, self.f, self.weights, self.who);
-        let (h_mo, b_mo, strings, vectors) = (self.h_mo, self.b_mo, self.strings, self.vectors);
-        let (h_dot, b_dot, c_dot, w_dot) = (self.h_dot, self.b_dot, self.c_dot, self.w_dot);
+        walks: &mut W,
+    ) -> Result<W::Second> {
+        let (gpu, f, weights, who) = (self.i.gpu, self.i.f, self.i.weights, self.i.who);
+        let (h_mo, b_mo, strings, vectors) =
+            (self.i.h_mo, self.i.b_mo, self.i.strings, self.i.vectors);
+        let (h_dot, b_dot, c_dot, w_dot) = (self.i.h_dot, self.i.b_dot, self.i.c_dot, self.i.w_dot);
         let Extents {
             m,
             q,
@@ -371,15 +343,15 @@ impl QdLine<'_> {
                     let mut kept = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
                         keep_transition(gpu, (n, bra, ket), got, &mut c.p2)
                     };
-                    second(
-                        &v.qd,
-                        (&firsts[0].qd, &seconds[0].qd),
-                        &mut sets,
-                        (&mut o.lambda_out, 0),
-                        &mut kept,
-                        &mut *e.host,
-                        &mut e.work_d,
-                    )
+                    let room = QdRoom {
+                        sets: &mut sets,
+                        lambda: &mut o.lambda_out,
+                        frozen: 0,
+                        transition: &mut kept,
+                        host: &mut *e.host,
+                        scratch: &mut e.work_d,
+                    };
+                    walks.bars_second(&v.qd, &firsts[0].qd, &seconds[0].qd, room)
                 },
             )?
         };
@@ -400,7 +372,7 @@ impl QdLine<'_> {
         k: &KeptHosts,
         step: Option<f64>,
     ) -> Result<Vec<f64>> {
-        let stream = self.gpu.stream();
+        let stream = self.i.gpu.stream();
         stream.zero(&mut o.h_out)?;
         stream.zero(&mut o.y_out)?;
         #[expect(clippy::disallowed_macros, reason = "p̈, a double a root")]
@@ -440,7 +412,7 @@ impl QdLine<'_> {
         at: f64,
         weight: f64,
     ) -> Result<Vec<f64>> {
-        let (gpu, f, strings) = (self.gpu, self.f, self.strings);
+        let (gpu, f, strings) = (self.i.gpu, self.i.f, self.i.strings);
         let Extents {
             a,
             n,
@@ -553,22 +525,22 @@ impl QdLine<'_> {
         weights_s: &[f64],
         weight: f64,
     ) -> Status {
-        let gpu = self.gpu;
+        let gpu = self.i.gpu;
         let Extents { m2, bq, ny, .. } = self.x;
         let whole_m = Block::whole(&[m2]);
         gpu.stream().zero(&mut c.z_s)?;
         permute(
             gpu,
             weight,
-            (&self.z, &whole_m),
+            (&self.i.z, &whole_m),
             0.0,
             (&mut c.z_s, &whole_m),
         )?;
         zc::adjoint(
             gpu,
-            self.f,
-            (self.h_mo, part(&c.b_s, 0, bq)),
-            (&mut *e.sigma, self.strings),
+            self.i.f,
+            (self.i.h_mo, part(&c.b_s, 0, bq)),
+            (&mut *e.sigma, self.i.strings),
             (weights_s, part(&c.c_s, 0, ny)),
             part(&c.z_s, 0, m2),
             (&mut c.sink, &mut o.lambda_out, &mut o.y_out, &mut c.w_act),
@@ -590,7 +562,7 @@ impl QdLine<'_> {
     /// Ẍ and Ä: the source tangent at the first tangents doubled.
     #[track_caller]
     fn source(&self, c: &mut Carved<'_>, o: &mut Out<'_>) -> Status {
-        let gpu = self.gpu;
+        let gpu = self.i.gpu;
         let Extents { m2, bq, .. } = self.x;
         let (whole_m, whole_b, _) = self.wholes();
         permute(gpu, 2.0, (&c.h_t, &whole_m), 0.0, (&mut c.h_p, &whole_m))?;
@@ -603,10 +575,10 @@ impl QdLine<'_> {
         )?;
         source_tangent(
             gpu,
-            self.f,
-            (self.h_mo, self.b_mo),
+            self.i.f,
+            (self.i.h_mo, self.i.b_mo),
             (part(&c.h_p, 0, m2), part(&c.lambda_p, 0, bq)),
-            (self.h_dot, self.b_dot),
+            (self.i.h_dot, self.i.b_dot),
             (part(&o.h_out, 0, m2), part(&o.lambda_out, 0, bq)),
             (&mut o.x_out, &mut o.a_out),
         )
