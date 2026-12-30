@@ -33,7 +33,7 @@ use fb_core_gpu::device::{
 use fb_recipes::{Parity, symmetrize, symmetrize_in_place};
 
 use super::{
-    Dims, Lift, Lifted, Moved, NO_LIFT, NULL_MODES, Schur, kept_below, products_len,
+    Dims, Lift, Lifted, Moved, NO_LIFT, NULL_MODES, Schur, kept_below, lift_at, products_len,
     transition_metric, transition_scratch, with_rdms,
 };
 #[cfg(doc)]
@@ -237,18 +237,7 @@ where
     };
     let lifts = on.lifts(&moved, &mut lifted, &mut tenants.region, info)?;
     let lift = lifts[null - 1] / s_max;
-    Ok((
-        Lift {
-            null,
-            lift,
-            step: if lift > 0.0 {
-                (2.0 * cut / lift).sqrt()
-            } else {
-                f64::INFINITY
-            },
-        },
-        relative,
-    ))
+    Ok((lift_at(null, lift, cut), relative))
 }
 
 /// The uniform space's point and path: the class, the n × n pairs, each

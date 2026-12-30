@@ -529,18 +529,21 @@ where
         &mut builds,
         &mut overlaps,
     )?;
-    Ok((
-        Lift {
-            null,
-            lift,
-            step: if lift > 0.0 {
-                (2.0 * cut / lift).sqrt()
-            } else {
-                f64::INFINITY
-            },
+    Ok((lift_at(null, lift, cut), overlaps))
+}
+
+/// The lift of `null` modes whose L's largest eigenvalue over S's largest
+/// is `lift`, its step from the relative `cut`.
+fn lift_at(null: usize, lift: f64, cut: f64) -> Lift {
+    Lift {
+        null,
+        lift,
+        step: if lift > 0.0 {
+            (2.0 * cut / lift).sqrt()
+        } else {
+            f64::INFINITY
         },
-        overlaps,
-    ))
+    }
 }
 
 /// Checks `ket`'s scratch and its base walk's sizes, refuses a metric with
