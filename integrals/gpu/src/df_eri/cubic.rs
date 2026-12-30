@@ -425,7 +425,14 @@ impl EriManager {
                     .map(|(copy, src)| part(copy, 0, src.len()))
                     .collect()
             };
-            explicit(&p, run, (gpu, st), on, &mine, scale, slab, hessian_too)
+            let share = Share {
+                run,
+                mine: &mine,
+                scale,
+                slab,
+                hessian_too,
+            };
+            explicit(&p, &share, gpu, st, on)
         })?;
         stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         drop(p);
@@ -467,23 +474,36 @@ impl EriManager {
     }
 }
 
-/// The pass on one GPU, over its `run` of the aux batches: the pairs'
+/// One GPU's share of the explicit pass: its `run` of the aux batches,
+/// and `mine`, its densities, one a pair, then its left and right factors.
+struct Share<'a> {
+    run: Range<usize>,
+    mine: &'a [Part<'a, f64>],
+    scale: f64,
+    slab: &'a [f64],
+    hessian_too: bool,
+}
+
+/// The pass on one GPU, over its share's `run` of the aux batches: the pairs'
 /// fitted vectors up from their host end, then [`three_center`] at
 /// `ssd3eri3` into `on.t`, and with `hessian_too` at `ssd2eri3` into
 /// `on.h`, at `mine`, the GPU's densities, one a pair, then its left and
 /// right factors, at `scale`; at the end the
 /// accumulators down into their host ends.
-#[expect(clippy::too_many_arguments, reason = "a GPU's share of the call")]
 fn explicit(
     p: &Plan<'_>,
-    run: Range<usize>,
-    (gpu, st): (&GpuResources, &mut GpuState),
+    share: &Share<'_>,
+    gpu: &GpuResources,
+    st: &mut GpuState,
     on: &mut OnGpu<'_>,
-    mine: &[Part<'_, f64>],
-    scale: f64,
-    slab: &[f64],
-    hessian_too: bool,
 ) -> Status {
+    let Share {
+        ref run,
+        mine,
+        scale,
+        slab,
+        hessian_too,
+    } = *share;
     let OnGpu {
         bra,
         aux_dev,
@@ -530,7 +550,7 @@ fn explicit(
     if hessian_too {
         three_center(
             p,
-            (run, None),
+            (run.clone(), None),
             gpu,
             st,
             records,
