@@ -451,7 +451,7 @@ impl Step<Run> for PassStep {
                 let store = &fitted[k * s.partner.len()..][..s.partner.len()];
                 manager.hessian(
                     &s.dims,
-                    (&s.basis, &s.aux),
+                    Bases::new(&s.basis, &s.aux),
                     held,
                     &mut resident,
                     &[(&zero_d[..], part(&out.zero, 0, n * n))],

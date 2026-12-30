@@ -262,7 +262,14 @@ impl<'a> Tenants<'a> {
                 )
             })
             .collect();
-        manager.hessian_run(dims, bases, held, hessian, &run, (&mut *pairs, None))?;
+        manager.hessian_run(
+            dims,
+            Bases::new(bases.0, bases.1),
+            held,
+            hessian,
+            &run,
+            (&mut *pairs, None),
+        )?;
         Ok(())
     }
 }

@@ -5,7 +5,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{GpuResources, Part, part};
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{CrossSide, HessianInto, ResidentScratch, Store};
+use fb_integrals::df_eri::{Bases, CrossSide, HessianInto, ResidentScratch, Store};
 
 use super::super::gauge::fitted;
 use super::super::{Orbitals, Passes, Pieces, Rotation, SIDES, Shape, Stores, Tenants};
@@ -349,7 +349,7 @@ impl<'a> Tenants<'a> {
                 .map(|(pairs, count)| (m1, &pairs[..*count], [coulomb, exchange]));
             manager.hessian(
                 dims,
-                bases,
+                Bases::new(bases.0, bases.1),
                 held,
                 pass,
                 &pass_pairs,

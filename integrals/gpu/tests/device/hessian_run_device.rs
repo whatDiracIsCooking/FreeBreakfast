@@ -35,7 +35,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Columns, EriDims, EriManager, HessianInto, ResidentScratch, Store};
+use fb_integrals::df_eri::{
+    Bases, Columns, EriDims, EriManager, HessianInto, ResidentScratch, Store,
+};
 
 /// The seed of the stores.
 const SEED: u64 = 0x4727;
@@ -356,14 +358,21 @@ impl Step<Run> for Probe {
             .map(|(s, p)| (*s, &p[..]))
             .collect();
         let [j, k] = &mut out.run;
-        eri.hessian_run(dims, b, held, &mut h_scratch, &run, (j, Some(k)))?;
+        eri.hessian_run(
+            dims,
+            Bases::new(b.0, b.1),
+            held,
+            &mut h_scratch,
+            &run,
+            (j, Some(k)),
+        )?;
 
         // Each store's own call.
         let [j, k] = &mut out.singles;
         for (z, (store, pairs)) in run.iter().enumerate() {
             eri.hessian(
                 dims,
-                b,
+                Bases::new(b.0, b.1),
                 held,
                 &mut h_scratch,
                 pairs,

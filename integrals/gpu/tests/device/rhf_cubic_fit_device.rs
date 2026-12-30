@@ -79,8 +79,8 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Columns, CrossSide, CubicFitSpans, EriDims, EriManager, FitOf, HessianInto, ResidentScratch,
-    Store,
+    Bases, Columns, CrossSide, CubicFitSpans, EriDims, EriManager, FitOf, HessianInto,
+    ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_hessian::{
     metric_derivative_into, metric_first_into, metric_first_len, metric_hessian,
@@ -525,7 +525,7 @@ impl Step<Run> for Probe {
             let [cj, ck] = &mut cross;
             eri.hessian(
                 dims,
-                b,
+                Bases::new(b.0, b.1),
                 held,
                 &mut h_scratch,
                 &[(&d[..], dp)],

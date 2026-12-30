@@ -8,7 +8,7 @@ use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, FitOf, HessianInto, Store};
+use fb_integrals::df_eri::{Bases, CrossSide, EriDims, EriManager, FitOf, HessianInto, Store};
 
 use super::gauge::{Factors, Fit, Room, Runs, gram_of, r_gauge};
 #[cfg(doc)]
@@ -509,7 +509,7 @@ impl<'a> Tenants<'a> {
             });
             passes.manager.hessian(
                 passes.dims,
-                (passes.basis, passes.aux),
+                Bases::new(passes.basis, passes.aux),
                 passes.held,
                 pass,
                 &[(v, part(&d_core, 0, n * n)), (d_c, part(&d_act, 0, n * n))],

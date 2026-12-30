@@ -21,7 +21,7 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{
-    CoulombPair, EriDims, EriManager, FitOf, ResidentScratch, Store, sum_splits,
+    Bases, CoulombPair, EriDims, EriManager, FitOf, ResidentScratch, Store, sum_splits,
 };
 use fb_integrals_host::df_metric_hessian::metric_second_into;
 use fb_integrals_host::pool::HostPool;
@@ -859,7 +859,7 @@ impl<'a> Tenants<'a> {
             .collect();
         at.manager.hessian_run(
             at.dims,
-            at.bases,
+            Bases::new(at.bases.0, at.bases.1),
             held,
             run_scratch,
             &run,

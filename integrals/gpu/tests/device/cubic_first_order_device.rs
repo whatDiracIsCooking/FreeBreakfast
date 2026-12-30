@@ -95,7 +95,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    CrossSide, EriDims, EriManager, FitOf, HessianInto, ResidentScratch, Store,
+    Bases, CrossSide, EriDims, EriManager, FitOf, HessianInto, ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
@@ -554,7 +554,7 @@ impl Step<Run> for Probe {
                 let [t, j, k] = &mut terms;
                 eri.cubic_first_order(
                     dims,
-                    b,
+                    Bases::new(b.0, b.1),
                     held,
                     [&mut h_scratch, &mut t_scratch],
                     (
@@ -607,7 +607,7 @@ impl Step<Run> for Probe {
             };
             eri.hessian(
                 dims,
-                b,
+                Bases::new(b.0, b.1),
                 held,
                 &mut h_scratch,
                 &[(&d[..], dp), (&zeros[..], dp)],

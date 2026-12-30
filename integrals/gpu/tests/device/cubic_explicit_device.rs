@@ -526,7 +526,7 @@ impl Step<Run> for Probe {
         *hk = vec![0.0; n3 * n3];
         eri.hessian(
             dims,
-            b,
+            Bases::new(b.0, b.1),
             held,
             &mut h_scratch,
             &coulomb,

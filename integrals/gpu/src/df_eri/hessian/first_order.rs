@@ -15,7 +15,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 
 use super::{CrossSide, HessianInto, MAX_DENSITIES, System};
-use crate::df_eri::gradient::{Columns, CoulombPair, ResidentScratch, Store};
+use crate::df_eri::gradient::{Bases, Columns, CoulombPair, ResidentScratch, Store};
 use crate::df_eri::jk_derivative::atom_blocks;
 use crate::df_eri::layout::Regions;
 use crate::df_eri::{EriDims, EriManager, GPU0};
@@ -435,7 +435,7 @@ impl EriManager {
     )]
     #[debug_requires(eq!(m1.len(), 3 * dims.n_aux * dims.n_aux), "M¹ is 3 n_aux²")]
     #[debug_requires(
-        lt!(run.0.start, run.0.end) && le!(run.0.end, 3 * bases.0.natoms() as usize),
+        lt!(run.0.start, run.0.end) && le!(run.0.end, 3 * bases.basis.natoms() as usize),
         "the run is at least one of the molecule's coordinates"
     )]
     #[debug_requires(
@@ -458,11 +458,11 @@ impl EriManager {
     )]
     #[debug_requires(
         into.0.as_ref().is_none_or(|(t, e)| {
-            t.len() == (3 * bases.0.natoms() as usize).pow(3)
+            t.len() == (3 * bases.basis.natoms() as usize).pow(3)
                 && e.as_ref().is_none_or(|e| e.len() == t.len())
         }) && into.1.as_ref().is_none_or(|[j, k]| {
-            j.len() == (3 * bases.0.natoms() as usize).pow(3) && k.len() == j.len()
-        }) && into.2.len() == 3 * bases.0.natoms() as usize * dims.n_aux,
+            j.len() == (3 * bases.basis.natoms() as usize).pow(3) && k.len() == j.len()
+        }) && into.2.len() == 3 * bases.basis.natoms() as usize * dims.n_aux,
         "each term asked is (3 n_atom)³ and d^z n_aux × 3 n_atom"
     )]
     #[debug_requires(
@@ -476,9 +476,9 @@ impl EriManager {
     )]
     #[debug_requires(
         le!(Self::reached(dims, || {
-            Self::cubic_first_order_least(dims, bases.1, fit.1.len() / dims.n_ao, 1)
+            Self::cubic_first_order_least(dims, bases.aux, fit.1.len() / dims.n_ao, 1)
         }).0, self.least.0) && le!(Self::reached(dims, || {
-            Self::cubic_first_order_least(dims, bases.1, fit.1.len() / dims.n_ao, 1)
+            Self::cubic_first_order_least(dims, bases.aux, fit.1.len() / dims.n_ao, 1)
         }).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
@@ -486,7 +486,7 @@ impl EriManager {
     pub fn cubic_first_order(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: [&mut ResidentScratch<'_>; 2],
         fit: ((&[f64], &[f64]), Part<'_, f64>, Part<'_, f64>),
@@ -508,7 +508,7 @@ impl EriManager {
         let (n, q) = (d.n_ao, d.n_aux);
         let o = c_o.len() / n;
         let (no, blk) = (n * o, q * o * o);
-        let n3 = 3 * bases.0.natoms() as usize;
+        let n3 = 3 * bases.basis.natoms() as usize;
         let atoms = atoms_of(&coordinates);
 
         // The explicit passes share launches, a slot a coordinate, unless the
@@ -539,7 +539,7 @@ impl EriManager {
         // 1. The run's derivative blocks.
         self.transform_derivative(
             d,
-            bases,
+            (bases.basis, bases.aux),
             held,
             t_scratch,
             atoms.clone(),
@@ -552,8 +552,8 @@ impl EriManager {
         let (three_center, exchange) = explicit.map_or((None, None), |(t, e)| (Some(t), e));
         let system = System {
             d,
-            basis: bases.0,
-            aux: bases.1,
+            basis: bases.basis,
+            aux: bases.aux,
         };
         let mut run = Coordinates {
             n,
@@ -586,7 +586,7 @@ impl EriManager {
         };
         run.seed(held.gpu(GPU0))?;
 
-        let aux_blocks = atom_blocks(bases.1);
+        let aux_blocks = atom_blocks(bases.aux);
         let last = coordinates.end - 1;
         for (zl, z) in coordinates.enumerate() {
             let stage = fb_core_gpu::scope!("first-order store");
@@ -708,7 +708,7 @@ impl EriManager {
             .collect();
         self.hessian_run(
             system.d,
-            (system.basis, system.aux),
+            Bases::new(system.basis, system.aux),
             held,
             h_scratch,
             &stores,
@@ -760,7 +760,7 @@ impl EriManager {
         let (j, k) = (&mut j[at..at + slice], &mut k[at..at + slice]);
         self.hessian(
             system.d,
-            (system.basis, system.aux),
+            Bases::new(system.basis, system.aux),
             held,
             h_scratch,
             &[(dz_host, density), (dv, dz_dev)],

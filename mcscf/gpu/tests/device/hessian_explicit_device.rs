@@ -47,7 +47,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing::{self, upload_at};
-use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store};
+use fb_integrals::df_eri::{
+    Bases, CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store,
+};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_mcscf::hessian_explicit::{self, Pieces, Spans};
 
@@ -625,7 +627,7 @@ impl<const K: usize> Step<Run> for Probe<K> {
             let (mut j, mut k) = (vec![f64::NAN; n3 * n3], vec![f64::NAN; n3 * n3]);
             eri.manager.hessian(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 &mut ResidentScratch::new(lease, out.rhf_past),
                 &[pair],
