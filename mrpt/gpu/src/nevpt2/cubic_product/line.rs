@@ -426,12 +426,12 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Ends<'_, '_, H> {
 }
 
 /// The product's fields: ḧ̄, Λ̈, ỹ″, Ẍ and Ä.
-struct Out<'o> {
-    h_out: PartMut<'o, f64>,
-    lambda_out: PartMut<'o, f64>,
-    y_out: PartMut<'o, f64>,
-    x_out: PartMut<'o, f64>,
-    a_out: PartMut<'o, f64>,
+pub(super) struct Out<'o> {
+    pub(super) h_out: PartMut<'o, f64>,
+    pub(super) lambda_out: PartMut<'o, f64>,
+    pub(super) y_out: PartMut<'o, f64>,
+    pub(super) x_out: PartMut<'o, f64>,
+    pub(super) a_out: PartMut<'o, f64>,
 }
 
 /// Each kept set's orbital energies' bars, ε_core's and ε_virt's: Ē's, Ė's
