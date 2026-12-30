@@ -13,7 +13,8 @@ use fb_core::primitives::triangle_len;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, LockId, ManagerId, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, OP_N, OP_T, Part, PartMut, Ring, blas_extent, part, part_mut, split_at_mut,
+    DeviceSlice, GpuResources, OP_N, OP_T, Part, PartMut, Ring, blas_extent, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 
@@ -286,9 +287,8 @@ impl EriManager {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the orbitals, the outputs and their scratch"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the call, quantity by quantity")]
     #[track_caller]
     pub fn active_space(
         &self,
@@ -302,138 +302,41 @@ impl EriManager {
         into: &mut ActiveSpaceInto<'_>,
     ) -> Result<f64> {
         let (n, q) = (dims.n_ao, dims.n_aux);
-        let (n2, a) = (n * n, n_act);
-        let ActiveSpaceScratch {
-            g,
-            f,
-            t,
-            e,
-            d,
-            j,
-            l,
-            gamma,
-            ..
-        } = scratch;
-        let (core, act, all) = (
-            part(&c, 0, n * n_core),
-            part(&c, n * n_core, n * a),
-            part(&c, 0, n * n_mo),
-        );
+        let a = n_act;
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, mi, ai, ci, qi) = (
-            blas_extent("n", n)?,
-            blas_extent("n_mo", n_mo)?,
-            blas_extent("a", a)?,
-            blas_extent("n_core", n_core)?,
-            blas_extent("q", q)?,
-        );
-
-        // G of the core, F = h + G, and h_eff = C_actᵀ F C_act.
-        if n_core > 0 {
-            self.build_jk(
-                dims,
-                basis,
-                held,
-                (&[Density::Occupied(core, n_core)], false),
-                &mut [JkSum {
-                    j: &[1.0],
-                    k: &[-0.5],
-                    into: part_mut(&mut *g, 0, n2),
-                }],
-            )?;
-        }
-        {
-            let gpu = held.gpu(GPU0);
-            if n_core > 0 {
-                gpu.geam(OP_N, OP_N, ni, ni, 1.0, &h, ni, 1.0, &*g, ni, &mut *f, ni)?;
-            } else {
-                gpu.stream().copy_device(&mut *f, &h)?;
-            }
-            fb_recipes::congruence(
-                gpu,
-                (a, n, n, a),
-                (OP_T, &act),
-                &*f,
-                (OP_N, &act),
-                (1.0, 0.0),
-                &mut part_mut(&mut *t, 0, n * a),
-                &mut into.h_eff,
-            )?;
-            // E_core's sum: g ← h + F = 2h + G, then Σ C_core ∘ (g C_core).
-            if n_core > 0 {
-                gpu.geam(OP_N, OP_N, ni, ni, 1.0, &h, ni, 1.0, &*f, ni, &mut *g, ni)?;
-                let mut gc = part_mut(&mut *t, 0, n * n_core);
-                gpu.gemm(
-                    OP_N, OP_N, ni, ci, ni, 1.0, &*g, ni, &core, ni, 0.0, &mut gc, ni,
-                )?;
-                let ni_ci = blas_extent("n * n_core", n * n_core)?;
-                gpu.gemv(
-                    OP_T,
-                    ni_ci,
-                    1,
-                    1.0,
-                    &core,
-                    ni_ci,
-                    &part(&*t, 0, n * n_core),
-                    0.0,
-                    &mut *e,
-                )?;
-            }
-        }
-
-        // ppaa: J of every pair's density in one pass, then Cᵀ J C.
-        {
-            let gpu = held.gpu(GPU0);
-            for ((u, v), d) in pairs(a).zip(d.iter_mut()) {
-                let (cu, cv) = (part(&act, n * u, n), part(&act, n * v, n));
-                gpu.gemm(OP_N, OP_T, ni, ni, 1, 0.5, &cu, ni, &cv, ni, 0.0, d, ni)?;
-                gpu.gemm(OP_N, OP_T, ni, ni, 1, 0.5, &cv, ni, &cu, ni, 1.0, d, ni)?;
-            }
-            let n_pairs = d.len();
-            let unit: Vec<f64> = (0..2 * n_pairs - 1)
-                .map(|i| f64::from(u8::from(i == n_pairs - 1)))
-                .collect();
-            let zeros: Vec<f64> = (0..n_pairs).map(|_| 0.0).collect();
-            let densities: Vec<Density<'_>> =
-                d.iter().map(|d| Density::Dense(part(d, 0, n2))).collect();
-            // Sum k weighs density k's J alone: a window of the unit
-            // vector, its one at k.
-            let mut sums: Vec<JkSum<'_, '_>> = (j.iter_mut().enumerate())
-                .map(|(k, j)| JkSum {
-                    j: &unit[n_pairs - 1 - k..][..n_pairs],
-                    k: &zeros,
-                    into: part_mut(j, 0, n2),
-                })
-                .collect();
-            self.build_jk(dims, basis, held, (&densities, false), &mut sums)?;
-            drop(sums);
-            let gpu = held.gpu(GPU0);
-            let block = n_mo * n_mo;
-            for ((u, v), j) in pairs(a).zip(j.iter()) {
-                let at = block * (u + a * v);
-                fb_recipes::congruence(
-                    gpu,
-                    (n_mo, n, n, n_mo),
-                    (OP_T, &all),
-                    j,
-                    (OP_N, &all),
-                    (1.0, 0.0),
-                    &mut part_mut(&mut *t, 0, n * n_mo),
-                    &mut part_mut(&mut into.ppaa, at, block),
-                )?;
-                if u != v {
-                    // Block (v, u) is block (u, v), and lies before it.
-                    let (mut before, written) = split_at_mut(&mut into.ppaa, at);
-                    gpu.stream().copy_device(
-                        &mut part_mut(&mut before, block * (v + a * u), block),
-                        &part(&written, 0, block),
-                    )?;
-                }
-            }
-        }
+        let x = Extents {
+            n,
+            q,
+            n_mo,
+            a,
+            n_core,
+            ni: blas_extent("n", n)?,
+            mi: blas_extent("n_mo", n_mo)?,
+            ai: blas_extent("a", a)?,
+            ci: blas_extent("n_core", n_core)?,
+            qi: blas_extent("q", q)?,
+        };
+        let call = Call {
+            dims,
+            basis,
+            h,
+            core: part(&c, 0, n * n_core),
+            act: part(&c, n * n_core, n * a),
+            all: part(&c, 0, n * n_mo),
+        };
+        self.core_fock(&call, &x, held, scratch, into)?;
+        self.ppaa(&call, &x, held, scratch, into)?;
+        let ActiveSpaceScratch { e, l, gamma, .. } = scratch;
 
         // L, the active orbitals against all, through the host.
-        self.transform(dims, basis, held, (act, a), (all, n_mo), (None, slab))?;
+        self.transform(
+            dims,
+            basis,
+            held,
+            (call.act, a),
+            (call.all, n_mo),
+            (None, slab),
+        )?;
         let mut state = self
             .state
             .try_lock()
@@ -449,52 +352,8 @@ impl EriManager {
         let up = Ring::upload_chunked(gpu.stream(), ring, h_l, slab, &mut *l, true)?;
         let host = up.home()?;
 
-        // papa: block (u, v) = L_uᵀ L_v, L_u at Q + n_aux (p + n_mo u).
-        let (block, lu) = (n_mo * n_mo, q * n_mo);
-        for v in 0..a {
-            gpu.gemm_strided_batched(
-                OP_T,
-                OP_N,
-                mi,
-                mi,
-                qi,
-                1.0,
-                &*l,
-                qi,
-                stride("lu", lu)?,
-                &part(&*l, lu * v, lu),
-                qi,
-                0,
-                0.0,
-                &mut part_mut(&mut into.papa, block * a * v, block * a),
-                mi,
-                stride("block", block)?,
-                ai,
-            )?;
-        }
-        // (tu|vw): γ's column (u, t) L_t's column n_core + u, then γᵀ γ.
-        for tt in 0..a {
-            gpu.stream().copy_device(
-                &mut part_mut(&mut *gamma, q * a * tt, q * a),
-                &part(&*l, lu * tt + q * n_core, q * a),
-            )?;
-        }
-        let aa = blas_extent("a * a", a * a)?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            aa,
-            aa,
-            qi,
-            1.0,
-            &*gamma,
-            qi,
-            &*gamma,
-            qi,
-            0.0,
-            &mut into.eri,
-            aa,
-        )?;
+        papa(gpu, &x, &*l, &mut into.papa)?;
+        active_eri(gpu, &x, &*l, &mut *gamma, &mut into.eri)?;
 
         if n_core == 0 {
             return Ok(e_nuc);
@@ -503,4 +362,258 @@ impl EriManager {
         let h_e = Ring::download(gpu.stream(), ring, host, &*e)?.home()?;
         Ok(e_nuc + h_e[0])
     }
+
+    /// G of the core, `F = h + G`, `h_eff = C_actᵀ F C_act` and E_core's
+    /// sum, left on gpu0 in the scratch's `e`.
+    fn core_fock(
+        &self,
+        call: &Call<'_>,
+        x: &Extents,
+        held: &mut Held<'_>,
+        scratch: &mut ActiveSpaceScratch<DeviceScratch<'_, f64>>,
+        into: &mut ActiveSpaceInto<'_>,
+    ) -> Status {
+        let Call {
+            dims,
+            basis,
+            h,
+            core,
+            act,
+            ..
+        } = *call;
+        let Extents {
+            n,
+            a,
+            n_core,
+            ni,
+            ci,
+            ..
+        } = *x;
+        let ActiveSpaceScratch { g, f, t, e, .. } = scratch;
+        // G of the core, F = h + G, and h_eff = C_actᵀ F C_act.
+        if n_core > 0 {
+            self.build_jk(
+                dims,
+                basis,
+                held,
+                (&[Density::Occupied(core, n_core)], false),
+                &mut [JkSum {
+                    j: &[1.0],
+                    k: &[-0.5],
+                    into: part_mut(&mut *g, 0, n * n),
+                }],
+            )?;
+        }
+        let gpu = held.gpu(GPU0);
+        if n_core > 0 {
+            gpu.geam(OP_N, OP_N, ni, ni, 1.0, &h, ni, 1.0, &*g, ni, &mut *f, ni)?;
+        } else {
+            gpu.stream().copy_device(&mut *f, &h)?;
+        }
+        fb_recipes::congruence(
+            gpu,
+            (a, n, n, a),
+            (OP_T, &act),
+            &*f,
+            (OP_N, &act),
+            (1.0, 0.0),
+            &mut part_mut(&mut *t, 0, n * a),
+            &mut into.h_eff,
+        )?;
+        // E_core's sum: g ← h + F = 2h + G, then Σ C_core ∘ (g C_core).
+        if n_core > 0 {
+            gpu.geam(OP_N, OP_N, ni, ni, 1.0, &h, ni, 1.0, &*f, ni, &mut *g, ni)?;
+            let mut gc = part_mut(&mut *t, 0, n * n_core);
+            gpu.gemm(
+                OP_N, OP_N, ni, ci, ni, 1.0, &*g, ni, &core, ni, 0.0, &mut gc, ni,
+            )?;
+            let ni_ci = blas_extent("n * n_core", n * n_core)?;
+            gpu.gemv(
+                OP_T,
+                ni_ci,
+                1,
+                1.0,
+                &core,
+                ni_ci,
+                &part(&*t, 0, n * n_core),
+                0.0,
+                &mut *e,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// ppaa: J of every pair's density in one pass, then `Cᵀ J C` into
+    /// blocks `(u, v)` and `(v, u)`.
+    fn ppaa(
+        &self,
+        call: &Call<'_>,
+        x: &Extents,
+        held: &mut Held<'_>,
+        scratch: &mut ActiveSpaceScratch<DeviceScratch<'_, f64>>,
+        into: &mut ActiveSpaceInto<'_>,
+    ) -> Status {
+        let Call {
+            dims,
+            basis,
+            act,
+            all,
+            ..
+        } = *call;
+        let Extents { n, n_mo, a, ni, .. } = *x;
+        let n2 = n * n;
+        let ActiveSpaceScratch { t, d, j, .. } = scratch;
+        let gpu = held.gpu(GPU0);
+        for ((u, v), d) in pairs(a).zip(d.iter_mut()) {
+            let (cu, cv) = (part(&act, n * u, n), part(&act, n * v, n));
+            gpu.gemm(OP_N, OP_T, ni, ni, 1, 0.5, &cu, ni, &cv, ni, 0.0, d, ni)?;
+            gpu.gemm(OP_N, OP_T, ni, ni, 1, 0.5, &cv, ni, &cu, ni, 1.0, d, ni)?;
+        }
+        let n_pairs = d.len();
+        let unit: Vec<f64> = (0..2 * n_pairs - 1)
+            .map(|i| f64::from(u8::from(i == n_pairs - 1)))
+            .collect();
+        let zeros: Vec<f64> = (0..n_pairs).map(|_| 0.0).collect();
+        let densities: Vec<Density<'_>> =
+            d.iter().map(|d| Density::Dense(part(d, 0, n2))).collect();
+        // Sum k weighs density k's J alone: a window of the unit
+        // vector, its one at k.
+        let mut sums: Vec<JkSum<'_, '_>> = (j.iter_mut().enumerate())
+            .map(|(k, j)| JkSum {
+                j: &unit[n_pairs - 1 - k..][..n_pairs],
+                k: &zeros,
+                into: part_mut(j, 0, n2),
+            })
+            .collect();
+        self.build_jk(dims, basis, held, (&densities, false), &mut sums)?;
+        drop(sums);
+        let gpu = held.gpu(GPU0);
+        let block = n_mo * n_mo;
+        for ((u, v), j) in pairs(a).zip(j.iter()) {
+            let at = block * (u + a * v);
+            fb_recipes::congruence(
+                gpu,
+                (n_mo, n, n, n_mo),
+                (OP_T, &all),
+                j,
+                (OP_N, &all),
+                (1.0, 0.0),
+                &mut part_mut(&mut *t, 0, n * n_mo),
+                &mut part_mut(&mut into.ppaa, at, block),
+            )?;
+            if u != v {
+                // Block (v, u) is block (u, v), and lies before it.
+                let (mut before, written) = split_at_mut(&mut into.ppaa, at);
+                gpu.stream().copy_device(
+                    &mut part_mut(&mut before, block * (v + a * u), block),
+                    &part(&written, 0, block),
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The inputs of one [`EriManager::active_space`] call that its stages
+/// read.
+///
+/// `core`, `act` and `all` are C's core, active and every column.
+struct Call<'a> {
+    dims: &'a EriDims,
+    basis: &'a BasisSet,
+    h: Part<'a, f64>,
+    core: Part<'a, f64>,
+    act: Part<'a, f64>,
+    all: Part<'a, f64>,
+}
+
+/// A call's extents: `n` AOs, `q` aux functions, `n_mo` orbitals, `a`
+/// active and `n_core` core.
+///
+/// `ni`, `mi`, `ai`, `ci` and `qi` are `n`, `n_mo`, `a`, `n_core` and `q`
+/// as the BLAS takes them.
+#[derive(Clone, Copy)]
+struct Extents {
+    n: usize,
+    q: usize,
+    n_mo: usize,
+    a: usize,
+    n_core: usize,
+    ni: i32,
+    mi: i32,
+    ai: i32,
+    ci: i32,
+    qi: i32,
+}
+
+/// papa: block `(u, v) = L_uᵀ L_v`, `L_u` at `Q + n_aux (p + n_mo u)`.
+fn papa(
+    gpu: &GpuResources,
+    x: &Extents,
+    l: &DeviceScratch<'_, f64>,
+    papa: &mut PartMut<'_, f64>,
+) -> Status {
+    let Extents {
+        q,
+        n_mo,
+        a,
+        mi,
+        ai,
+        qi,
+        ..
+    } = *x;
+    let (block, lu) = (n_mo * n_mo, q * n_mo);
+    for v in 0..a {
+        gpu.gemm_strided_batched(
+            OP_T,
+            OP_N,
+            mi,
+            mi,
+            qi,
+            1.0,
+            l,
+            qi,
+            stride("lu", lu)?,
+            &part(l, lu * v, lu),
+            qi,
+            0,
+            0.0,
+            &mut part_mut(papa, block * a * v, block * a),
+            mi,
+            stride("block", block)?,
+            ai,
+        )?;
+    }
+    Ok(())
+}
+
+/// (tu|vw): γ's column `(u, t)` is `L_t`'s column `n_core + u`, then
+/// `γᵀ γ`.
+fn active_eri(
+    gpu: &GpuResources,
+    x: &Extents,
+    l: &DeviceScratch<'_, f64>,
+    gamma: &mut DeviceScratch<'_, f64>,
+    eri: &mut PartMut<'_, f64>,
+) -> Status {
+    let Extents {
+        q,
+        n_mo,
+        a,
+        n_core,
+        qi,
+        ..
+    } = *x;
+    let lu = q * n_mo;
+    for tt in 0..a {
+        gpu.stream().copy_device(
+            &mut part_mut(gamma, q * a * tt, q * a),
+            &part(l, lu * tt + q * n_core, q * a),
+        )?;
+    }
+    let aa = blas_extent("a * a", a * a)?;
+    gpu.gemm(
+        OP_T, OP_N, aa, aa, qi, 1.0, &*gamma, qi, &*gamma, qi, 0.0, eri, aa,
+    )?;
+    Ok(())
 }
