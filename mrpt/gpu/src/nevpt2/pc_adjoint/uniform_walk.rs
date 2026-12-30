@@ -1,6 +1,7 @@
 //! Walks the uniform solve's stacked pencil backwards, as its own walk or its fixed walk.
 
 mod batch;
+mod frame;
 
 use std::ops::DerefMut;
 
@@ -14,6 +15,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
 use self::batch::{BatchTenants, Batches, Span, Sums, Tally};
+use self::frame::{energies_from_frame, h_from_frame};
 use super::held::{Held, HeldField, Report};
 use super::matrices::{dyall_back, metric_back};
 use super::one_class::none;
@@ -621,27 +623,7 @@ where
         }
         walk.read(&dots, |x| h_dots.copy_from_slice(x))?;
     }
-    // h̄′ through the frame, V (−Σ a ⊗ w) Vᵀ, and h̄ symmetrized, less its
-    // trace's share on the diagonal: h′ is h less its mean diagonal.
-    let mut h_prime = h_dots;
-    for i in 0..roots {
-        for j in 0..roots {
-            let mut sum = 0.0;
-            for x in 0..roots {
-                for y in 0..roots {
-                    sum += vv(i, x) * h_frame[x * roots + y] * vv(j, y);
-                }
-            }
-            h_prime[i * roots + j] += sum;
-        }
-    }
-    let trace = (0..roots).map(|k| h_prime[k * (roots + 1)]).sum::<f64>() / roots as f64;
-    for i in 0..roots {
-        for j in 0..roots {
-            let sym = 0.5 * (h_prime[i * roots + j] + h_prime[j * roots + i]);
-            h_bar[i * roots + j] += sym - if i == j { trace } else { 0.0 };
-        }
-    }
+    h_from_frame(roots, &v, &h_frame, h_dots, h_bar);
 
     // Each pair's K̄ = Ā_(a,b), S̄ = S̄_(a,b) + Σ_c h′_bc Ā_(a,c) + V_bc
     // B̄_(a,c) and S̄₁ = Σ_c V_bc S̄₁_(c; a), back through its regrouping
@@ -706,25 +688,7 @@ where
         }
     }
 
-    // C = V C′ Vᵀ, C′ the eigenframe's.
-    let mut out = none_all();
-    for i in 0..roots {
-        for j in 0..roots {
-            let mut sum = 0.0;
-            for x in 0..roots {
-                for y in 0..roots {
-                    sum += vv(i, x) * c[x * roots + y] * vv(j, y);
-                }
-            }
-            out[i * roots + j] = ClassEnergy {
-                energy: sum,
-                dropped: solved.dropped,
-                cut: solved.cut,
-                kept: solved.kept,
-                ..none()
-            };
-        }
-    }
+    let out = energies_from_frame(roots, &v, &c, &solved);
     let report = if report {
         Held {
             u: walk.read(&u, |x| rep.hold("U", x))??,
