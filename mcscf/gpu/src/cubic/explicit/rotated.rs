@@ -14,9 +14,10 @@
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32};
-use fb_core_gpu::device::{DeviceSlice, LEFT, LOWER, NON_UNIT, Part, part};
+use fb_core_gpu::budget::PinnedScratch;
+use fb_core_gpu::device::{DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, part};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store, sum_splits};
@@ -26,8 +27,8 @@ use fb_integrals_host::pool::HostPool;
 #[cfg(doc)]
 use super::Spans;
 use super::{
-    Extents, Fitted, Functional, GPU0, MetricRows, Rotation, Shape, Space, Tenants, build,
-    first_order, gauge, gram_add, metric_weights, symmetrized, table,
+    Blas, Extents, Fitted, Functional, GPU0, Manager, MetricRows, Rotation, Shape, Space, Tenants,
+    build, first_order, gauge, gram_add, metric_weights, symmetrized, table,
 };
 use crate::gradient::{self, whole};
 use crate::hessian_explicit::atom_functions;
@@ -99,9 +100,8 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's passes, the orbitals, the RDMs, the fit, the rotation and the tensors"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the call, term by term")]
     #[track_caller]
     pub fn rotated(
         &mut self,
@@ -124,13 +124,7 @@ impl Tenants<'_> {
         EriManager::derivatives_reach(dims)?;
         EriManager::cubic_reach(dims)?;
         let Shape {
-            n,
-            m,
-            q,
-            a,
-            atoms,
-            most,
-            ..
+            n, m, q, a, atoms, ..
         } = self.shape;
         let (nc, o, n3) = (n_core, n_core + a, 3 * atoms);
         let e = Extents::new(q, o, n3);
@@ -145,77 +139,41 @@ impl Tenants<'_> {
         );
         let (o2i, n3i) = (as_i32(o2)?, as_i32(n3)?);
         let (blkl, q2l) = (as_i64(blk)?, as_i64(q * q)?);
+        let blas = Blas {
+            e,
+            qi,
+            o2i,
+            n3i,
+            blkl,
+            q2l,
+        };
+        let orbitals = Orbitals {
+            n,
+            m,
+            q,
+            nc,
+            a,
+            o,
+            ni,
+            mi,
+            ai,
+            ci,
+            oi,
+            c,
+            kappa,
+        };
         let rdms = Functional {
             gamma,
             gamma2,
             omega: 1.0,
         };
         let space = Space { q, nc, a };
-        let Tenants {
-            factor,
-            tile,
-            flag,
-            pairs,
-            slab,
-            term,
-            cx,
-            ct,
-            st,
-            z,
-            x,
-            gram,
-            h_cx,
-            h_store,
-            h_vectors,
-            h_x,
-            h_terms,
-            h_gram,
-            rotation,
-            ..
-        } = self;
-        let Rotation {
-            c_tilde,
-            gamma: gamma_device,
-            half,
-            d_core,
-            d_act,
-            d_core_l,
-            d_act_l,
-            d_sum,
-            pairs: pairs_l,
-            cx: cx_l,
-            ct: ct_l,
-            st: st_l,
-            symmetric,
-            wide,
-            h_vectors: h_pass_vectors,
-            h_partners,
-            h_tables,
-            h_w,
-            h_wide,
-            h_density,
-            h_term,
-            h_cx: h_cx_l,
-            h_store: h_store_l,
-            h_first,
-            h_run,
-        } = rotation
-            .as_mut()
-            .expect("the spans were laid out with the rotation");
-        let (mut factor, mut tile, mut pairs) = (whole(factor), whole(tile), whole(pairs));
-        let (mut slab, mut term) = (whole(slab), whole(term));
-        let (mut cx, mut ct, mut st, mut z) = (whole(cx), whole(ct), whole(st), whole(z));
-        let (mut xw, mut gram) = (whole(x), whole(gram));
-        let (mut c_tilde, mut gamma_device, mut half) =
-            (whole(c_tilde), whole(gamma_device), whole(half));
-        let (mut d_core, mut d_act) = (whole(d_core), whole(d_act));
-        let (mut d_core_l, mut d_act_l, mut d_sum) =
-            (whole(d_core_l), whole(d_act_l), whole(d_sum));
-        let (mut pairs_l, mut cx_l, mut ct_l, mut st_l) =
-            (whole(pairs_l), whole(cx_l), whole(ct_l), whole(st_l));
-        let (mut symmetric, mut wide) = (whole(symmetric), whole(wide));
-        let c_occ = part(&c, 0, n * o);
-        let c_act = part(&c, n * nc, n * a);
+        let at = Manager {
+            manager,
+            dims,
+            bases,
+        };
+        let host = Host { molecule, pool };
         let functions = atom_functions(bases.1);
         let rows = MetricRows {
             functions: &functions,
@@ -228,27 +186,170 @@ impl Tenants<'_> {
         //    metric's factor.
         {
             let gpu = held.gpu(GPU0);
-            let mut up = home(h_cx, "uploads'");
-            up[..a * a].copy_from_slice(gamma);
-            *h_cx = Some(turn_read!(gpu.stream().upload(&mut gamma_device, up)?)?);
+            self.core_densities(gpu, &orbitals, gamma)?;
+            self.active_densities(gpu, &orbitals, metric)?;
+        }
+
+        // 2. The fitted vectors d_c, d_a, d_cL and d_aL, and the pairs'
+        //    d_aL + d_cL and d_c + d_a.
+        self.coulomb_vectors(at, held, &orbitals)?;
+
+        // 3. B over (C_occ, C_occ), and B′ = X + Xᵀ, X over (C̃_occ, C_occ).
+        self.partners(at, held, &orbitals)?;
+
+        // 4. The pass's store: S(B′) and S(B) in the gradient's table, each
+        //    fitted, W′ their two weights and the four pairs'; sym S(c)
+        //    widened by K, S(c′) in its occupied columns, the one store over
+        //    (C_occ, C).
+        self.pass_store(at, held, fit_scratch, &orbitals, rdms)?;
+
+        // 5. The pass at the derivative density.
+        self.derivative_pass(at, host, held, cubic, &orbitals, pass)?;
+
+        // 6. The fitted pairs c = L⁻ᵀ B and c′ = L⁻ᵀ B′.
+        self.pairs_and_derivative(held.gpu(GPU0), blas)?;
+
+        // 7. c^x over (C_occ, C_occ), and Y over (C̃_occ, C_occ) at c′ and
+        //    −¼, so that c^x′ = Y + Yᵀ.
+        self.fits_and_derivative(at, held, records, &orbitals, &rows)?;
+
+        // 8. c^x and c^x′ transposed and down, c^x′ symmetrized on the host
+        //    and up between; then on the host each one's store, vectors and
+        //    S, S(c^z) symmetrized over its pair.
+        let gpu = held.gpu(GPU0);
+        let (fits, fits_l) = self.stores_and_derivative(gpu, e, space, rdms)?;
+
+        // 9. S and S′ up, transposed, and W^(z)′ = −½ sym(S^z′ cᵀ + S^z
+        //    c′ᵀ) down, and its metric term on the host.
+        self.weight_derivative_term(gpu, pool, bases.1, fits, fits_l, blas)?;
+
+        // 10. The run's pass, two densities a coordinate: S(c^z′) over
+        //     (C_occ, C_occ) with its pairs' derivatives, and sym S(c^z)
+        //     over (C_occ, C̃_occ) with D_cL and D_aL.
+        self.derivative_run(at, held, run_scratch, &orbitals, e)?;
+
+        // 11. The Gram matrices at (S′, c) and (S, c′), and down.
+        let back = self.gram_derivative(held.gpu(GPU0), &rows)?;
+
+        // 12. The three terms summed over the splits.
+        let h_run = &laid_out(&mut self.rotation).h_run;
+        let metric_term = &self.h_terms[n33..];
+        let n32 = n3 * n3;
+        for (zz, out) in fit.chunks_mut(n32).enumerate() {
+            let (p, r) = (&h_run[2 * zz * n32..], &h_run[(2 * zz + 1) * n32..]);
+            for (k, t) in out.iter_mut().enumerate() {
+                let i = zz * n32 + k;
+                *t = p[k] + r[k] + metric_term[i] + back[i];
+            }
+        }
+        self.h_gram = Some(back);
+        sum_splits(n3, fit);
+        Ok(())
+    }
+}
+
+/// The orbitals C and the generator K on gpu0 with their extents:
+/// `n_ao`, `n_mo`, `n_aux`, the core, active and occupied orbitals, and
+/// those BLAS reads as 32-bit arguments.
+#[derive(Clone, Copy)]
+struct Orbitals<'a> {
+    n: usize,
+    m: usize,
+    q: usize,
+    nc: usize,
+    a: usize,
+    o: usize,
+    ni: i32,
+    mi: i32,
+    ai: i32,
+    ci: i32,
+    oi: i32,
+    c: Part<'a, f64>,
+    kappa: Part<'a, f64>,
+}
+
+/// The host's side of the derivative pass: the molecule and the pool.
+#[derive(Clone, Copy)]
+struct Host<'a> {
+    molecule: &'a Molecule,
+    pool: &'a HostPool,
+}
+
+/// The rotation's tenants.
+///
+/// # Panics
+/// If the spans were laid out without the rotation.
+fn laid_out<'r, 'a>(rotation: &'r mut Option<Rotation<'a>>) -> &'r mut Rotation<'a> {
+    rotation
+        .as_mut()
+        .expect("the spans were laid out with the rotation")
+}
+
+impl<'a> Tenants<'a> {
+    /// Uploads γ and forms C̃_occ = C K_occ, D_c = 2 C_core C_coreᵀ and
+    /// its derivative D_cL on gpu0.
+    fn core_densities(
+        &mut self,
+        gpu: &GpuResources,
+        orbitals: &Orbitals<'_>,
+        gamma: &[f64],
+    ) -> Status {
+        let Orbitals {
+            n,
+            m,
+            nc,
+            a,
+            o,
+            ni,
+            mi,
+            ci,
+            oi,
+            c,
+            kappa,
+            ..
+        } = *orbitals;
+        let rot = laid_out(&mut self.rotation);
+        let (mut gamma_device, mut c_tilde) = (whole(&mut rot.gamma), whole(&mut rot.c_tilde));
+        let (mut d_core, mut d_core_l) = (whole(&mut rot.d_core), whole(&mut rot.d_core_l));
+        let mut up = home(&mut self.h_cx, "uploads'");
+        up[..a * a].copy_from_slice(gamma);
+        self.h_cx = Some(turn_read!(gpu.stream().upload(&mut gamma_device, up)?)?);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            ni,
+            oi,
+            mi,
+            1.0,
+            &c,
+            ni,
+            &part(&kappa, 0, m * o),
+            mi,
+            0.0,
+            &mut c_tilde,
+            ni,
+        )?;
+        if nc > 0 {
+            let c_core = part(&c, 0, n * nc);
+            let c_tilde_core = part(&c_tilde, 0, n * nc);
             gpu.gemm(
                 OP_N,
-                OP_N,
+                OP_T,
                 ni,
-                oi,
-                mi,
-                1.0,
-                &c,
                 ni,
-                &part(&kappa, 0, m * o),
-                mi,
+                ci,
+                2.0,
+                &c_core,
+                ni,
+                &c_core,
+                ni,
                 0.0,
-                &mut c_tilde,
+                &mut d_core,
                 ni,
             )?;
-            if nc > 0 {
-                let c_core = part(&c, 0, n * nc);
-                let c_tilde_core = part(&c_tilde, 0, n * nc);
+            for (left, right, beta) in
+                [(&c_tilde_core, &c_core, 0.0), (&c_core, &c_tilde_core, 1.0)]
+            {
                 gpu.gemm(
                     OP_N,
                     OP_T,
@@ -256,95 +357,116 @@ impl Tenants<'_> {
                     ni,
                     ci,
                     2.0,
-                    &c_core,
-                    ni,
-                    &c_core,
-                    ni,
-                    0.0,
-                    &mut d_core,
-                    ni,
-                )?;
-                for (left, right, beta) in
-                    [(&c_tilde_core, &c_core, 0.0), (&c_core, &c_tilde_core, 1.0)]
-                {
-                    gpu.gemm(
-                        OP_N,
-                        OP_T,
-                        ni,
-                        ni,
-                        ci,
-                        2.0,
-                        left,
-                        ni,
-                        right,
-                        ni,
-                        beta,
-                        &mut d_core_l,
-                        ni,
-                    )?;
-                }
-            } else {
-                gpu.stream().zero(&mut d_core)?;
-                gpu.stream().zero(&mut d_core_l)?;
-            }
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                ni,
-                ai,
-                ai,
-                1.0,
-                &c_act,
-                ni,
-                &gamma_device,
-                ai,
-                0.0,
-                &mut half,
-                ni,
-            )?;
-            gpu.gemm(
-                OP_N, OP_T, ni, ni, ai, 1.0, &half, ni, &c_act, ni, 0.0, &mut d_act, ni,
-            )?;
-            let c_tilde_act = part(&c_tilde, n * nc, n * a);
-            let half_part = part(&half, 0, n * a);
-            for (left, right, beta) in [
-                (&c_tilde_act, &half_part, 0.0),
-                (&half_part, &c_tilde_act, 1.0),
-            ] {
-                gpu.gemm(
-                    OP_N,
-                    OP_T,
-                    ni,
-                    ni,
-                    ai,
-                    1.0,
                     left,
                     ni,
                     right,
                     ni,
                     beta,
-                    &mut d_act_l,
+                    &mut d_core_l,
                     ni,
                 )?;
             }
-            gpu.geam(
-                OP_N, OP_N, ni, ni, 1.0, &d_core_l, ni, 1.0, &d_act_l, ni, &mut d_sum, ni,
-            )?;
-            gpu.stream().copy_device(&mut factor, &metric)?;
-            // The manager factored this metric at its build and refused one
-            // not positive definite: the flag is not read.
-            fb_recipes::cholesky(gpu, q, &mut factor, &mut tile, flag)?;
+        } else {
+            gpu.stream().zero(&mut d_core)?;
+            gpu.stream().zero(&mut d_core_l)?;
         }
-        let (dc, da, dcl, dal) = (
-            part(&d_core, 0, n * n),
-            part(&d_act, 0, n * n),
-            part(&d_core_l, 0, n * n),
-            part(&d_act_l, 0, n * n),
-        );
+        Ok(())
+    }
 
-        // 2. The fitted vectors d_c, d_a, d_cL and d_aL, and the pairs'
-        //    d_aL + d_cL and d_c + d_a.
-        let (v_c, rest) = h_pass_vectors.split_at_mut(q);
+    /// Forms D_a = (C_act γ) C_actᵀ, its derivative D_aL and D_cL + D_aL
+    /// on gpu0, and factors `metric`.
+    fn active_densities(
+        &mut self,
+        gpu: &GpuResources,
+        orbitals: &Orbitals<'_>,
+        metric: Part<'_, f64>,
+    ) -> Status {
+        let Orbitals {
+            n,
+            q,
+            nc,
+            a,
+            ni,
+            ai,
+            c,
+            ..
+        } = *orbitals;
+        let c_act = part(&c, n * nc, n * a);
+        let rot = laid_out(&mut self.rotation);
+        let (gamma_device, c_tilde) = (whole(&mut rot.gamma), whole(&mut rot.c_tilde));
+        let (mut half, mut d_act) = (whole(&mut rot.half), whole(&mut rot.d_act));
+        let (d_core_l, mut d_act_l, mut d_sum) = (
+            whole(&mut rot.d_core_l),
+            whole(&mut rot.d_act_l),
+            whole(&mut rot.d_sum),
+        );
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            ni,
+            ai,
+            ai,
+            1.0,
+            &c_act,
+            ni,
+            &gamma_device,
+            ai,
+            0.0,
+            &mut half,
+            ni,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, ni, ni, ai, 1.0, &half, ni, &c_act, ni, 0.0, &mut d_act, ni,
+        )?;
+        let c_tilde_act = part(&c_tilde, n * nc, n * a);
+        let half_part = part(&half, 0, n * a);
+        for (left, right, beta) in [
+            (&c_tilde_act, &half_part, 0.0),
+            (&half_part, &c_tilde_act, 1.0),
+        ] {
+            gpu.gemm(
+                OP_N,
+                OP_T,
+                ni,
+                ni,
+                ai,
+                1.0,
+                left,
+                ni,
+                right,
+                ni,
+                beta,
+                &mut d_act_l,
+                ni,
+            )?;
+        }
+        gpu.geam(
+            OP_N, OP_N, ni, ni, 1.0, &d_core_l, ni, 1.0, &d_act_l, ni, &mut d_sum, ni,
+        )?;
+        let (mut factor, mut tile) = (whole(&mut self.factor), whole(&mut self.tile));
+        gpu.stream().copy_device(&mut factor, &metric)?;
+        // The manager factored this metric at its build and refused one
+        // not positive definite: the flag is not read.
+        fb_recipes::cholesky(gpu, q, &mut factor, &mut tile, &mut self.flag)
+    }
+
+    /// Writes the fitted vectors d_c, d_a, d_cL and d_aL, then the
+    /// pairs' d_aL + d_cL and d_c + d_a, on the host.
+    fn coulomb_vectors(
+        &mut self,
+        at: Manager<'_>,
+        held: &mut Held<'_>,
+        orbitals: &Orbitals<'_>,
+    ) -> Status {
+        let Orbitals { n, q, .. } = *orbitals;
+        let rot = laid_out(&mut self.rotation);
+        let (dc, da, dcl, dal) = (
+            part(&rot.d_core, 0, n * n),
+            part(&rot.d_act, 0, n * n),
+            part(&rot.d_core_l, 0, n * n),
+            part(&rot.d_act_l, 0, n * n),
+        );
+        let (v_c, rest) = rot.h_vectors.split_at_mut(q);
         let (v_a, rest) = rest.split_at_mut(q);
         let (v_cl, rest) = rest.split_at_mut(q);
         let (v_al, rest) = rest.split_at_mut(q);
@@ -355,39 +477,80 @@ impl Tenants<'_> {
             (dcl, &mut *v_cl),
             (dal, &mut *v_al),
         ] {
-            manager.coulomb_vector(dims, bases.0, held, density, into)?;
+            at.manager
+                .coulomb_vector(at.dims, at.bases.0, held, density, into)?;
         }
         for i in 0..q {
             v_first[i] = v_al[i] + v_cl[i];
             v_third[i] = v_c[i] + v_a[i];
         }
-        let (v_c, v_a, v_cl, v_al) = (&*v_c, &*v_a, &*v_cl, &*v_al);
-        let (v_first, v_third) = (&*v_first, &*v_third);
+        Ok(())
+    }
 
-        // 3. B over (C_occ, C_occ), and B′ = X + Xᵀ, X over (C̃_occ, C_occ).
-        let (partner, partner_l) = h_partners.split_at_mut(blk);
-        manager.transform(dims, bases.0, held, (c_occ, o), (c_occ, o), (None, partner))?;
-        manager.transform(
-            dims,
-            bases.0,
+    /// Writes B over (C_occ, C_occ) and B′ = X + Xᵀ, X over (C̃_occ,
+    /// C_occ), on the host.
+    fn partners(
+        &mut self,
+        at: Manager<'_>,
+        held: &mut Held<'_>,
+        orbitals: &Orbitals<'_>,
+    ) -> Status {
+        let Orbitals { n, q, o, c, .. } = *orbitals;
+        let c_occ = part(&c, 0, n * o);
+        let rot = laid_out(&mut self.rotation);
+        let (partner, partner_l) = rot.h_partners.split_at_mut(q * o * o);
+        at.manager.transform(
+            at.dims,
+            at.bases.0,
             held,
-            (part(&c_tilde, 0, n * o), o),
+            (c_occ, o),
+            (c_occ, o),
+            (None, partner),
+        )?;
+        at.manager.transform(
+            at.dims,
+            at.bases.0,
+            held,
+            (part(&rot.c_tilde, 0, n * o), o),
             (c_occ, o),
             (None, partner_l),
         )?;
         symmetrized(partner_l, q, o);
-        let (partner, partner_l) = (&*partner, &*partner_l);
+        Ok(())
+    }
 
-        // 4. The pass's store: S(B′) and S(B) in the gradient's table, each
-        //    fitted, W′ their two weights and the four pairs'; sym S(c)
-        //    widened by K, S(c′) in its occupied columns, the one store over
-        //    (C_occ, C).
-        let (table_l, table_b) = h_tables.split_at_mut(blk);
-        let (w_l, w_b) = h_w.split_at_mut(q * q);
+    /// Forms the derivative pass's store over (C_occ, C), its metric
+    /// weight W′ and its density D_cL + D_aL, each on the host.
+    fn pass_store(
+        &mut self,
+        at: Manager<'_>,
+        held: &mut Held<'_>,
+        fit_scratch: &mut ResidentScratch<'_>,
+        orbitals: &Orbitals<'_>,
+        rdms: Functional<'_>,
+    ) -> Status {
+        let Orbitals {
+            m,
+            q,
+            nc,
+            a,
+            o,
+            mi,
+            oi,
+            kappa,
+            ..
+        } = *orbitals;
+        let (blk, space) = (q * o * o, Space { q, nc, a });
+        let rot = laid_out(&mut self.rotation);
+        let v = |k: usize| &rot.h_vectors[k * q..(k + 1) * q];
+        let (v_c, v_a, v_cl, v_al, v_first, v_third) = (v(0), v(1), v(2), v(3), v(4), v(5));
+        let (partner, partner_l) = rot.h_partners.split_at(blk);
+        let (table_l, table_b) = rot.h_tables.split_at_mut(blk);
+        let (w_l, w_b) = rot.h_w.split_at_mut(q * q);
         table(partner_l, table_l, space, rdms);
         table(partner, table_b, space, rdms);
-        manager.fit(
-            dims,
+        at.manager.fit(
+            at.dims,
             held,
             fit_scratch,
             usize::MAX,
@@ -395,8 +558,8 @@ impl Tenants<'_> {
             (None, partner),
             w_l,
         )?;
-        manager.fit(
-            dims,
+        at.manager.fit(
+            at.dims,
             held,
             fit_scratch,
             usize::MAX,
@@ -413,86 +576,128 @@ impl Tenants<'_> {
             &[(v_first, v_c), (v_c, v_al), (v_third, v_cl), (v_cl, v_a)],
         );
         symmetrized(table_b, q, o);
-        {
-            let gpu = held.gpu(GPU0);
-            let mut up = home(h_cx, "uploads'");
-            up[..blk].copy_from_slice(table_b);
-            *h_cx = Some(turn_read!(gpu.stream().upload(&mut symmetric, up)?)?);
-            let mut store = home(h_wide, "widened store");
-            store.fill(0.0);
-            store[..blk].copy_from_slice(table_l);
-            let store = turn_read!(gpu.stream().upload(&mut wide, store)?)?;
-            gpu.gemm(
-                OP_N,
-                OP_T,
-                as_i32(q * o)?,
-                mi,
-                oi,
-                1.0,
-                &symmetric,
-                as_i32(q * o)?,
-                &part(&kappa, 0, m * o),
-                mi,
-                1.0,
-                &mut wide,
-                as_i32(q * o)?,
+        let gpu = held.gpu(GPU0);
+        let (mut symmetric, mut wide) = (whole(&mut rot.symmetric), whole(&mut rot.wide));
+        let mut up = home(&mut self.h_cx, "uploads'");
+        up[..blk].copy_from_slice(table_b);
+        self.h_cx = Some(turn_read!(gpu.stream().upload(&mut symmetric, up)?)?);
+        let mut store = home(&mut rot.h_wide, "widened store");
+        store.fill(0.0);
+        store[..blk].copy_from_slice(table_l);
+        let store = turn_read!(gpu.stream().upload(&mut wide, store)?)?;
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            as_i32(q * o)?,
+            mi,
+            oi,
+            1.0,
+            &symmetric,
+            as_i32(q * o)?,
+            &part(&kappa, 0, m * o),
+            mi,
+            1.0,
+            &mut wide,
+            as_i32(q * o)?,
+        )?;
+        rot.h_wide = Some(turn_read!(gpu.stream().download(store, &wide)?)?);
+        let d_sum = whole(&mut rot.d_sum);
+        rot.h_density = Some(turn_read!(
+            gpu.stream()
+                .download(home(&mut rot.h_density, "density's derivative"), &d_sum)?
+        )?);
+        Ok(())
+    }
+
+    /// Runs [`build`] at the derivative density into `pass`.
+    fn derivative_pass(
+        &mut self,
+        at: Manager<'_>,
+        host: Host<'_>,
+        held: &mut Held<'_>,
+        cubic: &mut ResidentScratch<'_>,
+        orbitals: &Orbitals<'_>,
+        pass: &mut [f64],
+    ) -> Status {
+        let Orbitals { n, m, q, o, c, .. } = *orbitals;
+        let c_occ = part(&c, 0, n * o);
+        let rot = laid_out(&mut self.rotation);
+        let (dc, da, dcl, dal) = (
+            part(&rot.d_core, 0, n * n),
+            part(&rot.d_act, 0, n * n),
+            part(&rot.d_core_l, 0, n * n),
+            part(&rot.d_act_l, 0, n * n),
+        );
+        let v = |k: usize| &rot.h_vectors[k * q..(k + 1) * q];
+        let (v_c, v_cl, v_first, v_third) = (v(0), v(2), v(4), v(5));
+        let store = rot.h_wide.as_ref().expect("the widened store is home");
+        let density = rot.h_density.as_ref().expect("the density is home");
+        let coulomb = [(v_first, dc), (v_c, dal), (v_third, dcl), (v_cl, da)];
+        build(
+            at.manager,
+            (at.dims, at.bases, host.molecule),
+            (held, host.pool),
+            cubic,
+            (Store::new(&store[..q * o * m], c_occ, c, -1.0), &coulomb),
+            (&density[..n * n], &rot.h_w[..q * q], 0.0),
+            (pass, &mut rot.h_term[..]),
+        )
+    }
+
+    /// Forms the fitted pairs c = L⁻ᵀ B and c′ = L⁻ᵀ B′ on gpu0.
+    fn pairs_and_derivative(&mut self, gpu: &GpuResources, blas: Blas) -> Status {
+        let Blas { e, qi, o2i, .. } = blas;
+        let rot = laid_out(&mut self.rotation);
+        let factor = whole(&mut self.factor);
+        let (mut pairs, mut pairs_l) = (whole(&mut self.pairs), whole(&mut rot.pairs));
+        let (partner, partner_l) = rot.h_partners.split_at(e.blk);
+        for (from, into) in [(partner, &mut pairs), (partner_l, &mut pairs_l)] {
+            let mut up = home(&mut self.h_cx, "uploads'");
+            up[..e.blk].copy_from_slice(from);
+            self.h_cx = Some(turn_read!(gpu.stream().upload(into, up)?)?);
+            fb_recipes::trsm(
+                gpu, LEFT, LOWER, OP_T, NON_UNIT, qi, o2i, 1.0, &factor, qi, into, qi,
             )?;
-            *h_wide = Some(turn_read!(gpu.stream().download(store, &wide)?)?);
-            *h_density = Some(turn_read!(
-                gpu.stream()
-                    .download(home(h_density, "density's derivative"), &d_sum)?
-            )?);
         }
+        Ok(())
+    }
 
-        // 5. The pass at the derivative density.
-        {
-            let store = h_wide.as_ref().expect("the widened store is home");
-            let density = h_density.as_ref().expect("the density is home");
-            let coulomb = [(v_first, dc), (v_c, dal), (v_third, dcl), (v_cl, da)];
-            build(
-                manager,
-                (dims, bases, molecule),
-                (held, pool),
-                cubic,
-                (Store::new(&store[..q * o * m], c_occ, c, -1.0), &coulomb),
-                (&density[..n * n], &*w_l, 0.0),
-                (pass, &mut h_term[..]),
-            )?;
-        }
-
-        // 6. The fitted pairs c = L⁻ᵀ B and c′ = L⁻ᵀ B′.
-        {
-            let gpu = held.gpu(GPU0);
-            for (from, into) in [(partner, &mut pairs), (partner_l, &mut pairs_l)] {
-                let mut up = home(h_cx, "uploads'");
-                up[..blk].copy_from_slice(from);
-                *h_cx = Some(turn_read!(gpu.stream().upload(into, up)?)?);
-                fb_recipes::trsm(
-                    gpu, LEFT, LOWER, OP_T, NON_UNIT, qi, o2i, 1.0, &factor, qi, into, qi,
-                )?;
-            }
-        }
-
-        // 7. c^x over (C_occ, C_occ), and Y over (C̃_occ, C_occ) at c′ and
-        //    −¼, so that c^x′ = Y + Yᵀ.
+    /// Forms c^x over (C_occ, C_occ) and Y over (C̃_occ, C_occ) at c′
+    /// and −¼ on gpu0, a run of atoms at a time.
+    fn fits_and_derivative(
+        &mut self,
+        at: Manager<'_>,
+        held: &mut Held<'_>,
+        records: &mut ResidentScratch<'_>,
+        orbitals: &Orbitals<'_>,
+        rows: &MetricRows<'_>,
+    ) -> Status {
+        let Shape { atoms, most, .. } = self.shape;
+        let Orbitals { n, o, c, .. } = *orbitals;
+        let c_occ = part(&c, 0, n * o);
+        let rot = laid_out(&mut self.rotation);
+        let factor = whole(&mut self.factor);
+        let (pairs, pairs_l) = (whole(&mut self.pairs), whole(&mut rot.pairs));
+        let (mut slab, mut term) = (whole(&mut self.slab), whole(&mut self.term));
+        let (mut cx, mut cx_l) = (whole(&mut self.cx), whole(&mut rot.cx));
         for (left, (fitted, alpha), out) in [
             (c_occ, (&pairs, -0.5), &mut cx),
-            (part(&c_tilde, 0, n * o), (&pairs_l, -0.25), &mut cx_l),
+            (part(&rot.c_tilde, 0, n * o), (&pairs_l, -0.25), &mut cx_l),
         ] {
-            manager.transform_derivative(
-                dims,
-                bases,
+            at.manager.transform_derivative(
+                at.dims,
+                at.bases,
                 held,
                 records,
                 0..atoms,
                 (left, o),
                 (c_occ, o),
-                m1,
+                rows.m1,
                 (&mut slab, most),
                 |gpu, run, derivative| {
                     gauge(
                         gpu,
-                        &rows,
+                        rows,
                         &run,
                         &derivative,
                         Fitted {
@@ -506,16 +711,30 @@ impl Tenants<'_> {
                 },
             )?;
         }
+        Ok(())
+    }
 
-        // 8. c^x and c^x′ transposed and down, c^x′ symmetrized on the host
-        //    and up between; then on the host each one's store, vectors and
-        //    S, S(c^z) symmetrized over its pair.
-        let gpu = held.gpu(GPU0);
+    /// Transposes c^x and c^x′, symmetrizes c^x′, and writes each one's
+    /// store, vectors and S on the host: the two fits' host ends.
+    fn stores_and_derivative(
+        &mut self,
+        gpu: &GpuResources,
+        e: Extents,
+        space: Space,
+        rdms: Functional<'_>,
+    ) -> Result<(PinnedScratch<'a, f64>, PinnedScratch<'a, f64>)> {
+        let Extents { q, o, blk, n3, .. } = e;
+        let rot = laid_out(&mut self.rotation);
+        let (cx, mut ct) = (whole(&mut self.cx), whole(&mut self.ct));
+        let (mut cx_l, mut ct_l) = (whole(&mut rot.cx), whole(&mut rot.ct));
         fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx, &mut ct)?;
-        let mut fits = turn_read!(gpu.stream().download(home(h_cx, "first-order fits"), &cx)?)?;
+        let mut fits = turn_read!(
+            gpu.stream()
+                .download(home(&mut self.h_cx, "first-order fits"), &cx)?
+        )?;
         let mut fits_l = turn_read!(
             gpu.stream()
-                .download(home(h_cx_l, "first-order fits' derivatives"), &cx_l)?
+                .download(home(&mut rot.h_cx, "first-order fits' derivatives"), &cx_l)?
         )?;
         symmetrized(&mut fits_l[..n3 * blk], q, o);
         fits_l = turn_read!(gpu.stream().upload(&mut cx_l, fits_l)?)?;
@@ -530,25 +749,50 @@ impl Tenants<'_> {
             let vectors = 3 * q * c..3 * q * (c + 1);
             first_order(
                 cz,
-                &mut h_store[at.clone()],
-                &mut h_vectors[vectors.clone()],
+                &mut self.h_store[at.clone()],
+                &mut self.h_vectors[vectors.clone()],
                 space,
                 rdms,
             );
             first_order(
                 cz_l,
-                &mut h_store_l[at.clone()],
-                &mut h_first[vectors],
+                &mut rot.h_store[at.clone()],
+                &mut rot.h_first[vectors],
                 space,
                 rdms,
             );
-            symmetrized(&mut h_store[at], q, o);
+            symmetrized(&mut self.h_store[at], q, o);
         }
+        Ok((fits, fits_l))
+    }
 
-        // 9. S and S′ up, transposed, and W^(z)′ = −½ sym(S^z′ cᵀ + S^z
-        //    c′ᵀ) down, and its metric term on the host.
-        *h_cx = Some(turn_read!(gpu.stream().upload(&mut cx, fits)?)?);
-        *h_cx_l = Some(turn_read!(gpu.stream().upload(&mut cx_l, fits_l)?)?);
+    /// Uploads S and S′ from the fits, transposes them, and writes the
+    /// metric term of W^(z)′ = −½ sym(S^z′ cᵀ + S^z c′ᵀ) on the host.
+    fn weight_derivative_term(
+        &mut self,
+        gpu: &GpuResources,
+        pool: &HostPool,
+        aux: &BasisSet,
+        fits: PinnedScratch<'a, f64>,
+        fits_l: PinnedScratch<'a, f64>,
+        blas: Blas,
+    ) -> Status {
+        let Blas {
+            e,
+            qi,
+            o2i,
+            n3i,
+            blkl,
+            q2l,
+        } = blas;
+        let (q, n3) = (e.q, e.n3);
+        let rot = laid_out(&mut self.rotation);
+        let (pairs, pairs_l) = (whole(&mut self.pairs), whole(&mut rot.pairs));
+        let (mut cx, mut cx_l) = (whole(&mut self.cx), whole(&mut rot.cx));
+        let (mut st, mut st_l) = (whole(&mut self.st), whole(&mut rot.st));
+        let mut xw = whole(&mut self.x);
+        self.h_cx = Some(turn_read!(gpu.stream().upload(&mut cx, fits)?)?);
+        rot.h_cx = Some(turn_read!(gpu.stream().upload(&mut cx_l, fits_l)?)?);
         fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx, &mut st)?;
         fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx_l, &mut st_l)?;
         for (s, fitted, beta) in [(&cx_l, &pairs, 0.0), (&cx, &pairs_l, 1.0)] {
@@ -557,16 +801,41 @@ impl Tenants<'_> {
                 n3i,
             )?;
         }
-        let mut w = turn_read!(gpu.stream().download(home(h_x, "metric weights"), &xw)?)?;
+        let mut w = turn_read!(
+            gpu.stream()
+                .download(home(&mut self.h_x, "metric weights"), &xw)?
+        )?;
         metric_weights(&mut w[..n3 * q * q], q);
-        let (_, metric_term) = h_terms.split_at_mut(n33);
-        pool.install(|| metric_second_into(bases.1, &w, metric_term));
-        *h_x = Some(w);
+        let (_, metric_term) = self.h_terms.split_at_mut(n3.pow(3));
+        pool.install(|| metric_second_into(aux, &w, metric_term));
+        self.h_x = Some(w);
+        Ok(())
+    }
 
-        // 10. The run's pass, two densities a coordinate: S(c^z′) over
-        //     (C_occ, C_occ) with its pairs' derivatives, and sym S(c^z)
-        //     over (C_occ, C̃_occ) with D_cL and D_aL.
-        let c_tilde_occ = part(&c_tilde, 0, n * o);
+    /// Runs the pass over two densities a coordinate, S(c^z′) over
+    /// (C_occ, C_occ) and sym S(c^z) over (C_occ, C̃_occ), into the
+    /// run's terms on the host.
+    fn derivative_run(
+        &mut self,
+        at: Manager<'_>,
+        held: &mut Held<'_>,
+        run_scratch: &mut ResidentScratch<'_>,
+        orbitals: &Orbitals<'_>,
+        e: Extents,
+    ) -> Status {
+        let Extents { q, blk, n3, .. } = e;
+        let Orbitals { n, o, c, .. } = *orbitals;
+        let c_occ = part(&c, 0, n * o);
+        let rot = laid_out(&mut self.rotation);
+        let (dc, da, dcl, dal) = (
+            part(&rot.d_core, 0, n * n),
+            part(&rot.d_act, 0, n * n),
+            part(&rot.d_core_l, 0, n * n),
+            part(&rot.d_act_l, 0, n * n),
+        );
+        let (h_vectors, h_store) = (&self.h_vectors, &self.h_store);
+        let (h_first, h_store_l) = (&rot.h_first, &rot.h_store);
+        let c_tilde_occ = part(&rot.c_tilde, 0, n * o);
         let coulomb: Vec<[CoulombPair<'_>; 2]> = (0..n3)
             .flat_map(|c| {
                 let first = &h_vectors[3 * q * c..3 * q * (c + 1)];
@@ -588,30 +857,38 @@ impl Tenants<'_> {
                 (store, &coulomb[d][..])
             })
             .collect();
-        manager.hessian_run(dims, bases, held, run_scratch, &run, (&mut h_run[..], None))?;
+        at.manager.hessian_run(
+            at.dims,
+            at.bases,
+            held,
+            run_scratch,
+            &run,
+            (&mut rot.h_run[..], None),
+        )
+    }
 
-        // 11. The Gram matrices at (S′, c) and (S, c′), and down.
-        let gpu = held.gpu(GPU0);
+    /// Forms the Gram matrices at (S′, c) and (S, c′) on gpu0 and
+    /// downloads them.
+    fn gram_derivative(
+        &mut self,
+        gpu: &GpuResources,
+        rows: &MetricRows<'_>,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let rot = laid_out(&mut self.rotation);
+        let (mut cx, ct, st) = (
+            whole(&mut self.cx),
+            whole(&mut self.ct),
+            whole(&mut self.st),
+        );
+        let (ct_l, st_l) = (whole(&mut rot.ct), whole(&mut rot.st));
+        let (mut z, mut gram) = (whole(&mut self.z), whole(&mut self.gram));
         gpu.stream().zero(&mut gram)?;
         for (s, f) in [(&st_l, &ct), (&st, &ct_l)] {
-            gram_add(gpu, &rows, s, f, &mut cx, &mut z, &mut gram)?;
+            gram_add(gpu, rows, s, f, &mut cx, &mut z, &mut gram)?;
         }
-        let back = turn_read!(
+        turn_read!(
             gpu.stream()
-                .download(home(h_gram, "Gram matrices"), &gram)?
-        )?;
-
-        // 12. The three terms summed over the splits.
-        let n32 = n3 * n3;
-        for (zz, out) in fit.chunks_mut(n32).enumerate() {
-            let (p, r) = (&h_run[2 * zz * n32..], &h_run[(2 * zz + 1) * n32..]);
-            for (k, t) in out.iter_mut().enumerate() {
-                let i = zz * n32 + k;
-                *t = p[k] + r[k] + metric_term[i] + back[i];
-            }
-        }
-        *h_gram = Some(back);
-        sum_splits(n3, fit);
-        Ok(())
+                .download(home(&mut self.h_gram, "Gram matrices"), &gram)?
+        )
     }
 }
