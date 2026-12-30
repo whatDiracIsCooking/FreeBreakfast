@@ -11,9 +11,7 @@ use std::ops::Range;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceBuf, HeapBuf, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{
-    ForkStream, LEFT, LOWER, NON_UNIT, OP_N, OP_T, blas_extent, part, part_mut,
-};
+use fb_core_gpu::device::{LEFT, LOWER, NON_UNIT, OP_N, OP_T, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch};
@@ -22,8 +20,8 @@ use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
 
 use super::{
-    Batch, Extents, FirstOrder, GEMM, OnGpu, OnGpu0, Orbitals, Responses, carry_back,
-    first_order_y, fit_coordinate, fock_block, orbital_response, respond, shares_len,
+    Batch, Engine, Extents, FirstOrder, GEMM, Gpus, OnGpu, OnGpu0, Orbitals, Responses, Spaces,
+    carry_back, first_order_y, fit_coordinate, fock_block, orbital_response, respond, shares_len,
 };
 use crate::ResponsePhase;
 use crate::lagrangian::Integrals;
@@ -113,10 +111,8 @@ pub struct Buffers {
 /// A batch of atoms at a time, `B^[x]`, the rotations, the rotated stack and F̃^x's blocks; the
 /// response phase on every GPU ([`respond`]); each coordinate's Γ^(x), its first-order Y
 /// (`first_order_y`), its fit ([`fit_coordinate`]) and its row; pass two over the batch; then the
-/// field's three components. `held` holds every GPU's lock and the manager's, `rings` each GPU's
-/// ring stream, gpu0 first; `scratch` is the lease [`tenants`] laid out on every GPU at `sizing`;
-/// `(nf, a, v)` the frozen, active and virtual orbitals; `pool` runs the host's metric terms. Into
-/// `out`.
+/// field's three components. `scratch` is the lease [`tenants`] laid out on every GPU at `sizing`.
+/// Into `out`.
 ///
 /// # Errors
 /// The manager's, the phase's, a gemm's, a trsm's or a copy's failure;
@@ -125,20 +121,26 @@ pub struct Buffers {
 /// # Panics
 /// If a pinned host end is held by a copy, which the loop's sequence
 /// never leaves, or with no gpu0 among the tenants.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "its callers are outside this file group"
-)]
 pub fn amplitudes_part(
-    manager: &EriManager,
-    (eri, basis, aux): (&EriDims, &BasisSet, &BasisSet),
-    pool: &HostPool,
-    (held, rings): (&mut Held<'_>, &[&ForkStream]),
+    with: &Engine<'_>,
+    gpus: Gpus<'_, '_>,
     scratch: &Lease<'_>,
-    ((nf, a, v), sizing): ((usize, usize, usize), &Sizing),
+    spaces: Spaces,
+    sizing: &Sizing,
     inp: &Inputs<'_>,
     out: &mut Buffers,
 ) -> Status {
+    let Engine {
+        eri: Integrals {
+            manager,
+            dims: eri,
+            basis,
+        },
+        aux,
+        pool,
+    } = *with;
+    let Gpus { held, rings } = gpus;
+    let Spaces { nf, a, v } = spaces;
     let sizing = *sizing;
     let (n, q, n_atom) = (eri.n_ao, eri.n_aux, aux.natoms() as usize);
     let o = nf + a;

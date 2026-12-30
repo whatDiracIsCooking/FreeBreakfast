@@ -12,6 +12,7 @@
 
 use std::ops::Range;
 
+use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core::primitives::symmetrize;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
@@ -20,6 +21,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::{scope, turn_read};
+use fb_integrals_host::pool::HostPool;
 
 use crate::lagrangian::Integrals;
 use crate::relaxation::Counts;
@@ -32,6 +34,36 @@ pub use amplitudes::{Buffers, Inputs, Sizing, Tenants, amplitudes_part, tenants}
 pub use response::{
     ResponseBuffers, ResponseInputs, ResponseTenants, response_part, response_tenants,
 };
+
+/// What a part's calls of the manager and its host work run over.
+#[derive(Clone, Copy)]
+pub struct Engine<'a> {
+    /// The manager, the ERI's dimensions and the orbital basis.
+    pub eri: Integrals<'a>,
+    /// The aux basis.
+    pub aux: &'a BasisSet,
+    /// The host pool of the metric's terms.
+    pub pool: &'a HostPool,
+}
+
+/// The GPUs the amplitudes' part runs on.
+pub struct Gpus<'a, 'h> {
+    /// Every GPU's lock and the manager's.
+    pub held: &'a mut Held<'h>,
+    /// Each GPU's ring stream, gpu0 first.
+    pub rings: &'a [&'a ForkStream],
+}
+
+/// The orbital spaces of a part.
+#[derive(Clone, Copy, Debug)]
+pub struct Spaces {
+    /// The frozen orbitals, the first of the occupied ones.
+    pub nf: usize,
+    /// The active occupied orbitals.
+    pub a: usize,
+    /// The virtual orbitals.
+    pub v: usize,
+}
 
 /// A pinned host end, home while no copy holds it.
 type Home<'a> = Option<PinnedScratch<'a, f64>>;
