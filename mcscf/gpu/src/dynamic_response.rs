@@ -274,7 +274,21 @@ impl Tenants<'_> {
             &mut [f64],
         ),
     ) -> Status {
-        self.combine(held, v, roots, into, 0.0)
+        self.combine(
+            held,
+            v,
+            Multipliers {
+                z_o: roots.0,
+                z_c: roots.1,
+                theta: roots.2,
+            },
+            Mixed {
+                z_o: into.0,
+                z_c: into.1,
+                theta: into.2,
+            },
+            0.0,
+        )
     }
 
     /// A functional's multipliers at dynamic weights from its fixed-weight
@@ -321,7 +335,21 @@ impl Tenants<'_> {
         ),
     ) -> Result<Vec<f64>> {
         let u = self.correction(held, (weights, energies), (gradients, &roots.0), b)?;
-        self.combine(held, &u, roots, into, 1.0)?;
+        self.combine(
+            held,
+            &u,
+            Multipliers {
+                z_o: roots.0,
+                z_c: roots.1,
+                theta: roots.2,
+            },
+            Mixed {
+                z_o: into.0,
+                z_c: into.1,
+                theta: into.2,
+            },
+            1.0,
+        )?;
         Ok(u)
     }
 
@@ -332,16 +360,12 @@ impl Tenants<'_> {
         &mut self,
         held: &mut Held<'_>,
         v: &[f64],
-        roots: (Part<'_, f64>, Part<'_, f64>, &[f64]),
-        into: (
-            &mut impl DeviceSliceMut<f64>,
-            &mut impl DeviceSliceMut<f64>,
-            &mut [f64],
-        ),
+        roots: Multipliers<'_>,
+        into: Mixed<'_, impl DeviceSliceMut<f64>, impl DeviceSliceMut<f64>>,
         beta: f64,
     ) -> Status {
         let (n, r) = (self.count, self.roots);
-        let block = roots.1.len() / r;
+        let block = roots.z_c.len() / r;
         // `Spans::new`'s contract held count (R + 1), and this one B R,
         // within an i32.
         let (ni, ri, bi) = (as_i32(n)?, as_i32(r)?, as_i32(block)?);
@@ -357,31 +381,50 @@ impl Tenants<'_> {
             ni,
             ri,
             1.0,
-            &part(&roots.0, 0, n * r),
+            &part(&roots.z_o, 0, n * r),
             ni,
             &v_device,
             beta,
-            &mut part_mut(into.0, 0, n),
+            &mut part_mut(into.z_o, 0, n),
         )?;
         gpu.gemv(
             OP_N,
             bi,
             ri,
             1.0,
-            &roots.1,
+            &roots.z_c,
             bi,
             &v_device,
             beta,
-            &mut part_mut(into.1, 0, block),
+            &mut part_mut(into.z_c, 0, block),
         )?;
-        let pairs = into.2.len();
-        for (k, theta) in into.2.iter_mut().enumerate() {
+        let pairs = into.theta.len();
+        for (k, theta) in into.theta.iter_mut().enumerate() {
             // At beta 0 Θ is overwritten, as BLAS overwrites C, never read.
             let kept = if beta == 0.0 { 0.0 } else { beta * *theta };
-            *theta = kept + (0..r).map(|s| v[s] * roots.2[s * pairs + k]).sum::<f64>();
+            *theta = kept
+                + (0..r)
+                    .map(|s| v[s] * roots.theta[s * pairs + k])
+                    .sum::<f64>();
         }
         Ok(())
     }
+}
+
+/// The roots' multipliers as [`Tenants::solve`] leaves them: z_o and z_c side by side on gpu0,
+/// and Θ on the host.
+struct Multipliers<'s> {
+    z_o: Part<'s, f64>,
+    z_c: Part<'s, f64>,
+    theta: &'s [f64],
+}
+
+/// Where a mix of the roots' multipliers goes: z_o over the pairs, z_c a root's block and Θ a
+/// rotation a pair of roots.
+struct Mixed<'m, O, C> {
+    z_o: &'m mut O,
+    z_c: &'m mut C,
+    theta: &'m mut [f64],
 }
 
 /// u from the dots `dots` read back ([`Tenants::correction`]'s:
