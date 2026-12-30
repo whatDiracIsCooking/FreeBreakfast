@@ -552,18 +552,125 @@ impl Config {
 
     /// [`Config::parse`], its refusals, `[molecule]`'s spin and the
     /// tables located in `file`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the tables are taken out of one document in order, and what is left must parse"
-    )]
     fn parse_in(text: &str, dir: &Path, file: &str) -> Result<Self> {
-        let line = |offset: usize| text[..offset].matches('\n').count() + 1;
-        let located = |e: toml::de::Error| {
-            let at = e
-                .span()
-                .map_or(file.to_owned(), |s| format!("{file}:{}", line(s.start)));
-            Error::config(format!("{at}: {}", keyed(text, &e)))
+        let Lifted { span, rest, tables } = Lifted::of(text, file)?;
+        let mut config = Self::own(text, file, span, rest)?;
+        config.tables = tables;
+        config.molecule.at = spin_at(text, file)?;
+        text.clone_into(&mut config.text);
+        config.join(dir);
+        Ok(config)
+    }
+
+    /// `Config`'s own keys and tables, `rest` of the document at `span`,
+    /// which refuses a key it does not have.
+    fn own(
+        text: &str,
+        file: &str,
+        span: std::ops::Range<usize>,
+        rest: toml::de::DeTable<'_>,
+    ) -> Result<Self> {
+        Self::deserialize(toml::de::Deserializer::from(toml::Spanned::new(span, rest))).map_err(
+            |e| {
+                // Serde's refusal of an unknown key at the top lists `Config`'s
+                // fields; the steps' tables the registry parses are accepted too.
+                let mut error = located(text, file, &e);
+                if error.message.contains("unknown field") && error.message.contains("`log_level`")
+                {
+                    for row in STEPS {
+                        error.message.push_str(&format!(", `{}`", row.table));
+                    }
+                }
+                error
+            },
+        )
+    }
+
+    /// Joins each relative path of the config to `dir`, the config's
+    /// directory: `[molecule] xyz`, `input`, `output`, `[casscf]
+    /// earlier_input`, and a basis that is no compiled-in name.
+    fn join(&mut self, dir: &Path) {
+        for path in [
+            Some(&mut self.molecule.xyz),
+            self.input.as_mut(),
+            self.output.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|p| p.is_relative())
+        {
+            *path = dir.join(&*path);
+        }
+        if let Some(earlier) =
+            (self.options_mut::<CasscfStep>().earlier_input.as_mut()).filter(|p| p.is_relative())
+        {
+            *earlier = dir.join(&*earlier);
+        }
+        // A compiled-in name, and `[eri] aux_basis = "acCD"`, are passed
+        // on; anything else is a path, joined to the config's directory as
+        // `xyz` is.
+        let join = |spec: &mut String| {
+            if Path::new(spec.as_str()).is_relative() {
+                *spec = dir.join(spec.as_str()).to_string_lossy().into_owned();
+            }
         };
+        if !fb_io::basis::is_builtin_basis(&self.basis.name) {
+            join(&mut self.basis.name);
+        }
+        if let Some(aux) = (self.options_mut::<EriStep>().aux_basis.as_mut())
+            .filter(|aux| *aux != ACCD && !fb_io::basis::is_builtin_aux_basis(aux))
+        {
+            join(aux);
+        }
+    }
+}
+
+/// The 1-based line of `text` that byte `offset` is on.
+fn line_at(text: &str, offset: usize) -> usize {
+    text[..offset].matches('\n').count() + 1
+}
+
+/// The parser's `error` of `text` as an `InvalidConfig`, at its line of
+/// `file` and led by its key ([`keyed`]).
+fn located(text: &str, file: &str, error: &toml::de::Error) -> Error {
+    let at = error.span().map_or(file.to_owned(), |s| {
+        format!("{file}:{}", line_at(text, s.start))
+    });
+    Error::config(format!("{at}: {}", keyed(text, error)))
+}
+
+/// Where `text` set `[molecule]`'s spin, `<file>:<line>`: `multiplicity`'s
+/// line, else `charge`'s, else the table's.
+fn spin_at(text: &str, file: &str) -> Result<String> {
+    // The text parsed as a `Config`, so it parses again.
+    let spans: Spans = toml::from_str(text).map_err(|e| Error::config(e.to_string()))?;
+    let table = &spans.molecule;
+    let set = table.get_ref();
+    let offset = set
+        .multiplicity
+        .as_ref()
+        .or(set.charge.as_ref())
+        .map_or(table.span().start, |k| k.span().start);
+    Ok(format!("{file}:{}", line_at(text, offset)))
+}
+
+/// A config document with the steps' tables lifted out of it.
+struct Lifted<'t> {
+    /// The document's span.
+    span: std::ops::Range<usize>,
+    /// What is left, `Config`'s own keys and tables.
+    rest: toml::de::DeTable<'t>,
+    /// The steps' tables the registry parses, each its step's options.
+    tables: Tables,
+}
+
+impl<'t> Lifted<'t> {
+    /// Lifts the steps' tables the registry parses out of `text`, each
+    /// into its step's options, refusing by name at its line of `file` a
+    /// `calculation` key, a folded table and a bound step's name at the top.
+    fn of(text: &'t str, file: &str) -> Result<Self> {
+        let line = |offset: usize| line_at(text, offset);
+        let located = |e: toml::de::Error| located(text, file, &e);
         // The steps' tables the registry parses are lifted out of the
         // document, each into its step's options; the rest is `Config`'s,
         // which refuses a key it does not have.
@@ -615,66 +722,7 @@ impl Config {
                 }
             }
         }
-        let mut config =
-            Self::deserialize(toml::de::Deserializer::from(toml::Spanned::new(span, rest)))
-                .map_err(|e| {
-                    // Serde's refusal of an unknown key at the top lists `Config`'s
-                    // fields; the steps' tables the registry parses are accepted too.
-                    let mut error = located(e);
-                    if error.message.contains("unknown field")
-                        && error.message.contains("`log_level`")
-                    {
-                        for row in STEPS {
-                            error.message.push_str(&format!(", `{}`", row.table));
-                        }
-                    }
-                    error
-                })?;
-        config.tables = tables;
-        // The text parsed as a `Config`, so it parses again.
-        let spans: Spans = toml::from_str(text).map_err(|e| Error::config(e.to_string()))?;
-        let table = &spans.molecule;
-        let set = table.get_ref();
-        let offset = set
-            .multiplicity
-            .as_ref()
-            .or(set.charge.as_ref())
-            .map_or(table.span().start, |k| k.span().start);
-        config.molecule.at = format!("{file}:{}", line(offset));
-        text.clone_into(&mut config.text);
-        for path in [
-            Some(&mut config.molecule.xyz),
-            config.input.as_mut(),
-            config.output.as_mut(),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|p| p.is_relative())
-        {
-            *path = dir.join(&*path);
-        }
-        if let Some(earlier) =
-            (config.options_mut::<CasscfStep>().earlier_input.as_mut()).filter(|p| p.is_relative())
-        {
-            *earlier = dir.join(&*earlier);
-        }
-        // A compiled-in name, and `[eri] aux_basis = "acCD"`, are passed
-        // on; anything else is a path, joined to the config's directory as
-        // `xyz` is.
-        let join = |spec: &mut String| {
-            if Path::new(spec.as_str()).is_relative() {
-                *spec = dir.join(spec.as_str()).to_string_lossy().into_owned();
-            }
-        };
-        if !fb_io::basis::is_builtin_basis(&config.basis.name) {
-            join(&mut config.basis.name);
-        }
-        if let Some(aux) = (config.options_mut::<EriStep>().aux_basis.as_mut())
-            .filter(|aux| *aux != ACCD && !fb_io::basis::is_builtin_aux_basis(aux))
-        {
-            join(aux);
-        }
-        Ok(config)
+        Ok(Self { span, rest, tables })
     }
 }
 
