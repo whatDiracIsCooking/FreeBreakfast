@@ -302,8 +302,8 @@ where
                 &mut work,
             )?;
         }
-        through_h(gpu, (&pairs[0], pairs), &h_bar_dot, set, host)?;
-        through_h(gpu, (&dot_entries[0], dot_entries), h_bar, set, host)?;
+        through_h(gpu, &pairs[0], pairs, &h_bar_dot, set, host)?;
+        through_h(gpu, &dot_entries[0], dot_entries, h_bar, set, host)?;
     }
     Ok(())
 }
@@ -364,7 +364,8 @@ pub fn pc_effective_hamiltonian_uniform_hvp_pool(
 #[track_caller]
 fn through_h<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
-    (fields, dms): (&EnergyInputs<'_>, &[EnergyInputs<'_>]),
+    fields: &EnergyInputs<'_>,
+    dms: &[EnergyInputs<'_>],
     h_bar: &[f64],
     bars: &mut [EnergyBars<'_>],
     host: &mut Option<H>,
