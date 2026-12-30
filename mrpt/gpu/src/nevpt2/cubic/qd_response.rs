@@ -19,53 +19,40 @@
 //!   Cartesians.
 //! - `dynamic`: what dynamic weights add.
 //! - `spans`: the tenants and the [`Host`] arrays.
+//! - `stages`: [`qd_response()`]'s stages, a method each.
 
 mod calls;
 mod dynamic;
 mod parts;
 mod spans;
+mod stages;
 
-use calls::{At, qd_hessian_product, walk as walk_back};
 use contracts::debug_requires;
 pub use dynamic::Dynamic;
 use fb_basis::BasisSet;
-use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::Lease;
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, Part};
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::v_potential_en::PointCharge;
 use fb_mcscf::fock::Matrices;
-use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::third_derivative::{Rotations, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
-use parts::{Inputs as PartInputs, Tenants as PartTenants, parts};
 pub use spans::{Host, Spans};
+use stages::{Carried, Cut, Ends, Extents, Line, Out};
 
 use super::qd_body;
 use super::response::calls::{PcEnds, coordinate_records};
 use super::response::cartesian::expand;
 use super::response::{project, up};
 use crate::nevpt2::adjoint::Functional;
-use crate::nevpt2::cubic_response::qd_dynamic_solve::qd_dynamic_solve;
-use crate::nevpt2::cubic_response::qd_n_share::{QdNShare, qd_n_share};
-use crate::nevpt2::cubic_response::qd_pairs_share::qd_pairs_share;
-use crate::nevpt2::cubic_response::qd_solve::qd_solve;
-use crate::nevpt2::cubic_response::qd_source::qd_source;
-use crate::nevpt2::cubic_response::qd_z_share::qd_z_share;
-use crate::nevpt2::cubic_response::rho_share::rho_share;
 use crate::nevpt2::hessian::accumulate;
-use crate::nevpt2::hessian_product::product_len;
 use crate::nevpt2::hessian_tangents::Degenerate;
 use crate::nevpt2::pc_adjoint::HeldPool;
-use crate::nevpt2::qd_adjoint::qd_adjoint;
 use crate::nevpt2::qd_hvp::QdEmptyReport;
-use crate::nevpt2::zc;
 
 /// The GPU the body runs on.
 const GPU0: usize = 0;
@@ -250,13 +237,19 @@ pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[
 /// `InvalidConfig` with no coordinate. At dynamic weights `Unsupported`
 /// where two converged weights agree and `Numerical` for one under the
 /// floor, both before any device work, and [`qd_dynamic_solve`]'s.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the integrals, the adjoint, the product, the shares, the solve and the parts, in order"
-)]
+///
+/// [`qd_adjoint`]: crate::nevpt2::qd_adjoint::qd_adjoint()
+/// [`zc::adjoint`]: crate::nevpt2::zc::adjoint()
+/// [`qd_n_share`]: crate::nevpt2::cubic_response::qd_n_share::qd_n_share()
+/// [`rho_share`]: crate::nevpt2::cubic_response::rho_share::rho_share()
+/// [`qd_z_share`]: crate::nevpt2::cubic_response::qd_z_share::qd_z_share()
+/// [`qd_pairs_share`]: crate::nevpt2::cubic_response::qd_pairs_share::qd_pairs_share()
+/// [`qd_source`]: crate::nevpt2::cubic_response::qd_source::qd_source()
+/// [`qd_solve`]: crate::nevpt2::cubic_response::qd_solve::qd_solve()
+/// [`qd_dynamic_solve`]: crate::nevpt2::cubic_response::qd_dynamic_solve::qd_dynamic_solve()
 #[expect(
     clippy::type_complexity,
-    reason = "the point, the outputs and the caller's closures, as the step holds them"
+    reason = "its callers are outside this file group"
 )]
 pub fn qd_response(
     held: &mut Held<'_>,
@@ -273,7 +266,7 @@ pub fn qd_response(
         ),
         &mut RelaxedHessian<'_, '_>,
     ),
-    (into, mut parts_into): ((&mut [f64], &mut [f64], &mut [f64]), [&mut [f64]; 12]),
+    (into, parts_into): ((&mut [f64], &mut [f64], &mut [f64]), [&mut [f64]; 12]),
     ((host_work, host), pool, (first, refuse)): (
         (&mut [f64], &mut Host),
         &HeldPool,
@@ -283,498 +276,81 @@ pub fn qd_response(
         ),
     ),
 ) -> Result<Report> {
-    let f = i.f;
-    let ((dims, n_atom), manager) = (i.at, i.manager);
-    let (n, q, a, nc) = (dims.n_ao, dims.n_aux, f.counts.act, f.counts.core);
-    let m = f.n_mo();
-    let (m2, qm2, x) = (m * m, q * m * m, 3 * n_atom);
-    let ([h_dot, b_dot, c_dot, kappa, kappa_nr], rows, degenerate) = i.kept;
-    let k = rows.len() / x;
-    let (weights, energies, vectors) = i.average;
-    let (eps, tolerance) = i.solve;
+    let (_, rows, degenerate) = i.kept;
+    let (weights, energies, _) = i.average;
+    let x = 3 * i.at.1;
     if let Some(dynamic) = &i.dynamic {
         dynamic.holds(energies, weights)?;
     }
     let moving = (i.dynamic.as_ref()).map(|dynamic| (dynamic, dynamic.kept(energies, rows, x)));
-    let (r, ny) = (weights.len(), vectors.len());
-    let dim = ny / r;
-    let pairs = Pairs::new(m, nc, a)?;
-    let (count, n_pairs) = (pairs.count(), r * (r - 1) / 2);
-    let (cas, per, len) = (count + ny, count + ny + n_pairs, product_len(f, ny));
-    let (c, h) = i.build;
+    let (e, pairs) = Extents::new(i)?;
     let (strings, active, (h_mo, b_mo), fock, rdms, diagonal) = point;
-    let (b_out, zc_out, z_out) = into;
-    let Spans {
-        width,
-        sigma,
-        m1,
-        q_t,
-        q: to_cartesian,
-        walk,
-        run,
-        integrals,
-        kept,
-        zc,
-        products,
-        op,
-        lambda,
-        block,
-        stacks,
-        first: first_spans,
-        adjoint,
-        arrays,
-        roots,
-        line,
-        h_line,
-        h_chunk,
-        work,
-        h_first,
-        h_end,
-        h_io,
-        pc,
-        info,
-        h_info,
-        ..
-    } = spans;
-    let dev = |span| scratch.device(GPU0, span);
-    let mut io = scratch.pinned(GPU0, h_io);
-    let mut end = Some(scratch.pinned(GPU0, h_end));
-    let mut work = dev(work);
+    let cut = Cut::new(spans, body);
+    let io = scratch.pinned(GPU0, cut.h_io);
+    let end = Some(scratch.pinned(GPU0, cut.h_end));
+    let work = scratch.device(GPU0, cut.work);
     let work_len = work.len();
-    let records = pc.map(|_| coordinate_records(degenerate, rows, x));
+    let records = (cut.pc).map(|_| coordinate_records(degenerate, rows, x));
     let (mut pc_info, mut h_info) = (
-        scratch.device(GPU0, info),
-        Some(scratch.pinned(GPU0, h_info)),
+        scratch.device(GPU0, cut.info),
+        Some(scratch.pinned(GPU0, cut.h_info)),
     );
-    let mut ends = pc.map(|pc| PcEnds {
+    let pc = (cut.pc).map(|pc| PcEnds {
         pc,
         pool,
         info: &mut pc_info,
         h_info: &mut h_info,
     });
-
-    let stage = scope!(info, "integrals");
-    let [mut h_m1, mut s_x, mut h_x, mut v_x] = h_first.map(|s| scratch.pinned(GPU0, s));
-    first([&mut h_m1[..], &mut s_x[..], &mut h_x[..], &mut v_x[..]]);
-    let (s_x, h_x) = (&s_x[..], &h_x[..]);
-    let mut m1 = dev(m1);
-    let _ = turn_read!(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?)?;
-    let mut q_t = dev(q_t);
-    io = up(held, io, rows, &mut q_t)?;
-    let q_t = part(&q_t, 0, x * k);
-    let [mut h_a, mut tau_a, mut w_a] = integrals.map(dev);
-    let [mut h_run, mut tau_run, mut w_run] = run.map(dev);
-    for (stack, l) in [(&mut h_a, m2), (&mut tau_a, m2), (&mut w_a, qm2)] {
-        (held.gpu(GPU0).stream()).zero(&mut part_mut(stack, 0, k * l))?;
-    }
-    let mut walk = walk.carve(scratch);
-    for atom in 0..n_atom {
-        let block = 3 * atom * n * n..3 * (atom + 1) * n * n;
-        walk.integrals(
-            manager,
-            (dims, i.bases),
-            held,
-            atom..atom + 1,
-            (&s_x[block.clone()], &h_x[block]),
-            part(&m1, 0, 3 * q * q),
-            c,
-            (&mut h_run, &mut tau_run, &mut w_run),
-        )?;
-        for (chunk, l, stack) in [
-            (&h_run, m2, &mut h_a),
-            (&tau_run, m2, &mut tau_a),
-            (&w_run, qm2, &mut w_a),
-        ] {
-            accumulate(
-                held.gpu(GPU0),
-                (q_t, x),
-                (3 * atom, 3),
-                (part(chunk, 0, 3 * l), l),
-                &mut part_mut(stack, 0, k * l),
-            )?;
-        }
-    }
-    drop(stage);
-
-    let stage = scope!(info, "adjoint");
-    let mut sigma = sigma.carve(scratch, GPU0);
-    let mut zc_dev = dev(zc);
-    io = up(held, io, &i.lagrangian.zc[..m2], &mut zc_dev)?;
-    let z_c = part(&zc_dev, 0, m2);
-    let stream = held.gpu(GPU0).stream();
-    let mut back = end.take();
-    for (from, to) in [
-        (&h_mo, &mut host.h_mo),
-        (&b_mo, &mut host.b_mo),
-        (&vectors, &mut host.roots),
-    ] {
-        io = turn_read!(stream.download(io, from)?)?;
-        to[..from.len()].copy_from_slice(&io[..from.len()]);
-    }
-    let mut adjoint = adjoint.map(dev);
-    let mut arrays = arrays.map(dev);
-    {
-        let gpu = held.gpu(GPU0);
-        let [h_bar, bar, y, w_act] = &mut adjoint;
-        for (buf, l) in [(&mut *h_bar, m2), (&mut *bar, qm2), (&mut *y, ny)] {
-            gpu.stream().zero(&mut part_mut(buf, 0, l))?;
-        }
-        let [builders, bars] = &mut arrays;
-        qd_adjoint(
-            gpu,
-            f,
-            weights,
-            (h_mo, b_mo),
-            strings,
-            (&vectors, Parity::None),
-            |built, energy_bars, onto, handoff, host, scratch| {
-                let bars = (energy_bars, onto, handoff);
-                walk_back(gpu, f, (built, i.w), bars, (host, scratch), ends.as_mut())
-            },
-            (builders, bars),
-            (
-                &mut part_mut(h_bar, 0, m2),
-                &mut part_mut(bar, 0, qm2),
-                &mut part_mut(y, 0, ny),
-            ),
-            &mut back,
-            &mut part_mut(&mut work, 0, work_len),
-        )?;
-        zc::adjoint(
-            gpu,
-            f,
-            (h_mo, b_mo),
-            (&mut sigma, strings),
-            (weights, vectors),
-            z_c,
-            (
-                &mut part_mut(h_bar, 0, m2),
-                &mut part_mut(bar, 0, qm2),
-                &mut part_mut(y, 0, ny),
-                w_act,
-            ),
-            (&mut back, &mut *host_work),
-            &mut part_mut(&mut work, 0, work_len),
-        )?;
-        io = turn_read!(gpu.stream().download(io, &part(y, 0, ny))?)?;
-        host.y.copy_from_slice(&io[..ny]);
-    }
-    end = back;
-    drop(stage);
-
-    let [mut h_dev, mut b_dev, mut c_dev] = kept.map(dev);
-    for (from, to) in [
-        (h_dot, &mut h_dev),
-        (b_dot, &mut b_dev),
-        (c_dot, &mut c_dev),
-    ] {
-        io = up(held, io, from, to)?;
-    }
-    for cart in 0..x {
-        for coordinate in 0..k {
-            host.q[coordinate + k * cart] = rows[coordinate * x + cart];
-        }
-    }
-    let mut to_cartesian = dev(to_cartesian);
-    io = up(held, io, &host.q[..k * x], &mut to_cartesian)?;
-    let to_cartesian = part(&to_cartesian, 0, k * x);
-    let mut stacks = stacks.map(dev);
-    let mut first_order = first_spans.map(dev);
-    let gpu = held.gpu(GPU0);
-    for ((stack, from), l) in stacks[..3]
-        .iter_mut()
-        .zip([&h_dev, &b_dev, &c_dev])
-        .zip([m2, qm2, ny])
-    {
-        let onto = &mut part_mut(stack, 0, x * l);
-        gpu.stream().zero(onto)?;
-        accumulate(
-            gpu,
-            (to_cartesian, k),
-            (0, k),
-            (part(from, 0, k * l), l),
-            onto,
-        )?;
-    }
-    for (stack, l) in first_order.iter_mut().zip([m2, qm2, ny]) {
-        gpu.stream().zero(&mut part_mut(stack, 0, x * l))?;
-    }
-
-    let stage = scope!(info, "product");
-    let at = At {
-        f,
-        integrals: (h_mo, b_mo),
-        average: (weights, vectors),
-        wz: (i.w, z_c),
+    let line = Line {
+        i,
+        scratch,
         strings,
+        active,
+        h_mo,
+        b_mo,
+        fock,
+        rdms,
+        diagonal,
+        pairs,
+        pool,
+        moving,
+        records,
+        width: cut.width,
+        work_len,
+        e,
     };
-    let mut products = dev(products);
-    let mut reports: Vec<QdEmptyReport> = Vec::new();
-    let mut n_share: Option<QdNShare> = None;
-    let mut omega = Vec::new();
-    for start in (0..k).step_by(width) {
-        let w = width.min(k - start);
-        let gpu = held.gpu(GPU0);
-        let got = qd_hessian_product(
-            gpu,
-            at,
-            &mut sigma,
-            (
-                part(&h_dev, start * m2, w * m2),
-                part(&b_dev, start * qm2, w * qm2),
-                part(&c_dev, start * ny, w * ny),
-                (moving.as_ref()).map(|(_, kept)| &kept.slot[start * r..(start + w) * r]),
-            ),
-            &mut part_mut(&mut products, 0, w * (len + ny)),
-            (&mut end, &mut *host_work, pool),
-            (&mut part_mut(&mut work, 0, work_len), ends.as_mut()),
-        )?;
-        {
-            reports.extend(got.0);
-            omega.extend(got.1);
-        }
-        // 𝔞^C's ẏ is the raw one, past the products.
-        let fields = [(0, m2), (w * m2, qm2), (w * len, ny)];
-        for (stack, (at, l)) in first_order.iter_mut().zip(fields) {
-            accumulate(
-                gpu,
-                (to_cartesian, k),
-                (start, w),
-                (part(&products, at, w * l), l),
-                &mut part_mut(stack, 0, x * l),
-            )?;
-        }
-        let share = qd_n_share(
-            gpu,
-            f,
-            part(&products, 0, w * len),
-            ((&host.roots[..ny], &host.y[..ny]), dim),
-            &c_dot[start * ny..(start + w) * ny],
-            &mut end,
-        )?;
-        match n_share.as_mut() {
-            Some(all) => {
-                all.rows.extend(share.rows);
-                all.koo.extend(share.koo);
-            }
-            None => n_share = Some(share),
-        }
-    }
-    let n_share = n_share.ok_or_else(|| Error::config(format!("{}: no coordinates", i.name)))?;
-    refuse(&reports)?;
-    drop(stage);
-
-    let stage = scope!(info, "shares");
-    let (z_o, z_r) = i.lagrangian.z;
-    let mut lambda = dev(lambda);
-    let stream = held.gpu(GPU0).stream();
-    stream.zero(&mut part_mut(&mut lambda, 0, per))?;
-    stream.copy_device(&mut part_mut(&mut lambda, 0, count), &part(&z_o, 0, count))?;
-    stream.copy_device(&mut part_mut(&mut lambda, count, ny), &part(&z_r, 0, ny))?;
-    io = turn_read!(stream.download(io, &part(&lambda, 0, cas))?)?;
-    host.lagrangian[..cas].copy_from_slice(&io[..cas]);
-    let rotates = || rotating_pairs(weights);
-    host.lagrangian[cas..].fill(0.0);
-    let held_theta = (i.lagrangian.theta.iter().zip(rotates())).filter(|(_, rotates)| *rotates);
-    for (to, (theta, _)) in host.lagrangian[cas..].iter_mut().zip(held_theta) {
-        *to = *theta;
-    }
-    let mut op = op.carve(scratch);
-    let mut third = ThirdDerivative::with_rotations(
-        manager,
-        (dims, i.bases.0),
+    let mut ends = Ends {
         held,
-        (c, h),
-        strings,
-        (vectors, weights),
-        part(&lambda, 0, per),
-        &mut op,
-        Rotations::Every,
-    )?;
-    let z_share = qd_z_share(
-        held,
-        (&mut third, &mut *relaxed),
-        (&mut sigma, strings),
-        (m, nc, a),
-        (
-            vectors,
-            (&host.lagrangian[..count], &host.lagrangian[count..cas]),
-        ),
-        (
-            &part(&h_a, 0, k * m2),
-            &part(&tau_a, 0, k * m2),
-            &part(&w_a, 0, k * qm2),
-        ),
-        (kappa, c_dot),
-        &mut part_mut(&mut work, 0, work_len),
-        &mut end,
-    )?;
-    let (rho, p): (Vec<f64>, Vec<f64>) = (
-        (0..r).map(|s| i.w[s * r + s]).collect(),
-        (0..r)
-            .flat_map(|low| (low + 1..r).map(move |high| (low, high)))
-            .zip(i.lagrangian.theta.iter().zip(i.lagrangian.zeta))
-            .zip(rotates())
-            .map(|(((low, high), (theta, zeta)), rotates)| match rotates {
-                true => 2.0 * (weights[low] - weights[high]) * theta,
-                false => *zeta,
-            })
-            .collect(),
-    );
-    let rho = match &moving {
-        None => rho_share(
-            held.gpu(GPU0),
-            f,
-            (&host.h_mo[..m2], &host.b_mo[..qm2]),
-            ((&host.roots[..ny], dim), &rho),
-            (h_dot, b_dot, c_dot),
-            (&mut sigma, strings),
-            (&mut part_mut(&mut work, 0, work_len), &mut host.b_line),
-            &mut end,
-        )?,
-        Some((dynamic, kept)) => dynamic.shares(
-            held.gpu(GPU0),
-            f,
-            (energies, &rho, kept),
-            (rows, x),
-            (h_dot, b_dot, c_dot),
-            &mut omega,
-            (&mut sigma, strings),
-            &mut part_mut(&mut work, 0, work_len),
-            &mut end,
-            host,
-        )?,
-    };
-    let (at_point, at_roots) = (
-        (&host.h_mo[..m2], &host.b_mo[..qm2]),
-        (&host.roots[..ny], dim),
-    );
-    let turned = qd_pairs_share(
-        held.gpu(GPU0),
-        f,
-        at_point,
-        (at_roots, &p),
-        (h_dot, b_dot, c_dot),
-        (&mut sigma, strings),
-        (&mut part_mut(&mut work, 0, work_len), &mut host.b_line),
-        &mut end,
-    )?;
-    // The CASSCF side's orbital rows: b^A's past N's share.
-    for coordinate in 0..k {
-        let at = coordinate * per;
-        for l in 0..count {
-            let joint = z_share.joint[at + l] + z_share.frame[at + l];
-            host.kappa[coordinate * count + l] = rho.rows[at + l] + joint + turned.rows[at + l];
-        }
-    }
-    let sources = &host.kappa;
-    expand(
-        rows,
-        x,
-        (count, |c, l| sources[c * count + l]),
-        &mut host.shares,
-    );
-    let b = qd_source(n_share, &rho, &z_share, &turned);
-    drop(stage);
-
-    let stage = scope!(info, "solve");
-    let turned = equal_rotations(weights, at_roots, c_dot);
-    let mut block = block.carve(scratch);
-    let mut mu = Vec::new();
-    let got = match &i.dynamic {
-        None => qd_solve(
-            held,
-            (&mut block, &mut *relaxed),
-            (diagonal, tolerance),
-            f,
-            ((&b.rows, &b.koo), eps, records.as_deref()),
-            (energies, &turned),
-            ((h_mo, b_mo), at_point, vectors),
-            (&mut sigma, strings),
-            (&mut end, &mut *host_work),
-            &mut part_mut(&mut work, 0, work_len),
-        )?,
-        Some(dynamic) => {
-            let got = qd_dynamic_solve(
-                held,
-                (&mut block, &mut *relaxed),
-                (diagonal, tolerance),
-                f,
-                ((&b.rows, &b.koo, &omega), eps, records.as_deref()),
-                (energies, dynamic.gradients, Some(dynamic.weights)),
-                ((h_mo, b_mo), at_point, vectors),
-                (&mut sigma, strings),
-                (&mut end, &mut *host_work),
-                &mut part_mut(&mut work, 0, work_len),
-            )?;
-            mu = got.mu;
-            let mut responses = got.responses;
-            responses.residuals.extend(got.residuals);
-            responses
-        }
-    };
-    for c in 0..k {
-        let column = &mut b_out[c * (per + m2)..(c + 1) * (per + m2)];
-        column[..per].copy_from_slice(&b.rows[c * per..(c + 1) * per]);
-        column[per..].copy_from_slice(&b.koo[c * m2..(c + 1) * m2]);
-        let z = &mut z_out[c * per..(c + 1) * per];
-        z[..count].copy_from_slice(&got.orbital[c * count..(c + 1) * count]);
-        z[count..cas].copy_from_slice(&got.ci[c * ny..(c + 1) * ny]);
-        for (values, kind) in [(&got.theta, true), (&got.zeta, false)] {
-            let own = &values[c * (values.len() / k)..];
-            let places = (z[cas..].iter_mut().zip(rotates())).filter(|(_, r)| *r == kind);
-            places.zip(own).for_each(|((to, _), v)| *to = *v);
-        }
-    }
-    zc_out.copy_from_slice(&got.zc[..k * m2]);
-    drop(stage);
-
-    let z_norm = (host.lagrangian.iter().map(|v| v * v).sum::<f64>()).sqrt();
-    let asymmetry = parts(
-        held,
-        (i, &pairs),
-        &PartInputs {
-            fit: (i.metric, part(&m1, 0, 3 * q * q)),
-            first: (s_x, h_x),
-            point: (h_mo, b_mo, vectors),
-            zc: z_c,
-            strings,
-            active,
-            fock,
-            rdms,
-            kappa: (kappa, kappa_nr),
-            solved: (&*zc_out, &*z_out),
-            turned: &turned,
-            mu: &mu,
-        },
-        (
-            PartTenants {
-                stacks,
-                first: first_order,
-                adjoint,
-                roots,
-                line: dev(line),
-                h_line: Some(scratch.pinned(GPU0, h_line)),
-                h_chunk: Some(scratch.pinned(GPU0, h_chunk)),
-                work,
-            },
-            body,
-            scratch,
-        ),
-        (relaxed, &mut sigma),
-        (io, &mut end, host_work),
-        ends.as_mut(),
-        parts_into.each_mut().map(|p| &mut **p),
+        relaxed,
+        end,
+        work,
+        pc,
+        host_work,
         host,
-    )?;
-    for part in parts_into {
-        project(part, &host.p, x, &mut host.next);
-    }
+    };
+    let (integrals, io) = line.integrals(&mut ends, io, cut.integrals, first)?;
+    let (mut adjoint, io) = line.adjoint(&mut ends, io, cut.adjoint)?;
+    let (mut kept, io) = line.kept(&mut ends, io, cut.kept)?;
+    let product = line.product(&mut ends, &mut adjoint, &mut kept, cut.products, refuse)?;
+    let (sourced, io) =
+        line.shares(&mut ends, io, &mut adjoint, &integrals, cut.shares, product)?;
+    let (b, zc, z) = into;
+    let out = Out { b, zc, z };
+    let solved = line.solve(&mut ends, &mut adjoint, cut.block, &sourced, out)?;
+
+    let z_norm = (ends.host.lagrangian.iter().map(|v| v * v).sum::<f64>()).sqrt();
+    let carried = Carried {
+        integrals,
+        adjoint,
+        kept,
+    };
+    let asymmetry = line.parts(ends, io, carried, &solved, cut.body, parts_into)?;
+    let got = solved.got;
     Ok(Report {
         max_zc: got.max_zc,
         max_theta: got.theta.iter().fold(0.0, |l, v| l.max(v.abs())),
         max_zeta: got.max_zeta,
-        mu,
+        mu: solved.mu,
         residuals: got.residuals,
         products: got.products,
         asymmetry,
