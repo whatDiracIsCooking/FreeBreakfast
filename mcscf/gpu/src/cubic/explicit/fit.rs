@@ -36,19 +36,23 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32};
-use fb_core_gpu::device::{DeviceSlice, LEFT, LOWER, NON_UNIT, Part};
+use fb_core_gpu::budget::PinnedScratch;
+use fb_core_gpu::device::{DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store, sum_splits};
 use fb_integrals_host::df_metric_hessian::metric_second_into;
 use fb_integrals_host::pool::HostPool;
 
-use super::{Extents, GPU0, Shape, Tenants, first_order, gauge, gram_add, metric_weights};
+use super::{
+    Blas, Extents, Fitted, Functional, GPU0, Manager, MetricRows, Shape, Space, Tenants,
+    first_order, gauge, gram_add, metric_weights,
+};
 use crate::gradient::whole;
 use crate::hessian_explicit::atom_functions;
-use crate::{OP_N, OP_T, as_i32, as_i64, home};
+use crate::{OP_N, OP_T, home};
 
 impl Tenants<'_> {
     /// The store along the fit (the module's) added onto `into`, for the
@@ -116,9 +120,8 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's passes, the orbitals, the functional, the fit and the tensor"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the call, term by term")]
     #[track_caller]
     pub fn fit(
         &mut self,
@@ -134,101 +137,230 @@ impl Tenants<'_> {
         into: &mut [f64],
     ) -> Status {
         EriManager::derivatives_reach(dims)?;
-        let Shape {
-            q, a, atoms, most, ..
-        } = self.shape;
-        let (nc, o, n3) = (n_core, n_core + a, 3 * atoms);
+        let Shape { q, a, atoms, .. } = self.shape;
+        let (o, n3) = (n_core + a, 3 * atoms);
+        let n33 = n3.pow(3);
         let e = Extents::new(q, o, n3);
-        let (o2, n33, blk) = (e.o2, n3.pow(3), e.blk);
-        let (qi, o2i, n3i) = (as_i32(q)?, as_i32(o2)?, as_i32(n3)?);
-        let (blkl, q2l) = (as_i64(blk)?, as_i64(q * q)?);
+        let blas = Blas::new(e)?;
+        let at = Manager {
+            manager,
+            dims,
+            bases,
+        };
+
+        // 1. The metric's factor and the fitted pairs c = L⁻ᵀ B.
+        self.factored_pairs(held.gpu(GPU0), metric, partner, blas)?;
+
+        // 2. Every coordinate's c^x = L⁻ᵀ (B^[x] − ½ L⁻¹ M^x c), a run of
+        //    atoms at a time: M^x c from M¹'s rows on the coordinate's atom.
+        let functions = atom_functions(bases.1);
+        let rows = MetricRows {
+            functions: &functions,
+            m1,
+            e,
+        };
+        self.first_order_fits(at, held, records, c_occ, &rows)?;
+
+        // 3. c^x transposed, a pair of orbitals fastest, and down.
+        let gpu = held.gpu(GPU0);
+        let mut fits = self.fits_down(gpu, e)?;
+
+        // 4. On the host, each coordinate's store in the gradient's table,
+        //    its pairs' vectors, and S^x, twice the store with the pairs
+        //    folded in (the module's), in place of c^x.
+        let space = Space { q, nc: n_core, a };
+        let functional = Functional {
+            gamma,
+            gamma2,
+            omega,
+        };
+        self.first_orders(&mut fits, space, functional, n3);
+
+        // 5. S^x up, transposed, and X^z = S^z cᵀ down: W^(z) = −½ (X^z +
+        //    X^zᵀ), and its metric term on the host.
+        self.metric_weight_term(gpu, pool, bases.1, fits, blas)?;
+
+        // 6. Σ_P ⟨Γ^(z)_P, T_P^xy⟩, a density a coordinate.
+        let point = Point {
+            c_occ,
+            d_core,
+            d_act,
+        };
+        self.run_pass(at, held, pass, point, e)?;
+
+        // 7. ⟨W^(x,y), M^z⟩ by M¹'s rows on z's atom, into Gram matrix z,
+        //    and down.
+        let back = self.gram_matrices(held.gpu(GPU0), &rows)?;
+
+        // 8. The three terms, t[z][x][y] at (z 3 n_atom + x) 3 n_atom + y,
+        //    summed over the splits and added.
+        let (three_center, metric_term) = self.h_terms.split_at_mut(n33);
+        for (t, (m, g)) in three_center
+            .iter_mut()
+            .zip(metric_term.iter().zip(back.iter()))
+        {
+            *t += m + g;
+        }
+        self.h_gram = Some(back);
+        sum_splits(n3, three_center);
+        for (i, t) in into.iter_mut().zip(three_center.iter()) {
+            *i += t;
+        }
+        Ok(())
+    }
+}
+
+/// The occupied orbitals and the densities D_c and D_a on gpu0.
+#[derive(Clone, Copy)]
+struct Point<'a> {
+    c_occ: Part<'a, f64>,
+    d_core: Part<'a, f64>,
+    d_act: Part<'a, f64>,
+}
+
+impl<'a> Tenants<'a> {
+    /// Factors `metric` and forms the fitted pairs `c = L⁻ᵀ B` from
+    /// `partner` on gpu0.
+    fn factored_pairs(
+        &mut self,
+        gpu: &GpuResources,
+        metric: Part<'_, f64>,
+        partner: &[f64],
+        blas: Blas,
+    ) -> Status {
+        let Blas { e, qi, o2i, .. } = blas;
         let Tenants {
             factor,
             tile,
             flag,
             pairs,
-            slab,
-            term,
-            cx,
-            ct,
-            st,
-            z,
-            x,
-            gram,
             h_cx,
-            h_store,
-            h_vectors,
-            h_x,
-            h_terms,
-            h_gram,
             ..
         } = self;
         let (mut factor, mut tile, mut pairs) = (whole(factor), whole(tile), whole(pairs));
-        let (mut slab, mut term) = (whole(slab), whole(term));
-        let (mut cx, mut ct, mut st, mut z) = (whole(cx), whole(ct), whole(st), whole(z));
-        let (mut xw, mut gram) = (whole(x), whole(gram));
+        gpu.stream().copy_device(&mut factor, &metric)?;
+        // The manager factored this metric at its build and refused one
+        // not positive definite: the flag is not read.
+        fb_recipes::cholesky(gpu, e.q, &mut factor, &mut tile, flag)?;
+        let mut up = home(h_cx, "pairs");
+        up[..e.blk].copy_from_slice(partner);
+        *h_cx = Some(turn_read!(gpu.stream().upload(&mut pairs, up)?)?);
+        fb_recipes::trsm(
+            gpu, LEFT, LOWER, OP_T, NON_UNIT, qi, o2i, 1.0, &factor, qi, &mut pairs, qi,
+        )
+    }
 
-        // 1. The metric's factor and the fitted pairs c = L⁻ᵀ B.
-        {
-            let gpu = held.gpu(GPU0);
-            gpu.stream().copy_device(&mut factor, &metric)?;
-            // The manager factored this metric at its build and refused one
-            // not positive definite: the flag is not read.
-            fb_recipes::cholesky(gpu, q, &mut factor, &mut tile, flag)?;
-            let mut up = home(h_cx, "pairs");
-            up[..blk].copy_from_slice(partner);
-            *h_cx = Some(turn_read!(gpu.stream().upload(&mut pairs, up)?)?);
-            fb_recipes::trsm(
-                gpu, LEFT, LOWER, OP_T, NON_UNIT, qi, o2i, 1.0, &factor, qi, &mut pairs, qi,
-            )?;
-        }
-
-        // 2. Every coordinate's c^x = L⁻ᵀ (B^[x] − ½ L⁻¹ M^x c), a run of
-        //    atoms at a time: M^x c from M¹'s rows on the coordinate's atom.
-        let functions = atom_functions(bases.1);
-        manager.transform_derivative(
-            dims,
-            bases,
+    /// Forms every coordinate's first-order fit c^x over (C_occ, C_occ)
+    /// on gpu0, a run of atoms at a time.
+    fn first_order_fits(
+        &mut self,
+        at: Manager<'_>,
+        held: &mut Held<'_>,
+        records: &mut ResidentScratch<'_>,
+        c_occ: Part<'_, f64>,
+        rows: &MetricRows<'_>,
+    ) -> Status {
+        let Shape { atoms, most, .. } = self.shape;
+        let o = rows.e.o;
+        let Tenants {
+            factor,
+            pairs,
+            slab,
+            term,
+            cx,
+            ..
+        } = self;
+        let (factor, pairs) = (whole(factor), whole(pairs));
+        let (mut slab, mut term, mut cx) = (whole(slab), whole(term), whole(cx));
+        at.manager.transform_derivative(
+            at.dims,
+            at.bases,
             held,
             records,
             0..atoms,
             (c_occ, o),
             (c_occ, o),
-            m1,
+            rows.m1,
             (&mut slab, most),
             |gpu, run, derivative| {
                 gauge(
                     gpu,
+                    rows,
                     &run,
                     &derivative,
-                    (&functions, &m1, &factor),
-                    (&pairs, -0.5),
-                    (&mut term, &mut cx),
-                    e,
+                    Fitted {
+                        factor: &factor,
+                        pairs: &pairs,
+                        alpha: -0.5,
+                    },
+                    &mut term,
+                    &mut cx,
                 )
             },
-        )?;
+        )
+    }
 
-        // 3. c^x transposed, a pair of orbitals fastest, and down.
-        let gpu = held.gpu(GPU0);
+    /// Transposes c^x, a pair of orbitals fastest, and downloads it:
+    /// the fits on the host.
+    fn fits_down(&mut self, gpu: &GpuResources, e: Extents) -> Result<PinnedScratch<'a, f64>> {
+        let Tenants { cx, ct, h_cx, .. } = self;
+        let (cx, mut ct) = (whole(cx), whole(ct));
         fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx, &mut ct)?;
-        let mut fits = turn_read!(gpu.stream().download(home(h_cx, "first-order fits"), &cx)?)?;
+        turn_read!(gpu.stream().download(home(h_cx, "first-order fits"), &cx)?)
+    }
 
-        // 4. On the host, each coordinate's store in the gradient's table,
-        //    its pairs' vectors, and S^x, twice the store with the pairs
-        //    folded in (the module's), in place of c^x.
+    /// Writes each coordinate's store, its pairs' vectors and S^x, in
+    /// place of c^x in `fits`, on the host.
+    fn first_orders(
+        &mut self,
+        fits: &mut [f64],
+        space: Space,
+        functional: Functional<'_>,
+        n3: usize,
+    ) {
+        let blk = space.q * (space.nc + space.a).pow(2);
+        let q = space.q;
         for c in 0..n3 {
             first_order(
                 &mut fits[c * blk..(c + 1) * blk],
-                &mut h_store[c * blk..(c + 1) * blk],
-                &mut h_vectors[3 * q * c..3 * q * (c + 1)],
-                (q, nc, a),
-                (gamma, gamma2, omega),
+                &mut self.h_store[c * blk..(c + 1) * blk],
+                &mut self.h_vectors[3 * q * c..3 * q * (c + 1)],
+                space,
+                functional,
             );
         }
+    }
 
-        // 5. S^x up, transposed, and X^z = S^z cᵀ down: W^(z) = −½ (X^z +
-        //    X^zᵀ), and its metric term on the host.
+    /// Uploads S^x from `fits`, transposes it, and writes the metric
+    /// term of `W^(z) = −½ (X^z + X^zᵀ)`, `X^z = S^z cᵀ`, on the host.
+    fn metric_weight_term(
+        &mut self,
+        gpu: &GpuResources,
+        pool: &HostPool,
+        aux: &BasisSet,
+        fits: PinnedScratch<'a, f64>,
+        blas: Blas,
+    ) -> Status {
+        let Blas {
+            e,
+            qi,
+            o2i,
+            n3i,
+            blkl,
+            q2l,
+        } = blas;
+        let (q, n3) = (e.q, e.n3);
+        let Tenants {
+            pairs,
+            cx,
+            st,
+            x,
+            h_cx,
+            h_x,
+            h_terms,
+            ..
+        } = self;
+        let (pairs, mut cx, mut st, mut xw) = (whole(pairs), whole(cx), whole(st), whole(x));
         *h_cx = Some(turn_read!(gpu.stream().upload(&mut cx, fits)?)?);
         fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx, &mut st)?;
         gpu.gemm_strided_batched(
@@ -236,11 +368,34 @@ impl Tenants<'_> {
         )?;
         let mut w = turn_read!(gpu.stream().download(home(h_x, "metric weights"), &xw)?)?;
         metric_weights(&mut w[..n3 * q * q], q);
-        let (three_center, metric_term) = h_terms.split_at_mut(n33);
-        pool.install(|| metric_second_into(bases.1, &w, metric_term));
+        let (_, metric_term) = h_terms.split_at_mut(n3.pow(3));
+        pool.install(|| metric_second_into(aux, &w, metric_term));
         *h_x = Some(w);
+        Ok(())
+    }
 
-        // 6. Σ_P ⟨Γ^(z)_P, T_P^xy⟩, a density a coordinate.
+    /// Runs `Σ_P ⟨Γ^(z)_P, T_P^xy⟩` over the first-order stores, a
+    /// density a coordinate, into the three-centre term on the host.
+    fn run_pass(
+        &mut self,
+        at: Manager<'_>,
+        held: &mut Held<'_>,
+        pass: &mut ResidentScratch<'_>,
+        point: Point<'_>,
+        e: Extents,
+    ) -> Status {
+        let Extents { q, blk, n3, .. } = e;
+        let Point {
+            c_occ,
+            d_core,
+            d_act,
+        } = point;
+        let Tenants {
+            h_store,
+            h_vectors,
+            h_terms,
+            ..
+        } = self;
         let coulomb: Vec<[CoulombPair<'_>; 2]> = (0..n3)
             .map(|c| {
                 let vectors = &h_vectors[3 * q * c..3 * q * (c + 1)];
@@ -255,38 +410,34 @@ impl Tenants<'_> {
                 )
             })
             .collect();
-        manager.hessian_run(dims, bases, held, pass, &run, (three_center, None))?;
+        let (three_center, _) = h_terms.split_at_mut(n3.pow(3));
+        at.manager
+            .hessian_run(at.dims, at.bases, held, pass, &run, (three_center, None))
+    }
 
-        // 7. ⟨W^(x,y), M^z⟩ by M¹'s rows on z's atom, into Gram matrix z,
-        //    and down.
-        let gpu = held.gpu(GPU0);
+    /// Forms `⟨W^(x,y), M^z⟩` into the Gram matrices on gpu0 and
+    /// downloads them.
+    fn gram_matrices(
+        &mut self,
+        gpu: &GpuResources,
+        rows: &MetricRows<'_>,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let Tenants {
+            cx,
+            ct,
+            st,
+            z,
+            gram,
+            h_gram,
+            ..
+        } = self;
+        let (mut cx, ct, st) = (whole(cx), whole(ct), whole(st));
+        let (mut z, mut gram) = (whole(z), whole(gram));
         gpu.stream().zero(&mut gram)?;
-        gram_add(
-            gpu,
-            (&functions, &m1),
-            (&st, &ct),
-            (&mut cx, &mut z),
-            &mut gram,
-            e,
-        )?;
-        let back = turn_read!(
+        gram_add(gpu, rows, &st, &ct, &mut cx, &mut z, &mut gram)?;
+        turn_read!(
             gpu.stream()
                 .download(home(h_gram, "Gram matrices"), &gram)?
-        )?;
-
-        // 8. The three terms, t[z][x][y] at (z 3 n_atom + x) 3 n_atom + y,
-        //    summed over the splits and added.
-        for (t, (m, g)) in three_center
-            .iter_mut()
-            .zip(metric_term.iter().zip(back.iter()))
-        {
-            *t += m + g;
-        }
-        *h_gram = Some(back);
-        sum_splits(n3, three_center);
-        for (i, t) in into.iter_mut().zip(three_center.iter()) {
-            *i += t;
-        }
-        Ok(())
+        )
     }
 }

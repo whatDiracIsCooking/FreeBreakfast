@@ -26,7 +26,7 @@ use std::ops::Range;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_basis::molecule::{Molecule, nuclear_repulsion_cubic_into};
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut};
@@ -422,11 +422,12 @@ pub struct Tenants<'a> {
     rotation: Option<Rotation<'a>>,
 }
 
-/// The extents a call's BLAS takes: `n_aux`, a pair block's `n_occ²`, a
-/// block `n_aux n_occ²` and the coordinates.
+/// The extents a call's BLAS takes: `n_aux`, `n_occ`, a pair block's
+/// `n_occ²`, a block `n_aux n_occ²` and the coordinates.
 #[derive(Clone, Copy)]
 struct Extents {
     q: usize,
+    o: usize,
     o2: usize,
     blk: usize,
     n3: usize,
@@ -436,11 +437,82 @@ impl Extents {
     fn new(q: usize, o: usize, n3: usize) -> Self {
         Self {
             q,
+            o,
             o2: o * o,
             blk: q * o * o,
             n3,
         }
     }
+}
+
+/// [`Extents`] with those a call's BLAS reads as its 32- and 64-bit
+/// arguments: `n_aux`, `n_occ²`, the coordinates, a block and `n_aux²`.
+#[derive(Clone, Copy)]
+struct Blas {
+    e: Extents,
+    qi: i32,
+    o2i: i32,
+    n3i: i32,
+    blkl: i64,
+    q2l: i64,
+}
+
+impl Blas {
+    fn new(e: Extents) -> Result<Self> {
+        let (qi, o2i, n3i) = (as_i32(e.q)?, as_i32(e.o2)?, as_i32(e.n3)?);
+        let (blkl, q2l) = (as_i64(e.blk)?, as_i64(e.q * e.q)?);
+        Ok(Self {
+            e,
+            qi,
+            o2i,
+            n3i,
+            blkl,
+            q2l,
+        })
+    }
+}
+
+/// The SCF's manager, the dimensions it was made at and its orbital and
+/// aux sets.
+#[derive(Clone, Copy)]
+struct Manager<'a> {
+    manager: &'a EriManager,
+    dims: &'a EriDims,
+    bases: (&'a BasisSet, &'a BasisSet),
+}
+
+/// The orbital spaces a table is over: `n_aux`, the core and the active
+/// orbitals.
+#[derive(Clone, Copy)]
+struct Space {
+    q: usize,
+    nc: usize,
+    a: usize,
+}
+
+/// The functional `E_ω(γ, Γ)`: γ (`n_act²`), Γ (`n_act⁴`) and ω.
+#[derive(Clone, Copy)]
+struct Functional<'a> {
+    gamma: &'a [f64],
+    gamma2: &'a [f64],
+    omega: f64,
+}
+
+/// M¹'s rows as the first-order terms read them: each atom's aux
+/// functions, M¹ on gpu0 and the call's extents.
+struct MetricRows<'a> {
+    functions: &'a [Range<usize>],
+    m1: Part<'a, f64>,
+    e: Extents,
+}
+
+/// What a run's first-order fits are formed at: the metric's factor, the
+/// fitted pairs and their term's weight α.
+#[derive(Clone, Copy)]
+struct Fitted<'a, 'p> {
+    factor: &'a PartMut<'p, f64>,
+    pairs: &'a PartMut<'p, f64>,
+    alpha: f64,
 }
 
 /// The gradient's table (`fb_mcscf::gradient`, "The store") over the
@@ -450,8 +522,12 @@ impl Extents {
 fn table(
     from: &[f64],
     store: &mut [f64],
-    (q, nc, a): (usize, usize, usize),
-    (gamma, gamma2, omega): (&[f64], &[f64], f64),
+    Space { q, nc, a }: Space,
+    Functional {
+        gamma,
+        gamma2,
+        omega,
+    }: Functional<'_>,
 ) {
     let o = nc + a;
     let at = |x: usize, y: usize| q * (x + o * y);
@@ -494,12 +570,14 @@ fn first_order(
     cz: &mut [f64],
     store: &mut [f64],
     vectors: &mut [f64],
-    (q, nc, a): (usize, usize, usize),
-    (gamma, gamma2, omega): (&[f64], &[f64], f64),
+    space: Space,
+    functional: Functional<'_>,
 ) {
+    let Space { q, nc, a } = space;
+    let Functional { gamma, omega, .. } = functional;
     let o = nc + a;
     let at = |x: usize, y: usize| q * (x + o * y);
-    table(cz, store, (q, nc, a), (gamma, gamma2, omega));
+    table(cz, store, space, functional);
     let (d_c, rest) = vectors.split_at_mut(q);
     let (d_a, v) = rest.split_at_mut(q);
     for p in 0..q {
@@ -524,7 +602,7 @@ fn first_order(
 
 /// `x + xᵀ` over the pair of orbitals of each of `x`'s blocks `(Q, x, y)`
 /// at `Q + n_aux (x + n_occ y)`, in place.
-fn symmetrized(x: &mut [f64], (q, o): (usize, usize)) {
+fn symmetrized(x: &mut [f64], q: usize, o: usize) {
     for block in x.chunks_mut(q * o * o) {
         for y in 0..o {
             for w in 0..=y {
@@ -545,14 +623,19 @@ fn symmetrized(x: &mut [f64], (q, o): (usize, usize)) {
 /// coordinate's atom by two gemms, into `term` (the module's).
 fn gauge(
     gpu: &GpuResources,
+    rows: &MetricRows<'_>,
     run: &Range<usize>,
     derivative: &Part<'_, f64>,
-    (functions, m1, factor): (&[Range<usize>], &Part<'_, f64>, &PartMut<'_, f64>),
-    (fitted, alpha): (&PartMut<'_, f64>, f64),
-    (term, out): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
-    e: Extents,
+    Fitted {
+        factor,
+        pairs: fitted,
+        alpha,
+    }: Fitted<'_, '_>,
+    term: &mut PartMut<'_, f64>,
+    out: &mut PartMut<'_, f64>,
 ) -> Status {
-    let Extents { q, o2, blk, .. } = e;
+    let MetricRows { functions, m1, e } = rows;
+    let Extents { q, o2, blk, .. } = *e;
     let (qi, o2i) = (as_i32(q)?, as_i32(o2)?);
     let s = run.len();
     let cols = as_i32(3 * s * o2)?;
@@ -616,13 +699,15 @@ fn gauge(
 /// `(mc, ms)` take `M¹_k c` and `M¹_k S`.
 fn gram_add(
     gpu: &GpuResources,
-    (functions, m1): (&[Range<usize>], &Part<'_, f64>),
-    (st, ct): (&PartMut<'_, f64>, &PartMut<'_, f64>),
-    (mc, ms): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
+    rows: &MetricRows<'_>,
+    st: &PartMut<'_, f64>,
+    ct: &PartMut<'_, f64>,
+    mc: &mut PartMut<'_, f64>,
+    ms: &mut PartMut<'_, f64>,
     gram: &mut PartMut<'_, f64>,
-    e: Extents,
 ) -> Status {
-    let Extents { q, o2, blk, n3 } = e;
+    let MetricRows { functions, m1, e } = rows;
+    let Extents { q, o2, blk, n3, .. } = *e;
     let (qi, o2i, n3i) = (as_i32(q)?, as_i32(o2)?, as_i32(n3)?);
     let blkl = as_i64(blk)?;
     for k in 0..3 {

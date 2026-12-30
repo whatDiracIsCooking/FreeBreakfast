@@ -26,8 +26,8 @@ use fb_integrals_host::pool::HostPool;
 #[cfg(doc)]
 use super::Spans;
 use super::{
-    Extents, GPU0, Rotation, Shape, Tenants, build, first_order, gauge, gram_add, metric_weights,
-    symmetrized, table,
+    Extents, Fitted, Functional, GPU0, MetricRows, Rotation, Shape, Space, Tenants, build,
+    first_order, gauge, gram_add, metric_weights, symmetrized, table,
 };
 use crate::gradient::{self, whole};
 use crate::hessian_explicit::atom_functions;
@@ -145,7 +145,12 @@ impl Tenants<'_> {
         );
         let (o2i, n3i) = (as_i32(o2)?, as_i32(n3)?);
         let (blkl, q2l) = (as_i64(blk)?, as_i64(q * q)?);
-        let rdms = (gamma, gamma2, 1.0);
+        let rdms = Functional {
+            gamma,
+            gamma2,
+            omega: 1.0,
+        };
+        let space = Space { q, nc, a };
         let Tenants {
             factor,
             tile,
@@ -212,6 +217,11 @@ impl Tenants<'_> {
         let c_occ = part(&c, 0, n * o);
         let c_act = part(&c, n * nc, n * a);
         let functions = atom_functions(bases.1);
+        let rows = MetricRows {
+            functions: &functions,
+            m1,
+            e,
+        };
 
         // 1. On gpu0: γ, C̃_occ = C K_occ, D_c = 2 C_core C_coreᵀ, D_a =
         //    (C_act γ) C_actᵀ, their derivatives D_cL and D_aL, and the
@@ -365,7 +375,7 @@ impl Tenants<'_> {
             (c_occ, o),
             (None, partner_l),
         )?;
-        symmetrized(partner_l, (q, o));
+        symmetrized(partner_l, q, o);
         let (partner, partner_l) = (&*partner, &*partner_l);
 
         // 4. The pass's store: S(B′) and S(B) in the gradient's table, each
@@ -374,8 +384,8 @@ impl Tenants<'_> {
         //    (C_occ, C).
         let (table_l, table_b) = h_tables.split_at_mut(blk);
         let (w_l, w_b) = h_w.split_at_mut(q * q);
-        table(partner_l, table_l, (q, nc, a), rdms);
-        table(partner, table_b, (q, nc, a), rdms);
+        table(partner_l, table_l, space, rdms);
+        table(partner, table_b, space, rdms);
         manager.fit(
             dims,
             held,
@@ -402,7 +412,7 @@ impl Tenants<'_> {
             q,
             &[(v_first, v_c), (v_c, v_al), (v_third, v_cl), (v_cl, v_a)],
         );
-        symmetrized(table_b, (q, o));
+        symmetrized(table_b, q, o);
         {
             let gpu = held.gpu(GPU0);
             let mut up = home(h_cx, "uploads'");
@@ -482,12 +492,16 @@ impl Tenants<'_> {
                 |gpu, run, derivative| {
                     gauge(
                         gpu,
+                        &rows,
                         &run,
                         &derivative,
-                        (&functions, &m1, &factor),
-                        (fitted, alpha),
-                        (&mut term, out),
-                        e,
+                        Fitted {
+                            factor: &factor,
+                            pairs: fitted,
+                            alpha,
+                        },
+                        &mut term,
+                        out,
                     )
                 },
             )?;
@@ -503,7 +517,7 @@ impl Tenants<'_> {
             gpu.stream()
                 .download(home(h_cx_l, "first-order fits' derivatives"), &cx_l)?
         )?;
-        symmetrized(&mut fits_l[..n3 * blk], (q, o));
+        symmetrized(&mut fits_l[..n3 * blk], q, o);
         fits_l = turn_read!(gpu.stream().upload(&mut cx_l, fits_l)?)?;
         fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx_l, &mut ct_l)?;
         for (c, (cz, cz_l)) in fits
@@ -518,17 +532,17 @@ impl Tenants<'_> {
                 cz,
                 &mut h_store[at.clone()],
                 &mut h_vectors[vectors.clone()],
-                (q, nc, a),
+                space,
                 rdms,
             );
             first_order(
                 cz_l,
                 &mut h_store_l[at.clone()],
                 &mut h_first[vectors],
-                (q, nc, a),
+                space,
                 rdms,
             );
-            symmetrized(&mut h_store[at], (q, o));
+            symmetrized(&mut h_store[at], q, o);
         }
 
         // 9. S and S′ up, transposed, and W^(z)′ = −½ sym(S^z′ cᵀ + S^z
@@ -580,14 +594,7 @@ impl Tenants<'_> {
         let gpu = held.gpu(GPU0);
         gpu.stream().zero(&mut gram)?;
         for (s, f) in [(&st_l, &ct), (&st, &ct_l)] {
-            gram_add(
-                gpu,
-                (&functions, &m1),
-                (s, f),
-                (&mut cx, &mut z),
-                &mut gram,
-                e,
-            )?;
+            gram_add(gpu, &rows, s, f, &mut cx, &mut z, &mut gram)?;
         }
         let back = turn_read!(
             gpu.stream()
