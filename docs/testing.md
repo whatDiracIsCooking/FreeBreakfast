@@ -2138,7 +2138,7 @@ doc comment's:
 - `steps/tests/device/qd_nevpt2_nac_device.rs`: `h8_ring_sc_coupling_is_the_brute_force_and_the_differences`, `dw_water_pc_folded_coupling_is_the_pieces_total`; representatives `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`, `h8_ring_sc_folded_coupling_is_the_pieces_total`.
 - `steps/tests/device/qd_nevpt2_roots_gradient_device.rs`: `each_states_pass_and_terms_are_its_plans`; representatives `h8_rings_shared_pass_is_a_pass_an_adjoint`, `a_roots_plans_gradient_json_loads_back_byte_for_byte`.
 - `steps/tests/device/qd_nevpt2_roots_response_device.rs`: `two_states_and_the_coupling_are_each_one_states`; representatives `a_roots_plans_gradient_json_loads_back_byte_for_byte`.
-- `steps/tests/device/qd_nevpt2_roots_sum_device.rs`: `decapentaenes_two_states_and_coupling_are_the_joint_runs`; representatives `a_roots_plans_gradient_json_loads_back_byte_for_byte`.
+- `steps/tests/device/qd_nevpt2_roots_sum_device.rs`: `waters_two_states_and_coupling_are_the_joint_runs`, `decapentaenes_two_states_and_coupling_are_the_joint_runs`; representatives `a_roots_plans_gradient_json_loads_back_byte_for_byte`.
 - `steps/tests/device/qd_nevpt2_shared_pass_device.rs`: `skew_waters_shared_pass_is_a_pass_an_adjoint`; representatives `h8_rings_shared_pass_is_a_pass_an_adjoint`.
 - `steps/tests/device/qd_nevpt2_term_p_device.rs`: `term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`; representatives `the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`.
 - `steps/tests/device/qd_nevpt2_uniform_hessian_device.rs`: `the_uniform_states_hessians_match_the_differences_at_equal_weights`, `the_uniform_states_hessians_match_the_differences_at_dynamic_weights`, `the_uniform_doublets_hessians_match_the_differences`; representatives `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`.
@@ -2276,6 +2276,7 @@ case that calls `heavy_tests()` and nothing else, one line a file, which
 - `steps/tests/device/qd_nevpt2_extrapolated_start_device.rs`: `an_extrapolated_start_is_the_carried_steps_in_no_more_products_decapentaene`.
 - `steps/tests/device/qd_nevpt2_gamma_stores_resident_device.rs`: `gamma_stores_resident_give_the_host_steps_decapentaene`.
 - `steps/tests/device/qd_nevpt2_lambda_resident_device.rs`: `lambda_resident_gives_the_host_steps_decapentaene`.
+- `steps/tests/device/qd_nevpt2_roots_sum_device.rs`: `decapentaenes_two_states_and_coupling_are_the_joint_runs`.
 - `steps/tests/stability/stability_device.rs`: `gly10s_check_converges_at_the_defaults`.
 
 ## Selection: the workspace graph is the selection graph

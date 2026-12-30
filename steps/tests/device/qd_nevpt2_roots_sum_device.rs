@@ -4,14 +4,18 @@
 //! states part once, `gradient`'s total a state's after another's, and its
 //! files (`docs/step_files.md`, "Files").
 //!
-//! - **Decapentaene** (`tests/data/decapentaene.xyz`, SA(2)-CAS(10,10) in
-//!   cc-pVDZ / cc-pVDZ-JKFIT, PC), one plan at `roots = [0, 1]` against
-//!   the two joint runs of `root = 0` and `root = 1`, each beside the same
-//!   `[nac]`, the SCF and the CASSCF loaded from one converged run, each
-//!   run in a test binary, its allocation record armed, and read back from
-//!   its files. A slow case, the nightly's (`docs/testing.md`, "Slow cases"):
-//!   [`a_roots_plans_gradient_json_loads_back_byte_for_byte`] is its fast
-//!   representative.
+//! - **The sum**, in cc-pVDZ / cc-pVDZ-JKFIT, PC: one plan at `roots =
+//!   [0, 1]` against the two joint runs of `root = 0` and `root = 1`, each
+//!   beside the same `[nac]`, the SCF and the CASSCF loaded from one
+//!   converged run, each run in a test binary, its allocation record
+//!   armed, and read back from its files. On the Cs water
+//!   (`examples/water_cs.xyz`, SA(2)-CAS(4,4), as
+//!   `examples/qd_nevpt2_roots_nac.toml` runs it), a slow case, the
+//!   nightly's (`docs/testing.md`, "Slow cases"), and on decapentaene
+//!   (`tests/data/decapentaene.xyz`, SA(2)-CAS(10,10)), a heavy one
+//!   ("Heavy cases");
+//!   [`a_roots_plans_gradient_json_loads_back_byte_for_byte`] is their
+//!   fast representative.
 //! - **The load**, on `fb-mcscf`'s carried `h8_ring_sto3g_sa3` (SC) at
 //!   `roots = [0, 2]`: a second run loading the first's `gradient` writes
 //!   `gradient.json` and `gradient.npy` again byte for byte, and a record of
@@ -45,13 +49,18 @@ use crate::common;
 /// The gradient's and the energy's bar, and the coupling's numerator's
 /// (the module's "The bars").
 const APART: f64 = 1e-8;
+/// The Cs water's SA(2)-CASSCF over CAS(4,4), as
+/// `examples/qd_nevpt2_roots_nac.toml` runs it.
+// FULL CHAIN: one converged SA(2)-CASSCF of the case's own, which its three plans load.
+const WATER: &str = "[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[casscf]\n\
+                     ncas = 4\nnelecas = 4\nnroots = 2\nconv_tol_grad = 1e-8\n";
 /// Decapentaene's SA(2)-CASSCF over its π CAS(10,10), as
 /// `experimental/step_redundancy/converged.toml` runs it.
 // FULL CHAIN: one converged SA(2)-CASSCF of the case's own, which its three plans load.
 const DECAPENTAENE: &str = "[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[casscf]\n\
                             ncas = 10\nnelecas = 10\nactive = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]\n\
                             nroots = 2\n";
-/// The coupling beside every decapentaene plan.
+/// The coupling beside every plan of the sum.
 const NAC: &str = "[nevpt2]\ncontraction = \"pc\"\nquasi_degenerate = true\n[nac]\n\
                    states = [0, 1]\n";
 
@@ -116,22 +125,16 @@ fn products(dir: &Path, tolerance: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64) {
     )
 }
 
-/// `roots = [0, 1]` beside the coupling on decapentaene: each state's
-/// energy and gradient and the coupling the joint runs' of `root = 0` and
-/// `root = 1` within the module's bars, every solve under t, and the
-/// plan's `gradient.npy` two states by atoms by axes.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
+/// `roots = [0, 1]` beside the coupling on `name`'s `atoms` atoms at
+/// `xyz`, `tables` its basis and CASSCF: each state's energy and gradient
+/// and the coupling the joint runs' of `root = 0` and `root = 1` within
+/// the module's bars, every solve under t, and the plan's `gradient.npy`
+/// two states by atoms by axes.
 // FULL CHAIN: one converged SA(2)-CASSCF of the case's own, which its three plans load.
-fn decapentaenes_two_states_and_coupling_are_the_joint_runs() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let base = common::fresh_output("qd_nevpt2_roots_sum_decapentaene");
+fn joint_runs(name: &str, xyz: &Path, atoms: usize, tables: &str) {
+    let base = common::fresh_output(&format!("qd_nevpt2_roots_sum_{name}"));
     std::fs::create_dir_all(&base).unwrap();
-    let xyz = common::geometry("decapentaene.xyz");
-    let molecule = format!("[molecule]\nxyz = \"{}\"\n{DECAPENTAENE}", xyz.display());
+    let molecule = format!("[molecule]\nxyz = \"{}\"\n{tables}", xyz.display());
     written(&base, "converged", &molecule);
     let loaded = |keys: &str| {
         let casscf = molecule.replace("[casscf]\n", "[scf]\nload = true\n[casscf]\nload = true\n");
@@ -146,7 +149,7 @@ fn decapentaenes_two_states_and_coupling_are_the_joint_runs() {
     written(&base, "roots", &loaded("roots = [0, 1]\n"));
     let (energies, totals, coupling, ediff) = products(&base.join("roots"), tolerance);
     let g = fb_io::npy::read_npy(&base.join("roots/gradient.npy")).unwrap();
-    assert_eq!(g.shape, [2, 22, 3], "the states by atoms by axes");
+    assert_eq!(g.shape, [2, atoms, 3], "the states by atoms by axes");
     let len = totals.len() / 2;
     let bar = APART / ediff.abs();
     for root in [0, 1] {
@@ -170,6 +173,35 @@ fn decapentaenes_two_states_and_coupling_are_the_joint_runs() {
         assert!(dg <= APART, "state {root}'s gradient: |d| = {dg:e}");
         assert!(dc <= bar, "the coupling beside root = {root}: |d| = {dc:e}");
     }
+}
+
+/// [`joint_runs`] on the Cs water. A slow case, the nightly's
+/// (`docs/testing.md`, "Slow cases"):
+/// [`a_roots_plans_gradient_json_loads_back_byte_for_byte`] is its fast
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_two_states_and_coupling_are_the_joint_runs() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    let xyz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_cs.xyz");
+    joint_runs("water", &xyz, 3, WATER);
+}
+
+/// [`joint_runs`] on decapentaene. A heavy case (`docs/testing.md`, "Heavy
+/// cases"): the sum does not depend on the active space's size, so the
+/// water holds its bars each night, and the production shape alone shows
+/// them where a state's gradient is 22 atoms' and its Z-vector a
+/// CAS(10,10)'s.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn decapentaenes_two_states_and_coupling_are_the_joint_runs() {
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
+        return;
+    }
+    let xyz = common::geometry("decapentaene.xyz");
+    joint_runs("decapentaene", &xyz, 22, DECAPENTAENE);
 }
 
 /// The carried ring's case, the SCF and the CASSCF loaded from its run
