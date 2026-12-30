@@ -42,7 +42,6 @@ const STEP_CAP: usize = 400;
 /// from the repository root, a space, and the file's length then as its
 /// ceiling. It may only shrink.
 const CEILINGS: &str = "\
-cc/gpu/src/ccsd/residual.rs 1118
 ci/gpu/tests/rdm3_device.rs 2331
 core/gpu/src/budget/tests.rs 1715
 core/gpu/src/device/stream.rs 1004
