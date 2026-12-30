@@ -54,12 +54,13 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
 /// `Unsupported` for a batch of one atom past the 32-bit extents.
 fn sizing(shared: &Shared, (a, v): (usize, usize)) -> Result<Sizing> {
     let (q, n_atom) = (shared.dims.eri.n_aux, shared.dims.n_atom);
-    let least = Sizing::least_bytes(q, (a, v));
+    let least = Sizing::least_bytes(q, a, v);
     let limit = shared.options::<Mp2Step>().grant(least);
     Sizing::new(
         q,
         n_atom,
-        (a, v),
+        a,
+        v,
         usize::try_from(limit).unwrap_or(usize::MAX),
     )
 }

@@ -311,7 +311,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
             )));
         }
         for gpu in 0..budget.gpus() {
-            let t = hessian::tenants((&dims.eri, dims.n_atom), (a, v), &sizing, gpu);
+            let t = hessian::tenants(&dims.eri, dims.n_atom, a, v, &sizing, gpu);
             budget.scratch(gpu, Kind::Device, t.device.bytes());
             budget.scratch(gpu, Kind::Pinned, t.pinned.bytes());
         }
