@@ -64,7 +64,7 @@ use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
-use fb_cc::ccsd::{Vv, lambda};
+use fb_cc::ccsd::{OrbitalCounts, Vv, lambda};
 use fb_cc::eom::{left, solve};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Layout, Lease, Ledger, LockId, Span};
@@ -101,7 +101,12 @@ fn the_left_sigma_matches_the_dense_scripts() {
     let stream = held.stream();
 
     // The dress at t1, F̃, the turn's host blocks and h.
-    let dress_phase = DressPhase::new(q, (f, o, v), usize::MAX).unwrap();
+    let orbitals = OrbitalCounts {
+        n_frz: f,
+        n_act: o,
+        n_vir: v,
+    };
+    let dress_phase = DressPhase::new(q, orbitals, usize::MAX).unwrap();
     let store = [&store[0][..], &store[1][..], &store[2][..]];
     let at_t = dress(&dress_phase, (&budget, &held, &ring), store, &t1, None);
     let mut fock = vec![f64::NAN; n * n];

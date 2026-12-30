@@ -38,9 +38,9 @@
 mod common;
 
 use common::{case, dims, dress, flat, misses, probes, store};
-use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::ladder::LadderPhase;
+use fb_cc::ccsd::{OrbitalCounts, Vv};
 use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::testing::ledger;
 
@@ -60,7 +60,12 @@ fn the_mixed_ladder_matches_the_dense_scripts() {
     assert_eq!(t2.len(), o * o * v * v);
     let (r1, _) = probes(o, v);
 
-    let dress_phase = DressPhase::new(q, (f, o, v), usize::MAX).unwrap();
+    let orbitals = OrbitalCounts {
+        n_frz: f,
+        n_act: o,
+        n_vir: v,
+    };
+    let dress_phase = DressPhase::new(q, orbitals, usize::MAX).unwrap();
     let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

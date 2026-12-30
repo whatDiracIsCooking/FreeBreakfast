@@ -52,12 +52,12 @@ mod common;
 
 use std::sync::Arc;
 
-use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::hessian::dress::FirstOrderDress;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
+use fb_cc::ccsd::{OrbitalCounts, Vv};
 use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
@@ -287,6 +287,30 @@ fn largest(a: &[f64], b: &[f64]) -> f64 {
     max_abs_diff(a, b)
 }
 
+/// F = h + G at the store `at_s`, `B + s Bˣ`, and `h + s hˣ`: h the
+/// store's, `diag(ε) − G(B)`; `n_mo × n_mo` row-major.
+fn shifted_fock(case: &Case, at_s: [&[f64]; 3], h_x: &[f64], s: f64) -> Vec<f64> {
+    let c = case.cut;
+    let (q, n_occ, n) = (c.q, c.f + c.o, c.f + c.o + c.v);
+    let h0 = common::h_mo(
+        &case.eps,
+        n_occ,
+        q,
+        [&case.store[0], &case.store[1], &case.store[2]],
+    );
+    let g = common::h_mo(&case.eps, n_occ, q, at_s);
+    (0..n * n)
+        .map(|k| {
+            let diag = if k % (n + 1) == 0 {
+                case.eps[k / (n + 1)]
+            } else {
+                0.0
+            };
+            h0[k] + s * h_x[k] + diag - g[k]
+        })
+        .collect()
+}
+
 /// Ω `[Ω2, Ω1]` at `case`'s t, the store `B + s Bˣ` and `h + s hˣ`
 /// (the module doc), on GPU 0 of card 0.
 fn omega_at(case: &Case, (b_x, h_x): (&[Vec<f64>; 3], &[f64]), s: f64) -> Vec<f64> {
@@ -307,29 +331,17 @@ fn omega_at(case: &Case, (b_x, h_x): (&[Vec<f64>; 3], &[f64]), s: f64) -> Vec<f6
         })
         .collect();
     let at_s = [&store[0][..], &store[1][..], &store[2][..]];
-    let phase = DressPhase::new(q, (f, o, v), usize::MAX).unwrap();
+    let orbitals = OrbitalCounts {
+        n_frz: f,
+        n_act: o,
+        n_vir: v,
+    };
+    let phase = DressPhase::new(q, orbitals, usize::MAX).unwrap();
     let dressed = common::dress(&phase, (&budget, &gpu, &ring), at_s, &case.t1, None);
     let [oo, vo, ov, vv, shares] = &dressed[..] else {
         unreachable!()
     };
-    // F = h + G at the store B + s Bˣ: h the store's, diag(ε) − G(B).
-    let h0 = common::h_mo(
-        &case.eps,
-        f + o,
-        q,
-        [&case.store[0], &case.store[1], &case.store[2]],
-    );
-    let g = common::h_mo(&case.eps, f + o, q, at_s);
-    let fock: Vec<f64> = (0..n * n)
-        .map(|k| {
-            let diag = if k % (n + 1) == 0 {
-                case.eps[k / (n + 1)]
-            } else {
-                0.0
-            };
-            h0[k] + s * h_x[k] + diag - g[k]
-        })
-        .collect();
+    let fock = shifted_fock(case, at_s, h_x, s);
     let mut dressed_fock = vec![f64::NAN; n * n];
     let tilde = FirstOrderDress::new(q, (f, o, v), usize::MAX).unwrap();
     tilde.fock(&fock, &fock, (&case.t1, None), shares, &mut dressed_fock);

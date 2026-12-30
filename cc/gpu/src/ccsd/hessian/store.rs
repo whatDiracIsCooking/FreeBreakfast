@@ -38,8 +38,9 @@ use fb_core_gpu::device::{ForkStream, GpuResources, part, part_mut};
 use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::turn_read;
 
+use crate::ccsd::Share;
 use crate::ccsd::density::DensityPhase;
-use crate::ccsd::dress::Dressed;
+use crate::ccsd::dress::{Dressed, Ends, Undressed};
 use crate::ccsd::hessian::density::Tangent;
 use crate::ccsd::hessian::dress::FirstOrderDress;
 use crate::ccsd::iteration::{Cut, home};
@@ -301,15 +302,19 @@ pub fn start(
             let dress = p.dress.phase();
             let mut s = part_mut(&mut on.phases, 0, dress.device_len());
             let back = dress.run_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
+                Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
                 home(&mut on.h_dress)?,
-                store,
-                t1,
+                Undressed { store, t1 },
                 &mut s,
-                &dressed,
-                None,
+                Ends {
+                    host: &dressed,
+                    vv: None,
+                },
             )?;
             on.h_dress = Some(back);
             let (h_amps, h_lam) = turn_read!(amps.join(lam)?)?;

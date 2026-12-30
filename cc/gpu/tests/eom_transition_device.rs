@@ -64,6 +64,7 @@
 mod common;
 
 use common::{case, dims, dress, flat, store, turn_blocks};
+use fb_cc::ccsd::OrbitalCounts;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::eom::transition::TransitionPhase;
 use fb_core::testing::Seeded;
@@ -294,7 +295,12 @@ fn the_transition_densities_match_the_dense_scripts() {
     let stream = held.stream();
 
     // F̃ at t1 and (ia|jb), as the `ccsd` step's turn has them.
-    let dress_phase = DressPhase::new(q, (f, o, v), usize::MAX).unwrap();
+    let orbitals = OrbitalCounts {
+        n_frz: f,
+        n_act: o,
+        n_vir: v,
+    };
+    let dress_phase = DressPhase::new(q, orbitals, usize::MAX).unwrap();
     let store = [&store[0][..], &store[1][..], &store[2][..]];
     let at_t = dress(&dress_phase, (&budget, &held, &ring), store, &t1, None);
     let mut fock = vec![f64::NAN; n * n];

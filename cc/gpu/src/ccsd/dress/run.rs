@@ -18,32 +18,25 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, contract, permute};
 
 use super::{DressPhase, Dressed};
+use crate::ccsd::Share;
 use crate::dress;
 
 impl DressPhase {
-    /// Enqueue one GPU's share of the phase on `gpu`'s stream and bring
-    /// its results down into `out`: `share` is `(k, n)`, GPU `k` of the
-    /// `n` the phase is dealt over, its batches those `p ≡ k (mod n)`. One
-    /// GPU's run is the share `(0, 1)`. The shares are independent, each
-    /// enqueued from its GPU's thread; `out` is locked only while a
-    /// batch's results are copied into it.
+    /// Enqueue one GPU's share of the phase on its GPU's stream and bring
+    /// its results down into `to.host`: its batches are those `p ≡ k (mod
+    /// n_gpus)` of the [`Share`]. The shares are independent, each
+    /// enqueued from its GPU's thread.
     ///
-    /// `store` is the MO store's three blocks (`docs/memory.md`, "The MO
-    /// store"), `(ij|Q)`, `(ai|Q)` and `(ab|Q)` over every occupied and
-    /// every virtual orbital, row `Q` of each contiguous: the triangles'
-    /// `(p, q)`, `p ≥ q`, at `p (p + 1) / 2 + q` and `(ai|Q)`'s at
-    /// `a + n_vir i`. `t1` is `t_i^a` at `a + n_vir i` over the active
-    /// occupied orbitals. `scratch` is [`device_len`](DressPhase::device_len)
-    /// doubles and `staging` [`staging_len`](DressPhase::staging_len);
-    /// neither's contents on entry are read, and the staging is handed
-    /// back. `out`'s slices are [`host_lens`](DressPhase::host_lens) long,
-    /// and only the share's batches' elements of them are written. With
-    /// `vv`, the caller's `B̃_vv` on this GPU in `out.vv`'s layout, the
-    /// share's rows of `B̃_vv` are written there instead and stay on the
-    /// device: `out.vv` is not read or written, and may be empty.
+    /// `from` is the MO store and `t1` ([`Undressed`]). `scratch` is
+    /// [`device_len`](DressPhase::device_len) doubles and `staging`
+    /// [`staging_len`](DressPhase::staging_len); neither's contents on
+    /// entry are read, and the staging is handed back. `to.host`'s slices
+    /// are [`host_lens`](DressPhase::host_lens) long, and only the share's
+    /// batches' elements of them are written; with `to.vv`, the share's
+    /// rows of `B̃_vv` stay on the device ([`Ends`]).
     ///
-    /// The staging is a ring of one on `ring`, a stream of its own, forked
-    /// from the GPU's stream behind what last read the device end and
+    /// The staging is a ring of one on the share's ring, a stream of its
+    /// own, forked from the GPU's stream behind what last read the device end and
     /// joined back into it; the host waits on that one copy, never on the
     /// GPU's stream (`docs/gpu_layer.md`, "The runtime"), before it
     /// rewrites the buffer or reads what came down.
@@ -52,57 +45,56 @@ impl DressPhase {
     /// An enqueue's or a contraction's failure, or a fault a wait on the
     /// staging's copy surfaces; the staging is then leaked, since a copy of
     /// it may still run.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(store[0].len(), self.n_aux * self.n_occ() * (self.n_occ() + 1) / 2)
-            && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
-            && eq!(store[2].len(), self.n_aux * self.n_vir * (self.n_vir + 1) / 2),
+        eq!(from.store[0].len(), self.n_aux * self.n_occ() * (self.n_occ() + 1) / 2)
+            && eq!(from.store[1].len(), self.n_aux * self.n_vir * self.n_occ())
+            && eq!(from.store[2].len(), self.n_aux * self.n_vir * (self.n_vir + 1) / 2),
         "the store's blocks are n_aux rows of the occupied triangle, the vir-occ block and the virtual triangle"
     )]
-    #[debug_requires(eq!(t1.len(), self.n_act * self.n_vir), "t1 is n_act × n_vir")]
+    #[debug_requires(eq!(from.t1.len(), self.n_act * self.n_vir), "t1 is n_act × n_vir")]
     #[debug_requires(
         eq!(self.device_len(), scratch.len()) && eq!(self.staging_len(), staging.len()),
         "the scratch and the staging are what the phase declared"
     )]
     #[debug_requires(
-        vv.as_ref().is_none_or(|vv| vv.len() == self.host_lens()[3]),
+        to.vv.as_ref().is_none_or(|vv| vv.len() == self.host_lens()[3]),
         "a device B_vv is n_aux × n_vir × n_vir"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
+        share: Share<'_>,
         staging: H,
-        store: [&[f64]; 3],
-        t1: &[f64],
+        from: Undressed<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
-        out: &Mutex<Dressed<'_>>,
-        vv: Option<PartMut<'_, f64>>,
+        to: Ends<'_, '_, '_>,
     ) -> Result<H> {
-        let walk = Self::walk(share.0, share.1, gpu, ring, store, t1);
-        self.run(&walk, staging, scratch, out, vv)
+        let walk = Self::walk(
+            share.k,
+            share.n_gpus,
+            share.gpu,
+            share.ring,
+            from.store,
+            from.t1,
+        );
+        self.run(&walk, staging, scratch, to.host, to.vv)
     }
 
     /// Enqueue one GPU's share of the first-order dress along the singles
     /// vector `r1` (`docs/eom_ccsd.md`, "The first-order dress") and bring
-    /// its results down into `out`: [`run_share`](DressPhase::run_share)'s
+    /// its results down into `to.host`: [`run_share`](DressPhase::run_share)'s
     /// batches, deal, scratch, staging and ring, each batch dressed at
-    /// `t1` as there and then carried to `B̃ˣ_Q = [B̃_Q, x]`, `x` the
+    /// `from.t1` as there and then carried to `B̃ˣ_Q = [B̃_Q, x]`, `x` the
     /// `n_mo × n_mo` matrix whose one block is `x_ai = R_i^a`. `r1` is
     /// `R_i^a` at `a + n_vir i` over the active occupied orbitals, as `t1`.
     ///
-    /// `out.oo`, `out.vo` and `out.vv` take `B̃ˣ`'s blocks in
-    /// [`Dressed`]'s layouts; `B_ov` has none, and `out.ov` is not read or
-    /// written, and may be empty. `out.shares` takes each batch's share of
+    /// `to.host`'s `oo`, `vo` and `vv` take `B̃ˣ`'s blocks in
+    /// [`Dressed`]'s layouts; `B_ov` has none, and its `ov` is not read or
+    /// written, and may be empty. Its `shares` takes each batch's share of
     /// `Σ_Q (2 J̃ˣ_Q B̃_Q − B̃_Q x B̃_Q)`, `J̃ˣ_Q = Σ_kc B_Q,kc R_k^c`, which
     /// [`first_order_fock`](DressPhase::first_order_fock) adds to
-    /// `[F̃, x]`. With `vv`, the share's rows of `B̃ˣ_vv` are written there
-    /// instead, as `run_share`'s of `B̃_vv` are.
+    /// `[F̃, x]`. With `to.vv`, the share's rows of `B̃ˣ_vv` are written
+    /// there instead, as `run_share`'s of `B̃_vv` are.
     ///
     /// A batch's arithmetic: `Y_Q = B̃_Q x` over every row and the active
     /// columns, one gemm; `B̃ˣ_oo` is `Y`'s active rows and `B̃ˣ_vo` its
@@ -113,25 +105,31 @@ impl DressPhase {
     /// batch's width, so a different grant may round them otherwise.
     ///
     /// ```
+    /// use fb_cc::ccsd::OrbitalCounts;
     /// use fb_cc::ccsd::dress::DressPhase;
     ///
     /// // B_ov has no first-order block: oo, vo and vv come down.
-    /// let phase = DressPhase::new(116, (1, 4, 19), usize::MAX).unwrap();
+    /// let orbitals = OrbitalCounts {
+    ///     n_frz: 1,
+    ///     n_act: 4,
+    ///     n_vir: 19,
+    /// };
+    /// let phase = DressPhase::new(116, orbitals, usize::MAX).unwrap();
     /// let [oo, vo, _, vv, shares] = phase.host_lens();
     /// assert_eq!((oo, vo, vv, shares), (116 * 16, 116 * 76, 116 * 361, 576));
     /// ```
     ///
     /// # Errors
     /// [`run_share`](DressPhase::run_share)'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(store[0].len(), self.n_aux * self.n_occ() * (self.n_occ() + 1) / 2)
-            && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
-            && eq!(store[2].len(), self.n_aux * self.n_vir * (self.n_vir + 1) / 2),
+        eq!(from.store[0].len(), self.n_aux * self.n_occ() * (self.n_occ() + 1) / 2)
+            && eq!(from.store[1].len(), self.n_aux * self.n_vir * self.n_occ())
+            && eq!(from.store[2].len(), self.n_aux * self.n_vir * (self.n_vir + 1) / 2),
         "the store's blocks are n_aux rows of the occupied triangle, the vir-occ block and the virtual triangle"
     )]
     #[debug_requires(
-        eq!(t1.len(), self.n_act * self.n_vir) && eq!(r1.len(), self.n_act * self.n_vir),
+        eq!(from.t1.len(), self.n_act * self.n_vir) && eq!(r1.len(), self.n_act * self.n_vir),
         "t1 and r1 are n_act × n_vir"
     )]
     #[debug_requires(
@@ -139,28 +137,28 @@ impl DressPhase {
         "the scratch and the staging are what the phase declared"
     )]
     #[debug_requires(
-        vv.as_ref().is_none_or(|vv| vv.len() == self.host_lens()[3]),
+        to.vv.as_ref().is_none_or(|vv| vv.len() == self.host_lens()[3]),
         "a device B_vv is n_aux × n_vir × n_vir"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_first_order_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
+        share: Share<'_>,
         staging: H,
-        store: [&[f64]; 3],
-        (t1, r1): (&[f64], &[f64]),
+        from: Undressed<'_>,
+        r1: &[f64],
         scratch: &mut impl DeviceSliceMut<f64>,
-        out: &Mutex<Dressed<'_>>,
-        vv: Option<PartMut<'_, f64>>,
+        to: Ends<'_, '_, '_>,
     ) -> Result<H> {
-        let mut walk = Self::walk(share.0, share.1, gpu, ring, store, t1);
+        let mut walk = Self::walk(
+            share.k,
+            share.n_gpus,
+            share.gpu,
+            share.ring,
+            from.store,
+            from.t1,
+        );
         walk.r1 = Some(r1);
-        self.run(&walk, staging, scratch, out, vv)
+        self.run(&walk, staging, scratch, to.host, to.vv)
     }
 
     /// One GPU's share `k` of `n_gpus` of the walk at `t1` over `store`, on
@@ -823,6 +821,30 @@ impl DressPhase {
         drop(out);
         Ok(host)
     }
+}
+
+/// What a share of the dress reads on the host.
+#[derive(Clone, Copy, Debug)]
+pub struct Undressed<'a> {
+    /// The MO store's three blocks (`docs/memory.md`, "The MO store").
+    ///
+    /// `(ij|Q)`, `(ai|Q)` and `(ab|Q)` over every occupied and every
+    /// virtual orbital, row `Q` of each contiguous: the triangles' `(p,
+    /// q)`, `p ≥ q`, at `p (p + 1) / 2 + q` and `(ai|Q)`'s at `a + n_vir i`.
+    pub store: [&'a [f64]; 3],
+    /// `t_i^a` at `a + n_vir i` over the active occupied orbitals.
+    pub t1: &'a [f64],
+}
+
+/// Where a share of the dress leaves its results.
+pub struct Ends<'a, 'd, 'p> {
+    /// The host's ends, locked only while a batch's results are copied in.
+    pub host: &'a Mutex<Dressed<'d>>,
+    /// The caller's `B̃_vv` on this GPU, in [`Dressed::vv`]'s layout.
+    ///
+    /// With it the share's rows of `B̃_vv` are written there and stay on
+    /// the device: the host's `vv` is not read or written, and may be empty.
+    pub vv: Option<PartMut<'p, f64>>,
 }
 
 /// What one GPU's share of the walk reads.

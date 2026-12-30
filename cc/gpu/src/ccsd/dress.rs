@@ -29,6 +29,9 @@ use fb_core_gpu::device::{
 use fb_core_gpu::launch::unpack_lower_batch;
 use fb_recipes::einsum::{Block, permute};
 
+pub use self::run::{Ends, Undressed};
+use super::OrbitalCounts;
+
 /// The dress phase of a closed-shell DF-CCSD turn on one GPU, cut from the
 /// device bytes its caller grants: the batch width, in aux rows.
 ///
@@ -57,10 +60,16 @@ use fb_recipes::einsum::{Block, permute};
 /// the GPU count and F̃ does not depend on the GPU count.
 ///
 /// ```
+/// use fb_cc::ccsd::OrbitalCounts;
 /// use fb_cc::ccsd::dress::DressPhase;
 ///
 /// // 116 aux functions; one frozen, 4 active occupied and 19 virtual orbitals.
-/// let (q, orbitals) = (116, (1, 4, 19));
+/// let orbitals = OrbitalCounts {
+///     n_frz: 1,
+///     n_act: 4,
+///     n_vir: 19,
+/// };
+/// let q = 116;
 /// let phase = DressPhase::new(q, orbitals, usize::MAX).unwrap();
 /// assert_eq!((phase.width(), phase.batches()), (116, 1));
 /// // The least: one aux row.
@@ -118,14 +127,18 @@ impl DressPhase {
     /// floor: [`device_len`](DressPhase::device_len) at a batch of one aux
     /// row, a few `n_mo²`; `usize::MAX` past a `usize`.
     #[must_use]
-    pub fn least_bytes(n_aux: usize, orbitals: (usize, usize, usize)) -> usize {
+    pub fn least_bytes(n_aux: usize, orbitals: OrbitalCounts) -> usize {
         Self::least(n_aux, orbitals, 2)
     }
 
     /// [`least_bytes`](DressPhase::least_bytes) at `stacks` stacks of a
     /// batch's rows.
-    pub(crate) fn least(n_aux: usize, orbitals: (usize, usize, usize), stacks: usize) -> usize {
-        let (n_frz, n_act, n_vir) = orbitals;
+    pub(crate) fn least(n_aux: usize, orbitals: OrbitalCounts, stacks: usize) -> usize {
+        let OrbitalCounts {
+            n_frz,
+            n_act,
+            n_vir,
+        } = orbitals;
         Self::doubles(
             1,
             n_frz + n_act,
@@ -138,26 +151,30 @@ impl DressPhase {
         .unwrap_or(if n_aux == 0 { 0 } else { usize::MAX })
     }
 
-    /// The phase over `n_aux` aux rows and `orbitals`, `(n_frz, n_act,
-    /// n_vir)` frozen, active occupied and virtual, within `device_bytes`
-    /// of device scratch: the widest batch that fits, up to every aux row.
+    /// The phase over `n_aux` aux rows and `orbitals`, the frozen, active
+    /// occupied and virtual ones, within `device_bytes` of device scratch:
+    /// the widest batch that fits, up to every aux row.
     ///
     /// # Errors
     /// [`ErrorKind::InvalidConfig`](fb_core::error_handling::ErrorKind)
     /// for a grant under [`least_bytes`](DressPhase::least_bytes), naming
     /// both bytes.
-    pub fn new(n_aux: usize, orbitals: (usize, usize, usize), device_bytes: usize) -> Result<Self> {
+    pub fn new(n_aux: usize, orbitals: OrbitalCounts, device_bytes: usize) -> Result<Self> {
         Self::cut(n_aux, orbitals, device_bytes, 2)
     }
 
     /// [`new`](DressPhase::new) at `stacks` stacks of a batch's rows.
     pub(crate) fn cut(
         n_aux: usize,
-        orbitals: (usize, usize, usize),
+        orbitals: OrbitalCounts,
         device_bytes: usize,
         stacks: usize,
     ) -> Result<Self> {
-        let (n_frz, n_act, n_vir) = orbitals;
+        let OrbitalCounts {
+            n_frz,
+            n_act,
+            n_vir,
+        } = orbitals;
         let (n_occ, n) = (n_frz + n_act, n_frz + n_act + n_vir);
         let words = device_bytes / size_of::<f64>();
         let fits = |w: usize| {
@@ -207,9 +224,13 @@ impl DressPhase {
         self.n_aux
     }
 
-    /// `(n_frz, n_act, n_vir)`, as [`new`](DressPhase::new) took them.
-    pub(crate) fn orbitals(&self) -> (usize, usize, usize) {
-        (self.n_frz, self.n_act, self.n_vir)
+    /// The orbitals, as [`new`](DressPhase::new) took them.
+    pub(crate) fn orbitals(&self) -> OrbitalCounts {
+        OrbitalCounts {
+            n_frz: self.n_frz,
+            n_act: self.n_act,
+            n_vir: self.n_vir,
+        }
     }
 
     fn n_occ(&self) -> usize {
@@ -379,10 +400,16 @@ impl DressPhase {
     /// them.
     ///
     /// ```
+    /// use fb_cc::ccsd::OrbitalCounts;
     /// use fb_cc::ccsd::dress::DressPhase;
     ///
     /// // One active occupied orbital and one virtual, one aux row.
-    /// let phase = DressPhase::new(1, (0, 1, 1), usize::MAX).unwrap();
+    /// let orbitals = OrbitalCounts {
+    ///     n_frz: 0,
+    ///     n_act: 1,
+    ///     n_vir: 1,
+    /// };
+    /// let phase = DressPhase::new(1, orbitals, usize::MAX).unwrap();
     /// let mut fock = [f64::NAN; 4];
     /// phase.fock(&[-1.0, 0.5], &[0.25], &[0.0, 1.0, 2.0, 3.0], &mut fock);
     /// assert_eq!(fock, [-1.0, 1.0, 2.0 + 1.5 * 0.25, 3.5]);
@@ -423,11 +450,17 @@ impl DressPhase {
     /// and leaves them.
     ///
     /// ```
+    /// use fb_cc::ccsd::OrbitalCounts;
     /// use fb_cc::ccsd::dress::DressPhase;
     ///
     /// // One active occupied orbital and one virtual, one aux row:
     /// // x = [[0, 0], [r, 0]], [F̃, x] = [[F̃_01 r, 0], [(F̃_11 − F̃_00) r, −r F̃_01]].
-    /// let phase = DressPhase::new(1, (0, 1, 1), usize::MAX).unwrap();
+    /// let orbitals = OrbitalCounts {
+    ///     n_frz: 0,
+    ///     n_act: 1,
+    ///     n_vir: 1,
+    /// };
+    /// let phase = DressPhase::new(1, orbitals, usize::MAX).unwrap();
     /// let mut out = [f64::NAN; 4];
     /// let fock = [-1.0, 0.5, 0.25, 2.0];
     /// phase.first_order_fock(&fock, &[0.5], &[0.0, 1.0, 2.0, 3.0], &mut out);
@@ -493,7 +526,12 @@ mod tests {
     /// holds a batch of one row, and every aux row fits a large grant.
     #[test]
     fn a_grant_a_byte_under_the_least_is_refused_naming_the_bytes() {
-        let (q, orbitals) = (23, (1, 3, 7));
+        let orbitals = OrbitalCounts {
+            n_frz: 1,
+            n_act: 3,
+            n_vir: 7,
+        };
+        let q = 23;
         let least = DressPhase::least_bytes(q, orbitals);
         let refused = DressPhase::new(q, orbitals, least - 1).unwrap_err();
         assert_eq!(refused.kind, ErrorKind::InvalidConfig);

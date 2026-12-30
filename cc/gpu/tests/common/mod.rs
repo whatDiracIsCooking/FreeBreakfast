@@ -25,9 +25,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use fb_cc::ccsd::dress::{DressPhase, Dressed};
+use fb_cc::ccsd::dress::{DressPhase, Dressed, Ends, Undressed};
 use fb_cc::ccsd::iteration::{self, Context, Converged, Cut, Work, carve, carve_gpu0, tenants};
-use fb_cc::ccsd::lambda;
+use fb_cc::ccsd::{Share, lambda};
 use fb_core::error_handling::Result;
 use fb_core::primitives::{lower_index, max_abs, triangle_len};
 use fb_core_gpu::budget::{Budget, Kind};
@@ -377,20 +377,20 @@ pub(crate) fn dress(
         });
         let mut scratch = budget.device::<f64>(0, phase.device_len());
         let staging = budget.pinned::<f64>(0, phase.staging_len());
-        let (share, scratch) = ((0, 1), &mut scratch);
+        let share = Share {
+            k: 0,
+            n_gpus: 1,
+            gpu,
+            ring,
+        };
+        let (from, scratch) = (Undressed { store, t1 }, &mut scratch);
+        let to = Ends {
+            host: &out,
+            vv: None,
+        };
         match along {
-            None => phase.run_share(share, gpu, ring, staging, store, t1, scratch, &out, None),
-            Some(r1) => phase.run_first_order_share(
-                share,
-                gpu,
-                ring,
-                staging,
-                store,
-                (t1, r1),
-                scratch,
-                &out,
-                None,
-            ),
+            None => phase.run_share(share, staging, from, scratch, to),
+            Some(r1) => phase.run_first_order_share(share, staging, from, r1, scratch, to),
         }
         .unwrap();
     }

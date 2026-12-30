@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use fb_core_gpu::device::{DeviceSlice, Part};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part};
 
 pub mod density;
 pub mod dress;
@@ -45,4 +45,31 @@ impl Vv<'_> {
     pub(crate) fn on_device(&self) -> bool {
         matches!(self, Vv::Device(_))
     }
+}
+
+/// One GPU's share of a phase's tasks, and where it is enqueued.
+///
+/// A phase dealt over `n_gpus` GPUs gives GPU `k` the tasks `p ≡ k (mod
+/// n_gpus)`; one GPU's run is the share `k = 0` of `n_gpus = 1`.
+#[derive(Clone, Copy)]
+pub struct Share<'a> {
+    /// The GPU's index among those the phase is dealt over.
+    pub k: usize,
+    /// How many GPUs the phase is dealt over.
+    pub n_gpus: usize,
+    /// The GPU the share is enqueued on.
+    pub gpu: &'a GpuResources,
+    /// The stream the pinned buffers' copies run on.
+    pub ring: &'a ForkStream,
+}
+
+/// The orbitals a phase is cut over, by kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OrbitalCounts {
+    /// The frozen occupied orbitals.
+    pub n_frz: usize,
+    /// The active occupied orbitals.
+    pub n_act: usize,
+    /// The virtuals.
+    pub n_vir: usize,
 }

@@ -6,6 +6,7 @@
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span};
 
+use crate::ccsd::OrbitalCounts;
 use crate::ccsd::density::DensityPhase;
 use crate::ccsd::dress::DressPhase;
 use crate::ccsd::ladder::LadderPhase;
@@ -145,9 +146,16 @@ impl Cut {
     #[must_use]
     pub fn least(&self) -> u64 {
         let (q, f, o, v) = (self.q, self.f, self.o, self.v);
-        let phases = (DressPhase::least_bytes(q, (f, o, v)))
-            .max(LadderPhase::least_bytes(q, o, v))
-            .max(ResidualPhase::bytes(q, o, v, 1, 1));
+        let phases = (DressPhase::least_bytes(
+            q,
+            OrbitalCounts {
+                n_frz: f,
+                n_act: o,
+                n_vir: v,
+            },
+        ))
+        .max(LadderPhase::least_bytes(q, o, v))
+        .max(ResidualPhase::bytes(q, o, v, 1, 1));
         self.resident_bytes().saturating_add(phases as u64)
     }
 
@@ -163,7 +171,14 @@ impl Cut {
     pub fn wide(&self) -> u64 {
         let (q, f, o, v) = (self.q, self.f, self.o, self.v);
         let residual = ResidualPhase::bytes(q, o, v, o.min(RESIDUAL_BLOCK), 0);
-        let phases = residual.max(DressPhase::least_bytes(q, (f, o, v)));
+        let phases = residual.max(DressPhase::least_bytes(
+            q,
+            OrbitalCounts {
+                n_frz: f,
+                n_act: o,
+                n_vir: v,
+            },
+        ));
         let held = (8 * self.vv_len())
             .next_multiple_of(64)
             .saturating_add(phases);
@@ -221,23 +236,39 @@ impl Cut {
         // B̃_vv at the 64-byte boundary the phases' scratch begins at.
         let vv = (8 * self.vv_len()).next_multiple_of(64);
         if let Some(rest) = grant.checked_sub(vv) {
-            let held = (DressPhase::new(q, (f, o, v), rest))
-                .and_then(|dress| Ok((dress, LadderPhase::in_place(q, o, v, rest)?)))
-                .and_then(|(dress, ladder)| {
-                    let residual = ResidualPhase::in_place(q, o, v, rest)?;
-                    Ok(Phases {
-                        dress,
-                        ladder,
-                        residual,
-                        held: true,
-                    })
-                });
+            let held = (DressPhase::new(
+                q,
+                OrbitalCounts {
+                    n_frz: f,
+                    n_act: o,
+                    n_vir: v,
+                },
+                rest,
+            ))
+            .and_then(|dress| Ok((dress, LadderPhase::in_place(q, o, v, rest)?)))
+            .and_then(|(dress, ladder)| {
+                let residual = ResidualPhase::in_place(q, o, v, rest)?;
+                Ok(Phases {
+                    dress,
+                    ladder,
+                    residual,
+                    held: true,
+                })
+            });
             if let Ok(held) = held {
                 return Ok(held);
             }
         }
         Ok(Phases {
-            dress: DressPhase::new(q, (f, o, v), grant)?,
+            dress: DressPhase::new(
+                q,
+                OrbitalCounts {
+                    n_frz: f,
+                    n_act: o,
+                    n_vir: v,
+                },
+                grant,
+            )?,
             ladder: LadderPhase::new(q, o, v, grant)?,
             residual: ResidualPhase::new(q, o, v, grant)?,
             held: false,

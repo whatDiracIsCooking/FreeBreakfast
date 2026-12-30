@@ -11,7 +11,8 @@ use fb_core_gpu::{scope, turn_read};
 
 use super::buffers::{Gpu0, OnGpu, Work, energy_and_phi, home, up_at};
 use super::{Context, GPU0, everywhere};
-use crate::ccsd::dress::Dressed;
+use crate::ccsd::Share;
+use crate::ccsd::dress::{Dressed, Ends, Undressed};
 
 impl Context<'_> {
     /// The dress phase at `t1` on every GPU, its batches dealt, into the
@@ -59,10 +60,18 @@ impl Context<'_> {
             let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
             let len = on.vv.len();
             let vv = in_place.then(|| part_mut(&mut on.vv, 0, len));
-            let share = (k, n);
-            let back = (p.dress).run_share(
-                share, gpu, ring, staging, self.store, t1, &mut s, &dressed, vv,
-            )?;
+            let share = Share {
+                k,
+                n_gpus: n,
+                gpu,
+                ring,
+            };
+            let from = Undressed {
+                store: self.store,
+                t1,
+            };
+            let to = Ends { host: &dressed, vv };
+            let back = (p.dress).run_share(share, staging, from, &mut s, to)?;
             on.h_dress = Some(back);
             Ok(())
         })?;

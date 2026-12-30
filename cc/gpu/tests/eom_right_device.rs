@@ -68,9 +68,9 @@
 mod common;
 
 use common::{case, dims, dress, flat, fock_blocks, misses, probes, store, turn_blocks};
-use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
+use fb_cc::ccsd::{OrbitalCounts, Vv};
 use fb_cc::eom::right::RightPhase;
 use fb_core::primitives::max_abs;
 use fb_core::testing::Seeded;
@@ -451,7 +451,12 @@ fn the_right_phase_matches_the_dense_scripts() {
     let stream = held.stream();
 
     // The dress at t1 and the first-order dress along R1; F̃ and F̃ˣ.
-    let dress_phase = DressPhase::new(q, (f, o, v), usize::MAX).unwrap();
+    let orbitals = OrbitalCounts {
+        n_frz: f,
+        n_act: o,
+        n_vir: v,
+    };
+    let dress_phase = DressPhase::new(q, orbitals, usize::MAX).unwrap();
     let store = [&store[0][..], &store[1][..], &store[2][..]];
     let on = (&budget, &*held, &ring);
     let at_t = dress(&dress_phase, on, store, &t1, None);
