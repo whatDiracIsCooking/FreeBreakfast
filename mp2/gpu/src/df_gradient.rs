@@ -17,7 +17,8 @@ use fb_core_gpu::device::{DeviceSlice, OP_N, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{
-    CoulombPair, EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    Columns, CoulombPair, EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store,
+    ThreeCenterInto,
 };
 
 use crate::lagrangian::Integrals;
@@ -244,7 +245,7 @@ impl DfGradient {
     ) -> (usize, usize) {
         let fit = 2 * dims.n_aux * size_of::<f64>();
         let pass_two = if EriManager::derivatives_reach(dims).is_ok() {
-            EriManager::three_center_least(dims, aux, (o, n), 2, gpus)
+            EriManager::three_center_least(dims, aux, Columns::new(o, n), 2, gpus)
         } else {
             (0, 0)
         };

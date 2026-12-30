@@ -75,7 +75,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
@@ -346,7 +346,7 @@ impl Step<Run> for EriS {
         let least = [
             hessian_explicit::least(&s.dims, &s.aux, (f.n_core, f.n_act), 1),
             EriManager::transform_derivative_least(&s.dims, &s.aux, (o, o)),
-            EriManager::three_center_least(&s.dims, &s.aux, (o, o), PAIRS, 1),
+            EriManager::three_center_least(&s.dims, &s.aux, Columns::new(o, o), PAIRS, 1),
         ]
         .into_iter()
         .fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)));

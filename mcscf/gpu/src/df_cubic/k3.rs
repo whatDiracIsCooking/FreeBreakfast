@@ -55,7 +55,7 @@ use fb_core::{eq, fits_i32};
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, Part};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::pool::HostPool;
 
 use crate::df_hessian::FirstDerivatives;
@@ -114,8 +114,8 @@ pub fn k3_least(
 ) -> (usize, usize) {
     let o = n_core + n_act;
     [
-        EriManager::three_center_least(dims, aux, (o, o), PAIRS, n_gpus),
-        EriManager::three_center_least(dims, aux, (o, n_mo), ROTATED_PAIRS, n_gpus),
+        EriManager::three_center_least(dims, aux, Columns::new(o, o), PAIRS, n_gpus),
+        EriManager::three_center_least(dims, aux, Columns::new(o, n_mo), ROTATED_PAIRS, n_gpus),
         EriManager::transform_derivative_least(dims, aux, (o, o)),
         EriManager::transform_derivative_least(dims, aux, (n_mo, n_mo)),
         EriManager::transform_least(dims, (n_mo, n_mo)),

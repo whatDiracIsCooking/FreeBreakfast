@@ -53,7 +53,8 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{
-    EriDims, EriManager, FitOf, HessianInto, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    Columns, EriDims, EriManager, FitOf, HessianInto, ResidentScratch, RunDensity, Store,
+    ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
@@ -264,7 +265,8 @@ impl Step<Run> for EriStep {
         // build: `three_center` at the n_mo × n_mo store and its one zero
         // pair, and with the Hessian `transform_derivative` at both factors
         // C. `hessian`'s explicit pass, asked for no cross terms, has none.
-        let mut least = EriManager::three_center_least(&s.dims, &s.aux, (n_mo, n_mo), 1, 1);
+        let mut least =
+            EriManager::three_center_least(&s.dims, &s.aux, Columns::new(n_mo, n_mo), 1, 1);
         if s.hessian {
             least = larger(
                 least,

@@ -52,8 +52,8 @@ use fb_core_gpu::device::Stream;
 pub(crate) use fb_core_gpu::device::hold_the_card;
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
-    CasscfStart, CasscfStep, CcsdStep, Config, EriManager, EriStep, HessianResponseStep, MainBus,
-    Mp2Step, Run, ScfStep, plan, run,
+    CasscfStart, CasscfStep, CcsdStep, Columns, Config, EriManager, EriStep, HessianResponseStep,
+    MainBus, Mp2Step, Run, ScfStep, plan, run,
 };
 
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
@@ -1015,8 +1015,8 @@ pub(crate) fn mp2_hessian_least_eri(config: &Config, gpus: usize) -> u64 {
         EriManager::transform_least(&d.eri, (n, o)),
         EriManager::coulomb_vector_least(&d.eri),
         EriManager::hessian_least(&d.eri, aux, o, 2),
-        EriManager::three_center_least(&d.eri, aux, (o, n), 2, gpus),
-        EriManager::three_center_least(&d.eri, aux, (v, a), 1, gpus),
+        EriManager::three_center_least(&d.eri, aux, Columns::new(o, n), 2, gpus),
+        EriManager::three_center_least(&d.eri, aux, Columns::new(v, a), 1, gpus),
     ]
     .into_iter()
     .map(|bytes| bytes.0 as u64)

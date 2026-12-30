@@ -63,7 +63,7 @@ use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 #[cfg(doc)]
 use fb_integrals::df_eri::sum_splits;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager, ResidentScratch};
 
 #[cfg(doc)]
 use crate::gradient::MoAdjoint;
@@ -162,7 +162,9 @@ impl Spans {
     pub fn least(dims: &EriDims, aux: &BasisSet, n_mo: usize, n_gpus: usize) -> (usize, usize) {
         let blocks = (n_mo, n_mo);
         let passes = if EriManager::cubic_reach(dims).is_ok() {
-            [0, 1].map(|pairs| EriManager::three_center_least(dims, aux, blocks, pairs, n_gpus))
+            [0, 1].map(|pairs| {
+                EriManager::three_center_least(dims, aux, Columns::new(n_mo, n_mo), pairs, n_gpus)
+            })
         } else {
             [(0, 0); 2]
         };
@@ -195,8 +197,8 @@ impl Spans {
         EriManager::derivatives_reach(dims)?;
         EriManager::transform_fits(dims, blocks, mem_per_gpu)?;
         EriManager::transform_derivative_fits(dims, aux, blocks, mem_per_gpu)?;
-        EriManager::three_center_fits(dims, aux, blocks, 0, n_gpus, mem_per_gpu)?;
-        EriManager::three_center_fits(dims, aux, blocks, 1, n_gpus, mem_per_gpu)
+        EriManager::three_center_fits(dims, aux, Columns::new(n_mo, n_mo), 0, n_gpus, mem_per_gpu)?;
+        EriManager::three_center_fits(dims, aux, Columns::new(n_mo, n_mo), 1, n_gpus, mem_per_gpu)
     }
 
     /// The layout for `n_atom` atoms at `n_mo` orbitals of the manager of

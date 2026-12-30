@@ -28,7 +28,7 @@
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, bytes};
 use fb_core_gpu::flow::{Bus, Executor};
-use fb_steps::{DEFAULT_MEM_PER_GPU, Dims, EriManager, EriStep, MainBus, plan};
+use fb_steps::{Columns, DEFAULT_MEM_PER_GPU, Dims, EriManager, EriStep, MainBus, plan};
 
 use crate::common;
 
@@ -607,7 +607,7 @@ fn a_limit_under_the_three_center_derivatives_least_is_refused_by_eri() {
     let config = common::config("h2o.xyz", "cc-pvdz", Some("cc-pvdz-jkfit"));
     let bus = MainBus::setup(config, Backing::Dry).unwrap();
     let (d, aux) = (&bus.shared().dims, bus.shared().aux.as_ref().unwrap());
-    let least = EriManager::three_center_least(&d.eri, aux, (d.n_beta, d.n_ao), 2, 1).0;
+    let least = EriManager::three_center_least(&d.eri, aux, Columns::new(d.n_beta, d.n_ao), 2, 1).0;
     a_byte_under_is_refused(("[mp2]\n[gradient]\n", "h2o.xyz"), 1, "", least);
 }
 

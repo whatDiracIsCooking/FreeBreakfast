@@ -88,9 +88,19 @@ impl Space {
 
 /// A caller's store's left and right columns, `n_occ` and `k`.
 #[derive(Clone, Copy)]
-pub(in crate::df_eri) struct Columns {
-    pub(in crate::df_eri) left: usize,
-    pub(in crate::df_eri) right: usize,
+pub struct Columns {
+    /// The left factor's, the store's `n_occ`.
+    pub left: usize,
+    /// The right factor's, the store's `k`.
+    pub right: usize,
+}
+
+impl Columns {
+    /// A store of `left` by `right` orbitals.
+    #[must_use]
+    pub const fn new(left: usize, right: usize) -> Self {
+        Self { left, right }
+    }
 }
 
 /// The one store of the Hessian's or the cubic's explicit pass.

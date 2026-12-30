@@ -27,7 +27,7 @@
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{Columns, EriManager};
 use fb_mp2::hessian::{Buffers, Sizing};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -244,7 +244,7 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
             EriManager::transform_least(&d.eri, (a, v)),
             EriManager::lambda_least(&d.eri, (v, a)),
             EriManager::lambda_least(&d.eri, (a, v)),
-            EriManager::three_center_least(&d.eri, aux, (v, a), 1, gpus),
+            EriManager::three_center_least(&d.eri, aux, Columns::new(v, a), 1, gpus),
         ]
         .into_iter()
         .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));

@@ -7,7 +7,7 @@ use fb_cc::eom::solve::{Work, zeta};
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Budget, Kind};
 use fb_core_gpu::flow::Step;
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{Columns, EriManager};
 
 use super::cut::{layout, manager, sizing};
 use super::{CcsdHessianAmplitudesOutput, CcsdHessianAmplitudesStep};
@@ -30,9 +30,9 @@ pub(super) fn mem_budget(
     let aux = aux_basis::<CcsdHessianAmplitudesStep>(shared)?;
     let (n, q, n_atom) = (dims.n_ao, dims.eri.n_aux, dims.n_atom);
     EriManager::derivatives_reach(&dims.eri)?;
-    let eri = shared.options::<EriStep>();
+    let (eri, store) = (shared.options::<EriStep>(), Columns::new(n, n));
     EriManager::transform_derivative_fits(&dims.eri, aux, (n, n), eri.mem_per_gpu)?;
-    EriManager::three_center_fits(&dims.eri, aux, (n, n), 0, budget.gpus(), eri.mem_per_gpu)?;
+    EriManager::three_center_fits(&dims.eri, aux, store, 0, budget.gpus(), eri.mem_per_gpu)?;
     let fit = fit_least(dims);
     if let Some(limit) = eri.mem_per_gpu.filter(|&limit| limit < fit as u64) {
         return Err(Error::unsupported(format!(

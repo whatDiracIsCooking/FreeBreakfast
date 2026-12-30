@@ -36,7 +36,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Density, EriDims, EriManager, FitOf, GradientAt, GradientInto, JkSum, ResidentScratch,
+    Columns, Density, EriDims, EriManager, FitOf, GradientAt, GradientInto, JkSum, ResidentScratch,
     RunDensity, Store, StoresAt, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
@@ -69,7 +69,7 @@ const N_OCC: usize = 5;
 /// `n_ao` columns, at two Coulomb pairs: what each probe demands of the
 /// manager.
 fn pass_two_least(s: &Shared) -> (usize, usize) {
-    EriManager::three_center_least(&s.dims, &s.aux, (N_OCC, s.dims.n_ao), 2, 1)
+    EriManager::three_center_least(&s.dims, &s.aux, Columns::new(N_OCC, s.dims.n_ao), 2, 1)
 }
 
 /// What a plan computes at its geometry.

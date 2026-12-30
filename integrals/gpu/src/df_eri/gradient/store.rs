@@ -89,7 +89,7 @@ impl EriManager {
     /// (`docs/mp2_gradient.md`, "What it holds").
     ///
     /// ```
-    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    /// use fb_integrals::df_eri::{Columns, EriDims, EriManager};
     ///
     /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
     /// let place = |stamp: fb_basis::BasisStamp| {
@@ -100,7 +100,7 @@ impl EriManager {
     /// let dims = EriDims::count(&basis, Some(&aux));
     /// // Oxygen's five occupied orbitals against its fourteen, two pairs.
     /// let (n, k) = (dims.n_ao, dims.n_ao);
-    /// let least = |k| EriManager::three_center_least(&dims, &aux, (5, k), 2, 1);
+    /// let least = |k| EriManager::three_center_least(&dims, &aux, Columns::new(5, k), 2, 1);
     /// // The widest aux shell's rows of the store, 8 bytes a double, each
     /// // region at its 64-byte boundary: nothing else moves with k.
     /// let rows = (0..aux.nshells())
@@ -110,7 +110,7 @@ impl EriManager {
     /// let more = 8 * rows * 5 * (k - 5);
     /// assert!(least(k).0.abs_diff(least(5).0 + more) < 64);
     /// assert!(least(k).1.abs_diff(least(5).1 + more) < 64);
-    /// let at = |limit| EriManager::three_center_fits(&dims, &aux, (5, n), 2, 1, limit);
+    /// let at = |limit| EriManager::three_center_fits(&dims, &aux, Columns::new(5, n), 2, 1, limit);
     /// assert!(at(Some(least(k).0 as u64)).is_ok());
     /// assert!(at(Some(least(k).0 as u64 - 1)).is_err());
     /// assert!(at(None).is_ok());
@@ -119,18 +119,14 @@ impl EriManager {
     pub fn three_center_least(
         dims: &EriDims,
         aux: &BasisSet,
-        (n_occ, k): (usize, usize),
+        store: Columns,
         pairs: usize,
         n_gpus: usize,
     ) -> (usize, usize) {
         let kept: Vec<usize> = dims.classes.iter().map(|c| c.n_pair).collect();
-        let shape = Columns {
-            left: n_occ,
-            right: k,
-        };
-        let copies = store_copy_lens(dims.n_ao, shape, pairs, n_gpus);
+        let copies = store_copy_lens(dims.n_ao, store, pairs, n_gpus);
         let stores = Stores {
-            shapes: &[(n_occ, k)],
+            shapes: &[(store.left, store.right)],
             copies: &copies,
             n_gpus,
             dens: 1,
@@ -153,12 +149,13 @@ impl EriManager {
     pub fn three_center_fits(
         dims: &EriDims,
         aux: &BasisSet,
-        (n_occ, k): (usize, usize),
+        store: Columns,
         pairs: usize,
         n_gpus: usize,
         mem_per_gpu: Option<u64>,
     ) -> Status {
-        let least = Self::three_center_least(dims, aux, (n_occ, k), pairs, n_gpus).0;
+        let (n_occ, k) = (store.left, store.right);
+        let least = Self::three_center_least(dims, aux, store, pairs, n_gpus).0;
         match mem_per_gpu {
             Some(limit) if limit < least as u64 => Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu = {limit}: the gradient's second pass over a store of \
@@ -295,10 +292,10 @@ impl EriManager {
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
     #[debug_requires(
         le!(Self::reached(dims, || {
-            let store = (at.store.left.len() / dims.n_ao, at.store.right.len() / dims.n_ao);
+            let store = Columns::new(at.store.left.len() / dims.n_ao, at.store.right.len() / dims.n_ao);
             Self::three_center_least(dims, bases.1, store, at.coulomb.len(), 1)
         }).0, self.least.0) && le!(Self::reached(dims, || {
-            let store = (at.store.left.len() / dims.n_ao, at.store.right.len() / dims.n_ao);
+            let store = Columns::new(at.store.left.len() / dims.n_ao, at.store.right.len() / dims.n_ao);
             Self::three_center_least(dims, bases.1, store, at.coulomb.len(), 1)
         }).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"

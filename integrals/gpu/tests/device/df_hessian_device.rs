@@ -119,7 +119,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    CrossSide, EriDims, EriManager, GradientAt, GradientInto, HessianInto, Localized,
+    Columns, CrossSide, EriDims, EriManager, GradientAt, GradientInto, HessianInto, Localized,
     ResidentScratch, RunDensity, Store, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
@@ -1586,7 +1586,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         if WHICH == THREE_CENTER {
             let n = s.dims.n_ao;
             let (device, pinned) =
-                EriManager::three_center_least(&s.dims, &s.aux, (N_OCC, n), 2, 1);
+                EriManager::three_center_least(&s.dims, &s.aux, Columns::new(N_OCC, n), 2, 1);
             on.bytes(EriS, device, pinned);
         }
     }

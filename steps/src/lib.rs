@@ -89,7 +89,7 @@ pub use fb_integrals::conventional::ConventionalManager;
 /// by default ([`Eri`]) and what it is sized from, in its own crate
 /// (`docs/design.md`, "A step's design").
 pub use fb_integrals::df_eri::{
-    ClassDim, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, for_each_pair,
+    ClassDim, Columns, DEFAULT_MEM_PER_GPU, Density, EriDims, EriManager, for_each_pair,
 };
 pub use steps::casci::options::{CasciStart, CasciTable};
 pub use steps::casci::rasci::RasciTable;

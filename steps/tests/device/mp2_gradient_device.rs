@@ -61,8 +61,8 @@ use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::{
-    Config, DfGradient, EriManager, EriStep, Gradient, GradientTable, MainBus, Mp2, Mp2DensityStep,
-    Mp2Step, Run, plan,
+    Columns, Config, DfGradient, EriManager, EriStep, Gradient, GradientTable, MainBus, Mp2,
+    Mp2DensityStep, Mp2Step, Run, plan,
 };
 use serde_json::Value;
 
@@ -209,7 +209,7 @@ fn least_eri(config: &Config, gpus: usize) -> u64 {
         EriManager::lambda_least(&d.eri, (a, v)).0,
         EriManager::transform_least(&d.eri, (n, o)).0,
         EriManager::coulomb_vector_least(&d.eri).0,
-        EriManager::three_center_least(&d.eri, aux, (o, n), 2, gpus).0,
+        EriManager::three_center_least(&d.eri, aux, Columns::new(o, n), 2, gpus).0,
     ]
     .into_iter()
     .map(|bytes| bytes as u64)

@@ -194,8 +194,8 @@ pub use dims::{ClassDim, EriDims, for_each_pair};
 // a J/K call does (`crate::conventional`).
 pub(crate) use fragments::{Fragment, broadcast, reduce};
 pub use gradient::{
-    CoulombPair, ExchangeFactor, FitOf, GradientAt, GradientInto, ResidentScratch, RunDensity,
-    SplitSlab, Store, StoresAt, ThreeCenterInto,
+    Columns, CoulombPair, ExchangeFactor, FitOf, GradientAt, GradientInto, ResidentScratch,
+    RunDensity, SplitSlab, Store, StoresAt, ThreeCenterInto,
 };
 pub use hessian::{CrossSide, HessianInto, Localized};
 pub use kept_exchange::KeptExchange;

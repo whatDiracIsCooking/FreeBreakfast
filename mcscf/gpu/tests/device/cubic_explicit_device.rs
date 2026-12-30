@@ -100,7 +100,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, HessianInto, ResidentScratch, Store};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
@@ -422,7 +422,7 @@ impl Step<Run> for EriS {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Eri> {
         let q = s.dims.n_aux;
         let o = s.n_occ;
-        let least = EriManager::three_center_least(&s.dims, &s.aux, (o, o), PAIRS, 1);
+        let least = EriManager::three_center_least(&s.dims, &s.aux, Columns::new(o, o), PAIRS, 1);
         let manager = EriManager::new(&s.dims, 1, 2, None, (0.0, false, false), least, budget);
         lock_eri_and_gpu0(budget);
         Ok(Eri {

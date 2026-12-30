@@ -58,7 +58,7 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::scope;
 use fb_derivative_pass_share::{Aux, Bra, CELL_FIELDS, aux_records, bra_records, cells, seed};
 use fb_integrals::df_eri::{
-    CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, Store,
+    Columns, CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, Store,
 };
 use fb_integrals_sys::three_center_gradient_class;
 
@@ -286,7 +286,7 @@ fn pass_least(s: &Shared) -> (usize, usize) {
         EriManager::transform_least(d, (d.n_ao, N_OCC)),
         EriManager::coulomb_vector_least(d),
         (fit, fit),
-        EriManager::three_center_least(d, &s.aux, (d.n_ao, d.n_ao), PAIRS, 1),
+        EriManager::three_center_least(d, &s.aux, Columns::new(d.n_ao, d.n_ao), PAIRS, 1),
         EriManager::jk_least(d, (Some(N_OCC), 1), (2, RING)),
     ];
     calls

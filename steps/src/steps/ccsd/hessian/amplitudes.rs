@@ -27,7 +27,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{Columns, EriManager};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -245,7 +245,7 @@ impl Step<MainBus> for CcsdHessianAmplitudesStep {
         let fit = fit_least(d);
         let (device, pinned) = [
             EriManager::transform_derivative_least(&d.eri, aux, (n, n)),
-            EriManager::three_center_least(&d.eri, aux, (n, n), 0, gpus),
+            EriManager::three_center_least(&d.eri, aux, Columns::new(n, n), 0, gpus),
             (fit, fit),
         ]
         .into_iter()

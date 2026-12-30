@@ -79,7 +79,8 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    CrossSide, CubicFitSpans, EriDims, EriManager, FitOf, HessianInto, ResidentScratch, Store,
+    Columns, CrossSide, CubicFitSpans, EriDims, EriManager, FitOf, HessianInto, ResidentScratch,
+    Store,
 };
 use fb_integrals_host::df_metric_hessian::{
     metric_derivative_into, metric_first_into, metric_first_len, metric_hessian,
@@ -701,7 +702,7 @@ fn run(m: &Molecule, orbitals: &[f64], call: Option<Inputs>) -> Plan<Run> {
     let least = [
         EriManager::cubic_first_order_least(&dims, &aux, N_OCC, 1),
         EriManager::transform_least(&dims, (N_OCC, N_OCC)),
-        EriManager::three_center_least(&dims, &aux, (N_OCC, N_OCC), 1, 1),
+        EriManager::three_center_least(&dims, &aux, Columns::new(N_OCC, N_OCC), 1, 1),
         EriManager::three_center_walk_least(&dims, &aux, N_OCC),
     ]
     .into_iter()
