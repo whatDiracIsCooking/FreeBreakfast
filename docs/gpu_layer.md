@@ -356,8 +356,8 @@ there), since its cells are shallow and its launches already wide.
 
 1. **The split, for `ssgeri3` and `ssd2eri3`**
    (the gradient's and the explicit Hessian's launches,
-   `integrals/gpu/src/df_eri/gradient.rs`'s `launch_batch`). Each cell
-   `(pair, aux shell)` is written as its sub-cells: over the launch,
+   `integrals/gpu/src/df_eri/gradient/second_pass.rs`'s `launch_batch`).
+   Each cell `(pair, aux shell)` is written as its sub-cells: over the launch,
    `W = max(1, ⌈Σ n_bra n_aux / T⌉)`; a cell of `n_bra n_aux ≤ W` stays
    whole; otherwise its aux record range is cut into
    `k_a = min(n_aux, ⌈n_bra n_aux / W⌉)` near-equal ranges, then its bra
