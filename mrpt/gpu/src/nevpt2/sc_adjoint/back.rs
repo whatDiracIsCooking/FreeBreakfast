@@ -146,14 +146,15 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
     fn multipliers(
         &mut self,
         dst: &mut impl DeviceSliceMut<f64>,
-        walk: impl FnOnce(&[f64], (&mut [f64], &mut [f64])),
+        walk: impl FnOnce(&[f64], &mut [f64], &mut [f64]),
     ) -> Status {
         let len = dst.len();
         let mut end = fb_mcscf::home(self.host, "nevpt2 SC reverse's");
         {
             let (mult, rest) = end.split_at_mut(len);
             mult.fill(0.0);
-            walk(&rest[..len], mult.split_at_mut(len / 2));
+            let (p, q) = mult.split_at_mut(len / 2);
+            walk(&rest[..len], p, q);
         }
         *self.host = Some(turn_read!(self.gpu.stream().upload(dst, end)?)?);
         Ok(())

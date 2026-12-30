@@ -651,7 +651,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
             // seed's whole.
             if whole == 0 {
                 let mut to = part_mut(&mut mult_step, 0, 2 * count);
-                self.multipliers(&mut to, |tables, (p, q)| {
+                self.multipliers(&mut to, |tables, p, q| {
                     let (norm, h) = tables.split_at(count);
                     out.walk(class, &walk.inputs, (b0, b1), (norm, h), (p, q));
                 })?;
@@ -677,7 +677,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
         self.tables(&part(&room.tables_whole, 0, 2 * whole))?;
         for (s, out) in outs.iter_mut().enumerate() {
             let mut to = part_mut(&mut room.mult_whole, 2 * s * whole, 2 * whole);
-            self.multipliers(&mut to, |tables, (p, q)| {
+            self.multipliers(&mut to, |tables, p, q| {
                 let (norm, h) = tables.split_at(whole);
                 out.walk(class, &walk.inputs, (0, nv), (norm, h), (p, q));
             })?;
