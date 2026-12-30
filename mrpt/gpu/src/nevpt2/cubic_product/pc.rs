@@ -185,7 +185,7 @@ pub fn pc_cubic_product_pool(counts: &Counts) -> impl Iterator<Item = usize> {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "sc_cubic_product's, with the floor, the pool and the solver's flag"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn pc_cubic_product<H, I>(

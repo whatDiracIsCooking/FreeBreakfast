@@ -179,7 +179,7 @@ pub fn sc_cubic_product_scratch(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the integrals, the strings and sigma, the root, z, the batch, the line, the product and the three scratches"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_macros,

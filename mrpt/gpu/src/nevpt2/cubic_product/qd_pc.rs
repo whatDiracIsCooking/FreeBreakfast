@@ -239,11 +239,11 @@ pub fn qd_pc_cubic_product_pool(counts: &Counts, roots: usize) -> impl Iterator<
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "qd_sc_cubic_product's, with the floor, the pool and the solver's flag"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the line's four entries, as qd_sc_hessian_product's directions"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 #[expect(
