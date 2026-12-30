@@ -80,7 +80,6 @@ from importlib.metadata import version
 
 import numpy
 import pyscf
-from pyblock2.icmr import icnevpt2_full
 from pyscf import fci, gto, mcscf, scf
 from pyscf.df.grad import casscf as dfcasscf_grad
 from pyscf.mcscf import mc1step
@@ -235,7 +234,12 @@ class KeptModes:
     icnevpt2_full._linear_solve as it finds it, so this wrapper sees each."""
 
     def __init__(self):
+        # Here, not at the top: the module derives its equations as it
+        # loads, which an import of this one never reads.
+        from pyblock2.icmr import icnevpt2_full
+
         self.kept = 0
+        self.module = icnevpt2_full
         self.saved = icnevpt2_full._linear_solve
 
     def __enter__(self):
@@ -246,11 +250,11 @@ class KeptModes:
                 self.kept += int((sv[live] / sv[live, :1] > PC_TAU).sum())
             return self.saved(a, b)
 
-        icnevpt2_full._linear_solve = counted
+        self.module._linear_solve = counted
         return self
 
     def __exit__(self, *exc):
-        icnevpt2_full._linear_solve = self.saved
+        self.module._linear_solve = self.saved
 
 
 def nevpt2_at(name, mol, auxbasis, orbitals, ncas, nelecas, nfrozen, e_casscf, full):

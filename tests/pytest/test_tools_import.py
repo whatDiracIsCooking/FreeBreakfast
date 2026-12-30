@@ -20,6 +20,11 @@ A module that imports FelizJueves at load, itself or through a sibling,
 needs the Python FelizJueves itself requires (its PEP 695 generics are a
 SyntaxError before 3.12), read from deps/FelizJueves/pyproject.toml's
 `requires-python`; under an older one its case skips, saying so.
+
+An import defines names and does no more. block2's two Wick modules derive
+their equations as they load, so a generator takes them inside the function
+that runs them (`ON_USE`), and a sibling that wants one of its constants
+does not pay for the derivation.
 """
 
 from __future__ import annotations
@@ -106,6 +111,10 @@ _bound = re.fullmatch(r"\s*>=\s*(\d+)\.(\d+)(?:\.\d+)?\s*", FJ_REQUIRES)
 assert _bound, f"deps/FelizJueves requires-python {FJ_REQUIRES!r} is not >=X.Y"
 FJ_PYTHON = (int(_bound[1]), int(_bound[2]))
 
+# The third-party modules that compute as they load: imported where they are
+# used, never at a module's load.
+ON_USE = {"pyblock2.icmr.scnevpt2", "pyblock2.icmr.icnevpt2_full"}
+
 # Whether the `tools` group is installed: PySCF is its marker.
 TOOLS_GROUP = importlib.util.find_spec("pyscf") is not None
 
@@ -163,6 +172,18 @@ def test_imports(path: Path) -> None:
         if not TOOLS_GROUP and missing.split(".")[0] not in OWN:
             pytest.skip(f"needs the `tools` dependency group ({missing})")
     assert result.returncode == 0, result.stderr or result.stdout
+
+
+def test_modules_that_compute_on_load_are_imported_on_use() -> None:
+    at_load = {
+        str(path.relative_to(TOOLS)): sorted(load_imports(path) & ON_USE)
+        for path in MODULES
+        if load_imports(path) & ON_USE
+    }
+    assert not at_load, f"imported at load, move into the function: {at_load}"
+    # And the walk would see one: the generator that runs them names both.
+    source = (TOOLS / "emit/nevpt2_reference.py").read_text()
+    assert "from pyblock2.icmr import icnevpt2_full, scnevpt2" in source
 
 
 def test_found_modules() -> None:

@@ -93,7 +93,7 @@ from importlib.metadata import version
 
 import numpy
 import pyscf
-from pyblock2.icmr import eri_helper, icnevpt2_full, scnevpt2
+from pyblock2.icmr import eri_helper
 from pyscf import ao2mo, fci, gto, lib, mcscf, mrpt, scf
 from pyscf.data import elements
 from pyscf.mcscf import mc1step
@@ -456,9 +456,10 @@ def block2(casci, state, eris: dict, kernel: str, frozen: int = 0) -> dict:
     bound only on the build path). With `frozen`, its lowest orbitals
     sliced out as `init_eris(frozen=)` slices them, and handed to the
     solver, which slices its orbital energies."""
-    mo, ci, mo_energy = state
+    from pyblock2.icmr import icnevpt2_full, scnevpt2  # on use: slow to load
+
     mc = copy.copy(casci)
-    mc.mo_coeff, mc.ci, mc.mo_energy = mo, ci, mo_energy
+    mc.mo_coeff, mc.ci, mc.mo_energy = state
     f = frozen
     b2 = eri_helper._ChemistsERIs()
     b2.ncore, b2.ncas, b2.nocc = mc.ncore - f, mc.ncas, mc.ncore - f + mc.ncas
@@ -473,8 +474,7 @@ def block2(casci, state, eris: dict, kernel: str, frozen: int = 0) -> dict:
     try:
         cls = {"sc": scnevpt2.WickSCNEVPT2, "pc": icnevpt2_full.WickICNEVPT2}[kernel]
         ic = cls(mc, frozen=f)
-        ic.verbose = 0
-        ic.canonicalized = True
+        ic.verbose, ic.canonicalized = 0, True
         ic.kernel()
     finally:
         eri_helper.init_eris = init_eris
