@@ -5,9 +5,10 @@
 //! outputs, then `fb_cc::eom::left::biorthonormalize`; the result kept in
 //! the `Output`.
 
+use fb_cc::ccsd::Vector;
 use fb_cc::ccsd::lambda::{gpu_of, gpu0_of};
 use fb_cc::eom::left::{self, Context, biorthonormalize, layout_of};
-use fb_cc::eom::solve::Options;
+use fb_cc::eom::solve::{Options, Roots};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::ForkStream;
@@ -78,28 +79,46 @@ pub(super) fn solve(
         work,
         ..
     } = out;
+    let right = left::Right {
+        omega: eom.omega(),
+        vectors: Vector {
+            singles: eom.r1(),
+            doubles: eom.r2(),
+        },
+    };
     *iterations = left::solve(
         &ctx,
         held,
         &rings,
-        (on, zero, solver),
-        work,
-        (core.h(), scf.c_device()),
-        diagonal,
-        (eom.omega(), eom.r1(), eom.r2()),
-        (omega, residuals),
-        (l1, l2),
+        left::Scratch {
+            on,
+            zero,
+            solver,
+            work,
+            diagonal,
+        },
+        left::Operands {
+            core_h: core.h(),
+            c_mo: scf.c_device(),
+            right,
+        },
+        Roots {
+            omega,
+            residuals,
+            vectors: Vector {
+                singles: &mut l1[..],
+                doubles: &mut l2[..],
+            },
+        },
         &Options {
             tolerance: options.tolerance,
             max_iterations: options.max_iterations,
         },
     )?;
-    biorthonormalize(
-        &cut,
-        (eom.omega(), 10.0 * options.tolerance),
-        (eom.r1(), eom.r2()),
-        (l1, l2),
-        overlaps,
-    )?;
+    let l = Vector {
+        singles: &mut l1[..],
+        doubles: &mut l2[..],
+    };
+    biorthonormalize(&cut, right, 10.0 * options.tolerance, l, overlaps)?;
     Ok(())
 }

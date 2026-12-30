@@ -49,7 +49,8 @@ use fb_core_gpu::{scope, turn_read};
 use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
 use fb_recipes::einsum::{Block, permute};
 
-use super::solve::{FLOOR, Options, differences};
+use super::solve::{FLOOR, Options, Roots, differences};
+use crate::ccsd::Vector;
 use crate::ccsd::iteration::{Cut, everywhere, home};
 use crate::ccsd::lambda::{self, Gpu0, Multipliers, OnGpu, Phases, Tenants, Work};
 
@@ -165,6 +166,42 @@ pub struct Solver<'l> {
     staging: PinnedScratch<'l, f64>,
 }
 
+/// The left solve's scratch, all of one [`layout_of`] at the context's cut
+/// and phases, and its host buffers.
+pub struct Scratch<'a, 'l> {
+    /// Every GPU's tenants of the Λ turn, gpu0 first.
+    pub on: Vec<OnGpu<'l>>,
+    /// gpu0's own tenants of the Λ turn.
+    pub zero: Gpu0<'l>,
+    /// The Davidson's tenants on gpu0.
+    pub solver: Solver<'l>,
+    /// The Λ turn's host buffers.
+    pub work: &'a mut Work,
+    /// Takes the preconditioner's d, `o² v² + o v`.
+    pub diagonal: &'a mut [f64],
+}
+
+/// The right solve's roots on the host, `roots` the length of `omega`.
+#[derive(Clone, Copy, Debug)]
+pub struct Right<'a> {
+    /// ω, ascending.
+    pub omega: &'a [f64],
+    /// The right vectors, the singles `roots × o × v` and the doubles
+    /// `roots × o × o × v × v`.
+    pub vectors: Vector<&'a [f64]>,
+}
+
+/// What the left solve reads: h's operands, each `n_mo × n_mo`
+/// column-major on gpu0, and the right solve's roots.
+pub struct Operands<'a, H, C> {
+    /// The core Hamiltonian.
+    pub core_h: &'a H,
+    /// The orbitals.
+    pub c_mo: &'a C,
+    /// The right roots, the solve's start and the ω its own are held to.
+    pub right: Right<'a>,
+}
+
 /// Holds a left sigma over every GPU at the amplitudes (the module doc, "The
 /// left sigma").
 ///
@@ -186,11 +223,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
     /// and phases, and gpu0's own `zero`, [`lambda::gpu0_of`]'s; `work`
     /// the Λ turn's host buffers ([`Work`]).
     #[must_use]
-    pub fn new(
-        ctx: &Context<'a>,
-        (on, zero): (Vec<OnGpu<'l>>, Gpu0<'l>),
-        work: &'a mut Work,
-    ) -> Self {
+    pub fn new(ctx: &Context<'a>, on: Vec<OnGpu<'l>>, zero: Gpu0<'l>, work: &'a mut Work) -> Self {
         Sigma {
             turn: lambda::Context {
                 cut: ctx.cut,
@@ -220,7 +253,8 @@ impl<'a, 'l> Sigma<'a, 'l> {
         &mut self,
         held: &mut Held<'_>,
         rings: &[&ForkStream],
-        (core_h, c_mo): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        core_h: &impl DeviceSlice<f64>,
+        c_mo: &impl DeviceSlice<f64>,
     ) -> Status {
         let stage = scope!("start");
         let mut gpus = held.all_gpus();
@@ -324,51 +358,58 @@ impl<'a, 'l> Sigma<'a, 'l> {
 /// Runs the left solve at `ctx` and returns its iterations.
 ///
 /// It is the left sigma's start, the Davidson over its turn from the right
-/// vectors, `right`'s `r1` (`roots × o × v`) and `r2` (`roots × o × o × v ×
-/// v`), and the Ritz vectors down into `l1` and `l2` in the same layouts, ω
-/// ascending into `omega` and each root's residual norm into `residuals`,
-/// `roots` their length; `diagonal` takes the preconditioner's d, `o² v² + o
-/// v`. `held` holds every GPU, `rings` their ring streams and `gpus` their
-/// tenants, gpu0 first, with gpu0's own `zero` and the Davidson's `solver`,
-/// all of one [`layout_of`] at `ctx`'s cut and phases; `work` the Λ turn's
-/// host buffers; `core_h` and `c_mo` as [`Sigma::start`] reads them.
+/// vectors, `from.right`'s, and the Ritz vectors down into `roots` in the
+/// same layouts. `held` holds every GPU and `rings` their ring streams, gpu0
+/// first; `from.core_h` and `from.c_mo` are as [`Sigma::start`] reads them.
 ///
 /// # Errors
 /// A phase's, a copy's or the solve's failure, its statuses among them (a
 /// complex pair, the kernel's flag, `MaxIterationsExceeded`); `Numerical`
-/// naming the root whose left ω is off its right one, `right`'s `omega`,
+/// naming the root whose left ω is off its right one, `from.right`'s,
 /// by more than `10 × options.tolerance`.
 #[debug_requires(!rings.is_empty(), "the solve runs on a device")]
-#[debug_requires(eq!(gpus.len(), rings.len()), "a GPU's tenants a GPU")]
+#[debug_requires(eq!(scratch.on.len(), rings.len()), "a GPU's tenants a GPU")]
 #[debug_requires(
-    eq!(diagonal.len(), ctx.cut.column())
-        && eq!(right.0.len(), omega.len())
-        && eq!(right.1.len(), omega.len() * ctx.cut.o * ctx.cut.v)
-        && eq!(right.2.len(), omega.len() * ctx.cut.l2())
-        && eq!(l1.len(), right.1.len())
-        && eq!(l2.len(), right.2.len()),
+    eq!(scratch.diagonal.len(), ctx.cut.column())
+        && eq!(from.right.omega.len(), roots.omega.len())
+        && eq!(from.right.vectors.singles.len(), roots.omega.len() * ctx.cut.o * ctx.cut.v)
+        && eq!(from.right.vectors.doubles.len(), roots.omega.len() * ctx.cut.l2())
+        && eq!(roots.vectors.singles.len(), from.right.vectors.singles.len())
+        && eq!(roots.vectors.doubles.len(), from.right.vectors.doubles.len()),
     "d is a vector's, ω, R1, R2, L1 and L2 a root's each"
-)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the solve's GPUs, tenants, host buffers, h's operands, start, results and stopping rule"
 )]
 pub fn solve(
     ctx: &Context<'_>,
     held: &mut Held<'_>,
     rings: &[&ForkStream],
-    (gpus, zero, solver): (Vec<OnGpu<'_>>, Gpu0<'_>, Solver<'_>),
-    work: &mut Work,
-    (core_h, c_mo): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-    diagonal: &mut [f64],
-    right: (&[f64], &[f64], &[f64]),
-    (omega, residuals): (&mut [f64], &mut [f64]),
-    (l1, l2): (&mut [f64], &mut [f64]),
+    scratch: Scratch<'_, '_>,
+    from: Operands<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+    roots: Roots<'_>,
     options: &Options,
 ) -> Result<usize> {
+    let Scratch {
+        on: gpus,
+        zero,
+        solver,
+        work,
+        diagonal,
+    } = scratch;
+    let (core_h, c_mo) = (from.core_h, from.c_mo);
+    let (right_omega, r1, r2) = (
+        from.right.omega,
+        from.right.vectors.singles,
+        from.right.vectors.doubles,
+    );
+    let Roots {
+        omega,
+        residuals,
+        vectors: Vector {
+            singles: l1,
+            doubles: l2,
+        },
+    } = roots;
     let cut = ctx.cut;
     let (n, ov, len2, roots) = (cut.column(), cut.o * cut.v, cut.l2(), omega.len());
-    let (right_omega, r1, r2) = right;
     differences(&cut, ctx.eps, diagonal);
     let Solver {
         davidson: mut solver,
@@ -383,8 +424,8 @@ pub fn solve(
     }
     let up = held.gpu(GPU0).stream().upload(&mut start, staging)?;
     let staging = turn_read!(up)?;
-    let mut sigma = Sigma::new(ctx, (gpus, zero), work);
-    sigma.start(held, rings, (core_h, c_mo))?;
+    let mut sigma = Sigma::new(ctx, gpus, zero, work);
+    sigma.start(held, rings, core_h, c_mo)?;
     let iterations = solver.solve_nonsymmetric(
         held,
         "eom_left",
@@ -477,8 +518,8 @@ fn subtract(x: &mut [f64], len: usize, step: Step) {
     }
 }
 
-/// Makes the left vectors `l1` and `l2` biorthonormal to the right ones `r1`
-/// and `r2` (`docs/eom_ccsd.md`, "The moments and the strength").
+/// Makes the left vectors `l` biorthonormal to the right ones, `right`'s
+/// (`docs/eom_ccsd.md`, "The moments and the strength").
 ///
 /// The vectors are each `roots × o × v` and `roots × o × o × v × v` at `cut`:
 /// over each degenerate group of roots, consecutive ω, ascending, each within
@@ -490,8 +531,9 @@ fn subtract(x: &mut [f64], len: usize, step: Step) {
 /// root.
 ///
 /// ```
+/// use fb_cc::ccsd::Vector;
 /// use fb_cc::ccsd::iteration::Cut;
-/// use fb_cc::eom::left::biorthonormalize;
+/// use fb_cc::eom::left::{Right, biorthonormalize};
 ///
 /// // One active occupied and two virtual orbitals: o v = 2, o² v² = 4.
 /// let cut = Cut::extents(4, (0, 1, 2)).unwrap();
@@ -499,9 +541,9 @@ fn subtract(x: &mut [f64], len: usize, step: Step) {
 /// let (mut l1, mut l2) = ([2.0, 1.0, 1.0, 4.0], [0.0; 8]);
 /// let mut overlaps = [0.0; 4];
 /// let omega = [0.3, 0.3];
-/// let largest =
-///     biorthonormalize(&cut, (&omega, 1e-8), (&r1, &r2), (&mut l1, &mut l2), &mut overlaps)
-///         .unwrap();
+/// let right = Right { omega: &omega, vectors: Vector { singles: &r1, doubles: &r2 } };
+/// let l = Vector { singles: &mut l1[..], doubles: &mut l2[..] };
+/// let largest = biorthonormalize(&cut, right, 1e-8, l, &mut overlaps).unwrap();
 /// assert!(largest < 1e-15);
 /// assert!((overlaps[0] - 1.0).abs() < 1e-15 && (overlaps[3] - 1.0).abs() < 1e-15);
 /// ```
@@ -512,20 +554,25 @@ fn subtract(x: &mut [f64], len: usize, step: Step) {
 /// under 1e-8 in magnitude: of unit vectors the reciprocal of a condition
 /// no residual of the solve's would survive.
 #[debug_requires(
-    eq!(r1.len(), omega.len() * cut.o * cut.v)
-        && eq!(r2.len(), omega.len() * cut.l2())
-        && eq!(l1.len(), r1.len())
-        && eq!(l2.len(), r2.len())
-        && eq!(overlaps.len(), omega.len() * omega.len()),
+    eq!(right.vectors.singles.len(), right.omega.len() * cut.o * cut.v)
+        && eq!(right.vectors.doubles.len(), right.omega.len() * cut.l2())
+        && eq!(l.singles.len(), right.vectors.singles.len())
+        && eq!(l.doubles.len(), right.vectors.doubles.len())
+        && eq!(overlaps.len(), right.omega.len() * right.omega.len()),
     "R1, R2, L1 and L2 a root's each, the overlaps roots × roots"
 )]
 pub fn biorthonormalize(
     cut: &Cut,
-    (omega, window): (&[f64], f64),
-    (r1, r2): (&[f64], &[f64]),
-    (l1, l2): (&mut [f64], &mut [f64]),
+    right: Right<'_>,
+    window: f64,
+    l: Vector<&mut [f64]>,
     overlaps: &mut [f64],
 ) -> Result<f64> {
+    let (omega, r1, r2) = (right.omega, right.vectors.singles, right.vectors.doubles);
+    let Vector {
+        singles: l1,
+        doubles: l2,
+    } = l;
     let (ov, len2, roots) = (cut.o * cut.v, cut.l2(), omega.len());
     let at = |j: usize, k: usize| j * roots + k;
     let mut first = 0;
@@ -626,14 +673,18 @@ mod tests {
         let mut l1 = [2.0, 0.5, 0.4, 1.0, 0.5, 0.7];
         let mut l2 = [0.1, 0.1, 0.1, 0.1, 0.0, 0.2, 0.2, 0.0, 0.1, 0.0, 0.0, 0.5];
         let mut overlaps = [0.0; 9];
-        let largest = biorthonormalize(
-            &c,
-            (&omega, 1e-8),
-            (&r1, &r2),
-            (&mut l1, &mut l2),
-            &mut overlaps,
-        )
-        .unwrap();
+        let right = Right {
+            omega: &omega,
+            vectors: Vector {
+                singles: &r1,
+                doubles: &r2,
+            },
+        };
+        let l = Vector {
+            singles: &mut l1[..],
+            doubles: &mut l2[..],
+        };
+        let largest = biorthonormalize(&c, right, 1e-8, l, &mut overlaps).unwrap();
         for k in 0..3 {
             assert!((overlaps[k * 3 + k] - 1.0).abs() < 1e-14, "{overlaps:?}");
         }
@@ -652,14 +703,18 @@ mod tests {
         let (r1, r2) = ([1.0, 0.0], [0.0; 4]);
         let (mut l1, mut l2) = ([0.0, 1.0], [0.0; 4]);
         let mut overlaps = [0.0; 1];
-        let error = biorthonormalize(
-            &c,
-            (&[0.3], 1e-8),
-            (&r1, &r2),
-            (&mut l1, &mut l2),
-            &mut overlaps,
-        )
-        .unwrap_err();
+        let right = Right {
+            omega: &[0.3],
+            vectors: Vector {
+                singles: &r1,
+                doubles: &r2,
+            },
+        };
+        let l = Vector {
+            singles: &mut l1[..],
+            doubles: &mut l2[..],
+        };
+        let error = biorthonormalize(&c, right, 1e-8, l, &mut overlaps).unwrap_err();
         assert!(error.message.contains("root 1"), "{}", error.message);
     }
 }

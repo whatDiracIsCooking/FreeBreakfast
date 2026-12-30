@@ -518,8 +518,8 @@ impl Step<Pair> for Left {
             t2: &f.t2,
         };
         let rings = rings_of(streams)?;
-        let mut sigma = left::Sigma::new(&ctx, (on, zero), &mut out.work);
-        sigma.start(held, &rings, (&core, &orbitals))?;
+        let mut sigma = left::Sigma::new(&ctx, on, zero, &mut out.work);
+        sigma.start(held, &rings, &core, &orbitals)?;
         sigma.apply(held, &rings, &x, &mut s)?;
         let host = held.gpu(0).stream().download(host, &s)?.sync()?;
         out.sigma = host[..n].to_vec();
