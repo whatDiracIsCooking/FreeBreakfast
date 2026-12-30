@@ -13,11 +13,20 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 
 use super::assembly::{Focks, Orbitals, assemble};
-use super::device::{Carry, fock_carry, host, pair_symmetrized, read};
-use super::{GPU0, Point, Rotation, Tenants};
+use super::device::{Carry, Extents, Walk, fock_carry, host, pair_symmetrized, read};
+use super::{GPU0, Point, Rotation, Shape, Tenants};
 #[cfg(doc)]
 use super::{Spans, Stacks, least};
 use crate::{OP_N, OP_T, as_i32, as_i64};
+
+/// The rotation's tenants of `rotation`, a layout's with
+/// [`Spans::with_rotation`](super::Spans::with_rotation).
+#[track_caller]
+fn laid_out<'r, 'a>(rotation: &'r mut Option<Rotation<'a>>) -> &'r mut Rotation<'a> {
+    rotation
+        .as_mut()
+        .expect("the spans were laid out with the rotation")
+}
 
 impl Tenants<'_> {
     /// F^\[x\] at the K-rotated densities for the nuclear coordinates of
@@ -88,9 +97,8 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's passes, the run, its integrals, the point and the rotation"
+        reason = "the manager's passes, the run, its integrals, the point and the rotation; its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the rotation, piece by piece")]
     #[track_caller]
     pub fn fock_rotated(
         &mut self,
@@ -106,50 +114,115 @@ impl Tenants<'_> {
     ) -> Status {
         let sh = self.shape;
         let (n, m, nc, a, q) = (sh.n, sh.m, sh.nc, sh.a, sh.q);
-        let (m2, a2, n2) = (m * m, a * a, n * n);
+        let (m2, a2) = (m * m, a * a);
         let w = 3 * atoms.len();
         let (ni, mi, ai, qi) = (as_i32(n)?, as_i32(m)?, as_i32(a)?, as_i32(q)?);
         let (a2i, qai, wmi) = (as_i32(a2)?, as_i32(q * a)?, as_i32(w * m2)?);
-        let c = point.c;
-        let c_act = part(&c, n * nc, n * a);
-        let (gamma, gamma2) = point.rdms;
-        let first = atoms.start;
-        let Tenants {
-            records,
-            ao: ao_dev,
-            stacks,
-            ax,
-            slab,
-            b,
-            y,
-            yx,
-            right,
-            half,
-            square,
-            h_up,
-            h_b,
-            h_down,
-            h_zero,
-            h_work,
-            rotation,
-            ..
-        } = self;
-        let Rotation {
-            c_rot,
-            factor,
-            stacks: [fil, fal],
-            act: al,
-            b: bt,
-            y: yt,
-            pair,
-            h_down: rot_down,
-        } = rotation
-            .as_mut()
-            .expect("the spans were laid out with the rotation");
-        let [hx, _, fi, fa, gc, _] = stacks;
+        // Spans without the rotation are refused before any device work.
+        laid_out(&mut self.rotation);
+        let extents = Extents {
+            ni,
+            mi,
+            ai,
+            qi,
+            a2i,
+            qai,
+            wmi,
+        };
+        let walk = Walk {
+            manager,
+            dims,
+            bases,
+            atoms,
+            m1,
+            point,
+            extents,
+        };
 
         // 1. h^x in the MO basis, F^I^x's start at it, ½ C_act γ and C̃ = C K.
         let stage = scope!("to MO");
+        self.rotated_to_mo(held, &walk, h_x, kappa)?;
+        stage.end([held.gpu(GPU0).stream()])?;
+
+        // 2. B over (C, C_act) and B̃ over (C, C̃_act), Y = B_aa Γ and
+        //    Ỹ = (B̃_aa + its pair's transpose) Γ: Γ is symmetric in a pair
+        //    only together with the other pair, so both of (vw)'s indices
+        //    rotate apart.
+        let stage = scope!("b");
+        self.rotated_b(held, &walk)?;
+        stage.end([held.gpu(GPU0).stream()])?;
+
+        // 3. F^I^x and F^A^x, as a run's, then each times K; on the active
+        //    density's walk the fitted derivative over (C, C_act): A^x =
+        //    B^xᵀ Y + Bᵀ Y^x, and A_L's `B^xᵀ Ỹ + B̃ᵀ Y^x`.
+        let stage = scope!("jk derivative");
+        self.core_jk_derivative(held, &walk)?;
+        self.rotated_jk_derivative(held, &walk)?;
+        self.times_kappa(held, &walk, kappa)?;
+        stage.end([held.gpu(GPU0).stream()])?;
+
+        // 4. G^x of the rotated densities onto them, each the symmetric
+        //    part of a non-symmetric pair `(X, X̃)`, X̃ = C̃'s columns of X,
+        //    as one two-factor walk at 2 k columns: `L = [P₊ P₋]` and
+        //    `R = [r₊ −r₋]`, `P± = X ± X̃`, `r± = P±` for the core's
+        //    `2 P Pᵀ` and `½ P± γ` for the active density's `P γ Pᵀ`, so
+        //    `2 L Rᵀ = D(P₊) − D(P₋)` is exactly twice the rotated density
+        //    and half its G^x is G^x of it, an identity of the bilinear
+        //    form and no difference quotient. The columns go in chunks of
+        //    at most n_ao, the manager's widest factor, each walk's G^x
+        //    added to the last's: one walk unless `2 k > n_ao`.
+        let stage = scope!("rotated jk derivative");
+        for (columns, k) in [(0, nc), (nc, a)] {
+            if k == 0 {
+                continue;
+            }
+            self.rotated_factors(held, &walk, columns, k)?;
+            self.rotated_walks(held, &walk, columns, k)?;
+        }
+        stage.end([held.gpu(GPU0).stream()])?;
+
+        // 5. The walk over (C, C̃_act): A_L's `B̃^xᵀ Y + Bᵀ Ỹ^x`.
+        let stage = scope!("b derivative");
+        self.rotated_b_derivative(held, &walk)?;
+        stage.end([held.gpu(GPU0).stream()])?;
+
+        // 6. Read back, then on the host F^[x] and
+        //    `assemble(F^I_L, F^A_L, A_L) + F^[x] Kᵀ`.
+        let stage = scope!("reads");
+        self.rotated_reads(held, &walk, kappa)?;
+        drop(stage);
+        let _assembly = scope!("assembly");
+        self.assemble_rotated(&walk, fock_rotated);
+        Ok(())
+    }
+
+    /// Writes h^x in the MO basis from the run's AO stack `h_x`, F^I^x's
+    /// start at it, ½ C_act γ and C̃ = C K.
+    fn rotated_to_mo(
+        &mut self,
+        held: &mut Held<'_>,
+        walk: &Walk<'_, '_>,
+        h_x: &[f64],
+        kappa: Part<'_, f64>,
+    ) -> Status {
+        let Shape { n, m, nc, a, .. } = self.shape;
+        let (m2, n2, w) = (m * m, n * n, 3 * walk.atoms.len());
+        let Extents {
+            ni, mi, ai, wmi, ..
+        } = walk.extents;
+        let (c, gamma) = (walk.point.c, walk.point.rdms.0);
+        let c_act = part(&c, n * nc, n * a);
+        let Tenants {
+            ao: ao_dev,
+            stacks,
+            right,
+            half,
+            h_up,
+            rotation,
+            ..
+        } = self;
+        let c_rot = &mut laid_out(rotation).c_rot;
+        let [hx, _, fi, ..] = stacks;
         {
             let gpu = held.gpu(GPU0);
             let mut up = crate::home(h_up, "uploads'");
@@ -189,14 +262,32 @@ impl Tenants<'_> {
                 OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &kappa, mi, 0.0, c_rot, ni,
             )?;
         }
+        Ok(())
+    }
 
-        stage.end([held.gpu(GPU0).stream()])?;
-
-        // 2. B over (C, C_act) and B̃ over (C, C̃_act), Y = B_aa Γ and
-        //    Ỹ = (B̃_aa + its pair's transpose) Γ: Γ is symmetric in a pair
-        //    only together with the other pair, so both of (vw)'s indices
-        //    rotate apart.
-        let stage = scope!("b");
+    /// Writes B over (C, C_act) and B̃ over (C, C̃_act), with Y = B_aa Γ and
+    /// Ỹ = (B̃_aa + its pair's transpose) Γ.
+    fn rotated_b(&mut self, held: &mut Held<'_>, walk: &Walk<'_, '_>) -> Status {
+        let Shape { n, m, nc, a, q, .. } = self.shape;
+        let a2 = a * a;
+        let Extents { qi, a2i, .. } = walk.extents;
+        let (manager, dims, bases) = (walk.manager, walk.dims, walk.bases);
+        let (c, gamma2) = (walk.point.c, walk.point.rdms.1);
+        let c_act = part(&c, n * nc, n * a);
+        let Tenants {
+            b,
+            y,
+            h_b,
+            rotation,
+            ..
+        } = self;
+        let Rotation {
+            c_rot,
+            b: bt,
+            y: yt,
+            pair,
+            ..
+        } = laid_out(rotation);
         let c_act_rot = part(c_rot, n * nc, n * a);
         for (rotated, right_factor, into, products) in
             [(false, c_act, &mut *b, &mut *y), (true, c_act_rot, bt, yt)]
@@ -224,37 +315,49 @@ impl Tenants<'_> {
                 OP_N, OP_N, qi, a2i, a2i, 1.0, &aa, qi, &gamma2, a2i, 0.0, products, qi,
             )?;
         }
+        Ok(())
+    }
 
-        stage.end([held.gpu(GPU0).stream()])?;
-
-        // 3. F^I^x and F^A^x, as a run's, then each times K; on the active
-        //    density's walk the fitted derivative over (C, C_act): A^x =
-        //    B^xᵀ Y + Bᵀ Y^x, and A_L's `B^xᵀ Ỹ + B̃ᵀ Y^x`.
-        let stage = scope!("jk derivative");
-        if nc > 0 {
-            manager.jk_derivative(
-                dims,
-                bases,
-                held,
-                records,
-                atoms.clone(),
-                (part(&c, 0, n * nc), None, nc),
-                m1,
-                atoms.len(),
-                fock_carry(
-                    Carry {
-                        c,
-                        n,
-                        m,
-                        first,
-                        square: &mut *square,
-                        half: &mut *half,
-                    },
-                    fi,
-                    1.0,
-                ),
-            )?;
-        }
+    /// Walks the derivative J/K of the active density onto F^A^x, as a run's.
+    ///
+    /// The fitted derivative over (C, C_act) is on its walk: A^x = B^xᵀ Y +
+    /// Bᵀ Y^x, and A_L's `B^xᵀ Ỹ + B̃ᵀ Y^x`.
+    fn rotated_jk_derivative(&mut self, held: &mut Held<'_>, walk: &Walk<'_, '_>) -> Status {
+        let Shape { n, m, nc, a, q, .. } = self.shape;
+        let (a2, w) = (a * a, 3 * walk.atoms.len());
+        let Extents {
+            mi,
+            ai,
+            qi,
+            a2i,
+            qai,
+            ..
+        } = walk.extents;
+        let (manager, dims, bases, m1) = (walk.manager, walk.dims, walk.bases, walk.m1);
+        let (atoms, first) = (&walk.atoms, walk.atoms.start);
+        let (c, gamma2) = (walk.point.c, walk.point.rdms.1);
+        let c_act = part(&c, n * nc, n * a);
+        let Tenants {
+            records,
+            stacks,
+            ax,
+            slab,
+            b,
+            y,
+            yx,
+            right,
+            half,
+            square,
+            rotation,
+            ..
+        } = self;
+        let Rotation {
+            act: al,
+            b: bt,
+            y: yt,
+            ..
+        } = laid_out(rotation);
+        let [_, _, _, fa, ..] = stacks;
         let block = q * m * a;
         manager.jk_derivative_and_transform(
             dims,
@@ -304,6 +407,25 @@ impl Tenants<'_> {
                 Ok(())
             },
         )?;
+        Ok(())
+    }
+
+    /// Writes F^I^x K and F^A^x K, the rotated stacks' start.
+    fn times_kappa(
+        &mut self,
+        held: &mut Held<'_>,
+        walk: &Walk<'_, '_>,
+        kappa: Part<'_, f64>,
+    ) -> Status {
+        let m = self.shape.m;
+        let (mi, w) = (walk.extents.mi, 3 * walk.atoms.len());
+        let Tenants {
+            stacks, rotation, ..
+        } = self;
+        let Rotation {
+            stacks: [fil, fal], ..
+        } = laid_out(rotation);
+        let [_, _, fi, fa, ..] = stacks;
         {
             let gpu = held.gpu(GPU0);
             let stride = as_i64(m * m)?;
@@ -329,115 +451,179 @@ impl Tenants<'_> {
                 )?;
             }
         }
+        Ok(())
+    }
 
-        stage.end([held.gpu(GPU0).stream()])?;
-
-        // 4. G^x of the rotated densities onto them, each the symmetric
-        //    part of a non-symmetric pair `(X, X̃)`, X̃ = C̃'s columns of X,
-        //    as one two-factor walk at 2 k columns: `L = [P₊ P₋]` and
-        //    `R = [r₊ −r₋]`, `P± = X ± X̃`, `r± = P±` for the core's
-        //    `2 P Pᵀ` and `½ P± γ` for the active density's `P γ Pᵀ`, so
-        //    `2 L Rᵀ = D(P₊) − D(P₋)` is exactly twice the rotated density
-        //    and half its G^x is G^x of it, an identity of the bilinear
-        //    form and no difference quotient. The columns go in chunks of
-        //    at most n_ao, the manager's widest factor, each walk's G^x
-        //    added to the last's: one walk unless `2 k > n_ao`.
-        let stage = scope!("rotated jk derivative");
-        for (columns, k, into) in [(0, nc, &mut *fil), (nc, a, &mut *fal)] {
-            if k == 0 {
-                continue;
-            }
-            let (x, x_rot) = (
-                part(&c, n * columns, n * k),
-                part(c_rot, n * columns, n * k),
-            );
-            let (nk, ki, active) = (n * k, as_i32(k)?, columns == nc);
-            let (mut lefts, mut rights) = split_at_mut(&mut *factor, 2 * nk);
-            {
-                let gpu = held.gpu(GPU0);
-                for (sign, side) in [(1.0, 0), (-1.0, 1)] {
-                    let mut p = part_mut(&mut lefts, side * nk, nk);
-                    gpu.geam(
-                        OP_N, OP_N, ni, ki, 1.0, &x, ni, sign, &x_rot, ni, &mut p, ni,
+    /// Writes the two factors `L = [P₊ P₋]` and `R = [r₊ −r₋]` of the rotated
+    /// density of the `k` columns from `columns`.
+    ///
+    /// The core's where `columns` is 0, the active density's at n_core.
+    fn rotated_factors(
+        &mut self,
+        held: &mut Held<'_>,
+        walk: &Walk<'_, '_>,
+        columns: usize,
+        k: usize,
+    ) -> Status {
+        let Shape { n, nc, .. } = self.shape;
+        let Extents { ni, ai, .. } = walk.extents;
+        let (c, gamma) = (walk.point.c, walk.point.rdms.0);
+        let Rotation { c_rot, factor, .. } = laid_out(&mut self.rotation);
+        let (x, x_rot) = (
+            part(&c, n * columns, n * k),
+            part(c_rot, n * columns, n * k),
+        );
+        let (nk, ki, active) = (n * k, as_i32(k)?, columns == nc);
+        let (mut lefts, mut rights) = split_at_mut(&mut *factor, 2 * nk);
+        {
+            let gpu = held.gpu(GPU0);
+            for (sign, side) in [(1.0, 0), (-1.0, 1)] {
+                let mut p = part_mut(&mut lefts, side * nk, nk);
+                gpu.geam(
+                    OP_N, OP_N, ni, ki, 1.0, &x, ni, sign, &x_rot, ni, &mut p, ni,
+                )?;
+                let mut r = part_mut(&mut rights, side * nk, nk);
+                if active {
+                    gpu.gemm(
+                        OP_N,
+                        OP_N,
+                        ni,
+                        ai,
+                        ai,
+                        0.5 * sign,
+                        &part(&lefts, side * nk, nk),
+                        ni,
+                        &gamma,
+                        ai,
+                        0.0,
+                        &mut r,
+                        ni,
                     )?;
-                    let mut r = part_mut(&mut rights, side * nk, nk);
-                    if active {
-                        gpu.gemm(
-                            OP_N,
-                            OP_N,
-                            ni,
-                            ai,
-                            ai,
-                            0.5 * sign,
-                            &part(&lefts, side * nk, nk),
-                            ni,
-                            &gamma,
-                            ai,
-                            0.0,
-                            &mut r,
-                            ni,
-                        )?;
-                    } else {
-                        gpu.geam(
-                            OP_N, OP_N, ni, ki, sign, &x, ni, 1.0, &x_rot, ni, &mut r, ni,
-                        )?;
-                    }
+                } else {
+                    gpu.geam(
+                        OP_N, OP_N, ni, ki, sign, &x, ni, 1.0, &x_rot, ni, &mut r, ni,
+                    )?;
                 }
             }
-            for (i, start) in (0..2 * k).step_by(n).enumerate() {
-                let cols = start..(start + n).min(2 * k);
-                let beta = if i == 0 { 0.0 } else { 1.0 };
-                manager.jk_derivative(
-                    dims,
-                    bases,
-                    held,
-                    records,
-                    atoms.clone(),
-                    (
-                        part(&lefts, n * cols.start, n * cols.len()),
-                        Some(part(&rights, n * cols.start, n * cols.len())),
-                        cols.len(),
-                    ),
-                    m1,
-                    atoms.len(),
-                    fock_carry(
-                        Carry {
-                            c,
-                            n,
-                            m,
-                            first,
-                            square: &mut *square,
-                            half: &mut *half,
-                        },
-                        gc,
-                        beta,
-                    ),
-                )?;
-            }
-            let gpu = held.gpu(GPU0);
-            let whole = w * m2;
-            gpu.geam(
-                OP_N,
-                OP_N,
-                wmi,
-                1,
-                1.0,
-                &part(into, 0, whole),
-                wmi,
-                0.5,
-                &part(gc, 0, whole),
-                wmi,
-                &mut part_mut(hx, 0, whole),
-                wmi,
-            )?;
-            gpu.stream()
-                .copy_device(&mut part_mut(into, 0, whole), &part(hx, 0, whole))?;
         }
+        Ok(())
+    }
 
-        stage.end([held.gpu(GPU0).stream()])?;
+    /// Walks G^x of the rotated density of the `k` columns from `columns` and
+    /// adds half of it onto their rotated stack.
+    ///
+    /// The columns go in chunks of at most n_ao, each walk's G^x added to the last's.
+    fn rotated_walks(
+        &mut self,
+        held: &mut Held<'_>,
+        walk: &Walk<'_, '_>,
+        columns: usize,
+        k: usize,
+    ) -> Status {
+        let Shape { n, m, nc, .. } = self.shape;
+        let (m2, w, nk, active) = (m * m, 3 * walk.atoms.len(), n * k, columns == nc);
+        let wmi = walk.extents.wmi;
+        let (manager, dims, bases, m1) = (walk.manager, walk.dims, walk.bases, walk.m1);
+        let (atoms, first) = (&walk.atoms, walk.atoms.start);
+        let c = walk.point.c;
+        let Tenants {
+            records,
+            stacks,
+            half,
+            square,
+            rotation,
+            ..
+        } = self;
+        let Rotation {
+            factor,
+            stacks: [fil, fal],
+            ..
+        } = laid_out(rotation);
+        let into = if active { fal } else { fil };
+        let (lefts, rights) = split_at_mut(&mut *factor, 2 * nk);
+        let [hx, _, _, _, gc, _] = stacks;
+        for (i, start) in (0..2 * k).step_by(n).enumerate() {
+            let cols = start..(start + n).min(2 * k);
+            let beta = if i == 0 { 0.0 } else { 1.0 };
+            manager.jk_derivative(
+                dims,
+                bases,
+                held,
+                records,
+                atoms.clone(),
+                (
+                    part(&lefts, n * cols.start, n * cols.len()),
+                    Some(part(&rights, n * cols.start, n * cols.len())),
+                    cols.len(),
+                ),
+                m1,
+                atoms.len(),
+                fock_carry(
+                    Carry {
+                        c,
+                        n,
+                        m,
+                        first,
+                        square: &mut *square,
+                        half: &mut *half,
+                    },
+                    gc,
+                    beta,
+                ),
+            )?;
+        }
+        let gpu = held.gpu(GPU0);
+        let whole = w * m2;
+        gpu.geam(
+            OP_N,
+            OP_N,
+            wmi,
+            1,
+            1.0,
+            &part(into, 0, whole),
+            wmi,
+            0.5,
+            &part(gc, 0, whole),
+            wmi,
+            &mut part_mut(hx, 0, whole),
+            wmi,
+        )?;
+        gpu.stream()
+            .copy_device(&mut part_mut(into, 0, whole), &part(hx, 0, whole))?;
+        Ok(())
+    }
 
-        // 5. The walk over (C, C̃_act): A_L's `B̃^xᵀ Y + Bᵀ Ỹ^x`.
-        let stage = scope!("b derivative");
+    /// Walks the fitted derivative over (C, C̃_act): A_L's `B̃^xᵀ Y + Bᵀ Ỹ^x`.
+    fn rotated_b_derivative(&mut self, held: &mut Held<'_>, walk: &Walk<'_, '_>) -> Status {
+        let Shape { n, m, nc, a, q, .. } = self.shape;
+        let (a2, w, block) = (a * a, 3 * walk.atoms.len(), q * m * a);
+        let Extents {
+            mi,
+            ai,
+            qi,
+            a2i,
+            qai,
+            ..
+        } = walk.extents;
+        let (manager, dims, bases, m1) = (walk.manager, walk.dims, walk.bases, walk.m1);
+        let (atoms, first) = (&walk.atoms, walk.atoms.start);
+        let (c, gamma2) = (walk.point.c, walk.point.rdms.1);
+        let Tenants {
+            records,
+            slab,
+            b,
+            y,
+            yx,
+            rotation,
+            ..
+        } = self;
+        let Rotation {
+            c_rot,
+            act: al,
+            pair,
+            ..
+        } = laid_out(rotation);
+        let c_act_rot = part(c_rot, n * nc, n * a);
         manager.transform_derivative(
             dims,
             bases,
@@ -468,12 +654,34 @@ impl Tenants<'_> {
                 Ok(())
             },
         )?;
+        Ok(())
+    }
 
-        stage.end([held.gpu(GPU0).stream()])?;
-
-        // 6. Read back, then on the host F^[x] and
-        //    `assemble(F^I_L, F^A_L, A_L) + F^[x] Kᵀ`.
-        let stage = scope!("reads");
+    /// Reads back the run's stacks and their rotated ones, K and γ.
+    fn rotated_reads(
+        &mut self,
+        held: &mut Held<'_>,
+        walk: &Walk<'_, '_>,
+        kappa: Part<'_, f64>,
+    ) -> Status {
+        let Shape { m, a, .. } = self.shape;
+        let (m2, a2, w) = (m * m, a * a, 3 * walk.atoms.len());
+        let gamma = walk.point.rdms.0;
+        let Tenants {
+            stacks,
+            ax,
+            h_down,
+            h_zero,
+            rotation,
+            ..
+        } = self;
+        let Rotation {
+            stacks: [fil, fal],
+            act: al,
+            h_down: rot_down,
+            ..
+        } = laid_out(rotation);
+        let [_, _, fi, fa, ..] = stacks;
         let gpu = held.gpu(GPU0);
         let [_, _, e_fi, e_fa, _, _, e_ax, _] = h_down;
         let [e_fil, e_fal, e_al, e_k] = rot_down;
@@ -490,13 +698,30 @@ impl Tenants<'_> {
         let [e_gamma, _, _] = h_zero;
         read(gpu, e_k, &kappa, m2)?;
         read(gpu, e_gamma, &gamma, a2)?;
-        drop(stage);
-        let _assembly = scope!("assembly");
+        Ok(())
+    }
+
+    /// Assembles each coordinate's `assemble(F^I_L, F^A_L, A_L) + F^[x] Kᵀ`
+    /// on the host into `fock_rotated`.
+    fn assemble_rotated(&mut self, walk: &Walk<'_, '_>, fock_rotated: &mut [f64]) {
+        let Shape { m, nc, a, .. } = self.shape;
+        let (m2, a2, w) = (m * m, a * a, 3 * walk.atoms.len());
+        let orbitals = Orbitals { m, nc, a };
+        let Tenants {
+            h_down,
+            h_zero,
+            h_work,
+            rotation,
+            ..
+        } = self;
+        let rot_down = &laid_out(rotation).h_down;
+        let [_, _, e_fi, e_fa, _, _, e_ax, _] = h_down;
+        let [e_fil, e_fal, e_al, e_k] = rot_down;
+        let [e_gamma, _, _] = h_zero;
         let (d_fi, d_fa, d_ax) = (host(e_fi), host(e_fa), host(e_ax));
         let (d_fil, d_fal, d_al) = (host(e_fil), host(e_fal), host(e_al));
         let (k, g1) = (host(e_k), host(e_gamma));
         let (g1, f_x) = (&g1[..a2], &mut h_work[..m2]);
-        let orbitals = Orbitals { m, nc, a };
         for x in 0..w {
             let (sq, ma) = (x * m2..(x + 1) * m2, x * m * a..(x + 1) * m * a);
             let from = Focks {
@@ -518,6 +743,5 @@ impl Tenants<'_> {
                 }
             }
         }
-        Ok(())
     }
 }
