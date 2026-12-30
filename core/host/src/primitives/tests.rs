@@ -1,3 +1,5 @@
+#![expect(clippy::float_cmp, reason = "a test module")]
+
 use super::{binomial, double_factorial_odd, factorial};
 
 // `core_vocabulary_host.cpp`'s static_asserts, still checked at compile

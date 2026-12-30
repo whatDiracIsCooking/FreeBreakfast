@@ -74,10 +74,13 @@ impl BasisStamp {
     /// its element's shells at its position: `place(stamp, molecule)`.
     ///
     /// The AO layout follows atom order, then the stamp's shell order, and
-    /// the basis records that grouping and the stamp's name. An atom whose
-    /// element the stamp lacks is an [`fb_core::error_handling::ErrorKind::InvalidConfig`]
-    /// error naming its Z: a basis that cannot cover the molecule is not a
-    /// silently smaller basis.
+    /// the basis records that grouping and the stamp's name.
+    ///
+    /// # Errors
+    /// An atom whose element the stamp lacks is an
+    /// [`fb_core::error_handling::ErrorKind::InvalidConfig`] error naming
+    /// its Z: a basis that cannot cover the molecule is not a silently
+    /// smaller basis.
     pub fn place(&self, molecule: &Molecule) -> Result<BasisSet> {
         let mut shells = Vec::new();
         let mut atom_shell_offsets = Vec::with_capacity(molecule.atoms().len() + 1);

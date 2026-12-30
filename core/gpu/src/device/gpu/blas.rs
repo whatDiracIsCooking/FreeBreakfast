@@ -455,6 +455,9 @@ impl GpuResources {
     /// driver of `fb-recipes` solves and updates (its `trsm`), which no two
     /// slices can name apart.
     ///
+    /// # Errors
+    /// The library's refusal.
+    ///
     /// # Safety
     /// Each pointer is device memory of this GPU covering its operand at
     /// its leading dimension until the work enqueued here finishes, and no
@@ -921,6 +924,9 @@ impl GpuResources {
     /// math mode, so C's other triangle is neither read nor written: the
     /// Cholesky's trailing update, whose strict upper triangle is not the
     /// caller's to lose.
+    ///
+    /// # Errors
+    /// The library's refusal.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn native_syrk<T: Blas>(

@@ -1,6 +1,7 @@
 //! The module's tests: the copies and the event on a card (tier 4), and the
 //! cuts' contracts on the host.
 
+#![expect(clippy::let_underscore_must_use, reason = "a test module")]
 #![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,

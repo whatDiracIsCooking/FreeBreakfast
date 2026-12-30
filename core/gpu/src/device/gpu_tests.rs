@@ -3,6 +3,7 @@
 //! nothing enqueued, and the symmetric products and the fp64 emulation
 //! against host references; and [`blas_extent`]'s bound, on the host.
 
+#![expect(clippy::let_underscore_must_use, reason = "a test module")]
 #![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,

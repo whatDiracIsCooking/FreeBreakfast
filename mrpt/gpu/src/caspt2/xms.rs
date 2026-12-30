@@ -644,6 +644,7 @@ pub fn effective_hamiltonian(
 }
 
 #[cfg(test)]
+#[expect(clippy::float_cmp, reason = "a test module")]
 mod tests {
     use fb_core::error_handling::ErrorKind;
 

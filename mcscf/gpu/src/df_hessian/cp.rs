@@ -503,6 +503,7 @@ pub(crate) struct Cubic<'s> {
     clippy::too_many_lines,
     reason = "the point's pieces, the solve, then a state average's root's terms"
 )]
+#[expect(clippy::float_cmp, reason = "a one-hot weight is the literal 1.0")]
 pub(crate) fn cp_pass(
     x: CpInputs<'_>,
     held: &mut Held<'_>,

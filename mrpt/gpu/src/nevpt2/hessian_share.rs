@@ -122,6 +122,10 @@ pub fn mixture(rho: &[f64]) -> Status {
 ///
 /// # Panics
 /// If a piece is not `n × n`.
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "a piece of another size is the closure's bug, named under Panics, and no outcome"
+)]
 pub fn coupling(
     rho: &[f64],
     n: usize,

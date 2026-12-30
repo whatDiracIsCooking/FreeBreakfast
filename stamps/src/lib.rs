@@ -132,7 +132,10 @@ pub type SadStampLookup = fn(basis: &str, z: i32) -> Option<Vec<f64>>;
 /// when `basis` is named; `None`, or an unnamed basis, computes every one.
 ///
 /// Returns `n × n`, `n = basis.nao_sphe()`, flat column-major, element
-/// `(i, j)` at `i + j n`. The first failing atom's error otherwise:
+/// `(i, j)` at `i + j n`.
+///
+/// # Errors
+/// The first failing atom's:
 ///
 /// - `InvalidConfig` if `basis.natoms()` differs from the atom count,
 ///   including a basis built from a bare shell list, which carries no

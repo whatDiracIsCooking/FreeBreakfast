@@ -1218,6 +1218,10 @@ fn s1_of(
     reason = "the blocks, the pairs, h, T, the batch and floor, the four tenants and the result"
 )]
 #[track_caller]
+#[expect(
+    clippy::float_cmp,
+    reason = "an h that is not symmetric to the bit is refused"
+)]
 pub fn uniform_pt2_transition_density<H, I>(
     gpu: &GpuResources,
     counts: &Counts,

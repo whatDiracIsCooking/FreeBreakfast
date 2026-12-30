@@ -222,6 +222,10 @@ impl Logger {
             level,
             colour: *colour,
         };
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed write of a log line has nowhere to be reported"
+        )]
         let _ = put(
             stdout,
             level,
@@ -232,6 +236,10 @@ impl Logger {
                 level,
                 colour: false,
             };
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a failed write of a log line has nowhere to be reported"
+            )]
             let _ = put(
                 f,
                 level,
@@ -269,14 +277,26 @@ impl Writing {
 impl Drop for Writing {
     fn drop(&mut self) {
         // A thread being torn down has no flag left to clear.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a thread being torn down has no flag left to clear"
+        )]
         let _ = WRITING.try_with(|w| w.set(false));
     }
 }
 
 impl Sinks {
     fn flush(&mut self) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a failed flush of a log sink has nowhere to be reported"
+        )]
         let _ = self.stdout.flush();
         if let Some((_, f)) = &mut self.file {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a failed flush of a log sink has nowhere to be reported"
+            )]
             let _ = f.flush();
         }
     }
@@ -376,6 +396,10 @@ fn installed() -> &'static Logger {
 /// On either path, when a [`check`] macro failed on this thread, the line
 /// ends with its operands, ` [text = value, ...]`, and the slot they were in
 /// is cleared, so the next panic carries only its own.
+#[expect(
+    clippy::print_stderr,
+    reason = "the panic hook's line reaches stderr whatever the logger's level"
+)]
 fn panic_hook(info: &PanicHookInfo<'_>) {
     let message = info.payload_as_str().unwrap_or("Box<dyn Any>");
     let values = check::take().map(|v| format!(" [{v}]")).unwrap_or_default();
@@ -455,8 +479,11 @@ pub fn log_at(level: LogLevel, location: &Location<'_>, args: fmt::Arguments<'_>
 /// and its directory created, as spdlog's `basic_file_sink_mt` does.
 ///
 /// One file sink per process: a second call with another path warns, at the
-/// caller, and is ignored; one with the same path does nothing. The C++ one
-/// throws if the file cannot be opened; this returns that failure.
+/// caller, and is ignored; one with the same path does nothing.
+///
+/// # Errors
+/// The failure to create the file's directory or to open the file, which
+/// the C++ one throws.
 #[track_caller]
 pub fn add_file_sink(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();

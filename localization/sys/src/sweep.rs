@@ -133,6 +133,10 @@ where
     "pm_populations: pops holds n_atoms × n_occ²"
 )]
 #[track_caller]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "the offsets' order is a safety check that needs a loop, named under Panics"
+)]
 pub fn pm_populations<'s, H>(
     stream: &'s Stream,
     n_occ: usize,

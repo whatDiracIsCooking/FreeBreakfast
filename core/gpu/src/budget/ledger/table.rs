@@ -60,6 +60,11 @@ impl Ledger {
         clippy::too_many_lines,
         reason = "one text, its sections in the order they print, over columns every section shares"
     )]
+    #[expect(
+        clippy::let_underscore_must_use,
+        clippy::use_debug,
+        reason = "a write to a String cannot fail; a rank's name is its Debug form"
+    )]
     pub fn table(&self) -> String {
         let n = self.gpus();
         let mut columns: Vec<(String, Column)> = Vec::new();

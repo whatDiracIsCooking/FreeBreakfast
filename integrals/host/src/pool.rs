@@ -92,6 +92,10 @@ impl Drop for HostPool {
         for worker in self.workers.drain(..) {
             // A worker ends by returning from `run`; a panic in a task was
             // already re-raised by the `install` that ran it.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a task's panic was re-raised by the install that ran it, and a drop raises none"
+            )]
             let _ = worker.join();
         }
     }

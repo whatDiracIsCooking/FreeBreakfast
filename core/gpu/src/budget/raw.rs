@@ -291,6 +291,10 @@ pub(crate) mod live {
             let mut err = std::io::stderr().lock();
             for (device, bytes) in leaks {
                 // A closed stderr leaves the status to say it.
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "a closed stderr leaves the exit status to say it"
+                )]
                 let _ = writeln!(
                     err,
                     "leak: device {device} holds {bytes} budget bytes at exit"

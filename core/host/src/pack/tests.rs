@@ -2,6 +2,8 @@
 //! `experimental/dag_transitive_closure/model.py`; its random DAGs are
 //! `tests/pack_properties.rs`'s.
 
+#![expect(clippy::let_underscore_must_use, reason = "a test module")]
+
 use super::{Region, closure, lower_bound, pack};
 
 const MIB: u64 = 1 << 20;

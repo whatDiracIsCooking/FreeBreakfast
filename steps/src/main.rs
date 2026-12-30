@@ -84,6 +84,11 @@ fn args() -> Option<Args> {
 const USAGE: &str = "usage: fbf <config.toml> [--budget-only]";
 
 /// The run of the command line's config, its record and products written.
+#[expect(
+    clippy::print_stdout,
+    clippy::use_debug,
+    reason = "the binary's own summary on stdout, a Duration printed by its only form"
+)]
 fn go() -> Status {
     let args = args().ok_or_else(|| Error::config(USAGE))?;
     let config = Config::read(Path::new(&args.path))?;
@@ -151,6 +156,7 @@ fn go() -> Status {
     Ok(())
 }
 
+#[expect(clippy::print_stdout, reason = "the binary's own summary on stdout")]
 fn main() -> ExitCode {
     // The logger and its panic hook: a panic is a critical line before the
     // release abort.

@@ -27,7 +27,7 @@ is how the code reads.
 | --- | --- | --- | --- |
 | Layout | `cargo fmt --check` | [`rustfmt.toml`](../rustfmt.toml) | commit hook, CI `lint` |
 | clippy's default groups, every warning an error | `cargo clippy -D warnings` over every member (`devtools/test.py cargo-lint`) | [`clippy.toml`](../clippy.toml), and a method crate's own beside its manifest | CI `lint` |
-| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason`, `too_many_lines`, `cast_possible_truncation`, `cast_possible_wrap`, `cast_sign_loss`, `too_long_first_doc_paragraph` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
+| `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason`, `too_many_lines`, `cast_possible_truncation`, `cast_possible_wrap`, `cast_sign_loss`, `too_long_first_doc_paragraph`, `unwrap_used`, `print_stdout`, `print_stderr`, `dbg_macro`, `use_debug`, `float_cmp`, `panic_in_result_fn`, `missing_errors_doc`, `let_underscore_must_use`, `todo`, `unimplemented` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
 | The lints whose fix is mechanical ([the list](#lints-whose-fix-is-mechanical)) | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
 | No broken intra-doc link, no rustdoc warning | `cargo doc` under `RUSTDOCFLAGS=-D warnings` | none | CI `link-free` |
 | A contract is written once, as a contract, its condition in the value checks | `doc_check/tests/contracts.rs`, `doc_check/tests/test_contracts.rs` | the scans' own lists | CI `link-free` |
@@ -36,7 +36,7 @@ is how the code reads.
 | A function's shape past the limits is only what each member holds today | `doc_check/tests/shape_ceilings.rs` | its `CEILINGS` | CI `link-free` |
 | No history in a comment, in any language here ([`documentation.md`](documentation.md), "What a comment and a page hold") | `doc_check/tests/doc_history.rs` | its `EXEMPT` | CI `link-free` |
 | What `core/` holds is not copied outside it, and a helper is written once | `doc_check/tests/absorbed_copies.rs`, `doc_check/tests/copied_helpers.rs` | the scans' own lists | CI `link-free` |
-| The clippy bans are configured, each crate's list a superset of the workspace's; no crate suppresses the cast lints but those not yet converted | `doc_check/tests/lint_config.rs` | [`clippy.toml`](../clippy.toml) | CI `link-free` |
+| The clippy bans are configured, each crate's list a superset of the workspace's; no crate suppresses the cast lints but those not yet converted; every `clippy.toml` sets the four `-in-tests` keys, and only test code suppresses a non-test lint widely | `doc_check/tests/lint_config.rs` | [`clippy.toml`](../clippy.toml) | CI `link-free` |
 | A file's `//!` header is at most 60 lines, and the members not yet under `too_long_first_doc_paragraph` are listed | `doc_check/tests/doc_header.rs`, `doc_check/tests/lint_config.rs` | the scans' own lists | CI `link-free` |
 
 `cargo fmt --check` is checked, never applied, as the other formatters are
@@ -229,6 +229,49 @@ let (ni, mi) = (n as i32, m as i32);
 Test code casts freely: its sizes are literals, so a test binary's root and
 a `#[cfg(test)]` module carry one `#[expect]` of the lints that fire in
 them.
+
+### What non-test code never does
+
+**Outside tests, each of these is refused by a lint, and a site that
+keeps one says why in an `#[expect]`.**
+
+- **No `unwrap`** (`unwrap_used`). A failure that can happen is the
+  function's error; one that cannot is an `expect` whose message says why
+  not. `link_kernel_lib` in `kernel_lib.rs`:
+
+  ```rust
+  .expect("capi_dir() is four directories below the build directory");
+  ```
+
+- **A library prints nothing** (`print_stdout`, `print_stderr`,
+  `dbg_macro`): a line is the logger's, a value is returned. A binary's own
+  stdout stays, under an `#[expect]` on the function that writes it.
+- **No value is printed by its `Debug` form** (`use_debug`) but one whose
+  only form it is, a `Duration` or a name written as a Rust literal.
+- **A float is not compared with `==`** (`float_cmp`): the comparison is a
+  named tolerance, or `to_bits` equality, or it stands under an `#[expect]`
+  whose reason says which exact value is meant, a literal 1.0 or a number
+  copied bit for bit.
+- **A function that returns a `Result` does not panic on an outcome**
+  (`panic_in_result_fn`): a failure of the run is an error. A body
+  `assert!` that [`testing.md`](testing.md), "Contracts are part of the
+  spec", leaves in place, on state the body produces or a caller's bug
+  named under `# Panics`, stands under an `#[expect]` saying which.
+- **A public function that returns a `Result` names its errors under
+  `# Errors`** (`missing_errors_doc`).
+- **No must-use value is dropped by `let _`** unsaid
+  (`let_underscore_must_use`): the `#[expect]` on the statement says why
+  the result has nowhere to go.
+- **No placeholder** (`todo`, `unimplemented`).
+
+Test code is left out. [`clippy.toml`](../clippy.toml), and each member's
+own, set `allow-unwrap-in-tests`, `allow-print-in-tests`,
+`allow-dbg-in-tests` and `allow-panic-in-tests`, which cover a `#[test]`
+and a `#[cfg(test)]` module. A test binary's helpers they do not reach, so
+its root carries one `#![expect]` of the lints that fire in it, with the
+reason `a test binary`, and a test module one for the lints no key covers.
+`doc_check/tests/lint_config.rs` holds the keys and that nothing else
+suppresses one of the lints over a crate or module.
 
 ### Tolerances
 

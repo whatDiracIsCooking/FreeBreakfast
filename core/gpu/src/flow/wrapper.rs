@@ -231,6 +231,10 @@ pub(crate) fn acquire<'a, B: Bus>(
     {
         // A fill already enqueued is finished before the locks go: the
         // next holder of a manager's lock may share these bytes.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the fill's error is the one returned; a failed release adds nothing to it"
+        )]
         let _ = release(streams, held);
         return Err(e);
     }

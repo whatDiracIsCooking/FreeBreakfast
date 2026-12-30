@@ -304,6 +304,7 @@ fn write_text(path: &Path, text: &str) -> Status {
 }
 
 #[cfg(test)]
+#[expect(clippy::let_underscore_must_use, reason = "a test module")]
 mod tests {
     use super::write_json;
     use serde_json::json;

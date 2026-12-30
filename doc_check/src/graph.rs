@@ -224,7 +224,8 @@ pub fn read_sources(g: &Graph) -> Vec<Sources> {
                     let rel = p.strip_prefix(&root).unwrap_or(p);
                     (
                         rel.to_string_lossy().into_owned(),
-                        std::fs::read_to_string(p).unwrap(),
+                        std::fs::read_to_string(p)
+                            .unwrap_or_else(|e| panic!("{}: {e}", p.display())),
                     )
                 })
                 .collect();

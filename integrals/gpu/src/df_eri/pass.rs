@@ -835,6 +835,7 @@ fn contract32(
 mod tests {
     //! A pass's gather over squares full of NaN (tier 4): its tables stand
     //! on every element, so no zero goes before it.
+    #![expect(clippy::float_cmp, reason = "a test module")]
     #![expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
     #![expect(
         clippy::disallowed_methods,

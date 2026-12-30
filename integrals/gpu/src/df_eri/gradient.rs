@@ -564,6 +564,10 @@ impl<'s> StoreOnGpu<'s> {
     ///
     /// # Panics
     /// If the tenants were carved at another count of Coulomb pairs.
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "scratch carved at another count is a caller's bug, named under Panics, and no outcome of the pass"
+    )]
     fn prepare(&mut self, gpu: &GpuResources, coulomb: &[CoulombPair<'_>], q: usize) -> Status {
         let h_d = self
             .h_d

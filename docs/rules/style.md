@@ -47,6 +47,18 @@ half's table.
 | A value is passed on, not rebuilt from its own fields | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `unnecessary_struct_initialization` |
 | A name in scope is written without its path | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `unused_qualifications` |
 | An `impl` names its own type `Self` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `use_self` |
+| Non-test code has no `unwrap`: a failure that can happen is an error, one that cannot an `expect` saying why | [`style.md`](../style.md), "What non-test code never does" | lint `unwrap_used` |
+| A library prints nothing to stdout; a binary's own output is under an `#[expect]` | [`style.md`](../style.md), "What non-test code never does" | lint `print_stdout` |
+| A library prints nothing to stderr | [`style.md`](../style.md), "What non-test code never does" | lint `print_stderr` |
+| No `dbg!` is left in non-test code | [`style.md`](../style.md), "What non-test code never does" | lint `dbg_macro` |
+| No value is printed by its `Debug` form but one whose only form it is, under an `#[expect]` | [`style.md`](../style.md), "What non-test code never does" | lint `use_debug` |
+| A float is not compared with `==` but under an `#[expect]` whose reason says which exact value is meant | [`style.md`](../style.md), "What non-test code never does" | lint `float_cmp` |
+| A function that returns a `Result` does not panic on an outcome; a body `assert!` the contracts' rules leave is under an `#[expect]` | [`style.md`](../style.md), "What non-test code never does" | lint `panic_in_result_fn` |
+| A public function that returns a `Result` names its errors under `# Errors` | [`style.md`](../style.md), "What non-test code never does" | lint `missing_errors_doc` |
+| No must-use value is dropped by `let _` but under an `#[expect]` saying why | [`style.md`](../style.md), "What non-test code never does" | lint `let_underscore_must_use` |
+| No `todo!` is left | [`style.md`](../style.md), "What non-test code never does" | lint `todo` |
+| No `unimplemented!` is left | [`style.md`](../style.md), "What non-test code never does" | lint `unimplemented` |
+| Every `clippy.toml` sets the four `-in-tests` keys, and outside test code nothing suppresses a non-test lint over a crate or module but the listed test support | [`style.md`](../style.md), "What non-test code never does" | `doc_check/tests/lint_config.rs::the_non_test_lints_are_denied_and_test_code_alone_is_left_out`; `doc_check/tests/lint_config.rs::a_clippy_toml_without_a_test_key_and_an_unlisted_expect_are_found` |
 
 ## Kernel sources
 

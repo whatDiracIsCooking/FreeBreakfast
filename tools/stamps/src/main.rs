@@ -123,6 +123,10 @@ fn compute(jobs: &[Job]) {
                 while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let start = Instant::now();
                     let density = sad_density(&job.shells, &job.atom, None);
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "each job is taken by one worker, so its cell is set once"
+                    )]
                     let _ = job.density.set((density, start.elapsed().as_secs_f64()));
                 }
             });
@@ -164,6 +168,7 @@ fn every_set(basis_dir: &Path) -> Result<Vec<String>> {
         .collect()
 }
 
+#[expect(clippy::print_stdout, reason = "the binary's own report on stdout")]
 fn run(args: &[String]) -> Status {
     if args.len() < 3 {
         let program = args.first().map_or("fbf-sad-stamps", String::as_str);
@@ -243,6 +248,10 @@ fn run(args: &[String]) -> Status {
     Ok(())
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "the binary's entry point reports its error on stderr"
+)]
 fn main() -> ExitCode {
     // The panic hook: a panic is a critical line before the release abort.
     fb_core::log::init();

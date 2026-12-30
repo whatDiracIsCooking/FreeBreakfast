@@ -28,9 +28,9 @@ pub type Crates = BTreeMap<String, PathBuf>;
 pub fn crates() -> Crates {
     let root = workspace_root();
     let deps: toml::Table = std::fs::read_to_string(root.join("Cargo.toml"))
-        .unwrap()
+        .unwrap_or_else(|e| panic!("Cargo.toml: {e}"))
         .parse()
-        .unwrap();
+        .unwrap_or_else(|e| panic!("Cargo.toml: {e}"));
     let paths = deps
         .get("workspace")
         .and_then(|w| w.get("dependencies"))
@@ -51,7 +51,7 @@ pub fn crates() -> Crates {
                 || {
                     manifest["package"]["name"]
                         .as_str()
-                        .unwrap()
+                        .expect("a member's manifest names its package")
                         .replace('-', "_")
                 },
                 str::to_owned,
@@ -97,7 +97,7 @@ fn child(module: &Module, name: &str) -> Option<Module> {
         let file = [module.dir.join(format!("{name}.rs")), dir.join("mod.rs")]
             .into_iter()
             .find(|f| f.is_file())?;
-        code_only(&std::fs::read_to_string(file).unwrap())
+        code_only(&crate::read(&file))
     } else {
         let open = module.code.len() - rest.len();
         module.code[open + 1..closing(&module.code, open + 1)?].to_owned()
@@ -116,8 +116,11 @@ fn module_at(krate: &str, path: &[String], crates: &Crates) -> Option<Module> {
     let mut module = Module {
         krate: krate.to_owned(),
         path: Vec::new(),
-        code: code_only(&std::fs::read_to_string(file).unwrap()),
-        dir: file.parent().unwrap().to_owned(),
+        code: code_only(&crate::read(file)),
+        dir: file
+            .parent()
+            .expect("a source file is in a directory")
+            .to_owned(),
     };
     for seg in path {
         module = child(&module, seg)?;
@@ -322,9 +325,12 @@ fn top_level(code: &str) -> Vec<(usize, &str)> {
 /// `fn method`.
 fn has_method(krate: &str, ty: &str, method: &str, crates: &Crates) -> bool {
     let mut files = BTreeSet::new();
-    files_under(crates[krate].parent().unwrap(), &["rs"], &mut files);
+    let src = crates[krate]
+        .parent()
+        .expect("a crate root is in a directory");
+    files_under(src, &["rs"], &mut files);
     files.iter().any(|file| {
-        let code = code_only(&std::fs::read_to_string(file).unwrap());
+        let code = code_only(&crate::read(file));
         words(&code)
             .into_iter()
             .filter(|&(_, w)| w == "impl")

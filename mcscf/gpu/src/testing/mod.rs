@@ -12,6 +12,15 @@
 //! their tests add to these is their own, under `tests/common`.
 
 #![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::use_debug,
+    clippy::panic_in_result_fn,
+    clippy::missing_errors_doc,
+    reason = "test support, a test build's alone: its cases' unwraps, lines and asserts"
+)]
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"

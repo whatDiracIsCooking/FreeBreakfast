@@ -34,7 +34,10 @@ fn capi_dir() -> std::path::PathBuf {
     } else {
         // The workspace root is the nearest ancestor holding this file:
         // a crate sits one level below it (steps) or two (core/gpu).
-        let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+        let manifest = std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR")
+                .expect("cargo sets CARGO_MANIFEST_DIR for a build script"),
+        );
         let root = manifest
             .ancestors()
             .find(|d| d.join("capi_dir.rs").exists())
@@ -69,6 +72,9 @@ fn capi_dir() -> std::path::PathBuf {
         lib.display()
     );
     println!("cargo:rerun-if-changed={}", lib.display());
-    let dir = lib.parent().unwrap().to_owned();
+    let dir = lib
+        .parent()
+        .expect("the library's path ends in its file name")
+        .to_owned();
     dir.canonicalize().unwrap_or(dir)
 }

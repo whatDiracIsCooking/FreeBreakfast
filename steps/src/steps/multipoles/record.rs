@@ -72,6 +72,10 @@ struct OrderRecord {
 /// does not parse as the record,
 /// is taken about another origin or to another order, holds other than an
 /// order's components a part, or has no record of `method`.
+#[expect(
+    clippy::float_cmp,
+    reason = "a record is loaded only for the origin it was written about, digit for digit"
+)]
 fn parse(shared: &Shared, json: serde_json::Value, method: &str) -> Result<Vec<OrderRecord>> {
     let options = shared.options::<Multipoles<Scf>>();
     let refused = |why: String| Error::config(format!("[multipoles] load = true: {why}"));
