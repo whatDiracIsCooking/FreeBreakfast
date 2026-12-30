@@ -41,6 +41,8 @@
 //! Θ_Is, whose sum is `2 ℍ^xy_Is`. One pass a pair: one z_c, one explicit
 //! pass, one column of products and one operator.
 
+use std::ops::Range;
+
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::sigma::{Sigma, SigmaSpans};
@@ -438,6 +440,292 @@ pub struct Inputs<'a> {
     pub phi: &'a [f64],
 }
 
+/// The scratch and the roots' CI tables [`second`] and [`coupling`] run on.
+struct Tables<'a, 't, 's, 'd> {
+    tenants: &'a mut Tenants<'t>,
+    sigma: &'a mut Sigma<'s>,
+    sets: (&'a DeviceStringSet<'d>, &'a DeviceStringSet<'d>),
+}
+
+/// Fills the host's ϑ^z columns from φ^z, one a coordinate.
+///
+/// Θ at pair (I, s), c_low gaining Θ c_high, so +φ^z_Is when I < s and
+/// −φ^z_Is when I > s; no orbital or CI part.
+fn angle_columns(tenants: &mut Tenants<'_>, input: &Inputs<'_>) {
+    let Shape {
+        roots: r,
+        dim,
+        count,
+        size,
+        atoms,
+        ..
+    } = tenants.shape;
+    let (root, phi, n3) = (input.root, input.phi, 3 * atoms);
+    let columns = &mut tenants.h_theta[..];
+    columns.fill(0.0);
+    let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
+    for (slot, (low, high)) in pairs.enumerate() {
+        let (other, sign) = match (low == root, high == root) {
+            (true, _) => (high, 1.0),
+            (_, true) => (low, -1.0),
+            _ => continue,
+        };
+        for z in 0..n3 {
+            columns[z * size + count + dim * r + slot] = sign * phi[other + r * (root + r * z)];
+        }
+    }
+}
+
+/// Fills the host's first ϑ column with the unit Θ `sign` at the root
+/// pair `slot`.
+fn unit_column(tenants: &mut Tenants<'_>, slot: usize, sign: f64) {
+    let Shape {
+        roots: r,
+        dim,
+        count,
+        size,
+        ..
+    } = tenants.shape;
+    let column = &mut tenants.h_theta[..size];
+    column.fill(0.0);
+    column[count + dim * r + slot] = sign;
+}
+
+/// Uploads the first `len` of the host's ϑ columns to gpu0, through the
+/// upload's host end, `what` in its message.
+fn theta_upload(
+    held: &mut Held<'_>,
+    tenants: &mut Tenants<'_>,
+    len: usize,
+    what: &'static str,
+) -> Status {
+    let Tenants {
+        theta,
+        h_io,
+        h_theta,
+        ..
+    } = tenants;
+    let mut io = home(h_io, what);
+    io[..len].copy_from_slice(&h_theta[..len]);
+    io = turn_read!(
+        held.gpu(GPU0)
+            .stream()
+            .upload(&mut part_mut(&mut *theta, 0, len), io)?
+    )?;
+    *h_io = Some(io);
+    Ok(())
+}
+
+/// Uploads λ^x to gpu0 and zeroes K there and the host's stack along K.
+fn point_columns(held: &mut Held<'_>, tenants: &mut Tenants<'_>, lambda: &[f64]) -> Status {
+    let Shape { m, size, atoms, .. } = tenants.shape;
+    let (m2, n3) = (m * m, 3 * atoms);
+    let Tenants {
+        kappa,
+        lambda: lambda_d,
+        h_io,
+        h_fock_k,
+        ..
+    } = tenants;
+    let mut io = home(h_io, "columns' upload");
+    io[..n3 * size].copy_from_slice(lambda);
+    io = turn_read!(
+        held.gpu(GPU0)
+            .stream()
+            .upload(&mut part_mut(&mut *lambda_d, 0, n3 * size), io)?
+    )?;
+    *h_io = Some(io);
+    held.gpu(GPU0)
+        .stream()
+        .zero(&mut part_mut(&mut *kappa, 0, m2))?;
+    h_fock_k.fill(0.0);
+    Ok(())
+}
+
+/// Writes e^xy at the density of the host's ϑ columns' range `column`,
+/// one column, into the tenants' e^xy: z_c at the column's own layout,
+/// then the group k = 2 at its rotation.
+fn exy_at(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    tables: &mut Tables<'_, '_, '_, '_>,
+    input: &Inputs<'_>,
+    column: Range<usize>,
+) -> Status {
+    let Inputs {
+        basis: bases,
+        charges,
+        point,
+        active,
+        rdms,
+        fit,
+        first: (s_x, h_x),
+        ..
+    } = *input;
+    let Tables {
+        tenants,
+        sigma,
+        sets,
+    } = tables;
+    let m2 = tenants.shape.m * tenants.shape.m;
+    let Tenants {
+        explicit,
+        walk,
+        connection,
+        group,
+        terms,
+        kappa,
+        h_theta,
+        h_gamma,
+        h_gamma2,
+        h_fock_t,
+        h_fock_k,
+        h_store,
+        h_partner,
+        h_exy,
+        ..
+    } = &mut **tenants;
+    let kappa_z = part(&*kappa, 0, m2);
+    terms.z_c(
+        manager,
+        (dims, bases),
+        held,
+        (&mut *walk, &mut **sigma, *sets),
+        (s_x, h_x),
+        fit.1,
+        point,
+        active,
+        &h_theta[column],
+        Transition {
+            gamma: &mut h_gamma[..],
+            gamma2: &mut h_gamma2[..],
+            fock: &mut h_fock_t[..],
+        },
+    )?;
+    let rotation = Weighted {
+        density: FirstOrder::rotation(point.c, kappa_z, rdms, (&h_gamma[..], &h_gamma2[..])),
+        fock: (&h_fock_k[..], &h_fock_t[..]),
+        weights: (1.0, 1.0),
+    };
+    group.build(
+        manager,
+        (dims, bases),
+        held,
+        (&mut *explicit, &mut *connection),
+        (point.h, s_x, charges),
+        fit,
+        (&mut h_store[..], &mut h_partner[..]),
+        &[rotation],
+        &mut h_exy[..],
+    )
+}
+
+/// Writes the products `ϑ·𝒜_I^x λ^y` of the host's ϑ columns' range
+/// `columns` into the tenants' products, `(3 n_atom)²` a column.
+fn products_at(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    tables: &mut Tables<'_, '_, '_, '_>,
+    input: &Inputs<'_>,
+    columns: Range<usize>,
+) -> Status {
+    let Inputs {
+        basis: bases,
+        point,
+        fit,
+        first: (s_x, h_x),
+        lambda,
+        ..
+    } = *input;
+    let n3 = 3 * tables.tenants.shape.atoms;
+    let len = columns.len() / tables.tenants.shape.size * n3 * n3;
+    let Tenants {
+        walk,
+        products,
+        operator,
+        h_theta,
+        h_products,
+        ..
+    } = &mut *tables.tenants;
+    products.products(
+        manager,
+        (dims, bases),
+        held,
+        (&mut *walk, &mut *operator),
+        (point.c, point.h),
+        (tables.sets, point.roots, point.weights),
+        ((s_x, h_x), fit.1),
+        (&h_theta[columns], lambda, None),
+        &mut h_products[..len],
+    )
+}
+
+/// Adds `ϑ^z·𝒜_I^x λ^y + ϑ^z·𝒜_I^y λ^x`, `P[x, z, y] + P[y, z, x]`, of
+/// every ϑ^z into `into`.
+fn product_terms(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    tables: &mut Tables<'_, '_, '_, '_>,
+    input: &Inputs<'_>,
+    into: &mut [f64],
+) -> Status {
+    let n3 = 3 * tables.tenants.shape.atoms;
+    let size = tables.tenants.shape.size;
+    products_at(manager, dims, held, tables, input, 0..n3 * size)?;
+    let Tenants {
+        h_exy, h_products, ..
+    } = &mut *tables.tenants;
+    let p = |w: usize, i: usize, j: usize| h_products[(w * n3 + i) * n3 + j];
+    for z in 0..n3 {
+        for x in 0..n3 {
+            for y in 0..n3 {
+                h_exy[x * n3 + y] = p(x, z, y) + p(y, z, x);
+            }
+        }
+        k2::split(z, h_exy, into);
+    }
+    Ok(())
+}
+
+/// Adds `𝒯_I(ϑ_s, λ^x, λ^y)` at the device's first ϑ column onto the
+/// tenants' e^xy.
+fn pencils_add(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    tables: &mut Tables<'_, '_, '_, '_>,
+    input: &Inputs<'_>,
+) -> Status {
+    let (bases, point) = (input.basis, input.point);
+    let Shape { size, atoms, .. } = tables.tenants.shape;
+    let n3 = 3 * atoms;
+    let Tenants {
+        slotted,
+        theta,
+        lambda: lambda_d,
+        h_exy,
+        ..
+    } = &mut *tables.tenants;
+    let exy = &mut h_exy[..n3 * n3];
+    slotted.pencils(
+        manager,
+        (dims, bases.0),
+        held,
+        (point.c, point.h),
+        tables.sets,
+        (point.roots, point.weights, Rotations::Every),
+        (
+            (part(&*theta, 0, size), 0..1),
+            part(&*lambda_d, 0, n3 * size),
+        ),
+        false,
+        |_, dots| exy.iter_mut().zip(dots).for_each(|(e, t)| *e += t),
+    )
+}
+
 /// Adds the second-order term (the module's) into `into`, the `(3 n_atom)³`
 /// accumulator at `(x 3 n_atom + y) 3 n_atom + z`.
 ///
@@ -477,7 +765,6 @@ pub struct Inputs<'a> {
         && eq!(into.len(), (3 * tenants.shape.atoms).pow(3)),
     "λ^x is a column a coordinate, φ^x R² a coordinate and the accumulator (3 n_atom)³"
 )]
-#[expect(clippy::too_many_lines, reason = "the columns, then the three pieces")]
 #[track_caller]
 #[expect(
     clippy::float_cmp,
@@ -495,156 +782,46 @@ pub fn second(
     input: &Inputs<'_>,
     into: &mut [f64],
 ) -> Status {
-    let Inputs {
-        basis: bases,
-        charges,
-        point,
-        root,
-        active,
-        rdms,
-        fit,
-        first: (s_x, h_x),
-        lambda,
-        phi,
-    } = *input;
-    let Shape {
-        m,
-        roots: r,
-        dim,
-        count,
-        size,
-        atoms,
-        ..
-    } = tenants.shape;
-    let Tenants {
-        explicit,
-        walk,
-        connection,
-        group,
-        terms,
-        products,
-        operator,
-        slotted,
-        kappa,
-        theta,
-        lambda: lambda_d,
-        h_io,
-        h_theta,
-        h_gamma,
-        h_gamma2,
-        h_fock_t,
-        h_fock_k,
-        h_store,
-        h_partner,
-        h_exy,
-        h_products,
-        ..
-    } = tenants;
-    let (m2, n3) = (m * m, 3 * atoms);
-    let weights = point.weights;
-    // ϑ^z: Θ at pair (I, s), c_low gaining Θ c_high, so +φ^z_Is when
-    // I < s and −φ^z_Is when I > s; no orbital or CI part.
-    let columns = &mut h_theta[..];
-    columns.fill(0.0);
-    let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
-    for (slot, (low, high)) in pairs.enumerate() {
-        let (other, sign) = match (low == root, high == root) {
-            (true, _) => (high, 1.0),
-            (_, true) => (low, -1.0),
-            _ => continue,
-        };
-        for z in 0..n3 {
-            columns[z * size + count + dim * r + slot] = sign * phi[other + r * (root + r * z)];
-        }
-    }
-    let columns = &*columns;
-    let mut io = home(h_io, "columns' upload");
-    io[..n3 * size].copy_from_slice(columns);
-    io = turn_read!(
-        held.gpu(GPU0)
-            .stream()
-            .upload(&mut part_mut(&mut *theta, 0, n3 * size), io)?
-    )?;
-    io[..n3 * size].copy_from_slice(lambda);
-    io = turn_read!(
-        held.gpu(GPU0)
-            .stream()
-            .upload(&mut part_mut(&mut *lambda_d, 0, n3 * size), io)?
-    )?;
-    *h_io = Some(io);
-    held.gpu(GPU0)
-        .stream()
-        .zero(&mut part_mut(&mut *kappa, 0, m2))?;
-    h_fock_k.fill(0.0);
-    let kappa_z = part(&*kappa, 0, m2);
+    let (n3, size) = (3 * tenants.shape.atoms, tenants.shape.size);
+    let mut tables = Tables {
+        tenants,
+        sigma,
+        sets,
+    };
+    angle_columns(tables.tenants, input);
+    theta_upload(held, tables.tenants, n3 * size, "columns' upload")?;
+    point_columns(held, tables.tenants, input.lambda)?;
 
     // e^xy at each ϑ^z's density, z_c at the columns' own layout.
     for z in 0..n3 {
-        terms.z_c(
+        exy_at(
             manager,
-            (dims, bases),
+            dims,
             held,
-            (&mut *walk, &mut *sigma, sets),
-            (s_x, h_x),
-            fit.1,
-            point,
-            active,
-            &columns[z * size..(z + 1) * size],
-            Transition {
-                gamma: &mut h_gamma[..],
-                gamma2: &mut h_gamma2[..],
-                fock: &mut h_fock_t[..],
-            },
+            &mut tables,
+            input,
+            z * size..(z + 1) * size,
         )?;
-        let rotation = Weighted {
-            density: FirstOrder::rotation(point.c, kappa_z, rdms, (&h_gamma[..], &h_gamma2[..])),
-            fock: (&h_fock_k[..], &h_fock_t[..]),
-            weights: (1.0, 1.0),
-        };
-        group.build(
-            manager,
-            (dims, bases),
-            held,
-            (&mut *explicit, &mut *connection),
-            (point.h, s_x, charges),
-            fit,
-            (&mut h_store[..], &mut h_partner[..]),
-            &[rotation],
-            &mut h_exy[..],
-        )?;
-        k2::split(z, h_exy, into);
+        k2::split(z, &tables.tenants.h_exy, into);
     }
 
-    // ϑ^z·𝒜_I^x λ^y + ϑ^z·𝒜_I^y λ^x: P[x, z, y] + P[y, z, x].
-    products.products(
-        manager,
-        (dims, bases),
-        held,
-        (&mut *walk, &mut *operator),
-        (point.c, point.h),
-        (sets, point.roots, weights),
-        ((s_x, h_x), fit.1),
-        (columns, lambda, None),
-        &mut h_products[..],
-    )?;
-    let p = |w: usize, i: usize, j: usize| h_products[(w * n3 + i) * n3 + j];
-    for z in 0..n3 {
-        for x in 0..n3 {
-            for y in 0..n3 {
-                h_exy[x * n3 + y] = p(x, z, y) + p(y, z, x);
-            }
-        }
-        k2::split(z, h_exy, into);
-    }
+    product_terms(manager, dims, held, &mut tables, input, into)?;
 
     // 𝒯_I(ϑ^z, λ^x, λ^y).
+    let point = input.point;
+    let Tenants {
+        slotted,
+        theta,
+        lambda: lambda_d,
+        ..
+    } = tables.tenants;
     slotted.slotted(
         manager,
-        (dims, bases.0),
+        (dims, input.basis.0),
         held,
         (point.c, point.h),
-        sets,
-        (point.roots, weights, Rotations::Every),
+        tables.sets,
+        (point.roots, point.weights, Rotations::Every),
         (part(&*theta, 0, n3 * size), part(&*lambda_d, 0, n3 * size)),
         0..n3,
         into,
@@ -688,10 +865,6 @@ pub fn second(
         && eq!(into.len(), tenants.shape.roots * (3 * tenants.shape.atoms).pow(2)),
     "λ^x is a column a coordinate and ℍ^xy (3 n_atom)² a root"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the columns, then the three pieces a pair"
-)]
 #[track_caller]
 #[expect(
     clippy::float_cmp,
@@ -709,65 +882,18 @@ pub fn coupling(
     (input, weights): (&Inputs<'_>, &[f64]),
     into: &mut [f64],
 ) -> Status {
-    let Inputs {
-        basis: bases,
-        charges,
-        point,
-        root,
-        active,
-        rdms,
-        fit,
-        first: (s_x, h_x),
-        lambda,
-        ..
-    } = *input;
-    let Shape {
-        m,
-        roots: r,
-        dim,
-        count,
-        size,
-        atoms,
-        ..
-    } = tenants.shape;
-    let Tenants {
-        explicit,
-        walk,
-        connection,
-        group,
-        terms,
-        products,
-        operator,
-        slotted,
-        kappa,
-        theta,
-        lambda: lambda_d,
-        h_io,
-        h_theta,
-        h_gamma,
-        h_gamma2,
-        h_fock_t,
-        h_fock_k,
-        h_store,
-        h_partner,
-        h_exy,
-        h_products,
-        ..
-    } = tenants;
-    let (m2, n3) = (m * m, 3 * atoms);
-    let mut io = home(h_io, "columns' upload");
-    io[..n3 * size].copy_from_slice(lambda);
-    io = turn_read!(
-        held.gpu(GPU0)
-            .stream()
-            .upload(&mut part_mut(&mut *lambda_d, 0, n3 * size), io)?
-    )?;
-    *h_io = Some(io);
-    held.gpu(GPU0)
-        .stream()
-        .zero(&mut part_mut(&mut *kappa, 0, m2))?;
-    h_fock_k.fill(0.0);
-    let kappa_z = part(&*kappa, 0, m2);
+    let (n3, size, r) = (
+        3 * tenants.shape.atoms,
+        tenants.shape.size,
+        tenants.shape.roots,
+    );
+    let root = input.root;
+    let mut tables = Tables {
+        tenants,
+        sigma,
+        sets,
+    };
+    point_columns(held, tables.tenants, input.lambda)?;
     let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
     for (slot, ((low, high), rotates)) in pairs.zip(rotating_pairs(weights)).enumerate() {
         // ϑ_s: a unit Θ at pair (I, s), signed as `second`'s columns.
@@ -776,80 +902,18 @@ pub fn coupling(
             (false, _, true) => (low, -1.0),
             _ => continue,
         };
-        let column = &mut h_theta[..size];
-        column.fill(0.0);
-        column[count + dim * r + slot] = sign;
-        let column = &*column;
-        let mut io = home(h_io, "column's upload");
-        io[..size].copy_from_slice(column);
-        io = turn_read!(
-            held.gpu(GPU0)
-                .stream()
-                .upload(&mut part_mut(&mut *theta, 0, size), io)?
-        )?;
-        *h_io = Some(io);
+        unit_column(tables.tenants, slot, sign);
+        theta_upload(held, tables.tenants, size, "column's upload")?;
         // e^xy at ϑ_s's density.
-        terms.z_c(
-            manager,
-            (dims, bases),
-            held,
-            (&mut *walk, &mut *sigma, sets),
-            (s_x, h_x),
-            fit.1,
-            point,
-            active,
-            column,
-            Transition {
-                gamma: &mut h_gamma[..],
-                gamma2: &mut h_gamma2[..],
-                fock: &mut h_fock_t[..],
-            },
-        )?;
-        let rotation = Weighted {
-            density: FirstOrder::rotation(point.c, kappa_z, rdms, (&h_gamma[..], &h_gamma2[..])),
-            fock: (&h_fock_k[..], &h_fock_t[..]),
-            weights: (1.0, 1.0),
-        };
-        group.build(
-            manager,
-            (dims, bases),
-            held,
-            (&mut *explicit, &mut *connection),
-            (point.h, s_x, charges),
-            fit,
-            (&mut h_store[..], &mut h_partner[..]),
-            &[rotation],
-            &mut h_exy[..],
-        )?;
+        exy_at(manager, dims, held, &mut tables, input, 0..size)?;
         // 𝒯_I(ϑ_s, λ^x, λ^y), symmetric in (x, y).
-        let exy = &mut h_exy[..n3 * n3];
-        slotted.pencils(
-            manager,
-            (dims, bases.0),
-            held,
-            (point.c, point.h),
-            sets,
-            (point.roots, point.weights, Rotations::Every),
-            (
-                (part(&*theta, 0, size), 0..1),
-                part(&*lambda_d, 0, n3 * size),
-            ),
-            false,
-            |_, dots| exy.iter_mut().zip(dots).for_each(|(e, t)| *e += t),
-        )?;
+        pencils_add(manager, dims, held, &mut tables, input)?;
         // ϑ_s·𝒜_I^x λ^y + ϑ_s·𝒜_I^y λ^x: P[x, 0, y] + P[y, 0, x].
-        let p = &mut h_products[..n3 * n3];
-        products.products(
-            manager,
-            (dims, bases),
-            held,
-            (&mut *walk, &mut *operator),
-            (point.c, point.h),
-            (sets, point.roots, point.weights),
-            ((s_x, h_x), fit.1),
-            (column, lambda, None),
-            p,
-        )?;
+        products_at(manager, dims, held, &mut tables, input, 0..size)?;
+        let (exy, p) = (
+            &tables.tenants.h_exy[..n3 * n3],
+            &tables.tenants.h_products[..n3 * n3],
+        );
         let row = &mut into[other * n3 * n3..][..n3 * n3];
         for x in 0..n3 {
             for y in 0..n3 {
