@@ -149,6 +149,73 @@ pub struct K2Tenants<'a> {
     pub(super) average: Option<AverageTenants<'a>>,
 }
 
+/// What a layout is sized from: the manager's dimensions, the atoms, the
+/// `(n_mo, n_core, n_act)` orbitals, the two string sets and a run's atoms
+/// at most.
+#[derive(Clone, Copy)]
+struct Request<'a> {
+    dims: &'a EriDims,
+    n_atom: usize,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    alpha: &'a StringSet,
+    beta: &'a StringSet,
+    most: usize,
+}
+
+impl AverageSpans {
+    /// The average's tenants at `weights` over determinants `dim`, the next
+    /// of `device` and `pinned`.
+    fn lay(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        request: &Request<'_>,
+        dim: usize,
+        weights: &[f64],
+    ) -> Result<Self> {
+        let Request {
+            dims,
+            n_atom,
+            n_mo: m,
+            n_core,
+            n_act: a,
+            most,
+            ..
+        } = *request;
+        let (n, n3, roots) = (dims.n_ao, 3 * n_atom, weights.len());
+        let orbitals = (m, n_core, a);
+        let lr = dim * roots;
+        let ga = a * a + a.pow(4);
+        let halves = weights.iter().chain(weights).map(|w| 0.5 * w).collect();
+        Ok(Self {
+            terms: sa_terms::Spans::new(
+                (&mut *device, &mut *pinned),
+                dims,
+                orbitals,
+                (dim, weights),
+                (most, 0),
+            )?
+            .with_z((&mut *device, &mut *pinned), n_atom)
+            .with_orbitals((&mut *device, &mut *pinned), dims, 2 * roots),
+            kappa: device.span(m * m),
+            h_gamma: pinned.span(a * a),
+            h_gamma2: pinned.span(a.pow(4)),
+            h_fock_t: pinned.span(n3 * m * m),
+            h_fock_k: pinned.span(n3 * m * m),
+            kappa_z: device.span(m * m),
+            product: device.span(m * m),
+            moved: device.span(MOVED * n * m),
+            rdms: device.span(ga),
+            h_ci: pinned.span(9 * lr + 2 * roots * roots),
+            h_base: pinned.span(ga),
+            h_rdms: pinned.span(3 * ga),
+            h_stacks: pinned.span(STACKS * n3 * m * m),
+            halves,
+        })
+    }
+}
+
 impl K2Spans {
     /// The state-specific layout for `n_atom` atoms at `(n_mo, n_core,
     /// n_act)` orbitals of the manager of `dims` and the strings `sets`, the
@@ -169,13 +236,23 @@ impl K2Spans {
         sets: (&StringSet, &StringSet),
         most: usize,
     ) -> Result<Self> {
-        Self::lay(
-            (&mut Layout::new(), &mut Layout::new()),
-            (dims, n_atom),
-            orbitals,
-            sets,
-            (&ROOT, 0, false),
+        let request = Request {
+            dims,
+            n_atom,
+            n_mo: orbitals.0,
+            n_core: orbitals.1,
+            n_act: orbitals.2,
+            alpha: sets.0,
+            beta: sets.1,
             most,
+        };
+        Self::lay(
+            &mut Layout::new(),
+            &mut Layout::new(),
+            &request,
+            &ROOT,
+            0,
+            false,
         )
     }
 
@@ -199,14 +276,17 @@ impl K2Spans {
         (weights, root): (&[f64], usize),
         most: usize,
     ) -> Result<Self> {
-        Self::lay(
-            layouts,
-            (dims, n_atom),
-            orbitals,
-            sets,
-            (weights, root, true),
+        let request = Request {
+            dims,
+            n_atom,
+            n_mo: orbitals.0,
+            n_core: orbitals.1,
+            n_act: orbitals.2,
+            alpha: sets.0,
+            beta: sets.1,
             most,
-        )
+        };
+        Self::lay(layouts.0, layouts.1, &request, weights, root, true)
     }
 
     /// [`Self::new`]'s layout over `n_roots` roots with no average's
@@ -223,14 +303,17 @@ impl K2Spans {
         most: usize,
     ) -> Result<Self> {
         let first: Vec<f64> = (0..n_roots).map(|r| f64::from(u8::from(r == 0))).collect();
-        Self::lay(
-            layouts,
-            (dims, n_atom),
-            orbitals,
-            sets,
-            (&first, 0, false),
+        let request = Request {
+            dims,
+            n_atom,
+            n_mo: orbitals.0,
+            n_core: orbitals.1,
+            n_act: orbitals.2,
+            alpha: sets.0,
+            beta: sets.1,
             most,
-        )
+        };
+        Self::lay(layouts.0, layouts.1, &request, &first, 0, false)
     }
 
     /// This layout with the columns λ^x, z and z^x at every pair's rotation,
@@ -247,25 +330,31 @@ impl K2Spans {
         self
     }
 
-    /// The constructors' layout past `device` and `pinned`, the
-    /// average's tenants when `averaged`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one layout: every span's length is read off the same dimensions, in the order they lie"
-    )]
+    /// The constructors' layout past `device` and `pinned` at root `root`
+    /// of `weights`, the average's tenants when `averaged`.
     fn lay(
-        (device, pinned): (&mut Layout, &mut Layout),
-        (dims, n_atom): (&EriDims, usize),
-        (n_mo, n_core, n_act): (usize, usize, usize),
-        sets: (&StringSet, &StringSet),
-        (weights, root, averaged): (&[f64], usize, bool),
-        most: usize,
+        device: &mut Layout,
+        pinned: &mut Layout,
+        request: &Request<'_>,
+        weights: &[f64],
+        root: usize,
+        averaged: bool,
     ) -> Result<Self> {
+        let Request {
+            dims,
+            n_atom,
+            n_mo,
+            n_core,
+            n_act,
+            alpha,
+            beta,
+            most,
+        } = *request;
         let (n, q, m, a) = (dims.n_ao, dims.n_aux, n_mo, n_act);
         let orbitals = (m, n_core, a);
         let (o, n3) = (n_core + a, 3 * n_atom);
         let count = Pairs::new(m, n_core, a)?.count();
-        let dim = sets.0.count() * sets.1.count();
+        let dim = alpha.count() * beta.count();
         let roots = weights.len();
         #[expect(
             clippy::disallowed_macros,
@@ -278,7 +367,7 @@ impl K2Spans {
             hessian_explicit::Spans::past(start, dims, n_atom, orbitals, most).with_rotation();
         let _: Span<u8> = device.span(explicit.gpu0().0 - start.0);
         let _: Span<u8> = pinned.span(explicit.gpu0().1 - start.1);
-        let sizing = SigmaSpans::new(&mut Layout::new(), sets.0, sets.1)?;
+        let sizing = SigmaSpans::new(&mut Layout::new(), alpha, beta)?;
         let walk = derivative::Spans::new(
             (&mut *device, &mut *pinned),
             dims,
@@ -299,35 +388,8 @@ impl K2Spans {
             (most, 0),
         )?
         .with_z((&mut *device, &mut *pinned), n_atom);
-        let lr = dim * roots;
-        let ga = a * a + a.pow(4);
         let average = if averaged {
-            let halves = weights.iter().chain(weights).map(|w| 0.5 * w).collect();
-            Some(AverageSpans {
-                terms: sa_terms::Spans::new(
-                    (&mut *device, &mut *pinned),
-                    dims,
-                    orbitals,
-                    (dim, weights),
-                    (most, 0),
-                )?
-                .with_z((&mut *device, &mut *pinned), n_atom)
-                .with_orbitals((&mut *device, &mut *pinned), dims, 2 * roots),
-                kappa: device.span(m * m),
-                h_gamma: pinned.span(a * a),
-                h_gamma2: pinned.span(a.pow(4)),
-                h_fock_t: pinned.span(n3 * m * m),
-                h_fock_k: pinned.span(n3 * m * m),
-                kappa_z: device.span(m * m),
-                product: device.span(m * m),
-                moved: device.span(MOVED * n * m),
-                rdms: device.span(ga),
-                h_ci: pinned.span(9 * lr + 2 * roots * roots),
-                h_base: pinned.span(ga),
-                h_rdms: pinned.span(3 * ga),
-                h_stacks: pinned.span(STACKS * n3 * m * m),
-                halves,
-            })
+            Some(AverageSpans::lay(device, pinned, request, dim, weights)?)
         } else {
             None
         };

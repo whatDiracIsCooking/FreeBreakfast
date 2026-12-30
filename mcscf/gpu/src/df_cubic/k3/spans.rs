@@ -108,6 +108,97 @@ pub(super) struct AverageSpans {
     pub(super) h_rotated: Span<f64>,
 }
 
+/// What a layout is sized from: the manager's dimensions, the atoms, the
+/// `(n_mo, n_core, n_act)` orbitals, the string sets and a run's atoms at
+/// most.
+#[derive(Clone, Copy)]
+struct Request<'a> {
+    dims: &'a EriDims,
+    n_atom: usize,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    sets: &'a (StringSet, StringSet),
+    most: usize,
+}
+
+/// The `(device, pinned)` bytes each of the manager's passes' resident
+/// scratch ends at, in the order they lie: the third-derivative pass's, the
+/// rotated pass's, the fit's, the Hessian pass's and the derivative
+/// transform's records'.
+struct Resident {
+    cubic: (usize, usize),
+    rotated: (usize, usize),
+    fit: (usize, usize),
+    pass: (usize, usize),
+    records: (usize, usize),
+}
+
+impl Resident {
+    /// The passes' ends past `start`, the rotated pass and the fit laid
+    /// only with `average`.
+    fn past(dims: &EriDims, n_atom: usize, start: (usize, usize), average: bool) -> Self {
+        let cubic = EriManager::cubic_scratch(dims, n_atom, PAIRS, start);
+        let (rotated, fit) = if average {
+            let rotated = EriManager::cubic_scratch(dims, n_atom, ROTATED_PAIRS, cubic);
+            (rotated, EriManager::fit_scratch(dims, rotated))
+        } else {
+            (cubic, cubic)
+        };
+        let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, fit);
+        let records = EriManager::transform_derivative_scratch(dims, pass);
+        Self {
+            cubic,
+            rotated,
+            fit,
+            pass,
+            records,
+        }
+    }
+}
+
+impl AverageSpans {
+    /// [`K3Spans::averaged`]'s own spans at `shape`, the next of `device`
+    /// and `pinned`, the rotated pass's resident scratch past
+    /// `rotated_past` and the fit's past `fit_past`.
+    fn lay(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        shape: Shape,
+        rotated_past: (usize, usize),
+        fit_past: (usize, usize),
+    ) -> Self {
+        let Shape {
+            n,
+            m,
+            nc,
+            a,
+            q,
+            atoms,
+            ..
+        } = shape;
+        let (o, n3) = (nc + a, 3 * atoms);
+        Self {
+            rotated_past,
+            fit_past,
+            fock: device.span(m * m),
+            fock_k: device.span(m * m),
+            d_sum: device.span(n * n),
+            g_k: device.span(q * o * o),
+            y: device.span(q * m * m),
+            work: device.span(m * o),
+            work_k: device.span(m * o),
+            h_rdms: pinned.span(a * a + a.pow(4)),
+            h_store: pinned.span(q * o * o),
+            h_partner: pinned.span(q * o * o),
+            h_w: pinned.span(q * q),
+            h_density: pinned.span(n * n),
+            h_fock_x: pinned.span(n3 * m * m),
+            h_rotated: pinned.span(2 * n3.pow(3)),
+        }
+    }
+}
+
 impl K3Spans {
     /// The layout for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals of
     /// the manager of `dims` and the strings `sets`, the fit's transform
@@ -130,7 +221,16 @@ impl K3Spans {
         sets: &(StringSet, StringSet),
         most: usize,
     ) -> Result<Self> {
-        Self::lay(layouts, (dims, n_atom), orbitals, sets, most, false)
+        let request = Request {
+            dims,
+            n_atom,
+            n_mo: orbitals.0,
+            n_core: orbitals.1,
+            n_act: orbitals.2,
+            sets,
+            most,
+        };
+        Self::lay(layouts.0, layouts.1, &request, false)
     }
 
     /// [`Self::new`]'s layout with [`k3_averaged`](super::k3_averaged)'s tenants (the type's
@@ -152,34 +252,44 @@ impl K3Spans {
         sets: &(StringSet, StringSet),
         most: usize,
     ) -> Result<Self> {
-        Self::lay(layouts, (dims, n_atom), orbitals, sets, most, true)
+        let request = Request {
+            dims,
+            n_atom,
+            n_mo: orbitals.0,
+            n_core: orbitals.1,
+            n_act: orbitals.2,
+            sets,
+            most,
+        };
+        Self::lay(layouts.0, layouts.1, &request, true)
     }
 
     /// [`Self::new`]'s layout, and with `average` [`Self::averaged`]'s.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one layout: every span's length is read off the same dimensions, in the order they lie"
-    )]
     fn lay(
-        (device, pinned): (&mut Layout, &mut Layout),
-        (dims, n_atom): (&EriDims, usize),
-        (n_mo, n_core, n_act): (usize, usize, usize),
-        sets: &(StringSet, StringSet),
-        most: usize,
+        device: &mut Layout,
+        pinned: &mut Layout,
+        request: &Request<'_>,
         average: bool,
     ) -> Result<Self> {
+        let Request {
+            dims,
+            n_atom,
+            n_mo,
+            n_core,
+            n_act,
+            sets,
+            most,
+        } = *request;
         let (n, q, m, a) = (dims.n_ao, dims.n_aux, n_mo, n_act);
         let (o, n3) = (n_core + a, 3 * n_atom);
         let start = (device.bytes(), pinned.bytes());
-        let cubic = EriManager::cubic_scratch(dims, n_atom, PAIRS, start);
-        let (rotated, fit) = if average {
-            let rotated = EriManager::cubic_scratch(dims, n_atom, ROTATED_PAIRS, cubic);
-            (rotated, EriManager::fit_scratch(dims, rotated))
-        } else {
-            (cubic, cubic)
-        };
-        let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, fit);
-        let records = EriManager::transform_derivative_scratch(dims, pass);
+        let Resident {
+            cubic,
+            rotated,
+            fit,
+            pass,
+            records,
+        } = Resident::past(dims, n_atom, start, average);
         let _: Span<u8> = device.span(records.0 - start.0);
         let _: Span<u8> = pinned.span(records.1 - start.1);
         let mut explicit = explicit::Spans::new(
@@ -250,24 +360,13 @@ impl K3Spans {
             average: None,
         };
         if average {
-            spans.average = Some(AverageSpans {
-                rotated_past: cubic,
-                fit_past: rotated,
-                fock: device.span(m * m),
-                fock_k: device.span(m * m),
-                d_sum: device.span(n * n),
-                g_k: device.span(q * o * o),
-                y: device.span(q * m * m),
-                work: device.span(m * o),
-                work_k: device.span(m * o),
-                h_rdms: pinned.span(a * a + a.pow(4)),
-                h_store: pinned.span(q * o * o),
-                h_partner: pinned.span(q * o * o),
-                h_w: pinned.span(q * q),
-                h_density: pinned.span(n * n),
-                h_fock_x: pinned.span(n3 * m * m),
-                h_rotated: pinned.span(2 * n3.pow(3)),
-            });
+            spans.average = Some(AverageSpans::lay(
+                device,
+                pinned,
+                spans.shape,
+                cubic,
+                rotated,
+            ));
         }
         spans.bytes = (device.bytes(), pinned.bytes());
         Ok(spans)
