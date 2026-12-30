@@ -461,7 +461,7 @@ pub fn pass_tasks(
 /// Launches class `(la, lb | lc, ld)` of the packed `(mn|ls)`, every index a
 /// real solid harmonic, into the row batch `[start, end)`.
 ///
-/// `tables` uploaded into the head of `tables_dev`, then one
+/// `tables` are uploaded into the head of `tables_dev`, then one
 /// [`fb_conventional_eri_class`] launch, both on the stream `pidx` was
 /// uploaded on. The upload's [`Pending`] comes back, holding `tables` until
 /// its wait.
@@ -621,7 +621,7 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
 /// Launches class `(la, lb | lc, ld)` of `pass` into the row batch `[start,
 /// end)`.
 ///
-/// `tables` uploaded into the head of `tables_dev`, then one
+/// `tables` are uploaded into the head of `tables_dev`, then one
 /// [`fb_conventional_eri_pass`] launch, both on the stream `pidx` was
 /// uploaded on. The upload's [`Pending`] comes back, holding `tables` until
 /// its wait.
