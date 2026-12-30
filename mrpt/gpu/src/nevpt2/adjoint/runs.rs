@@ -193,6 +193,14 @@ macro_rules! run_tenants {
     };
 }
 
+/// A run's first three tenants, which [`stage_rows`] fills: B's rows as
+/// they come up, then their B_cv and B_cc.
+struct Staged<'r, 'p> {
+    staged: &'r mut PartMut<'p, f64>,
+    cv: &'r mut PartMut<'p, f64>,
+    cc: &'r mut PartMut<'p, f64>,
+}
+
 /// Rows `rows` of the whole core of the host B up through the host end
 /// into `staged`, and their B_cv and B_cc permuted out of it into `cv`
 /// and `cc`, each `[j][x][Q]` over the run.
@@ -203,11 +211,7 @@ fn stage_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     b: &[f64],
     rows: Range<usize>,
     host: &mut Option<H>,
-    (staged, cv, cc): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
+    Staged { staged, cv, cc }: Staged<'_, '_>,
 ) -> Status {
     let (m, q, n) = (s.m(), s.q, rows.len());
     let mut up = part_mut(staged, 0, n * m * q);
@@ -251,7 +255,12 @@ pub(in crate::nevpt2) fn runs_forward<H: HostSliceMut<f64> + DerefMut<Target = [
     let mut j0 = 0;
     while j0 < cw {
         let n = width.min(cw - j0);
-        stage_rows(gpu, s, b, j0..j0 + n, host, (&mut staged, &mut cv, &mut cc))?;
+        let into = Staged {
+            staged: &mut staged,
+            cv: &mut cv,
+            cc: &mut cc,
+        };
+        stage_rows(gpu, s, b, j0..j0 + n, host, into)?;
         let chosen = RUNS
             .iter()
             .filter(|(out, ..)| only.is_none_or(|o| o.contains(out)));
@@ -345,7 +354,12 @@ pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let mut j0 = 0;
     while j0 < cw {
         let n = width.min(cw - j0);
-        stage_rows(gpu, s, b, j0..j0 + n, host, (&mut staged, &mut cv, &mut cc))?;
+        let into = Staged {
+            staged: &mut staged,
+            cv: &mut cv,
+            cc: &mut cc,
+        };
+        stage_rows(gpu, s, b, j0..j0 + n, host, into)?;
         stream.zero(&mut part_mut(&mut cv_bar, 0, n * v * q))?;
         stream.zero(&mut part_mut(&mut cc_bar, 0, n * cw * q))?;
         for (out, t, along) in RUNS {
@@ -366,15 +380,7 @@ pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 .collect();
             let o = run_out(s, *out, *along, n);
             if *along == Along::Columns {
-                let from = Block::of(&[v, cw], &[0, j0], &[v, n]);
-                let bar = &bars[*out as usize];
-                permute(
-                    gpu,
-                    1.0,
-                    (&part(bar, 0, bar.len()), &from),
-                    0.0,
-                    (&mut part_mut(&mut col, 0, v * n), &Block::whole(&[v, n])),
-                )?;
+                column_bar(gpu, &bars[*out as usize], v, cw, j0..j0 + n, &mut col)?;
             }
             for (k, &op) in t.ops.iter().enumerate() {
                 let (whole_bar, mut onto) = match op {
@@ -436,4 +442,26 @@ pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         j0 += n;
     }
     Ok(())
+}
+
+/// Columns `cols` of `bar`, a bar `[v][cw]` over the whole core, into the
+/// front of `col`, `[v][n]`.
+#[track_caller]
+fn column_bar(
+    gpu: &GpuResources,
+    bar: &PartMut<'_, f64>,
+    v: usize,
+    cw: usize,
+    cols: Range<usize>,
+    col: &mut PartMut<'_, f64>,
+) -> Status {
+    let (j0, n) = (cols.start, cols.len());
+    let from = Block::of(&[v, cw], &[0, j0], &[v, n]);
+    permute(
+        gpu,
+        1.0,
+        (&part(bar, 0, bar.len()), &from),
+        0.0,
+        (&mut part_mut(col, 0, v * n), &Block::whole(&[v, n])),
+    )
 }
