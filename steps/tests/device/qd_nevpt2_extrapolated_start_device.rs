@@ -204,14 +204,16 @@ fn an_extrapolated_start_is_the_carried_steps_in_no_more_products_water() {
 }
 
 /// Decapentaene's SA(2)-CAS(10,10) over its π orbitals, its first C
-/// moved, `step.toml`'s own: [`extrapolates`]. A slow case, the nightly's
-/// (`docs/testing.md`, "Slow cases"), the carried start's water its
-/// representative.
+/// moved, `step.toml`'s own: [`extrapolates`]. A heavy case
+/// (`docs/testing.md`, "Heavy cases"): the start does not depend on the
+/// active space's size, so the water holds its bars each night, and the
+/// production shape alone shows `extrapolated.products <=
+/// carried.products` where the counts are not small. The carried start's
+/// water is its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn an_extrapolated_start_is_the_carried_steps_in_no_more_products_decapentaene() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
         return;
     }
     extrapolates(&Case {

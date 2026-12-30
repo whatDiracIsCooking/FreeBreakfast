@@ -221,13 +221,13 @@ const STAYS: &[(&str, &str)] = &[
         "qd_nevpt2_carried_start_device",
         "its subject is `nevpt2_response`'s own start = \"input\", the last step's columns \
          carried (`fb_steps`' response start), no method crate's; decapentaene in SC and \
-         in PC slow cases beside the water",
+         in PC heavy cases beside the water",
     ),
     (
         "qd_nevpt2_extrapolated_start_device",
         "its subject is `nevpt2_response`'s own start = \"input\" beside `[casscf] \
          earlier_input`, the start extrapolated over two points (`fb_steps`' response start), \
-         no method crate's; water and decapentaene slow cases",
+         no method crate's; decapentaene a heavy case beside the water",
     ),
     (
         "qd_nevpt2_b_mo_resident_device",

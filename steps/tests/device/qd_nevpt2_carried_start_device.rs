@@ -197,25 +197,28 @@ fn decapentaene(name: &str, contraction: &str) {
     });
 }
 
-/// [`decapentaene`] in SC. A slow case, the nightly's (`docs/testing.md`,
-/// "Slow cases"), the shared water's its representative.
+/// [`decapentaene`] in SC. A heavy case (`docs/testing.md`, "Heavy
+/// cases"): the carried start does not depend on the active space's size,
+/// so the waters hold its bars each night, and the production shape alone
+/// shows `carried.products < cold.products` where the counts are not
+/// small and the transport's error is the larger. The shared water's is
+/// its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
         return;
     }
     decapentaene("decapentaene", "sc");
 }
 
-/// [`decapentaene`] in PC. A slow case, the nightly's (`docs/testing.md`,
-/// "Slow cases"), the shared water's its representative.
+/// [`decapentaene`] in PC, `step.toml`'s contraction. A heavy case
+/// (`docs/testing.md`, "Heavy cases"), for the SC case's reason; the
+/// shared water's is its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene_pc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
         return;
     }
     decapentaene("decapentaene_pc", "pc");
