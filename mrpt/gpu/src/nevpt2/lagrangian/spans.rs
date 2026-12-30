@@ -209,7 +209,10 @@ impl Spans {
     /// # Errors
     /// [`Self::new`]'s.
     #[debug_requires(seeds == 1 || seeds == 2, "one seed or two, a state's and a coupling's")]
-    #[expect(clippy::too_many_arguments, reason = "new's, the seeds and the solve")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn streamed(
         device: &mut Layout,
         pinned: &mut Layout,

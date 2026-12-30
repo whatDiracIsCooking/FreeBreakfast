@@ -175,7 +175,7 @@ impl Tenants<'_> {
     #[debug_requires(eq!(a.len(), self.f.n_mo() * self.f.n_mo()), "A is n_mo²")]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's call, the point, A and the multipliers"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn gate(
