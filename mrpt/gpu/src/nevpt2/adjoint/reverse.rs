@@ -429,7 +429,11 @@ pub fn sc_adjoint_streamed<'r, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64
         (arrays, bars),
         (h_bar, lambda.at(), y),
         host,
-        Some((stage.0, stage.1, b.into())),
+        Some(Stage {
+            slots: stage.0,
+            ends: stage.1,
+            b: b.into(),
+        }),
         scratch,
     )
 }
@@ -539,15 +543,7 @@ pub(in crate::nevpt2) fn lent<H: DerefMut<Target = [f64]>>(
     clippy::too_many_arguments,
     reason = "builders', the walk, the bars and the three adjoints"
 )]
-#[expect(
-    clippy::type_complexity,
-    reason = "the walk's closure, its arguments spelled out once"
-)]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the forward and the walk backwards over one frame, whose tenants each builder hands on"
-)]
 fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -569,11 +565,7 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,
-    mut stage: Option<(
-        &mut PartMut<'_, f64>,
-        [&mut Option<H>; 2],
-        BPieces<'_, '_, H>,
-    )>,
+    mut stage: Option<Stage<'_, '_, '_, H>>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(ClassEnergies, Vec<f64>)> {
     let streamed = stage.is_some();
@@ -623,7 +615,7 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // The forward, and the walk backwards onto the frame's bars.
     let b_mo = match (b_in, &stage) {
         (Some(b_mo), _) => b_mo,
-        (None, Some((_, _, b))) => BMo::Host(lent(b.end, b_len)?),
+        (None, Some(Stage { b, .. })) => BMo::Host(lent(b.end, b_len)?),
         (None, None) => return Err(Error::config("nevpt2 builders backwards: no B")),
     };
     let built = build(
@@ -641,7 +633,167 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         reason = "the orbital energies' bars, a double an orbital"
     )]
     let (mut e_core, mut e_virt) = (vec![0.0; s.c], vec![0.0; s.v]);
-    let energies = {
+    let ci = CiVector {
+        alpha: strings.0,
+        beta: strings.1,
+        vector,
+        parity,
+    };
+    let frame = WalkBack {
+        gpu,
+        f,
+        built: &built,
+        runs: &mut runs,
+        e_core: &mut e_core,
+        e_virt: &mut e_virt,
+    };
+    let energies = frame.backwards(walk, &mut stage, &mut lambda, host, scratch)?;
+
+    // The builders backwards; the RDMs' bars onto y and (tu|vw)'s, B
+    // home again from the walk's fetches.
+    let b_host = match &stage {
+        Some(Stage { b, .. }) => Some(lent(b.end, b_len)?),
+        None => None,
+    };
+    builders_backward(
+        gpu,
+        f,
+        (&built, b_host),
+        &mut runs,
+        (e_core, e_virt),
+        (&[], |runs, _, scratch| {
+            rdm_bars(gpu, &built, ci, y, runs, scratch)
+        }),
+        (h_bar, lambda),
+        host,
+        scratch,
+    )?;
+    let epsilon = built.epsilon;
+    Ok((energies, epsilon))
+}
+
+/// The streamed walk's stage: the device slots its sources and bars
+/// share, B's and the bars' pinned ends, and B's pieces.
+struct Stage<'s, 'p, 'b, H> {
+    slots: &'s mut PartMut<'p, f64>,
+    ends: [&'s mut Option<H>; 2],
+    b: BPieces<'s, 'b, H>,
+}
+
+/// The CI vector over its strings, of its swap parity.
+struct CiVector<'a, 's, V> {
+    alpha: &'a DeviceStringSet<'s>,
+    beta: &'a DeviceStringSet<'s>,
+    vector: &'a V,
+    parity: Parity,
+}
+
+impl<V> Clone for CiVector<'_, '_, V> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<V> Copy for CiVector<'_, '_, V> {}
+
+/// The RDMs' bars onto y and (tu|vw)'s, the builders' dm3 read in place
+/// of summed again.
+#[track_caller]
+fn rdm_bars<V: DeviceSlice<f64>>(
+    gpu: &GpuResources,
+    built: &Built<'_>,
+    CiVector {
+        alpha,
+        beta,
+        vector,
+        parity,
+    }: CiVector<'_, '_, V>,
+    y: &mut impl DeviceSliceMut<f64>,
+    runs: &mut [PartMut<'_, f64>; 27],
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<usize> {
+    let (s, strings) = (built.shape, (alpha, beta));
+    let [
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        eri_b,
+        dm3_b,
+        f3ca_b,
+        f3ac_b,
+        ..,
+    ] = runs;
+    // The builders' dm3 is this vector's: the adjoint reads it in
+    // place of summing it again.
+    let f3 = (
+        part(&*f3ca_b, 0, f3ca_b.len()),
+        part(&*f3ac_b, 0, f3ac_b.len()),
+        Some(built.get(F::Dm3)),
+    );
+    rdm3_adjoint(
+        gpu,
+        strings,
+        (vector, parity),
+        &built.get(F::Eri),
+        &part(&*dm3_b, 0, dm3_b.len()),
+        Some(f3),
+        y,
+        eri_b,
+        &mut tile_of(s.tile, scratch, vector.len(), |w| {
+            rdm3_adjoint_scratch_len(s.a, vector.len(), w, parity, true)
+        }),
+    )
+}
+
+/// What the walk backwards reads and writes of the frame: the built
+/// arrays, their bars' runs and the orbital energies' bars.
+struct WalkBack<'r, 'a, 'b> {
+    gpu: &'r GpuResources,
+    f: &'r Functional,
+    built: &'r Built<'b>,
+    runs: &'r mut [PartMut<'a, f64>; 27],
+    e_core: &'r mut [f64],
+    e_virt: &'r mut [f64],
+}
+
+impl WalkBack<'_, '_, '_> {
+    /// The walk backwards onto the frame's bars and Λ `lambda`: over the
+    /// streamed source and onto Λ's rows with a `stage`, else onto Λ whole
+    /// or onto the block bars.
+    #[track_caller]
+    fn backwards<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        self,
+        walk: impl FnOnce(
+            &Built<'_>,
+            Option<&Streamed<'_, H>>,
+            &mut EnergyBars<'_>,
+            WalkOnto<'_, '_, H>,
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<ClassEnergies>,
+        stage: &mut Option<Stage<'_, '_, '_, H>>,
+        lambda: &mut LambdaAt<'_>,
+        host: &mut Option<H>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<ClassEnergies> {
+        let Self {
+            gpu,
+            f,
+            built,
+            runs,
+            e_core,
+            e_virt,
+        } = self;
+        let s = built.shape;
+        let (m, q) = (s.m(), s.q);
         // The blocks' runs, and those from h2e's on, in `Field`'s order.
         let [
             aa_b,
@@ -667,7 +819,7 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             _,
             si_b,
             sir_b,
-        ] = &mut runs;
+        ] = runs;
         let mut energy_bars = EnergyBars {
             h1e: whole(h1e_b),
             h2e: whole(h2e_b),
@@ -679,21 +831,28 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             dm3: whole(dm3_b),
             f3ca: whole(f3ca_b),
             f3ac: whole(f3ac_b),
-            e_core: &mut e_core,
-            e_virt: &mut e_virt,
+            e_core,
+            e_virt,
         };
         let mut work = part_mut(scratch, 0, scratch.len());
-        match (&mut stage, &mut lambda) {
-            (Some((slots, [end, bars_end], b)), LambdaAt::Rows(lambda)) => {
+        Ok(match (stage, lambda) {
+            (
+                Some(Stage {
+                    slots,
+                    ends: [end, bars_end],
+                    b,
+                }),
+                LambdaAt::Rows(lambda),
+            ) => {
                 let slot = slots.len() / 4;
                 let (mut from, mut onto) = split_at_mut(*slots, 2 * slot);
-                let source = source(&s, &built, b.reborrow(), &mut from, end);
+                let source = source(&s, built, b.reborrow(), &mut from, end);
                 let (cv, vc) = split_at_mut(&mut onto, slot);
                 let bars_end = Cell::from_mut(&mut **bars_end);
                 let lambda = lambda.reborrow();
                 let mut target = frame_streamed(&s, [aa_b, ca_b, va_b], [cv, vc], lambda, bars_end);
                 let energies = walk(
-                    &built,
+                    built,
                     Some(&source),
                     &mut energy_bars,
                     WalkOnto::Streamed(&mut target),
@@ -706,72 +865,13 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             (_, LambdaAt::Device(lambda)) => {
                 let mut whole_lambda = part_mut(lambda, 0, m * m * q);
                 let onto = WalkOnto::Whole(&mut whole_lambda, f.frozen);
-                walk(&built, None, &mut energy_bars, onto, host, &mut work)?
+                walk(built, None, &mut energy_bars, onto, host, &mut work)?
             }
             (_, LambdaAt::Rows(_)) => {
                 let mut blocks = frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]);
                 let onto = WalkOnto::Bars(&mut blocks);
-                walk(&built, None, &mut energy_bars, onto, host, &mut work)?
+                walk(built, None, &mut energy_bars, onto, host, &mut work)?
             }
-        }
-    };
-
-    // The builders backwards; the RDMs' bars onto y and (tu|vw)'s, B
-    // home again from the walk's fetches.
-    let b_host = match &stage {
-        Some((_, _, b)) => Some(lent(b.end, b_len)?),
-        None => None,
-    };
-    builders_backward(
-        gpu,
-        f,
-        (&built, b_host),
-        &mut runs,
-        (e_core, e_virt),
-        (&[], |runs, _, scratch| {
-            let [
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                eri_b,
-                dm3_b,
-                f3ca_b,
-                f3ac_b,
-                ..,
-            ] = runs;
-            // The builders' dm3 is this vector's: the adjoint reads it in
-            // place of summing it again.
-            let f3 = (
-                part(&*f3ca_b, 0, f3ca_b.len()),
-                part(&*f3ac_b, 0, f3ac_b.len()),
-                Some(built.get(F::Dm3)),
-            );
-            rdm3_adjoint(
-                gpu,
-                strings,
-                (vector, parity),
-                &built.get(F::Eri),
-                &part(&*dm3_b, 0, dm3_b.len()),
-                Some(f3),
-                y,
-                eri_b,
-                &mut tile_of(s.tile, scratch, vector.len(), |w| {
-                    rdm3_adjoint_scratch_len(s.a, vector.len(), w, parity, true)
-                }),
-            )
-        }),
-        (h_bar, lambda),
-        host,
-        scratch,
-    )?;
-    let epsilon = built.epsilon;
-    Ok((energies, epsilon))
+        })
+    }
 }
