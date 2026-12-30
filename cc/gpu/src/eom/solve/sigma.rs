@@ -19,6 +19,7 @@ use fb_recipes::einsum::{Block, permute};
 use super::cut::{Gpu0, OnGpu, Phases, Work};
 use super::{Context, GPU0};
 use crate::ccsd::dress::{Dressed, Ends, Undressed};
+use crate::ccsd::hessian::dress::Direction;
 use crate::ccsd::hessian::omega;
 use crate::ccsd::iteration::{
     Cut, UP_F_OO, UP_F_OV, UP_F_VO, UP_F_VV, UP_OO, UP_OV, UP_VO, b_vv, fill_fock, home, up_at,
@@ -598,15 +599,23 @@ impl<'a, 'l> Sigma<'a, 'l> {
             let len = on.vv_x.len();
             let vv_x = in_place.then(|| part_mut(&mut on.vv_x, 0, len));
             let back = dress.run_share(
-                (gpu.gpu(), n),
-                gpu,
-                its,
+                Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring: its,
+                },
                 staging,
-                (store, Some(first_order)),
-                (t1, None),
+                Undressed { store, t1 },
+                Direction {
+                    store: Some(first_order),
+                    t1: None,
+                },
                 &mut s,
-                &dressed,
-                vv_x,
+                Ends {
+                    host: &dressed,
+                    vv: vv_x,
+                },
             )?;
             on.h_xi = Some(back);
             Ok(())
@@ -627,7 +636,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
                 Ok(())
             })?;
         }
-        dress.fock(fock, h_x, (t1, None), shares, fock_x);
+        dress.fock(fock, h_x, t1, None, shares, fock_x);
         stage.end(held.all_gpus().iter().map(|gpu| gpu.stream()))
     }
 

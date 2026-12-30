@@ -17,7 +17,7 @@
 use std::sync::Mutex;
 
 use fb_cc::ccsd::dress::{self, DressPhase, Dressed, Undressed};
-use fb_cc::ccsd::hessian::dress::FirstOrderDress;
+use fb_cc::ccsd::hessian::dress::{Direction, FirstOrderDress};
 use fb_cc::ccsd::{OrbitalCounts, Share};
 use fb_core::testing::Seeded;
 use fb_core_gpu::device::{ForkStream, GpuResources, part_mut};
@@ -170,7 +170,7 @@ struct Ends {
 fn run(grant: usize, n_gpus: usize, kind: Kind<'_>, on_device: bool) -> Ends {
     let (phase, hessian) = match kind {
         Kind::Hessian(..) => {
-            let dress = FirstOrderDress::new(N_AUX, ORBITALS, grant).unwrap();
+            let dress = FirstOrderDress::new(N_AUX, COUNTS, grant).unwrap();
             (*dress.phase(), Some(dress))
         }
         _ => (DressPhase::new(N_AUX, COUNTS, grant).unwrap(), None),
@@ -226,7 +226,6 @@ fn run(grant: usize, n_gpus: usize, kind: Kind<'_>, on_device: bool) -> Ends {
                 None => (None, None),
             };
             let vv = d.as_mut().map(|d| part_mut(d, 0, lens[3]));
-            let share = (k, n_gpus);
             let of = Share {
                 k,
                 n_gpus,
@@ -256,15 +255,18 @@ fn run(grant: usize, n_gpus: usize, kind: Kind<'_>, on_device: bool) -> Ends {
                     dress::Ends { host: out, vv },
                 )?,
                 Kind::Hessian(store, first, t1, t1_x) => hessian.unwrap().run_share(
-                    share,
-                    &held,
-                    &ring,
+                    of,
                     staging,
-                    (blocks(store), first.map(blocks)),
-                    (t1, t1_x),
+                    Undressed {
+                        store: blocks(store),
+                        t1,
+                    },
+                    Direction {
+                        store: first.map(blocks),
+                        t1: t1_x,
+                    },
                     &mut scratch,
-                    out,
-                    vv,
+                    dress::Ends { host: out, vv },
                 )?,
             };
             match (d, down) {
@@ -308,12 +310,13 @@ fn first_order_fock(
     t1_x: Option<&[f64]>,
     h_x: &[f64],
 ) -> Vec<f64> {
-    let dress = FirstOrderDress::new(N_AUX, ORBITALS, grant).unwrap();
+    let dress = FirstOrderDress::new(N_AUX, COUNTS, grant).unwrap();
     let mut out = vec![f64::NAN; N * N];
     dress.fock(
         &fock(&p.store, &p.t1, &p.eps),
         h_x,
-        (&p.t1, t1_x),
+        &p.t1,
+        t1_x,
         &ends.shares,
         &mut out,
     );
@@ -500,7 +503,7 @@ fn the_narrowest_batch_on_two_gpus_is_the_plain_run() {
     let h = h_x(&p);
     let plain = run(usize::MAX, 1, kind, false);
     let plain_fock = first_order_fock(&p, (usize::MAX, &plain), Some(&p.t1_x), &h);
-    let least = FirstOrderDress::least_bytes(N_AUX, ORBITALS);
+    let least = FirstOrderDress::least_bytes(N_AUX, COUNTS);
     for (grant, n_gpus, on_device) in [(least, 2, false), (usize::MAX, 1, true)] {
         let got = run(grant, n_gpus, kind, on_device);
         assert_eq!(got.width == 1, grant == least);
