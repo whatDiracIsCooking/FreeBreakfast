@@ -111,7 +111,6 @@ mrpt/gpu/tests/device/nevpt2_reference/gradient.rs 2890
 mrpt/gpu/tests/device/nevpt2_tangent_device.rs 1582
 mrpt/gpu/tests/device/nevpt2_zc_device.rs 1702
 orbital_opt/gpu/src/gdm.rs 1388
-scf/gpu/src/driver.rs 1283
 scf/gpu/tests/cphf_device.rs 2616
 steps/src/bus.rs 1425
 steps/src/steps/casscf/gradient/response.rs 401
