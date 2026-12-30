@@ -50,7 +50,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, Store};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, Store};
 
 /// One of the reference's cases.
 #[derive(Clone)]
@@ -342,7 +342,7 @@ impl Step<Run> for Probe {
         let (z, h_slab, runs) = (&mut out.z, &mut out.h_slab, &mut out.runs);
         eri.manager.lambda_derivative(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             held,
             scratch,
             &coulomb,

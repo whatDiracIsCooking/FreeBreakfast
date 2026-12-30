@@ -11,7 +11,7 @@ use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
 use fb_core_gpu::device::{OP_N, OP_T, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{EriManager, Store};
+use fb_integrals::df_eri::{Bases, EriManager, Store};
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, potential_en_derivative_into,
 };
@@ -277,7 +277,7 @@ impl Run<'_, '_> {
         zeros.fill(0.0);
         self.manager.lambda_derivative(
             &shared.dims.eri,
-            (&shared.basis, self.aux),
+            Bases::new(&shared.basis, self.aux),
             held,
             scratch,
             &[(&zeros[..], part(of.scf.d_device(), 0, n2))],

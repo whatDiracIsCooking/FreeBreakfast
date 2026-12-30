@@ -25,6 +25,7 @@ use super::jk_derivative::{
 };
 use super::layout::{Regions, scratch_layout};
 use super::{EriDims, EriManager, GPU0};
+use crate::df_eri::gradient::Bases;
 use crate::records::BraRecords;
 
 /// The ERI buffer and its staging during the call, for a store of
@@ -268,7 +269,7 @@ impl EriManager {
         "n_ao² is a 32-bit extent"
     )]
     #[requires(
-        le!(1, most) && le!(most, bases.0.natoms() as usize),
+        le!(1, most) && le!(most, bases.basis.natoms() as usize),
         "a run is at least one atom and at most every atom"
     )]
     #[requires(
@@ -302,10 +303,10 @@ impl EriManager {
     #[debug_requires(
         le!(Self::reached(dims, || {
             let store = (store.left.len() / dims.n_ao, store.right.len() / dims.n_ao);
-            Self::lambda_derivative_least(dims, bases.1, store, coulomb.len())
+            Self::lambda_derivative_least(dims, bases.aux, store, coulomb.len())
         }).0, self.least.0) && le!(Self::reached(dims, || {
             let store = (store.left.len() / dims.n_ao, store.right.len() / dims.n_ao);
-            Self::lambda_derivative_least(dims, bases.1, store, coulomb.len())
+            Self::lambda_derivative_least(dims, bases.aux, store, coulomb.len())
         }).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
@@ -313,7 +314,7 @@ impl EriManager {
     pub fn lambda_derivative(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &Lease<'_>,
         coulomb: &[CoulombPair<'_>],
@@ -323,7 +324,7 @@ impl EriManager {
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
-        let (basis, aux) = bases;
+        let Bases { basis, aux } = bases;
         let (n, n2) = (d.n_ao, d.n_ao * d.n_ao);
         let (n_occ, k) = (store.left.len() / n, store.right.len() / n);
         let pairs = coulomb.len();
