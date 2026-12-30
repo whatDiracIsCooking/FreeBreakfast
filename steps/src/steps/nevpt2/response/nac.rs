@@ -167,7 +167,7 @@ pub(super) fn solve<'a: 'r, 'r, 'l>(
     held: &mut Held<'_>,
     reference: Reference<'_, 'r, 'r, 'a>,
     walk: Walk<'_, 'l>,
-    to: Solve<'_, '_, '_>,
+    mut to: Solve<'_, '_, '_>,
     own: Pairing<'_, '_, 'l>,
 ) -> Status {
     let (solves_state, dynamic) = (own.solves_state, own.dynamic);
@@ -182,20 +182,9 @@ pub(super) fn solve<'a: 'r, 'r, 'l>(
             "nevpt2_response: a coupling's solve without the QD state's or the coupling's part",
         ));
     };
-    let (ci, weights, energies) = (reference.ci, reference.weights, reference.energies);
+    let (weights, energies) = (reference.weights, reference.energies);
     if let Some((roots, space)) = dynamic.as_mut().filter(|_| !solves_state) {
-        roots.solve(
-            (reference.manager, (reference.dims, reference.basis)),
-            held,
-            (
-                (reference.c, reference.h),
-                (ci.strings, &ci.vectors),
-                *space,
-            ),
-            to.relaxed,
-            (to.diagonal, to.tolerance),
-            residuals,
-        )?;
+        roots.solve(held, &reference, *space, to.reborrow(), residuals)?;
     }
     let (elements, eigenvalues, eigenvectors) = own.spectrum;
     let coupled = Coupled {

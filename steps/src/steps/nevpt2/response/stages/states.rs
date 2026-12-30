@@ -8,7 +8,7 @@ use fb_core_gpu::flow::Held;
 use fb_mrpt::nevpt2::adjoint::BPieces;
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
-use super::super::dynamic::Weighted;
+use super::super::dynamic::{Active, Weighted};
 use super::super::edge::Edge;
 use super::super::keep::keep;
 use super::super::nac::Pairing;
@@ -61,7 +61,11 @@ pub(super) fn point<'p, 'l>(
     let (shared, scratch) = (g.view.shared(), g.scratch);
     let mult_ediff = shared.options::<Nac<Nevpt2>>().mult_ediff;
     let solves_state = nac::solves_state(&shared.config);
-    let space = (g.space, (here.e_core, here.into));
+    let space = Active {
+        n_core: g.space.0,
+        n_act: g.space.1,
+        integrals: (here.e_core, here.into),
+    };
     let dynamic = (spans.dynamic).map(|s| (s.carve(scratch), space));
     let edge = spans.edge.map(|s| s.carve(scratch));
     let floor = g.pc.then(|| crate::HessianTable::floor(&shared.config));
