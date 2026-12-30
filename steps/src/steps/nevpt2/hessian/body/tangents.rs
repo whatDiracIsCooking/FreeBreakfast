@@ -165,11 +165,9 @@ impl<'a> Body<'_, 'a> {
         let h_kappa = down(held, scratch.pinned(GPU0, spans.h_kappa), &kappa_nr, k * m2)?;
         let home = self.io.take().expect("the copies' host end is home");
         let h_total = down(held, home, &kappa, k * m2)?;
-        let (eps, totals) = (
-            r.casscf.orbital_energies(),
-            (&h_total[..k * m2], &h_kappa[..k * m2]),
-        );
-        let mix = mix(r.pc.is_some(), totals, eps, (r.lens.nc, r.lens.a))?;
+        let (eps, lens) = (r.casscf.orbital_energies(), r.lens);
+        let (total, nonredundant) = (&h_total[..k * m2], &h_kappa[..k * m2]);
+        let mix = mix(r.pc.is_some(), total, nonredundant, eps, lens.nc, lens.a)?;
         self.io = Some(h_total);
         drop(stage);
         Ok(Tangents {

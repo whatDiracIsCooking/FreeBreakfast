@@ -20,7 +20,7 @@ use super::super::qd::ZetaTenants;
 use super::super::qd_product::report;
 use super::super::rho_zeta;
 use super::super::tenants::down;
-use super::super::terms::{l_ab, pair};
+use super::super::terms::{LAb, Passes, l_ab, pair};
 use super::super::z_terms::{At, ZTerms};
 use super::Body;
 use super::point::{Point, active, fock_matrices};
@@ -88,19 +88,13 @@ impl<'a> Body<'_, 'a> {
         let of = (r.lagrangian, ev.as_deref(), (count, rd, r.lens.theta_len));
         let z_into = (&mut self.out.parts[..], self.out.z_pairs.as_deref_mut());
         zt.state_and_pairs(held, (&z_at, &mut tangents.walk), &mut self.io, of, z_into)?;
-        let z_lxy = pair(
-            &mut self.out.parts,
-            (
-                product.hvp(k),
-                [
-                    &rotation.tau,
-                    &rotation.kappa,
-                    &rotation.kappa_oo,
-                    product.degenerate(),
-                ],
-            ),
-            x,
-        );
+        let four = [
+            &rotation.tau[..],
+            &rotation.kappa,
+            &rotation.kappa_oo,
+            product.degenerate(),
+        ];
+        let z_lxy = pair(&mut self.out.parts, product.hvp(k), four, x);
         let into = active(&mut point.integrals, a, m2);
         let mut zeta_shares = None;
         if let Some(own) = spans.own {
@@ -110,35 +104,52 @@ impl<'a> Body<'_, 'a> {
                 rdms: point.rdms.each_mut(),
                 matrices: point.matrices.each_mut(),
             };
-            let mut own = rho_zeta::Own::carve(own, scratch, reuse);
-            let x_cols = (
-                (cp_o, cp_c, &tangents.found.theta[..]),
-                part(&zt.v, 0, x * size),
-            );
+            let (zeta, e) = own;
+            let mut own = rho_zeta::Own::carve(zeta, e, scratch, reuse);
             let to = rho_zeta::targets(self.out, x);
-            let at = ((strings, (e_core, &into)), (&mut point.sigma, x_cols));
-            let shares = rho_zeta::state_and_pairs(r.view, held, at.0, at.1, &mut own, to)?;
+            let at = rho_zeta::At {
+                strings,
+                e_core,
+                active: &into,
+                sigma: &mut point.sigma,
+                x_o: cp_o,
+                x_c: cp_c,
+                x_t: &tangents.found.theta[..],
+                columns: part(&zt.v, 0, x * size),
+            };
+            let shares = rho_zeta::state_and_pairs(r.view, held, at, &mut own, to)?;
             zeta_shares = Some(shares);
         } else {
             let home = self.io.take().expect("the copies' host end is home");
             let h_z = down(held, home, &zt.z, size)?;
-            let spans = (spans.connection, spans.explicit, scratch);
             let matrices = fock_matrices(&mut point.matrices, m2, count);
-            let rdms = (
-                part(&point.rdms[0], 0, a * a),
-                part(&point.rdms[1], 0, a.pow(4)),
-            );
-            l_ab(
-                &mut zt.terms,
-                (r.manager, shared, r.aux),
-                held,
-                (&mut tangents.walk, &mut point.sigma, strings),
-                spans,
-                (r.c, r.h, &matrices, rdms, r.vector),
-                (s_x, h_x, (r.metric, m1), (e_core, &into)),
-                &h_z[..size],
-                z_lxy,
-            )?;
+            let passes = Passes {
+                terms: &mut zt.terms,
+                walk: &mut tangents.walk,
+                sigma: &mut point.sigma,
+                connection: spans.connection,
+                explicit: spans.explicit,
+            };
+            let at = LAb {
+                manager: r.manager,
+                shared,
+                aux: r.aux,
+                strings,
+                c: r.c,
+                h: r.h,
+                fock: &matrices,
+                rdm1: part(&point.rdms[0], 0, a * a),
+                rdm2: part(&point.rdms[1], 0, a.pow(4)),
+                root: r.vector,
+                s_x,
+                h_x,
+                metric: r.metric,
+                m1,
+                e_core,
+                into: &into,
+                z: &h_z[..size],
+            };
+            l_ab(held, passes, scratch, &at, z_lxy)?;
         }
         let (q_rows, keyed) = (&tangents.kept.q, tangents.kept.keyed);
         if let (Some(d), Product::Qd(qd)) = (&tangents.dynamic, &product) {
