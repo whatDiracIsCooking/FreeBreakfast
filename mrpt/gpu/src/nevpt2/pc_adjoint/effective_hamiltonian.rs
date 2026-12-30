@@ -133,7 +133,7 @@ pub fn pc_effective_hamiltonian_adjoint_seeds_scratch(
 ) -> Result<(usize, usize)> {
     let bras = states.saturating_sub(1);
     let (device, pinned) = Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
-        let (cd, cp) = with_bras(class, counts, batch, lwork, (bras, seeds))?;
+        let (cd, cp) = with_bras(class, counts, batch, lwork, bras, seeds)?;
         Ok::<_, Error>((d.max(cd), p.max(cp)))
     })?;
     Ok((seeds * bras * transition_len(counts.act) + device, pinned))
