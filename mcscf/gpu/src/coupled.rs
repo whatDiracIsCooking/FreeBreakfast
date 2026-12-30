@@ -244,9 +244,8 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the system, the point's roots and diagonals, its stops and its results"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the solve, block by block")]
     pub fn solve(
         &mut self,
         held: &mut Held<'_>,
@@ -266,32 +265,120 @@ impl Tenants<'_> {
         }
         let tightest = tolerances.iter().copied().fold(f64::INFINITY, f64::min);
         let rho = self.probe.probe(held, relaxed, diagonal, tightest)?;
-        let Tenants {
-            count,
-            roots: r,
-            full,
-            k,
-            solver,
-            rhs: minus,
-            x,
-            inverse,
-            x_o,
-            y_o,
-            x_c,
-            y_c,
-            overlap,
-            h_io,
-            ..
-        } = self;
-        let (n, r, l, most) = (*count, *r, *full, *k);
+        let (n, r, l, most) = (self.count, self.roots, self.full, self.k);
         let rows = r * l;
         let order = n + rows;
         // `Pcg::new`'s contracts held `order k` within an i32.
         let (ni, ci, ri, li) = (as_i32(order)?, as_i32(n)?, as_i32(rows)?, as_i32(l)?);
         let roots = part(roots, 0, rows);
         let rows_scale = weights.iter().fold(1.0_f64, |s, w| s.min(2.0 * w));
+        let call = Call {
+            n,
+            r,
+            l,
+            rows,
+            order,
+            ni,
+            ci,
+            ri,
+            li,
+            roots,
+            weights,
+            rhs,
+            tolerances,
+        };
 
         // The preconditioner (the module's step 3).
+        self.preconditioner(held, &call, energies, diagonal, ci_diagonal)?;
+
+        let columns = into.products.len();
+        for start in (0..columns).step_by(most) {
+            let kb = most.min(columns - start);
+            let block = start..start + kb;
+            // Column j's −b at the block's tightest stop over its own (the
+            // module's step 5): pcg's one tolerance is then each column's
+            // stop in its own scale.
+            let least = tolerances[block.clone()]
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, f64::min);
+            let stop = least * rows_scale;
+            let of = Columns {
+                start,
+                kb,
+                least,
+                stop,
+            };
+
+            // −b up, its CI rows off the roots.
+            self.minus_up(held, &call, of)?;
+
+            let products = &mut into.products[block.clone()];
+            products.fill(0);
+            let Tenants {
+                solver,
+                rhs: minus,
+                x,
+                inverse,
+                x_o,
+                y_o,
+                x_c,
+                y_c,
+                overlap,
+                ..
+            } = self;
+            let mut product = Product {
+                x_o,
+                y_o,
+                x_c,
+                y_c,
+                overlap,
+            };
+            let mut op = |held: &mut Held<'_>,
+                          active: &[usize],
+                          input: &Part<'_, f64>,
+                          output: &mut PartMut<'_, f64>,
+                          _: bool| {
+                let ka = active.len();
+                active.iter().for_each(|&c| products[c] += 1);
+                product.coupled_product(held, relaxed, &call, ka, input, output)
+            };
+            let residuals = &mut into.residuals[block.clone()];
+            let sweeps = solver.solve_grouped(
+                held,
+                STEP,
+                (&part(minus, 0, order * kb), inverse, &|_| 0),
+                &mut part_mut(x, 0, order * kb),
+                (stop, MAX_SWEEPS),
+                (residuals, None),
+                &mut op,
+            )?;
+
+            // λ_c off the roots, λ down and scaled back, and the unreduced
+            // residual in the block solve's coordinates from `pcg`'s
+            // closing product.
+            self.lambda_back(held, &call, of, sweeps, into)?;
+        }
+        Ok(rho)
+    }
+
+    /// Writes the diagonal preconditioner (the module's step 3) and uploads it.
+    fn preconditioner(
+        &mut self,
+        held: &mut Held<'_>,
+        call: &Call<'_>,
+        energies: &[f64],
+        diagonal: &[f64],
+        ci_diagonal: &[f64],
+    ) -> Status {
+        let &Call {
+            n,
+            l,
+            order,
+            weights,
+            ..
+        } = call;
+        let Tenants { inverse, h_io, .. } = self;
         let mut host = home(h_io, "coupled solve's reads");
         for (to, d) in host[..n].iter_mut().zip(diagonal) {
             *to = if *d > DIAGONAL_FLOOR { 1.0 / d } else { 1.0 };
@@ -308,161 +395,269 @@ impl Tenants<'_> {
                 .upload(&mut part_mut(inverse, 0, order), host)?
         )?;
         *h_io = Some(host);
+        Ok(())
+    }
 
-        let columns = into.products.len();
-        for start in (0..columns).step_by(most) {
-            let kb = most.min(columns - start);
-            let block = start..start + kb;
-            // Column j's −b at the block's tightest stop over its own (the
-            // module's step 5): pcg's one tolerance is then each column's
-            // stop in its own scale.
-            let least = tolerances[block.clone()]
-                .iter()
-                .copied()
-                .fold(f64::INFINITY, f64::min);
-            let stop = least * rows_scale;
-            let scale = |j: usize| least / tolerances[start + j];
-
-            // −b up, its CI rows off the roots.
-            let mut host = home(h_io, "coupled solve's reads");
-            for c in 0..kb {
-                let (j, f) = (start + c, scale(c));
-                let to = &mut host[c * order..][..order];
-                for (to, v) in to[..n].iter_mut().zip(&rhs.0[j * n..][..n]) {
-                    *to = -v * f;
-                }
-                for (to, v) in to[n..].iter_mut().zip(&rhs.1[j * rows..][..rows]) {
-                    *to = -v * f;
-                }
+    /// Uploads the block `of`'s −b, each column at the block's tightest stop over its own
+    /// (the module's step 5), and projects its CI rows off the roots.
+    fn minus_up(&mut self, held: &mut Held<'_>, call: &Call<'_>, of: Columns) -> Status {
+        let &Call {
+            n,
+            r,
+            l,
+            rows,
+            order,
+            roots,
+            rhs,
+            tolerances,
+            ..
+        } = call;
+        let Columns {
+            start, kb, least, ..
+        } = of;
+        let scale = |j: usize| least / tolerances[start + j];
+        let Tenants {
+            rhs: minus,
+            overlap,
+            h_io,
+            ..
+        } = self;
+        let mut host = home(h_io, "coupled solve's reads");
+        for c in 0..kb {
+            let (j, f) = (start + c, scale(c));
+            let to = &mut host[c * order..][..order];
+            for (to, v) in to[..n].iter_mut().zip(&rhs.0[j * n..][..n]) {
+                *to = -v * f;
             }
-            let gpu = held.gpu(GPU0);
-            host = turn_read!(
-                gpu.stream()
-                    .upload(&mut part_mut(minus, 0, order * kb), host)?
-            )?;
-            *h_io = Some(host);
-            for c in 0..kb {
-                let mut b_c = part_mut(minus, c * order + n, rows);
-                project(gpu, &roots, (l, r, r), &mut b_c, overlap)?;
+            for (to, v) in to[n..].iter_mut().zip(&rhs.1[j * rows..][..rows]) {
+                *to = -v * f;
             }
-
-            let products = &mut into.products[block.clone()];
-            products.fill(0);
-            let mut op = |held: &mut Held<'_>,
-                          active: &[usize],
-                          input: &Part<'_, f64>,
-                          output: &mut PartMut<'_, f64>,
-                          _: bool| {
-                let ka = active.len();
-                active.iter().for_each(|&c| products[c] += 1);
-                // `ka` is at most the layout's k.
-                let ki = as_i32(ka)?;
-                // The active columns' x_o and x_c out of the gathered
-                // ones, x_c off the roots.
-                let gpu = held.gpu(GPU0);
-                let mut xo = part_mut(x_o, 0, n * ka);
-                gpu.stream().copy_2d(&mut xo, ci, input, ni, ci, ki)?;
-                let from = part(input, n, ka * order - n);
-                let mut xc = part_mut(x_c, 0, rows * ka);
-                gpu.stream().copy_2d(&mut xc, ri, &from, ni, ri, ki)?;
-                project(gpu, &roots, (l, r, r * ka), &mut xc, overlap)?;
-                relaxed.apply_coupled(
-                    held,
-                    ka,
-                    (&part(x_o, 0, n * ka), &part(x_c, 0, rows * ka), &[]),
-                    (
-                        &mut part_mut(y_o, 0, n * ka),
-                        &mut part_mut(y_c, 0, rows * ka),
-                        &mut [],
-                    ),
-                )?;
-                // The rows back into the gathered columns, the CI rows off
-                // the roots, root r's at 2 w_r.
-                let gpu = held.gpu(GPU0);
-                project(
-                    gpu,
-                    &roots,
-                    (l, r, r * ka),
-                    &mut part_mut(y_c, 0, rows * ka),
-                    overlap,
-                )?;
-                let yo = part(y_o, 0, n * ka);
-                gpu.stream().copy_2d(output, ni, &yo, ci, ci, ki)?;
-                for (root, w) in weights.iter().enumerate() {
-                    let from = part(y_c, root * l, ka * rows - root * l);
-                    gpu.geam(
-                        OP_N,
-                        OP_N,
-                        li,
-                        ki,
-                        2.0 * w,
-                        &from,
-                        ri,
-                        0.0,
-                        &from,
-                        ri,
-                        &mut part_mut(output, n + root * l, ka * order - n - root * l),
-                        ni,
-                    )?;
-                }
-                Ok(())
-            };
-            let residuals = &mut into.residuals[block.clone()];
-            let sweeps = solver.solve_grouped(
-                held,
-                STEP,
-                (&part(minus, 0, order * kb), inverse, &|_| 0),
-                &mut part_mut(x, 0, order * kb),
-                (stop, MAX_SWEEPS),
-                (residuals, None),
-                &mut op,
-            )?;
-
-            // λ_c off the roots, λ down and scaled back, and the unreduced
-            // residual in the block solve's coordinates from `pcg`'s
-            // closing product.
-            let gpu = held.gpu(GPU0);
-            for c in 0..kb {
-                let mut l_c = part_mut(x, c * order + n, rows);
-                project(gpu, &roots, (l, r, r), &mut l_c, overlap)?;
-            }
-            let mut host = home(h_io, "coupled solve's reads");
-            host = turn_read!(gpu.stream().download(host, &part(x, 0, order * kb))?)?;
-            for c in 0..kb {
-                let (j, f) = (start + c, scale(c));
-                let from = &host[c * order..][..order];
-                for (to, v) in into.orbital[j * n..][..n].iter_mut().zip(&from[..n]) {
-                    *to = v / f;
-                }
-                for (to, v) in into.ci[j * rows..][..rows].iter_mut().zip(&from[n..]) {
-                    *to = v / f;
-                }
-            }
-            host = turn_read!(gpu.stream().download(host, &solver.residual(kb))?)?;
-            for c in 0..kb {
-                let (j, f) = (start + c, scale(c));
-                let from = &host[c * order..][..order];
-                let orbital: f64 = from[..n].iter().map(|v| v * v).sum();
-                let ci: f64 = (from[n..].chunks(l).zip(weights))
-                    .map(|(block, w)| block.iter().map(|v| v * v).sum::<f64>() / (2.0 * w).powi(2))
-                    .sum();
-                let reported = into.residuals[j];
-                into.residuals[j] = (orbital + ci).sqrt() / f;
-                log::debug!(
-                    "the coupled solve: column {j}: {} products over {} sweeps of its block of \
-                     {kb}, unreduced residual {:.3e} against {:.1e}, the energy's rows' {:.3e} \
-                     against {:.1e}",
-                    into.products[j],
-                    sweeps,
-                    into.residuals[j],
-                    tolerances[j],
-                    reported / f,
-                    stop / f
-                );
-            }
-            *h_io = Some(host);
         }
-        Ok(rho)
+        let gpu = held.gpu(GPU0);
+        host = turn_read!(
+            gpu.stream()
+                .upload(&mut part_mut(minus, 0, order * kb), host)?
+        )?;
+        *h_io = Some(host);
+        for c in 0..kb {
+            let mut b_c = part_mut(minus, c * order + n, rows);
+            project(gpu, &roots, l, r, r, &mut b_c, overlap)?;
+        }
+        Ok(())
+    }
+
+    /// Brings the block `of`'s λ back after its `sweeps`: λ_c off the roots, λ down and scaled
+    /// back into `into`, and each column's unreduced residual in the block solve's coordinates
+    /// from `pcg`'s closing product.
+    fn lambda_back(
+        &mut self,
+        held: &mut Held<'_>,
+        call: &Call<'_>,
+        of: Columns,
+        sweeps: usize,
+        into: &mut Lambda<'_>,
+    ) -> Status {
+        let &Call {
+            n,
+            r,
+            l,
+            rows,
+            order,
+            roots,
+            weights,
+            tolerances,
+            ..
+        } = call;
+        let Columns {
+            start,
+            kb,
+            least,
+            stop,
+        } = of;
+        let scale = |j: usize| least / tolerances[start + j];
+        let Tenants {
+            solver,
+            x,
+            overlap,
+            h_io,
+            ..
+        } = self;
+        let gpu = held.gpu(GPU0);
+        for c in 0..kb {
+            let mut l_c = part_mut(x, c * order + n, rows);
+            project(gpu, &roots, l, r, r, &mut l_c, overlap)?;
+        }
+        let mut host = home(h_io, "coupled solve's reads");
+        host = turn_read!(gpu.stream().download(host, &part(x, 0, order * kb))?)?;
+        for c in 0..kb {
+            let (j, f) = (start + c, scale(c));
+            let from = &host[c * order..][..order];
+            for (to, v) in into.orbital[j * n..][..n].iter_mut().zip(&from[..n]) {
+                *to = v / f;
+            }
+            for (to, v) in into.ci[j * rows..][..rows].iter_mut().zip(&from[n..]) {
+                *to = v / f;
+            }
+        }
+        host = turn_read!(gpu.stream().download(host, &solver.residual(kb))?)?;
+        for c in 0..kb {
+            let (j, f) = (start + c, scale(c));
+            let from = &host[c * order..][..order];
+            let orbital: f64 = from[..n].iter().map(|v| v * v).sum();
+            let ci: f64 = (from[n..].chunks(l).zip(weights))
+                .map(|(block, w)| block.iter().map(|v| v * v).sum::<f64>() / (2.0 * w).powi(2))
+                .sum();
+            let reported = into.residuals[j];
+            into.residuals[j] = (orbital + ci).sqrt() / f;
+            log::debug!(
+                "the coupled solve: column {j}: {} products over {} sweeps of its block of \
+                 {kb}, unreduced residual {:.3e} against {:.1e}, the energy's rows' {:.3e} \
+                 against {:.1e}",
+                into.products[j],
+                sweeps,
+                into.residuals[j],
+                tolerances[j],
+                reported / f,
+                stop / f
+            );
+        }
+        *h_io = Some(host);
+        Ok(())
+    }
+}
+
+/// The solve's extents with their 32-bit forms, the roots and their weights, the right-hand
+/// sides and the columns' tolerances: what every stage reads.
+struct Call<'c> {
+    /// The packed pairs.
+    n: usize,
+    /// The roots.
+    r: usize,
+    /// A CI vector's length in the full layout.
+    l: usize,
+    /// `r l`, a column's CI rows.
+    rows: usize,
+    /// `n + rows`, a column.
+    order: usize,
+    ni: i32,
+    ci: i32,
+    ri: i32,
+    li: i32,
+    roots: Part<'c, f64>,
+    weights: &'c [f64],
+    rhs: (&'c [f64], &'c [f64]),
+    tolerances: &'c [f64],
+}
+
+/// One block of columns: its first column, its count, its tightest tolerance and `pcg`'s
+/// stop at it.
+#[derive(Clone, Copy)]
+struct Columns {
+    start: usize,
+    kb: usize,
+    least: f64,
+    stop: f64,
+}
+
+/// A product's tenants, lent beside the solver's for a block's `pcg`.
+struct Product<'p, 'a> {
+    x_o: &'p mut DeviceScratch<'a, f64>,
+    y_o: &'p mut DeviceScratch<'a, f64>,
+    x_c: &'p mut DeviceScratch<'a, f64>,
+    y_c: &'p mut DeviceScratch<'a, f64>,
+    overlap: &'p mut DeviceScratch<'a, f64>,
+}
+
+impl Product<'_, '_> {
+    /// Applies the coupled operator to `ka` gathered columns of `input` into `output`.
+    ///
+    /// The CI input is projected off the roots before [`RelaxedHessian::apply_coupled`] and
+    /// the CI rows after it, root r's taken at 2 w_r (the module's steps 1 and 2).
+    fn coupled_product(
+        &mut self,
+        held: &mut Held<'_>,
+        relaxed: &mut RelaxedHessian<'_, '_>,
+        call: &Call<'_>,
+        ka: usize,
+        input: &Part<'_, f64>,
+        output: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let &Call {
+            n,
+            r,
+            l,
+            rows,
+            order,
+            ni,
+            ci,
+            ri,
+            li,
+            roots,
+            weights,
+            ..
+        } = call;
+        let Product {
+            x_o,
+            y_o,
+            x_c,
+            y_c,
+            overlap,
+        } = self;
+        let (x_o, y_o, x_c) = (&mut **x_o, &mut **y_o, &mut **x_c);
+        let (y_c, overlap) = (&mut **y_c, &mut **overlap);
+        // `ka` is at most the layout's k.
+        let ki = as_i32(ka)?;
+        // The active columns' x_o and x_c out of the gathered
+        // ones, x_c off the roots.
+        let gpu = held.gpu(GPU0);
+        let mut xo = part_mut(x_o, 0, n * ka);
+        gpu.stream().copy_2d(&mut xo, ci, input, ni, ci, ki)?;
+        let from = part(input, n, ka * order - n);
+        let mut xc = part_mut(x_c, 0, rows * ka);
+        gpu.stream().copy_2d(&mut xc, ri, &from, ni, ri, ki)?;
+        project(gpu, &roots, l, r, r * ka, &mut xc, overlap)?;
+        relaxed.apply_coupled(
+            held,
+            ka,
+            (&part(x_o, 0, n * ka), &part(x_c, 0, rows * ka), &[]),
+            (
+                &mut part_mut(y_o, 0, n * ka),
+                &mut part_mut(y_c, 0, rows * ka),
+                &mut [],
+            ),
+        )?;
+        // The rows back into the gathered columns, the CI rows off
+        // the roots, root r's at 2 w_r.
+        let gpu = held.gpu(GPU0);
+        project(
+            gpu,
+            &roots,
+            l,
+            r,
+            r * ka,
+            &mut part_mut(y_c, 0, rows * ka),
+            overlap,
+        )?;
+        let yo = part(y_o, 0, n * ka);
+        gpu.stream().copy_2d(output, ni, &yo, ci, ci, ki)?;
+        for (root, w) in weights.iter().enumerate() {
+            let from = part(y_c, root * l, ka * rows - root * l);
+            gpu.geam(
+                OP_N,
+                OP_N,
+                li,
+                ki,
+                2.0 * w,
+                &from,
+                ri,
+                0.0,
+                &from,
+                ri,
+                &mut part_mut(output, n + root * l, ka * order - n - root * l),
+                ni,
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -472,7 +667,9 @@ impl Tenants<'_> {
 fn project(
     gpu: &GpuResources,
     c: &Part<'_, f64>,
-    (l, r, v): (usize, usize, usize),
+    l: usize,
+    r: usize,
+    v: usize,
     x: &mut impl DeviceSliceMut<f64>,
     overlap: &mut DeviceScratch<'_, f64>,
 ) -> Status {
