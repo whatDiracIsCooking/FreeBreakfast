@@ -2272,6 +2272,8 @@ statement and add its name to its file's line below. The list names every
 case that calls `heavy_tests()` and nothing else, one line a file, which
 `fb-doc-check`'s `doc_lists.rs` holds both ways; it ends the section:
 
+- `steps/tests/device/qd_nevpt2_carried_start_device.rs`: `a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene`, `a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene_pc`.
+- `steps/tests/device/qd_nevpt2_extrapolated_start_device.rs`: `an_extrapolated_start_is_the_carried_steps_in_no_more_products_decapentaene`.
 - `steps/tests/device/qd_nevpt2_gamma_stores_resident_device.rs`: `gamma_stores_resident_give_the_host_steps_decapentaene`.
 - `steps/tests/device/qd_nevpt2_lambda_resident_device.rs`: `lambda_resident_gives_the_host_steps_decapentaene`.
 - `steps/tests/stability/stability_device.rs`: `gly10s_check_converges_at_the_defaults`.
