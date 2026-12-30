@@ -120,7 +120,7 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
     CrossSide, EriDims, EriManager, GradientAt, GradientInto, HessianInto, Localized,
-    ResidentScratch, Store,
+    ResidentScratch, RunDensity, Store, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 
@@ -1679,15 +1679,14 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
                 (&s.basis, &s.aux),
                 held,
                 &mut ResidentScratch::new(scratch, (0, 0)),
-                pairs,
-                Store {
-                    slab: &store,
-                    left,
-                    right,
-                    scale: -1.0,
+                RunDensity {
+                    coulomb: pairs,
+                    store: Store::new(&store, left, right, -1.0),
                 },
-                &mut out.gradient,
-                None,
+                ThreeCenterInto {
+                    three_center: &mut out.gradient,
+                    exchange: None,
+                },
             );
         }
         manager.hessian(

@@ -55,7 +55,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch, RunDensity, Store};
+use fb_integrals::df_eri::{
+    EriDims, EriManager, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+};
 
 /// The seed of the inputs.
 const SEED: u64 = 0x4846;
@@ -453,8 +455,8 @@ impl Step<Run> for Probe {
                 (None, &x.partner),
                 w,
             )?;
-            let store = Store::new(&*slab, left, right, -1.0);
-            eri.three_center(dims, b, held, &mut one, &pairs[z], store, term, None)?;
+            let at = RunDensity::new(Store::new(&*slab, left, right, -1.0), &pairs[z]);
+            eri.three_center(dims, b, held, &mut one, at, ThreeCenterInto::whole(term))?;
         }
 
         // The shared pass: one fit of the three stores against T, one run.

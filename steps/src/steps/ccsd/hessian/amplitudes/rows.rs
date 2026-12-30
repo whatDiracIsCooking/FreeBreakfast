@@ -9,7 +9,9 @@ use fb_core::error_handling::Status;
 use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{
+    EriDims, EriManager, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+};
 use fb_integrals_host::df_gradient::two_electron_term;
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
@@ -130,10 +132,14 @@ pub(super) fn coordinate(
         k.bases,
         held,
         pass,
-        &[],
-        Store::new(&x.stores[..blk], c_device, c_device, -1.0),
-        x.three_center,
-        None,
+        RunDensity {
+            coulomb: &[],
+            store: Store::new(&x.stores[..blk], c_device, c_device, -1.0),
+        },
+        ThreeCenterInto {
+            three_center: x.three_center,
+            exchange: None,
+        },
     )?;
 
     let stage = scope!("row");

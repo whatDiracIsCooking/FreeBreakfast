@@ -14,7 +14,9 @@ use fb_core_gpu::budget::{DeviceBuf, HeapBuf, Layout, Lease, PinnedScratch, Span
 use fb_core_gpu::device::{LEFT, LOWER, NON_UNIT, OP_N, OP_T, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{
+    CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, ThreeCenterInto,
+};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
@@ -687,10 +689,19 @@ fn pass_two(
         (cx.eri.basis, cx.aux),
         held,
         pass_scratch,
-        &pairs,
-        fb_integrals::df_eri::Store::new(&out.gamma_x[..k * qav], cx.orb.c_vir, cx.orb.c_act, 2.0),
-        terms,
-        None,
+        RunDensity {
+            coulomb: &pairs,
+            store: fb_integrals::df_eri::Store::new(
+                &out.gamma_x[..k * qav],
+                cx.orb.c_vir,
+                cx.orb.c_act,
+                2.0,
+            ),
+        },
+        ThreeCenterInto {
+            three_center: terms,
+            exchange: None,
+        },
     )?;
     for (row, t) in out.rows[x_all * x0..][..k * x_all].iter_mut().zip(&*terms) {
         *row += t;

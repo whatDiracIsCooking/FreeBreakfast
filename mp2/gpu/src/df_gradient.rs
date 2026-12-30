@@ -16,7 +16,9 @@ use fb_core_gpu::budget::{DeviceBuf, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, OP_N, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{
+    CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+};
 
 use crate::lagrangian::Integrals;
 
@@ -399,10 +401,14 @@ impl DfGradient {
             (basis, aux),
             held,
             &mut ResidentScratch::new(scratch, EriManager::fit_scratch(dims, (0, 0))),
-            &pairs,
-            Store::new(&store[..len], c_occ, c_full, -1.0),
-            three_center,
-            three_center_k,
+            RunDensity {
+                coulomb: &pairs,
+                store: Store::new(&store[..len], c_occ, c_full, -1.0),
+            },
+            ThreeCenterInto {
+                three_center,
+                exchange: three_center_k,
+            },
         )?;
         Ok([transform, partner_width, manager.gradient_width()])
     }

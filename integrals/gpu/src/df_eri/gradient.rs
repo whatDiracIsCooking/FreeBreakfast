@@ -89,6 +89,28 @@ pub struct GradientInto<'a> {
     pub exchange: Option<(&'a mut [f64], &'a mut [f64])>,
 }
 
+/// Where a pass over a caller's store ([`EriManager::three_center`])
+/// leaves its term, on the host: the caller's slices, which the pass only
+/// writes.
+pub struct ThreeCenterInto<'a> {
+    /// `Σ Γ d(mn|P)/dR`, `n_atom × 3` a density at `3 A + k`,
+    /// hartree/bohr: over `Γᴶ + Γᴷ`, or over `Γᴶ` alone when `exchange` is
+    /// given.
+    pub three_center: &'a mut [f64],
+    /// Exchange's term apart, one density's `n_atom × 3`: the split pass.
+    pub exchange: Option<&'a mut [f64]>,
+}
+
+impl<'a> ThreeCenterInto<'a> {
+    /// The term whole in `three_center`, with no exchange apart.
+    pub const fn whole(three_center: &'a mut [f64]) -> Self {
+        ThreeCenterInto {
+            three_center,
+            exchange: None,
+        }
+    }
+}
+
 /// One exchange factor of a gradient pass: `C`, `n_ao × k` column-major on
 /// gpu0, `k`, and the scale `s` of its energy `s tr(P K(P))`, `P = C Cᵀ`.
 pub type ExchangeFactor<'a> = (Part<'a, f64>, usize, f64);
@@ -140,13 +162,23 @@ impl<'a, S> Store<'a, S> {
 /// ([`EriManager::three_center_run`]).
 pub type SplitSlab<'a> = (Option<Part<'a, f64>>, &'a [f64]);
 
-/// One density of a shared pass ([`EriManager::three_center_run`]).
+/// A store beside its Coulomb pairs: one density of a shared pass
+/// ([`EriManager::three_center_run`]), or, the slab whole on the host,
+/// what [`EriManager::three_center`] is taken at.
 #[derive(Clone, Copy)]
-pub struct RunDensity<'a> {
-    /// Its store, the slab in two parts.
-    pub store: Store<'a, SplitSlab<'a>>,
-    /// Its Coulomb pairs, as many as every density of the run takes.
+pub struct RunDensity<'a, S = SplitSlab<'a>> {
+    /// The store: a run's density's with its slab in two parts, or the
+    /// densities' slabs one after the other.
+    pub store: Store<'a, S>,
+    /// The Coulomb pairs, as many as every density takes.
     pub coulomb: &'a [CoulombPair<'a>],
+}
+
+impl<'a, S> RunDensity<'a, S> {
+    /// The store beside its pairs, in the fields' order.
+    pub const fn new(store: Store<'a, S>, coulomb: &'a [CoulombPair<'a>]) -> Self {
+        RunDensity { store, coulomb }
+    }
 }
 
 /// Each exchange factor's store: the factor on both sides, `k × k`, its

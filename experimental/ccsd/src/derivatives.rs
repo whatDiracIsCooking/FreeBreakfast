@@ -52,7 +52,9 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager, HessianInto, ResidentScratch, Store};
+use fb_integrals::df_eri::{
+    EriDims, EriManager, HessianInto, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
 use crate::response::Densities;
@@ -425,15 +427,19 @@ impl Step<Run> for PassStep {
             (&s.basis, &s.aux),
             held,
             &mut ResidentScratch::new(scratch, fit),
-            &[(&zero_d[..], part(&out.zero, 0, n * n))],
-            Store {
-                slab: &fitted,
-                left: c,
-                right: c,
-                scale: 0.5,
+            RunDensity {
+                coulomb: &[(&zero_d[..], part(&out.zero, 0, n * n))],
+                store: Store {
+                    slab: &fitted,
+                    left: c,
+                    right: c,
+                    scale: 0.5,
+                },
             },
-            &mut out.three_center,
-            None,
+            ThreeCenterInto {
+                three_center: &mut out.three_center,
+                exchange: None,
+            },
         )?;
         if s.hessian {
             // The explicit pass at the same store, scale and zero pair.
