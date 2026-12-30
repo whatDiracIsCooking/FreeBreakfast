@@ -40,6 +40,7 @@
 //! λ + Δ. Sijrs is SC's ([`crate::nevpt2::sc_adjoint`]'s reverse, its
 //! energy alone returned).
 
+mod bars;
 mod checks;
 
 use std::ops::DerefMut;
@@ -53,12 +54,13 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
+use self::bars::{After, Scratch, SeedBars};
 use self::checks::{batch_plan, refuse_held, refuse_walk};
 use super::held::{Held, HeldField, Report, Rows, matrices_len, transition_matrices_len};
-use super::matrices::{dyall_back, matrix_bars, metric_back, rebuilt};
+use super::matrices::rebuilt;
 use super::one_class::{Ket, build, none};
 use super::plan::swapped;
-use super::span::{span_at, span_bar, span_basis, span_len};
+use super::span::{span_basis, span_len};
 use super::terms::{Terms, deltas, up};
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
@@ -69,7 +71,7 @@ use crate::nevpt2::pc::{
     ClassEnergy, Poles, Solved, Walk, dispatch, finish, h1e_v_dims, matrices, transition_matrices,
     u_at,
 };
-use crate::nevpt2::sc_adjoint::{EnergyBars, builds_adjoint, offsets, whole_mut};
+use crate::nevpt2::sc_adjoint::{EnergyBars, offsets};
 
 /// The walk [`reverse`](super::one_class::reverse) and [`class_energy_walk`](super::class_energy_walk) share: with `held` none,
 /// [`reverse`](super::one_class::reverse)'s, at the multipliers its own solve gives; with `held`, the
@@ -934,248 +936,54 @@ where
         false => Vec::new(),
     };
     let basis = part(&basis, 0, basis.len());
-    let (n4, n6) = (n.pow(4), n.pow(6));
-    let n2 = n * n;
+    let (held_set, held_mats) = match &fixed {
+        Some((h, mats)) => (Some(*h), mats.as_ref()),
+        None => (None, None),
+    };
+    let after = After {
+        gpu,
+        class,
+        counts,
+        ket,
+        held: held_set,
+        mats: held_mats,
+        get: &get,
+        u,
+        m,
+        di,
+        mi,
+        dropped: solved.dropped,
+        built,
+        made,
+        lens: &lens,
+        tbuilt,
+        b_made,
+        tlens: &tlens,
+        toffs: &toffs,
+        own_len,
+        bra_len,
+        held_bras,
+        spans,
+        basis,
+        sigma: &sigma,
+        plen,
+    };
     for (s, bars) in bars.iter_mut().enumerate() {
-        let (t_bar, t1_bar, mgg, mgg_delta) = (
-            part(&t_bars, s * d * d, d * m),
-            part(&t1_bars, s * d * n1, n1 * m),
-            part(&mggs, s * d * d, m * m),
-            part(&mgg_deltas, s * d * d, m * m),
-        );
-        let b_t_bar = part(&b_t_bar, s * nbra * d * d, nbra * d * d);
-        let b_t1_bar = part(&b_t1_bar, s * nbra * d * n1, nbra * d * n1);
-        let mut made_bar = part_mut(&mut made_bar, s * made_len, made_len);
-
-        // The bras' share of Ū for the kept span's rotation:
-        // Σ_I S^(J,I) T̄_I + S₁^(J,I) t̄1_I, d × m column-major (S row-major
-        // the column-major Sᵀ, T̄ row-major d × m the column-major T̄ᵀ).
-        let held = if nbra > 0 && solved.dropped > 0 {
-            d * m
-        } else {
-            0
+        let of = SeedBars {
+            t_bar: part(&t_bars, s * d * d, d * m),
+            t1_bar: part(&t1_bars, s * d * n1, n1 * m),
+            mgg: part(&mggs, s * d * d, m * m),
+            mgg_delta: part(&mgg_deltas, s * d * d, m * m),
+            b_t_bar: part(&b_t_bar, s * nbra * d * d, nbra * d * d),
+            b_t1_bar: part(&b_t1_bar, s * nbra * d * n1, nbra * d * n1),
         };
-        let (mut u_bar, mut region) = split_at_mut(&mut region, held);
-        if held > 0 {
-            for (b, bra) in ket.bras.iter().enumerate() {
-                let tmade = part(&b_made, b * tmade_len, tmade_len);
-                let tget = |which: Intermediate| -> Part<'_, f64> {
-                    let j = tbuilt.iter().position(|&x| x == which).unwrap_or(0);
-                    part(&tmade, toffs[j], tlens[j])
-                };
-                let (mut s, mut rest) = split_at_mut(&mut region, d * d);
-                let (mut no_k, mut rest) = split_at_mut(&mut rest, 0);
-                let (mut tmp, mut rest) = split_at_mut(&mut rest, d * d);
-                let (mut s1, mut work) = split_at_mut(&mut rest, d * n1);
-                let of_bra = Walk {
-                    gpu,
-                    counts,
-                    inputs: bra.inputs,
-                    host: &mut *walk.host,
-                    host_info: &mut *walk.host_info,
-                };
-                let at = own_len + b * bra_len;
-                let (s, s1) = if let Some(x) = held_bras {
-                    (part(x, at, d * d), part(x, at + d * d, d * n1))
-                } else {
-                    of_bra.regroup(
-                        class,
-                        &tget,
-                        false,
-                        (&mut s, &mut no_k, &mut s1),
-                        &mut tmp,
-                        &mut work,
-                    )?;
-                    (part(&s, 0, d * d), part(&s1, 0, d * n1))
-                };
-                let beta = if b == 0 { 0.0 } else { 1.0 };
-                let tb_bar = part(&b_t_bar, b * d * d, d * m);
-                gpu.gemm(
-                    OP_T, OP_T, di, mi, di, 1.0, &s, di, &tb_bar, mi, beta, &mut u_bar, di,
-                )?;
-                if n1 > 0 {
-                    let n1i = dispatch(class, n1)?;
-                    let t1b_bar = part(&b_t1_bar, b * d * n1, n1 * m);
-                    gpu.gemm(
-                        OP_T, OP_T, di, mi, n1i, 1.0, &s1, n1i, &t1b_bar, mi, 1.0, &mut u_bar, di,
-                    )?;
-                }
-            }
-        }
-        let u_bar = (held > 0).then(|| part(&u_bar, 0, held));
-
-        // ∂E/∂K = U M Uᵀ and ∂E/∂S = T̄ Uᵀ + U M_Δ Uᵀ (T̄ row-major d × m,
-        // the column-major m × d T̄ᵀ), and ∂E/∂S₁ = U t̄1ᵀ, row-major
-        // d × n1 (t̄1 row-major n1 × m, the column-major m × n1 t̄1ᵀ).
-        let (mut z, mut rest) = split_at_mut(&mut region, d * d);
-        let (mut k_bar, mut rest) = split_at_mut(&mut rest, d * d);
-        let (mut s_bar, mut rest) = split_at_mut(&mut rest, d * d);
-        let (mut sym, mut rest) = split_at_mut(&mut rest, d * d);
-        let (mut s1_bar, mut work) = split_at_mut(&mut rest, d * n1);
-        // A fixed walk's span bar, at the held V and σ, into `sym` while z
-        // and K̄ are free.
-        let held_span = match &fixed {
-            Some((h, mats)) if solved.dropped > 0 => {
-                span_at(
-                    &mut walk,
-                    class,
-                    &get,
-                    (u, m),
-                    (t_bar, t1_bar, mgg),
-                    u_bar,
-                    (h, mats.as_ref()),
-                    &mut sym,
-                    (&mut z, &mut k_bar),
-                    &mut work,
-                )?;
-                true
-            }
-            _ => false,
+        let mut room = Scratch {
+            region: &mut region,
+            made_bar: &mut made_bar,
+            b_made_bar: &mut b_made_bar,
+            pair_bars: &mut *pair_bars,
         };
-        gpu.gemm(
-            OP_N, OP_N, di, mi, mi, 1.0, &u, di, &mgg, mi, 0.0, &mut z, di,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, di, di, mi, 1.0, &z, di, &u, di, 0.0, &mut k_bar, di,
-        )?;
-        matrix_bars(
-            gpu,
-            class,
-            (u, d, m, n1),
-            (t_bar, t1_bar),
-            &mut s_bar,
-            &mut s1_bar,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, di, mi, mi, 1.0, &u, di, &mgg_delta, mi, 0.0, &mut z, di,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, di, di, mi, 1.0, &z, di, &u, di, 1.0, &mut s_bar, di,
-        )?;
-        if held_span {
-            gpu.geam(
-                OP_N, OP_N, di, di, 1.0, &s_bar, di, 1.0, &sym, di, &mut z, di,
-            )?;
-            gpu.stream().copy_device(&mut s_bar, &z)?;
-        } else if spans {
-            span_bar(
-                &mut walk,
-                class,
-                (u, m),
-                (t_bar, t1_bar, mgg),
-                u_bar,
-                (basis, &sigma),
-                &mut s_bar,
-                &mut work,
-            )?;
-        }
-
-        // K̄ and S̄ symmetrized, and S̄₁, back through the regrouping onto
-        // the blocks' bars.
-        fb_recipes::symmetrize(
-            gpu,
-            d,
-            (0.5, fb_recipes::Parity::Symmetric),
-            &k_bar,
-            &mut sym,
-        )?;
-        dyall_back(
-            gpu,
-            class,
-            n,
-            part(&sym, 0, d * d),
-            (built, &lens),
-            &mut made_bar,
-        )?;
-        fb_recipes::symmetrize(
-            gpu,
-            d,
-            (0.5, fb_recipes::Parity::Symmetric),
-            &s_bar,
-            &mut sym,
-        )?;
-        metric_back(
-            gpu,
-            class,
-            n,
-            inputs,
-            (part(&sym, 0, d * d), part(&s1_bar, 0, d * n1)),
-            (built, made, &lens),
-            &mut made_bar,
-            bars,
-            (&mut z, &mut work),
-        )?;
-        builds_adjoint(
-            gpu,
-            n,
-            inputs,
-            built,
-            made,
-            &lens,
-            &mut made_bar,
-            bars,
-            &mut work,
-        )?;
-
-        // Each bra's S̄ = T̄_I Uᵀ, unsymmetrized (column-major, the
-        // row-major buffer's own bar), and S̄₁ = U t̄1_Iᵀ, back through its
-        // regrouping and its intermediates onto this seed's transition
-        // RDMs' bars for it.
-        for (b, bra) in ket.bras.iter().enumerate() {
-            let tb_bar = part(&b_t_bar, b * d * d, d * m);
-            let t1b_bar = part(&b_t1_bar, b * d * n1, n1 * m);
-            matrix_bars(
-                gpu,
-                class,
-                (u, d, m, n1),
-                (tb_bar, t1b_bar),
-                &mut s_bar,
-                &mut s1_bar,
-            )?;
-            let tmade = part(&b_made, b * tmade_len, tmade_len);
-            let sb = s * nbra + b;
-            let mut tmade_bar = part_mut(&mut b_made_bar, sb * tmade_len, tmade_len);
-            let (mut dm1, mut rest) = split_at_mut(pair_bars, sb * plen + n2);
-            let mut dm1 = part_mut(&mut dm1, sb * plen, n2);
-            let (mut dm2, mut rest) = split_at_mut(&mut rest, n4);
-            let mut dm3 = part_mut(&mut rest, 0, n6);
-            let mut of_pair = EnergyBars {
-                h1e: whole_mut(&mut bars.h1e),
-                h2e: whole_mut(&mut bars.h2e),
-                h1e_v_sr: whole_mut(&mut bars.h1e_v_sr),
-                h1e_v_si: whole_mut(&mut bars.h1e_v_si),
-                h1e_v_sir: whole_mut(&mut bars.h1e_v_sir),
-                dm1: whole_mut(&mut dm1),
-                dm2: whole_mut(&mut dm2),
-                dm3: whole_mut(&mut dm3),
-                f3ca: whole_mut(&mut bars.f3ca),
-                f3ac: whole_mut(&mut bars.f3ac),
-                e_core: &mut *bars.e_core,
-                e_virt: &mut *bars.e_virt,
-            };
-            metric_back(
-                gpu,
-                class,
-                n,
-                bra.inputs,
-                (part(&s_bar, 0, d * d), part(&s1_bar, 0, d * n1)),
-                (tbuilt, tmade, &tlens),
-                &mut tmade_bar,
-                &mut of_pair,
-                (&mut z, &mut work),
-            )?;
-            builds_adjoint(
-                gpu,
-                n,
-                bra.inputs,
-                tbuilt,
-                tmade,
-                &tlens,
-                &mut tmade_bar,
-                &mut of_pair,
-                &mut work,
-            )?;
-        }
+        after.seed(s, &of, &mut walk, &mut room, bars)?;
         for (to, v) in bars.e_core.iter_mut().zip(&core_bars[s]) {
             *to += v;
         }
