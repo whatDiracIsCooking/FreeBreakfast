@@ -1020,13 +1020,13 @@ fn check_a(contraction: &str, plan: &Plan<MainBus>) {
 /// past ten bars) missing R by more than ten bars.
 fn dropped(contraction: &str, from: &Path) {
     let output = common::fresh_output(&format!("qd_nevpt2_dw_pairs_dropped_{contraction}"));
-    let plan = {
-        let _card = common::hold_the_card();
-        fb_steps::DYNAMIC_CORRECTIONS_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
-        let plan = std::panic::catch_unwind(|| to_response(contraction, &output, true, Some(from)));
-        fb_steps::DYNAMIC_CORRECTIONS_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
-        plan.unwrap_or_else(|e| std::panic::resume_unwind(e))
-    };
+    // Bound before the run, so the run is dropped first: the guard's count
+    // as it drops is the one it found.
+    let _card = common::hold_the_card();
+    fb_steps::DYNAMIC_CORRECTIONS_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+    let plan = std::panic::catch_unwind(|| to_response(contraction, &output, true, Some(from)));
+    fb_steps::DYNAMIC_CORRECTIONS_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
+    let plan = plan.unwrap_or_else(|e| std::panic::resume_unwind(e));
     let ev = plan.output(Nevpt2EigenvectorResponseStep);
     let (_, vectors) = ev.spectrum();
     let r = vectors.len().isqrt();
