@@ -13,15 +13,17 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
+use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, LockId, ManagerId, PinnedTenant, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, PartMut, blas_extent, part, part_mut,
+    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, PartMut, Pending, blas_extent, part,
+    part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
-use fb_integrals_sys::{gather_tables, packed_gather};
+use fb_integrals_sys::{GatherTables, gather_tables, packed_gather};
 
 use super::fragments::broadcast;
+use super::lambda::Share;
 use super::layout::Regions;
 use super::manager::GpuState;
 use super::pass::pair_columns;
@@ -341,40 +343,33 @@ impl EriManager {
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
         let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
         let b: &[f64] = &host;
-        // Each GPU's rows of the slab: the slab itself on one GPU, else
-        // every orbital pair's column cut at the shares' ends.
-        let cuts: Vec<Rows<'_>> = if n_gpus == 1 {
-            std::iter::once(Rows::Whole(slab)).collect()
-        } else {
-            let mut columns: Vec<&mut [f64]> = slab.chunks_mut(q).collect();
-            let mut cut = |share: &Range<usize>| -> Vec<&mut [f64]> {
-                (columns.iter_mut())
-                    .map(|column| {
-                        let (here, after) = std::mem::take(column).split_at_mut(share.len());
-                        *column = after;
-                        here
-                    })
-                    .collect()
-            };
-            shares.iter().map(|share| Rows::Cut(cut(share))).collect()
-        };
+        let cuts = Rows::cuts(slab, &shares, q);
 
-        let (l, resident) = (&l, &self.b.resident);
+        let resident = &self.b.resident;
+        let pass = Pass {
+            d,
+            basis,
+            l: &l,
+            rows_max: width,
+            left,
+            right,
+            n_left,
+            n_right,
+            r_dev,
+        };
+        let share_of = |g: usize, rows: &Range<usize>| Share {
+            b,
+            rows: rows.clone(),
+            on_card: resident[g],
+        };
         if r_dev == 0 || n_gpus == 1 {
             let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
                 .zip(shares.iter().zip(cuts))
                 .zip(std::iter::once(device).chain(std::iter::repeat_with(|| None)))
                 .collect();
             fan_out(work, |(((gpu, st), (share, cut)), mut device)| {
-                let on_card = resident[gpu.gpu()];
-                gpu_transform(
-                    (d, basis),
-                    (l, width),
-                    (b, share.clone(), on_card),
-                    (&**gpu, st, None),
-                    ((left, n_left), (right, n_right)),
-                    (r_dev, device.as_mut(), cut),
-                )
+                let share = share_of(gpu.gpu(), share);
+                gpu_transform(&pass, &share, gpu, st, None, device.as_mut(), cut)
             })?;
         } else {
             // gpu0 over its own share, then each other GPU in turn, its
@@ -388,16 +383,14 @@ impl EriManager {
                     (gpu0, &mut *st0, None)
                 } else {
                     let (gpu, st) = works.next().expect("a share a GPU");
-                    (&**gpu, st, Some((gpu0, &mut *st0)))
+                    let source = Source {
+                        gpu0,
+                        st0: &mut *st0,
+                    };
+                    (&**gpu, st, Some(source))
                 };
-                gpu_transform(
-                    (d, basis),
-                    (l, width),
-                    (b, share.clone(), resident[gpu.gpu()]),
-                    (gpu, st, source),
-                    ((left, n_left), (right, n_right)),
-                    (r_dev, device.as_mut(), cut),
-                )?;
+                let share = share_of(gpu.gpu(), share);
+                gpu_transform(&pass, &share, gpu, st, source, device.as_mut(), cut)?;
             }
         }
         stage.end(gpus.iter().map(|g| g.stream()))?;
@@ -413,6 +406,52 @@ enum Rows<'s> {
     Cut(Vec<&'s mut [f64]>),
 }
 
+/// What every GPU's pass of a transform reads: the dimensions and the
+/// basis, the layout and its batch's most rows, the two blocks of orbitals
+/// on gpu0 with their widths, and the slab's device part's rows `r_dev`.
+struct Pass<'a> {
+    d: &'a EriDims,
+    basis: &'a BasisSet,
+    l: &'a TransformLayout,
+    rows_max: usize,
+    left: Part<'a, f64>,
+    right: Part<'a, f64>,
+    n_left: usize,
+    n_right: usize,
+    r_dev: usize,
+}
+
+/// gpu0 and its state, which a GPU past it sends its device part's rows
+/// through.
+struct Source<'a> {
+    gpu0: &'a GpuResources,
+    st0: &'a mut GpuState,
+}
+
+/// What a GPU's batches read: the GPU, its first ring stream, its resident
+/// rows, the gather tables and the two blocks as it reads them.
+struct Card<'a> {
+    gpu: &'a GpuResources,
+    ring: &'a ForkStream,
+    resident: &'a DeviceBuf<f64>,
+    gather: &'a GatherTables<'a, DeviceTenant<i32>>,
+    left: Part<'a, f64>,
+    right: Part<'a, f64>,
+}
+
+/// A GPU's tenants of a pass: the gather weights, a batch's packed rows,
+/// its squares, its half-transform and its block; and the pinned ends of
+/// the packed rows and the block, each `None` while its copy is in flight.
+struct Tenants {
+    weights: DeviceTenant<f64>,
+    staging: DeviceTenant<f64>,
+    squares: DeviceTenant<f64>,
+    half: DeviceTenant<f64>,
+    out: DeviceTenant<f64>,
+    h_packed: Option<PinnedTenant<f64>>,
+    h_out: Option<PinnedTenant<f64>>,
+}
+
 /// The transform on one GPU, over its `share` of B's rows, the first
 /// `on_card` of them resident on it and the rest read from `b`, the host
 /// copy: batches of `rows_max` rows, each gathered into squares, its
@@ -424,29 +463,27 @@ enum Rows<'s> {
 /// `source`, brings its batch down whole and sends those rows up into
 /// gpu0's block, which gpu0 writes. gpu0 reads the caller's blocks, every
 /// other GPU its copies in `l`.
-#[expect(clippy::too_many_lines, reason = "the pass, step for step")]
 fn gpu_transform(
-    (d, basis): (&EriDims, &BasisSet),
-    (l, rows_max): (&TransformLayout, usize),
-    (b, share, on_card): (&[f64], Range<usize>, usize),
-    (gpu, st, mut source): (
-        &GpuResources,
-        &mut GpuState,
-        Option<(&GpuResources, &mut GpuState)>,
-    ),
-    ((left, n_left), (right, n_right)): ((Part<'_, f64>, usize), (Part<'_, f64>, usize)),
-    (r_dev, mut device, mut cut): (usize, Option<&mut PartMut<'_, f64>>, Rows<'_>),
+    pass: &Pass<'_>,
+    share: &Share<'_>,
+    gpu: &GpuResources,
+    st: &mut GpuState,
+    mut source: Option<Source<'_>>,
+    mut device: Option<&mut PartMut<'_, f64>>,
+    mut cut: Rows<'_>,
 ) -> Status {
+    let (d, l, rows_max) = (pass.d, pass.l, pass.rows_max);
+    let (n_left, n_right, r_dev) = (pass.n_left, pass.n_right, pass.r_dev);
     let (n, n_col) = (d.n_ao, d.n_col);
     let (n2, pairs) = (n * n, n_left * n_right);
     let ring: &ForkStream = &st.ring[0];
     let up = ring.stream();
     let (buf, pinned, resident) = (&mut st.buf, &mut st.pinned, &st.resident);
     let weights = buf.tenant(&l.r.span::<f64>(l.weights, n_col));
-    let mut staging = buf.tenant(&l.r.span::<f64>(l.staging, rows_max * n_col));
-    let mut squares = buf.tenant(&l.r.span::<f64>(l.squares, rows_max * n2));
-    let mut half = buf.tenant(&l.r.span::<f64>(l.half, rows_max * n * n_left));
-    let mut out = buf.tenant(&l.r.span::<f64>(l.out, rows_max * pairs));
+    let staging = buf.tenant(&l.r.span::<f64>(l.staging, rows_max * n_col));
+    let squares = buf.tenant(&l.r.span::<f64>(l.squares, rows_max * n2));
+    let half = buf.tenant(&l.r.span::<f64>(l.half, rows_max * n * n_left));
+    let out = buf.tenant(&l.r.span::<f64>(l.out, rows_max * pairs));
     let t_dev = buf.tenant(&l.r.span::<i32>(l.tables, 2 * n_col));
     let copies = (gpu.gpu() != GPU0).then(|| {
         (
@@ -456,184 +493,76 @@ fn gpu_transform(
     });
     let (left, right) = match &copies {
         Some((left, right)) => (part(left, 0, n * n_left), part(right, 0, n * n_right)),
-        None => (left, right),
+        None => (pass.left, pass.right),
     };
 
     // The gather tables, checked and uploaded once on the ring stream,
     // which every gather launches on, behind the caller's work.
     let mut h_t = pinned.tenant(&l.p.span::<i32>(l.h_tables, 2 * n_col));
-    pair_columns(d, basis, |c, m, nn, _| {
+    pair_columns(d, pass.basis, |c, m, nn, _| {
         h_t[c] = m;
         h_t[n_col + c] = nn;
     });
     let (gather, tables_up) = gather_tables(up, (n, n_col), h_t, t_dev)?;
     drop(ring_wait!(tables_up)?);
-    let mut h_packed = Some(pinned.tenant(&l.p.span::<f64>(l.h_packed, rows_max * n_col)));
-    let mut h_out = Some(pinned.tenant(&l.p.span::<f64>(l.h_out, rows_max * pairs)));
+    let mut t = Tenants {
+        weights,
+        staging,
+        squares,
+        half,
+        out,
+        h_packed: Some(pinned.tenant(&l.p.span::<f64>(l.h_packed, rows_max * n_col))),
+        h_out: Some(pinned.tenant(&l.p.span::<f64>(l.h_out, rows_max * pairs))),
+    };
+    let card = Card {
+        gpu,
+        ring,
+        resident,
+        gather: &gather,
+        left,
+        right,
+    };
 
     // The extents the BLAS takes: `transform`'s contracts hold n_ao², and
     // so each of these, to an i32, and a batch's rows are cut to hold
     // their squares in one.
-    let (ni, li, ri) = (
-        blas_extent("n", n)?,
-        blas_extent("n_left", n_left)?,
-        blas_extent("n_right", n_right)?,
-    );
+    let e = Extents {
+        ni: blas_extent("n", n)?,
+        li: blas_extent("n_left", n_left)?,
+        ri: blas_extent("n_right", n_right)?,
+    };
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then the two
     // gemms and the block down into the slab.
-    for batch in chunk_ranges(share.clone(), rows_max) {
+    for batch in chunk_ranges(share.rows.clone(), rows_max) {
         let (p0, rows) = (batch.start, batch.len());
-        let r = blas_extent("rows", rows)?;
-        let here = (share.start + on_card).saturating_sub(p0).min(rows);
-        if here > 0 {
-            packed_gather(
-                &gather,
-                here,
-                &weights,
-                &part(resident, n_col * (p0 - share.start), n_col * here),
-                &mut part_mut(&mut squares, 0, here * n2),
-            )?;
-        }
-        let (first, len) = (p0 + here, (rows - here) * n_col);
-        let packed_up = if len > 0 {
-            let mut packed = h_packed.take().expect("the packed rows' host end is home");
-            packed[..len].copy_from_slice(&b[n_col * first..][..len]);
-            let packed_up = up.upload(&mut part_mut(&mut staging, 0, len), packed)?;
-            packed_gather(
-                &gather,
-                rows - here,
-                &weights,
-                &part(&staging, 0, len),
-                &mut part_mut(&mut squares, here * n2, (rows - here) * n2),
-            )?;
-            Some(packed_up)
-        } else {
-            None
-        };
-        ring.record_join()?;
-        ring.join_into(gpu.stream())?;
-        // X_Q = B_Q C_left, n × n_left per Q.
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_N,
-            ni,
-            li,
-            ni,
-            1.0,
-            &part(&squares, 0, rows * n2),
-            ni,
-            i64::from(ni) * i64::from(ni),
-            &left,
-            ni,
-            0,
-            0.0,
-            &mut part_mut(&mut half, 0, rows * n * n_left),
-            ni,
-            i64::from(ni) * i64::from(li),
-            r,
-        )?;
-        // B_(Q, q), p = Σ_m X_Q(m, p) C_right(m, q), at Q + rows (q +
-        // n_right p): a gemm a left orbital p, over the batch's rows of
-        // its column of X.
-        gpu.gemm_strided_batched(
-            OP_T,
-            OP_N,
-            r,
-            ri,
-            ni,
-            1.0,
-            &part(&half, 0, rows * n * n_left),
-            blas_extent("n * n_left", n * n_left)?,
-            i64::from(ni),
-            &right,
-            ni,
-            0,
-            0.0,
-            &mut part_mut(&mut out, 0, rows * pairs),
-            r,
-            i64::from(r) * i64::from(ri),
-            li,
-        )?;
+        let packed_up = carry_batch(pass, share, &card, &e, &mut t, &batch)?;
         // The batch's rows of the device part, its block's leading
         // columns: written on gpu0's card in place.
         let dev_len = rows * n_right * r_dev;
         let crossing = r_dev > 0 && source.is_some();
         if r_dev > 0 && source.is_none() {
             let device = device.as_deref_mut().expect("a device part on gpu0");
-            rows_into(
-                gpu,
-                &part(&out, 0, dev_len),
-                (rows, n_right * r_dev),
-                device,
-                p0,
-                d.n_aux,
-            )?;
+            let from = part(&t.out, 0, dev_len);
+            rows_into(gpu, &from, rows, n_right * r_dev, device, p0, d.n_aux)?;
         }
-        // The block down on the ring stream behind the compute, the host
-        // part's rows, or the whole block past gpu0 with a device part;
-        // the next batch's upload and gather after it too, so the room is
-        // free.
-        ring.fork_from(gpu.stream())?;
         let from = if crossing { 0 } else { dev_len };
         let len = rows * pairs - from;
-        let down = if len == 0 {
-            None
-        } else {
-            let block = h_out.take().expect("the block's host end is home");
-            Some(up.download(block, &part(&out, from, len))?)
-        };
-        let block = match (down, packed_up) {
-            (Some(down), Some(packed_up)) => {
-                let (block, packed) = ring_wait!(down.join(packed_up)?)?;
-                h_packed = Some(packed);
-                Some(block)
-            }
-            (Some(down), None) => Some(ring_wait!(down)?),
-            (None, Some(packed_up)) => {
-                h_packed = Some(ring_wait!(packed_up)?);
-                None
-            }
-            (None, None) => None,
-        };
-        if let Some(block) = block {
-            let at = p0 - share.start;
+        if let Some(block) = bring_down(&card, &mut t, from, len, packed_up)? {
+            let at = p0 - share.rows.start;
             let rows_of = block[dev_len - from..rows * pairs - from].chunks(rows);
-            match &mut cut {
-                Rows::Whole(slab) => {
-                    for (column, from) in slab.chunks_mut(d.n_aux).zip(rows_of) {
-                        column[at..at + rows].copy_from_slice(from);
-                    }
-                }
-                Rows::Cut(columns) => {
-                    for (column, from) in columns.iter_mut().zip(rows_of) {
-                        column[at..at + rows].copy_from_slice(from);
-                    }
-                }
-            }
+            cut.scatter(rows_of, at, rows, d.n_aux);
             // Past gpu0, the device part's rows up from the host end into
             // gpu0's block, idle once its own share is done, and written
             // there as gpu0 writes its own.
             let block = match source.as_mut() {
-                Some((gpu0, st0)) if crossing => {
-                    let _crossed = scope!(trace, "the transform's device rows through the host");
-                    let mut out0 = st0.buf.tenant(&l.r.span::<f64>(l.out, dev_len));
-                    let block = ring_wait!(gpu0.stream().upload(&mut out0, block)?)?;
+                Some(source) if crossing => {
                     let device = device.as_deref_mut().expect("a device part on gpu0");
-                    let cols = n_right * r_dev;
-                    rows_into(
-                        gpu0,
-                        &part(&out0, 0, dev_len),
-                        (rows, cols),
-                        device,
-                        p0,
-                        d.n_aux,
-                    )?;
-                    block
+                    cross_rows(pass, source, device, block, rows, p0)?
                 }
                 _ => block,
             };
-            h_out = Some(block);
+            t.h_out = Some(block);
         }
     }
     drop(gather);
@@ -643,13 +572,219 @@ fn gpu_transform(
     ring.join_into(gpu.stream())
 }
 
+/// The BLAS forms of a pass's extents: `n_ao` and the two blocks' widths.
+struct Extents {
+    ni: i32,
+    li: i32,
+    ri: i32,
+}
+
+/// One batch's rows of B gathered into squares, its resident rows where
+/// they lie and the rest up first, and carried into its block by the two
+/// batched gemms on the GPU's stream; hands back the packed rows' upload,
+/// if the batch made one.
+fn carry_batch<'c>(
+    pass: &Pass<'_>,
+    share: &Share<'_>,
+    card: &Card<'c>,
+    e: &Extents,
+    t: &mut Tenants,
+    batch: &Range<usize>,
+) -> Result<Option<Pending<'c, PinnedTenant<f64>>>> {
+    let (n, n_col) = (pass.d.n_ao, pass.d.n_col);
+    let (n2, pairs, n_left) = (n * n, pass.n_left * pass.n_right, pass.n_left);
+    let (gpu, ring, gather) = (card.gpu, card.ring, card.gather);
+    let (ni, li, ri) = (e.ni, e.li, e.ri);
+    let up = ring.stream();
+    let (p0, rows) = (batch.start, batch.len());
+    let r = blas_extent("rows", rows)?;
+    let here = (share.rows.start + share.on_card)
+        .saturating_sub(p0)
+        .min(rows);
+    if here > 0 {
+        packed_gather(
+            gather,
+            here,
+            &t.weights,
+            &part(card.resident, n_col * (p0 - share.rows.start), n_col * here),
+            &mut part_mut(&mut t.squares, 0, here * n2),
+        )?;
+    }
+    let (first, len) = (p0 + here, (rows - here) * n_col);
+    let packed_up = if len > 0 {
+        let mut packed = (t.h_packed.take()).expect("the packed rows' host end is home");
+        packed[..len].copy_from_slice(&share.b[n_col * first..][..len]);
+        let packed_up = up.upload(&mut part_mut(&mut t.staging, 0, len), packed)?;
+        packed_gather(
+            gather,
+            rows - here,
+            &t.weights,
+            &part(&t.staging, 0, len),
+            &mut part_mut(&mut t.squares, here * n2, (rows - here) * n2),
+        )?;
+        Some(packed_up)
+    } else {
+        None
+    };
+    ring.record_join()?;
+    ring.join_into(gpu.stream())?;
+    // X_Q = B_Q C_left, n × n_left per Q.
+    gpu.gemm_strided_batched(
+        OP_N,
+        OP_N,
+        ni,
+        li,
+        ni,
+        1.0,
+        &part(&t.squares, 0, rows * n2),
+        ni,
+        i64::from(ni) * i64::from(ni),
+        &card.left,
+        ni,
+        0,
+        0.0,
+        &mut part_mut(&mut t.half, 0, rows * n * n_left),
+        ni,
+        i64::from(ni) * i64::from(li),
+        r,
+    )?;
+    // B_(Q, q), p = Σ_m X_Q(m, p) C_right(m, q), at Q + rows (q +
+    // n_right p): a gemm a left orbital p, over the batch's rows of
+    // its column of X.
+    gpu.gemm_strided_batched(
+        OP_T,
+        OP_N,
+        r,
+        ri,
+        ni,
+        1.0,
+        &part(&t.half, 0, rows * n * n_left),
+        blas_extent("n * n_left", n * n_left)?,
+        i64::from(ni),
+        &card.right,
+        ni,
+        0,
+        0.0,
+        &mut part_mut(&mut t.out, 0, rows * pairs),
+        r,
+        i64::from(r) * i64::from(ri),
+        li,
+    )?;
+    Ok(packed_up)
+}
+
+/// The batch's block down on the ring stream behind the compute, `len`
+/// elements of it from `from`: the host part's rows, or the whole block
+/// past gpu0 with a device part; the next batch's upload and gather after
+/// it too, so the room is free. Waits for it and for the packed rows'
+/// upload, whose host end comes home; hands back the block's host end,
+/// `None` when nothing came down.
+fn bring_down(
+    card: &Card<'_>,
+    t: &mut Tenants,
+    from: usize,
+    len: usize,
+    packed_up: Option<Pending<'_, PinnedTenant<f64>>>,
+) -> Result<Option<PinnedTenant<f64>>> {
+    let (ring, up) = (card.ring, card.ring.stream());
+    ring.fork_from(card.gpu.stream())?;
+    let down = if len == 0 {
+        None
+    } else {
+        let block = t.h_out.take().expect("the block's host end is home");
+        Some(up.download(block, &part(&t.out, from, len))?)
+    };
+    Ok(match (down, packed_up) {
+        (Some(down), Some(packed_up)) => {
+            let (block, packed) = ring_wait!(down.join(packed_up)?)?;
+            t.h_packed = Some(packed);
+            Some(block)
+        }
+        (Some(down), None) => Some(ring_wait!(down)?),
+        (None, Some(packed_up)) => {
+            t.h_packed = Some(ring_wait!(packed_up)?);
+            None
+        }
+        (None, None) => None,
+    })
+}
+
+impl<'s> Rows<'s> {
+    /// Each GPU's rows of `slab`, whose columns are `q` rows: the slab
+    /// itself on one GPU, else every orbital pair's column cut at the
+    /// `shares`' ends.
+    fn cuts(slab: &'s mut [f64], shares: &[Range<usize>], q: usize) -> Vec<Self> {
+        if shares.len() == 1 {
+            return std::iter::once(Rows::Whole(slab)).collect();
+        }
+        let mut columns: Vec<&mut [f64]> = slab.chunks_mut(q).collect();
+        let mut cut = |share: &Range<usize>| -> Vec<&mut [f64]> {
+            (columns.iter_mut())
+                .map(|column| {
+                    let (here, after) = std::mem::take(column).split_at_mut(share.len());
+                    *column = after;
+                    here
+                })
+                .collect()
+        };
+        shares.iter().map(|share| Rows::Cut(cut(share))).collect()
+    }
+
+    /// A batch's `rows` rows from row `at` of this GPU's rows, each column
+    /// of `n_aux` rows from the next run of `rows_of`.
+    fn scatter(
+        &mut self,
+        rows_of: std::slice::Chunks<'_, f64>,
+        at: usize,
+        rows: usize,
+        n_aux: usize,
+    ) {
+        match self {
+            Rows::Whole(slab) => {
+                for (column, from) in slab.chunks_mut(n_aux).zip(rows_of) {
+                    column[at..at + rows].copy_from_slice(from);
+                }
+            }
+            Rows::Cut(columns) => {
+                for (column, from) in columns.iter_mut().zip(rows_of) {
+                    column[at..at + rows].copy_from_slice(from);
+                }
+            }
+        }
+    }
+}
+
+/// A batch's device part's rows past gpu0: up from `block`, the batch's
+/// host end, into gpu0's block, idle once its own share is done, and
+/// written into `device` there as gpu0 writes its own; hands the host end
+/// back.
+fn cross_rows(
+    pass: &Pass<'_>,
+    source: &mut Source<'_>,
+    device: &mut PartMut<'_, f64>,
+    block: PinnedTenant<f64>,
+    rows: usize,
+    p0: usize,
+) -> Result<PinnedTenant<f64>> {
+    let (l, gpu0) = (pass.l, source.gpu0);
+    let cols = pass.n_right * pass.r_dev;
+    let dev_len = rows * cols;
+    let _crossed = scope!(trace, "the transform's device rows through the host");
+    let mut out0 = source.st0.buf.tenant(&l.r.span::<f64>(l.out, dev_len));
+    let block = ring_wait!(gpu0.stream().upload(&mut out0, block)?)?;
+    let from = part(&out0, 0, dev_len);
+    rows_into(gpu0, &from, rows, cols, device, p0, pass.d.n_aux)?;
+    Ok(block)
+}
+
 /// A batch's `rows × cols` block at leading dimension `rows` in `from`
 /// into the slab's device part at row `p0`, leading dimension `q`: one
 /// 2-D copy on the GPU's stream.
 fn rows_into(
     gpu: &GpuResources,
     from: &Part<'_, f64>,
-    (rows, cols): (usize, usize),
+    rows: usize,
+    cols: usize,
     device: &mut PartMut<'_, f64>,
     p0: usize,
     q: usize,
