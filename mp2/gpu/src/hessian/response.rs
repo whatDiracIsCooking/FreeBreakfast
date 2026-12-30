@@ -131,7 +131,7 @@ pub fn response_part(
     let (n, q) = (eri.n_ao, eri.n_aux);
     let o = nf + a;
     let dn = blas_extent(GEMM, n)?;
-    let t = response_tenants((eri, n_atom), s);
+    let t = response_tenants(eri, n_atom, s);
     let cx = Context {
         eri: Integrals {
             manager,
@@ -756,7 +756,7 @@ pub struct ResponseTenants {
 
 /// The layout at `eri` over `n_atom` atoms and runs of `s` atoms.
 #[must_use]
-pub fn response_tenants((eri, n_atom): (&EriDims, usize), s: usize) -> ResponseTenants {
+pub fn response_tenants(eri: &EriDims, n_atom: usize, s: usize) -> ResponseTenants {
     let (n, q) = (eri.n_ao, eri.n_aux);
     let n2 = n * n;
     let records = EriManager::gradient_scratch(eri, n_atom);
