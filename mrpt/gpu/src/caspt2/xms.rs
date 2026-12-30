@@ -66,7 +66,7 @@ use crate::nevpt2::pc;
 use crate::nevpt2::qd::{heff as heff_eigen, pc_effective_hamiltonian};
 use crate::nevpt2::sc::EnergyInputs;
 use fb_core::primitives::triangle_len;
-use fb_core_gpu::device::{OP_N, OP_T};
+use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
 
 /// The doubles [`model_dm1`] takes on the device and on the host: one
 /// `n_act²` transition dm1 for each pair I ≤ J of `roots`.
@@ -288,8 +288,11 @@ where
     let mut ud = part_mut(u_dev, 0, nn);
     let up = gpu.stream().upload(&mut ud, host)?;
     // Column-major, the vectors are `rows × n` and U's row-major `[J][I]`
-    // is Uᵀ: C̃ = C U = C (Uᵀ)ᵀ. In range: the contract's.
-    let (n, r) = (roots as i32, rows as i32);
+    // is Uᵀ: C̃ = C U = C (Uᵀ)ᵀ.
+    let (n, r) = (
+        blas_extent("caspt2 xms: the roots", roots)?,
+        blas_extent("caspt2 xms: a vector's rows", rows)?,
+    );
     gpu.gemm(
         OP_N, OP_T, r, n, n, 1.0, vectors, r, &ud, n, 0.0, rotated, r,
     )?;

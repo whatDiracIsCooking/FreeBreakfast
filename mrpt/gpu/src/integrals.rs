@@ -1716,7 +1716,8 @@ fn build(
         };
         let ld = k.max(1);
         for (xr, zr) in tiles(blocks, counts, (x, y), &range, nz) {
-            let (tm, tn) = ((zr.len() * nw) as i32, (xr.len() * ny) as i32);
+            let tm = dispatch("n_z n_w", zr.len() * nw)?;
+            let tn = dispatch("n_b n_y", xr.len() * ny)?;
             let at = (xr.start - range.start) * ny * cols + zr.start * nw;
             blocks.operands(gpu, counts, (x, xr), (y, zr), |x_b, y_t| {
                 gpu.gemm(
@@ -1901,8 +1902,9 @@ fn reverse(
             ))
         })
     };
-    // Every gemm extent and leading dimension; the batch strides are
-    // i64 and Λ's length bounds them.
+    let past = |_| Error::config("nevpt2 slab adjoint: Λ's row stride is past the gemms' i64");
+    let stride = |line: usize| i64::try_from(line).map_err(past);
+    // Every gemm extent and leading dimension; the batch strides are i64.
     let (q32, cols32) = (dispatch("aux count", q)?, dispatch("n_z n_w", cols)?);
     dispatch("n_b n_y", rows)?;
     dispatch("n_b", nb)?;
@@ -1932,15 +1934,16 @@ fn reverse(
     // resident): C̄'s block there, at C̄'s leading dimension, from `at`.
     for (xr, zr) in tiles(blocks, counts, (x, y), &range, nz) {
         let at = (xr.start - range.start) * run + zr.start * nw;
-        let (tx, tk) = ((xr.len()) as i32, (zr.len() * nw) as i32);
-        let tz = zr.len() as i32;
+        let tx = dispatch("n_b", xr.len())?;
+        let tk = dispatch("n_z n_w", zr.len() * nw)?;
+        let tz = dispatch("n_z", zr.len())?;
         let c_t = part(&c_bar, at, c_bar.len() - at);
         blocks.operands(gpu, counts, (x, xr.clone()), (y, zr.clone()), |x_b, y_t| {
             // X̄_b += C̄ Y: each (x, y) row of C̄ against Y's rows. A stride
-            // between the target's rows is under its length, a slice's,
-            // so an i64.
+            // between the target's rows is under its length, a slice's.
             lambda.open(gpu, counts, x, xr.clone())?;
             let (mut onto, line, swapped) = lambda.seat(counts, x, [xr.start, 0]);
+            let line = stride(line)?;
             if swapped {
                 // B_vc's (r, i) lies at B_cv's (i, r): over i, the run's
                 // r a run of rows n_aux apart.
@@ -1960,7 +1963,7 @@ fn reverse(
                     1.0,
                     &mut onto,
                     q32,
-                    line as i64,
+                    line,
                     ny32,
                 )?;
             } else {
@@ -1981,7 +1984,7 @@ fn reverse(
                     1.0,
                     &mut onto,
                     q32,
-                    line as i64,
+                    line,
                     tx,
                 )?;
             }
@@ -1990,6 +1993,7 @@ fn reverse(
             // never B_vc here, so never swapped.
             lambda.open(gpu, counts, y, zr.clone())?;
             let (mut onto, line, _) = lambda.seat(counts, y, [zr.start, 0]);
+            let line = stride(line)?;
             gpu.gemm_strided_batched(
                 OP_N,
                 OP_T,
@@ -2006,7 +2010,7 @@ fn reverse(
                 1.0,
                 &mut onto,
                 q32,
-                line as i64,
+                line,
                 tz,
             )
         })?;

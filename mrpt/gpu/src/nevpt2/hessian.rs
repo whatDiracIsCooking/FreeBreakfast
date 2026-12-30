@@ -924,7 +924,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         blas("n_mo²", m2)?,
         blas("k", k)?,
     );
-    let stride = (q * m) as i64;
+    let stride = i64::from(qmi);
     let (h_bar, lambda) = adjoint;
     let (t_h, t_b, kappa, kappa_nr) = stacks;
 

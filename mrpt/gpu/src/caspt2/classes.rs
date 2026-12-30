@@ -137,7 +137,7 @@ use crate::integrals::{Counts, ExtBlock, MoBlocks, slab};
 use crate::intermediates::{Intermediate, make, make_transition};
 use crate::nevpt2::pc::{self, ClassEnergy, Cut, Poles, Walk, finish_shifted};
 use crate::nevpt2::sc::{self, EnergyInputs};
-use fb_core_gpu::device::{OP_N, OP_T};
+use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
 
 /// The metric's intermediates of a class, each after those it reads: the
 /// last is S itself, or (Srs's) S's regrouping source; Srsi's S is dm1,
@@ -222,8 +222,7 @@ fn strike(
     m: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let (d, on) = (struck.len(), gpu.stream());
-    // In range: d is within the BLAS's dispatch, whose d² is.
-    let di = d as i32;
+    let di = blas_extent("caspt2: a class's basis", d)?;
     let mut p = 0;
     while p < d {
         // Runs whose d columns' worth of zeros are within n_act⁴.
@@ -235,7 +234,8 @@ fn strike(
         if run > 0 {
             on.zero(&mut part_mut(m, p * d, run * d))?;
             let mut columns = part_mut(m, p, (d - 1) * d + run);
-            on.copy_2d(&mut columns, di, zeros, run as i32, run as i32, di)?;
+            let run = blas_extent("caspt2: a run of struck functions", run)?;
+            on.copy_2d(&mut columns, di, zeros, run, run, di)?;
         }
         p += run.max(1);
     }
@@ -578,9 +578,9 @@ where
     // d1′ = dm2 f − E0^act dm1 and d2′ = dm3 f − E0^act dm2, each a gemv
     // over f_tu: row-major dm[·, wx] is the column-major n_act² × · it
     // reads transposed; d3′ = dm4f − E0^act dm3, one geam over n_act³ ×
-    // n_act³. In range: n_act⁴ is within a basis of n_act² the solve
-    // dispatches, and n_act³ is Sr's and Si's basis.
-    let (n2, n3, n4) = ((n * n) as i32, n.pow(3) as i32, n.pow(4) as i32);
+    // n_act³.
+    let extent = |x: usize| blas_extent("caspt2: a power of n_act", x);
+    let (n2, n3, n4) = (extent(n * n)?, extent(n.pow(3))?, extent(n.pow(4))?);
     on.copy_device(&mut d1, &inputs.dm1)?;
     gpu.gemv(OP_T, n2, n2, 1.0, &inputs.dm2, n2, &f_act, -e0_act, &mut d1)?;
     if reads_dm3(class) {
@@ -836,25 +836,22 @@ fn build(
     // columns after it. The last: row-major A[·, b] += s Σ_w S[·, w]
     // f[w, b], column-major f Sᶜ over S's d² / n_act rows. Any other: per
     // run of the columns before it, A[·, a, ·] += s Σ_w S[·, w, ·] f[w, a],
-    // column-major S_Pᶜ f, a strided batch of d² / (n_act inner). In range:
-    // d² fits the dispatch (`connect`).
+    // column-major S_Pᶜ f, a strided batch of d² / (n_act inner).
     let signs = labels(class);
     let d = s.len().isqrt();
-    let ni = n as i32;
+    let ni = blas_extent("caspt2: n_act", n)?;
     let dressed = part(&*s, 0, d * d);
     for (k, &sign) in signs.iter().enumerate() {
-        let inner = n.pow((signs.len() - 1 - k) as u32);
+        let inner: usize = signs[k + 1..].iter().map(|_| n).product();
         if inner == 1 {
-            let rows = (d * d / n) as i32;
+            let rows = blas_extent("caspt2: a dressing's rows", d * d / n)?;
             gpu.gemm(
                 OP_N, OP_N, ni, rows, ni, sign, &f_act, ni, &dressed, ni, 1.0, a, ni,
             )?;
         } else {
-            let (ii, stride, count) = (
-                inner as i32,
-                (n * inner) as i64,
-                (d * d / (n * inner)) as i32,
-            );
+            let ii = blas_extent("caspt2: a dressing's inner columns", inner)?;
+            let stride = i64::from(blas_extent("caspt2: a dressing's stride", n * inner)?);
+            let count = blas_extent("caspt2: a dressing's batch", d * d / (n * inner))?;
             gpu.gemm_strided_batched(
                 OP_N, OP_N, ii, ni, ni, sign, &dressed, ii, stride, &f_act, ni, 0, 1.0, a, ii,
                 stride, count,
@@ -1501,12 +1498,12 @@ impl Paired {
                     for j in i..nc {
                         for r in 0..nv {
                             for s in r..nv {
-                                let diagonal = (i == j) as usize + (r == s) as usize;
+                                let diagonal = i32::from(i == j) + i32::from(r == s);
                                 if b == 1 && diagonal > 0 {
                                     continue;
                                 }
                                 let c = if b == 0 {
-                                    0.25 * half.powi(diagonal as i32)
+                                    0.25 * half.powi(diagonal)
                                 } else {
                                     0.25 / 3.0_f64.sqrt()
                                 };

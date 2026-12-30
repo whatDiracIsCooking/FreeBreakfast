@@ -52,13 +52,14 @@ fn terms(class: Class, n: usize, eps: f64, dm1: &[f64], s: &[f64]) -> Vec<(usize
         return Vec::new();
     }
     let k = signs.len();
+    let power = |e: usize| (0..e).map(|_| n).product::<usize>();
     let weight = |p: usize| {
-        let at = p % n.pow(k as u32);
+        let at = p % power(k);
         let s_p: f64 = signs
             .iter()
             .enumerate()
             .map(|(j, &sign)| {
-                let t = (at / n.pow((k - 1 - j) as u32)) % n;
+                let t = (at / power(k - 1 - j)) % n;
                 let gamma = dm1[t * n + t];
                 if sign > 0.0 { gamma } else { 2.0 - gamma }
             })

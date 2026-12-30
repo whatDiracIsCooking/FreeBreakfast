@@ -192,7 +192,7 @@ pub fn qd_pairs_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         if !least.is_finite() {
             continue;
         }
-        let s = 2.0_f64.powi((least / 8.0).log2().round() as i32);
+        let s = (least / 8.0).log2().round().exp2();
         let line = |v: &[f64], d: &[f64], o: f64| -> Vec<f64> {
             v.iter().zip(d).map(|(v, d)| v + o * s * d).collect()
         };

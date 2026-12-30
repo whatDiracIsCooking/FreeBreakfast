@@ -41,6 +41,7 @@
 //! seeds; the solver's eigendecomposition and the gemms are the card's,
 //! within the bar on any card.
 
+#![expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

@@ -200,8 +200,8 @@ use fb_core::stencil::FIRST_5;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, blas_extent, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -2557,9 +2557,8 @@ impl<'a> Tenants<'a> {
             .overlaps
             .as_mut()
             .expect("the tenants are the QD layout, Spans::qd's");
-        // `Pairs::new` and the sigma's layout held n_mo² and the roots'
-        // block within the BLAS's i32.
-        let (ni, di) = (n as i32, dim as i32);
+        let ni = blas_extent("nevpt2 QD Lagrangian: the roots", n)?;
+        let di = blas_extent("nevpt2 QD Lagrangian: n_det", dim)?;
         let gpu = held.gpu(GPU0);
         gpu.gemm(
             OP_T,
@@ -2593,9 +2592,8 @@ impl<'a> Tenants<'a> {
         z_o: &[f64],
     ) -> Result<Vec<f64>> {
         let (n, count) = (self.roots, self.count);
-        // `Pairs::new` held the pairs within the BLAS's i32, and n is the
-        // roots'.
-        let (ni, ci) = (n as i32, count as i32);
+        let ni = blas_extent("nevpt2 QD Lagrangian: the roots", n)?;
+        let ci = blas_extent("nevpt2 QD Lagrangian: the pairs", count)?;
         let gpu = held.gpu(GPU0);
         let mut end = home(&mut self.host, "nevpt2 QD Lagrangian's");
         end[..count].copy_from_slice(z_o);

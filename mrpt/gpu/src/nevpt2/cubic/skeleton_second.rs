@@ -165,7 +165,7 @@ pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         blas("n_aux n_mo", q * m)?,
     );
     let _ = blas("n_aux n_mo²", bq)?;
-    let stride = (q * m) as i64;
+    let stride = i64::from(qmi);
     let (h_mo, b_mo) = point;
     let (h_bar, lambda) = adjoint;
     let (first_h, first_l) = first_order;

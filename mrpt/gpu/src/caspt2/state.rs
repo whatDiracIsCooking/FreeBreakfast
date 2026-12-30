@@ -68,7 +68,7 @@ use super::{
     solve_scratch,
 };
 use crate::integrals::MoBlocks;
-use fb_core_gpu::device::{OP_N, OP_T};
+use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
 use fb_mcscf::{casci, ras};
 
 /// gpu0, where it runs.
@@ -577,8 +577,11 @@ impl Body<'_> {
         let electrons = na + nb;
         let two_s = na.abs_diff(nb) as f64;
         let target = two_s / 2.0 * (two_s / 2.0 + 1.0);
-        // Within an i32: `Spans::new` refuses an n_mo n_aux past one.
-        let (mi, qi, mq) = (m as i32, q as i32, (m * q) as i32);
+        let (mi, qi, mq) = (
+            blas_extent("caspt2 state: n_mo", m)?,
+            blas_extent("caspt2 state: n_aux", q)?,
+            blas_extent("caspt2 state: n_mo n_aux", m * q)?,
+        );
 
         // 1: the state's RDMs, its spin from dm2, dm1 down.
         let stage = scope!(info, "rdms");

@@ -102,7 +102,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::Block;
 
 use crate::integrals::{Counts, MoBlocks};
-use fb_core_gpu::device::{OP_N, OP_T};
+use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
 use fb_mcscf::{canonical, ras};
 
 pub mod classes;
@@ -297,8 +297,15 @@ where
     if o == 0 || q == 0 {
         return Ok(up);
     }
-    // In range: the contract's.
-    let (mi, qi, oi) = (m as i32, q as i32, o as i32);
+    let (mi, qi, oi) = (
+        blas_extent("caspt2 fock: n_mo", m)?,
+        blas_extent("caspt2 fock: n_aux", q)?,
+        blas_extent("caspt2 fock: the occupied orbitals", o)?,
+    );
+    let (mq, oq) = (
+        i64::from(blas_extent("caspt2 fock: n_mo n_aux", m * q)?),
+        i64::from(blas_extent("caspt2 fock: n_occ n_aux", o * q)?),
+    );
 
     // Coulomb: d_Q over B's occupied rows, then f += Bᵀ d.
     gpu.gemv(OP_N, qi, oi * mi, 1.0, b, qi, &d, 0.0, &mut coulomb)?;
@@ -319,26 +326,10 @@ where
     let width = ((y.len() / (o * q)).max(1)).min(m);
     for p0 in (0..m).step_by(width) {
         let w = width.min(m - p0);
-        let wi = w as i32;
+        let wi = blas_extent("caspt2 fock: a batch of rows", w)?;
         let rows = part(b, p0 * m * q, (w - 1) * m * q + o * q);
         gpu.gemm_strided_batched(
-            OP_N,
-            OP_N,
-            qi,
-            oi,
-            oi,
-            1.0,
-            &rows,
-            qi,
-            (m * q) as i64,
-            &d,
-            mi,
-            0,
-            0.0,
-            &mut y,
-            qi,
-            (o * q) as i64,
-            wi,
+            OP_N, OP_N, qi, oi, oi, 1.0, &rows, qi, mq, &d, mi, 0, 0.0, &mut y, qi, oq, wi,
         )?;
         gpu.gemm(
             OP_T,
