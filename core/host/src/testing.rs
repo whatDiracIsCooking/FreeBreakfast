@@ -200,7 +200,24 @@ pub fn bits(x: &[f64]) -> Vec<u64> {
 /// it (`docs/testing.md`, "Slow cases").
 #[must_use]
 pub fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
+    switch_on(std::env::var("FREE_BREAKFAST_FAST_TESTS").ok().as_deref())
+}
+
+/// Whether the heavy cases run: `FREE_BREAKFAST_HEAVY_TESTS` set, read as
+/// [`fast_tests`] reads its switch.
+///
+/// The weekly's heavy leg and the coverage run set it, and a heavy case
+/// begins `if fast_tests() || !heavy_tests() { return; }`
+/// (`docs/testing.md`, "Heavy cases").
+#[must_use]
+pub fn heavy_tests() -> bool {
+    switch_on(std::env::var("FREE_BREAKFAST_HEAVY_TESTS").ok().as_deref())
+}
+
+/// Whether an environment switch's `value` turns it on: set, non-empty and
+/// not starting with `0`.
+fn switch_on(value: Option<&str>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
 #[cfg(test)]

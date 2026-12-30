@@ -144,3 +144,15 @@ fn a_nan_is_an_infinite_difference() {
     assert_eq!(relative_diff(&[1.0, 4.5], &[1.0, 4.0]), 0.125);
     assert_within("a pair", &[1.0, 2.0], &[1.0, 2.0 + 1e-12], 1e-11);
 }
+
+/// `fast_tests` and `heavy_tests` read their switches through this: off
+/// unset, empty or starting with `0`, on at anything else.
+#[test]
+fn a_switch_is_on_when_set_non_empty_and_not_starting_with_zero() {
+    for off in [None, Some(""), Some("0"), Some("0x"), Some("00")] {
+        assert!(!switch_on(off), "{off:?}");
+    }
+    for on in ["1", "yes", "10", " "] {
+        assert!(switch_on(Some(on)), "{on:?}");
+    }
+}
