@@ -142,9 +142,12 @@ pub(super) fn hold(w: DynamicWeights, energies: &[f64], weights: &[f64]) -> Stat
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "qd_body::casscf's, and the weights' rates"
+    reason = "its callers are outside this file group"
 )]
-#[expect(clippy::type_complexity, reason = "qd_body::casscf's stacks")]
+#[expect(
+    clippy::type_complexity,
+    reason = "its callers are outside this file group"
+)]
 #[track_caller]
 pub fn casscf(
     manager: &EriManager,
@@ -229,11 +232,17 @@ pub fn casscf(
     let (_, nc, na) = tenants.orbitals();
     let packed = Pairs::new(m, nc, na)?;
     cross_terms(
-        &packed,
-        (m, lr),
-        kappa,
-        (&w_dot, rates.gradients, rates.moved),
-        &turned,
+        &Cross {
+            pairs: &packed,
+            m,
+            lr,
+            kappa_nr: kappa.0,
+            kappa_oo: kappa.1,
+            w_dot: &w_dot,
+            gradients: rates.gradients,
+            moved: rates.moved,
+            turned: &turned,
+        },
         cross,
     );
     dynamic_third(Some(rates.weights), scalars, third)
@@ -273,11 +282,11 @@ pub fn casscf(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the two sides' arguments, each once, then k = 3 and the sums"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the sides' stacks, spelled out as they take them"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn body<P, H, G>(
@@ -394,20 +403,40 @@ where
     Ok((asymmetry, sum_asymmetry, sum_rule))
 }
 
+/// What [`cross_terms`] reads: the packed pairs of `m` orbitals, the CI
+/// rows' count `lr`, κ_nr and κ_oo (`n_mo²` a coordinate), the weight slot
+/// ẇ at `r + R A`, [`Rates`]' g_r and D_A g_r, and λ̃^C, a column a
+/// coordinate.
+struct Cross<'a> {
+    pairs: &'a Pairs,
+    m: usize,
+    lr: usize,
+    kappa_nr: &'a [f64],
+    kappa_oo: &'a [f64],
+    w_dot: &'a [f64],
+    gradients: &'a [f64],
+    moved: &'a [f64],
+    turned: &'a [f64],
+}
+
 /// The cross terms (the module's) added onto `into`: at root r, D_B g_r
 /// along (κ_nr, c) in the global frame is `moved`'s own-frame column with
 /// \[M_B, G_r\] on its orbital rows, M_B = κ_oo^B + ½ κ_nr^B and G_r the
 /// antisymmetric matrix g_r fills (eq. wsh's turn); its CI rows take none,
 /// (H − E_r) c_r zero at the point, and its pair rows are zero along the CP
 /// columns.
-fn cross_terms(
-    pairs: &Pairs,
-    (m, lr): (usize, usize),
-    (nr, oo): (&[f64], &[f64]),
-    (w_dot, gradients, moved): (&[f64], &[f64], &[f64]),
-    turned: &[f64],
-    into: &mut [f64],
-) {
+fn cross_terms(cross: &Cross<'_>, into: &mut [f64]) {
+    let &Cross {
+        pairs,
+        m,
+        lr,
+        kappa_nr: nr,
+        kappa_oo: oo,
+        w_dot,
+        gradients,
+        moved,
+        turned,
+    } = cross;
     let (count, m2) = (pairs.count(), m * m);
     let r = gradients.len() / count;
     let n = w_dot.len() / r;
