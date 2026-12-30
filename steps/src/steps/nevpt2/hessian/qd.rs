@@ -6,12 +6,12 @@
 
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::zeta_terms::xx::{self, Blocks};
 
@@ -48,20 +48,42 @@ pub(super) struct ZetaTenants {
     pub(super) h_xx: Span<f64>,
 }
 
+/// The sizes a QD state's own tenants are laid out at.
+pub(super) struct Shape<'a> {
+    pub(super) dims: &'a EriDims,
+    pub(super) sigma: &'a SigmaSpans,
+    /// The strings.
+    pub(super) sets: &'a (StringSet, StringSet),
+    /// `(n_mo, n_core, n_act)`.
+    pub(super) orbitals: (usize, usize, usize),
+    /// The determinants a root.
+    pub(super) dim: usize,
+    /// The packed pairs.
+    pub(super) count: usize,
+    /// The coordinates.
+    pub(super) k: usize,
+}
+
 /// [`QdTenants`] after what `device` and `pinned` already hold, at
-/// `(n_mo, n_core, n_act)` orbitals, `count` packed pairs, and `dim`
-/// determinants a root over the strings `sets`, the roots at `weights`,
-/// and `k` coordinates.
+/// `shape` and the roots at `weights`.
 ///
 /// # Errors
 /// [`xx::Spans::new`]'s and [`e_rho::layout`]'s.
 pub(super) fn layout(
-    (device, pinned): (&mut Layout, &mut Layout),
-    dims: &EriDims,
-    (sigma, sets): (&SigmaSpans, &(StringSet, StringSet)),
-    (orbitals, dim, count): ((usize, usize, usize), usize, usize),
-    (weights, k): (Vec<f64>, usize),
+    device: &mut Layout,
+    pinned: &mut Layout,
+    shape: &Shape<'_>,
+    weights: Vec<f64>,
 ) -> Result<QdTenants> {
+    let Shape {
+        dims,
+        sigma,
+        sets,
+        orbitals,
+        dim,
+        count,
+        k,
+    } = *shape;
     let (m, a, q, r) = (orbitals.0, orbitals.2, dims.n_aux, weights.len());
     let rd = r * dim;
     let set = m * m + q * m * m + rd;
@@ -79,35 +101,55 @@ pub(super) fn layout(
     })
 }
 
-/// The roots a body takes, a QD state's own tenants taken from `t`: their
-/// weights, `casscf`'s converged ones (the dynamic ones with
-/// `dynamic_weights_beta`; one root of weight 1 at one root), a partnered pair's spans,
-/// ζ's xx share's and E_ρ's places', the root count and the rotations the
-/// operator makes parameters (every pair's of a QD state, the unequal
-/// ones' otherwise).
-#[expect(
-    clippy::type_complexity,
-    reason = "the weights, the three QD spans' sets, the count and the rotations, taken apart at once"
-)]
-pub(super) fn roots(
-    t: &mut Tenants,
-    casscf: &crate::steps::casscf::CasscfOutput,
-) -> (
-    Vec<f64>,
-    Option<[Span<f64>; 2]>,
-    Option<(ZetaTenants, ERhoTenants)>,
-    usize,
-    Rotations,
-) {
+/// The roots a body takes, a QD state's own tenants taken out of the
+/// layout.
+pub(super) struct Roots {
+    /// `casscf`'s converged weights (the dynamic ones with
+    /// `dynamic_weights_beta`); one root of weight 1 at one root.
+    pub(super) weights: Vec<f64>,
+    /// A partnered pair's spans, a QD state's.
+    pub(super) pair: Option<[Span<f64>; 2]>,
+    /// ζ's xx share's and E_ρ's places', a QD state's.
+    pub(super) own: Option<(ZetaTenants, ERhoTenants)>,
+    /// The root count.
+    pub(super) n: usize,
+    /// The rotations the operator makes parameters: every pair's of a QD
+    /// state, the unequal ones' otherwise.
+    pub(super) rotations: Rotations,
+}
+
+/// The [`Roots`] of `casscf`, a QD state's own tenants taken from `t`.
+pub(super) fn roots(t: &mut Tenants, casscf: &crate::steps::casscf::CasscfOutput) -> Roots {
     if let Some(q) = t.qd.take() {
-        let n = q.weights.len();
-        let own = Some((q.zeta, q.e_rho));
-        let weights = casscf.weights().to_vec();
-        (weights, Some(q.pair), own, n, Rotations::Every)
+        Roots {
+            n: q.weights.len(),
+            own: Some((q.zeta, q.e_rho)),
+            weights: casscf.weights().to_vec(),
+            pair: Some(q.pair),
+            rotations: Rotations::Every,
+        }
     } else {
-        let one = super::tenants::WEIGHTS.to_vec();
-        (one, None, None, 1, Rotations::Unequal)
+        Roots {
+            weights: super::tenants::WEIGHTS.to_vec(),
+            pair: None,
+            own: None,
+            n: 1,
+            rotations: Rotations::Unequal,
+        }
     }
+}
+
+/// What ζ's xx share is taken at, the same at the state's ζ and each
+/// pair's.
+pub(super) struct ZetaAt<'a> {
+    pub(super) manager: &'a EriManager,
+    pub(super) shared: &'a Shared,
+    /// h and C on gpu0, the active space and its integrals at C, the
+    /// strings and the roots.
+    pub(super) point: &'a e_rho::Point<'a>,
+    /// The `k` Cartesians' columns, the operator's layout at `Every`, on
+    /// gpu0.
+    pub(super) columns: &'a Part<'a, f64>,
 }
 
 /// ζ's xx share's tenants carved once ([`ZetaTenants`]), each host end
@@ -133,36 +175,31 @@ impl<'l> Zeta<'l> {
         }
     }
 
-    /// ζ's xx share over the `k` Cartesians' `columns` (the operator's
-    /// layout at `Every`, on gpu0), `k × k` row-major at `x k + y`,
-    /// hartree/bohr²:
+    /// ζ's xx share over `at`'s `k` Cartesians' columns, `k × k`
+    /// row-major at `x k + y`, hartree/bohr².
+    ///
     /// [`Tenants::blocks`](fb_mcscf::zeta_terms::xx::Tenants::blocks)'
     /// total at ζ's folded transition RDMs Σ_{r<s} ζ_sr T^(sr), taken here
     /// as half the difference of the average RDMs (weights 1/n) of the
     /// polarized roots c ± C S, S = (n/4) 𝒵, 𝒵 the symmetric matrix of the
     /// ζ with a zero diagonal (`fb_mcscf::zeta_terms`, "The polarized
     /// roots"). `pairs` is a ζ pair matrix, ζ_sr at `r + n s` for r < s,
-    /// `nevpt2_response`'s or a coupling pair's; `(h, c, roots)` the AO
-    /// core Hamiltonian, the orbitals and the roots; `active` the
-    /// active-space integrals at C, at `n` roots. Hands back the share
+    /// `nevpt2_response`'s or a coupling pair's. Hands back the share
     /// beside the largest of the products its blocks subtract.
     ///
     /// # Errors
     /// An enqueue's, a copy's, a read's or the share's failure.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the manager, the CI, the point, the active space, ζ and the columns"
-    )]
     pub(super) fn xx(
         &mut self,
-        (manager, shared): (&EriManager, &Shared),
         held: &mut Held<'_>,
-        (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-        (h, c, roots): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        active: (f64, &ActiveSpaceInto<'_>),
-        (pairs, n, n_act): (&[f64], usize, usize),
-        columns: &Part<'_, f64>,
+        sigma: &mut Sigma<'_>,
+        at: &ZetaAt<'_>,
+        pairs: &[f64],
     ) -> Result<(Vec<f64>, f64)> {
+        let (manager, shared, columns) = (at.manager, at.shared, at.columns);
+        let ((h, c), roots) = (at.point.h_c, at.point.roots);
+        let (strings, active) = (at.point.strings, at.point.active);
+        let (n, n_act) = (at.point.weights.len(), at.point.space.1);
         let rd = roots.len();
         let dim = rd / n.max(1);
         let k = 3 * shared.dims.n_atom;

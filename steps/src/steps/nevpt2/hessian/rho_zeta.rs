@@ -31,7 +31,7 @@ use fb_mcscf::hessian_response::Columns;
 use super::e_rho::{self, ERho, ERhoTenants, Rho, X};
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 use super::files::Nevpt2HessianResponseOutput;
-use super::qd::{Zeta, ZetaTenants};
+use super::qd::{Zeta, ZetaAt, ZetaTenants};
 use super::response::Nevpt2HessianResponseStep;
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
@@ -135,6 +135,12 @@ pub(super) fn state_and_pairs(
         energies: casscf.energies(),
     };
     let lambda = Columns::new((x_o, x_c, x_t), (count, rows), k);
+    let zeta_at = ZetaAt {
+        manager,
+        shared,
+        point: &point,
+        columns: &columns,
+    };
     let x: X<'_> = ((x_o, x_c, x_t), (count, rows));
     let parts_at = |(own, sigma, held): (&mut Own<'_, '_>, &mut Sigma<'_>, &mut Held<'_>),
                     (rho, zeta, rhs): (&Rho<'_>, &[f64], [&[f64]; 3]),
@@ -142,16 +148,7 @@ pub(super) fn state_and_pairs(
                     into: &mut [f64]| {
         let (xx, pieces) = {
             let _zeta = scope!(info, "zeta xx");
-            let (h, c) = point.h_c;
-            own.zeta.xx(
-                (manager, shared),
-                held,
-                (sigma, strings),
-                (h, c, point.roots),
-                active,
-                (zeta, r, space.n_act),
-                &columns,
-            )?
+            own.zeta.xx(held, sigma, &zeta_at, zeta)?
         };
         let (cp, root_hessian) = {
             let _e_rho = scope!(info, "e_rho");
