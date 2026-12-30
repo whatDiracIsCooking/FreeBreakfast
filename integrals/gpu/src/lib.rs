@@ -19,10 +19,6 @@
 //! `fb-steps`' lint list (`docs/memory.md`, "The budget").
 
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::too_long_first_doc_paragraph,
-    reason = "style milestone: not yet converted"
-)]
 
 use fb_core::error_handling::{Error, Result};
 

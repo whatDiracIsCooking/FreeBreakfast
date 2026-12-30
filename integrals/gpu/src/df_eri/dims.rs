@@ -30,11 +30,12 @@ fn n_sph_of(l: i32) -> usize {
     (2 * l + 1).unsigned_abs() as usize
 }
 
-/// The dimensions of an orbital basis and its aux basis: every length
-/// the manager's arrays need, counted and built by none of it. The
-/// orbital basis's counts are here too, so the manager is sized from this
-/// alone; a reader that holds it beside other counts reads `n_ao` from it
-/// rather than counting again.
+/// Holds the dimensions of an orbital basis and its aux basis: every length
+/// the manager's arrays need, counted and built by none of it.
+///
+/// The orbital basis's counts are here too, so the manager is sized from
+/// this alone; a reader that holds it beside other counts reads `n_ao` from
+/// it rather than counting again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EriDims {
     /// Spherical AOs.
@@ -95,11 +96,12 @@ impl EriDims {
     }
 }
 
-/// Every shell pair `i <= j` of `basis` in the tree's sweep order, swapped
-/// when `i` has the higher momentum: `f(la, lb, bra, ket)`. The pairs of
-/// one class come in the order its tables list them. The walk builds
-/// nothing: setup counts with it, and a step writes its tables with it
-/// straight into pinned scratch.
+/// Calls `f(la, lb, bra, ket)` for every shell pair `i <= j` of `basis` in
+/// the tree's sweep order, swapped when `i` has the higher momentum.
+///
+/// The pairs of one class come in the order its tables list them. The walk
+/// builds nothing: setup counts with it, and a step writes its tables with
+/// it straight into pinned scratch.
 pub fn for_each_pair(basis: &BasisSet, mut f: impl FnMut(i32, i32, u32, u32)) {
     let shells = basis.shells();
     let n = basis.nshells();

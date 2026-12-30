@@ -152,11 +152,13 @@ pub(crate) struct GpuState {
     pub(crate) ring: Vec<ForkStream>,
 }
 
-/// The density-fitted integrals and what builds J and K from them: the
-/// `eri` step's `Output` (`fb_steps::EriStep`), allocated by [`Self::new`],
-/// built by [`Self::build`] and read through [`Self::build_jk`]
-/// (`docs/programming_model.md`, "The EriManager", has the model's
-/// contract: who declares what, and who owns which result).
+/// Holds the density-fitted integrals and builds J and K from them: the
+/// `Output` of the `eri` step (`fb_steps::EriStep`).
+///
+/// It is allocated by [`Self::new`], built by [`Self::build`] and read
+/// through [`Self::build_jk`] (`docs/programming_model.md`, "The
+/// EriManager", has the model's contract: who declares what, and who owns
+/// which result).
 ///
 /// # What it holds
 ///

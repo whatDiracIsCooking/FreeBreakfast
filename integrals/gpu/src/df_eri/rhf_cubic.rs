@@ -97,12 +97,14 @@ fn second(x: usize, w: usize) -> usize {
     w.min(x - w.min(x))
 }
 
-/// [`EriManager::rhf_cubic_fit`]'s scratch at runs of `w` coordinates on
-/// one GPU: on every GPU the Hessian's resident scratch at two Coulomb
-/// pairs, the fitted derivative transform's past it (whose records the
-/// three-centre walk reads too) and the cubic pass's at one pair past
-/// that; then on gpu0 its own. One layout for a caller's declaration and
-/// the call's carving.
+/// Holds the scratch of [`EriManager::rhf_cubic_fit`] at runs of `w`
+/// coordinates on one GPU.
+///
+/// It is laid out so: on every GPU the Hessian's resident scratch at two
+/// Coulomb pairs, the fitted derivative transform's past it (whose records
+/// the three-centre walk reads too) and the cubic pass's at one pair past
+/// that; then on gpu0 its own. One layout for a caller's declaration and the
+/// call's carving.
 pub struct CubicFitSpans {
     device: Layout,
     pinned: Layout,
@@ -203,10 +205,12 @@ impl CubicFitSpans {
     }
 }
 
-/// `t`, `(3 n_atom)³` with `t[a][b][c]` symmetric in b and c, summed in
-/// place over the three ways to split each triple into a pair and a
-/// single: `t[z][x][y] + t[x][y][z] + t[y][x][z]` at every permutation of
-/// `(x, y, z)`. Every part of the cubic is so summed.
+/// Sums `t` in place over the three ways to split each triple of indices
+/// into a pair and a single.
+///
+/// `t` is `(3 n_atom)³` with `t[a][b][c]` symmetric in b and c:
+/// `t[z][x][y] + t[x][y][z] + t[y][x][z]` at every permutation of `(x, y,
+/// z)`. Every part of the cubic is so summed.
 ///
 /// ```
 /// use fb_integrals::df_eri::sum_splits;
