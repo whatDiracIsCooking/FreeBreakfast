@@ -2,11 +2,40 @@
 //! diagonal call hands back.
 
 use fb_core::error_handling::Result;
+use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
+use fb_core_gpu::device::{GpuResources, Part};
 
 use crate::class::Batch;
 use crate::integrals::{BlockSource, Counts};
 use crate::nevpt2::sc::EnergyInputs;
 use crate::nevpt2::{pc, sc};
+
+/// What every call of the couplings reads: the guard, the walks' source,
+/// the inputs every element shares, and (tu|vw) and δ.
+pub(super) struct Coupling<'x, B> {
+    /// gpu0's guard.
+    pub(super) gpu: &'x GpuResources,
+    /// The walks' source over the shared blocks.
+    pub(super) blocks: &'x B,
+    /// The shared orbitals' inputs, an element's RDMs over them.
+    pub(super) base: EnergyInputs<'x>,
+    /// (tu|vw), `n_act⁴`.
+    pub(super) eri: Part<'x, f64>,
+    /// δ, `n_act²`.
+    pub(super) delta: Part<'x, f64>,
+}
+
+/// The class walk's scratch and its host ends.
+pub(super) struct WalkScratch<'x, 'l> {
+    /// The walk's device scratch, `trans_rdm3`'s tiles in its front first.
+    pub(super) walk: &'x mut DeviceScratch<'l, f64>,
+    /// PC's eigensolve flags.
+    pub(super) info: &'x mut DeviceScratch<'l, i32>,
+    /// The walk's host end.
+    pub(super) host: &'x mut Option<PinnedScratch<'l, f64>>,
+    /// The flags' host end.
+    pub(super) host_info: &'x mut Option<PinnedScratch<'l, i32>>,
+}
 
 /// One call of the couplings, SC's or PC's: its n × n elements.
 pub(super) enum Coupled {
@@ -25,22 +54,15 @@ impl Coupled {
     /// [`crate::nevpt2::qd::pc_effective_hamiltonian`] (where `pc`) of `pairs`, at
     /// the walks' widest batch and PC's floor 0, with `kets` passed back
     /// off the diagonal.
-    pub(super) fn of<H, I>(
+    pub(super) fn of<B: BlockSource>(
         pc: bool,
-        gpu: &fb_core_gpu::device::GpuResources,
-        (counts, blocks, pairs): (&Counts, &impl BlockSource, &[Option<EnergyInputs<'_>>]),
+        counts: &Counts,
+        at: &Coupling<'_, B>,
+        pairs: &[Option<EnergyInputs<'_>>],
         kets: Option<&Kets>,
-        (host, host_info): (&mut Option<H>, &mut Option<I>),
-        (scratch, info): (
-            &mut impl fb_core_gpu::device::DeviceSliceMut<f64>,
-            &mut impl fb_core_gpu::device::DeviceSliceMut<i32>,
-        ),
-    ) -> Result<Self>
-    where
-        H: fb_core_gpu::device::HostSliceMut<f64> + std::ops::DerefMut<Target = [f64]>,
-        I: fb_core_gpu::device::HostSliceMut<i32> + std::ops::DerefMut<Target = [i32]>,
-    {
-        let batch = Batch::Budget;
+        w: &mut WalkScratch<'_, '_>,
+    ) -> Result<Self> {
+        let (gpu, blocks, batch) = (at.gpu, at.blocks, Batch::Budget);
         Ok(match (pc, kets) {
             (false, kets) => {
                 let kets = match kets {
@@ -48,7 +70,14 @@ impl Coupled {
                     _ => &[],
                 };
                 Self::Sc(crate::nevpt2::qd::sc_effective_hamiltonian(
-                    gpu, counts, blocks, pairs, kets, batch, host, scratch,
+                    gpu,
+                    counts,
+                    blocks,
+                    pairs,
+                    kets,
+                    batch,
+                    &mut *w.host,
+                    &mut *w.walk,
                 )?)
             }
             (true, kets) => {
@@ -57,7 +86,17 @@ impl Coupled {
                     _ => &[],
                 };
                 Self::Pc(crate::nevpt2::qd::pc_effective_hamiltonian(
-                    gpu, counts, blocks, pairs, kets, batch, 0.0, host, host_info, scratch, info,
+                    gpu,
+                    counts,
+                    blocks,
+                    pairs,
+                    kets,
+                    batch,
+                    0.0,
+                    &mut *w.host,
+                    &mut *w.host_info,
+                    &mut *w.walk,
+                    &mut *w.info,
                 )?)
             }
         })
