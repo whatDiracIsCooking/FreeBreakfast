@@ -7,8 +7,8 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::congruence;
@@ -45,7 +45,7 @@ use crate::nevpt2::pc::dispatch;
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the matrices, the bra, the spectrum's scale and the tenants"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn schur_overlap<H, I>(
@@ -78,28 +78,29 @@ where
             d * d
         )));
     }
-    let (mut w, mut rest) = split_at_mut(scratch, d * d);
-    let (mut l, mut rest) = split_at_mut(&mut rest, d * d);
-    let (mut eig, mut region) = split_at_mut(&mut rest, d);
+    let (w, mut rest) = split_at_mut(scratch, d * d);
+    let (l, mut rest) = split_at_mut(&mut rest, d * d);
+    let (eig, mut region) = split_at_mut(&mut rest, d);
     let mut on = Schur {
         gpu,
         class,
-        dims: (d, null, m),
+        dims: Dims { d, null, m },
         host,
         host_info,
     };
-    let lifts = on.lifts(
-        (&s1, &s2),
-        (&v_n, &u),
-        (&mut w, &mut l, &mut eig),
-        &mut region,
-        info,
-    )?;
+    let moved = Moved { s1, s2, v_n, u };
+    let mut lifted = Lifted { w, l, eig };
+    let lifts = on.lifts(&moved, &mut lifted, &mut region, info)?;
     let relative: Vec<f64> = lifts.iter().map(|x| x / s_max).collect();
     let overlap = if bra.is_empty() {
         0.0
     } else {
-        on.overlap((&v_n, &u, &w, &l), bra, (&relative, kept, cut), &mut region)?
+        let scale = Cut {
+            relative: &relative,
+            kept,
+            cut,
+        };
+        on.overlap(&moved, &lifted, bra, &scale, &mut region)?
     };
     Ok((relative, overlap))
 }
@@ -111,11 +112,55 @@ pub(super) fn products_len(d: usize, lwork: usize) -> usize {
     3 * d * d + 1 + lwork
 }
 
-/// The lift's GPU and host ends, and the sizes `(d, null, m)`.
+/// The orders of one lift.
+#[derive(Clone, Copy)]
+pub(super) struct Dims {
+    /// S's order.
+    pub(super) d: usize,
+    /// Its null modes.
+    pub(super) null: usize,
+    /// Its kept modes.
+    pub(super) m: usize,
+}
+
+/// What L and an overlap read: the metric's derivatives and its modes.
+pub(super) struct Moved<'a> {
+    /// S′, `d × d`.
+    pub(super) s1: Part<'a, f64>,
+    /// S″, `d × d`.
+    pub(super) s2: Part<'a, f64>,
+    /// The null modes, `d × null` column-major.
+    pub(super) v_n: Part<'a, f64>,
+    /// The kept modes' U, `d × m` column-major.
+    pub(super) u: Part<'a, f64>,
+}
+
+/// What [`Schur::lifts`] writes and [`Schur::overlap`] reads, `d²`, `d²`
+/// and `d` doubles.
+pub(super) struct Lifted<'a> {
+    /// W = V_nᵀ S′ U, `null × m`.
+    pub(super) w: PartMut<'a, f64>,
+    /// L, then its eigenvectors E, `null × null`.
+    pub(super) l: PartMut<'a, f64>,
+    /// L's eigenvalues, ascending.
+    pub(super) eig: PartMut<'a, f64>,
+}
+
+/// The scale an overlap is counted at.
+pub(super) struct Cut<'a> {
+    /// L's eigenvalues over S's largest, ascending.
+    pub(super) relative: &'a [f64],
+    /// S's smallest kept eigenvalue over its largest.
+    pub(super) kept: f64,
+    /// S's cut, relative too.
+    pub(super) cut: f64,
+}
+
+/// The lift's GPU and host ends, and its orders.
 pub(super) struct Schur<'s, H, I> {
     pub(super) gpu: &'s GpuResources,
     pub(super) class: Class,
-    pub(super) dims: (usize, usize, usize),
+    pub(super) dims: Dims,
     pub(super) host: &'s mut Option<H>,
     pub(super) host_info: &'s mut Option<I>,
 }
@@ -141,24 +186,21 @@ where
         Ok(read(self.gpu, self.host, slot)?[0].max(0.0).sqrt())
     }
 
-    /// W = V_nᵀ S′ U into `w` and L = V_nᵀ S″ V_n − 2 W Wᵀ into `l`, then
-    /// L's eigenvectors E in `l` and its eigenvalues, ascending, returned
-    /// and in `eig`; `region` holds [`products_len`]'s doubles.
+    /// W = V_nᵀ S′ U into `out`'s `w` and L = V_nᵀ S″ V_n − 2 W Wᵀ into its
+    /// `l`, then L's eigenvectors E in `l` and its eigenvalues, ascending,
+    /// returned and in `eig`; `region` holds [`products_len`]'s doubles.
     #[track_caller]
     pub(super) fn lifts(
         &mut self,
-        (s1, s2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (v_n, u): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (w, l, eig): (
-            &mut impl DeviceSliceMut<f64>,
-            &mut impl DeviceSliceMut<f64>,
-            &mut impl DeviceSliceMut<f64>,
-        ),
+        moved: &Moved<'_>,
+        out: &mut Lifted<'_>,
         region: &mut impl DeviceSliceMut<f64>,
         info: &mut impl DeviceSliceMut<i32>,
     ) -> Result<Vec<f64>> {
         let (gpu, class) = (self.gpu, self.class);
-        let (d, null, m) = self.dims;
+        let Dims { d, null, m } = self.dims;
+        let (s1, s2, v_n, u) = (&moved.s1, &moved.s2, &moved.v_n, &moved.u);
+        let (w, l, eig) = (&mut out.w, &mut out.l, &mut out.eig);
         let (di, ni, mi) = (
             dispatch(class, d)?,
             dispatch(class, null)?,
@@ -215,9 +257,8 @@ where
         Ok(values)
     }
 
-    /// One bra's overlap over its parts `bra` (the module's "The overlap
-    /// with a bra"), from [`Self::lifts`]' W and E and `relative`, L's
-    /// eigenvalues over S's largest, at `kept` and `cut`; `region` holds
+    /// One bra's overlap over its parts `bra` (`super`'s "The overlap with
+    /// a bra"), from [`Self::lifts`]' W and E at `at`; `region` holds
     /// [`products_len`]'s doubles.
     #[expect(
         clippy::disallowed_macros,
@@ -226,18 +267,16 @@ where
     #[track_caller]
     pub(super) fn overlap(
         &mut self,
-        (v_n, u, w, e): (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
+        moved: &Moved<'_>,
+        lifted: &Lifted<'_>,
         bra: &[(Part<'_, f64>, Part<'_, f64>)],
-        (relative, kept, cut): (&[f64], f64, f64),
+        at: &Cut<'_>,
         region: &mut impl DeviceSliceMut<f64>,
     ) -> Result<f64> {
         let (gpu, class) = (self.gpu, self.class);
-        let (d, null, m) = self.dims;
+        let Dims { d, null, m } = self.dims;
+        let (v_n, u, w, e) = (&moved.v_n, &moved.u, &lifted.w, &lifted.l);
+        let (relative, kept, cut) = (at.relative, at.kept, at.cut);
         let (di, ni, mi) = (
             dispatch(class, d)?,
             dispatch(class, null)?,

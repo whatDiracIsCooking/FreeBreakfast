@@ -25,19 +25,19 @@ use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, RIGHT, part, part_mut,
-    split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, PartMut, RIGHT, part,
+    part_mut, split_at_mut, syevd_lwork,
 };
 use fb_recipes::{Parity, symmetrize, symmetrize_in_place};
 
+use super::{
+    Dims, Lift, Lifted, Moved, NO_LIFT, NULL_MODES, Schur, kept_below, products_len,
+    transition_metric, transition_scratch, with_rdms,
+};
 #[cfg(doc)]
 use super::{KEPT, schur_overlap};
-use super::{
-    Lift, NO_LIFT, NULL_MODES, Schur, kept_below, products_len, transition_metric,
-    transition_scratch, with_rdms,
-};
 use crate::class::{Class, sizes};
 use crate::integrals::Counts;
 use crate::nevpt2::pc::{Walk, dispatch, relative_cut};
@@ -131,10 +131,6 @@ pub fn uniform_lift_scratch(
     }),
     "each pair's path RDMs are its lengths"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the stack, then its eigensolve and cut, then L, in order"
-)]
 #[track_caller]
 pub fn class_uniform_lift<H, I>(
     gpu: &GpuResources,
@@ -171,136 +167,75 @@ where
             info.len()
         )));
     }
-    let (di, bigi) = (dispatch(class, d)?, dispatch(class, big)?);
-    let (d2, b2) = (d * d, big * big);
-    let mats = matrices_len(class, counts);
-    let (mut s0, mut rest) = split_at_mut(scratch, b2);
-    let (mut s1, mut rest) = split_at_mut(&mut rest, b2);
-    let (mut s2, mut rest) = split_at_mut(&mut rest, b2);
-    let (mut v, mut rest) = split_at_mut(&mut rest, b2);
-    let (mut x, mut rest) = split_at_mut(&mut rest, b2);
-    let (mut w, mut rest) = split_at_mut(&mut rest, b2);
-    let (mut l, mut rest) = split_at_mut(&mut rest, b2);
-    let (mut sigma, mut rest) = split_at_mut(&mut rest, big);
-    let (mut inv, mut rest) = split_at_mut(&mut rest, big);
-    let (mut eig, mut region) = split_at_mut(&mut rest, big);
-
-    // Block (M, M′) of S, S′ and S″, row-major at (M d, M′ d): a root's own
-    // S as its solve builds it, a transition's at its RDMs, and S′ and S″
-    // a transition's at the RDMs' derivatives, ⟨M|M′⟩ held.
-    for (at, (&pair, &(first, second))) in pairs.iter().zip(path).enumerate() {
-        let (a, b) = (at / roots, at % roots);
-        let offset = a * d * big + b * d;
-        for k in 0..3 {
-            let (mut out, mut work) = split_at_mut(&mut region, mats);
-            if k == 0 && a == b {
-                class_matrices(
-                    gpu,
-                    class,
-                    counts,
-                    pair,
-                    (host, host_info),
-                    &mut out,
-                    &mut work,
-                )?;
-            } else {
-                let moved = match k {
-                    0 => *pair,
-                    1 => with_rdms(pair, (first.dm1, first.dm2, first.dm3)),
-                    _ => with_rdms(pair, (second.dm1, second.dm2, second.dm3)),
-                };
-                let walk = Walk {
-                    gpu,
-                    counts,
-                    inputs: &moved,
-                    host: &mut *host,
-                    host_info: &mut *host_info,
-                };
-                transition_metric(&walk, class, &mut out, &mut work)?;
-            }
-            let into = match k {
-                0 => &mut s0,
-                1 => &mut s1,
-                _ => &mut s2,
-            };
-            // A row-major d × d read column-major at the leading dimension
-            // `big` is its block's transpose, as the source's is.
-            let block = part(&out, 0, d2);
-            let mut to = part_mut(into, offset, b2 - offset);
-            gpu.stream().copy_2d(&mut to, bigi, &block, di, di, di)?;
-        }
-    }
-
-    // Each symmetrized, ½ (A + Aᵀ), as the uniform pencil reads S; S into
-    // V for its eigensolve, S′ and S″ through W back in place.
-    let half = (0.5, Parity::Symmetric);
-    symmetrize(gpu, big, half, &s0, &mut v)?;
-    for into in [&mut s1, &mut s2] {
-        symmetrize_in_place(gpu, big, half, into, &mut w)?;
-    }
-    let mut walk = Walk {
-        gpu,
+    let b2 = big * big;
+    let (s0, mut rest) = split_at_mut(scratch, b2);
+    let (s1, mut rest) = split_at_mut(&mut rest, b2);
+    let (s2, mut rest) = split_at_mut(&mut rest, b2);
+    let (v, mut rest) = split_at_mut(&mut rest, b2);
+    let (x, mut rest) = split_at_mut(&mut rest, b2);
+    let (w, mut rest) = split_at_mut(&mut rest, b2);
+    let (l, mut rest) = split_at_mut(&mut rest, b2);
+    let (sigma, mut rest) = split_at_mut(&mut rest, big);
+    let (inv, mut rest) = split_at_mut(&mut rest, big);
+    let (eig, region) = split_at_mut(&mut rest, big);
+    let space = Space {
+        class,
         counts,
-        inputs: pairs[0],
-        host: &mut *host,
-        host_info: &mut *host_info,
+        pairs,
+        path,
+        floor,
     };
-    walk.eigensolve(class, big, &mut v, &mut sigma, &mut region, info)?;
-    let sigma = walk.eigen(class, "stacked metric", &sigma, info)?;
-    let s_max = sigma[big - 1];
-    if s_max.is_nan() || s_max <= 0.0 {
-        return Err(Error::numerical(format!(
-            "nevpt2 PC {class:?}: its stacked metric has no positive eigenvalue (the largest is \
-             {s_max:e})"
-        )));
-    }
-    let cut = relative_cut(big, floor);
-    let dropped = sigma.iter().take_while(|&&e| e <= cut * s_max).count();
-    let m = big - dropped;
-    if m == 0 {
-        return Err(Error::numerical(format!(
-            "nevpt2 PC {class:?}: its cut at {:e} drops every mode of its stacked metric",
-            cut * s_max
-        )));
-    }
-    kept_below(class, &sigma, m, " over the uniform space")?;
-    let relative: Vec<f64> = sigma[..dropped].iter().map(|e| e / s_max).collect();
-    let round_off = NULL_MODES * f64::EPSILON * (big as f64).sqrt();
-    let null = relative.iter().take_while(|&&e| e <= round_off).count();
+    let mut tenants = Tenants {
+        s0,
+        s1,
+        s2,
+        v,
+        x,
+        w,
+        sigma,
+        inv,
+        region,
+    };
+    stacked_metrics(gpu, &space, host, host_info, &mut tenants)?;
+    let Kept {
+        s_max,
+        cut,
+        dropped,
+        relative,
+        null,
+        sigma,
+    } = stacked_spectrum(gpu, &space, host, host_info, &mut tenants, info)?;
     if null == 0 {
         return Ok((NO_LIFT, relative));
     }
-
-    // X = V_kept diag(σ_kept^−½), big × m column-major: S⁺ = X Xᵀ. Not
-    // `Eigensolver::inverse_root`: its cut and its σ^−½ are the host's.
-    let mi = dispatch(class, m)?;
-    let mut inv = part_mut(&mut inv, 0, m);
-    walk.put(&mut inv, sigma[dropped..].iter().map(|e| 1.0 / e.sqrt()))?;
-    let mut x = part_mut(&mut x, 0, big * m);
-    gpu.dgmm(
-        RIGHT,
-        bigi,
-        mi,
-        &part(&v, dropped * big, big * m),
-        bigi,
-        &inv,
-        &mut x,
-        bigi,
+    let m = big - dropped;
+    kept_inverse_root(
+        gpu,
+        &space,
+        host,
+        host_info,
+        &mut tenants,
+        &sigma[dropped..],
     )?;
     let mut on = Schur {
         gpu,
         class,
-        dims: (big, null, m),
+        dims: Dims { d: big, null, m },
         host,
         host_info,
     };
-    let lifts = on.lifts(
-        (&s1, &s2),
-        (&part(&v, 0, big * null), &x),
-        (&mut w, &mut l, &mut eig),
-        &mut region,
-        info,
-    )?;
+    let moved = Moved {
+        s1: part(&tenants.s1, 0, b2),
+        s2: part(&tenants.s2, 0, b2),
+        v_n: part(&tenants.v, 0, big * null),
+        u: part(&tenants.x, 0, big * m),
+    };
+    let mut lifted = Lifted {
+        w: tenants.w,
+        l,
+        eig,
+    };
+    let lifts = on.lifts(&moved, &mut lifted, &mut tenants.region, info)?;
     let lift = lifts[null - 1] / s_max;
     Ok((
         Lift {
@@ -314,4 +249,233 @@ where
         },
         relative,
     ))
+}
+
+/// The uniform space's point and path: the class, the n × n pairs, each
+/// pair's first and second RDM derivatives, and the floor the stacked
+/// metric is cut at.
+struct Space<'a, 'e> {
+    class: Class,
+    counts: &'a Counts,
+    pairs: &'a [&'a EnergyInputs<'e>],
+    path: &'a [(&'a EnergyInputs<'e>, &'a EnergyInputs<'e>)],
+    floor: f64,
+}
+
+/// The stacked matrices' places, `(n d)²` each but σ's and its inverse
+/// roots' `n d`, and the builds' and products' scratch.
+struct Tenants<'a> {
+    /// The stacked S.
+    s0: PartMut<'a, f64>,
+    /// The stacked S′.
+    s1: PartMut<'a, f64>,
+    /// The stacked S″.
+    s2: PartMut<'a, f64>,
+    /// S symmetrized, then its eigenvectors V.
+    v: PartMut<'a, f64>,
+    /// X = V_kept σ_kept^(−½).
+    x: PartMut<'a, f64>,
+    /// A symmetrization's scratch, then W.
+    w: PartMut<'a, f64>,
+    /// S's eigenvalues.
+    sigma: PartMut<'a, f64>,
+    /// The kept ones' inverse roots.
+    inv: PartMut<'a, f64>,
+    region: PartMut<'a, f64>,
+}
+
+/// The stacked metric's spectrum, cut.
+struct Kept {
+    /// Its largest eigenvalue.
+    s_max: f64,
+    /// Its cut, relative.
+    cut: f64,
+    /// Its dropped modes.
+    dropped: usize,
+    /// Their eigenvalues over `s_max`, ascending.
+    relative: Vec<f64>,
+    /// Its null modes, the first of the dropped ones.
+    null: usize,
+    /// Every eigenvalue, ascending.
+    sigma: Vec<f64>,
+}
+
+/// Stacks S, S′ and S″ over every pair into `to`'s `s0`, `s1` and `s2`,
+/// each block built in `to`'s region. Enqueue-only but a build's reads.
+#[track_caller]
+fn stacked_metrics<H, I>(
+    gpu: &GpuResources,
+    space: &Space<'_, '_>,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    to: &mut Tenants<'_>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (class, counts, pairs, path) = (space.class, space.counts, space.pairs, space.path);
+    let roots = pairs.len().isqrt();
+    let d = sizes(class, counts).0;
+    let big = roots * d;
+    let (di, bigi) = (dispatch(class, d)?, dispatch(class, big)?);
+    let (d2, b2) = (d * d, big * big);
+    let mats = matrices_len(class, counts);
+    let (s0, s1, s2, region) = (&mut to.s0, &mut to.s1, &mut to.s2, &mut to.region);
+    // Block (M, M′) of S, S′ and S″, row-major at (M d, M′ d): a root's own
+    // S as its solve builds it, a transition's at its RDMs, and S′ and S″
+    // a transition's at the RDMs' derivatives, ⟨M|M′⟩ held.
+    for (at, (&pair, &(first, second))) in pairs.iter().zip(path).enumerate() {
+        let (a, b) = (at / roots, at % roots);
+        let offset = a * d * big + b * d;
+        for k in 0..3 {
+            let (mut out, mut work) = split_at_mut(region, mats);
+            if k == 0 && a == b {
+                class_matrices(
+                    gpu,
+                    class,
+                    counts,
+                    pair,
+                    (host, host_info),
+                    &mut out,
+                    &mut work,
+                )?;
+            } else {
+                let moved = match k {
+                    0 => *pair,
+                    1 => with_rdms(pair, first),
+                    _ => with_rdms(pair, second),
+                };
+                let walk = Walk {
+                    gpu,
+                    counts,
+                    inputs: &moved,
+                    host: &mut *host,
+                    host_info: &mut *host_info,
+                };
+                transition_metric(&walk, class, &mut out, &mut work)?;
+            }
+            let into = match k {
+                0 => &mut *s0,
+                1 => &mut *s1,
+                _ => &mut *s2,
+            };
+            // A row-major d × d read column-major at the leading dimension
+            // `big` is its block's transpose, as the source's is.
+            let block = part(&out, 0, d2);
+            let mut to = part_mut(into, offset, b2 - offset);
+            gpu.stream().copy_2d(&mut to, bigi, &block, di, di, di)?;
+        }
+    }
+    Ok(())
+}
+
+/// Symmetrizes the stacked S, S′ and S″, solves S's eigenproblem into
+/// `to`'s `v` and cuts its spectrum at `space`'s floor, refusing a metric
+/// with no positive eigenvalue, one the cut drops whole or one kept below
+/// [`KEPT`](super::KEPT).
+#[track_caller]
+fn stacked_spectrum<H, I>(
+    gpu: &GpuResources,
+    space: &Space<'_, '_>,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    to: &mut Tenants<'_>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<Kept>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (class, counts, pairs) = (space.class, space.counts, space.pairs);
+    let big = pairs.len().isqrt() * sizes(class, counts).0;
+    // Each symmetrized, ½ (A + Aᵀ), as the uniform pencil reads S; S into
+    // V for its eigensolve, S′ and S″ through W back in place.
+    let half = (0.5, Parity::Symmetric);
+    symmetrize(gpu, big, half, &to.s0, &mut to.v)?;
+    for into in [&mut to.s1, &mut to.s2] {
+        symmetrize_in_place(gpu, big, half, into, &mut to.w)?;
+    }
+    let mut walk = Walk {
+        gpu,
+        counts,
+        inputs: pairs[0],
+        host: &mut *host,
+        host_info: &mut *host_info,
+    };
+    walk.eigensolve(class, big, &mut to.v, &mut to.sigma, &mut to.region, info)?;
+    let sigma = walk.eigen(class, "stacked metric", &to.sigma, info)?;
+    let s_max = sigma[big - 1];
+    if s_max.is_nan() || s_max <= 0.0 {
+        return Err(Error::numerical(format!(
+            "nevpt2 PC {class:?}: its stacked metric has no positive eigenvalue (the largest is \
+             {s_max:e})"
+        )));
+    }
+    let cut = relative_cut(big, space.floor);
+    let dropped = sigma.iter().take_while(|&&e| e <= cut * s_max).count();
+    let m = big - dropped;
+    if m == 0 {
+        return Err(Error::numerical(format!(
+            "nevpt2 PC {class:?}: its cut at {:e} drops every mode of its stacked metric",
+            cut * s_max
+        )));
+    }
+    kept_below(class, &sigma, m, " over the uniform space")?;
+    let relative: Vec<f64> = sigma[..dropped].iter().map(|e| e / s_max).collect();
+    let round_off = NULL_MODES * f64::EPSILON * (big as f64).sqrt();
+    let null = relative.iter().take_while(|&&e| e <= round_off).count();
+    Ok(Kept {
+        s_max,
+        cut,
+        dropped,
+        relative,
+        null,
+        sigma,
+    })
+}
+
+/// Writes X = V_kept diag(σ_kept^−½), `n d × m` column-major, into `to`'s
+/// `x` from the kept eigenvalues `kept`: S⁺ = X Xᵀ.
+#[track_caller]
+fn kept_inverse_root<H, I>(
+    gpu: &GpuResources,
+    space: &Space<'_, '_>,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    to: &mut Tenants<'_>,
+    kept: &[f64],
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (class, counts, pairs) = (space.class, space.counts, space.pairs);
+    let big = pairs.len().isqrt() * sizes(class, counts).0;
+    let m = kept.len();
+    let dropped = big - m;
+    let bigi = dispatch(class, big)?;
+    let mut walk = Walk {
+        gpu,
+        counts,
+        inputs: pairs[0],
+        host: &mut *host,
+        host_info: &mut *host_info,
+    };
+    // X = V_kept diag(σ_kept^−½), big × m column-major: S⁺ = X Xᵀ. Not
+    // `Eigensolver::inverse_root`: its cut and its σ^−½ are the host's.
+    let mi = dispatch(class, m)?;
+    let mut inv = part_mut(&mut to.inv, 0, m);
+    walk.put(&mut inv, kept.iter().map(|e| 1.0 / e.sqrt()))?;
+    let mut x = part_mut(&mut to.x, 0, big * m);
+    gpu.dgmm(
+        RIGHT,
+        bigi,
+        mi,
+        &part(&to.v, dropped * big, big * m),
+        bigi,
+        &inv,
+        &mut x,
+        bigi,
+    )
 }
