@@ -11,7 +11,8 @@ use fb_recipes::diis::{DiisTurn, Spins};
 
 use crate::driver::Tenants;
 use crate::open::{
-    Pass, RoothaanScratch, canonical_open, pyscf_fock, roothaan_fock, spin_densities, spin_fock,
+    OpenBlock, Pass, PassSums, PyscfFock, RoothaanScratch, canonical_open, pyscf_fock,
+    roothaan_fock, spin_densities, spin_fock,
 };
 use crate::roothaan::{Roothaan, closed_density, roothaan};
 use crate::{LEFT, OP_N, OP_T, RIGHT, blas_dims};
@@ -124,9 +125,12 @@ impl Tenants<'_> {
                 gpu,
                 n,
                 pass,
-                h,
-                (&*j, &*k),
-                d,
+                PassSums {
+                    h,
+                    ga: &*j,
+                    gb: &*k,
+                    d,
+                },
                 o,
                 &mut part_mut(scalars, 0, 1),
             )?;
@@ -275,10 +279,14 @@ impl Tenants<'_> {
             pyscf_fock(
                 gpu,
                 n,
-                (&self.f, &o.k2),
                 o,
-                (&mut self.t1, &mut self.t2),
-                &mut **fock,
+                PyscfFock {
+                    f: &self.f,
+                    po: &o.k2,
+                    t1: &mut self.t1,
+                    t2: &mut self.t2,
+                    out: &mut **fock,
+                },
             )?;
         }
         roothaan(
@@ -303,12 +311,15 @@ impl Tenants<'_> {
                 canonical_open(
                     gpu,
                     n,
-                    occ,
-                    &self.j,
                     o,
-                    &mut self.work,
-                    &mut *self.c,
-                    &mut *self.epsilon,
+                    OpenBlock {
+                        n_alpha: t.n_alpha,
+                        n_beta: t.n_beta,
+                        fc: &self.j,
+                        work: &mut self.work,
+                        c: &mut *self.c,
+                        epsilon: &mut *self.epsilon,
+                    },
                 )
             }
             None => closed_density(gpu, n, t.n_beta, &*self.c, &mut *self.d),
