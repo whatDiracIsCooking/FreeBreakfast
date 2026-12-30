@@ -126,6 +126,7 @@ pub(super) fn compute(
             // 5. β^x on the host; the coordinate's densities at t^x and
             // X = β^x on every GPU; its row and stacks.
             run.densities(held, &batch, c_at)?;
+            run.row(held, &batch, c_at)?;
         }
     }
     // ζ^y on every GPU, between the sigma's turns, and Q's column y.
