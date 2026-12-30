@@ -66,15 +66,14 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 #[derive(Clone, Copy)]
 pub struct CasscfCubicResponseStep;
 
-/// The groups k = 2, 1 and 0 of the CASSCF's cubic on the host, with what the
+/// Holds the groups k = 2, 1 and 0 of the cubic on the host, with what the
 /// response found beside them.
 ///
-/// The groups k = 2, 1 and 0 on the host, each `(3 n_atom)³` at `(x 3
-/// n_atom + y) 3 n_atom + z`, hartree/bohr³, the atoms a run of the walks
-/// took, and at a state average's root z^x, a column a coordinate in λ^x's
-/// parts (orbital, CI, Θ), its columns' products and unreduced residuals,
-/// ‖z‖, each root's g_s·λ^x and D_x a_s, and beside an eliminated pair the
-/// block's φ and χ.
+/// Each group is `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`,
+/// hartree/bohr³. Beside them are the atoms a run of the walks took, and at a
+/// state average's root z^x, a column a coordinate in λ^x's parts (orbital,
+/// CI, Θ), its columns' products and unreduced residuals, ‖z‖, each root's
+/// g_s·λ^x and D_x a_s, and beside an eliminated pair the block's φ and χ.
 pub struct CasscfCubicResponseOutput {
     e2: HeapBuf<f64>,
     e1: HeapBuf<f64>,

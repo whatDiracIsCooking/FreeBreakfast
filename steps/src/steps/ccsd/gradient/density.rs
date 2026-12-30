@@ -51,8 +51,8 @@ const X_FILE: &str = "ccsd_density_x.npy";
 #[derive(Clone, Copy)]
 pub struct CcsdDensityStep;
 
-/// The DF-CCSD gradient's unrelaxed densities and what the response reads of
-/// them.
+/// Holds the DF-CCSD gradient's unrelaxed densities and what the response
+/// reads of them.
 ///
 /// The page is `docs/ccsd_gradient.md`, "The dressed densities", "The
 /// generalized Fock matrix and the invariance", "The Z-vector". The orbitals

@@ -45,8 +45,8 @@ const ORIGIN: [f64; 3] = [0.0; 3];
 #[derive(Clone, Copy)]
 pub struct EomTransitionStep;
 
-/// Each root's transition properties (`docs/eom_ccsd.md`, "The moments and
-/// the strength").
+/// Holds each root's transition properties (`docs/eom_ccsd.md`, "The moments
+/// and the strength").
 ///
 /// They are the electrons' dipole moments of its two transition densities at
 /// the coordinate origin, `M_0k,x = −Σ_pq D^{0k}_pq r_x,pq` and `M_k0,x` of

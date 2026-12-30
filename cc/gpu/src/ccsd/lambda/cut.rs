@@ -18,7 +18,7 @@ use crate::ccsd::residual::ResidualPhase;
 /// gpu0, where the sum and the update run.
 const GPU0: usize = 0;
 
-/// The phases of a Λ turn, cut from one grant, the same on every GPU.
+/// Holds the phases of a Λ turn, cut from one grant, the same on every GPU.
 ///
 /// They are the dress phase, run once at the converged `t1`; the ladder phase
 /// over the exchanged `B̃_vv` with λ2 in `t2`'s place; the residual phase's
@@ -132,10 +132,10 @@ pub fn phases(cut: &Cut, limit: u64) -> Result<Phases> {
     })
 }
 
-/// The step's scratch as one layout, which `mem_budget`'s declaration and the
-/// body's carving both read.
+/// Holds the layout of the step's scratch, one for `mem_budget`'s declaration
+/// and the body's carving.
 ///
-/// It holds on every GPU first, the resident tensors then the phases' one
+/// It covers on every GPU first, the resident tensors then the phases' one
 /// scratch, `device_common` and `pinned_common` bytes; then on gpu0 alone,
 /// beside the grant, the update's and h's.
 pub struct Tenants {
@@ -334,7 +334,7 @@ pub fn gpu0_of<'l>(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
     }
 }
 
-/// The host buffers of a turn, held on the heap and charged by `mem_budget`.
+/// Holds a turn's host buffers, on the heap and charged by `mem_budget`.
 ///
 /// They are the dress phase's four slabs and its batches' shares and F̃, once
 /// at the converged `t1`; `B̃_vv` with its virtual indices exchanged; the

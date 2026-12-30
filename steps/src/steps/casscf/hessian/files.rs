@@ -223,7 +223,7 @@ pub(super) const DW_TERMS: [&str; 7] = [
     DYNAMIC_TERMS[1],
 ];
 
-/// The CASSCF's part of [`HessianOutput`], `Hessian<Casscf>`'s.
+/// Holds the CASSCF's part of [`HessianOutput`], `Hessian<Casscf>`'s.
 ///
 /// It is the root and the weights, with dynamic weights β and the mix v, of a
 /// state average z's record, the root's energy, the CASSCF's ‖g‖ and the CP

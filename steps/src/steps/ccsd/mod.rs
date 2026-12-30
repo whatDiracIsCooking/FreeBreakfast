@@ -48,11 +48,11 @@ const T2_FILE: &str = "ccsd_t2.npy";
 #[derive(Clone, Copy)]
 pub struct CcsdStep;
 
-/// The closed-shell DF-CCSD energy over the t1-dressed fitted integrals
+/// Holds the closed-shell DF-CCSD energy over the t1-dressed fitted integrals
 /// (`docs/ccsd.md`, "The equations").
 ///
-/// It holds the converged amplitudes, `t_i^a` and `t_ij^ab` over the active
-/// occupied orbitals i, j and the virtuals a, b, and with `τ_ij^ab =
+/// Its fields are the converged amplitudes, `t_i^a` and `t_ij^ab` over the
+/// active occupied orbitals i, j and the virtuals a, b, and with `τ_ij^ab =
 /// t_ij^ab + t_i^a t_j^b`
 ///
 /// ```text

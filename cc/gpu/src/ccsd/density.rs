@@ -1,5 +1,4 @@
-//! The density phase of the DF-CCSD gradient: the unrelaxed densities, the
-//! generalized Fock matrix and the electronic energy.
+//! Holds the density phase of the DF-CCSD gradient.
 //!
 //! It forms the one-particle density D and the three-index density `Γ3_Q,pq =
 //! Σ_rs Γ_pqrs B_Q,rs` from `t1`, `t2`, `λ1` and `λ2`, by blocks of the

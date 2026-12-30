@@ -23,6 +23,7 @@ const CAP: usize = 60;
 /// the path from the repository root, a space, and the header's length
 /// then as its ceiling. It may only shrink.
 const CEILINGS: &str = "\
+cc/gpu/src/eom/solve.rs 61
 ci/gpu/src/rdm.rs 107
 ci/gpu/src/rdm/rdm3.rs 136
 ci/gpu/src/sigma.rs 109

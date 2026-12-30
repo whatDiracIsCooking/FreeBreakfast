@@ -133,10 +133,11 @@ pub(crate) fn wanted(config: &Config) -> bool {
 #[derive(Clone, Copy)]
 pub struct MoStoreStep;
 
-/// The MO store on the host heap, every occupied and every virtual orbital of the closed shell.
+/// Holds the MO store on the host heap, every occupied and every virtual
+/// orbital of the closed shell.
 ///
-/// It is in the rows [`EriManager::mo_store`] lays out: row `Q` of each block one contiguous run,
-/// the triangles packed by rows of the lower triangle.
+/// It is in the rows [`EriManager::mo_store`] lays out: row `Q` of each block
+/// one contiguous run, the triangles packed by rows of the lower triangle.
 pub struct MoStoreOutput {
     oo: HeapBuf<f64>,
     vo: HeapBuf<f64>,

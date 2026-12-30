@@ -50,7 +50,7 @@ mod output;
 pub use hook::HessianHook;
 pub use output::HessianOutput;
 
-/// The `hessian` step of method `M`, on gpu0, one blanket impl over its
+/// The `hessian` step of method `M` runs on gpu0, one blanket impl over its
 /// [`HessianHook`] (`docs/hessian.md`, "Steps", "Frequencies", "What a run
 /// writes"; `docs/mp2_hessian.md`, "The Hessian").
 ///

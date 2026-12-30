@@ -38,8 +38,8 @@ pub(in crate::steps) mod tenants;
 
 pub(in crate::steps::casscf) use files::root;
 
-/// A test build's switch, for the crate's own device case alone (feature
-/// `test-support`, `qd_nevpt2_shared_pass_device.rs`).
+/// Switches a test build's pass, for the crate's own device case alone
+/// (feature `test-support`, `qd_nevpt2_shared_pass_device.rs`).
 ///
 /// When set, `DfGradient<Casscf>` takes beside `nevpt2_response` one
 /// `with_adjoint` pass an adjoint in place of their one shared
@@ -49,9 +49,9 @@ pub(in crate::steps::casscf) use files::root;
 pub static PASS_AN_ADJOINT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// The orbital rows of `DfGradient<Casscf>`'s stores and partner its claim on
-/// gpu0 asks for beside `nevpt2_response`, for the crate's own tests alone
-/// (feature `test-support`).
+/// Sets the orbital rows of `DfGradient<Casscf>`'s stores and partner that
+/// its claim on gpu0 asks for beside `nevpt2_response`, for the crate's own
+/// tests alone (feature `test-support`).
 ///
 /// The values are `usize::MAX`, the default, every row; 0 none, the stores
 /// all on the host; fewer, the pass cut at that row. Without the feature it

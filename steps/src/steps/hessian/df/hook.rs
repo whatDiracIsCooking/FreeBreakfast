@@ -22,8 +22,8 @@ use crate::steps::hessian::pieces::{Localizing, localize};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 
-/// The method's hook of [`DfHessian<M>`] (`docs/derivatives.md`, "The
-/// Hessian's steps").
+/// Supplies the method's hook of [`DfHessian<M>`] (`docs/derivatives.md`,
+/// "The Hessian's steps").
 ///
 /// It is what its explicit pass takes, the Coulomb pairs, the store and the
 /// cross terms' two sides, or none where the method's cross terms are its own

@@ -81,7 +81,8 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
     tolerance: Some(1e-10),
 };
 
-/// The `ccsd_hessian_amplitudes` step: all-GPU under the manager's lock.
+/// The `ccsd_hessian_amplitudes` step runs on every GPU under the manager's
+/// lock.
 ///
 /// It reads the manager, the SCF, its core Hamiltonian, the MO store, the
 /// amplitudes, Λ, `ccsd_density`'s frozen-active block x, `ccsd_response`'s z

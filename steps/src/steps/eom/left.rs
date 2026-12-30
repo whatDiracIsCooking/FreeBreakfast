@@ -48,7 +48,7 @@ const L2_FILE: &str = "eom_l2.npy";
 #[derive(Clone, Copy)]
 pub struct EomLeftStep;
 
-/// The left vectors of the `eom` step's roots (`docs/eom_ccsd.md`, "The
+/// Holds the left vectors of the `eom` step's roots (`docs/eom_ccsd.md`, "The
 /// eigenproblem").
 ///
 /// They solve `L_k A = ω_k L_k`, `L_k = [L1, L2]` in the right vectors'

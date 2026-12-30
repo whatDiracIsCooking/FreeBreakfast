@@ -48,7 +48,7 @@ use output::{Host, PARTS, QD_DYNAMIC_PARTS, QD_PARTS, Report, part_files};
 /// The step's record.
 const RECORD: &str = "nevpt2_cubic_response.json";
 
-/// The `nevpt2_cubic_response` step, through the multiplier responses
+/// The `nevpt2_cubic_response` step runs through the multiplier responses
 /// (`docs/nevpt2_cubic.md`, "The 2n+1 form", eqs. bx, zcx and zx).
 ///
 /// It runs on gpu0 under the manager's lock and every GPU's, at the CASSCF's

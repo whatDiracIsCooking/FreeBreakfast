@@ -92,15 +92,17 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, read_record};
 use record::{MOMENTS, RECORD, Record};
 
-/// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`, "The equations",
-/// "Steps").
+/// Forms the response part of the closed-shell DF-RHF Hessian
+/// (`docs/hessian.md`, "The equations", "Steps").
 ///
-/// The step is `hessian_response`, after the SCF, on gpu0 under the [`EriManager`]'s lock, every
-/// GPU of the run taking its share of the derivative J/K and each J/K call. Its body, the equations
-/// and the three phases, is [`fb_scf::hessian_response::run`]; the step is the wrapper
-/// (`docs/step.md`, "The step's side and the method crate's"): `[scf.response]`, the batch's width
-/// and the budget, the files and the progress lines. Its stage 4, the closing products and H_resp,
-/// is `response_hessian`'s, the SCF's own step on gpu0
+/// The step is `hessian_response`, after the SCF, on gpu0 under the
+/// [`EriManager`]'s lock, every GPU of the run taking its share of the
+/// derivative J/K and each J/K call. Its body, the equations and the three
+/// phases, is [`fb_scf::hessian_response::run`]; the step is the wrapper
+/// (`docs/step.md`, "The step's side and the method crate's"):
+/// `[scf.response]`, the batch's width and the budget, the files and the
+/// progress lines. Its stage 4, the closing products and H_resp, is
+/// `response_hessian`'s, the SCF's own step on gpu0
 /// ([`ResponseHessianStep`](crate::ResponseHessianStep)).
 ///
 /// **A batch of atoms at a time.** The batch axis is atoms, `s` of them,

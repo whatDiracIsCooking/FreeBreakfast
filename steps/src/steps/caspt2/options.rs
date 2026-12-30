@@ -12,11 +12,12 @@ use crate::steps::casci::{CasciStep, RasciStep};
 use crate::steps::casscf::{CasscfStep, RasscfStep};
 use crate::steps::eri::EriStep;
 
-/// `[caspt2]`: the state-specific, fully internally contracted CASPT2 of
-/// every root of a `[casscf]`, a `[casci]`, a `[rasscf]` or a `[rasci]`, over
-/// the SCF's fitted ERI (`docs/caspt2.md`, "Config").
+/// The `[caspt2]` table configures the state-specific, fully internally
+/// contracted CASPT2 of every root of its reference, over the SCF's fitted
+/// ERI (`docs/caspt2.md`, "Config").
 ///
-/// Every key is at its default when absent. Setup refuses, each before
+/// The reference is a `[casscf]`, a `[casci]`, a `[rasscf]` or a `[rasci]`,
+/// and every key is at its default when absent. Setup refuses, each before
 /// anything is allocated and before any SCF runs, naming its key at the
 /// table's line: `[eri] mode = "conventional"`, `Unsupported`; more than one
 /// reference or none, naming the four tables, and `[casci] load = true` or

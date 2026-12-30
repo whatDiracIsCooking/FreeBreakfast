@@ -1,4 +1,4 @@
-//! The phases of EOM-CCSD over those of the converged amplitudes
+//! Holds EOM-CCSD's phases over those of the converged amplitudes
 //! (`docs/eom_ccsd.md`, "The phases"), written over the contraction of
 //! `fb_recipes::einsum`.
 //!

@@ -1,7 +1,7 @@
-//! The Λ phase of the closed-shell DF-CCSD gradient (`docs/ccsd_gradient.md`,
-//! "Λ").
+//! Holds the Λ phase of the closed-shell DF-CCSD gradient
+//! (`docs/ccsd_gradient.md`, "Λ").
 //!
-//! It holds every term of Λ2's residual but its ladder, a task a block of
+//! It forms every term of Λ2's residual but its ladder, a task a block of
 //! active occupied orbitals ([`LambdaPhase`]), beside Λ1's, which the density
 //! phase forms by aux batch over Γ̃3's blocks
 //! ([`DensityPhase::run_lambda_share`](crate::ccsd::density::DensityPhase::run_lambda_share));
@@ -44,11 +44,12 @@ use fb_recipes::einsum::{Block, contract, permute};
 
 use super::residual::{Spec, scratch};
 
-/// The Λ phase of a closed-shell DF-CCSD gradient on one GPU, cut from the
-/// device bytes its caller grants beside the amplitudes' resident tensors.
+/// Holds the cut of the Λ phase of a closed-shell DF-CCSD gradient on one
+/// GPU.
 ///
-/// The cut is the occupied block width, and how many virtual rows of `B̃_vv`
-/// it holds at once.
+/// It is cut from the device bytes its caller grants beside the amplitudes'
+/// resident tensors: the occupied block width, and how many virtual rows of
+/// `B̃_vv` it holds at once.
 ///
 /// With `λ̄ = 2 λ2` and the page's adjoints of the residual's
 /// intermediates, formed once a share, whole, from `λ1`, `λ2`, `t2` and `u`

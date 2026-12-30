@@ -15,8 +15,7 @@ pub mod lambda;
 pub mod relaxation;
 pub mod residual;
 
-/// Where the ladder and residual phases read `B̃_vv`: its host slab, or the
-/// caller's copy on the phase's GPU.
+/// Says where the ladder and residual phases read `B̃_vv`.
 ///
 /// `B̃_vv` is `n_aux × n_vir × n_vir` with `B̃_Q,ac` at `Q + n_aux (c + n_vir
 /// a)` (`docs/ccsd.md`, "The phases"): its host slab, which a phase uploads

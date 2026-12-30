@@ -32,8 +32,8 @@ use crate::steps::metric::MetricStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
-/// The `nevpt2_hessian_skeleton` step: on gpu0 under the manager's lock and
-/// every GPU's, at the CASSCF's C.
+/// The `nevpt2_hessian_skeleton` step runs on gpu0 under the manager's lock
+/// and every GPU's, at the CASSCF's C.
 ///
 /// It is [`adjoint_xy::Tenants::build`] at `nevpt2_response`'s adjoint (h̄,
 /// Λ, X), then the host's kinetic and potential Hessians at its D^AO, the

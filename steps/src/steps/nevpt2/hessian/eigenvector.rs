@@ -53,9 +53,9 @@ use crate::steps::nevpt2::response::{Nevpt2ResponseStep, derivative_state, order
 use crate::steps::nevpt2::tenants::space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
-/// The `nevpt2_eigenvector_response` step, `[hessian]` beside `[nevpt2]
-/// quasi_degenerate` at QD state P = `[hessian] root`, or a cubic's `[cubic]
-/// root`.
+/// The `nevpt2_eigenvector_response` step runs for `[hessian]` beside
+/// `[nevpt2] quasi_degenerate` at QD state P = `[hessian] root`, or a cubic's
+/// `[cubic] root`.
 ///
 /// It runs on gpu0 under the manager's lock and every GPU's, at the CASSCF's
 /// canonical C and roots,

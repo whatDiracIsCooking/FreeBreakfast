@@ -21,11 +21,11 @@ use crate::ccsd::hessian::omega;
 use crate::ccsd::iteration::{Cut, b_vv, fill_fock, home, up_at};
 use crate::ccsd::residual::ResidualPhase;
 
-/// A sigma over every GPU at the amplitudes (the parent's module doc, "The
-/// right sigma").
+/// Holds a sigma over every GPU at the amplitudes (the parent's module doc,
+/// "The right sigma").
 ///
-/// It holds the cut and its phases, what the dress reads, the host buffers
-/// and each GPU's tenants, carved from a caller's lease
+/// Its fields are the cut and its phases, what the dress reads, the host
+/// buffers and each GPU's tenants, carved from a caller's lease
 /// ([`Tenants::carve`](super::Tenants::carve),
 /// [`Tenants::carve_gpu0`](super::Tenants::carve_gpu0)). R and σ are on gpu0,
 /// one `o² v² + o v` vector each, `[R2, R1]` in the amplitudes' `[t2, t1]`

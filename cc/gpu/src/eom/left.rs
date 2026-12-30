@@ -1,5 +1,5 @@
-//! The left vectors of EOM-CCSD (`docs/eom_ccsd.md`, "The left sigma", "The
-//! solver"), the `eom_left` step's body.
+//! Holds the solve for the left vectors of EOM-CCSD (`docs/eom_ccsd.md`, "The
+//! left sigma", "The solver"), the `eom_left` step's body.
 //!
 //! It is `fb-recipes`' nonsymmetric Davidson on gpu0 with the left sigma
 //! ([`Sigma`]) as its product, started from the right vectors ([`solve`]),
@@ -165,12 +165,12 @@ pub struct Solver<'l> {
     staging: PinnedScratch<'l, f64>,
 }
 
-/// A left sigma over every GPU at the amplitudes (the module doc, "The left
-/// sigma").
+/// Holds a left sigma over every GPU at the amplitudes (the module doc, "The
+/// left sigma").
 ///
-/// It holds the Λ turn's context, the amplitudes, each GPU's tenants and the
-/// turn's host buffers. L and σ are on gpu0, one `o² v² + o v` vector each,
-/// `[L2, L1]` in the amplitudes' `[t2, t1]` order.
+/// Its fields are the Λ turn's context, the amplitudes, each GPU's tenants
+/// and the turn's host buffers. L and σ are on gpu0, one `o² v² + o v` vector
+/// each, `[L2, L1]` in the amplitudes' `[t2, t1]` order.
 pub struct Sigma<'a, 'l> {
     turn: lambda::Context<'a>,
     t1: &'a [f64],
@@ -318,16 +318,15 @@ impl<'a, 'l> Sigma<'a, 'l> {
 
 /// Runs the left solve at `ctx` and returns its iterations.
 ///
-/// The left solve at `ctx`: the left sigma's start, the Davidson over its
-/// turn from the right vectors, `right`'s `r1` (`roots × o × v`) and `r2`
-/// (`roots × o × o × v × v`), and the Ritz vectors down into `l1` and `l2` in
-/// the same layouts, ω ascending into `omega` and each root's residual norm
-/// into `residuals`, `roots` their length; `diagonal` takes the
-/// preconditioner's d, `o² v² + o v`. `held` holds every GPU, `rings` their
-/// ring streams and `gpus` their tenants, gpu0 first, with gpu0's own `zero`
-/// and the Davidson's `solver`, all of one [`layout_of`] at `ctx`'s cut and
-/// phases; `work` the Λ turn's host buffers; `core_h` and `c_mo` as
-/// [`Sigma::start`] reads them. Its iterations.
+/// It is the left sigma's start, the Davidson over its turn from the right
+/// vectors, `right`'s `r1` (`roots × o × v`) and `r2` (`roots × o × o × v ×
+/// v`), and the Ritz vectors down into `l1` and `l2` in the same layouts, ω
+/// ascending into `omega` and each root's residual norm into `residuals`,
+/// `roots` their length; `diagonal` takes the preconditioner's d, `o² v² + o
+/// v`. `held` holds every GPU, `rings` their ring streams and `gpus` their
+/// tenants, gpu0 first, with gpu0's own `zero` and the Davidson's `solver`,
+/// all of one [`layout_of`] at `ctx`'s cut and phases; `work` the Λ turn's
+/// host buffers; `core_h` and `c_mo` as [`Sigma::start`] reads them.
 ///
 /// # Errors
 /// A phase's, a copy's or the solve's failure, its statuses among them (a

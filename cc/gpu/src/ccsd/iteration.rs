@@ -1,4 +1,5 @@
-//! The closed-shell DF-CCSD iteration (`docs/ccsd.md`, "The phases", a turn).
+//! Holds the closed-shell DF-CCSD iteration (`docs/ccsd.md`, "The phases", a
+//! turn).
 //!
 //! A turn is the dress phase at the turn's `t1` on every GPU, F̃ and `F′ = F̃
 //! ∓ Φ` on the host, the ladder and residual phases on every GPU, their

@@ -50,8 +50,8 @@ fn pieces_cap() -> usize {
     }
 }
 
-/// The pieces of B in the MO basis `nevpt2_response`'s claims ask for, for
-/// the crate's own tests alone (feature `test-support`).
+/// Sets the pieces of B in the MO basis that `nevpt2_response`'s claims ask
+/// for, for the crate's own tests alone (feature `test-support`).
 ///
 /// The values are 2, the default, the corners store and B whole; 1 the
 /// corners store alone; 0 none, B on its host end alone. Without the feature

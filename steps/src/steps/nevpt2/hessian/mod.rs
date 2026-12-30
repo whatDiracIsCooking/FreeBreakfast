@@ -157,8 +157,8 @@ impl crate::HessianTable {
     }
 }
 
-/// The dynamically weighted QD Hessian's weight-slot control, for the crate's
-/// own tests alone (feature `test-support`).
+/// Controls the weight slot of the dynamically weighted QD Hessian, for the
+/// crate's own tests alone (feature `test-support`).
 ///
 /// Set, the product takes its directions without their weight slot ẇ, its
 /// corrections and κ_oo's slot kept. It misses the reference by more than ten

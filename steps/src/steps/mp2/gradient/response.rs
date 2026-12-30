@@ -31,8 +31,9 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 #[derive(Clone, Copy)]
 pub struct Mp2ResponseStep;
 
-/// The orbital relaxation of the DF-MP2 gradient and the two densities it contracts
-/// (`docs/mp2_gradient.md`, "The Z-vector", "The energy-weighted density").
+/// Holds the orbital relaxation of the DF-MP2 gradient and the two densities
+/// it contracts (`docs/mp2_gradient.md`, "The Z-vector", "The energy-weighted
+/// density").
 ///
 /// z solves the CPHF's system at the Lagrangian, one column from zero:
 ///

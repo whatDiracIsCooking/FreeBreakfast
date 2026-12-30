@@ -46,8 +46,8 @@ use super::{
 #[derive(Clone, Copy)]
 pub struct Gradient<M>(pub PhantomData<M>);
 
-/// The method's part of [`Gradient<M>`]'s body (`docs/derivatives.md`, "What
-/// a method implements with its own body").
+/// Supplies the method's part of [`Gradient<M>`]'s body
+/// (`docs/derivatives.md`, "What a method implements with its own body").
 ///
 /// It is `gradient.json`'s fields past the SCF's `residual`, read from its
 /// view, whose `Reads` holds each method's steps as optional reads. None by
@@ -132,8 +132,7 @@ impl GradientHook for Ccsd {
     }
 }
 
-/// The gradient on the host, `n_atom × 3` at `3 A + k`, hartree/bohr, with
-/// its terms and the method's record.
+/// Holds the gradient on the host, `n_atom × 3` at `3 A + k`, hartree/bohr.
 ///
 /// Beside it are its terms under `[gradient] terms`; the SCF's final
 /// commutator, which `gradient.json` records beside it; and the method's

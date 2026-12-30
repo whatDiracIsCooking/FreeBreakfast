@@ -1,7 +1,9 @@
-//! The EOM-CCSD solve (`docs/eom_ccsd.md`, "The solver"), the `eom` step's body.
+//! Holds the EOM-CCSD solve (`docs/eom_ccsd.md`, "The solver"), the `eom`
+//! step's body.
 //!
-//! It is `fb-recipes`' nonsymmetric Davidson on gpu0 with the right sigma ([`Sigma`]) as
-//! its product, after the sigma's start at the converged amplitudes ([`solve`]).
+//! It is `fb-recipes`' nonsymmetric Davidson on gpu0 with the right sigma
+//! ([`Sigma`]) as its product, after the sigma's start at the converged
+//! amplitudes ([`solve`]).
 //!
 //! - **The start**: `roots` singles unit vectors at the smallest `ε_a −
 //!   ε_i`, ties by index in (a, i) order.
@@ -209,14 +211,14 @@ pub(crate) fn differences(cut: &Cut, eps: &[f64], d: &mut [f64]) {
 
 /// Runs the solve at `ctx` and returns its iterations.
 ///
-/// The solve at `ctx`: the sigma's start, the Davidson over its turn, and the
-/// Ritz vectors down into `r1` (`roots × o × v`) and `r2` (`roots × o × o × v
-/// × v`), ω ascending into `omega` and each root's residual norm into
-/// `residuals`, `roots` their length; `diagonal` takes the preconditioner's
-/// d, `o² v² + o v`. `held` holds every GPU, `rings` their ring streams and
-/// `gpus` their tenants, gpu0 first, with gpu0's own `zero` and the
-/// Davidson's `solver`, all of one [`layout`] at `ctx`'s cut and phases;
-/// `work` the sigma's host buffers. Its iterations.
+/// It is the sigma's start, the Davidson over its turn, and the Ritz vectors
+/// down into `r1` (`roots × o × v`) and `r2` (`roots × o × o × v × v`), ω
+/// ascending into `omega` and each root's residual norm into `residuals`,
+/// `roots` their length; `diagonal` takes the preconditioner's d, `o² v² + o
+/// v`. `held` holds every GPU, `rings` their ring streams and `gpus` their
+/// tenants, gpu0 first, with gpu0's own `zero` and the Davidson's `solver`,
+/// all of one [`layout`] at `ctx`'s cut and phases; `work` the sigma's host
+/// buffers.
 ///
 /// # Errors
 /// A phase's, a copy's or the solve's failure, its statuses among them (a

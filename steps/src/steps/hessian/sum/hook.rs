@@ -22,8 +22,8 @@ use crate::steps::hessian_response::HessianResponseStep;
 use crate::steps::one_electron_hessian::OneElectronHessian;
 use crate::steps::scf::ScfStep;
 
-/// The method's part of [`Hessian<M>`]'s body (`docs/derivatives.md`, "The
-/// Hessian's steps").
+/// Supplies the method's part of [`Hessian<M>`]'s body
+/// (`docs/derivatives.md`, "The Hessian's steps").
 ///
 /// It is three items: the term list, the moment or dipole derivatives, and
 /// the record's extra fields with their budget. Each reads the method's steps

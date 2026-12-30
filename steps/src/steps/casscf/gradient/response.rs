@@ -48,10 +48,12 @@ pub use super::files::CasscfResponseOutput;
 use super::files::{response_files, response_lines, root};
 use super::tenants::{columns, response_layout, space_of};
 
-/// The `casscf_response` step: on gpu0 under the manager's lock and every GPU's.
+/// The `casscf_response` step runs on gpu0 under the manager's lock and every
+/// GPU's.
 ///
-/// H̃'s J and K go through the manager on every GPU. Planned where `DfGradient<Casscf>` asks for
-/// it, beside a `[casscf]` of more than one root; not in a one-root plan.
+/// H̃'s J and K go through the manager on every GPU. Planned where
+/// `DfGradient<Casscf>` asks for it, beside a `[casscf]` of more than one
+/// root; not in a one-root plan.
 #[derive(Clone, Copy)]
 pub struct CasscfResponseStep;
 

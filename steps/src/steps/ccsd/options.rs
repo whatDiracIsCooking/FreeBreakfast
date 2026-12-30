@@ -16,8 +16,9 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::eri::EriStep;
 use crate::steps::mp2::Mp2Step;
 
-/// `[ccsd]`: the closed-shell DF-CCSD correlation energy at the converged
-/// DF-RHF, over the SCF's own fitted ERI through the MO store.
+/// The `[ccsd]` table configures the closed-shell DF-CCSD correlation energy
+/// at the converged DF-RHF, over the SCF's own fitted ERI through the MO
+/// store.
 ///
 /// Every key is at its default when absent (`docs/ccsd.md`, "Config"). There
 /// is no aux basis of its own. Setup refuses, each before anything is
@@ -230,8 +231,8 @@ impl Table for CcsdTable {
     }
 }
 
-/// `[ccsd_lambda]`: the DF-CCSD gradient's Λ iteration, the `ccsd_lambda`
-/// step's options ([`CcsdLambdaStep`](crate::CcsdLambdaStep)).
+/// The `[ccsd_lambda]` table configures the DF-CCSD gradient's Λ iteration,
+/// the options of [`CcsdLambdaStep`](crate::CcsdLambdaStep).
 ///
 /// Every key is at its default when absent (`docs/ccsd_gradient.md`,
 /// "Config"). Its grant is `[ccsd] mem_per_gpu` and its ring `[ccsd]
@@ -312,8 +313,8 @@ impl Table for CcsdLambdaTable {
     }
 }
 
-/// `[ccsd_response]`: the DF-CCSD gradient's Z-vector, the `ccsd_response`
-/// step's options ([`CcsdResponseStep`](crate::CcsdResponseStep)).
+/// The `[ccsd_response]` table configures the DF-CCSD gradient's Z-vector,
+/// the options of [`CcsdResponseStep`](crate::CcsdResponseStep).
 ///
 /// Every key is at its default when absent (`docs/ccsd_gradient.md`,
 /// "Config"). A tolerance that is not a positive finite number is refused by

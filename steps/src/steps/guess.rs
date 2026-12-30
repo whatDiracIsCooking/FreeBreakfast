@@ -49,7 +49,7 @@ mod orbitals;
 #[derive(Clone, Copy)]
 pub struct GuessStep;
 
-/// `[guess]`: the SCF's starting density.
+/// The `[guess]` table chooses the SCF's starting density.
 ///
 /// It is the SAD density when the table or its `type` is absent, the density
 /// of an earlier run's SCF orbitals under `type = "orbitals"`, or the density
