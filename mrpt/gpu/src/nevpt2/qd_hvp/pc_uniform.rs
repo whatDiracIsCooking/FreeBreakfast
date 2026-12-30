@@ -174,7 +174,7 @@ pub fn pc_effective_hamiltonian_uniform_hvp_scratch(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the uniform reverse's, the base walks and the directions"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_macros,
@@ -509,7 +509,7 @@ pub fn pc_effective_hamiltonian_uniform_lifts_scratch(
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the point, the roots, the directions and the tenants"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_methods,

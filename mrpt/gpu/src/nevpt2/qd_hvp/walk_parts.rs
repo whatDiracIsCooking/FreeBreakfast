@@ -62,11 +62,11 @@ pub(in crate::nevpt2) fn with_pair<R>(
 /// class's perturbers long (`scaled` at least `bar`'s).
 #[expect(
     clippy::too_many_arguments,
-    reason = "the walk, the pair, the line, the seed, the rows and the reverse's"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the tangent and the second table's row beside the point's"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub(in crate::nevpt2) fn pair_rungs_into<

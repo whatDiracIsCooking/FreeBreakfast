@@ -143,7 +143,7 @@ pub fn sc_effective_hamiltonian_hvp_scratch(
 /// If `host` is not home: an earlier read failed and took it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "sc_effective_hamiltonian_adjoint's and the directions"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn sc_effective_hamiltonian_hvp<
@@ -266,7 +266,7 @@ pub struct QdEmptyReport {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "sc_effective_hamiltonian_adjoint's and the directions"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn sc_effective_hamiltonian_hvp_partnered<
@@ -354,7 +354,7 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "sc_effective_hamiltonian_adjoint's, the directions and the pool"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn sc_effective_hamiltonian_hvp_pooled<
