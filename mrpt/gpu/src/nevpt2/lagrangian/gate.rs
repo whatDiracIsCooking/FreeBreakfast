@@ -329,6 +329,11 @@ pub(super) struct Over<'s> {
 /// Where the gate's Focks are built: the manager's call, the functional,
 /// the orbitals and the core Hamiltonian on gpu0, the roots' string sets
 /// and the room, the Lagrangian's one scratch ([`FockPoint::run`]'s).
+///
+/// It names its fields itself, not through `single.rs`' `Call`, `At` and
+/// `Root`: the gate reads no Cᵀ h C and no parity, which `At` and `Root`
+/// hold and [`Tenants::gate`]'s caller does not pass, and the QD caller's
+/// point is one flat [`super::Point`] over every root.
 pub(super) struct GatePoint<'g, 'h, R> {
     pub(super) manager: &'g EriManager,
     pub(super) dims: &'g EriDims,
