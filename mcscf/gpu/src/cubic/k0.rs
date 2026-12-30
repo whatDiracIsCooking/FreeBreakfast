@@ -160,7 +160,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the operator's point, the columns, their set and the tensor"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn triple(
@@ -179,14 +179,23 @@ impl Tenants<'_> {
         let at = |x: usize, y: usize, z: usize| (x * n + y) * n + z;
         let set = coordinates.clone();
         self.pencils(
-            manager,
-            (dims, basis),
             held,
-            (c, h),
-            (alpha, beta),
-            (roots, weights, rotations),
-            ((lambda, coordinates), lambda),
-            true,
+            Pencils {
+                manager,
+                dims,
+                basis,
+                c,
+                h,
+                alpha,
+                beta,
+                roots,
+                weights,
+                rotations,
+                slot: lambda,
+                columns: coordinates,
+                lambda,
+                upper: true,
+            },
             |x, dots| {
                 // dots[w + n (y − x)] = 𝒯(λ^x, λ^y, λ^w), y ≥ x, at w ≥ y.
                 for y in set.clone().filter(|&y| y >= x) {
@@ -237,7 +246,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the operator's point, the columns, their set and the tensor"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn slotted(
@@ -258,14 +267,23 @@ impl Tenants<'_> {
         // dots[x + n y] = 𝒯(s^z, λ^y, λ^x), symmetric in (x, y), at
         // `cubic::k2::split`'s three splits.
         self.pencils(
-            manager,
-            (dims, basis),
             held,
-            (c, h),
-            (alpha, beta),
-            (roots, weights, rotations),
-            ((slot, coordinates), lambda),
-            false,
+            Pencils {
+                manager,
+                dims,
+                basis,
+                c,
+                h,
+                alpha,
+                beta,
+                roots,
+                weights,
+                rotations,
+                slot,
+                columns: coordinates,
+                lambda,
+                upper: false,
+            },
             |z, dots| {
                 for x in set.clone() {
                     for y in set.clone() {
@@ -279,39 +297,42 @@ impl Tenants<'_> {
         )
     }
 
-    /// For each column k of `slot` that `columns` names, in turn,
+    /// For each column k of `at.slot` that `at.columns` names, in turn,
     /// `Λᵀ T(·, Λ_(first..), s_k)` handed to `take` with k,
-    /// `n × (n − first)`, `first` k when `upper` and 0 otherwise: a set of
-    /// the n slot columns for [`Self::slotted`] and [`Self::triple`], the
-    /// one for `cubic::rotation`'s ℍ^xy_Is.
+    /// `n × (n − first)`, `first` k when `at.upper` and 0 otherwise: a set
+    /// of the n slot columns for [`Self::slotted`] and [`Self::triple`],
+    /// the one for `cubic::rotation`'s ℍ^xy_Is.
     #[debug_requires(
-        eq!(slot.len() % self.size, 0) && le!(slot.len(), self.n * self.size),
+        eq!(at.slot.len() % self.size, 0) && le!(at.slot.len(), self.n * self.size),
         "the slot is whole columns, at most n"
     )]
     #[debug_requires(
-        columns.clone().all(|k| k < slot.len() / self.size),
+        at.columns.clone().all(|k| k < at.slot.len() / self.size),
         "the columns are the slot's"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the operator's point, the columns and the taker"
     )]
     #[track_caller]
     pub(crate) fn pencils(
         &mut self,
-        manager: &EriManager,
-        (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h): (Part<'_, f64>, Part<'_, f64>),
-        (alpha, beta): (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-        (roots, weights, rotations): (Part<'_, f64>, &[f64], Rotations),
-        ((slot, columns), lambda): (
-            (Part<'_, f64>, impl Iterator<Item = usize> + Clone),
-            Part<'_, f64>,
-        ),
-        upper: bool,
+        at: Pencils<'_, '_, impl Iterator<Item = usize> + Clone>,
         mut take: impl FnMut(usize, &[f64]),
     ) -> Status {
+        let Pencils {
+            manager,
+            dims,
+            basis,
+            c,
+            h,
+            alpha,
+            beta,
+            roots,
+            weights,
+            rotations,
+            slot,
+            columns,
+            lambda,
+            upper,
+        } = at;
         let (n, size) = (self.n, self.size);
         let Tenants {
             third,
@@ -365,4 +386,28 @@ impl Tenants<'_> {
         *h_dots = Some(io);
         Ok(())
     }
+}
+
+/// What [`Tenants::pencils`] runs at: the operator's point, as
+/// [`ThirdDerivative::with_rotations`] takes it, and the columns.
+pub(crate) struct Pencils<'a, 'd, C> {
+    pub(crate) manager: &'a EriManager,
+    pub(crate) dims: &'a EriDims,
+    pub(crate) basis: &'a BasisSet,
+    /// The orbitals, on gpu0.
+    pub(crate) c: Part<'a, f64>,
+    pub(crate) h: Part<'a, f64>,
+    pub(crate) alpha: &'a DeviceStringSet<'d>,
+    pub(crate) beta: &'a DeviceStringSet<'d>,
+    pub(crate) roots: Part<'a, f64>,
+    pub(crate) weights: &'a [f64],
+    pub(crate) rotations: Rotations,
+    /// The operator's slot columns on gpu0, side by side.
+    pub(crate) slot: Part<'a, f64>,
+    /// The slot's columns taken, in turn.
+    pub(crate) columns: C,
+    /// The n columns Λ on gpu0, side by side.
+    pub(crate) lambda: Part<'a, f64>,
+    /// Whether a column k is applied to Λ's columns from k alone.
+    pub(crate) upper: bool,
 }

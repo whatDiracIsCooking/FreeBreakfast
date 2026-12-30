@@ -36,6 +36,8 @@
 //! `Σ_(xy|z) λ^x·𝒜_I^z λ^y`; the pair `z^x·A^z λ^y + z^y·A^z λ^x` is the
 //! block at (z^x, λ^x) plus its transpose.
 
+use std::ops::Range;
+
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
@@ -237,7 +239,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's passes, the walk and the operator, the point, the integrals, the columns and out"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn products(
@@ -317,7 +319,7 @@ impl Tenants<'_> {
                         &part(&self.b, 0, size),
                         &mut part_mut(&mut self.y, 0, s * size),
                     )?;
-                    self.dot(held, (start, s), (j, n_b), a, into)?;
+                    self.dot(held, run.clone(), j, n_b, a, into)?;
                 }
             } else {
                 for (j, column) in b.chunks_exact(size).enumerate() {
@@ -343,7 +345,7 @@ impl Tenants<'_> {
                         ),
                         &mut part_mut(&mut self.y, 0, s * size),
                     )?;
-                    self.dot(held, (start, s), (j, n_b), a, into)?;
+                    self.dot(held, run.clone(), j, n_b, a, into)?;
                 }
             }
             start = run.end;
@@ -361,17 +363,19 @@ impl Tenants<'_> {
         Ok(())
     }
 
-    /// The covectors of the `s` coordinates from `first` read back and
+    /// The covectors of the coordinates of the atoms `run` read back and
     /// dotted with every column of `a`, into column `j` of `n_b` of the
     /// products.
     fn dot(
         &mut self,
         held: &mut Held<'_>,
-        (first, s): (usize, usize),
-        (j, n_b): (usize, usize),
+        run: Range<usize>,
+        j: usize,
+        n_b: usize,
         a: &[f64],
         into: &mut [f64],
     ) -> Status {
+        let (first, s) = (run.start, 3 * run.len());
         let size = self.shape.size;
         let n_a = a.len() / size;
         let io = home(&mut self.h_io, "covectors' read");
