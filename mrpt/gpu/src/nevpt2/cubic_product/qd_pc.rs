@@ -36,7 +36,7 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
@@ -45,7 +45,7 @@ use fb_core_gpu::device::{
 
 #[cfg(doc)]
 use super::pc::pc_cubic_product_pool;
-use super::qd_line::{qd_line_product, qd_line_scratch};
+use super::qd_line::{QdRoom, qd_line_product, qd_line_scratch};
 #[cfg(doc)]
 use super::qd_sc::{QdScCubicProduct, qd_sc_cubic_product_scratch};
 use crate::class::Batch;
@@ -245,10 +245,6 @@ pub fn qd_pc_cubic_product_pool(counts: &Counts, roots: usize) -> impl Iterator<
     clippy::type_complexity,
     reason = "the line's four entries, as qd_sc_hessian_product's directions"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the three pair walks' closures: the walk backwards, the lifts and its second order, and the bars' second tangent"
-)]
 #[track_caller]
 #[expect(
     clippy::float_cmp,
@@ -281,13 +277,21 @@ where
         )));
     }
     let (store, mut rest) = split_at_mut(scratch, held);
-    let walks = RefCell::new((
+    let walks = RefCell::new(PcQdLineWalks {
+        gpu,
+        counts,
+        strings,
+        vectors,
+        c_dot: line.2,
+        w,
+        batch,
+        floor,
+        pool,
         store,
-        Vec::<Held<Pooled>>::new(),
-        part_mut(info, 0, 1),
+        bases: Vec::new(),
+        info: part_mut(info, 0, 1),
         host_info,
-    ));
-    let c_dot = line.2;
+    });
     let (adjoint, phi, p_ddot, lifts, ()) = qd_line_product(
         gpu,
         f,
@@ -302,26 +306,19 @@ where
         (
             |qd: &QdBuilt<'_>,
              sets: &mut [EnergyBars<'_>],
-             lambda: (&mut PartMut<'_, f64>, usize),
+             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
              transition: &mut Handoff<'_>,
              host: &mut Option<H>,
              scratch: &mut PartMut<'_, f64>| {
-                let mut held = walks.borrow_mut();
-                let (store, bases, info, host_info) = &mut *held;
-                let (elements, walked) = pc_qd_walk_back(
-                    gpu,
-                    &counts,
-                    qd,
-                    (w, batch, floor),
+                let room = QdRoom {
                     sets,
                     lambda,
+                    frozen,
                     transition,
-                    (host, &mut **host_info, pool),
-                    (&[], store, scratch, info),
-                )
-                .map_err(|e| e.with_context(QD_PC_WHO))?;
-                *bases = walked;
-                Ok(elements)
+                    host,
+                    scratch,
+                };
+                walks.borrow_mut().walk_back(qd, room)
             },
             |x: &QdBuilt<'_>,
              along: &QdBuilt<'_>,
@@ -330,91 +327,32 @@ where
              transition: &mut Handoff<'_>,
              host: &mut Option<H>,
              scratch: &mut PartMut<'_, f64>| {
-                let mut held = walks.borrow_mut();
-                let (store, bases, info, host_info) = &mut *held;
-                let (pairs, entries) = (x.pairs(), along.pairs());
-                // The Schur lift on every model state along the line,
-                // before its walk; with no partner, the line is its own.
-                let lifts = pc_effective_hamiltonian_lifts(
-                    gpu,
-                    (&counts, strings),
-                    &pairs,
-                    (&bases[..], floor),
-                    vectors,
-                    &[(&entries[..], c_dot)],
-                    (&mut *host, &mut **host_info),
-                    (&mut *scratch, &mut *info),
-                )?
-                .pop()
-                .ok_or_else(|| Error::config(format!("{QD_PC_WHO}: the lifts gave no line")))?;
-                let blocks = lifts.refused(&lifts);
-                if !blocks.is_empty() {
-                    let named: Vec<String> = blocks
-                        .iter()
-                        .map(|b| {
-                            format!(
-                                "the coupling ({}, {})'s {:?}, ket {}'s null modes lifting with \
-                                 t* {:.3e}",
-                                b.bra, b.ket, b.class, b.ket, b.steps[0]
-                            )
-                        })
-                        .collect();
-                    return Err(Error::numerical(format!(
-                        "{QD_PC_WHO}: the line has no cubic on {} block(s), each ket's null \
-                         modes past {LIFT_OVERLAP} units of first-order overlap with the bra \
-                         along it, with no partner (Eq. qd-pcfail): {}",
-                        blocks.len(),
-                        named.join("; ")
-                    )));
-                }
-                let len = store.len();
-                pc_effective_hamiltonian_hvp(
-                    gpu,
-                    &counts,
-                    &x.blocks(),
-                    &pairs,
-                    w,
-                    (batch, floor),
-                    (&bases[..], part(&*store, 0, len)),
-                    &[(&along.blocks(), &entries[..])],
+                let room = QdRoom {
                     sets,
-                    (std::slice::from_mut(lambda), frozen),
-                    |_, j, i, got| transition(j, i, got),
-                    (&mut *host, &mut **host_info),
-                    (&mut *scratch, &mut *info),
-                )?;
-                Ok(lifts)
+                    lambda,
+                    frozen,
+                    transition,
+                    host,
+                    scratch,
+                };
+                walks.borrow_mut().second_order(x, along, room)
             },
             |v: &QdBuilt<'_>,
              (first, second): (&QdBuilt<'_>, &QdBuilt<'_>),
              sets: &mut [EnergyBars<'_>],
-             lambda: (&mut PartMut<'_, f64>, usize),
+             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
              transition: &mut Handoff<'_>,
              host: &mut Option<H>,
              scratch: &mut PartMut<'_, f64>| {
-                let mut held = walks.borrow_mut();
-                let (store, bases, info, host_info) = &mut *held;
-                let (dot_blocks, dot_pairs) = (first.blocks(), first.pairs());
-                let (ddot_blocks, ddot_pairs) = (second.blocks(), second.pairs());
-                let len = store.len();
-                pc_effective_hamiltonian_second(
-                    gpu,
-                    &counts,
-                    &v.blocks(),
-                    &v.pairs(),
-                    w,
-                    (batch, floor),
-                    (&bases[..], part(&*store, 0, len)),
-                    (
-                        (&dot_blocks, &dot_pairs[..]),
-                        (&ddot_blocks, &ddot_pairs[..]),
-                    ),
+                let room = QdRoom {
                     sets,
                     lambda,
+                    frozen,
                     transition,
-                    (host, &mut **host_info),
-                    (scratch, info),
-                )
+                    host,
+                    scratch,
+                };
+                walks.borrow_mut().bars_second(v, first, second, room)
             },
         ),
     )?;
@@ -424,4 +362,151 @@ where
         p_ddot,
         lifts,
     })
+}
+
+/// What PC-QD's walks read, and hold between the walk backwards and the
+/// line's: the store of every ket's base walks' matrices, the base walks,
+/// per ket and class, and the solver's flag.
+struct PcQdLineWalks<'r, 's, I> {
+    gpu: &'r GpuResources,
+    counts: Counts,
+    strings: (&'r DeviceStringSet<'r>, &'r DeviceStringSet<'r>),
+    /// The roots, stacked.
+    vectors: Part<'r, f64>,
+    /// The line's raw ċ, every root's.
+    c_dot: Part<'r, f64>,
+    /// H̄ = W.
+    w: &'r [f64],
+    batch: Batch,
+    floor: f64,
+    pool: &'r HeldPool,
+    store: PartMut<'s, f64>,
+    bases: Vec<Held<Pooled>>,
+    info: PartMut<'s, i32>,
+    host_info: &'s mut Option<I>,
+}
+
+impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcQdLineWalks<'_, '_, I> {
+    /// PC's pair walk backwards at the value `qd`, its base walks filling
+    /// the store; it returns the n² elements.
+    #[track_caller]
+    fn walk_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        qd: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<Vec<pc::ClassEnergies>> {
+        let (elements, walked) = pc_qd_walk_back(
+            self.gpu,
+            &self.counts,
+            qd,
+            (self.w, self.batch, self.floor),
+            room.sets,
+            (room.lambda, room.frozen),
+            room.transition,
+            (room.host, &mut *self.host_info, self.pool),
+            (&[], &mut self.store, room.scratch, &mut self.info),
+        )
+        .map_err(|e| e.with_context(QD_PC_WHO))?;
+        self.bases = walked;
+        Ok(elements)
+    }
+
+    /// The line's Schur lifts on every model state, refused where a block
+    /// has no cubic, then the pair walks' second order along `along` at
+    /// the base walks.
+    #[track_caller]
+    fn second_order<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        x: &QdBuilt<'_>,
+        along: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<PcQdLifts> {
+        let (pairs, entries) = (x.pairs(), along.pairs());
+        // The Schur lift on every model state along the line,
+        // before its walk; with no partner, the line is its own.
+        let lifts = pc_effective_hamiltonian_lifts(
+            self.gpu,
+            (&self.counts, self.strings),
+            &pairs,
+            (&self.bases[..], self.floor),
+            self.vectors,
+            &[(&entries[..], self.c_dot)],
+            (&mut *room.host, &mut *self.host_info),
+            (&mut *room.scratch, &mut self.info),
+        )?
+        .pop()
+        .ok_or_else(|| Error::config(format!("{QD_PC_WHO}: the lifts gave no line")))?;
+        let blocks = lifts.refused(&lifts);
+        if !blocks.is_empty() {
+            let named: Vec<String> = blocks
+                .iter()
+                .map(|b| {
+                    format!(
+                        "the coupling ({}, {})'s {:?}, ket {}'s null modes lifting with \
+                         t* {:.3e}",
+                        b.bra, b.ket, b.class, b.ket, b.steps[0]
+                    )
+                })
+                .collect();
+            return Err(Error::numerical(format!(
+                "{QD_PC_WHO}: the line has no cubic on {} block(s), each ket's null \
+                 modes past {LIFT_OVERLAP} units of first-order overlap with the bra \
+                 along it, with no partner (Eq. qd-pcfail): {}",
+                blocks.len(),
+                named.join("; ")
+            )));
+        }
+        let len = self.store.len();
+        let transition = room.transition;
+        pc_effective_hamiltonian_hvp(
+            self.gpu,
+            &self.counts,
+            &x.blocks(),
+            &pairs,
+            self.w,
+            (self.batch, self.floor),
+            (&self.bases[..], part(&self.store, 0, len)),
+            &[(&along.blocks(), &entries[..])],
+            room.sets,
+            (std::slice::from_mut(room.lambda), room.frozen),
+            |_, j, i, got| transition(j, i, got),
+            (&mut *room.host, &mut *self.host_info),
+            (&mut *room.scratch, &mut self.info),
+        )?;
+        Ok(lifts)
+    }
+
+    /// The pair walks' bars' second tangent at the value `v` along the
+    /// builders' first and second tangents `first` and `second`, at the
+    /// base walks.
+    #[track_caller]
+    fn bars_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        v: &QdBuilt<'_>,
+        first: &QdBuilt<'_>,
+        second: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Status {
+        let (dot_blocks, dot_pairs) = (first.blocks(), first.pairs());
+        let (ddot_blocks, ddot_pairs) = (second.blocks(), second.pairs());
+        let len = self.store.len();
+        pc_effective_hamiltonian_second(
+            self.gpu,
+            &self.counts,
+            &v.blocks(),
+            &v.pairs(),
+            self.w,
+            (self.batch, self.floor),
+            (&self.bases[..], part(&self.store, 0, len)),
+            (
+                (&dot_blocks, &dot_pairs[..]),
+                (&ddot_blocks, &ddot_pairs[..]),
+            ),
+            room.sets,
+            (room.lambda, room.frozen),
+            room.transition,
+            (room.host, &mut *self.host_info),
+            (room.scratch, &mut self.info),
+        )
+    }
 }

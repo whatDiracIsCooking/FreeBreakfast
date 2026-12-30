@@ -78,6 +78,18 @@ pub(super) fn qd_line_scratch(
     ))
 }
 
+/// What a pair walk writes: the root sets' bars, Λ and its frozen offset,
+/// every ordered pair's transition bars' hand-off, the host end and the
+/// scratch.
+pub(super) struct QdRoom<'r, 'b, 'l, 't, 's, H> {
+    pub(super) sets: &'r mut [EnergyBars<'b>],
+    pub(super) lambda: &'r mut PartMut<'l, f64>,
+    pub(super) frozen: usize,
+    pub(super) transition: &'r mut Handoff<'t>,
+    pub(super) host: &'r mut Option<H>,
+    pub(super) scratch: &'r mut PartMut<'s, f64>,
+}
+
 /// The QD second line tangent's one body over the pair walks `walks` (the
 /// module's "A QD state"): the pair walk backwards, its second order along
 /// the line and the bars' second tangent along the builders' first and
