@@ -76,7 +76,7 @@ mp2/gpu code 2 12 1 54
 mp2/gpu tests 1 0 0 1
 mrpt/gpu code 108 247 84 1344
 mrpt/gpu tests 184 35 29 583
-orbital_opt/gpu code 2 1 0 22
+orbital_opt/gpu code 0 1 0 13
 orbital_opt/gpu tests 1 0 0 0
 recipes/gpu code 5 15 0 65
 recipes/gpu tests 5 1 0 11

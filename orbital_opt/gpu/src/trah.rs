@@ -72,10 +72,10 @@
 
 use contracts::debug_requires;
 use fb_core::dense::{ascending, jacobi};
-use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, blas_extent, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_recipes::LinearOperator;
 use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
@@ -254,7 +254,9 @@ pub struct Scaled {
 )]
 fn step(
     label: &str,
-    (m, g, head): (usize, &[f64], &[f64]),
+    m: usize,
+    g: &[f64],
+    head: &[f64],
     radius: f64,
     y: &mut [f64],
 ) -> Result<Scaled> {
@@ -372,10 +374,6 @@ impl Trah<'_> {
         eq!(gradient.len(), self.variables) && eq!(diagonal.into().len(), self.variables),
         "the gradient and the preconditioner's tail hold every variable"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one macro-iteration: the augmented system's upload, its solve and the step cut from it"
-    )]
     pub fn solve<'p>(
         &mut self,
         held: &mut Held<'_>,
@@ -386,31 +384,8 @@ impl Trah<'_> {
     ) -> Result<Newton> {
         self.label = label;
         let vo = self.variables;
-        let order = vo + 1;
         let voi = blas_extent("vo", vo)?;
-        // Fixed, [1, the caller's tail]: the head's 1.0 uploaded once a
-        // run, the tail copied each macro-iteration. Shifted, [0, M's
-        // diagonal] on the host, the augmented Hessian's.
-        let shifted = match diagonal.into() {
-            Preconditioner::Fixed(tail) => {
-                let gpu = held.gpu(GPU0);
-                if let Some(mut h_one) = self.h_one.take() {
-                    h_one[0] = 1.0;
-                    drop(
-                        gpu.stream()
-                            .upload(&mut part_mut(&mut self.prec, 0, 1), h_one)?,
-                    );
-                }
-                gpu.stream()
-                    .copy_device(&mut part_mut(&mut self.prec, 1, vo), &tail)?;
-                None
-            }
-            Preconditioner::Shifted(tail, floor) => {
-                self.diagonal[0] = 0.0;
-                self.diagonal[1..].copy_from_slice(&tail[..vo]);
-                Some(floor)
-            }
-        };
+        let shifted = self.precondition(held, diagonal.into())?;
         let preconditioner = match shifted {
             Some(floor) => Preconditioner::Shifted(&self.diagonal, floor),
             None => Preconditioner::from(&self.prec),
@@ -427,52 +402,7 @@ impl Trah<'_> {
             (tolerance, MAX_MICRO, f64::NEG_INFINITY),
             (&mut self.h_values[..1], &mut residual),
             &mut self.vectors,
-            |held, input, output| {
-                for c in 0..input.len() / order {
-                    let at = c * order;
-                    let tail = part(input, at + 1, vo);
-                    op.apply(
-                        held,
-                        std::slice::from_ref(&c),
-                        &tail,
-                        &mut part_mut(output, at + 1, vo),
-                        false,
-                    )?;
-                    let gpu = held.gpu(GPU0);
-                    // The gradient's column, f u₀, and row, fᵀ u.
-                    gpu.gemm(
-                        OP_N,
-                        OP_N,
-                        voi,
-                        1,
-                        1,
-                        1.0,
-                        f,
-                        voi,
-                        &part(input, at, 1),
-                        1,
-                        1.0,
-                        &mut part_mut(output, at + 1, vo),
-                        voi,
-                    )?;
-                    gpu.gemm(
-                        OP_T,
-                        OP_N,
-                        1,
-                        1,
-                        voi,
-                        1.0,
-                        f,
-                        voi,
-                        &tail,
-                        voi,
-                        0.0,
-                        &mut part_mut(output, at, 1),
-                        1,
-                    )?;
-                }
-                Ok(())
-            },
+            |held, input, output| augmented(held, op, f, vo, voi, input, output),
         );
         let micro = match solved {
             Ok(micro) => micro,
@@ -498,6 +428,40 @@ impl Trah<'_> {
         })
     }
 
+    /// The preconditioner's tail staged for a macro-iteration, and a
+    /// shifted one's floor.
+    ///
+    /// Fixed, `[1, the caller's tail]` on gpu0: the head's 1.0 uploaded
+    /// once a run, the tail copied each macro-iteration. Shifted, `[0, M's
+    /// diagonal]` on the host, the augmented Hessian's.
+    fn precondition(
+        &mut self,
+        held: &mut Held<'_>,
+        diagonal: Preconditioner<'_>,
+    ) -> Result<Option<f64>> {
+        let vo = self.variables;
+        Ok(match diagonal {
+            Preconditioner::Fixed(tail) => {
+                let gpu = held.gpu(GPU0);
+                if let Some(mut h_one) = self.h_one.take() {
+                    h_one[0] = 1.0;
+                    drop(
+                        gpu.stream()
+                            .upload(&mut part_mut(&mut self.prec, 0, 1), h_one)?,
+                    );
+                }
+                gpu.stream()
+                    .copy_device(&mut part_mut(&mut self.prec, 1, vo), &tail)?;
+                None
+            }
+            Preconditioner::Shifted(tail, floor) => {
+                self.diagonal[0] = 0.0;
+                self.diagonal[1..].copy_from_slice(&tail[..vo]);
+                Some(floor)
+            }
+        })
+    }
+
     /// The step from the last [`Trah::solve`]'s subspace at the trust
     /// radius `radius` (the module doc's "The step is searched"), its Ritz
     /// vector formed in [`Trah::vectors`] on gpu0; no read. `newton` is
@@ -508,8 +472,8 @@ impl Trah<'_> {
     /// which no step divides, or a radius no finite level shift reaches.
     pub fn within(&mut self, gpu: &GpuResources, newton: &Newton, radius: f64) -> Result<Scaled> {
         let mut y = [0.0; MAX_MICRO];
-        let s = step(self.label, self.solver.projected(), radius, &mut y)?;
-        let (m, _, _) = self.solver.projected();
+        let (m, g, head) = self.solver.projected();
+        let s = step(self.label, m, g, head, radius, &mut y)?;
         self.solver.combine(gpu, &y[..m], &mut self.vectors)?;
         log::debug!(
             "{}: the step {:.3e} at the trust radius {radius:.3e}, mu = {:.6e}",
@@ -519,6 +483,64 @@ impl Trah<'_> {
         );
         Ok(s)
     }
+}
+
+/// The augmented Hessian's products of `input`'s columns into `output`,
+/// each `vo + 1` long (`voi` is `vo` as the BLAS takes it), a column at a time: `op`'s product of the tail,
+/// then the gradient `f`'s column, `f u₀`, and row, `fᵀ u`.
+fn augmented(
+    held: &mut Held<'_>,
+    op: &mut impl LinearOperator,
+    f: &Part<'_, f64>,
+    vo: usize,
+    voi: i32,
+    input: &Part<'_, f64>,
+    output: &mut PartMut<'_, f64>,
+) -> Status {
+    let order = vo + 1;
+    for c in 0..input.len() / order {
+        let at = c * order;
+        let tail = part(input, at + 1, vo);
+        op.apply(
+            held,
+            std::slice::from_ref(&c),
+            &tail,
+            &mut part_mut(output, at + 1, vo),
+            false,
+        )?;
+        let gpu = held.gpu(GPU0);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            voi,
+            1,
+            1,
+            1.0,
+            f,
+            voi,
+            &part(input, at, 1),
+            1,
+            1.0,
+            &mut part_mut(output, at + 1, vo),
+            voi,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            1,
+            1,
+            voi,
+            1.0,
+            f,
+            voi,
+            &tail,
+            voi,
+            0.0,
+            &mut part_mut(output, at, 1),
+            1,
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -564,7 +586,7 @@ mod tests {
             f[1], m[0][1], m[1][1],
         ];
         let mut y = [0.0; 3];
-        let s = step("test", (3, &a, &[1.0, 0.0, 0.0]), INITIAL_RADIUS, &mut y).expect("a step");
+        let s = step("test", 3, &a, &[1.0, 0.0, 0.0], INITIAL_RADIUS, &mut y).expect("a step");
         let norm = (s.t * y[1]).hypot(s.t * y[2]);
         assert!(
             (s.length - norm).abs() <= 1e-12 * norm,
@@ -589,7 +611,7 @@ mod tests {
             0.0, 0.0,
             0.0, -0.5,
         ];
-        let e = step("test", (2, &a, &[1.0, 0.0]), 1.0, &mut [0.0; 2]).expect_err("no step");
+        let e = step("test", 2, &a, &[1.0, 0.0], 1.0, &mut [0.0; 2]).expect_err("no step");
         assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
         assert!(e.message.contains("at α = 1.000e0 has head"), "{e}");
     }
@@ -613,12 +635,12 @@ mod tests {
         // M's lowest eigenvalue.
         let (tr, det): (f64, f64) = (m[0][0] + m[1][1], m[0][0] * m[1][1] - m[0][1] * m[1][0]);
         let lowest = 0.5 * (tr - (tr * tr - 4.0 * det).sqrt());
-        let full = step("test", (3, &a, &head), 1e3, &mut [0.0; 3])
+        let full = step("test", 3, &a, &head, 1e3, &mut [0.0; 3])
             .expect("a step")
             .length;
         for radius in [10.0, 0.5 * full, 0.1 * full] {
             let mut y = [0.0; 3];
-            let s = step("test", (3, &a, &head), radius, &mut y).expect("a step");
+            let s = step("test", 3, &a, &head, radius, &mut y).expect("a step");
             let kappa = [s.t * y[1], s.t * y[2]];
             let mk = [
                 m[0][0] * kappa[0] + m[0][1] * kappa[1],
