@@ -97,7 +97,7 @@ fn pieces(n: i64, cap: i64) -> i64 {
     ((n + cap - 1) / cap).max(1)
 }
 
-/// The split of one launch whose bra and ket tables are `tables` (one
+/// The split of one launch whose bra and ket tables are `tx` and `ty` (one
 /// table when `same`, the bra's pair class being the ket's) and whose
 /// tasks are `tasks`, into `split` (`docs/gpu_layer.md`, "Deep
 /// contractions"): over the tasks' work, bra records times ket records,
@@ -109,12 +109,12 @@ fn pieces(n: i64, cap: i64) -> i64 {
 /// and a launch's sub-pairs are at most `T` more than its pairs on each
 /// table.
 pub(super) fn plan_split(
-    tables: (&[i32], &[i32]),
+    tx: &[i32],
+    ty: &[i32],
     same: bool,
     tasks: impl Iterator<Item = (usize, usize)> + Clone,
     split: &mut SubPairs,
 ) {
-    let (tx, ty) = tables;
     let (nx, ny) = (tx.len() / PAIR, ty.len() / PAIR);
     let target = SPLIT_WORK;
     let (n_task, work) = tasks.clone().fold((0i64, 0i64), |(n, w), (i, j)| {
@@ -201,14 +201,16 @@ fn write_sub_pairs(table: &[i32], first: &[usize], out: &mut [i32]) {
 }
 
 /// The launch's tables as [`conventional_eri_pass`] takes them, written
-/// into `out` from `split`: the bra table's sub-pairs, the ket table's,
-/// then each of `tasks`, a task's index `t` into `raw` (pairs `raw[t]`,
+/// into `out` from `split`: the bra table `tx`'s sub-pairs, the ket table
+/// `ty`'s, then each of `tasks`, a task's index `t` into `raw` (pairs `raw[t]`,
 /// `raw[n_raw + t]`, roles at `INDEX n_raw + ROLE t`), named once per
 /// sub-pair of its bra and of its ket with its roles copied.
 pub(super) fn write_split(
-    (tx, ty): (&[i32], &[i32]),
+    tx: &[i32],
+    ty: &[i32],
     split: &SubPairs,
-    (raw, n_raw): (&[i32], usize),
+    raw: &[i32],
+    n_raw: usize,
     tasks: impl Iterator<Item = usize> + Clone,
     out: &mut [i32],
 ) {
@@ -582,13 +584,13 @@ impl<'s> Turns<'_, 's, '_> {
                     reason = "a pair's index into its table, whose bounds check refuses a negative one"
                 )]
                 let pair = |t: usize| (self.raw[t] as usize, self.raw[n_raw + t] as usize);
-                plan_split((tx, ty), x == y, tasks.clone().map(pair), &mut self.sub);
+                plan_split(tx, ty, x == y, tasks.clone().map(pair), &mut self.sub);
                 let (mx, my) = self.sub.rows();
                 let n_sub = self.sub.tasks(tasks.clone().map(pair));
                 let mut h = self
                     .pinned
                     .tenant(&layout.span::<i32>(PAIR * (mx + my) + TASK * n_sub));
-                write_split((tx, ty), &self.sub, (&self.raw, n_raw), tasks, &mut h);
+                write_split(tx, ty, &self.sub, &self.raw, n_raw, tasks, &mut h);
                 ups.push(conventional_eri_pass(
                     &self.indices[s],
                     *pass,
