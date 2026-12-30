@@ -907,6 +907,29 @@ another run holds the card, then while the card's VRAM is at or above
 `GPU_FOREIGN_VRAM_PCT`, which is memory held by something that takes no lock.
 Compute load never makes it wait. The two cards never block each other.
 
+**The runs waiting for a card take it in the order they asked.** Each takes
+a ticket under `<GPU_LOCK_DIR>/<backend>.queue/` and tries for the card only
+with no live ticket before its own; the lock files are still what excludes,
+so a run with no ticket (FelizJueves', or a tree whose `lib.sh` has none) is
+kept off a held card and is only not ordered. A ticket is a file its owner
+holds locked, so a waiter that dies is skipped. The waiting line says how
+many runs are ahead and the card's reading, and prints again every
+`GPU_WAIT_REPORT_SECONDS` (60), so a stall shows in the log. A run by hand
+under the lock (`with_gpu_card cuda cargo test ...`) is built first, with
+`--no-run`, as the gates build theirs: a compile under the lock is card time
+every queued run waits out.
+
+**`GPU_FOREIGN_VRAM_PCT` (20) is for a job that takes no lock**, another
+user's or a binary run by hand: a device allocation that fails aborts, so a
+run waits for that memory instead of starting beside it. It is a share of
+the card, so on a large-memory card the reading with no process on it can
+sit at or above it. That does not stall the box: when, for one whole
+`GPU_WAIT_REPORT_SECONDS`, the reading moved by at most a point and compute
+utilization stayed under `GPU_IDLE_UTIL_PCT` (5), the card is idle, the
+reading is its own, and the run takes the card, saying so. On such a card set
+`GPU_FOREIGN_VRAM_PCT` in the environment above the idle reading (30 where
+it reads 20) and no run pays that interval.
+
 **The card lock is shared with FelizJueves** (#2342): beside the files under
 `GPU_LOCK_DIR`, both take `GPU_LOCK_PATH`
 (`/tmp/fj-gpu-{backend}.{index}.lock`), which is FelizJueves' own card lock,
@@ -917,7 +940,8 @@ a FelizJueves `pytest -m gpu`, run as this tree's submodule or from a
 standalone clone, waits for tier 4 (`card lock: cuda -- waiting for
 /tmp/fj-gpu-cuda.0.lock ..., held by pid ... (... devtools/test.py pr ...)`),
 and tier 4 waits for it (`devtools: waiting for the cuda card -- another run
-holds it (<GPU_LOCK_DIR>, /tmp/fj-gpu-cuda.0.lock)`), with no change on FJ's
+holds it, 0 ahead in the queue, VRAM 31% (<GPU_LOCK_DIR>,
+/tmp/fj-gpu-cuda.0.lock)`), with no change on FJ's
 side. Set `GPU_LOCK_PATH` in the environment and one value reaches both. Like
 FJ's, it is only as shared as `/tmp`, which a container does not share with
 the host. The gates also run with no core files (`RLIMIT_CORE` 0), so a case

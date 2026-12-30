@@ -100,9 +100,10 @@ def test_cuda_and_CUDA_contend_for_one_lock(tmp_path: Path) -> None:
     assert out.strip() == "ran"
     assert "waiting for the cuda card -- another run holds it" in err
 
-    # One set of files, spelled lower case, and the shared lock with them.
+    # One set of files and one queue, spelled lower case, and the shared
+    # lock with them.
     locks = sorted(p.name for p in (tmp_path / "locks").iterdir())
-    assert locks == ["cuda.0.lock", "cuda.1.lock"]
+    assert locks == ["cuda.0.lock", "cuda.1.lock", "cuda.queue"]
     assert (tmp_path / "fj-cuda.0.lock").exists()
     assert not (tmp_path / "fj-CUDA.0.lock").exists()
 

@@ -475,15 +475,83 @@ gpu_drop_card() {
   GPU_HELD_FDS=()
 }
 
+# --- the card's queue: first come, first served ----------------------------
+#
+# The card's lock files say who holds the card and nothing about who asked
+# first: runs that only poll them take the card in whatever order their polls
+# fall, and one can wait behind every later arrival. So each run takes a
+# ticket, a file under `<GPU_LOCK_DIR>/<backend>.queue/` named
+# `<arrival, ns>.<pid>`, and tries for the card only when no live ticket is
+# before its own. The queue orders the runs; the card's lock files are what
+# excludes them, so a run that takes those with no ticket (FelizJueves', or a
+# tree whose lib.sh has no queue) is kept off a held card and is only not
+# ordered. A ticket is live while its owner holds a flock on it, taken before
+# the file gets its name, so a waiter that dies -- SIGKILL included -- is
+# skipped, and its file is removed by whoever finds it.
+
+# Take a ticket in the card's queue: sets GPU_TICKET and GPU_TICKET_FD.
+# Fails, leaving both empty, when the queue cannot be written; the caller
+# then waits unordered.
+gpu_queue_join() {
+  local backend qdir tmp fd ticket
+  GPU_TICKET="" GPU_TICKET_FD=""
+  backend=$(gpu_backend_name "$1") || return
+  qdir=$(gpu_lock_dir)/$backend.queue
+  mkdir -p "$qdir" 2>/dev/null || return 1
+  tmp=$qdir/.new.$BASHPID.$RANDOM
+  { exec {fd}>"$tmp"; } 2>/dev/null || return 1
+  # Locked under a name no one reads, then renamed: a ticket seen unlocked
+  # is a dead waiter's, never one being made.
+  ticket=$qdir/$(date +%s%N).$BASHPID
+  if flock -n "$fd" && mv "$tmp" "$ticket"; then
+    GPU_TICKET=$ticket GPU_TICKET_FD=$fd
+  else
+    rm -f "$tmp"
+    exec {fd}>&-
+    return 1
+  fi
+}
+
+gpu_queue_leave() {
+  [ -n "${GPU_TICKET:-}" ] || return 0
+  rm -f "$GPU_TICKET"
+  exec {GPU_TICKET_FD}>&-
+  GPU_TICKET="" GPU_TICKET_FD=""
+}
+
+# Sets GPU_AHEAD to the number of live tickets before ours (0 with no
+# ticket), removing each dead one it meets.
+gpu_queue_ahead() {
+  local t name fd mine=${GPU_TICKET##*/}
+  GPU_AHEAD=0
+  [ -n "${GPU_TICKET:-}" ] || return 0
+  for t in "${GPU_TICKET%/*}"/[0-9]*; do
+    name=${t##*/}
+    [[ $name =~ ^[0-9]+\.[0-9]+$ ]] || continue
+    # Arrival first, then pid: test.py's Card orders them the same way.
+    ((10#${name%.*} < 10#${mine%.*})) ||
+      { ((10#${name%.*} == 10#${mine%.*})) && ((10#${name#*.} < 10#${mine#*.})); } ||
+      continue
+    { exec {fd}<"$t"; } 2>/dev/null || continue
+    if flock -n "$fd"; then rm -f "$t"; else GPU_AHEAD=$((GPU_AHEAD + 1)); fi
+    exec {fd}<&-
+  done
+}
+
 # Run a GPU-bound command holding a whole card:
 #
 #   with_gpu_card "$(gpu_backend_of_preset "$preset")" <command> ...
 #
-# Waits, polling every GPU_POLL_SECONDS, while another run holds the card.
-# Then, holding it, waits while the card's VRAM is at or above
-# GPU_FOREIGN_VRAM_PCT: with the lock held, that memory belongs to something
-# that takes no lock, and it is waited out with no timeout, because starting
-# into a full card only ends in an abort. Compute load never makes it wait.
+# Waits, polling every GPU_POLL_SECONDS, while another run holds the card or
+# is before this one in the card's queue (above): the runs take the card in
+# the order they asked for it. Then, holding it, waits while the card's VRAM
+# is at or above GPU_FOREIGN_VRAM_PCT: with the lock held, that memory
+# belongs to something that takes no lock, and starting into a full card only
+# ends in an abort. That wait ends when the reading drops, or when the card
+# has been idle for one whole GPU_WAIT_REPORT_SECONDS (config.sh): a reading
+# that does not move on a card computing nothing is the card's own, and no
+# job will ever free it. Either wait prints its line again every
+# GPU_WAIT_REPORT_SECONDS, with the reading. Compute load never makes it wait.
 with_gpu_card() {
   local backend
   backend=$(gpu_backend_name "$1") || return
@@ -494,22 +562,55 @@ with_gpu_card() {
     return $?
   fi
 
-  local dir mem said=""
+  local dir shared mem util next=0
   dir=$(gpu_lock_dir)
-  until gpu_take_card "$backend"; do
+  shared=$(gpu_shared_lock "$backend")
+  # Every run takes a ticket, so one that finds the card free still goes
+  # behind the runs already waiting for it.
+  gpu_queue_join "$backend" ||
+    echo "devtools: no ticket in $dir/$backend.queue -- waiting for the $backend card unordered" >&2
+  while :; do
+    gpu_queue_ahead
+    [ "$GPU_AHEAD" -eq 0 ] && gpu_take_card "$backend" && break
     gpu_drop_card
-    [ -n "$said" ] || echo "devtools: waiting for the $backend card -- another run holds it ($dir, $(gpu_shared_lock "$backend"))" >&2
-    said=held
+    if ((SECONDS >= next)); then
+      echo "devtools: waiting for the $backend card -- another run holds it," \
+        "$GPU_AHEAD ahead in the queue, VRAM $(gpu_card_mem "$backend")% ($dir, $shared)" >&2
+      next=$((SECONDS + GPU_WAIT_REPORT_SECONDS))
+    fi
     sleep "$GPU_POLL_SECONDS"
   done
-  said=""
-  while mem=$(gpu_card_mem "$backend") && [ "$mem" != "?" ] &&
-        [ "$mem" -ge "$GPU_FOREIGN_VRAM_PCT" ]; do
-    [ -n "$said" ] || echo "devtools: waiting -- $backend VRAM ${mem}% >=" \
-      "${GPU_FOREIGN_VRAM_PCT}% held by a job outside these locks" >&2
-    said=mem
+  gpu_queue_leave
+
+  # The window since the last line: the VRAM readings' span and whether any
+  # reading showed the card computing (an unreadable utilization counts).
+  local lo hi busy since=""
+  next=0
+  while IFS=, read -r util mem <<<"$(gpu_card_util_mem "$backend")" &&
+        [[ $mem =~ ^[0-9]+$ ]] && [ "$mem" -ge "$GPU_FOREIGN_VRAM_PCT" ]; do
+    if [ -n "$since" ]; then
+      ((mem < lo)) && lo=$mem
+      ((mem > hi)) && hi=$mem
+      [[ $util =~ ^[0-9]+$ ]] && ((util < GPU_IDLE_UTIL_PCT)) || busy=1
+    fi
+    if ((SECONDS >= next)); then
+      if [ -n "$since" ] && [ "$busy" -eq 0 ] && ((hi - lo <= 1)); then
+        echo "devtools: $backend VRAM ${mem}% >= ${GPU_FOREIGN_VRAM_PCT}%, but the card" \
+          "sat idle for $((SECONDS - since))s (VRAM steady, utilization under" \
+          "${GPU_IDLE_UTIL_PCT}%): no job holds that memory -- taking the card;" \
+          "set GPU_FOREIGN_VRAM_PCT above the card's idle reading to skip this wait" >&2
+        break
+      fi
+      echo "devtools: waiting -- $backend VRAM ${mem}% >=" \
+        "${GPU_FOREIGN_VRAM_PCT}% held by a job outside these locks" \
+        "(utilization ${util:-?}%)" >&2
+      since=$SECONDS lo=$mem hi=$mem busy=0
+      [[ $util =~ ^[0-9]+$ ]] && ((util < GPU_IDLE_UTIL_PCT)) || busy=1
+      next=$((SECONDS + GPU_WAIT_REPORT_SECONDS))
+    fi
     sleep "$GPU_POLL_SECONDS"
   done
+  [[ $mem =~ ^[0-9]+$ ]] || mem="?"
 
   echo "devtools: $backend card held (VRAM ${mem}%)" >&2
   local rc

@@ -142,7 +142,7 @@ def test_a_felizjueves_run_keeps_tier4_off_the_card(tmp_path: Path) -> None:
 def test_tier4_keeps_a_felizjueves_run_off_the_card(tmp_path: Path) -> None:
     env, shared = _setup(tmp_path)
     card = gates.Card("cuda", gates.read_config(env))
-    card.vram = lambda: "?"
+    card.reading = lambda: ("?", "?")
     with card:
         assert _fj_take(shared) is None
     fd = _fj_take(shared)

@@ -49,6 +49,8 @@ CONFIG_VARS = (
     "GPU_LOCK_PATH",
     "GPU_FOREIGN_VRAM_PCT",
     "GPU_POLL_SECONDS",
+    "GPU_WAIT_REPORT_SECONDS",
+    "GPU_IDLE_UTIL_PCT",
     "SLOW_TIER_REPORTS",
     "METRICS_WORKTREE",
     "METRICS_HOST",
@@ -194,6 +196,8 @@ class Card:
             ).stdout.strip()
         )
         self.files: list = []
+        self.ticket: Path | None = None
+        self.ticket_file: Any = None
 
     def _take(self) -> bool:
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -215,44 +219,138 @@ class Card:
             f.close()
         self.files = []
 
+    def reading(self) -> tuple[str, str]:
+        """The card's compute utilization and VRAM use in percent, one
+        sample of lib.sh's gpu_card_util_mem; `?` for a figure the vendor
+        tool could not give."""
+        out = lib('gpu_card_util_mem "$1"', self.backend).stdout.strip()
+        util, _, mem = out.partition(",")
+        return (
+            util.strip() if util.strip().isdigit() else "?",
+            mem.strip() if mem.strip().isdigit() else "?",
+        )
+
     def vram(self) -> str:
         return lib('gpu_card_mem "$1"', self.backend).stdout.strip() or "?"
+
+    def _join(self) -> None:
+        """Take a ticket in the card's queue (lib.sh's gpu_queue_join, the
+        same files): locked under a name no one reads, then renamed, so a
+        ticket seen unlocked is a dead waiter's. Without one (the queue
+        cannot be written) the wait is unordered."""
+        queue = self.dir / f"{self.backend}.queue"
+        try:
+            queue.mkdir(parents=True, exist_ok=True)
+            tmp = queue / f".new.{os.getpid()}.{id(self)}"
+            f = tmp.open("w")
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.ticket = queue / f"{time.time_ns()}.{os.getpid()}"
+            tmp.rename(self.ticket)
+            self.ticket_file = f
+        except OSError as e:
+            self.ticket = None
+            say(
+                f"devtools: no ticket in {queue} ({e}) --"
+                f" waiting for the {self.backend} card unordered",
+                err=True,
+            )
+
+    def _leave(self) -> None:
+        if self.ticket is not None:
+            self.ticket.unlink(missing_ok=True)
+            self.ticket_file.close()
+            self.ticket = None
+
+    def _ahead(self) -> int:
+        """The live tickets before ours, by arrival then pid as lib.sh's
+        gpu_queue_ahead orders them; a dead waiter's is removed."""
+        if self.ticket is None:
+            return 0
+
+        def key(name: str) -> tuple[int, int] | None:
+            ns, _, pid = name.partition(".")
+            return (int(ns), int(pid)) if ns.isdigit() and pid.isdigit() else None
+
+        mine = key(self.ticket.name)
+        ahead = 0
+        for path in self.ticket.parent.iterdir():
+            k = key(path.name)
+            if k is None or k >= mine:
+                continue
+            try:
+                with path.open() as f:
+                    try:
+                        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except OSError:
+                        ahead += 1
+                    else:
+                        path.unlink(missing_ok=True)
+            except OSError:
+                continue
+        return ahead
 
     def __enter__(self) -> Card:
         poll = float(self.cfg["GPU_POLL_SECONDS"])
         limit = int(self.cfg["GPU_FOREIGN_VRAM_PCT"])
-        said = False
-        while not self._take():
-            if not said:
-                say(
-                    f"devtools: waiting for the {self.backend} card --"
-                    f" another run holds it ({self.dir}, {self.shared})",
-                    err=True,
+        report = float(self.cfg["GPU_WAIT_REPORT_SECONDS"])
+        idle_util = int(self.cfg["GPU_IDLE_UTIL_PCT"])
+        # First come, first served: the card is tried only with no live
+        # ticket before ours, and the lock files still do the excluding.
+        self._join()
+        try:
+            due = 0.0
+            while (ahead := self._ahead()) or not self._take():
+                if time.monotonic() >= due:
+                    say(
+                        f"devtools: waiting for the {self.backend} card --"
+                        f" another run holds it, {ahead} ahead in the queue,"
+                        f" VRAM {self.reading()[1]}% ({self.dir}, {self.shared})",
+                        err=True,
+                    )
+                    due = time.monotonic() + report
+                # A weekly leg's wait ends with the week (WEEK_DEADLINE): the
+                # only wait with an end, and it raises LegCut.
+                leg_wait(
+                    f"its wait for the {self.backend} card, which another run held"
                 )
-                said = True
-            # A weekly leg's wait ends with the week (WEEK_DEADLINE): the
-            # only wait with an end, and it raises LegCut.
-            leg_wait(f"its wait for the {self.backend} card, which another run held")
-            time.sleep(poll)
+                time.sleep(poll)
+        finally:
+            self._leave()
         # Holding the lock, memory in use belongs to something that takes
         # none. Starting into a full card ends in an abort (CreatePolicy), so
-        # it is waited out with no timeout; compute load never makes it wait.
-        said = False
-        while (mem := self.vram()) != "?" and int(mem) >= limit:
-            if not said:
+        # it is waited out, until the reading drops or the card has sat idle
+        # for one whole report interval (config.sh): that reading is the
+        # card's own. Compute load never makes it wait.
+        due, since, lo, hi, busy = 0.0, None, 0, 0, False
+        while (r := self.reading())[1] != "?" and int(r[1]) >= limit:
+            util, mem = r[0], int(r[1])
+            computing = util == "?" or int(util) >= idle_util
+            lo, hi, busy = min(lo, mem), max(hi, mem), busy or computing
+            now = time.monotonic()
+            if now >= due:
+                if since is not None and not busy and hi - lo <= 1:
+                    say(
+                        f"devtools: {self.backend} VRAM {mem}% >= {limit}%, but"
+                        f" the card sat idle for {now - since:.0f}s (VRAM steady,"
+                        f" utilization under {idle_util}%): no job holds that"
+                        " memory -- taking the card; set GPU_FOREIGN_VRAM_PCT"
+                        " above the card's idle reading to skip this wait",
+                        err=True,
+                    )
+                    break
                 say(
                     f"devtools: waiting -- {self.backend} VRAM {mem}% >= {limit}%"
-                    " held by a job outside these locks",
+                    f" held by a job outside these locks (utilization {util}%)",
                     err=True,
                 )
-                said = True
+                since, lo, hi, busy, due = now, mem, mem, computing, now + report
             try:
                 leg_wait(f"its wait for the {self.backend} card's memory to free")
             except LegCut:
                 self.release()
                 raise
             time.sleep(poll)
-        say(f"devtools: {self.backend} card held (VRAM {mem}%)", err=True)
+        say(f"devtools: {self.backend} card held (VRAM {r[1]}%)", err=True)
         return self
 
     def __exit__(self, *exc: object) -> None:
