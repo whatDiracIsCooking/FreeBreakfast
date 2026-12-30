@@ -68,7 +68,7 @@ pub(super) enum Pair {
     Exchange,
 }
 
-/// The batch a [`Terms::walk`] reads.
+/// The batch a [`Terms::walk`], [`each_tuple`] and [`deltas`] read.
 ///
 /// `class`'s tuples of the batch `[b0, b1)` over `counts`, and the
 /// orbital energies `ec` and `ev`.
@@ -86,15 +86,7 @@ impl Terms<'_> {
     /// The read `y` of the batch `of` over the modes `λ`, its tuples in
     /// [`crate::nevpt2::pc`]'s order.
     pub(super) fn walk(&mut self, of: &BatchOf<'_>, y: &[f64], lambda: &[f64]) {
-        let BatchOf {
-            counts,
-            ec,
-            ev,
-            class,
-            b0,
-            b1,
-        } = *of;
-        let (nc, nv, m) = (counts.core, counts.virt, lambda.len());
+        let (nc, nv, m) = (of.counts.core, of.counts.virt, lambda.len());
         let rows = self.g.len();
         // A tuple's modes a loop each: the ket's own terms, then each
         // bra's, each sum over its modes in their order.
@@ -157,21 +149,26 @@ impl Terms<'_> {
                 }
             }
         };
-        each_tuple(counts, (ec, ev), class, (b0, b1), &mut each);
+        each_tuple(of, &mut each);
     }
 }
 
-/// Each tuple of `class`'s batch `[b0, b1)` over the orbital energies
-/// `(e_core, e_virt)`, in [`crate::nevpt2::pc`]'s order, handed to `each` as its
-/// index within the batch, what its energy pairs its row with, its Δ, and
-/// the virtual and the core orbitals whose energies Δ adds and takes.
+/// Each tuple of the batch `of`, in [`crate::nevpt2::pc`]'s order, handed
+/// to `each` as its index within the batch, what its energy pairs its row
+/// with, its Δ, and the virtual and the core orbitals whose energies Δ
+/// adds and takes.
 pub(super) fn each_tuple(
-    counts: &Counts,
-    (ec, ev): (&[f64], &[f64]),
-    class: Class,
-    (b0, b1): (usize, usize),
+    of: &BatchOf<'_>,
     each: &mut impl FnMut(usize, Pair, f64, &[usize], &[usize]),
 ) {
+    let BatchOf {
+        counts,
+        ec,
+        ev,
+        class,
+        b0,
+        b1,
+    } = *of;
     let (nc, nv) = (counts.core, counts.virt);
     let nb = b1 - b0;
     match class {
@@ -241,19 +238,22 @@ pub(super) fn each_tuple(
     }
 }
 
-/// Δ of each tuple of the batch `[b0, b1)` over the orbital energies
-/// `(e_core, e_virt)` into `into`, in [`crate::nevpt2::pc`]'s order.
-pub(super) fn deltas(
-    (ec, ev): (&[f64], &[f64]),
-    class: Class,
-    (b0, b1): (usize, usize),
-    into: &mut [f64],
-) {
+/// Δ of each tuple of the batch `of` into `into`, in
+/// [`crate::nevpt2::pc`]'s order; its `counts` are not read.
+pub(super) fn deltas(of: &BatchOf<'_>, into: &mut [f64]) {
     fn fill(into: &mut [f64], values: impl Iterator<Item = f64>) {
         for (to, v) in into.iter_mut().zip(values) {
             *to = v;
         }
     }
+    let BatchOf {
+        ec,
+        ev,
+        class,
+        b0,
+        b1,
+        ..
+    } = *of;
     let (rv, rc) = (
         &ev[b0.min(ev.len())..b1.min(ev.len())],
         &ec[b0.min(ec.len())..b1.min(ec.len())],
