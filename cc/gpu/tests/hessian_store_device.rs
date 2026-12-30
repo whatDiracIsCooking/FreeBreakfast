@@ -294,7 +294,7 @@ fn run(
     let cut = dims.cut();
     let lay = || {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let t = store::layout(&cut, p, (&mut device, &mut pinned));
+        let t = store::layout(&cut, p, &mut device, &mut pinned);
         (t, device.bytes(), pinned.bytes())
     };
     let ledger = ledger(&vec![0; gpus]).unwrap();

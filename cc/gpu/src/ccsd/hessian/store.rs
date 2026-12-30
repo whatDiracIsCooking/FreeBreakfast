@@ -89,7 +89,7 @@ impl Phases {
     /// let p = Phases::within(&cut, least).unwrap();
     /// assert_eq!(p.tangent.batch(), 1);
     /// let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    /// let _ = layout(&cut, &p, (&mut device, &mut pinned));
+    /// let _ = layout(&cut, &p, &mut device, &mut pinned);
     /// assert!(device.bytes() as u64 <= least);
     /// assert!(Phases::within(&cut, least - 1).is_err());
     /// ```
@@ -157,7 +157,7 @@ pub struct Tenants {
 /// pinned ends. The device spans take [`Phases::least`]'s bytes at the least,
 /// and at any limit `p` was cut within no more than it.
 #[must_use]
-pub fn layout(cut: &Cut, p: &Phases, (device, pinned): (&mut Layout, &mut Layout)) -> Tenants {
+pub fn layout(cut: &Cut, p: &Phases, device: &mut Layout, pinned: &mut Layout) -> Tenants {
     let ([amps, lam, amps_x], _) = resident(cut, device);
     let scratch = (p.dress.phase().device_len())
         .max(p.density.device_len())

@@ -59,7 +59,7 @@ fn densities_bytes(cut: &Cut, p: &store::Phases) -> u64 {
         clippy::let_underscore_must_use,
         reason = "only the layouts' byte counts are wanted, not the spans"
     )]
-    let _ = store::layout(cut, p, (&mut device, &mut pinned));
+    let _ = store::layout(cut, p, &mut device, &mut pinned);
     (device.bytes() as u64).next_multiple_of(64)
 }
 
@@ -84,7 +84,7 @@ pub(super) fn layout(
         h_m1: h.span(3 * q * q),
         h_h: h.span(n * n),
     };
-    let tenants = store::layout(cut, &z.densities, (&mut *d, &mut *h));
+    let tenants = store::layout(cut, &z.densities, &mut *d, &mut *h);
     let zeta = zeta::Tenants::new(cut, &z.zeta, (d, h));
     (l, spans, tenants, zeta)
 }

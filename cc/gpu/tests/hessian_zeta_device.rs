@@ -437,7 +437,7 @@ struct Formed {
 fn laid(c: &Cut, f: &Formed) -> (Tenants, zeta::Tenants, store::Tenants) {
     let mut t = tenants(c, &f.phases);
     let z = zeta::Tenants::new(c, &f.zeta, (&mut t.device, &mut t.pinned));
-    let s = store::layout(c, &f.densities, (&mut t.device, &mut t.pinned));
+    let s = store::layout(c, &f.densities, &mut t.device, &mut t.pinned);
     (t, z, s)
 }
 
