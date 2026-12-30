@@ -70,17 +70,64 @@ use crate::intermediates::Intermediate;
 use crate::nevpt2::pc::{ClassEnergy, Walk, dispatch, matrices, transition_matrices};
 use crate::nevpt2::sc_adjoint::{EnergyBars, offsets};
 
-/// The walk [`reverse`](super::one_class::reverse) and [`class_energy_walk`](super::class_energy_walk) share: with `held` none,
-/// [`reverse`](super::one_class::reverse)'s, at the multipliers its own solve gives; with `held`, the
-/// fixed walk (the module's "The fixed walk"), each bra's `ȳ` the held
-/// set's. Its
-/// matrices go into `keep` (an own walk's, [`matrices_len`] doubles), and
-/// with `report` what it ran at and read comes back filled; else the
+/// The class a walk runs and how: its counts, its blocks and its ket
+/// with its bras, the batch asked for and the conditioning floor.
+pub(super) struct Of<'a, 'k, 'i, BL> {
+    pub(super) class: Class,
+    pub(super) counts: &'a Counts,
+    pub(super) blocks: &'a BL,
+    pub(super) ket: &'a Ket<'k, 'i>,
+    pub(super) batch: Batch,
+    pub(super) floor: f64,
+}
+
+/// What a fixed walk runs at: the held set and, when given, the held
+/// matrices at the base inputs.
+pub(super) struct Fixed<'a, B> {
+    pub(super) held: &'a Held<B>,
+    pub(super) mats: Option<Part<'a, f64>>,
+}
+
+/// Where a walk's bars land: each seed's bars and Λ target, and the
+/// pairs' transition bars, `plen` doubles a bra.
+pub(super) struct Out<'a, 'e, P, L> {
+    pub(super) bars: &'a mut [EnergyBars<'e>],
+    pub(super) pair_bars: &'a mut P,
+    pub(super) plen: usize,
+    pub(super) lambdas: &'a mut [L],
+}
+
+/// What a walk hands back beside its bars: its matrices into `keep`
+/// (an own walk's, [`matrices_len`] doubles), and its report.
+pub(super) struct Kept<'a, 'p, R> {
+    pub(super) keep: Option<&'a mut PartMut<'p, f64>>,
+    pub(super) rep: R,
+}
+
+/// A walk's room: its two host ends, its device scratch and the
+/// eigensolves' flag.
+pub(super) struct Room<'a, H, I, S, N> {
+    pub(super) host: &'a mut Option<H>,
+    pub(super) host_info: &'a mut Option<I>,
+    pub(super) scratch: &'a mut S,
+    pub(super) info: &'a mut N,
+}
+
+/// What a walk gives back: the ket's class energy, each seed's bras'
+/// couplings, and what it ran at and read, empty without a report.
+pub(super) struct Back<S> {
+    pub(super) own: ClassEnergy,
+    pub(super) couplings: Vec<Vec<f64>>,
+    pub(super) held: Held<S>,
+}
+
+/// The walk [`reverse`](super::one_class::reverse) and [`class_energy_walk`](super::class_energy_walk) share.
+///
+/// With `fixed` none it is [`reverse`](super::one_class::reverse)'s, at
+/// the multipliers its own solve gives; with `fixed`, the fixed walk (the
+/// module's "The fixed walk"), each bra's `ȳ` the held set's. With
+/// `keep`'s report what it ran at and read comes back filled; else the
 /// returned [`Held`] is empty.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "class_energy_adjoint's, the ket's bras and their bars, and the held set"
-)]
 #[expect(
     clippy::too_many_lines,
     reason = "the class's intermediates, its solve, its bras' T, its walk backwards and the bars after it, in order"
@@ -89,35 +136,49 @@ use crate::nevpt2::sc_adjoint::{EnergyBars, offsets};
     clippy::disallowed_macros,
     reason = "the couplings, the orbital energies' bars and a report's rows"
 )]
-#[expect(
-    clippy::type_complexity,
-    reason = "the ket's class energy, each seed's bras' couplings and the held set"
-)]
 #[track_caller]
-pub(super) fn walk_back<B, R, H, I, L>(
+pub(super) fn walk_back<BL, B, R, H, I, L, P, S, N>(
     gpu: &GpuResources,
-    class: Class,
-    counts: &Counts,
-    blocks: &impl BlockSource,
-    ket: &Ket<'_, '_>,
-    (batch, floor): (Batch, f64),
-    fixed: Option<(&Held<B>, Option<Part<'_, f64>>)>,
+    of: &Of<'_, '_, '_, BL>,
+    fixed: Option<Fixed<'_, B>>,
     batched: Option<&mut dyn Rows<H>>,
-    bars: &mut [EnergyBars<'_>],
-    (pair_bars, plen): (&mut impl DeviceSliceMut<f64>, usize),
-    lambdas: &mut [L],
-    (host, host_info): (&mut Option<H>, &mut Option<I>),
-    (mut keep, rep): (Option<&mut PartMut<'_, f64>>, R),
-    scratch: &mut impl DeviceSliceMut<f64>,
-    info: &mut impl DeviceSliceMut<i32>,
-) -> Result<(ClassEnergy, Vec<Vec<f64>>, Held<R::Buf>)>
+    out: Out<'_, '_, P, L>,
+    keep: Kept<'_, '_, R>,
+    room: Room<'_, H, I, S, N>,
+) -> Result<Back<R::Buf>>
 where
+    BL: BlockSource,
     B: HeldField,
     R: Report,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
     L: LambdaTarget,
+    P: DeviceSliceMut<f64>,
+    S: DeviceSliceMut<f64>,
+    N: DeviceSliceMut<i32>,
 {
+    let &Of {
+        class,
+        counts,
+        blocks,
+        ket,
+        batch,
+        floor,
+    } = of;
+    let fixed = fixed.map(|f| (f.held, f.mats));
+    let Out {
+        bars,
+        pair_bars,
+        plen,
+        lambdas,
+    } = out;
+    let Kept { mut keep, rep } = keep;
+    let Room {
+        host,
+        host_info,
+        scratch,
+        info,
+    } = room;
     let report = rep.on();
     let inputs = ket.inputs;
     let nbra = ket.bras.len();
@@ -134,7 +195,11 @@ where
     let (n, nc) = (counts.act, counts.core);
     let (d, extent) = sizes(class, counts);
     if tuples(class, counts, extent) == 0 {
-        return Ok((none(), vec![vec![0.0; nbra]; k], Held::empty()));
+        return Ok(Back {
+            own: none(),
+            couplings: vec![vec![0.0; nbra]; k],
+            held: Held::empty(),
+        });
     }
     if let Some((h, mats)) = &fixed {
         let mats = mats.as_ref().map(DeviceSlice::len);
@@ -464,5 +529,9 @@ where
     }
     let held_sigma = fixed.as_ref().map(|(h, _)| &h.sigma);
     let (own, couplings) = totals.close(&solved, held_sigma, report, &mut seen);
-    Ok((own, couplings, seen))
+    Ok(Back {
+        own,
+        couplings,
+        held: seen,
+    })
 }
