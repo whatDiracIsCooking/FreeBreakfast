@@ -66,7 +66,7 @@ use crate::{OP_N, OP_T, exy, hessian_explicit, home};
 mod second;
 mod spans;
 
-use second::{at_weights, direction, fock_along, rotate, second_order};
+use second::{Coordinate, Passes, at_weights, direction, fock_along, rotate, second_order};
 use spans::Shape;
 pub use spans::{K2Spans, K2Tenants};
 
@@ -570,7 +570,7 @@ fn body(
                 let (d_z, rest) = rest.split_at_mut(lr);
                 let (theta_z, rest) = rest.split_at_mut(r2);
                 let (plus, rest) = rest.split_at_mut(lr);
-                direction(&average.z[count..], c, (layout, rotations), (d_z, theta_z));
+                direction(&average.z[count..], c, layout, rotations, d_z, theta_z);
                 plus.copy_from_slice(d_z);
                 rotate(c, theta_z, plus);
                 let minus = &mut rest[..lr];
@@ -657,13 +657,22 @@ fn body(
         let kappa_z = part(&*kappa, 0, m2);
         if own {
             fock_along(
-                manager,
-                (dims, bases),
-                held,
-                walk,
-                (atoms, most),
-                (h_x, fit.1),
-                (point, kappa_z),
+                &mut Passes {
+                    manager,
+                    dims,
+                    bases,
+                    held: &mut *held,
+                    walk: &mut *walk,
+                    sigma: &mut *sigma,
+                    sets,
+                    s_x,
+                    h_x,
+                    m1: fit.1,
+                },
+                atoms,
+                most,
+                point,
+                kappa_z,
                 &mut h_fock_k[..],
             )?;
         }
@@ -686,7 +695,7 @@ fn body(
                 fit.1,
                 average.point,
                 active,
-                &at_weights(column, head, (layout, rotations)),
+                &at_weights(column, head, layout, rotations),
                 Transition {
                     gamma: &mut at.h_gamma[..],
                     gamma2: &mut at.h_gamma2[..],
@@ -703,13 +712,22 @@ fn body(
             *h_io = Some(io);
             pairs.unpack(held.gpu(GPU0), &*packed, &mut at.kappa)?;
             fock_along(
-                manager,
-                (dims, bases),
-                held,
-                walk,
-                (atoms, most),
-                (h_x, fit.1),
-                (average.point, part(&at.kappa, 0, m2)),
+                &mut Passes {
+                    manager,
+                    dims,
+                    bases,
+                    held: &mut *held,
+                    walk: &mut *walk,
+                    sigma: &mut *sigma,
+                    sets,
+                    s_x,
+                    h_x,
+                    m1: fit.1,
+                },
+                atoms,
+                most,
+                average.point,
+                part(&at.kappa, 0, m2),
                 &mut at.h_fock_k[..],
             )?;
         }
@@ -723,15 +741,28 @@ fn body(
             *h_io = Some(io);
             h = if scale > 0.0 { STEP / scale } else { 0.0 };
             second_order(
-                manager,
-                (dims, bases),
-                held,
-                (&mut *walk, &mut *sigma, sets),
-                (tenants_shape, at),
+                &mut Passes {
+                    manager,
+                    dims,
+                    bases,
+                    held: &mut *held,
+                    walk: &mut *walk,
+                    sigma: &mut *sigma,
+                    sets,
+                    s_x,
+                    h_x,
+                    m1: fit.1,
+                },
+                tenants_shape,
+                at,
                 input,
                 &average,
-                (column, (kappa_z, part(&*tau, 0, m2))),
-                h,
+                &Coordinate {
+                    column,
+                    kappa_lambda: kappa_z,
+                    tau: part(&*tau, 0, m2),
+                    h,
+                },
             )?;
         }
         let rotation = Weighted {
