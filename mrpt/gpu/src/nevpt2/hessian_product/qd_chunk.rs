@@ -7,7 +7,6 @@
 use std::ops::DerefMut;
 
 use fb_ci::sigma::Sigma;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
@@ -17,14 +16,14 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::phi::qd_phi_tangent;
 use super::qd_body::qd_adjoint_tangent;
-use super::sc::UNIT;
+use super::sc::{Directions, Ends, Fields, Point, UNIT, Walks};
 use super::source::source_tangent;
 use crate::nevpt2::adjoint::{Functional, read};
 #[cfg(doc)]
 use crate::nevpt2::qd_adjoint::qd_adjoint;
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, own_len};
 use crate::nevpt2::sc_adjoint::EnergyBars;
-use crate::nevpt2::tangent::{qd_builders_tangent, qd_outputs_len};
+use crate::nevpt2::tangent::{QdOutputs, qd_builders_tangent, qd_outputs_len};
 use crate::nevpt2::zc;
 
 /// `out = aᵀ x` over the `n` roots' stacked columns of `n_det` (`(n, n_det)`
@@ -92,201 +91,390 @@ fn root_set_terms(n: usize, [s, gd, gy, gu, py]: [&[f64]; 5]) -> [Vec<f64>; 4] {
     [s.to_vec(), mix(&[(0.5, &gut)]), k_u, k_c]
 }
 
+/// A QD chunk's directions with their weight slot: ẇ_r of direction k at
+/// `k n + r`, or `None` at fixed weights.
+#[derive(Clone, Copy)]
+pub(super) struct QdDirections<'r> {
+    pub(super) set: Directions<'r>,
+    pub(super) w_dot: Option<&'r [f64]>,
+}
+
+/// A QD chunk's directions and their partners, none or one a direction,
+/// which carry no weight slot.
+#[derive(Clone, Copy)]
+pub(super) struct QdSets<'r> {
+    pub(super) directions: QdDirections<'r>,
+    pub(super) partners: Directions<'r>,
+}
+
+/// A QD chunk's fields of the product and the raw ẏ, where the caller
+/// holds it.
+pub(super) struct QdFields<'r, 'a> {
+    pub(super) fields: Fields<'r, 'a>,
+    pub(super) raw: Option<&'r mut PartMut<'a, f64>>,
+}
+
+/// What a pair walk writes: a root's bars each, Λ at its frozen offset,
+/// the hand-off of each ordered pair's transition bars, the host end and
+/// the scratch.
+pub(super) struct QdRoom<'r, 'b, 'l, 't, 's, H> {
+    pub(super) bars: &'r mut [EnergyBars<'b>],
+    pub(super) lambda: (&'r mut PartMut<'l, f64>, usize),
+    pub(super) transition: &'r mut Handoff<'t>,
+    pub(super) host: &'r mut Option<H>,
+    pub(super) scratch: &'r mut PartMut<'s, f64>,
+}
+
+/// What a pair walk's second order reads: the builders' value, the
+/// direction's tangent and its partner's where there is one.
+pub(super) struct QdAlong<'r, 'a> {
+    pub(super) x: &'r QdBuilt<'a>,
+    pub(super) dot: &'r QdBuilt<'a>,
+    pub(super) partner: Option<&'r QdBuilt<'a>>,
+}
+
+/// What one chunk of a QD product returns: [`qd_adjoint()`]'s result,
+/// Φ^SA, each direction's walk result and ṗ, ṗ_r of direction k at
+/// `k n + r`.
+pub(super) struct QdChunked<T, R> {
+    pub(super) adjoint: QdAdjoint<T>,
+    pub(super) phi: f64,
+    pub(super) reports: Vec<R>,
+    pub(super) p_dot: Vec<f64>,
+}
+
 /// One chunk of a QD product's directions, each with its partner where
-/// `partners` is not empty (the directions' weight slot beside them), into
-/// the chunk's fields of the product and `raw`, the raw ẏ where the caller
-/// holds it, the pair walk backwards and its second order `walks`: the
-/// second given, beside the value's and the direction's [`QdBuilt`], the partner's. It
-/// returns [`qd_adjoint()`]'s result, Φ^SA and each direction's report.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the products', the product's five fields apart, and the walks"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the overlaps, the projection, the partners' tangent, the adjoint's tangent, Φ^SA's, X and A, and the root set's terms, in order"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the directions and partners, the product's five fields and the walks' closures"
-)]
+/// `sets.partners` is not empty, into the chunk's fields of the product
+/// and the raw ẏ where the caller holds it, the pair walk backwards and
+/// its second order `walks`.
+///
+/// The second is given, beside the value's and the direction's
+/// [`QdBuilt`], the partner's; `at.who` names the product in its errors.
 #[track_caller]
-pub(super) fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
+pub(super) fn qd_chunk<H, S, W, V, T, R>(
     gpu: &GpuResources,
-    f: &Functional,
-    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (weights, vectors, z, who): (&[f64], Part<'_, f64>, Part<'_, f64>, &str),
-    (directions, w_dot, partners): (
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        Option<&[f64]>,
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    ),
-    (ht, lt, yt, xt, at): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
-    raw: Option<&mut PartMut<'_, f64>>,
-    (host, work): (&mut Option<H>, &mut [f64]),
-    scratch: &mut impl DeviceSliceMut<f64>,
-    (walk, mut hvp): (
-        impl FnOnce(
-            &QdBuilt<'_>,
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<T>,
-        impl FnMut(
-            &QdBuilt<'_>,
-            &QdBuilt<'_>,
-            Option<&QdBuilt<'_>>,
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Handoff<'_>,
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<R>,
-    ),
-) -> Result<(QdAdjoint<T>, f64, Vec<R>, Vec<f64>)> {
-    let (m, q, a, n) = (f.n_mo(), f.counts.aux, f.counts.act, weights.len());
-    let (m2, bq, ny) = (m * m, q * m * m, vectors.len());
-    let n_det = ny / n;
-    let count = directions.0.len() / m2;
-    let partnered = !partners.0.is_empty();
-    let n_p = usize::from(partnered) * count;
-    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "{who}: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
-    };
-    let dims = (blas("n", n)?, blas("n_det", n_det)?);
+    at: Point<'_>,
+    sigma: &mut Sigma<'_>,
+    sets: QdSets<'_>,
+    product: QdFields<'_, '_>,
+    ends: Ends<'_, H, S>,
+    walks: Walks<W, V>,
+) -> Result<QdChunked<T, R>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    S: DeviceSliceMut<f64>,
+    W: FnOnce(&QdBuilt<'_>, QdRoom<'_, '_, '_, '_, '_, H>) -> Result<T>,
+    V: FnMut(QdAlong<'_, '_>, QdRoom<'_, '_, '_, '_, '_, H>) -> Result<R>,
+{
+    let n = QdSizes::of(&at, &sets.directions.set)?;
+    let n_p = usize::from(!sets.partners.h.is_empty()) * n.count;
+    let Ends {
+        host,
+        work,
+        scratch,
+    } = ends;
+    let QdFields { mut fields, raw } = product;
 
     // `sc`'s "The even carve": one unused double after an odd run of sets,
     // and the work at an even offset.
-    let (outputs, bars_len) = (qd_outputs_len(f, n), qd_adjoint::arrays_len(f, n).1);
+    let outputs = qd_outputs_len(at.f, n.n);
+    let bars_len = qd_adjoint::arrays_len(at.f, n.n).1;
     let room = scratch.len();
-    let (mut value, mut rest) = split_at_mut(scratch, outputs);
+    let (value, mut rest) = split_at_mut(scratch, outputs);
     let (mut p_value, mut rest) = split_at_mut(&mut rest, outputs);
-    let (mut tangents, mut rest) = split_at_mut(&mut rest, count * outputs);
-    let (_, mut rest) = split_at_mut(&mut rest, count * outputs % 2);
+    let (tangents, mut rest) = split_at_mut(&mut rest, n.count * outputs);
+    let (_, mut rest) = split_at_mut(&mut rest, n.count * outputs % 2);
     let (mut p_tangents, mut rest) = split_at_mut(&mut rest, n_p * outputs);
     let (_, mut rest) = split_at_mut(&mut rest, n_p * outputs % 2);
-    let (mut bars, mut rest) = split_at_mut(&mut rest, bars_len);
-    let (mut bar_dot, mut rest) = split_at_mut(&mut rest, bars_len);
-    let (mut h_bar, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut lambda, mut rest) = split_at_mut(&mut rest, bq);
-    let (mut y, mut rest) = split_at_mut(&mut rest, ny);
-    let (mut moved, mut rest) = split_at_mut(&mut rest, ny);
-    let (mut u, mut rest) = split_at_mut(&mut rest, count * ny);
-    let (_, mut rest) = split_at_mut(&mut rest, count * ny % 2);
-    let (mut p_u, mut rest) = split_at_mut(&mut rest, n_p * ny);
-    let (_, mut rest) = split_at_mut(&mut rest, n_p * ny % 2);
-    let (mut w_act, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut gram, mut rest) = split_at_mut(&mut rest, 4 * n * n);
+    let (bars, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (bar_dot, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (h_bar, mut rest) = split_at_mut(&mut rest, n.m2);
+    let (lambda, mut rest) = split_at_mut(&mut rest, n.bq);
+    let (y, mut rest) = split_at_mut(&mut rest, n.ny);
+    let (moved, mut rest) = split_at_mut(&mut rest, n.ny);
+    let (u, mut rest) = split_at_mut(&mut rest, n.count * n.ny);
+    let (_, mut rest) = split_at_mut(&mut rest, n.count * n.ny % 2);
+    let (mut p_u, mut rest) = split_at_mut(&mut rest, n_p * n.ny);
+    let (_, mut rest) = split_at_mut(&mut rest, n_p * n.ny % 2);
+    let (w_act, mut rest) = split_at_mut(&mut rest, n.a * n.a);
+    let (gram, mut rest) = split_at_mut(&mut rest, 4 * n.n * n.n);
     let odd = (room - rest.len()) % 2;
-    let (_, mut work_d) = split_at_mut(&mut rest, odd);
-
-    let s = qd_orthonormal(gpu, &vectors, dims, &mut gram, host, who)?;
-    // The partners' u alike.
-    qd_generators(
+    let (_, work_d) = split_at_mut(&mut rest, odd);
+    let mut c = QdChunk {
         gpu,
-        &vectors,
-        dims,
-        (&directions.2, &mut u),
-        &mut gram,
+        at,
+        directions: sets.directions,
+        n,
+        outputs,
         host,
-    )?;
-    qd_generators(
-        gpu,
-        &vectors,
-        dims,
-        (&partners.2, &mut p_u),
-        &mut gram,
-        host,
-    )?;
-
-    // The partners' QD builders' tangent at fixed weights, handed to the
-    // walk with their directions, one a direction in order.
-    let partner_outputs = match partnered {
-        true => {
-            qd_builders_tangent(
-                gpu,
-                f,
-                weights,
-                (h_mo, b_mo),
-                strings,
-                &vectors,
-                (partners.0, partners.1, part(&p_u, 0, n_p * ny)),
-                None,
-                (&mut p_value, &mut p_tangents),
-                host,
-                &mut work_d,
-            )?
-            .1
-        }
-        false => Vec::new(),
+        value,
+        tangents,
+        bars,
+        bar_dot,
+        h_bar,
+        lambda,
+        y,
+        moved,
+        u,
+        w_act,
+        gram,
+        work: work_d,
     };
-    let mut next = 0;
 
-    // E[W]'s adjoint and its tangent along (ḣ, Ḃ, u).
-    let (h_dot, b_dot, _) = directions;
-    let len_y = count * ny;
-    let (adjoint, reports, mut p_dot) = qd_adjoint_tangent(
+    let s = c.orthonormal()?;
+    // The partners' u alike.
+    c.generators()?;
+    qd_generators(
         gpu,
-        f,
-        weights,
-        (h_mo, b_mo),
-        strings,
-        &vectors,
-        (h_dot, b_dot, part(&u, 0, len_y), w_dot),
-        (
-            walk,
-            |x: &QdBuilt<'_>,
-             dot: &QdBuilt<'_>,
-             bars: &mut [EnergyBars<'_>],
-             lambda: (&mut PartMut<'_, f64>, usize),
-             transition: &mut Handoff<'_>,
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let k = next;
-                next += 1;
-                let partner = partner_outputs.get(k).map(|p| &p.qd);
-                hvp(x, dot, partner, bars, lambda, transition, host, scratch)
-            },
-        ),
-        (&mut value, &mut tangents, &mut bars, &mut bar_dot),
-        (&mut h_bar, &mut lambda, &mut y),
-        (&mut *ht, &mut *lt, &mut *yt),
-        host,
-        &mut work_d,
+        &at.vector,
+        n.dims,
+        (&sets.partners.c, &mut p_u),
+        &mut c.gram,
+        c.host,
     )?;
+    let partners = c.partner_tangents(sets.partners, &p_u, &mut p_value, &mut p_tangents)?;
+    let (adjoint, reports, mut p_dot) = c.adjoint(&mut fields, &partners, walks)?;
+    let phi = c.tail(sigma, &mut fields, raw, &s, &mut p_dot, work)?;
+    Ok(QdChunked {
+        adjoint,
+        phi,
+        reports,
+        p_dot,
+    })
+}
 
-    let phi = qd_tail(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        (sigma, strings),
-        (weights, vectors, z),
-        (h_dot, b_dot, part(&u, 0, len_y), w_dot),
-        (&value, &tangents, outputs),
-        (&mut h_bar, &mut lambda, &mut y),
-        (&mut w_act, &mut moved, &mut gram),
-        (ht, lt, yt, xt, at),
-        raw,
-        (&s, dims),
-        &mut p_dot,
-        (host, work),
-        &mut work_d,
-    )?;
-    Ok((adjoint, phi, reports, p_dot))
+/// The extents of one QD chunk: `n_mo²`, `n_aux n_mo²`, every root's
+/// determinants, the roots, one root's determinants, `n_act`, the
+/// directions, and the roots and one root's determinants as the BLAS takes
+/// them.
+#[derive(Clone, Copy)]
+pub(super) struct QdSizes {
+    pub(super) m2: usize,
+    pub(super) bq: usize,
+    pub(super) ny: usize,
+    pub(super) n: usize,
+    pub(super) n_det: usize,
+    pub(super) a: usize,
+    pub(super) count: usize,
+    pub(super) dims: (i32, i32),
+}
+
+impl QdSizes {
+    /// The extents at the point `at` over the directions `directions`.
+    ///
+    /// # Errors
+    /// `InvalidConfig`, naming `at.who`, for roots or determinants past
+    /// the BLAS's 32-bit dispatch.
+    pub(super) fn of(at: &Point<'_>, directions: &Directions<'_>) -> Result<Self> {
+        let (m, q, a, n) = (
+            at.f.n_mo(),
+            at.f.counts.aux,
+            at.f.counts.act,
+            at.weights.len(),
+        );
+        let (m2, bq, ny) = (m * m, q * m * m, at.vector.len());
+        let n_det = ny / n;
+        let count = directions.h.len() / m2;
+        let who = at.who;
+        // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
+        let blas = |what: &str, extent: usize| {
+            i32::try_from(extent).map_err(|_| {
+                Error::config(format!(
+                    "{who}: {what} of {extent} is past the BLAS's 32-bit dispatch"
+                ))
+            })
+        };
+        let dims = (blas("n", n)?, blas("n_det", n_det)?);
+        Ok(Self {
+            m2,
+            bq,
+            ny,
+            n,
+            n_det,
+            a,
+            count,
+            dims,
+        })
+    }
+}
+
+/// One QD chunk's reads and the tenants of its scratch its stages share.
+pub(super) struct QdChunk<'r, 's, H> {
+    pub(super) gpu: &'r GpuResources,
+    pub(super) at: Point<'r>,
+    pub(super) directions: QdDirections<'r>,
+    pub(super) n: QdSizes,
+    /// One set's doubles of the builders' outputs.
+    pub(super) outputs: usize,
+    pub(super) host: &'r mut Option<H>,
+    /// The builders' value.
+    pub(super) value: PartMut<'s, f64>,
+    /// Each direction's tangent of it.
+    pub(super) tangents: PartMut<'s, f64>,
+    /// Ē, the base point's bars.
+    pub(super) bars: PartMut<'s, f64>,
+    /// One direction's Ė.
+    pub(super) bar_dot: PartMut<'s, f64>,
+    /// h̄ at the point.
+    pub(super) h_bar: PartMut<'s, f64>,
+    /// Λ at the point.
+    pub(super) lambda: PartMut<'s, f64>,
+    /// ȳ at the point, every root's.
+    pub(super) y: PartMut<'s, f64>,
+    /// One direction's ẏ at the root set's terms, before it is copied back.
+    pub(super) moved: PartMut<'s, f64>,
+    /// Each direction's generators u.
+    pub(super) u: PartMut<'s, f64>,
+    /// 𝒲 at the point.
+    pub(super) w_act: PartMut<'s, f64>,
+    /// An n × n of overlaps.
+    pub(super) gram: PartMut<'s, f64>,
+    /// The work past the held head.
+    pub(super) work: PartMut<'s, f64>,
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> QdChunk<'_, '_, H> {
+    /// The roots' overlaps, refused where two are not orthonormal.
+    pub(super) fn orthonormal(&mut self) -> Result<Vec<f64>> {
+        let (vectors, who) = (self.at.vector, self.at.who);
+        qd_orthonormal(
+            self.gpu,
+            &vectors,
+            self.n.dims,
+            &mut self.gram,
+            self.host,
+            who,
+        )
+    }
+
+    /// Each direction's generators' image u of its raw ċ, into its tenant.
+    pub(super) fn generators(&mut self) -> Status {
+        let vectors = self.at.vector;
+        qd_generators(
+            self.gpu,
+            &vectors,
+            self.n.dims,
+            (&self.directions.set.c, &mut self.u),
+            &mut self.gram,
+            self.host,
+        )
+    }
+
+    /// The partners' QD builders' tangent at fixed weights along
+    /// (`partners`' ḣ and Ḃ, their generators `u`) into `value` and
+    /// `tangents`, handed to the walk with their directions, one a
+    /// direction in order; none where no direction is partnered.
+    fn partner_tangents<'t>(
+        &mut self,
+        partners: Directions<'_>,
+        u: &PartMut<'_, f64>,
+        value: &mut PartMut<'_, f64>,
+        tangents: &'t mut PartMut<'_, f64>,
+    ) -> Result<Vec<QdOutputs<'t>>> {
+        let at = self.at;
+        if partners.h.is_empty() {
+            return Ok(Vec::new());
+        }
+        let built = qd_builders_tangent(
+            self.gpu,
+            at.f,
+            at.weights,
+            (at.h_mo, at.b_mo),
+            at.strings,
+            &at.vector,
+            (partners.h, partners.b, part(u, 0, u.len())),
+            None,
+            (value, tangents),
+            self.host,
+            &mut self.work,
+        )?;
+        Ok(built.1)
+    }
+
+    /// E\[W\]'s adjoint and its tangent along (ḣ, Ḃ, u) onto `fields`, the
+    /// second walk along direction k given partner k of `partners`;
+    /// returns [`qd_adjoint()`]'s result, each direction's report and ṗ.
+    fn adjoint<W, V, T, R>(
+        &mut self,
+        fields: &mut Fields<'_, '_>,
+        partners: &[QdOutputs<'_>],
+        walks: Walks<W, V>,
+    ) -> Result<(QdAdjoint<T>, Vec<R>, Vec<f64>)>
+    where
+        W: FnOnce(&QdBuilt<'_>, QdRoom<'_, '_, '_, '_, '_, H>) -> Result<T>,
+        V: FnMut(QdAlong<'_, '_>, QdRoom<'_, '_, '_, '_, '_, H>) -> Result<R>,
+    {
+        let (at, directions) = (self.at, self.directions);
+        let Walks {
+            back,
+            second: mut hvp,
+        } = walks;
+        let mut next = 0;
+        qd_adjoint_tangent(
+            self.gpu,
+            at.f,
+            at.weights,
+            (at.h_mo, at.b_mo),
+            at.strings,
+            &at.vector,
+            (
+                directions.set.h,
+                directions.set.b,
+                part(&self.u, 0, self.n.count * self.n.ny),
+                directions.w_dot,
+            ),
+            (
+                |x: &QdBuilt<'_>,
+                 bars: &mut [EnergyBars<'_>],
+                 lambda: (&mut PartMut<'_, f64>, usize),
+                 transition: &mut Handoff<'_>,
+                 host: &mut Option<H>,
+                 scratch: &mut PartMut<'_, f64>| {
+                    back(
+                        x,
+                        QdRoom {
+                            bars,
+                            lambda,
+                            transition,
+                            host,
+                            scratch,
+                        },
+                    )
+                },
+                |x: &QdBuilt<'_>,
+                 dot: &QdBuilt<'_>,
+                 bars: &mut [EnergyBars<'_>],
+                 lambda: (&mut PartMut<'_, f64>, usize),
+                 transition: &mut Handoff<'_>,
+                 host: &mut Option<H>,
+                 scratch: &mut PartMut<'_, f64>| {
+                    let k = next;
+                    next += 1;
+                    let partner = partners.get(k).map(|p| &p.qd);
+                    hvp(
+                        QdAlong { x, dot, partner },
+                        QdRoom {
+                            bars,
+                            lambda,
+                            transition,
+                            host,
+                            scratch,
+                        },
+                    )
+                },
+            ),
+            (
+                &mut self.value,
+                &mut self.tangents,
+                &mut self.bars,
+                &mut self.bar_dot,
+            ),
+            (&mut self.h_bar, &mut self.lambda, &mut self.y),
+            (&mut *fields.h, &mut *fields.lambda, &mut *fields.y),
+            self.host,
+            &mut self.work,
+        )
+    }
 }
 
 /// The roots' overlaps `S = Cᵀ C` of `vectors` (`n × n` column-major),
@@ -359,153 +547,161 @@ pub(super) fn qd_generators<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(())
 }
 
-/// A QD chunk's tail past E\[W\]'s adjoint and its tangent (the module's
-/// "The QD product"): Φ^SA's adjoint onto h̄, Λ and ȳ, its tangent onto
-/// the product's Λ̇ and ẏ and its share of ṗ onto `p_dot`, the builders'
-/// value and tangents read from `value` and `tangents` at `outputs`
-/// doubles a set, X's and A's tangents at the sums, and every ẏ, copied to
-/// `raw` where it is given, taken to the root set's terms over `u`, the
-/// directions' generators, `s` the roots' overlaps. It returns Φ^SA.
-///
-/// # Errors
-/// [`zc::adjoint`]'s, Φ^SA's tangent's and [`source_tangent`]'s; a gemm's,
-/// a read's, a copy's or a permute's failure.
-///
-/// # Panics
-/// If the host end is not home: an earlier read failed and took it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "qd_chunk's ends past the adjoint's tangent"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the directions, the held head's runs and the product's five fields"
-)]
-#[track_caller]
-pub(super) fn qd_tail<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    f: &Functional,
-    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (weights, vectors, z): (&[f64], Part<'_, f64>, Part<'_, f64>),
-    (h_dot, b_dot, u, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    (value, tangents, outputs): (&PartMut<'_, f64>, &PartMut<'_, f64>, usize),
-    (h_bar, lambda, y): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
-    (w_act, moved, gram): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
-    (ht, lt, yt, xt, at): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
-    raw: Option<&mut PartMut<'_, f64>>,
-    (s, dims): (&[f64], (i32, i32)),
-    p_dot: &mut [f64],
-    (host, work): (&mut Option<H>, &mut [f64]),
-    work_d: &mut PartMut<'_, f64>,
-) -> Result<f64> {
-    let (m, q, a, n) = (f.n_mo(), f.counts.aux, f.counts.act, weights.len());
-    let (m2, bq, ny) = (m * m, q * m * m, vectors.len());
-    let n_det = ny / n;
-    let count = h_dot.len() / m2;
-    let one = Block::whole(&[n_det]);
-    // Φ^SA's adjoint onto E[W]'s, its tangent onto the product's, and X's
-    // and A's tangents at the sums.
-    let phi = zc::adjoint(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        (&mut *sigma, strings),
-        (weights, vectors),
-        z,
-        (&mut *h_bar, &mut *lambda, &mut *y, &mut *w_act),
-        (&mut *host, &mut *work),
-        &mut *work_d,
-    )?;
-    let w_act_dot = qd_phi_tangent(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        (sigma, strings),
-        (weights, vectors),
-        z,
-        (b_dot, part(&u, 0, u.len()), w_dot),
-        (&mut *lt, &mut *yt),
-        (&mut *host, &mut *work),
-        &mut *work_d,
-    )?;
-
-    // Φ^SA's share of ṗ, p_r = ⟨𝒲, γ_r⟩ linear in γ_SA: ⟨𝒲̇, γ_r⟩ +
-    // ⟨𝒲, γ̇_r⟩, the roots' dm1 and their tangents in the builders' value
-    // and tangents.
-    let w_now = read(gpu, host, &*w_act)?;
-    let along = |p: &[f64], q: &[f64]| -> f64 { p.iter().zip(q).map(|(p, q)| p * q).sum() };
-    let gammas = (0..n)
-        .map(|r| read(gpu, host, &own_dm1(f, value, 0, r)))
-        .collect::<Result<Vec<_>>>()?;
-    for k in 0..count {
-        for (r, gamma) in gammas.iter().enumerate() {
-            let gamma_dot = read(gpu, host, &own_dm1(f, tangents, k * outputs, r))?;
-            p_dot[k * n + r] +=
-                along(&w_act_dot[k * a * a..(k + 1) * a * a], gamma) + along(&w_now, &gamma_dot);
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> QdChunk<'_, '_, H> {
+    /// A QD chunk's tail past E\[W\]'s adjoint and its tangent (the
+    /// module's "The QD product"); returns Φ^SA.
+    ///
+    /// Φ^SA's adjoint goes onto h̄, Λ and ȳ, its tangent onto the product's
+    /// Λ̇ and ẏ and its share of ṗ onto `p_dot`, X's and A's tangents are
+    /// taken at the sums, and every ẏ, copied to `raw` where it is given,
+    /// is taken to the root set's terms over the directions' generators,
+    /// `s` the roots' overlaps.
+    ///
+    /// # Errors
+    /// [`zc::adjoint`]'s, Φ^SA's tangent's and [`source_tangent`]'s; a
+    /// gemm's, a read's, a copy's or a permute's failure.
+    ///
+    /// # Panics
+    /// If the host end is not home: an earlier read failed and took it.
+    #[track_caller]
+    pub(super) fn tail(
+        &mut self,
+        sigma: &mut Sigma<'_>,
+        fields: &mut Fields<'_, '_>,
+        raw: Option<&mut PartMut<'_, f64>>,
+        s: &[f64],
+        p_dot: &mut [f64],
+        work: &mut [f64],
+    ) -> Result<f64> {
+        let phi = self.phi(sigma, fields, p_dot, work)?;
+        if let Some(raw) = raw {
+            self.gpu.stream().copy_device(raw, &*fields.y)?;
         }
+        self.root_set(s, &mut *fields.y)?;
+        Ok(phi)
     }
-    source_tangent(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        (part(&*h_bar, 0, m2), part(&*lambda, 0, bq)),
-        (h_dot, b_dot),
-        (part(&*ht, 0, count * m2), part(&*lt, 0, count * bq)),
-        (&mut *xt, &mut *at),
-    )?;
 
-    if let Some(raw) = raw {
-        gpu.stream().copy_device(raw, &*yt)?;
-    }
-    // The root set's terms: y = K*(Σ_r ẏ_r c_rᵀ + ½ Σ_r [ȳ_r u_rᵀ −
-    // (K_u ȳ_r) c_rᵀ]), as Ẏ K_ẏ + Ȳ K_ȳ + U K_u + C K_c.
-    let yv = part(&*y, 0, ny);
-    let gy = overlaps(gpu, (&vectors, &yv), dims, gram, host)?;
-    for k in 0..count {
-        let uk = part(&u, k * ny, ny);
-        let gu = overlaps(gpu, (&vectors, &uk), dims, gram, host)?;
-        let py = overlaps(gpu, (&uk, &yv), dims, gram, host)?;
-        let mut yk = part_mut(yt, k * ny, ny);
-        let gd = overlaps(gpu, (&vectors, &part(&yk, 0, ny)), dims, gram, host)?;
-        let terms = root_set_terms(n, [s, &gd, &gy, &gu, &py]);
-        gpu.stream().zero(moved)?;
-        for (from, coefficients) in [
-            (&part(&yk, 0, ny), &terms[0]),
-            (&yv, &terms[1]),
-            (&uk, &terms[2]),
-            (&vectors, &terms[3]),
-        ] {
-            for r in 0..n {
-                let mut to = part_mut(moved, r * n_det, n_det);
-                for t in 0..n {
-                    permute(
-                        gpu,
-                        coefficients[t + n * r],
-                        (&part(from, t * n_det, n_det), &one),
-                        1.0,
-                        (&mut to, &one),
-                    )?;
-                }
+    /// Φ^SA's adjoint onto E\[W\]'s, its tangent onto the product's with
+    /// its share of ṗ onto `p_dot`, and X's and A's tangents at the sums;
+    /// returns Φ^SA.
+    #[track_caller]
+    fn phi(
+        &mut self,
+        sigma: &mut Sigma<'_>,
+        fields: &mut Fields<'_, '_>,
+        p_dot: &mut [f64],
+        work: &mut [f64],
+    ) -> Result<f64> {
+        let (gpu, at, n) = (self.gpu, self.at, self.n);
+        let (h_dot, b_dot) = (self.directions.set.h, self.directions.set.b);
+        let a = n.a;
+        let phi = zc::adjoint(
+            gpu,
+            at.f,
+            (at.h_mo, at.b_mo),
+            (&mut *sigma, at.strings),
+            (at.weights, at.vector),
+            at.z,
+            (
+                &mut self.h_bar,
+                &mut self.lambda,
+                &mut self.y,
+                &mut self.w_act,
+            ),
+            (&mut *self.host, &mut *work),
+            &mut self.work,
+        )?;
+        let w_act_dot = qd_phi_tangent(
+            gpu,
+            at.f,
+            (at.h_mo, at.b_mo),
+            (sigma, at.strings),
+            (at.weights, at.vector),
+            at.z,
+            (b_dot, part(&self.u, 0, self.u.len()), self.directions.w_dot),
+            (&mut *fields.lambda, &mut *fields.y),
+            (&mut *self.host, &mut *work),
+            &mut self.work,
+        )?;
+
+        // Φ^SA's share of ṗ, p_r = ⟨𝒲, γ_r⟩ linear in γ_SA: ⟨𝒲̇, γ_r⟩ +
+        // ⟨𝒲, γ̇_r⟩, the roots' dm1 and their tangents in the builders' value
+        // and tangents.
+        let w_now = read(gpu, self.host, &self.w_act)?;
+        let along = |p: &[f64], q: &[f64]| -> f64 { p.iter().zip(q).map(|(p, q)| p * q).sum() };
+        let gammas = (0..n.n)
+            .map(|r| read(gpu, self.host, &own_dm1(at.f, &self.value, 0, r)))
+            .collect::<Result<Vec<_>>>()?;
+        for k in 0..n.count {
+            for (r, gamma) in gammas.iter().enumerate() {
+                let at_k = k * self.outputs;
+                let gamma_dot = read(gpu, self.host, &own_dm1(at.f, &self.tangents, at_k, r))?;
+                p_dot[k * n.n + r] += along(&w_act_dot[k * a * a..(k + 1) * a * a], gamma)
+                    + along(&w_now, &gamma_dot);
             }
         }
-        gpu.stream().copy_device(&mut yk, &*moved)?;
+        source_tangent(
+            gpu,
+            at.f,
+            (at.h_mo, at.b_mo),
+            (part(&self.h_bar, 0, n.m2), part(&self.lambda, 0, n.bq)),
+            (h_dot, b_dot),
+            (
+                part(&*fields.h, 0, n.count * n.m2),
+                part(&*fields.lambda, 0, n.count * n.bq),
+            ),
+            (&mut *fields.x, &mut *fields.a),
+        )?;
+        Ok(phi)
     }
-    Ok(phi)
+
+    /// Every ẏ of `yt` taken to the root set's terms, `s` the roots'
+    /// overlaps: y = K*(Σ_r ẏ_r c_rᵀ + ½ Σ_r [ȳ_r u_rᵀ − (K_u ȳ_r) c_rᵀ]),
+    /// as Ẏ K_ẏ + Ȳ K_ȳ + U K_u + C K_c.
+    #[track_caller]
+    fn root_set(&mut self, s: &[f64], yt: &mut PartMut<'_, f64>) -> Status {
+        let (gpu, vectors, n) = (self.gpu, self.at.vector, self.n);
+        let (ny, n_det, dims) = (n.ny, n.n_det, n.dims);
+        let one = Block::whole(&[n_det]);
+        let yv = part(&self.y, 0, ny);
+        let gy = overlaps(gpu, (&vectors, &yv), dims, &mut self.gram, self.host)?;
+        for k in 0..n.count {
+            let uk = part(&self.u, k * ny, ny);
+            let gu = overlaps(gpu, (&vectors, &uk), dims, &mut self.gram, self.host)?;
+            let py = overlaps(gpu, (&uk, &yv), dims, &mut self.gram, self.host)?;
+            let mut yk = part_mut(yt, k * ny, ny);
+            let gd = overlaps(
+                gpu,
+                (&vectors, &part(&yk, 0, ny)),
+                dims,
+                &mut self.gram,
+                self.host,
+            )?;
+            let terms = root_set_terms(n.n, [s, &gd, &gy, &gu, &py]);
+            gpu.stream().zero(&mut self.moved)?;
+            for (from, coefficients) in [
+                (&part(&yk, 0, ny), &terms[0]),
+                (&yv, &terms[1]),
+                (&uk, &terms[2]),
+                (&vectors, &terms[3]),
+            ] {
+                for r in 0..n.n {
+                    let mut to = part_mut(&mut self.moved, r * n_det, n_det);
+                    for t in 0..n.n {
+                        permute(
+                            gpu,
+                            coefficients[t + n.n * r],
+                            (&part(from, t * n_det, n_det), &one),
+                            1.0,
+                            (&mut to, &one),
+                        )?;
+                    }
+                }
+            }
+            gpu.stream().copy_device(&mut yk, &self.moved)?;
+        }
+        Ok(())
+    }
 }
 
 /// Root `r`'s own dm1 in one set of [`qd_builders_tangent`]'s outputs at

@@ -497,7 +497,7 @@ impl<'r> From<(Part<'r, f64>, Part<'r, f64>, Part<'r, f64>)> for Directions<'r> 
 
 impl Directions<'_> {
     /// The doubles of ḣ, Ḃ and ċ.
-    fn lens(&self) -> [usize; 3] {
+    pub(super) fn lens(&self) -> [usize; 3] {
         [self.h.len(), self.b.len(), self.c.len()]
     }
 
@@ -571,20 +571,6 @@ pub(super) struct Room<'r, 'b, 'l, 's, H> {
     pub(super) lambda: (&'r mut PartMut<'l, f64>, usize),
     pub(super) host: &'r mut Option<H>,
     pub(super) scratch: &'r mut PartMut<'s, f64>,
-}
-
-/// Directions `k .. k + w` of the stacked `d` (ḣ, Ḃ, ċ), each at its
-/// `sizes`; an empty `d` stays empty.
-pub(super) fn stacked<'a>(
-    d: &'a (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
-    (k, w): (usize, usize),
-    (m2, bq, n_det): (usize, usize, usize),
-) -> (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>) {
-    let take = |p: &'a Part<'a, f64>, l: usize| match p.is_empty() {
-        true => part(p, 0, 0),
-        false => part(p, k * l, w * l),
-    };
-    (take(&d.0, m2), take(&d.1, bq), take(&d.2, n_det))
 }
 
 /// [`sc_hessian_product`]'s name in its errors.
