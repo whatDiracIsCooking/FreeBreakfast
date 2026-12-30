@@ -140,7 +140,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Columns, CubicInto, EriDims, EriManager, HessianInto, ResidentScratch, Store,
+    Bases, Columns, CubicInto, EriDims, EriManager, HessianInto, ResidentScratch, Store,
 };
 use fb_integrals_sys::FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM;
 
@@ -553,7 +553,7 @@ impl Step<Run> for Probe {
         terms.beside = vec![0.0; n3 * n3];
         eri.cubic(
             dims,
-            b,
+            Bases::new(b.0, b.1),
             held,
             &mut c_scratch,
             &coulomb,
@@ -567,7 +567,7 @@ impl Step<Run> for Probe {
         terms.fused = vec![0.0; n3 * n3 * n3];
         eri.cubic(
             dims,
-            b,
+            Bases::new(b.0, b.1),
             held,
             &mut c_scratch,
             &coulomb,
