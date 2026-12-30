@@ -100,7 +100,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Columns, EriDims, EriManager, HessianInto, ResidentScratch, Store};
+use fb_integrals::df_eri::{
+    Bases, Columns, EriDims, EriManager, HessianInto, ResidentScratch, Store,
+};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
@@ -549,7 +551,7 @@ impl Step<Run> for Probe {
         out.three_center = vec![0.0; n3 * n3];
         eri.hessian(
             dims,
-            b,
+            Bases::new(b.0, b.1),
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             &coulomb,

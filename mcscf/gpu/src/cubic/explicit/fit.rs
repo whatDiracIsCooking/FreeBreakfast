@@ -42,7 +42,9 @@ use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store, sum_splits};
+use fb_integrals::df_eri::{
+    Bases, CoulombPair, EriDims, EriManager, ResidentScratch, Store, sum_splits,
+};
 use fb_integrals_host::df_metric_hessian::metric_second_into;
 use fb_integrals_host::pool::HostPool;
 
@@ -411,8 +413,14 @@ impl<'a> Tenants<'a> {
             })
             .collect();
         let (three_center, _) = h_terms.split_at_mut(n3.pow(3));
-        at.manager
-            .hessian_run(at.dims, at.bases, held, pass, &run, (three_center, None))
+        at.manager.hessian_run(
+            at.dims,
+            Bases::new(at.bases.0, at.bases.1),
+            held,
+            pass,
+            &run,
+            (three_center, None),
+        )
     }
 
     /// Forms `⟨W^(x,y), M^z⟩` into the Gram matrices on gpu0 and

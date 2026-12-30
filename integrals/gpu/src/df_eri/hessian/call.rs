@@ -5,7 +5,6 @@ use std::ops::Range;
 use std::sync::atomic::Ordering;
 
 use contracts::debug_requires;
-use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{LockId, ManagerId};
@@ -181,16 +180,16 @@ impl EriManager {
         "the store is n_aux × n_occ × k"
     )]
     #[debug_requires(
-        eq!(into.three_center.len(), Kernel::Hessian.len(bases.0.natoms() as usize))
+        eq!(into.three_center.len(), Kernel::Hessian.len(bases.basis.natoms() as usize))
             && into.exchange.as_ref().is_none_or(|h| {
-                h.len() == Kernel::Hessian.len(bases.0.natoms() as usize)
+                h.len() == Kernel::Hessian.len(bases.basis.natoms() as usize)
             })
             && into.gradient.as_ref().is_none_or(|g| {
-                g.len() == Kernel::Gradient.len(bases.0.natoms() as usize)
+                g.len() == Kernel::Gradient.len(bases.basis.natoms() as usize)
             })
             && into.cross.as_ref().is_none_or(|(_, _, [j, k])| {
-                j.len() == Kernel::Hessian.len(bases.0.natoms() as usize)
-                    && k.len() == Kernel::Hessian.len(bases.0.natoms() as usize)
+                j.len() == Kernel::Hessian.len(bases.basis.natoms() as usize)
+                    && k.len() == Kernel::Hessian.len(bases.basis.natoms() as usize)
             }),
         "each term is 3 n_atom × 3 n_atom, the gradient n_atom × 3"
     )]
@@ -230,17 +229,17 @@ impl EriManager {
         "localized cross terms are one pair, a store that is its own partner at k = n_occ, \
          U n_occ × n_occ, τ not negative"
     )]
-    #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[debug_requires(lt!(0, bases.basis.natoms()), "a molecule of at least one atom")]
     #[debug_requires(
-        le!(Self::reached(dims, || Self::cross_least(dims, bases.1, &store, &into)).0, self.least.0)
-            && le!(Self::reached(dims, || Self::cross_least(dims, bases.1, &store, &into)).1, self.least.1),
+        le!(Self::reached(dims, || Self::cross_least(dims, bases.aux, &store, &into)).0, self.least.0)
+            && le!(Self::reached(dims, || Self::cross_least(dims, bases.aux, &store, &into)).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
     #[track_caller]
     pub fn hessian(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         coulomb: &[CoulombPair<'_>],
@@ -259,7 +258,7 @@ impl EriManager {
             left: left.len() / d.n_ao,
             right: right.len() / d.n_ao,
         };
-        let n_atom = bases.0.natoms() as usize;
+        let n_atom = bases.basis.natoms() as usize;
         let (hl, gl) = (Kernel::Hessian.len(n_atom), Kernel::Gradient.len(n_atom));
         let mut state = self
             .state
@@ -274,8 +273,8 @@ impl EriManager {
         let stage = fb_core_gpu::scope!("records");
         let system = System {
             d,
-            basis: bases.0,
-            aux: bases.1,
+            basis: bases.basis,
+            aux: bases.aux,
         };
         let ons = tenants(scratch, system, self.threshold, &mut gpus, coulomb.len())?;
         let work: Vec<_> = gpus.iter_mut().zip(ons.iter_mut()).collect();
@@ -288,7 +287,7 @@ impl EriManager {
             n_gpus,
         };
         let (bra0, split) = (&ons[GPU0].bra, into.exchange.is_some());
-        let Some(p) = self.plan(d, bases.into(), bra0, one, Space::of(st0), split) else {
+        let Some(p) = self.plan(d, bases, bra0, one, Space::of(st0), split) else {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no Hessian batch of one aux shell fits the ERI buffer; \
                  raise it",
@@ -404,16 +403,16 @@ impl EriManager {
          pairs as the first, each n_aux against n_ao × n_ao"
     )]
     #[debug_requires(
-        eq!(three_center.0.len(), run.len() * Kernel::Hessian.len(bases.0.natoms() as usize))
+        eq!(three_center.0.len(), run.len() * Kernel::Hessian.len(bases.basis.natoms() as usize))
             && three_center.1.as_ref().is_none_or(|h| h.len() == three_center.0.len()),
         "each term is a (3 n_atom)² slice a density"
     )]
-    #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[debug_requires(lt!(0, bases.basis.natoms()), "a molecule of at least one atom")]
     #[track_caller]
     pub fn hessian_run(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         run: &[(Store<'_>, &[CoulombPair<'_>])],
@@ -422,7 +421,7 @@ impl EriManager {
         let d = dims;
         Self::derivatives_reach(d)?;
         let (three_center, mut exchange) = three_center;
-        let n_atom = bases.0.natoms() as usize;
+        let n_atom = bases.basis.natoms() as usize;
         let hl = Kernel::Hessian.len(n_atom);
         let pairs = run[0].1.len();
         let mut state = self
@@ -433,8 +432,8 @@ impl EriManager {
         let stage = fb_core_gpu::scope!("records");
         let system = System {
             d,
-            basis: bases.0,
-            aux: bases.1,
+            basis: bases.basis,
+            aux: bases.aux,
         };
         let ons = tenants(scratch, system, self.threshold, &mut gpus, pairs)?;
         stage.end(gpus.iter().map(|gpu| gpu.stream()))?;

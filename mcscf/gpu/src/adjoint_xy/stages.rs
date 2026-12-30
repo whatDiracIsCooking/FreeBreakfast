@@ -8,7 +8,7 @@ use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{GpuResources, LEFT, LOWER, NON_UNIT, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{HessianInto, Store};
+use fb_integrals::df_eri::{Bases, HessianInto, Store};
 use fb_recipes::Parity;
 
 use super::{Call, Extents, Metric, Skeleton, Tenants};
@@ -485,7 +485,7 @@ impl<'a> Tenants<'a> {
         let pass = &mut self.pass;
         manager.hessian(
             dims,
-            bases,
+            Bases::new(bases.0, bases.1),
             held,
             pass,
             &[],

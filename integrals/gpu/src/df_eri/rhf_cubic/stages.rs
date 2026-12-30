@@ -299,7 +299,7 @@ impl Call<'_> {
         h.stage.home(stage);
         self.eri.cubic_first_order(
             self.dims,
-            (self.basis, self.aux),
+            Bases::new(self.basis, self.aux),
             held,
             [h_scratch, t_scratch],
             ((self.pairs, &h.d[..]), self.c_o, self.density),

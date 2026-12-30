@@ -523,7 +523,7 @@ impl Step<Run> for Probe {
                 let pairs: &[_] = if zero { &[pair] } else { &[] };
                 eri.manager.hessian(
                     &s.dims,
-                    (&s.basis, &s.aux),
+                    Bases::new(&s.basis, &s.aux),
                     held,
                     &mut ResidentScratch::new(scratch, (0, 0)),
                     pairs,
@@ -587,7 +587,7 @@ impl Step<Run> for Probe {
                 };
                 eri.manager.hessian(
                     &s.dims,
-                    (&s.basis, &s.aux),
+                    Bases::new(&s.basis, &s.aux),
                     held,
                     &mut ResidentScratch::new(scratch, (0, 0)),
                     &[pair],
@@ -636,7 +636,7 @@ impl Step<Run> for Probe {
                 let sides = [[side, side]];
                 eri.manager.hessian(
                     &s.dims,
-                    (&s.basis, &s.aux),
+                    Bases::new(&s.basis, &s.aux),
                     held,
                     &mut ResidentScratch::new(scratch, (0, 0)),
                     &[pair],
@@ -1691,7 +1691,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         }
         manager.hessian(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             pairs,
