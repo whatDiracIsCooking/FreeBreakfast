@@ -6,7 +6,9 @@
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use crate::budget::ledger::{Column, Ledger, ScratchPool, UnitClaim, WORKSPACE, locked};
+use crate::budget::ledger::{
+    Column, Ledger, ResidentHeap, Row, ScratchPool, UnitClaim, WORKSPACE, locked,
+};
 use crate::budget::raw::live::peak_bytes;
 use crate::budget::{Resident, bytes};
 
@@ -55,15 +57,6 @@ impl Ledger {
     ///
     /// Steps are in name order, so the text is the same every run.
     #[must_use]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one text, its sections in the order they print, over columns every section shares"
-    )]
-    #[expect(
-        clippy::let_underscore_must_use,
-        clippy::use_debug,
-        reason = "a write to a String cannot fail; a rank's name is its Debug form"
-    )]
     pub fn table(&self) -> String {
         let n = self.gpus();
         let mut columns: Vec<(String, Column)> = Vec::new();
@@ -75,124 +68,218 @@ impl Ledger {
         let rows = locked(&self.rows);
         let units = locked(&self.claims);
         let heaps = locked(&self.heaps);
-        // A claim on memory of the remainder: one of zero-byte units alone
-        // is rows a limit holds, and prints nothing.
-        let on_memory = |u: &&UnitClaim| u.units.iter().any(|x| x.0 > 0);
-        // Each `ViaHost` step's buffers' bytes and the resident ones its
-        // body releases.
-        let mut via: Vec<(&'static str, u64, u64)> = Vec::new();
-        // One whose claims can make nothing resident declares nothing.
-        let can =
-            |step: &str| (units.iter()).any(|u| u.step == step && u.units.iter().any(|x| x.1 > 0));
-        for h in (heaps.iter()).filter(|h| h.resident == Resident::ViaHost && can(h.step)) {
+        let view = Sections {
+            ledger: self,
+            columns,
+            rows: &rows,
+            units: &units,
+            heaps: &heaps,
+        };
+        let via = view.via_host();
+        let sealed = self.sealed();
+        let mut out = view.heading(sealed);
+        view.outputs(&mut out);
+        if sealed {
+            view.scratch(&mut out);
+        }
+        view.totals(&mut out, sealed, &via);
+        view.caps(&mut out, sealed);
+        view.host(&mut out);
+        view.pools(&mut out);
+        if sealed {
+            view.remainders(&mut out);
+            view.via_lines(&mut out, &via);
+            view.direct(&mut out);
+        }
+        view.locks(&mut out);
+        out
+    }
+}
+
+/// A `ViaHost` step's buffers: their bytes, and the resident ones its
+/// body releases.
+struct ViaHost {
+    step: &'static str,
+    declared: u64,
+    given: u64,
+}
+
+/// A claim on memory of the remainder: one of zero-byte units alone is
+/// rows a limit holds, and prints nothing.
+fn on_memory(u: &&UnitClaim) -> bool {
+    u.units.iter().any(|x| x.0 > 0)
+}
+
+/// What every section of the table reads: the ledger, its columns by
+/// heading, and its rows, claims and resident heap buffers, held locked
+/// for the length of one text.
+struct Sections<'a> {
+    ledger: &'a Ledger,
+    columns: Vec<(String, Column)>,
+    rows: &'a [Row],
+    units: &'a [UnitClaim],
+    heaps: &'a [ResidentHeap],
+}
+
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a write to a String cannot fail"
+)]
+impl Sections<'_> {
+    /// One line of the table: `name`, then `cell` of each column.
+    fn line(&self, out: &mut String, name: &str, cell: &dyn Fn(Column) -> String) {
+        let _ = write!(out, "{name:<22}");
+        for (_, column) in &self.columns {
+            let _ = write!(out, "{:>13}", cell(*column));
+        }
+        out.push('\n');
+    }
+
+    /// Where `c` stands among the columns.
+    fn index(&self, c: Column) -> Option<usize> {
+        self.columns.iter().position(|(_, k)| *k == c)
+    }
+
+    /// Whether `step`'s claims can make anything resident: one whose
+    /// claims can make nothing resident declares nothing.
+    fn can(&self, step: &str) -> bool {
+        (self.units.iter()).any(|u| u.step == step && u.units.iter().any(|x| x.1 > 0))
+    }
+
+    /// Each `ViaHost` step's buffers' bytes and the resident ones its body
+    /// releases, in step-name order.
+    fn via_host(&self) -> Vec<ViaHost> {
+        let mut via: Vec<ViaHost> = Vec::new();
+        for h in (self.heaps.iter()).filter(|h| h.resident == Resident::ViaHost && self.can(h.step))
+        {
             let resident: usize = h.ranges.iter().map(ExactSizeIterator::len).sum();
             let (whole, given) = ((h.len * h.size) as u64, (resident * h.size) as u64);
-            match via.iter_mut().find(|v| v.0 == h.step) {
-                Some(v) => (v.1, v.2) = (v.1 + whole, v.2 + given),
-                None => via.push((h.step, whole, given)),
+            match via.iter_mut().find(|v| v.step == h.step) {
+                Some(v) => (v.declared, v.given) = (v.declared + whole, v.given + given),
+                None => via.push(ViaHost {
+                    step: h.step,
+                    declared: whole,
+                    given,
+                }),
             }
         }
-        via.sort_by_key(|v| v.0);
-        let mut steps: Vec<&'static str> = rows.iter().map(|r| r.step).collect();
-        steps.sort_unstable();
-        steps.dedup();
-        let sealed = self.sealed();
-        let state = match (sealed, self.over()) {
+        via.sort_by_key(|v| v.step);
+        via
+    }
+
+    /// The table's state, whether the cards were read, and the columns'
+    /// headings.
+    fn heading(&self, sealed: bool) -> String {
+        let ledger = self.ledger;
+        let state = match (sealed, ledger.over()) {
             (false, _) => "not finished",
             (true, false) => "accepted",
             (true, true) => "REFUSED",
         };
         let mut out = format!("memory budget: {state}\n");
-        out.push_str(if self.backing.reads_cards() {
+        out.push_str(if ledger.backing.reads_cards() {
             "cards: read, each defaulted device cap and solver work buffer from its card\n"
         } else {
             "cards: none read, a defaulted device cap none and a solver work buffer 0\n"
         });
-        let line = |out: &mut String, name: &str, cell: &dyn Fn(Column) -> String| {
-            let _ = write!(out, "{name:<22}");
-            for (_, column) in &columns {
-                let _ = write!(out, "{:>13}", cell(*column));
-            }
-            out.push('\n');
-        };
-        let index = |c: Column| columns.iter().position(|(_, k)| *k == c);
-        line(&mut out, "step", &|c| {
-            index(c).map_or_else(String::new, |i| columns[i].0.clone())
+        self.line(&mut out, "step", &|c| {
+            self.index(c)
+                .map_or_else(String::new, |i| self.columns[i].0.clone())
         });
+        out
+    }
+
+    /// A line per step, in name order, with a cell per column for what its
+    /// `Output`s hold, and their sum.
+    fn outputs(&self, out: &mut String) {
+        let mut steps: Vec<&'static str> = self.rows.iter().map(|r| r.step).collect();
+        steps.sort_unstable();
+        steps.dedup();
         let cell_of = |step: &str, c: Column| {
-            rows.iter()
+            (self.rows.iter())
                 .find(|r| r.step == step && r.column == c)
                 .map(|r| r.bytes)
         };
-        let mut outputs = vec![0u64; columns.len()];
+        let mut outputs = vec![0u64; self.columns.len()];
         for step in &steps {
-            line(&mut out, step, &|c| {
+            self.line(out, step, &|c| {
                 cell_of(step, c).map_or_else(|| "-".to_owned(), bytes)
             });
-            for (i, (_, c)) in columns.iter().enumerate() {
+            for (i, (_, c)) in self.columns.iter().enumerate() {
                 outputs[i] += cell_of(step, *c).unwrap_or(0);
             }
         }
-        line(&mut out, "outputs (sum)", &|c| {
-            bytes(index(c).map_or(0, |i| outputs[i]))
+        self.line(out, "outputs (sum)", &|c| {
+            bytes(self.index(c).map_or(0, |i| outputs[i]))
         });
-        let pool_of = |c: Column| self.pools.get()?.iter().find(|s| s.column == c);
+    }
+
+    /// Each scratch pool's packed peak, beside its plain sum and its lower
+    /// bound, the handle workspace, and the remainder granted where a step
+    /// claimed one, summed over a gpu's claims.
+    fn scratch(&self, out: &mut String) {
+        let units = self.units;
+        let pool_of = |c: Column| self.ledger.pools.get()?.iter().find(|s| s.column == c);
         let pool_cell = |c: Column, f: &dyn Fn(&ScratchPool) -> u64| match pool_of(c) {
             Some(pool) => bytes(f(pool)),
             None => "-".to_owned(),
         };
-        if sealed {
-            line(&mut out, "scratch (packed)", &|c| {
-                pool_cell(c, &|s| s.packed.peak)
-            });
-            line(&mut out, "  plain sum", &|c| {
-                pool_cell(c, &|s| s.packed.sum)
-            });
-            line(&mut out, "  lower bound", &|c| {
-                pool_cell(c, &|s| s.packed.bound)
-            });
-            line(&mut out, "blas workspace", &|c| match c {
-                Column::Device(_) => bytes(WORKSPACE),
+        self.line(out, "scratch (packed)", &|c| {
+            pool_cell(c, &|s| s.packed.peak)
+        });
+        self.line(out, "  plain sum", &|c| pool_cell(c, &|s| s.packed.sum));
+        self.line(out, "  lower bound", &|c| pool_cell(c, &|s| s.packed.bound));
+        self.line(out, "blas workspace", &|c| match c {
+            Column::Device(_) => bytes(WORKSPACE),
+            _ => "-".to_owned(),
+        });
+        if units.iter().any(|u| on_memory(&u)) {
+            self.line(out, "remainder", &|c| match c {
+                Column::Device(gpu) => {
+                    let mut on = (units.iter().filter(on_memory)).filter(|u| u.gpu == gpu);
+                    match on.next() {
+                        Some(first) => bytes(first.bytes() + on.map(UnitClaim::bytes).sum::<u64>()),
+                        None => "-".to_owned(),
+                    }
+                }
                 _ => "-".to_owned(),
             });
-            if units.iter().any(|u| on_memory(&u)) {
-                line(&mut out, "remainder", &|c| match c {
-                    Column::Device(gpu) => {
-                        let mut on = (units.iter().filter(on_memory)).filter(|u| u.gpu == gpu);
-                        match on.next() {
-                            Some(first) => {
-                                bytes(first.bytes() + on.map(UnitClaim::bytes).sum::<u64>())
-                            }
-                            None => "-".to_owned(),
-                        }
-                    }
-                    _ => "-".to_owned(),
-                });
-            }
         }
-        line(&mut out, "total", &|c| {
+    }
+
+    /// The totals, and on a finished plan with `ViaHost` buffers the
+    /// totals once their resident ranges are released.
+    fn totals(&self, out: &mut String, sealed: bool, via: &[ViaHost]) {
+        let ledger = self.ledger;
+        self.line(out, "total", &|c| {
             bytes(match c {
-                Column::Device(gpu) => self.device_total(gpu),
-                Column::Pinned(gpu) => self.pinned_total(gpu),
-                Column::Heap => self.heap_total(),
+                Column::Device(gpu) => ledger.device_total(gpu),
+                Column::Pinned(gpu) => ledger.pinned_total(gpu),
+                Column::Heap => ledger.heap_total(),
             })
         });
         if sealed && !via.is_empty() {
-            let given: u64 = via.iter().map(|v| v.2).sum();
-            line(&mut out, "total, given back", &|c| {
+            let given: u64 = via.iter().map(|v| v.given).sum();
+            self.line(out, "total, given back", &|c| {
                 bytes(match c {
-                    Column::Device(gpu) => self.device_total(gpu),
-                    Column::Pinned(gpu) => self.pinned_total(gpu),
-                    Column::Heap => self.heap_total() - given,
+                    Column::Device(gpu) => ledger.device_total(gpu),
+                    Column::Pinned(gpu) => ledger.pinned_total(gpu),
+                    Column::Heap => ledger.heap_total() - given,
                 })
             });
         }
-        line(&mut out, "cap used", &|c| match c {
-            Column::Device(gpu) => bytes(self.caps.device[gpu].used),
+    }
+
+    /// Each device cap as used and as written, and on a refused plan each
+    /// defaulted cap's reading of its card and the margin taken from it.
+    fn caps(&self, out: &mut String, sealed: bool) {
+        let ledger = self.ledger;
+        self.line(out, "cap used", &|c| match c {
+            Column::Device(gpu) => bytes(ledger.caps.device[gpu].used),
             _ => "-".to_owned(),
         });
-        line(&mut out, "cap as written", &|c| match c {
-            Column::Device(gpu) => self.caps.device[gpu]
+        self.line(out, "cap as written", &|c| match c {
+            Column::Device(gpu) => ledger.caps.device[gpu]
                 .written
                 .map_or_else(|| "default".to_owned(), bytes),
             _ => "-".to_owned(),
@@ -200,26 +287,36 @@ impl Ledger {
         // The reading `Caps::read` kept, never a second one: a refusal on a
         // contended card names the card.
         let read = |gpu: usize| {
-            let cap = &self.caps.device[gpu];
+            let cap = &ledger.caps.device[gpu];
             (cap.reading.filter(|_| cap.written.is_none()))
                 .map(|free| (free, free.saturating_sub(cap.used)))
         };
-        if sealed && self.over() && (0..n).any(|gpu| read(gpu).is_some()) {
-            line(&mut out, "  card free", &|c| match c {
-                Column::Device(gpu) => read(gpu).map_or_else(|| "-".to_owned(), |r| bytes(r.0)),
+        if sealed && ledger.over() && (0..ledger.gpus()).any(|gpu| read(gpu).is_some()) {
+            self.line(out, "  card free", &|c| match c {
+                Column::Device(gpu) => {
+                    read(gpu).map_or_else(|| "-".to_owned(), |(free, _)| bytes(free))
+                }
                 _ => "-".to_owned(),
             });
-            line(&mut out, "  margin taken", &|c| match c {
-                Column::Device(gpu) => read(gpu).map_or_else(|| "-".to_owned(), |r| bytes(r.1)),
+            self.line(out, "  margin taken", &|c| match c {
+                Column::Device(gpu) => {
+                    read(gpu).map_or_else(|| "-".to_owned(), |(_, margin)| bytes(margin))
+                }
                 _ => "-".to_owned(),
             });
         }
+    }
+
+    /// The host total against its cap, and the heap's unbudgeted growth.
+    fn host(&self, out: &mut String) {
+        let ledger = self.ledger;
         let _ = writeln!(
             out,
             "host: heap + pinned {} against {} used ({} as written)",
-            bytes(self.host_total()),
-            bytes(self.caps.host.used),
-            self.caps
+            bytes(ledger.host_total()),
+            bytes(ledger.caps.host.used),
+            ledger
+                .caps
                 .host
                 .written
                 .map_or_else(|| "default".to_owned(), bytes)
@@ -227,143 +324,170 @@ impl Ledger {
         let _ = writeln!(
             out,
             "heap, unbudgeted: {}",
-            self.heap_growth().map_or_else(
+            ledger.heap_growth().map_or_else(
                 || "not measured (no execute yet, or no allocation record)".to_owned(),
                 |g| format!("the last execute's peak growth {}", bytes(g))
             )
         );
-        if let Some(pools) = self.pools.get() {
-            for pool in pools.iter().filter(|s| !s.steps.is_empty()) {
-                // The column's own heading, `device 0` or `pinned 0`.
-                let name = index(pool.column).map_or("", |i| columns[i].0.as_str());
-                let bound: Vec<&str> = pool
-                    .packed
-                    .bound_set
-                    .iter()
-                    .map(|&i| pool.steps[i].0)
-                    .collect();
+    }
+
+    /// Each scratch pool that has a step: its packing, then a line per
+    /// step with its bytes and its offset.
+    fn pools(&self, out: &mut String) {
+        let Some(pools) = self.ledger.pools.get() else {
+            return;
+        };
+        for pool in pools.iter().filter(|s| !s.steps.is_empty()) {
+            // The column's own heading, `device 0` or `pinned 0`.
+            let name = self
+                .index(pool.column)
+                .map_or("", |i| self.columns[i].0.as_str());
+            let bound: Vec<&str> = pool
+                .packed
+                .bound_set
+                .iter()
+                .map(|&i| pool.steps[i].0)
+                .collect();
+            let _ = writeln!(
+                out,
+                "scratch {name}: packed {}, plain sum {}, lower bound {} ({})",
+                bytes(pool.packed.peak),
+                bytes(pool.packed.sum),
+                bytes(pool.packed.bound),
+                bound.join(" + ")
+            );
+            for &(step, size, offset) in &pool.steps {
                 let _ = writeln!(
                     out,
-                    "scratch {name}: packed {}, plain sum {}, lower bound {} ({})",
-                    bytes(pool.packed.peak),
-                    bytes(pool.packed.sum),
-                    bytes(pool.packed.bound),
-                    bound.join(" + ")
+                    "  {step:<20}{:>13} at offset {}",
+                    bytes(size),
+                    bytes(offset)
                 );
-                for &(step, size, offset) in &pool.steps {
-                    let _ = writeln!(
-                        out,
-                        "  {step:<20}{:>13} at offset {}",
-                        bytes(size),
-                        bytes(offset)
-                    );
-                }
             }
         }
-        if sealed {
-            // The claims are kept in gpu and rank order.
-            for u in units.iter().filter(on_memory) {
-                // Equal units are named by their bytes.
-                let unit = if u.units.windows(2).all(|w| w[0].0 == w[1].0) {
-                    format!(" of {} bytes", u.units[0].0)
+    }
+
+    /// A line per claim on memory of a remainder; the claims are kept in
+    /// gpu and rank order.
+    #[expect(clippy::use_debug, reason = "a rank's name is its Debug form")]
+    fn remainders(&self, out: &mut String) {
+        for u in self.units.iter().filter(on_memory) {
+            // Equal units are named by their bytes.
+            let unit = if u.units.windows(2).all(|w| w[0].0 == w[1].0) {
+                format!(" of {} bytes", u.units[0].0)
+            } else {
+                String::new()
+            };
+            let _ = writeln!(
+                out,
+                "remainder device {}: {:?}, {} takes {} of {} units{unit}, {}",
+                u.gpu,
+                u.rank,
+                u.step,
+                u.granted,
+                u.units.len(),
+                bytes(u.bytes())
+            );
+        }
+    }
+
+    /// A line per step with `ViaHost` buffers: its bytes, how many are
+    /// released, and why the rest stream.
+    fn via_lines(&self, out: &mut String, via: &[ViaHost]) {
+        for &ViaHost {
+            step,
+            declared,
+            given,
+        } in via
+        {
+            let why: Vec<String> = (self.units.iter())
+                .filter(|u| u.step == step && u.granted < u.units.len())
+                .map(|u| {
+                    format!(
+                        "device {}'s remainder holds {} of {} units",
+                        u.gpu,
+                        u.granted,
+                        u.units.len()
+                    )
+                })
+                .collect();
+            let _ = writeln!(
+                out,
+                "heap of {step}: {declared} bytes, {}, {}",
+                bytes(declared),
+                if given == declared {
+                    "given back by its body".to_owned()
+                } else if given == 0 {
+                    format!("kept: {}", why.join(", "))
                 } else {
-                    String::new()
+                    format!(
+                        "{given} bytes, {}, given back by its body, the rest kept: {}",
+                        bytes(given),
+                        why.join(", ")
+                    )
+                }
+            );
+        }
+    }
+
+    /// A line per `Direct` buffer: its streamed bytes and its resident
+    /// rows or ranges, in step-name order, a step's own in its declaration
+    /// order.
+    fn direct(&self, out: &mut String) {
+        let units = self.units;
+        let mut direct: Vec<_> = (self.heaps.iter())
+            .filter(|h| h.resident == Resident::Direct)
+            .collect();
+        direct.sort_by_key(|h| h.step);
+        for h in direct {
+            let mine = || units.iter().filter(|u| u.step == h.step);
+            // A buffer whose claims make no element resident prints
+            // nothing, as a whole `Budget::heap` buffer; one with no
+            // claim is a buffer none of whose rows is resident.
+            if mine().next().is_some() && !self.can(h.step) {
+                continue;
+            }
+            let whole = (h.len * h.size) as u64;
+            let resident: usize = h.ranges.iter().map(ExactSizeIterator::len).sum();
+            let streamed = ((h.len - resident) * h.size) as u64;
+            if let [] | [Range { start: 0, .. }] = h.ranges[..] {
+                // Its first rows: a row the elements of every unit
+                // that makes any resident, where they are equal.
+                let mut each =
+                    (mine().flat_map(|u| u.units.iter().map(|x| x.1))).filter(|&e| e > 0);
+                let first = each.next().unwrap_or(1);
+                let row = if first > 0 && each.all(|e| e == first) {
+                    first
+                } else {
+                    1
                 };
                 let _ = writeln!(
                     out,
-                    "remainder device {}: {:?}, {} takes {} of {} units{unit}, {}",
-                    u.gpu,
-                    u.rank,
-                    u.step,
-                    u.granted,
-                    u.units.len(),
-                    bytes(u.bytes())
+                    "heap of {}: {streamed} bytes, {}, held of a slab of {whole}, its first {} \
+                     rows on a device",
+                    h.step,
+                    bytes(streamed),
+                    resident / row
                 );
-            }
-        }
-        if sealed {
-            for (step, declared, given) in via {
-                let why: Vec<String> = (units.iter())
-                    .filter(|u| u.step == step && u.granted < u.units.len())
-                    .map(|u| {
-                        format!(
-                            "device {}'s remainder holds {} of {} units",
-                            u.gpu,
-                            u.granted,
-                            u.units.len()
-                        )
-                    })
-                    .collect();
+            } else {
+                let ranges = (h.ranges.iter())
+                    .map(|r| format!("{}..{}", r.start, r.end))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 let _ = writeln!(
                     out,
-                    "heap of {step}: {declared} bytes, {}, {}",
-                    bytes(declared),
-                    if given == declared {
-                        "given back by its body".to_owned()
-                    } else if given == 0 {
-                        format!("kept: {}", why.join(", "))
-                    } else {
-                        format!(
-                            "{given} bytes, {}, given back by its body, the rest kept: {}",
-                            bytes(given),
-                            why.join(", ")
-                        )
-                    }
+                    "heap of {}: {streamed} bytes, {}, held of a slab of {whole}, its elements \
+                     [{ranges}] on the devices",
+                    h.step,
+                    bytes(streamed),
                 );
             }
         }
-        if sealed {
-            // In step-name order, a step's own in its declaration order.
-            let mut direct: Vec<_> = (heaps.iter())
-                .filter(|h| h.resident == Resident::Direct)
-                .collect();
-            direct.sort_by_key(|h| h.step);
-            for h in direct {
-                let mine = || units.iter().filter(|u| u.step == h.step);
-                // A buffer whose claims make no element resident prints
-                // nothing, as a whole `Budget::heap` buffer; one with no
-                // claim is a buffer none of whose rows is resident.
-                if mine().next().is_some() && !can(h.step) {
-                    continue;
-                }
-                let whole = (h.len * h.size) as u64;
-                let resident: usize = h.ranges.iter().map(ExactSizeIterator::len).sum();
-                let streamed = ((h.len - resident) * h.size) as u64;
-                if let [] | [Range { start: 0, .. }] = h.ranges[..] {
-                    // Its first rows: a row the elements of every unit
-                    // that makes any resident, where they are equal.
-                    let mut each =
-                        (mine().flat_map(|u| u.units.iter().map(|x| x.1))).filter(|&e| e > 0);
-                    let first = each.next().unwrap_or(1);
-                    let row = if first > 0 && each.all(|e| e == first) {
-                        first
-                    } else {
-                        1
-                    };
-                    let _ = writeln!(
-                        out,
-                        "heap of {}: {streamed} bytes, {}, held of a slab of {whole}, its first {} \
-                         rows on a device",
-                        h.step,
-                        bytes(streamed),
-                        resident / row
-                    );
-                } else {
-                    let ranges = (h.ranges.iter())
-                        .map(|r| format!("{}..{}", r.start, r.end))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let _ = writeln!(
-                        out,
-                        "heap of {}: {streamed} bytes, {}, held of a slab of {whole}, its elements \
-                         [{ranges}] on the devices",
-                        h.step,
-                        bytes(streamed),
-                    );
-                }
-            }
-        }
-        let locks = locked(&self.locks);
+    }
+
+    /// The locks the steps declared, each once, in order.
+    fn locks(&self, out: &mut String) {
+        let locks = locked(&self.ledger.locks);
         let mut users: Vec<String> = locks
             .iter()
             .map(|(step, lock)| format!("{step}: {lock:?}"))
@@ -379,6 +503,5 @@ impl Ledger {
                 users.join(", ")
             }
         );
-        out
     }
 }

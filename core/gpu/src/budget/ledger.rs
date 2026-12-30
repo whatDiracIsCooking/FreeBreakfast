@@ -13,7 +13,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, Weak};
 use contracts::{debug_ensures, debug_requires};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Status};
-use fb_core::pack::{self, Packed, Region};
+use fb_core::pack::{self, Packed, Reach, Region};
 pub use handle::Budget;
 
 use crate::budget::buffers::{DeviceBuf, Grant, Resident};
@@ -597,19 +597,49 @@ impl Ledger {
         "a claim granted a unit has every lower rank on its gpu granted whole"
     )]
     #[track_caller]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the grants in rank order over the same totals: each stage starts from what the last one left"
-    )]
-    #[expect(
-        clippy::panic_in_result_fn,
-        reason = "its panics are a broken plan's, a step unnamed or packed past its pool, and no outcome of a run"
-    )]
     pub fn finish(&self, names: &[&'static str], preds: &[Vec<usize>]) -> Status {
+        let reach = self.shared_reach(names, preds);
+        let rows = locked(&self.scratch).clone();
+        let mut pools = Vec::new();
+        for gpu in 0..self.gpus() {
+            for (column, counter) in [
+                (Column::Device(gpu), &self.device[gpu]),
+                (Column::Pinned(gpu), &self.pinned[gpu]),
+            ] {
+                pools.push(self.packed_pool(names, &reach, &rows, column, counter));
+            }
+            self.grant_claims(gpu);
+        }
+        self.charge_streamed();
+        if self.over_host() {
+            self.over.store(true, Ordering::Release);
+        }
+        self.sealed.store(true, Ordering::Release);
+        let refused = self.over();
+        let make = !refused && self.backing.allocates();
+        let workspaces = if make {
+            self.allocate(&mut pools)
+        } else {
+            Vec::new()
+        };
+        self.fill_handles(make);
+        assert!(self.pools.set(pools).is_ok(), "finish ran twice");
+        *locked(&self.workspaces) = workspaces;
+        if refused {
+            return Err(self.refusal());
+        }
+        log::info!("{}", self.table());
+        Ok(())
+    }
+
+    /// The steps' closure over `preds`, the holders of each declared lock
+    /// made to overlap as an ordered pair would.
+    ///
+    /// A lock's holders, a manager's or a GPU's, never run at once: the
+    /// wrapper releases a step's locks only after its step-end sync, so
+    /// their scratch may overlap.
+    fn shared_reach(&self, names: &[&'static str], preds: &[Vec<usize>]) -> Vec<Reach> {
         let mut reach = pack::closure(preds);
-        // A lock's holders, a manager's or a GPU's, never run at once: the
-        // wrapper releases a step's locks only after its step-end sync, so
-        // their scratch may overlap.
         let declared = locked(&self.locks).clone();
         let mut locks: Vec<LockId> = declared.iter().map(|&(_, l)| l).collect();
         locks.sort_unstable();
@@ -620,70 +650,86 @@ impl Ledger {
                 .collect();
             pack::share_lock(&mut reach, &holders);
         }
-        let rows = locked(&self.scratch).clone();
-        let mut pools = Vec::new();
-        for gpu in 0..self.gpus() {
-            for (column, counter) in [
-                (Column::Device(gpu), &self.device[gpu]),
-                (Column::Pinned(gpu), &self.pinned[gpu]),
-            ] {
-                let mut of: Vec<&Row> = rows.iter().filter(|r| r.column == column).collect();
-                // Name order: the table and the offsets are the same
-                // whatever order the steps declared in.
-                of.sort_by_key(|r| r.step);
-                let regions: Vec<Region> = of
+        reach
+    }
+
+    /// `column`'s scratch packed by `reach`, its peak added to `counter`.
+    ///
+    /// # Panics
+    /// If a step outside `names` declared scratch, or if the packer put a
+    /// region past its scratch pool.
+    #[track_caller]
+    fn packed_pool(
+        &self,
+        names: &[&'static str],
+        reach: &[Reach],
+        rows: &[Row],
+        column: Column,
+        counter: &AtomicU64,
+    ) -> ScratchPool {
+        let mut of: Vec<&Row> = rows.iter().filter(|r| r.column == column).collect();
+        // Name order: the table and the offsets are the same
+        // whatever order the steps declared in.
+        of.sort_by_key(|r| r.step);
+        let regions: Vec<Region> = of
+            .iter()
+            .map(|r| Region {
+                step: names
                     .iter()
-                    .map(|r| Region {
-                        step: names
-                            .iter()
-                            .position(|n| *n == r.step)
-                            .unwrap_or_else(|| panic!("step '{}' is not in the plan", r.step)),
-                        name: r.step,
-                        bytes: r.bytes,
-                    })
-                    .collect();
-                let packed = pack::pack(&reach, &regions);
-                // Every region inside its scratch pool, whatever the packer's
-                // quality: a lease's slices rest on it.
-                for (r, &offset) in of.iter().zip(&packed.offsets) {
-                    let end = offset.checked_add(r.bytes);
-                    assert!(
-                        end.is_some_and(|end| end <= packed.peak),
-                        "step '{}' was packed past its pool",
-                        r.step
-                    );
-                }
-                counter.fetch_add(packed.peak, Ordering::AcqRel);
-                pools.push(ScratchPool {
-                    column,
-                    steps: of
-                        .iter()
-                        .zip(&packed.offsets)
-                        .map(|(r, &o)| (r.step, r.bytes, o))
-                        .collect(),
-                    packed,
-                    buf: None,
-                });
-            }
-            let total = self.device[gpu].fetch_add(WORKSPACE, Ordering::AcqRel) + WORKSPACE;
-            if total > self.caps.device[gpu].used {
-                self.over.store(true, Ordering::Release);
-            }
-            // The claims, last: every other charge of the gpu is in
-            // `total`, so the grants are what the cap leaves and cannot
-            // take the gpu over it. They are kept in rank order, and once
-            // one is cut short every later rank is granted nothing.
-            let mut left = self.caps.device[gpu].used.saturating_sub(total);
-            let mut whole = true;
-            for claim in locked(&self.claims).iter_mut().filter(|c| c.gpu == gpu) {
-                claim.granted = if whole { fits(&claim.units, left) } else { 0 };
-                whole = whole && claim.whole();
-                left -= claim.bytes();
-                self.device[gpu].fetch_add(claim.bytes(), Ordering::AcqRel);
-            }
+                    .position(|n| *n == r.step)
+                    .unwrap_or_else(|| panic!("step '{}' is not in the plan", r.step)),
+                name: r.step,
+                bytes: r.bytes,
+            })
+            .collect();
+        let packed = pack::pack(reach, &regions);
+        // Every region inside its scratch pool, whatever the packer's
+        // quality: a lease's slices rest on it.
+        for (r, &offset) in of.iter().zip(&packed.offsets) {
+            let end = offset.checked_add(r.bytes);
+            assert!(
+                end.is_some_and(|end| end <= packed.peak),
+                "step '{}' was packed past its pool",
+                r.step
+            );
         }
-        // A resident heap buffer's ranges, by the grants just made: under
-        // `Direct` it is charged its streamed elements.
+        counter.fetch_add(packed.peak, Ordering::AcqRel);
+        ScratchPool {
+            column,
+            steps: of
+                .iter()
+                .zip(&packed.offsets)
+                .map(|(r, &o)| (r.step, r.bytes, o))
+                .collect(),
+            packed,
+            buf: None,
+        }
+    }
+
+    /// `gpu`'s handle workspace charged, then its claims granted in rank
+    /// order what its device cap leaves.
+    fn grant_claims(&self, gpu: usize) {
+        let total = self.device[gpu].fetch_add(WORKSPACE, Ordering::AcqRel) + WORKSPACE;
+        if total > self.caps.device[gpu].used {
+            self.over.store(true, Ordering::Release);
+        }
+        // The claims, last: every other charge of the gpu is in
+        // `total`, so the grants are what the cap leaves and cannot
+        // take the gpu over it. They are kept in rank order, and once
+        // one is cut short every later rank is granted nothing.
+        let mut left = self.caps.device[gpu].used.saturating_sub(total);
+        let mut whole = true;
+        for claim in locked(&self.claims).iter_mut().filter(|c| c.gpu == gpu) {
+            claim.granted = if whole { fits(&claim.units, left) } else { 0 };
+            whole = whole && claim.whole();
+            left -= claim.bytes();
+            self.device[gpu].fetch_add(claim.bytes(), Ordering::AcqRel);
+        }
+    }
+
+    /// Each resident heap buffer's ranges, by the grants just made, and a
+    /// `Direct` one charged its streamed elements.
+    fn charge_streamed(&self) {
         let streamed: Vec<(&'static str, u64)> = {
             let claims = locked(&self.claims);
             let mut heaps = locked(&self.heaps);
@@ -699,33 +745,36 @@ impl Ledger {
         for (step, bytes) in streamed {
             self.charge(step, Column::Heap, bytes);
         }
-        if self.over_host() {
-            self.over.store(true, Ordering::Release);
-        }
-        self.sealed.store(true, Ordering::Release);
-        let refused = self.over();
+    }
+
+    /// An accepted plan's scratch pools allocated into `pools`, and each
+    /// gpu's handle workspace, none on a host-backed plan.
+    #[track_caller]
+    fn allocate(&self, pools: &mut [ScratchPool]) -> Vec<Option<DeviceBuf<u8>>> {
         let mut workspaces = Vec::new();
-        if !refused && self.backing.allocates() {
-            for pool in &mut pools {
-                if pool.packed.peak > 0 {
-                    let peak = usize::try_from(pool.packed.peak).expect("a pool fits the host");
-                    let (gpu, kind) = pool.column.gpu_kind();
-                    pool.buf = Some(self.take(self.mem(gpu, kind), peak));
-                }
-            }
-            for gpu in 0..self.gpus() {
-                // A host-backed plan has no handle to give a workspace.
-                workspaces.push((self.backing == Backing::Real).then(|| {
-                    let bytes = crate::device::HANDLE_WORKSPACE_BYTES;
-                    let raw = self.take(self.mem(gpu, Kind::Device), bytes);
-                    DeviceBuf::new(Some(raw), bytes)
-                }));
+        for pool in pools {
+            if pool.packed.peak > 0 {
+                let peak = usize::try_from(pool.packed.peak).expect("a pool fits the host");
+                let (gpu, kind) = pool.column.gpu_kind();
+                pool.buf = Some(self.take(self.mem(gpu, kind), peak));
             }
         }
-        // Every claim's and resident heap buffer's handle is filled, its
-        // memory made on an accepted plan that allocates, and only where
-        // the handle is still alive.
-        let make = !refused && self.backing.allocates();
+        for gpu in 0..self.gpus() {
+            // A host-backed plan has no handle to give a workspace.
+            workspaces.push((self.backing == Backing::Real).then(|| {
+                let bytes = crate::device::HANDLE_WORKSPACE_BYTES;
+                let raw = self.take(self.mem(gpu, Kind::Device), bytes);
+                DeviceBuf::new(Some(raw), bytes)
+            }));
+        }
+        workspaces
+    }
+
+    /// Every claim's and resident heap buffer's handle filled, its memory
+    /// made where `make`, an accepted plan that allocates, and only where
+    /// the handle is still alive.
+    #[track_caller]
+    fn fill_handles(&self, make: bool) {
         for claim in locked(&self.claims).iter_mut() {
             let Some(cell) = claim.grant.take().and_then(|g| g.upgrade()) else {
                 continue;
@@ -755,26 +804,24 @@ impl Ledger {
                 self.allocations.fetch_add(1, Ordering::AcqRel);
             }
         }
-        assert!(self.pools.set(pools).is_ok(), "finish ran twice");
-        *locked(&self.workspaces) = workspaces;
-        if refused {
-            // The caps that refused it, by name: a caller tells the host's
-            // from a device's ([`Ledger::over_host`]), a reader too.
-            let mut over: Vec<String> = (0..self.gpus())
-                .filter(|&c| self.device_total(c) > self.caps.device[c].used)
-                .map(|c| format!("gpu {c}'s device cap"))
-                .collect();
-            if self.over_host() {
-                over.push("the host cap".to_owned());
-            }
-            return Err(Error::allocation(format!(
-                "the plan is over its memory budget, past {}; nothing was run\n{}",
-                over.join(" and "),
-                self.table()
-            )));
+    }
+
+    /// A refused plan's error: the caps that refused it, by name, so a
+    /// caller tells the host's from a device's ([`Ledger::over_host`]), a
+    /// reader too, and the whole table.
+    fn refusal(&self) -> Error {
+        let mut over: Vec<String> = (0..self.gpus())
+            .filter(|&c| self.device_total(c) > self.caps.device[c].used)
+            .map(|c| format!("gpu {c}'s device cap"))
+            .collect();
+        if self.over_host() {
+            over.push("the host cap".to_owned());
         }
-        log::info!("{}", self.table());
-        Ok(())
+        Error::allocation(format!(
+            "the plan is over its memory budget, past {}; nothing was run\n{}",
+            over.join(" and "),
+            self.table()
+        ))
     }
 
     /// Every step's scratch region, after finish: by gpu, kind and

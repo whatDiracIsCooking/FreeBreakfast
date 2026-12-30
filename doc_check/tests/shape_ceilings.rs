@@ -57,7 +57,7 @@ cc/gpu code 11 37 0 208
 cc/gpu tests 12 2 0 31
 ci/gpu code 4 25 3 125
 ci/gpu tests 3 3 1 55
-core/gpu code 2 13 1 16
+core/gpu code 0 12 1 10
 core/gpu tests 0 0 0 1
 core/host code 0 0 0 2
 core/host tests 0 0 0 1
