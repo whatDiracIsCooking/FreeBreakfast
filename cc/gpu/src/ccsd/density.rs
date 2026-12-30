@@ -24,15 +24,18 @@ mod ops;
 mod run;
 mod tangent;
 
+pub use batches::{FirstOrder, Sources};
 use contracts::debug_requires;
 pub use cut::{Gpu0, OnGpu, Phases, Tenants, Work, layout_of, lens};
 use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::{chunk_ranges, lower_index, triangle_len};
 use fb_core::{fits_i32, lt};
 use fb_core_gpu::budget::widest_in;
+pub use fock::FockSources;
+pub use ladder::{LadderSources, LadderTerm};
+pub use lambda::TangentInT;
 use ops::Span;
-pub(crate) use ops::{Pinned, Share};
-pub use run::{densities, finish};
+pub use run::{Inputs, Outputs, densities, finish};
 pub(crate) use tangent::TangentSources;
 
 /// The closed-shell DF-CCSD gradient's density phase, cut from the device

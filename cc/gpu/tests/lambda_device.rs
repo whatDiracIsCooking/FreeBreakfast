@@ -47,6 +47,7 @@ mod common;
 use std::collections::HashMap;
 
 use common::whole;
+use fb_cc::ccsd::density::{LadderSources, Sources};
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::lambda::{LambdaPhase, Operands};
 use fb_cc::ccsd::residual::ResidualPhase;
@@ -1079,14 +1080,18 @@ fn lambda_one(
         work,
         |(k, h, a, ring, mut scratch, staging, landing, mut tasks)| {
             let ends = phase.run_ladder_share(
-                (k, gpus),
-                h,
-                ring,
-                staging,
-                landing,
-                b_vv,
-                &a[1],
-                &a[3],
+                Share {
+                    k,
+                    n_gpus: gpus,
+                    gpu: h,
+                    ring,
+                },
+                Pinned { staging, landing },
+                LadderSources {
+                    b_vv,
+                    t2: whole(&a[1]),
+                    l2: whole(&a[3]),
+                },
                 &mut scratch,
                 &mut tasks,
             )?;
@@ -1114,18 +1119,22 @@ fn lambda_one(
         work,
         |(k, h, a, ring, mut scratch, staging, landing, mut tasks)| {
             let ends = phase.run_lambda_share(
-                (k, gpus),
-                h,
-                ring,
-                staging,
-                landing,
-                store,
-                lad,
+                Share {
+                    k,
+                    n_gpus: gpus,
+                    gpu: h,
+                    ring,
+                },
+                Pinned { staging, landing },
+                Sources {
+                    store,
+                    lad,
+                    t1: whole(&a[0]),
+                    t2: whole(&a[1]),
+                    l1: whole(&a[2]),
+                    l2: whole(&a[3]),
+                },
                 hm,
-                &a[0],
-                &a[1],
-                &a[2],
-                &a[3],
                 &mut scratch,
                 &mut tasks,
             )?;

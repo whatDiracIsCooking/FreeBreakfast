@@ -38,8 +38,10 @@
 
 mod common;
 
-use fb_cc::ccsd::density::{self, DensityPhase, Gpu0, OnGpu};
+use common::whole;
+use fb_cc::ccsd::density::{self, DensityPhase, FockSources, Gpu0, LadderSources, OnGpu, Sources};
 use fb_cc::ccsd::iteration::Cut;
+use fb_cc::ccsd::{Carved, Gpus, Pinned, Share, Vector};
 use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::max_abs;
 use fb_core::testing::{Seeded, assert_within, max_abs_diff};
@@ -479,14 +481,18 @@ impl Cards<'_> {
             work,
             |(k, held, ring, amps, (mut scratch, staging, landing), mut tasks)| {
                 let ends = phase.run_ladder_share(
-                    (k, gpus),
-                    held,
-                    ring,
-                    staging,
-                    landing,
-                    &b_vv,
-                    &amps[1],
-                    &amps[3],
+                    Share {
+                        k,
+                        n_gpus: gpus,
+                        gpu: held,
+                        ring,
+                    },
+                    Pinned { staging, landing },
+                    LadderSources {
+                        b_vv: &b_vv,
+                        t2: whole(&amps[1]),
+                        l2: whole(&amps[3]),
+                    },
                     &mut scratch,
                     &mut tasks,
                 )?;
@@ -512,17 +518,21 @@ impl Cards<'_> {
             work,
             |(k, held, ring, amps, (mut scratch, staging, landing), d, mut tasks)| {
                 let ends = phase.run_share(
-                    (k, gpus),
-                    held,
-                    ring,
-                    staging,
-                    landing,
-                    store,
-                    &lad,
-                    &amps[0],
-                    &amps[1],
-                    &amps[2],
-                    &amps[3],
+                    Share {
+                        k,
+                        n_gpus: gpus,
+                        gpu: held,
+                        ring,
+                    },
+                    Pinned { staging, landing },
+                    Sources {
+                        store,
+                        lad: &lad,
+                        t1: whole(&amps[0]),
+                        t2: whole(&amps[1]),
+                        l1: whole(&amps[2]),
+                        l2: whole(&amps[3]),
+                    },
                     &mut scratch,
                     d,
                     &mut tasks,
@@ -546,15 +556,19 @@ impl Cards<'_> {
             work,
             |(k, held, ring, (mut scratch, staging, landing), mut tasks)| {
                 let ends = phase.run_fock_share(
-                    (k, gpus),
-                    held,
-                    ring,
-                    staging,
-                    landing,
-                    store,
-                    h,
-                    &d,
-                    &g3,
+                    Share {
+                        k,
+                        n_gpus: gpus,
+                        gpu: held,
+                        ring,
+                    },
+                    Pinned { staging, landing },
+                    FockSources {
+                        store,
+                        h,
+                        d: &d,
+                        g3: &g3,
+                    },
                     &mut scratch,
                     &mut tasks,
                 )?;
@@ -902,13 +916,25 @@ fn correction_ao(c: &[f64], d: &[f64], n: usize, n_occ: usize) -> Vec<f64> {
     out
 }
 
+/// `tr D` of the `n × n` D within the trace's bar of `n_occ` doubly occupied
+/// orbitals' electrons.
+fn assert_trace(name: &str, d: &[f64], n: usize, n_occ: usize) {
+    const TRACE: f64 = 1e-10;
+    let trace: f64 = (0..n).map(|p| d[p * (n + 1)]).sum();
+    let electrons = 2.0 * n_occ as f64;
+    println!(
+        "{name}: tr D = {trace:.12}, {:.1e} from {electrons}",
+        trace - electrons
+    );
+    assert!((trace - electrons).abs() <= TRACE, "{name}: tr D {trace}");
+}
+
 /// The case `name` over the CCSD row `row`: the densities on one GPU at
 /// the `ccsd_density` step's widest default cut, D against PySCF's, the
 /// identity, the asymmetries and the trace at the module head's bars.
 fn check(name: &str, row: &str) {
     const BAR: f64 = 1e-8;
     const IDENTITY: f64 = 1e-9;
-    const TRACE: f64 = 1e-10;
     let energy = common::ccsd_case(name);
     let common::Multipliers {
         l1,
@@ -954,18 +980,38 @@ fn check(name: &str, row: &str) {
     let mut zero = Gpu0::carve(&lease, t);
     let ring = ForkStream::new(0);
     let e_el = density::densities(
-        (&cut, &phases),
-        (&mut [&mut *gpu], &[&ring]),
-        (&mut on, &mut zero),
+        &cut,
+        &phases,
+        Gpus {
+            guards: &mut [&mut *gpu],
+            rings: &[&ring],
+        },
+        Carved {
+            on: &mut on,
+            zero: &mut zero,
+        },
         &mut work,
-        [&store[0], &store[1], &store[2]],
-        (&core_dev, &c_dev),
-        (&t1, &t2),
-        (&l1, &l2),
-        (&mut d, &mut g3, &mut fg),
+        density::Inputs {
+            store: [&store[0], &store[1], &store[2]],
+            core_h: &core_dev,
+            c_mo: &c_dev,
+            t: Vector {
+                singles: &t1,
+                doubles: &t2,
+            },
+            l: Vector {
+                singles: &l1,
+                doubles: &l2,
+            },
+        },
+        density::Outputs {
+            d: &mut d,
+            g3: &mut g3,
+            fg: &mut fg,
+        },
     )
     .expect("the densities run");
-    let (occupied, virtual_) = density::finish(&cut, &eps, &fg, (&mut rhs, &mut x));
+    let (occupied, virtual_) = density::finish(&cut, &eps, &fg, &mut rhs, &mut x);
 
     let case = common::ccsd_gradient_case(name);
     let n = case["nao"].as_u64().unwrap() as usize;
@@ -987,13 +1033,7 @@ fn check(name: &str, row: &str) {
         occupied <= BAR && virtual_ <= BAR,
         "{name}: F^g - F^gT {occupied:e}, {virtual_:e}"
     );
-    let trace: f64 = (0..n).map(|p| d[p * (n + 1)]).sum();
-    let electrons = 2.0 * n_occ as f64;
-    println!(
-        "{name}: tr D = {trace:.12}, {:.1e} from {electrons}",
-        trace - electrons
-    );
-    assert!((trace - electrons).abs() <= TRACE, "{name}: tr D {trace}");
+    assert_trace(name, &d, n, n_occ);
 }
 
 /// Water in cc-pVDZ, oxygen's 1s frozen.

@@ -5,6 +5,7 @@
 //! `ccsd_density.json`'s record and its read.
 
 use fb_cc::ccsd::density::{self, Gpu0, OnGpu, layout_of};
+use fb_cc::ccsd::{Carved, Gpus, Vector};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::ForkStream;
@@ -113,18 +114,34 @@ pub(super) fn densities(
         d, g3, fg, work, ..
     } = out;
     let energy = density::densities(
-        (&cut, &p),
-        (&mut held.all_gpus(), &rings),
-        (&mut on, &mut zero),
+        &cut,
+        &p,
+        Gpus {
+            guards: &mut held.all_gpus(),
+            rings: &rings,
+        },
+        Carved {
+            on: &mut on,
+            zero: &mut zero,
+        },
         work,
-        [store.oo(), store.vo(), store.vv()],
-        (core.h(), scf.c_device()),
-        (ccsd.t1(), ccsd.t2()),
-        (lambda.l1(), lambda.l2()),
-        (d, g3, fg),
+        density::Inputs {
+            store: [store.oo(), store.vo(), store.vv()],
+            core_h: core.h(),
+            c_mo: scf.c_device(),
+            t: Vector {
+                singles: ccsd.t1(),
+                doubles: ccsd.t2(),
+            },
+            l: Vector {
+                singles: lambda.l1(),
+                doubles: lambda.l2(),
+            },
+        },
+        density::Outputs { d, g3, fg },
     )?;
     out.energy = energy;
     out.identity = energy + view.shared().e_nuc - ccsd.energy();
-    out.asymmetry = density::finish(&cut, scf.epsilon(), &out.fg, (&mut out.rhs, &mut out.x));
+    out.asymmetry = density::finish(&cut, scf.epsilon(), &out.fg, &mut out.rhs, &mut out.x);
     Ok(())
 }

@@ -35,6 +35,7 @@ use fb_cc::ccsd::density::{self, Gpu0, OnGpu};
 use fb_cc::ccsd::hessian::store::{self, Phases};
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::relaxation::separable;
+use fb_cc::ccsd::{Carved, Gpus, Vector};
 use fb_core::testing::fd::extrapolated;
 use fb_core::testing::{Seeded, relative_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout};
@@ -239,15 +240,35 @@ fn reference(
     let ring = ForkStream::new(0);
     let store = packed(dims, b);
     density::densities(
-        (&cut, &phases),
-        (&mut [&mut *gpu], &[&ring]),
-        (&mut on, &mut zero),
+        &cut,
+        &phases,
+        Gpus {
+            guards: &mut [&mut *gpu],
+            rings: &[&ring],
+        },
+        Carved {
+            on: &mut on,
+            zero: &mut zero,
+        },
         &mut work,
-        [&store[0], &store[1], &store[2]],
-        (&core_h, &c_mo),
-        (t1, t2),
-        (l1, l2),
-        (&mut d, &mut g3, &mut fg),
+        density::Inputs {
+            store: [&store[0], &store[1], &store[2]],
+            core_h: &core_h,
+            c_mo: &c_mo,
+            t: Vector {
+                singles: t1,
+                doubles: t2,
+            },
+            l: Vector {
+                singles: l1,
+                doubles: l2,
+            },
+        },
+        density::Outputs {
+            d: &mut d,
+            g3: &mut g3,
+            fg: &mut fg,
+        },
     )
     .unwrap();
     (d.to_vec(), g3.to_vec())

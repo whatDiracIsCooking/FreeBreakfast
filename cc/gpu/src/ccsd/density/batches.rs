@@ -12,8 +12,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::triangle_len;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, Ring,
-    part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, Ring, part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 use fb_recipes::einsum::Block;
@@ -24,7 +23,8 @@ use super::lists::{
     BLOCKS, BT, Commutator, FB, G, H, IN, JQ, OB, OS, PQ, SLOTS, U, V, VB, WB, XB, XM, YB, YM, Z,
     ZB,
 };
-use super::ops::{At, Op, Pinned, Run, Share, download, exec, slot};
+use super::ops::{At, Op, Run, download, exec, slot};
+use crate::ccsd::{Pinned, Share};
 
 /// What [`DensityPhase::densities`] makes of each batch: its rows of Γ3;
 /// its share of g1, h's term on the first batch; or its share of g1's
@@ -38,24 +38,61 @@ pub(super) enum Batch<'a> {
     Tangent(FirstOrder<'a>),
 }
 
-/// The first-order inputs of g1's tangent in the integrals: the dressed
-/// rows `rows`, the ladder's part `lad_x` and the dressed core Hamiltonian
-/// `h_x`.
+/// The first-order inputs of g1's tangent in the integrals, on the host.
 #[derive(Clone, Copy)]
-pub(super) struct FirstOrder<'a> {
-    pub(super) rows: &'a [f64],
-    pub(super) lad_x: &'a [f64],
-    pub(super) h_x: &'a [f64],
+pub struct FirstOrder<'a> {
+    /// The first-order dressed rows `B̃ˣ`, in Γ3's layout
+    /// ([`deal_batches`](DensityPhase::deal_batches)).
+    pub rows: &'a [f64],
+    /// The ladder's part at `B̃ˣ_vv`, in the ladder's part's layout.
+    pub lad_x: &'a [f64],
+    /// The first-order dressed core Hamiltonian 𝒯(h)ˣ, `n_mo × n_mo`
+    /// row-major.
+    pub h_x: &'a [f64],
 }
 
-/// What a share of the densities reads: the MO store's three blocks and
-/// the ladder's part on the host, what each batch makes, and `t1`, `t2`,
-/// `λ1` and `λ2` on the device.
-pub(super) struct Sources<'a> {
+/// What a share of the densities reads: the MO store and the ladder's part
+/// on the host, the amplitudes and the multipliers on the device.
+#[derive(Clone, Copy)]
+pub struct Sources<'a> {
+    /// The MO store's three blocks, every occupied orbital's, in aux rows:
+    /// `(ij|Q)` the occupied triangle `i ≥ j` at `i (i + 1) / 2 + j`,
+    /// `(ai|Q)` `n_vir × n_occ` column-major, `(ab|Q)` the virtual triangle
+    /// (`docs/memory.md`, "The MO store").
+    pub store: [&'a [f64]; 3],
+    /// The ladder's part, as
+    /// [`run_ladder_share`](DensityPhase::run_ladder_share) left it.
+    pub lad: &'a [f64],
+    /// `t1`, `n_act × n_vir` row-major.
+    pub t1: Part<'a, f64>,
+    /// `t2`, `n_act × n_act × n_vir × n_vir` row-major, with the pair
+    /// symmetry.
+    pub t2: Part<'a, f64>,
+    /// λ1, in `t1`'s layout.
+    pub l1: Part<'a, f64>,
+    /// λ2, in `t2`'s layout, with the pair symmetry.
+    pub l2: Part<'a, f64>,
+}
+
+/// What [`DensityPhase::densities`] reads: a share's [`Sources`], the
+/// amplitude inputs in the lists' order, and what each batch makes.
+pub(super) struct Batched<'a> {
     pub(super) store: [&'a [f64]; 3],
     pub(super) lad: &'a [f64],
     pub(super) batch: Batch<'a>,
     pub(super) amplitudes: [Part<'a, f64>; 4],
+}
+
+impl<'a> Batched<'a> {
+    /// `from` with what each batch makes.
+    pub(super) fn of(from: Sources<'a>, batch: Batch<'a>) -> Self {
+        Self {
+            store: from.store,
+            lad: from.lad,
+            batch,
+            amplitudes: [from.t1, from.t2, from.l1, from.l2],
+        }
+    }
 }
 
 /// A batch of a share: its place in the family's order, its first aux row
@@ -86,42 +123,36 @@ impl DensityPhase {
         Self::deal_by(n, g3, self.batches().map(|(_, nr)| nr * row))
     }
 
-    /// Enqueue one GPU's share of the densities on `gpu`'s stream and bring
-    /// its rows of Γ3 down, and D where asked: `share` is `(k, n)`, GPU `k`
-    /// of `n`, its tasks the batches `p ≡ k (mod n)`, and `tasks` their
-    /// host ends as [`deal_batches`](DensityPhase::deal_batches) cut them.
+    /// Enqueue `share` of the densities on its GPU's stream and bring its
+    /// rows of Γ3 down, and D where asked.
+    ///
+    /// Its tasks are the batches `p ≡ share.k (mod share.n_gpus)`, and
+    /// `tasks` their host ends as
+    /// [`deal_batches`](DensityPhase::deal_batches) cut them.
     /// The intermediates are formed once, first, when the share has a task
     /// or `d` is given; D, `n_mo × n_mo` row-major, then goes into `d`.
     ///
-    /// `store` is the MO store's three blocks on the host
-    /// (`docs/memory.md`, "The MO store"), every occupied orbital's, in aux
-    /// rows: `(ij|Q)` the occupied triangle `i ≥ j` at `i (i + 1) / 2 + j`,
-    /// `(ai|Q)` `n_vir × n_occ` column-major, `(ab|Q)` the virtual triangle.
-    /// `lad` is the ladder's part as
-    /// [`run_ladder_share`](DensityPhase::run_ladder_share) left it, read by
-    /// every GPU. `t1` and `l1` are `t1` and λ1, `n_act × n_vir`, and `t2`
-    /// and `l2` `t2` and λ2, `n_act × n_act × n_vir × n_vir`, row-major on
-    /// the device, `t2` and λ2 with the pair symmetry. The buffers are as
+    /// `from.lad` is read by every GPU. The buffers are as
     /// [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
     ///
     /// # Errors
     /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(store[0].len(), self.n_aux * triangle_len(self.n_occ()))
-            && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
-            && eq!(store[2].len(), self.n_aux * triangle_len(self.n_vir)),
+        eq!(from.store[0].len(), self.n_aux * triangle_len(self.n_occ()))
+            && eq!(from.store[1].len(), self.n_aux * self.n_vir * self.n_occ())
+            && eq!(from.store[2].len(), self.n_aux * triangle_len(self.n_vir)),
         "the MO store's three blocks, every occupied orbital's"
     )]
     #[debug_requires(
-        eq!(lad.len(), self.n_aux * self.n_vir * self.n_vir),
+        eq!(from.lad.len(), self.n_aux * self.n_vir * self.n_vir),
         "lad is n_vir × n_vir × n_aux"
     )]
     #[debug_requires(
-        eq!(t1.len(), self.n_act * self.n_vir)
-            && eq!(l1.len(), t1.len())
-            && eq!(t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
-            && eq!(l2.len(), t2.len()),
+        eq!(from.t1.len(), self.n_act * self.n_vir)
+            && eq!(from.l1.len(), from.t1.len())
+            && eq!(from.t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
+            && eq!(from.l2.len(), from.t2.len()),
         "t1 and λ1 are n_act × n_vir, t2 and λ2 n_act × n_act × n_vir × n_vir"
     )]
     #[debug_requires(
@@ -130,27 +161,15 @@ impl DensityPhase {
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
-        store: [&[f64]; 3],
-        lad: &[f64],
-        t1: &impl DeviceSlice<f64>,
-        t2: &impl DeviceSlice<f64>,
-        l1: &impl DeviceSlice<f64>,
-        l2: &impl DeviceSlice<f64>,
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        from: Sources<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         d: Option<&mut [f64]>,
         tasks: &mut [&mut [f64]],
@@ -159,25 +178,8 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let amplitudes = [
-            part(t1, 0, t1.len()),
-            part(t2, 0, t2.len()),
-            part(l1, 0, l1.len()),
-            part(l2, 0, l2.len()),
-        ];
-        let share = Share {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
-        };
-        let from = Sources {
-            store,
-            lad,
-            batch: Batch::Gamma,
-            amplitudes,
-        };
-        self.densities(share, Pinned { staging, landing }, from, scratch, d, tasks)
+        let from = Batched::of(from, Batch::Gamma);
+        self.densities(share, pinned, from, scratch, d, tasks)
     }
 
     /// [`run_share`](DensityPhase::run_share)'s body, and by `from.batch`
@@ -188,7 +190,7 @@ impl DensityPhase {
         &self,
         share: Share<'_>,
         pinned: Pinned<S, L>,
-        from: Sources<'_>,
+        from: Batched<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         d: Option<&mut [f64]>,
         tasks: &mut [&mut [f64]],
@@ -315,7 +317,7 @@ impl DensityPhase {
         &self,
         run: &mut Run<'_, 's, '_>,
         staging: Ring<'s, S>,
-        from: &Sources<'_>,
+        from: &Batched<'_>,
         task: Task,
     ) -> Result<Ring<'s, S>>
     where

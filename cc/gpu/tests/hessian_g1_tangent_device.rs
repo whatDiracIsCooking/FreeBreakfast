@@ -39,7 +39,9 @@
 
 mod common;
 
-use fb_cc::ccsd::density::DensityPhase;
+use common::whole;
+use fb_cc::ccsd::density::{DensityPhase, Sources, TangentInT};
+use fb_cc::ccsd::{Pinned, Share};
 use fb_core::dense::matmul;
 use fb_core::primitives::max_abs;
 use fb_core::testing::Seeded;
@@ -312,34 +314,48 @@ fn g1_run(
         landing.fill(f64::NAN);
         let ends = if tangent {
             phase.run_lambda_t_share(
-                (k, n),
-                gpu,
-                &ring,
-                staging,
-                landing,
-                store,
-                (&lad, &lad_x),
-                &c.h,
-                (&t1, &t2),
-                (&l1, &l2),
-                (&t1x, &t2x),
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring: &ring,
+                },
+                Pinned { staging, landing },
+                Sources {
+                    store,
+                    lad: &lad,
+                    t1: whole(&t1),
+                    t2: whole(&t2),
+                    l1: whole(&l1),
+                    l2: whole(&l2),
+                },
+                TangentInT {
+                    h: &c.h,
+                    lad_x: &lad_x,
+                    t1x: whole(&t1x),
+                    t2x: whole(&t2x),
+                },
                 &mut scratch,
                 tasks,
             )
         } else {
             phase.run_lambda_share(
-                (k, n),
-                gpu,
-                &ring,
-                staging,
-                landing,
-                store,
-                &lad,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring: &ring,
+                },
+                Pinned { staging, landing },
+                Sources {
+                    store,
+                    lad: &lad,
+                    t1: whole(&t1),
+                    t2: whole(&t2),
+                    l1: whole(&l1),
+                    l2: whole(&l2),
+                },
                 &c.h,
-                &t1,
-                &t2,
-                &l1,
-                &l2,
                 &mut scratch,
                 tasks,
             )

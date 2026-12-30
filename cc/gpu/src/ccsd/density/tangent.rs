@@ -18,7 +18,8 @@ use fb_recipes::identity;
 use super::DensityPhase;
 use super::batches::Task;
 use super::lists::{BLOCKS, BT, Commutator, G, H, IN, SLOTS, XM, Z};
-use super::ops::{At, Op, Pinned, Run, Share, download, exec, scratch_len, slot};
+use super::ops::{At, Op, Run, download, exec, scratch_len, slot};
+use crate::ccsd::{Pinned, Share};
 
 /// Slot `s`'s twin, its tangent, is slot `s + TWIN`; the contractions'
 /// scratch is slot `2 TWIN`.

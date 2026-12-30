@@ -49,22 +49,6 @@ pub(super) struct Span {
     pub(super) count: usize,
 }
 
-/// One GPU's share of a family: GPU `k` of `n_gpus`, its guard and its
-/// ring stream.
-#[derive(Clone, Copy)]
-pub(crate) struct Share<'a> {
-    pub(crate) k: usize,
-    pub(crate) n_gpus: usize,
-    pub(crate) gpu: &'a GpuResources,
-    pub(crate) ring: &'a ForkStream,
-}
-
-/// The two pinned buffers a share runs through and hands back.
-pub(crate) struct Pinned<S, L> {
-    pub(crate) staging: S,
-    pub(crate) landing: L,
-}
-
 /// Where a share's lists are enqueued: the GPU and its ring stream, the
 /// slots carved from its scratch and the amplitude inputs.
 pub(super) struct Run<'a, 's, 'p> {

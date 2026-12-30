@@ -11,14 +11,27 @@ use contracts::debug_requires;
 use fb_core::error_handling::Result;
 use fb_core::primitives::triangle_len;
 use fb_core::{eq, le, lt};
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, part,
-};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part};
 
 use super::DensityPhase;
-use super::batches::{Batch, FirstOrder, Sources};
-use super::ops::{Pinned, Share};
+use super::batches::{Batch, Batched, FirstOrder, Sources};
 use super::tangent::TangentSources;
+use crate::ccsd::{Pinned, Share};
+
+/// What g1's tangent in t reads beside a share's [`Sources`].
+#[derive(Clone, Copy)]
+pub struct TangentInT<'a> {
+    /// The core Hamiltonian in the orbitals, `n_mo × n_mo` row-major on the
+    /// host.
+    pub h: &'a [f64],
+    /// The ladder's part's tangent on the host, in the ladder's part's
+    /// layout.
+    pub lad_x: &'a [f64],
+    /// `t1ˣ` on the device, in t1's layout.
+    pub t1x: Part<'a, f64>,
+    /// `t2ˣ` on the device, in t2's layout, with the pair symmetry.
+    pub t2x: Part<'a, f64>,
+}
 
 impl DensityPhase {
     /// The host ends of Λ1's shares, dealt over `n` GPUs: element `k` is
@@ -58,42 +71,30 @@ impl DensityPhase {
     ///
     /// # Errors
     /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(h.len(), self.n_mo() * self.n_mo()) && eq!(lad.len(), self.n_aux * self.n_vir * self.n_vir),
+        eq!(h.len(), self.n_mo() * self.n_mo()) && eq!(from.lad.len(), self.n_aux * self.n_vir * self.n_vir),
         "h is n_mo × n_mo, lad n_vir × n_vir × n_aux"
     )]
     #[debug_requires(
-        eq!(t1.len(), self.n_act * self.n_vir)
-            && eq!(l1.len(), t1.len())
-            && eq!(t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
-            && eq!(l2.len(), t2.len()),
+        eq!(from.t1.len(), self.n_act * self.n_vir)
+            && eq!(from.l1.len(), from.t1.len())
+            && eq!(from.t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
+            && eq!(from.l2.len(), from.t2.len()),
         "t1 and λ1 are n_act × n_vir, t2 and λ2 n_act × n_act × n_vir × n_vir"
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_lambda_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
-        store: [&[f64]; 3],
-        lad: &[f64],
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        from: Sources<'_>,
         h: &[f64],
-        t1: &impl DeviceSlice<f64>,
-        t2: &impl DeviceSlice<f64>,
-        l1: &impl DeviceSlice<f64>,
-        l2: &impl DeviceSlice<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
     ) -> Result<(S, L)>
@@ -101,32 +102,8 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let amplitudes = [
-            part(t1, 0, t1.len()),
-            part(t2, 0, t2.len()),
-            part(l1, 0, l1.len()),
-            part(l2, 0, l2.len()),
-        ];
-        let share = Share {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
-        };
-        let from = Sources {
-            store,
-            lad,
-            batch: Batch::Lambda(h),
-            amplitudes,
-        };
-        self.densities(
-            share,
-            Pinned { staging, landing },
-            from,
-            scratch,
-            None,
-            tasks,
-        )
+        let from = Batched::of(from, Batch::Lambda(h));
+        self.densities(share, pinned, from, scratch, None, tasks)
     }
 
     /// Enqueue one GPU's share of g1's tangent in its integrals at fixed t
@@ -147,65 +124,51 @@ impl DensityPhase {
     /// [`gather_lambda`](DensityPhase::gather_lambda) adds the shares, as
     /// g1's.
     ///
-    /// `first` is the first-order dressed rows `B̃ˣ`, in Γ3's layout
-    /// ([`deal_batches`](DensityPhase::deal_batches)), along t1ˣ the
-    /// commutator's `𝒯(Bˣ) + [B̃, x(t1ˣ)]`; their ov block is the undressed
-    /// `Bˣ_ov`, which the dressing leaves. `lad_x` is the ladder's part at
-    /// `B̃ˣ_vv`, in `lad`'s layout
-    /// ([`run_ladder_x_share`](DensityPhase::run_ladder_x_share) without
-    /// its tangent); `h_x` is 𝒯(h)ˣ, `n_mo × n_mo` row-major. The rest are
+    /// `first.rows` are along t1ˣ the commutator's `𝒯(Bˣ) + [B̃, x(t1ˣ)]`;
+    /// their ov block is the undressed `Bˣ_ov`, which the dressing leaves.
+    /// `first.lad_x` is
+    /// [`run_ladder_x_share`](DensityPhase::run_ladder_x_share)'s without
+    /// its tangent. The rest are
     /// [`run_lambda_share`](DensityPhase::run_lambda_share)'s, at t.
     ///
     /// # Errors
     /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(store[0].len(), self.n_aux * triangle_len(self.n_occ()))
-            && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
-            && eq!(store[2].len(), self.n_aux * triangle_len(self.n_vir)),
+        eq!(from.store[0].len(), self.n_aux * triangle_len(self.n_occ()))
+            && eq!(from.store[1].len(), self.n_aux * self.n_vir * self.n_occ())
+            && eq!(from.store[2].len(), self.n_aux * triangle_len(self.n_vir)),
         "the MO store's three blocks, every occupied orbital's"
     )]
     #[debug_requires(
-        eq!(first.len(), self.n_aux * self.n_mo() * self.n_mo())
-            && eq!(h_x.len(), self.n_mo() * self.n_mo()),
+        eq!(first.rows.len(), self.n_aux * self.n_mo() * self.n_mo())
+            && eq!(first.h_x.len(), self.n_mo() * self.n_mo()),
         "B̃ˣ is n_aux × n_mo × n_mo, 𝒯(h)ˣ n_mo × n_mo"
     )]
     #[debug_requires(
-        eq!(lad.0.len(), self.n_aux * self.n_vir * self.n_vir) && eq!(lad.1.len(), lad.0.len()),
+        eq!(from.lad.len(), self.n_aux * self.n_vir * self.n_vir)
+            && eq!(first.lad_x.len(), from.lad.len()),
         "lad and lad_x are n_vir × n_vir × n_aux"
     )]
     #[debug_requires(
-        eq!(t1.len(), self.n_act * self.n_vir)
-            && eq!(l1.len(), t1.len())
-            && eq!(t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
-            && eq!(l2.len(), t2.len()),
+        eq!(from.t1.len(), self.n_act * self.n_vir)
+            && eq!(from.l1.len(), from.t1.len())
+            && eq!(from.t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
+            && eq!(from.l2.len(), from.t2.len()),
         "t1 and λ1 are n_act × n_vir, t2 and λ2 n_act × n_act × n_vir × n_vir"
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_lambda_x_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
-        store: [&[f64]; 3],
-        lad: (&[f64], &[f64]),
-        first: &[f64],
-        h_x: &[f64],
-        t1: &impl DeviceSlice<f64>,
-        t2: &impl DeviceSlice<f64>,
-        l1: &impl DeviceSlice<f64>,
-        l2: &impl DeviceSlice<f64>,
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        from: Sources<'_>,
+        first: FirstOrder<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
     ) -> Result<(S, L)>
@@ -213,37 +176,8 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let amplitudes = [
-            part(t1, 0, t1.len()),
-            part(t2, 0, t2.len()),
-            part(l1, 0, l1.len()),
-            part(l2, 0, l2.len()),
-        ];
-        let share = Share {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
-        };
-        let batch = Batch::Tangent(FirstOrder {
-            rows: first,
-            lad_x: lad.1,
-            h_x,
-        });
-        let from = Sources {
-            store,
-            lad: lad.0,
-            batch,
-            amplitudes,
-        };
-        self.densities(
-            share,
-            Pinned { staging, landing },
-            from,
-            scratch,
-            None,
-            tasks,
-        )
+        let from = Batched::of(from, Batch::Tangent(first));
+        self.densities(share, pinned, from, scratch, None, tasks)
     }
 
     /// The device scratch [`run_lambda_t_share`](DensityPhase::run_lambda_t_share)
@@ -265,61 +199,48 @@ impl DensityPhase {
     /// and in 𝒯(h). [`gather_lambda`](DensityPhase::gather_lambda) adds the
     /// shares, as g1's.
     ///
-    /// `lad` is the ladder's part at t and its tangent, both in `lad`'s
-    /// layout of [`run_lambda_share`](DensityPhase::run_lambda_share), the
-    /// tangent [`run_ladder_x_share`](DensityPhase::run_ladder_x_share)'s
-    /// at `B̃_vv`'s tangent with t2ˣ; `t1x` and `t2x` are t1's and t2's
-    /// layouts, `t2x` with the pair symmetry; the scratch is
+    /// `along.lad_x` is
+    /// [`run_ladder_x_share`](DensityPhase::run_ladder_x_share)'s at
+    /// `B̃_vv`'s tangent with t2ˣ; the scratch is
     /// [`lambda_t_len`](DensityPhase::lambda_t_len) doubles. The rest are
     /// [`run_lambda_share`](DensityPhase::run_lambda_share)'s.
     ///
     /// # Errors
     /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(store[0].len(), self.n_aux * triangle_len(self.n_occ()))
-            && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
-            && eq!(store[2].len(), self.n_aux * triangle_len(self.n_vir)),
+        eq!(from.store[0].len(), self.n_aux * triangle_len(self.n_occ()))
+            && eq!(from.store[1].len(), self.n_aux * self.n_vir * self.n_occ())
+            && eq!(from.store[2].len(), self.n_aux * triangle_len(self.n_vir)),
         "the MO store's three blocks, every occupied orbital's"
     )]
     #[debug_requires(
-        eq!(h.len(), self.n_mo() * self.n_mo())
-            && eq!(lad.0.len(), self.n_aux * self.n_vir * self.n_vir)
-            && eq!(lad.1.len(), lad.0.len()),
+        eq!(along.h.len(), self.n_mo() * self.n_mo())
+            && eq!(from.lad.len(), self.n_aux * self.n_vir * self.n_vir)
+            && eq!(along.lad_x.len(), from.lad.len()),
         "h is n_mo × n_mo, lad and its tangent n_vir × n_vir × n_aux"
     )]
     #[debug_requires(
-        eq!(t1.len(), self.n_act * self.n_vir)
-            && eq!(l1.len(), t1.len())
-            && eq!(t1x.len(), t1.len())
-            && eq!(t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
-            && eq!(l2.len(), t2.len())
-            && eq!(t2x.len(), t2.len()),
+        eq!(from.t1.len(), self.n_act * self.n_vir)
+            && eq!(from.l1.len(), from.t1.len())
+            && eq!(along.t1x.len(), from.t1.len())
+            && eq!(from.t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
+            && eq!(from.l2.len(), from.t2.len())
+            && eq!(along.t2x.len(), from.t2.len()),
         "t1, λ1 and t1ˣ are n_act × n_vir, t2, λ2 and t2ˣ n_act × n_act × n_vir × n_vir"
     )]
     #[debug_requires(
         le!(self.lambda_t_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_lambda_t_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
-        store: [&[f64]; 3],
-        lad: (&[f64], &[f64]),
-        h: &[f64],
-        (t1, t2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (l1, l2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (t1x, t2x): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        from: Sources<'_>,
+        along: TangentInT<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
     ) -> Result<(S, L)>
@@ -327,35 +248,14 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let inputs = [
-            part(t1, 0, t1.len()),
-            part(t2, 0, t2.len()),
-            part(l1, 0, l1.len()),
-            part(l2, 0, l2.len()),
-            part(t1x, 0, t1x.len()),
-            part(t2x, 0, t2x.len()),
-        ];
-        let share = Share {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
-        };
         let from = TangentSources {
-            store,
-            lad: lad.0,
-            lad_x: lad.1,
-            h: Some(h),
-            inputs,
+            store: from.store,
+            lad: from.lad,
+            lad_x: along.lad_x,
+            h: Some(along.h),
+            inputs: [from.t1, from.t2, from.l1, from.l2, along.t1x, along.t2x],
         };
-        self.twins(
-            share,
-            Pinned { staging, landing },
-            from,
-            scratch,
-            None,
-            tasks,
-        )
+        self.twins(share, pinned, from, scratch, None, tasks)
     }
 
     /// g1 into `g1`, `n_act × n_vir` row-major, from every batch's share as
