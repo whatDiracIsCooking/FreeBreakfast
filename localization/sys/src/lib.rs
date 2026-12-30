@@ -15,11 +15,6 @@
 //! comment has why each launch may trust the indices it follows
 //! (`docs/gpu_layer.md`, "The safe wrapper").
 
-#![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    reason = "style milestone: casts not yet converted"
-)]
 
 
 #[rustfmt::skip]
@@ -68,15 +63,21 @@ fn padded(n_occ: usize) -> usize {
 /// order.
 fn fill_round_robin(m: usize, pairs: &mut [i32]) {
     let pivot = m - 1;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "pm_schedule's contract: an entry is below m, at most FB_PM_MAX_OCCUPIED + 1"
+    )]
+    let entry = |index: usize| index as i32;
     for r in 0..pivot {
         let round = &mut pairs[r * m..(r + 1) * m];
         // Pair 0 draws the pivot against the round number; the rest fan out
         // around it, one step further apart per pair.
-        round[0] = pivot as i32;
-        round[1] = r as i32;
+        round[0] = entry(pivot);
+        round[1] = entry(r);
         for i in 1..m / 2 {
-            round[2 * i] = ((r + i) % pivot) as i32;
-            round[2 * i + 1] = ((r + pivot - i) % pivot) as i32;
+            round[2 * i] = entry((r + i) % pivot);
+            round[2 * i + 1] = entry((r + pivot - i) % pivot);
         }
     }
 }

@@ -155,6 +155,12 @@ where
         below = o;
     }
     let n_atoms = offsets.len() - 1;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "pm_populations' contracts: each a factor of a product that fits, the others one or more"
+    )]
+    let (n_atoms_i, n_occ_i, ld_i) = (n_atoms as i32, n_occ as i32, ld as i32);
     let uploaded = stream.upload(&mut part_mut(offsets_dev, 0, n_atoms + 1), offsets)?;
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: c and w hold the ld × n_occ blocks and pops n_atoms n_occ²
@@ -168,9 +174,9 @@ where
     let launch = || unsafe {
         fb_pm_populations(
             stream.raw(),
-            n_atoms as i32,
-            n_occ as i32,
-            ld as i32,
+            n_atoms_i,
+            n_occ_i,
+            ld_i,
             c.as_ptr(),
             w.as_ptr(),
             offsets_dev.as_ptr(),
@@ -246,7 +252,12 @@ pub fn pm_sweep<D: DeviceSliceMut<i32>>(
 ) -> Status {
     let n_occ = schedule.n_occ;
     let m = padded(n_occ);
-    let (n_atoms_i, n_occ_i) = (n_atoms as i32, n_occ as i32);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "pm_sweep's contracts, and pm_schedule's on the schedule's n_occ"
+    )]
+    let (n_atoms_i, n_occ_i, n_pairs) = (n_atoms as i32, n_occ as i32, (m / 2) as i32);
     let (mut q_in, mut q_out) = (write_address(pops), write_address(pops_pong));
     let (mut u_in, mut u_out) = (write_address(u), write_address(u_pong));
     let (cos, sin, partner) = (
@@ -272,7 +283,7 @@ pub fn pm_sweep<D: DeviceSliceMut<i32>>(
                 n_occ_i,
                 q_in,
                 pairs,
-                (m / 2) as i32,
+                n_pairs,
                 gain_threshold,
                 cos,
                 sin,
@@ -339,6 +350,12 @@ pub fn pm_functional(
     pops: &impl DeviceSlice<f64>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "pm_functional's contracts"
+    )]
+    let (n_atoms_i, n_occ_i) = (n_atoms as i32, n_occ as i32);
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: pops holds n_atoms n_occ² doubles and out one (the
     // contracts, the product an i32); the launch only enqueues.
@@ -346,8 +363,8 @@ pub fn pm_functional(
         fb_pm_functional(
             stream.raw(),
             exponent,
-            n_atoms as i32,
-            n_occ as i32,
+            n_atoms_i,
+            n_occ_i,
             pops.as_ptr(),
             write_address(out),
         )
