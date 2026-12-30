@@ -14,7 +14,7 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut};
 
-use super::back::Back;
+use super::back::{Back, Seeded};
 use super::bars::EnergyBars;
 use super::einsum_bars::term_adjoint_scratch;
 use super::finish::{OWN, Report, Seed};
@@ -671,14 +671,15 @@ where
         // Sijrs reads no RDM: a transition's is ⟨I|J⟩ = 0 times its energy.
         // Its fixed multipliers are `fixed`'s refusal.
         (Class::Sijrs, _) => Ok(none()),
-        _ => back.class(
-            class,
-            plan.step,
-            (seeds, amplitudes, read),
-            bars,
-            lambdas,
-            scratch,
-        ),
+        _ => {
+            let seeded = Seeded {
+                seeds,
+                amplitudes,
+                read,
+            };
+            let walked = back.class(class, plan.step, seeded, bars, lambdas, scratch)?;
+            Ok(walked.into_iter().map(|w| (w.energy, w.eta)).collect())
+        }
     }
 }
 
