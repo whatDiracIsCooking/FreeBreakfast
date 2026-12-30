@@ -2251,6 +2251,37 @@ times is a `WARNING` line and `N binary(ies) over budget` on the
 status, never a failure, like the 300 s. The nightly keeps the strict
 bar, so a case between the bar and twice it is still its catch.
 
+## Heavy cases
+
+**A heavy case runs in the weekly, not every night.** It is a slow case
+that reads a second switch, `FREE_BREAKFAST_HEAVY_TESTS`, through
+`fb_core::testing::heavy_tests()` (on when set, non-empty and not starting
+with `0`, as `fast_tests()` reads its own), and begins
+`if fast_tests() || !heavy_tests() { return; }`. So it returns at once
+under every gate, as a slow case does, and in any `cargo test` that does
+not set the switch: the nightly's cargo half clears it, whatever the
+caller's shell exported, and says `heavy cases skipped` on its `slow cases
+run` line. What runs it is the weekly's heavy leg ("The weekly run"),
+`test.py coverage` ("Coverage"), each of which sets the switch and says
+`heavy cases run`, and `FREE_BREAKFAST_HEAVY_TESTS=1 cargo test` by hand.
+
+**The bar is 300 s**, the push gate's whole budget ("Gates"): a device
+case that a nightly record times over it on the 3080, outside its
+family's nightly representative, is heavy, and carries the reason in its
+doc comment. A case is made smaller first; the list holds what stays over
+the bar.
+
+A heavy case calls `fast_tests()`, so it stays on "Slow cases"' list, and
+the slow-case check and the binary budget leave it out of the gate set in
+whatever record they read. The weekly's heavy leg runs the cases this
+list names and no other, by name, and fails on a listed case that no
+test binary ran. To make a case heavy, write the guard above as its first
+statement and add its name to its file's line below. The list names every
+case that calls `heavy_tests()` and nothing else, one line a file, which
+`fb-doc-check`'s `doc_lists.rs` holds both ways; it ends the section:
+
+- `steps/tests/stability/stability_device.rs`: `gly10s_check_converges_at_the_defaults`.
+
 ## Selection: the workspace graph is the selection graph
 
 The gates run only what the diff can have broken. The C++ tree tried this and
