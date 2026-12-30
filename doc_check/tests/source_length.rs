@@ -63,7 +63,6 @@ mcscf/gpu/src/hessian.rs 1213
 mcscf/gpu/src/hessian_explicit.rs 2007
 mcscf/gpu/src/nac.rs 1118
 mcscf/gpu/src/sa_terms.rs 1804
-mcscf/gpu/src/solve.rs 1666
 mcscf/gpu/src/testing/water.rs 1630
 mcscf/gpu/src/third_derivative.rs 1897
 mcscf/gpu/src/zvector.rs 1732
