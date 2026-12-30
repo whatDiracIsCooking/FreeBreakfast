@@ -1,5 +1,6 @@
-//! The DF-MP2 gradient's three-center term (`docs/mp2_gradient.md`, "The
-//! store"): [`DfGradient`], its tenants of the caller's step scratch, its
+//! The DF-MP2 gradient's three-center term.
+//!
+//! `docs/mp2_gradient.md`, "The store": [`DfGradient`], its tenants of the caller's step scratch, its
 //! least of the ERI buffer and the one function that forms the fitted
 //! store, the metric weight W_PQ and the three-center term from the
 //! relaxed density and Γ, by the manager's two transforms, its fit, two
@@ -16,6 +17,8 @@ use fb_core_gpu::device::{DeviceSlice, OP_N, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store};
+
+use crate::lagrangian::Integrals;
 
 const GPU0: usize = 0;
 
@@ -39,6 +42,63 @@ pub struct DfGradient {
     d_rel: Span<f64>,
     h_d_bar: Span<f64>,
     h_d_rel: Span<f64>,
+}
+
+/// What [`DfGradient::run`] reads, each array column-major.
+pub struct Sources<'a, C, D> {
+    /// The manager, the ERI's dimensions and the orbital basis.
+    pub eri: Integrals<'a>,
+    /// The aux basis.
+    pub aux: &'a BasisSet,
+    /// The frozen orbitals, the first of the occupied ones.
+    pub frozen: usize,
+    /// The occupied orbitals, frozen and active.
+    pub o: usize,
+    /// The SCF's C on gpu0, `n × n_mo`.
+    pub c: &'a C,
+    /// The SCF's D on gpu0, `n × n`.
+    pub d: &'a D,
+    /// The SCF's D on the host.
+    pub d_host: &'a [f64],
+    /// Γ_ia, laid out as B_ia (`n_aux × v × a`).
+    pub gamma: &'a [f64],
+    /// P in the MO basis, `n × n`.
+    pub p_mo: &'a [f64],
+    /// P_AO, `n × n`.
+    pub p_ao: &'a [f64],
+}
+
+/// What [`DfGradient::run`] fills and keeps for the passes after it.
+pub struct Stores<'a> {
+    /// The store, S⁰ fitted in place.
+    pub store: &'a mut [f64],
+    /// Its partner, T.
+    pub partner: &'a mut [f64],
+    /// d, `n_aux`.
+    pub d: &'a mut [f64],
+    /// d_rel, `n_aux`.
+    pub d_rel: &'a mut [f64],
+    /// `C D̄` on gpu0, where the caller lends it.
+    pub kept: Option<&'a mut DeviceBuf<f64>>,
+}
+
+/// The exchange's term and weight, where they are kept apart.
+pub struct Exchange<'a> {
+    /// The exchange's three-center term, `n_atom × 3`.
+    pub three_center: &'a mut [f64],
+    /// Wᴷ, `n_aux × n_aux`.
+    pub w: &'a mut [f64],
+}
+
+/// The terms [`DfGradient::run`] leaves.
+pub struct Terms<'a> {
+    /// The three-center term, `n_atom × 3`.
+    pub three_center: &'a mut [f64],
+    /// W_PQ, `n_aux × n_aux`.
+    pub w: &'a mut [f64],
+    /// The exchange's term and Wᴷ, apart; fused into the two above when
+    /// `None`.
+    pub exchange: Option<Exchange<'a>>,
 }
 
 /// The store's dimensions: the aux functions and the frozen, active and virtual orbitals.
@@ -127,7 +187,7 @@ impl DfGradient {
     /// AOs; with `lent`, no `C D̄`, which [`Self::run`] then forms in the
     /// buffer its caller lends.
     #[must_use]
-    pub fn new(dims: &EriDims, (n_atom, n): (usize, usize), lent: bool) -> Self {
+    pub fn new(dims: &EriDims, n_atom: usize, n: usize, lent: bool) -> Self {
         let n2 = n * n;
         let manager = EriManager::three_center_scratch(
             dims,
@@ -168,7 +228,7 @@ impl DfGradient {
     }
 
     /// The `(device, pinned)` bytes of the ERI buffer [`Self::run`]'s calls
-    /// take at their least batches, at `(n, o)` AOs and occupied orbitals
+    /// take at their least batches, at `n` AOs and `o` occupied orbitals
     /// on `gpus` GPUs: the largest of a transform's, the Coulomb vector's,
     /// the fit's, a column of the store and of its partner, and pass
     /// two's, which a basis past the derivative kernels does not reach.
@@ -176,7 +236,8 @@ impl DfGradient {
     pub fn least(
         dims: &EriDims,
         aux: &BasisSet,
-        (n, o): (usize, usize),
+        n: usize,
+        o: usize,
         gpus: usize,
     ) -> (usize, usize) {
         let fit = 2 * dims.n_aux * size_of::<f64>();
@@ -198,9 +259,9 @@ impl DfGradient {
     /// The three-center term, its tenants carved from `scratch`, and the
     /// aux batches of the two transforms and of pass two, in rows. On gpu0
     /// D̄, the unit matrix on the occupied block plus the relaxed density
-    /// P in the MO basis, D_rel = D + P_AO, and `C D̄`, in `kept` where the
-    /// caller lends it (`n × n`, the layout [`Self::new`] cut `lent`) and
-    /// left there on return; S⁰'s first term
+    /// P in the MO basis, D_rel = D + P_AO, and `C D̄`, in `stores.kept`
+    /// where the caller lends it (`n × n`, the layout [`Self::new`] cut
+    /// `lent`) and left there on return; S⁰'s first term
     /// `T D̄` and T, two calls of [`EriManager::transform`], each against
     /// C_occ on the right and on the host when it returns; −2 Γ into S⁰'s
     /// active-virtual block on the host; the fit ([`EriManager::fit`]), S⁰
@@ -212,18 +273,15 @@ impl DfGradient {
     /// `(d_rel − d, D)`. The caller holds the manager's lock and every
     /// GPU's, as any reader of the manager.
     ///
-    /// `manager` at the ERI's dimensions `dims` over the orbital basis
-    /// `basis` and the aux basis `aux`; `o` occupied orbitals, the first
-    /// `frozen` frozen, `a = o − frozen` active and `v = n − o` virtual.
-    /// `scf` is the SCF's C (`n × n_mo`) and D (`n × n`) on gpu0 and D on
-    /// the host; the next Γ_ia laid out as B_ia (`n_aux × v × a`), P in
-    /// the MO basis (`n × n`) and P_AO (`n × n`). `stores` is the store and
-    /// its partner, each `len = n_aux o n` long, or `2 len + n_aux a v` to
+    /// `from.eri`'s manager at its dimensions over its orbital basis and
+    /// the aux basis `from.aux`; `from.o` occupied orbitals, the first
+    /// `from.frozen` frozen, `a = o − frozen` active and `v = n − o`
+    /// virtual. `stores.store` and `stores.partner` are each
+    /// `len = n_aux o n` long, or `2 len + n_aux a v` to
     /// keep the Hessian's sides (S⁰ then `[S | c | L⁻ᵀ Γ]`, T then `[L⁻ᵀ T
-    /// D̄ | …]`), then d and d_rel, `n_aux` each, `d_rel − d` on return.
-    /// The next is the three-center term (`n_atom × 3`) and W_PQ (`n_aux ×
-    /// n_aux`), fused, or with `exchange`'s term and Wᴷ apart. Each array
-    /// is column-major.
+    /// D̄ | …]`); `stores.d_rel` holds `d_rel − d` on return.
+    /// `out` is the three-center term and W_PQ, fused, or with
+    /// `out.exchange`'s term and Wᴷ apart. Each array is column-major.
     ///
     /// # Errors
     /// `Unsupported`, naming `step`, for a dimension past a gemm's; the
@@ -232,31 +290,27 @@ impl DfGradient {
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
     /// is carved twice in one run.
-    #[debug_requires(le!(frozen, o), "no more frozen orbitals than occupied ones")]
-    #[debug_requires(le!(o, self.n), "no more occupied orbitals than AOs")]
-    #[debug_requires(eq!(kept.is_some(), self.lent), "C D̄ is lent where the layout was cut for it")]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
+    #[debug_requires(le!(from.frozen, from.o), "no more frozen orbitals than occupied ones")]
+    #[debug_requires(le!(from.o, self.n), "no more occupied orbitals than AOs")]
+    #[debug_requires(eq!(stores.kept.is_some(), self.lent), "C D̄ is lent where the layout was cut for it")]
     pub fn run<C: DeviceSlice<f64>, D: DeviceSlice<f64>>(
         self,
         held: &mut Held<'_>,
         scratch: &Lease<'_>,
         step: &str,
-        (manager, dims, basis, aux): (&EriManager, &EriDims, &BasisSet, &BasisSet),
-        (frozen, o): (usize, usize),
-        scf: (&C, &D, &[f64]),
-        (gamma, p_mo, p_ao): (&[f64], &[f64], &[f64]),
-        stores: [&mut [f64]; 4],
-        [three_center, w]: [&mut [f64]; 2],
-        exchange: Option<[&mut [f64]; 2]>,
-        kept: Option<&mut DeviceBuf<f64>>,
+        from: &Sources<'_, C, D>,
+        stores: Stores<'_>,
+        out: Terms<'_>,
     ) -> Result<[usize; 3]> {
+        let (manager, dims, basis, aux) =
+            (from.eri.manager, from.eri.dims, from.eri.basis, from.aux);
+        let (frozen, o, c, d, d_host) = (from.frozen, from.o, from.c, from.d, from.d_host);
+        let (gamma, p_mo, p_ao) = (from.gamma, from.p_mo, from.p_ao);
+        let (store, partner, kept) = (stores.store, stores.partner, stores.kept);
+        let (d_vec, d_rel_vec) = (stores.d, stores.d_rel);
+        let (three_center, w, exchange) = (out.three_center, out.w, out.exchange);
         let (n, q) = (self.n, dims.n_aux);
         let (n2, a, v) = (n * n, o - frozen, n - o);
-        let (c, d, d_host) = scf;
-        let [store, partner, d_vec, d_rel_vec] = stores;
         let (c_full, c_occ, d_scf) = (part(c, 0, n2), part(c, 0, n * o), part(d, 0, n2));
 
         // D̄, the unit matrix on the occupied block plus P, and D_rel.
@@ -313,7 +367,7 @@ impl DfGradient {
         drop(stage);
         // The fit: S = L⁻ᵀ S⁰ in place, Wᴷ = W[S⁰, T].
         let (three_center_k, w_k) = match exchange {
-            Some([g, w_k]) => (Some(g), w_k),
+            Some(k) => (Some(k.three_center), k.w),
             None => (None, &mut *w),
         };
         let fused = three_center_k.is_none();

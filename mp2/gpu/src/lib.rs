@@ -108,7 +108,7 @@
 #[rustfmt::skip]
 mod bindings;
 mod density_phase;
-mod df_gradient;
+pub mod df_gradient;
 pub mod hessian;
 pub mod lagrangian;
 mod launch;
