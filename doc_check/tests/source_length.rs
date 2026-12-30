@@ -74,7 +74,6 @@ mcscf/gpu/src/df_cubic/k3.rs 1241
 mcscf/gpu/src/df_hessian/body.rs 1068
 mcscf/gpu/src/df_hessian/cp.rs 1217
 mcscf/gpu/src/exy.rs 1324
-mcscf/gpu/src/gradient.rs 3443
 mcscf/gpu/src/hessian.rs 1213
 mcscf/gpu/src/hessian_explicit.rs 2007
 mcscf/gpu/src/nac.rs 1118
