@@ -75,12 +75,12 @@ use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_recipes::LinearOperator;
 use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
 
-use crate::{GPU0, OP_N, OP_T, dimension};
+use crate::{GPU0, OP_N, OP_T};
 
 /// The trust radius of the first step, `‖κ‖_F` in radians: under GDM's
 /// largest rotation of 0.5 rad in κ's largest singular value.
@@ -387,7 +387,7 @@ impl Trah<'_> {
         self.label = label;
         let vo = self.variables;
         let order = vo + 1;
-        let voi = dimension(vo)?;
+        let voi = blas_extent("vo", vo)?;
         // Fixed, [1, the caller's tail]: the head's 1.0 uploaded once a
         // run, the tail copied each macro-iteration. Shifted, [0, M's
         // diagonal] on the host, the augmented Hessian's.
