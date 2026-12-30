@@ -162,14 +162,17 @@ impl Scratch {
 /// `ea`, and `d_b` times by the ket's, `eb`.
 fn derived(
     e: &dyn Fn(usize, usize) -> f64,
-    (ea, eb): (f64, f64),
-    (i, j): (usize, usize),
-    (d_a, d_b): (usize, usize),
+    ea: f64,
+    eb: f64,
+    i: usize,
+    j: usize,
+    d_a: usize,
+    d_b: usize,
 ) -> f64 {
     if d_a > 0 {
-        by_center(ea, i, |i| derived(e, (ea, eb), (i, j), (d_a - 1, d_b)))
+        by_center(ea, i, |i| derived(e, ea, eb, i, j, d_a - 1, d_b))
     } else if d_b > 0 {
-        by_center(eb, j, |j| derived(e, (ea, eb), (i, j), (0, d_b - 1)))
+        by_center(eb, j, |j| derived(e, ea, eb, i, j, 0, d_b - 1))
     } else {
         e(i, j)
     }
@@ -218,8 +221,8 @@ fn expand<'a>(e: &mut [f64], kinds: &'a mut [f64], a: Side, b: Side, pc: [f64; 3
                 let base = (q * plane + i * w + j) * KINDS;
                 for t in 0..=i + j + 3 {
                     let ex = |i: usize, j: usize| e[q * stride + (i * db + j) * d + t];
-                    for (kind, &hits) in KIND.iter().enumerate() {
-                        kinds[(base + kind) * side + t] = derived(&ex, (ea, eb), (i, j), hits);
+                    for (kind, &(d_a, d_b)) in KIND.iter().enumerate() {
+                        kinds[(base + kind) * side + t] = derived(&ex, ea, eb, i, j, d_a, d_b);
                     }
                 }
             }
