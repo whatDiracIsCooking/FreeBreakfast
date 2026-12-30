@@ -298,8 +298,72 @@ impl Pcg {
     }
 }
 
-/// A deflation's W and AW, every group's.
-type Spaces<'s, 'p> = (&'s Part<'p, f64>, &'s Part<'p, f64>);
+/// A recurrence's system and its stop: the inputs its stages read.
+struct System<'s, B, D> {
+    /// The name its errors and lines carry.
+    step: &'s str,
+    /// The right-hand sides, `n` a column.
+    b: &'s B,
+    /// The preconditioner's diagonals, column `j`'s at `of(j) n`.
+    diagonal: &'s D,
+    of: &'s dyn Fn(usize) -> usize,
+    tolerance: f64,
+    max_iterations: usize,
+    /// The fp32 phase's bound ρ, where the solve allows one.
+    fp32_until: Option<f64>,
+    /// Whether each column's Ritz values are said at the end, at the
+    /// debug level.
+    ritz: bool,
+    /// Whether a product after the last sweep gives the true residuals;
+    /// without it they are the recurrence's.
+    closing: bool,
+}
+
+/// A recurrence's outputs: the solution's columns and a residual norm a
+/// column.
+struct Solution<'s, X> {
+    x: &'s mut X,
+    residuals: &'s mut [f64],
+}
+
+/// A recurrence's convergence record on the host: what each read left
+/// of every column.
+struct Columns {
+    k: usize,
+    /// Each column's `‖r‖` and `r·s`.
+    norm: Vec<f64>,
+    rs: Vec<f64>,
+    /// Each column's `‖b‖`, which the fp32 phase's bound scales.
+    b_norm: Vec<f64>,
+    /// The columns above the tolerance, ascending.
+    active: Vec<usize>,
+    /// Each column's α and β, kept where its Ritz values are said.
+    lanczos: Vec<Lanczos>,
+    /// Whether the sweep's product is asked in fp32.
+    fp32: bool,
+    sweeps: usize,
+}
+
+/// One column's steps α and direction updates β ([`ritz_values`]).
+#[derive(Clone, Default)]
+struct Lanczos {
+    alphas: Vec<f64>,
+    betas: Vec<f64>,
+}
+
+/// A deflation's W and AW, every group's, over the layout's tenants.
+struct By<'s, 'p, 'a> {
+    w: &'s Part<'p, f64>,
+    aw: &'s Part<'p, f64>,
+    d: &'s mut Deflated<'a>,
+}
+
+/// What a recurrence does with the layout's deflation tenants: deflate
+/// by a space, harvest one, or neither.
+struct Deflating<'s, 'p, 'a> {
+    by: Option<By<'s, 'p, 'a>>,
+    harvest: Option<Harvest<'s, 'p, 'a>>,
+}
 
 /// One group's harvest window (the module's "Harvest"): its column, the
 /// vectors it holds and their projected A, `T`, `WINDOW m` square and
@@ -352,7 +416,8 @@ impl Harvest<'_, '_, '_> {
         n: usize,
         g: usize,
         s: &impl DeviceSlice<f64>,
-        (rs, beta): (f64, Option<f64>),
+        rs: f64,
+        beta: Option<f64>,
     ) -> Status {
         let (m, window) = (self.d.m, &mut self.windows[g]);
         let order = WINDOW * m;
@@ -576,10 +641,10 @@ fn invert(
     gpu: &GpuResources,
     step: &str,
     n: usize,
-    (w, aw): Spaces<'_, '_>,
-    d: &mut Deflated<'_>,
+    by: &mut By<'_, '_, '_>,
     present: &dyn Fn(usize) -> bool,
 ) -> Status {
+    let (w, aw, d) = (by.w, by.aw, &mut *by.d);
     let (m, mm) = (d.m, d.m * d.m);
     #[expect(
         clippy::cast_possible_truncation,
@@ -627,10 +692,13 @@ fn invert(
 fn start(
     gpu: &GpuResources,
     n: usize,
-    ((w, aw), d, g): (Spaces<'_, '_>, &mut Deflated<'_>, usize),
+    by: &mut By<'_, '_, '_>,
+    g: usize,
     b: &impl DeviceSlice<f64>,
-    (x, r): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    x: &mut impl DeviceSliceMut<f64>,
+    r: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let (w, aw, d) = (by.w, by.aw, &mut *by.d);
     let (m, mm) = (d.m, d.m * d.m);
     #[expect(
         clippy::cast_possible_truncation,
@@ -654,10 +722,12 @@ fn start(
 fn deflate(
     gpu: &GpuResources,
     n: usize,
-    ((w, aw), d, g): (Spaces<'_, '_>, &mut Deflated<'_>, usize),
+    by: &mut By<'_, '_, '_>,
+    g: usize,
     s: &impl DeviceSlice<f64>,
     p: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let (w, aw, d) = (by.w, by.aw, &mut *by.d);
     let (m, mm) = (d.m, d.m * d.m);
     #[expect(
         clippy::cast_possible_truncation,
@@ -793,7 +863,8 @@ fn axpy(
     alpha: f64,
     u: &impl DeviceSlice<f64>,
     one: &DeviceScratch<'_, f64>,
-    (beta, y): (f64, &mut impl DeviceSliceMut<f64>),
+    beta: f64,
+    y: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     #[expect(
         clippy::cast_possible_truncation,
@@ -810,7 +881,8 @@ fn axpy(
 fn precondition(
     gpu: &GpuResources,
     n: usize,
-    (diagonal, of): (&impl DeviceSlice<f64>, &dyn Fn(usize) -> usize),
+    diagonal: &impl DeviceSlice<f64>,
+    of: &dyn Fn(usize) -> usize,
     columns: &[usize],
     from: &impl DeviceSlice<f64>,
     into: &mut impl DeviceSliceMut<f64>,
