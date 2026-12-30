@@ -17,7 +17,9 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::r_moment::{components, moment_into};
 use fb_recipes::congruence_strided;
 
-use super::{DIPOLE, ResponseTenants, columns, right_hand_sides};
+use super::{
+    Batch, BatchStacks, Blocks, DIPOLE, Guards, ResponseTenants, Staging, columns, right_hand_sides,
+};
 use crate::{GPU0, OP_N, OP_T, Product, blas_dims};
 
 /// The host stacks [`ResponseTenants::solve`] reads and fills, the
@@ -293,21 +295,41 @@ impl ResponseTenants<'_> {
             let [li, nli] = blas_dims([len, n * len])?;
             let d_eps = part(&self.small, 0, o * 3 * self.atoms);
             right_hand_sides(
-                held,
-                side,
-                (manager, dims, basis),
-                mo_blocks,
-                (c, d_eps),
-                orbitals,
-                (&mut self.s_mo, &mut self.f_mo, &mut self.g_mo),
-                (&mut self.b, &mut self.u),
-                &mut self.cphf,
-                (&mut self.stage, &mut self.stage_mo),
-                (&s_po[x0 * no..x0 * no + nob], &f_po[x0 * no..x0 * no + nob]),
-                (
-                    &mut g_po[x0 * no..x0 * no + nob],
-                    &mut b_po[x0 * vo..x0 * vo + len * vo],
-                ),
+                Guards {
+                    held: &mut *held,
+                    side,
+                    manager,
+                    dims,
+                },
+                Batch {
+                    basis,
+                    mo_blocks,
+                    c,
+                    eps_o: d_eps,
+                    c_o,
+                    c_v,
+                    weights,
+                },
+                Blocks {
+                    sx: &mut self.sx,
+                    hx: &mut self.hx,
+                    s_mo: &mut self.s_mo,
+                    f_mo: &mut self.f_mo,
+                    g_mo: &mut self.g_mo,
+                    b: &mut self.b,
+                    u: &mut self.u,
+                    system: &mut self.cphf,
+                },
+                Staging {
+                    ao: &mut self.stage,
+                    mo: &mut self.stage_mo,
+                },
+                BatchStacks {
+                    s_po: &s_po[x0 * no..x0 * no + nob],
+                    f_po: &f_po[x0 * no..x0 * no + nob],
+                    g_po: &mut g_po[x0 * no..x0 * no + nob],
+                    b_po: &mut b_po[x0 * vo..x0 * vo + len * vo],
+                },
             )?;
             drop(g_and_b);
             if !coupled {
