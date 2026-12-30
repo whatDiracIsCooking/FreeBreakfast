@@ -7,6 +7,7 @@
 //! `steps/tests/device/ccsd_lambda_device.rs` keeps.
 
 use fb_cc::ccsd::lambda::{self, Context, Gpu0, OnGpu, gpu_of, gpu0_of, layout_of};
+use fb_cc::ccsd::{Carved, Gpus, Vector};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::ForkStream;
@@ -76,12 +77,27 @@ pub(super) fn iterate(
     let CcsdLambdaOutput { l1, l2, work, .. } = out;
     let ended = lambda::iterate(
         &ctx,
-        (&mut held.all_gpus(), &rings),
-        (&mut on, &mut zero),
+        Gpus {
+            guards: &mut held.all_gpus(),
+            rings: &rings,
+        },
+        Carved {
+            on: &mut on,
+            zero: &mut zero,
+        },
         work,
-        (ccsd.t1(), ccsd.t2()),
-        (core.h(), scf.c_device()),
-        (l1, l2),
+        lambda::Start {
+            t: Vector {
+                singles: ccsd.t1(),
+                doubles: ccsd.t2(),
+            },
+            core_h: core.h(),
+            c_mo: scf.c_device(),
+        },
+        Vector {
+            singles: l1,
+            doubles: l2,
+        },
         &lambda::Options {
             tolerance: options.tolerance,
             max_iterations: options.max_iterations,

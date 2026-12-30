@@ -47,7 +47,8 @@ use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, part};
 use fb_recipes::einsum::{Block, permute};
 
-use crate::ccsd::lambda::{Along, LambdaPhase, Operands, Partners, Share};
+use crate::ccsd::Share;
+use crate::ccsd::lambda::{Along, LambdaPhase, Operands, Partners};
 
 /// Enqueues one GPU's share of g2's tangent on `gpu`'s stream.
 ///

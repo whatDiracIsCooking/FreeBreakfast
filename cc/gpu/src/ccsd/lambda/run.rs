@@ -9,37 +9,39 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Part, PartMut, Ring, part,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Part, PartMut, Ring,
     part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, contract, permute};
 
-use super::{Along, LambdaPhase, Operands, Partners, Share, Span};
+use super::{Along, LambdaPhase, Operands, Partners, Span};
+use crate::ccsd::Share;
 use crate::ccsd::residual::Spec;
 
 impl LambdaPhase {
-    /// Enqueue one GPU's share of the phase on `gpu`'s stream: `share` is
-    /// `(k, n)`, GPU `k` of the `n` the phase is dealt over, and its tasks
-    /// are those whose index, K ascending, is `k mod n`. A share with a
-    /// task first forms the adjoints, whole; each task then writes its rows
-    /// K of `out`'s `Ŝ^Λ`, `out[(k, j, a, b)]` at `b + v (a + v (j + o k))`.
-    /// Nothing else of `out` is written, and nothing comes down: the caller
-    /// downloads each GPU's `out` and [`gather`](LambdaPhase::gather)s them.
+    /// Enqueue `share` of the phase on its GPU's stream: its tasks are those
+    /// whose index, K ascending, is `share.k mod share.n_gpus`.
     ///
-    /// The operands, each on this GPU, in the layouts of
+    /// A share with a task first forms the adjoints, whole; each task then
+    /// writes its rows K of `out`'s `Ŝ^Λ`, `out[(k, j, a, b)]` at
+    /// `b + v (a + v (j + o k))`. Nothing else of `out` is written, and
+    /// nothing comes down: the caller downloads each GPU's `out` and
+    /// [`gather`](LambdaPhase::gather)s them.
+    ///
+    /// `operands` are on this GPU, in the layouts of
     /// [`ResidualPhase::run_share`]:
     ///
-    /// - `amplitudes`: `t2` and `u = 2 t2 − t2ᵀ`, `o × o × v × v`.
-    /// - `lambda`: `λ1`, `o × v`, and `λ2`, `o × o × v × v` with
+    /// - `t2` and `u = 2 t2 − t2ᵀ`, `o × o × v × v`.
+    /// - `λ1`, `o × v`, and `λ2`, `o × o × v × v` with
     ///   `λ_ij^ab = λ_ji^ba`, which is not checked.
-    /// - `integrals`: the undressed `(ia|jb)` at `[i, j, a, b]`; the slabs
+    /// - The undressed `(ia|jb)` at `[i, j, a, b]`; the slabs
     ///   `B̃_oo`, `B̃_Q,ki` at `Q + n_aux (k + o i)`; `B_ov`, `B_Q,ia` at
     ///   `Q + n_aux (a + v i)`; and `B̃_vo`, `B̃_Q,ai` at `Q + n_aux (a + v i)`.
-    /// - `fock`: `F̃_ov` (`o × v`), `F′_oo = F̃_oo + Φ_oo` (`[k, j]`) and
+    /// - `F̃_ov` (`o × v`), `F′_oo = F̃_oo + Φ_oo` (`[k, j]`) and
     ///   `F′_vv = F̃_vv − Φ_vv` (`[b, c]`), row-major.
     ///
-    /// `vv` is the host slab of `B̃_vv`, `B̃_Q,ac` at `Q + n_aux (c + v a)`,
-    /// uploaded into `scratch` through `staging` on `ring` as
+    /// Its `vv` is the host slab of `B̃_vv`, `B̃_Q,ac` at `Q + n_aux (c + v a)`,
+    /// uploaded into `scratch` through `staging` on the share's ring as
     /// [`ResidualPhase::run_share`] uploads it. `scratch` is
     /// [`device_len`](LambdaPhase::device_len) doubles and `staging`
     /// [`staging_len`](LambdaPhase::staging_len); neither's contents on
@@ -51,9 +53,9 @@ impl LambdaPhase {
     /// A contraction's, a permute's or an upload's failure, or a fault a
     /// wait on the staging's copy surfaces; the staging is then leaked,
     /// since a copy of it may still run.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(vv.len(), self.n_vir * self.n_vir * self.n_aux),
+        eq!(operands.vv.len(), self.n_vir * self.n_vir * self.n_aux),
         "B̃_vv is n_vir × n_vir × n_aux"
     )]
     #[debug_requires(
@@ -62,54 +64,15 @@ impl LambdaPhase {
             && le!(self.out_len(), out.len()),
         "the scratch, the staging and the result hold what the phase declared"
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
+        share: Share<'_>,
         staging: H,
-        vv: &[f64],
-        amplitudes: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        lambda: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        integrals: (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
-        fock: (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
+        operands: &Operands<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
-        let share = Share {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
-        };
-        let operands = Operands {
-            t2: part(amplitudes.0, 0, amplitudes.0.len()),
-            u: part(amplitudes.1, 0, amplitudes.1.len()),
-            l1: part(lambda.0, 0, lambda.0.len()),
-            l2: part(lambda.1, 0, lambda.1.len()),
-            g: part(integrals.0, 0, integrals.0.len()),
-            oo: part(integrals.1, 0, integrals.1.len()),
-            ov: part(integrals.2, 0, integrals.2.len()),
-            vo: part(integrals.3, 0, integrals.3.len()),
-            f_ov: part(fock.0, 0, fock.0.len()),
-            fp_oo: part(fock.1, 0, fock.1.len()),
-            fp_vv: part(fock.2, 0, fock.2.len()),
-            vv,
-        };
-        self.run(&share, staging, &operands, Along::Rows, scratch, out)
+        self.run(&share, staging, operands, Along::Rows, scratch, out)
     }
 
     /// [`run_share`](LambdaPhase::run_share)'s body, and along

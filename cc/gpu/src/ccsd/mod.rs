@@ -82,3 +82,29 @@ pub struct OrbitalCounts {
     /// The virtuals.
     pub n_vir: usize,
 }
+
+/// Every GPU's guard and ring stream, gpu0 first.
+pub struct Gpus<'a, 'g> {
+    /// Every GPU's guard.
+    pub guards: &'a mut [&'g mut GpuResources],
+    /// Every GPU's ring stream, in the guards' order.
+    pub rings: &'a [&'a ForkStream],
+}
+
+/// The tenants carved from the GPUs' scratch for an iteration or a body.
+pub struct Carved<'a, O, Z> {
+    /// Every GPU's tenants, gpu0's first.
+    pub on: &'a mut [O],
+    /// What gpu0 holds beside them.
+    pub zero: &'a mut Z,
+}
+
+/// A singles and a doubles vector: the amplitudes, the multipliers or a
+/// first-order pair of either.
+#[derive(Clone, Copy, Debug)]
+pub struct Vector<S, D = S> {
+    /// The singles, `n_act × n_vir`.
+    pub singles: S,
+    /// The doubles, `n_act × n_act × n_vir × n_vir`.
+    pub doubles: D,
+}

@@ -70,11 +70,11 @@
 
 mod common;
 
-use common::turn_blocks;
+use common::{turn_blocks, whole};
 use fb_cc::ccsd::density::DensityPhase;
 use fb_cc::ccsd::hessian::lambda;
 use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::ccsd::lambda::LambdaPhase;
+use fb_cc::ccsd::lambda::{LambdaPhase, Operands};
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::ccsd::{Pinned, Share, Vv};
 use fb_core::dense::matmul;
@@ -217,15 +217,27 @@ fn g2_at(
     let staging = budget.pinned::<f64>(0, phase.staging_len());
     drop(
         (phase.run_share(
-            (0, 1),
-            gpu,
-            &ring,
+            Share {
+                k: 0,
+                n_gpus: 1,
+                gpu,
+                ring: &ring,
+            },
             staging,
-            b_vv,
-            (&t2, &u),
-            (&l1, &l2),
-            (&g, &oo, &ov, &vo),
-            (&f_ov, &fp_oo, &fp_vv),
+            &Operands {
+                t2: whole(&t2),
+                u: whole(&u),
+                l1: whole(&l1),
+                l2: whole(&l2),
+                g: whole(&g),
+                oo: whole(&oo),
+                ov: whole(&ov),
+                vo: whole(&vo),
+                f_ov: whole(&f_ov),
+                fp_oo: whole(&fp_oo),
+                fp_vv: whole(&fp_vv),
+                vv: b_vv,
+            },
             &mut scratch,
             &mut out,
         ))

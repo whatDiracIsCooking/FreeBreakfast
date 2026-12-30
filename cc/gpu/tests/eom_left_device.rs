@@ -57,12 +57,14 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{case, dims, dress, flat, h_mo, left_probes, misses, probes, store, turn_blocks};
+use common::{
+    case, dims, dress, flat, h_mo, left_probes, misses, probes, store, turn_blocks, whole,
+};
 use fb_cc::ccsd::density::DensityPhase;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::ccsd::lambda::LambdaPhase;
+use fb_cc::ccsd::lambda::{LambdaPhase, Operands};
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::ccsd::{OrbitalCounts, Pinned, Share, Vv, lambda};
 use fb_cc::eom::{left, solve};
@@ -160,15 +162,27 @@ fn the_left_sigma_matches_the_dense_scripts() {
     stream.fill(&mut out, 0xFF).unwrap();
     let staging = budget.pinned::<f64>(0, lambda.staging_len());
     let staging = (lambda.run_share(
-        (0, 1),
-        &held,
-        &ring,
+        Share {
+            k: 0,
+            n_gpus: 1,
+            gpu: &held,
+            ring: &ring,
+        },
         staging,
-        &at_t[3],
-        (&d_t2, &d_u),
-        (&d_l1, &d_l2),
-        (&d_g, &d_oo, &d_ov, &d_vo),
-        (&d_f_ov, &d_fp_oo, &d_fp_vv),
+        &Operands {
+            t2: whole(&d_t2),
+            u: whole(&d_u),
+            l1: whole(&d_l1),
+            l2: whole(&d_l2),
+            g: whole(&d_g),
+            oo: whole(&d_oo),
+            ov: whole(&d_ov),
+            vo: whole(&d_vo),
+            f_ov: whole(&d_f_ov),
+            fp_oo: whole(&d_fp_oo),
+            fp_vv: whole(&d_fp_vv),
+            vv: &at_t[3],
+        },
         &mut scratch,
         &mut out,
     ))
