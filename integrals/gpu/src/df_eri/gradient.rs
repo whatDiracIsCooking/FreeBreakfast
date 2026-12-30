@@ -22,7 +22,7 @@ mod store;
 mod tenants;
 
 use fb_core_gpu::budget::{DeviceScratch, Lease};
-use fb_core_gpu::device::Part;
+use fb_core_gpu::device::{Part, PartMut};
 use fb_integrals_sys::{
     FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_MAX_DENSITIES,
 };
@@ -87,6 +87,32 @@ pub struct GradientInto<'a> {
     /// pass, a second `ssgeri3` launch per class over the same cells into
     /// a second accumulator.
     pub exchange: Option<(&'a mut [f64], &'a mut [f64])>,
+}
+
+/// The stores and the partner of a fit ([`EriManager::fit`]), each in two
+/// parts: its leading columns on gpu0 and the rest on the host.
+pub struct FitOf<'a> {
+    /// The device part of A: each store's leading columns, store after
+    /// store.
+    pub store_dev: Option<PartMut<'a, f64>>,
+    /// The host part of A, the rest of each store's columns: left fitted.
+    pub store: &'a mut [f64],
+    /// The device part of B, the same leading columns.
+    pub partner_dev: Option<Part<'a, f64>>,
+    /// The host part of B, left as it was.
+    pub partner: &'a [f64],
+}
+
+impl<'a> FitOf<'a> {
+    /// A fit all on the host, with no device part.
+    pub const fn host(store: &'a mut [f64], partner: &'a [f64]) -> Self {
+        FitOf {
+            store_dev: None,
+            store,
+            partner_dev: None,
+            partner,
+        }
+    }
 }
 
 /// Where a pass over a caller's store ([`EriManager::three_center`])
@@ -225,13 +251,13 @@ fn stores_of<'a>(
 /// #     lease: &fb_core_gpu::budget::Lease<'_>,
 /// #     batches: &mut [(Vec<f64>, Vec<f64>, Vec<f64>)],
 /// # ) -> fb_core::error_handling::Status {
-/// use fb_integrals::df_eri::{EriManager, ResidentScratch};
+/// use fb_integrals::df_eri::{EriManager, FitOf, ResidentScratch};
 ///
 /// // The fit's tenants at the start of the region, carved by the first
 /// // batch's fit and reused by every later one.
 /// let mut fit = ResidentScratch::new(lease, (0, 0));
 /// for (store, partner, w) in batches {
-///     eri.fit(dims, held, &mut fit, usize::MAX, (None, store), (None, partner), w)?;
+///     eri.fit(dims, held, &mut fit, usize::MAX, FitOf::host(store, partner), w)?;
 /// }
 /// # Ok(())
 /// # }

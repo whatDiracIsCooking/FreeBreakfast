@@ -280,7 +280,8 @@ caller's, made once.
 
 **Their slabs in two parts.** `EriManager::transform` and
 `EriManager::fit` take each slab as its leading orbital rows on gpu0 and
-the rest on the host, `(None, host)` all on the host. The transform
+the rest on the host, `(None, host)` or the fit's `FitOf::host` all on
+the host. The transform
 writes a batch's device rows on gpu0 by a `geam`, another GPU's through
 gpu0's pinned end; the fit solves the device columns on gpu0 alone. The
 slab and the fitted stores are the all-host call's, and each weight is,

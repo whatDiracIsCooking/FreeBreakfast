@@ -76,7 +76,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    EriDims, EriManager, GradientAt, GradientInto, ResidentScratch, RunDensity, Store,
+    EriDims, EriManager, FitOf, GradientAt, GradientInto, ResidentScratch, RunDensity, Store,
     ThreeCenterInto, pair_columns,
 };
 
@@ -899,8 +899,7 @@ fn fit_into(
         held,
         scratch,
         usize::MAX,
-        (None, &mut out.store),
-        (None, &partner),
+        FitOf::host(&mut out.store, &partner),
         &mut out.w,
     )
 }

@@ -79,7 +79,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    CrossSide, CubicFitSpans, EriDims, EriManager, HessianInto, ResidentScratch, Store,
+    CrossSide, CubicFitSpans, EriDims, EriManager, FitOf, HessianInto, ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_hessian::{
     metric_derivative_into, metric_first_into, metric_first_len, metric_hessian,
@@ -420,8 +420,7 @@ fn pairs(
         held,
         f_scratch,
         usize::MAX,
-        (None, &mut c),
-        (None, &partner),
+        FitOf::host(&mut c, &partner),
         &mut wk,
     )?;
     Ok((c, wk))

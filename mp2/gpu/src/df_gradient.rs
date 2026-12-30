@@ -17,7 +17,7 @@ use fb_core_gpu::device::{DeviceSlice, OP_N, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{
-    CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    CoulombPair, EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
 };
 
 use crate::lagrangian::Integrals;
@@ -379,8 +379,7 @@ impl DfGradient {
             held,
             &mut resident,
             usize::MAX,
-            (None, store),
-            (None, &*partner),
+            FitOf::host(store, &*partner),
             w_k,
         )?;
         // L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ into the partner's first slab.

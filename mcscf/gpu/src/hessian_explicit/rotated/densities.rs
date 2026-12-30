@@ -5,6 +5,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{GpuResources, Part, part, part_mut};
 use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::FitOf;
 
 use super::super::{GPU0, Orbitals, Passes, Rotation, Shape, Stores, Tenants};
 use super::{Extents, Rdms, Vectors, rotation_of};
@@ -506,15 +507,7 @@ impl<'a> Tenants<'a> {
             &k[..m * m],
             (functional, (gamma, gamma2)),
         );
-        manager.fit(
-            dims,
-            held,
-            fit,
-            usize::MAX,
-            (None, store),
-            (None, partner),
-            w,
-        )?;
+        manager.fit(dims, held, fit, usize::MAX, FitOf::host(store, partner), w)?;
         gradient::add_coulomb_weight(w, q, &[(v1, d_c), (d_c, d_al), (v3, d_cl), (d_cl, d_sa)]);
         if base.is_some() {
             gradient::add_coulomb_weight(w, q, &[(d_c, d_b)]);

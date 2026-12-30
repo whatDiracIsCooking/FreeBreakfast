@@ -20,7 +20,9 @@ use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, part};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store, sum_splits};
+use fb_integrals::df_eri::{
+    CoulombPair, EriDims, EriManager, FitOf, ResidentScratch, Store, sum_splits,
+};
 use fb_integrals_host::df_metric_hessian::metric_second_into;
 use fb_integrals_host::pool::HostPool;
 
@@ -554,8 +556,7 @@ impl<'a> Tenants<'a> {
             held,
             fit_scratch,
             usize::MAX,
-            (None, table_l),
-            (None, partner),
+            FitOf::host(table_l, partner),
             w_l,
         )?;
         at.manager.fit(
@@ -563,8 +564,7 @@ impl<'a> Tenants<'a> {
             held,
             fit_scratch,
             usize::MAX,
-            (None, table_b),
-            (None, partner_l),
+            FitOf::host(table_b, partner_l),
             w_b,
         )?;
         for (l, b) in w_l.iter_mut().zip(w_b.iter()) {

@@ -56,7 +56,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    EriDims, EriManager, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
 };
 
 /// The seed of the inputs.
@@ -406,8 +406,7 @@ impl Step<Run> for Probe {
                 held,
                 &mut fit,
                 usize::MAX,
-                (None, &mut stores),
-                (None, &x.partner),
+                FitOf::host(&mut stores, &x.partner),
                 &mut w,
             )?;
             up(held.gpu(0), slabs, &stores)?;
@@ -451,8 +450,7 @@ impl Step<Run> for Probe {
                 held,
                 &mut fit,
                 usize::MAX,
-                (None, slab),
-                (None, &x.partner),
+                FitOf::host(slab, &x.partner),
                 w,
             )?;
             let at = RunDensity::new(Store::new(&*slab, left, right, -1.0), &pairs[z]);
@@ -469,8 +467,7 @@ impl Step<Run> for Probe {
             held,
             &mut fit,
             usize::MAX,
-            (None, &mut shared.stores),
-            (None, &x.partner),
+            FitOf::host(&mut shared.stores, &x.partner),
             &mut shared.w,
         )?;
         let run: Vec<_> = (shared.stores.chunks_exact(per).zip(&pairs))

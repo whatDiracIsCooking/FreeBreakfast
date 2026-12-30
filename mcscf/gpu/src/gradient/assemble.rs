@@ -9,7 +9,7 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, PartMut, part, part
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{
-    CoulombPair, EriDims, EriManager, GradientInto, RunDensity, Store, ThreeCenterInto,
+    CoulombPair, EriDims, EriManager, FitOf, GradientInto, RunDensity, Store, ThreeCenterInto,
 };
 
 use super::root_pairs::Combination;
@@ -325,8 +325,7 @@ impl<'a> Tenants<'a> {
             held,
             fit,
             usize::MAX,
-            (None, store),
-            (None, partner),
+            FitOf::host(store, partner),
             w_pq,
         )?;
         add_coulomb_weight(w_pq, q, &pairs.map(|((d, _), e)| (d, e)));

@@ -14,7 +14,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{EriDims, EriManager, FitOf, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
 use fb_recipes::congruence;
@@ -393,8 +393,7 @@ fn gamma_store(
         held,
         &mut ResidentScratch::new(scratch, cx.records),
         usize::MAX,
-        (None, &mut out.c_gamma[..]),
-        (None, &out.zeros[..]),
+        FitOf::host(&mut out.c_gamma[..], &out.zeros[..]),
         &mut out.omega[..],
     )?;
     let [_, _, _, _, _, zns_stack, _] = &mut out.stacks;

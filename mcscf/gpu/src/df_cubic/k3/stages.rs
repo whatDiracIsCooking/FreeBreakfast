@@ -6,7 +6,7 @@ use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, FitOf, ResidentScratch, Store};
 use fb_integrals_host::pool::HostPool;
 
 use super::fock::{self, generalized};
@@ -349,8 +349,7 @@ pub(super) fn base_store(
         &mut *run.held,
         &mut t.fit,
         usize::MAX,
-        (None, &mut t.h_store),
-        (None, &t.h_partner),
+        FitOf::host(&mut t.h_store, &t.h_partner),
         &mut t.h_w,
     )?;
     gradient::add_coulomb_weight(&mut t.h_w, q, &[(v, d_c), (d_c, d_a)]);
