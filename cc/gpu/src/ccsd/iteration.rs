@@ -46,7 +46,7 @@ pub use buffers::{Gpu0, OnGpu, Work, carve, carve_gpu0, energy_and_phi, fill_foc
 pub(crate) use buffers::{UP_F_OO, UP_F_OV, UP_F_VO, UP_F_VV, UP_OO, UP_OV, UP_VO, b_vv, h_mo};
 pub use cut::{Cut, DENSITY_BATCH, Phases, RESIDUAL_BLOCK, Tenants, tenants};
 
-use crate::ccsd::{self, Pinned};
+use crate::ccsd::{self, Carved, Gpus, Pinned, Vector};
 
 /// gpu0, where the update runs.
 const GPU0: usize = 0;
@@ -80,28 +80,35 @@ pub struct Converged {
     pub update_norm: f64,
 }
 
-/// Runs the iteration at `ctx` into `t1` and `t2`: the start, then turns
+/// Runs the iteration at `ctx` into `t`: the start, then turns
 /// until `|ΔE|` and `‖Δt‖` are under `options`' tolerances.
 ///
-/// `gpus` and `rings` are every GPU's guard and ring stream, gpu0 first, `on`
-/// their tenants ([`carve`]) and `zero` gpu0's update's ([`carve_gpu0`]), all
-/// of one [`tenants`] layout at `ctx`'s cut and phases and
-/// `options.diis_space`; `work` the turn's host buffers ([`Work::budget`]).
+/// `gpus` are every GPU's guard and ring stream, gpu0 first, `carved.on`
+/// their tenants ([`carve`]) and `carved.zero` gpu0's update's
+/// ([`carve_gpu0`]), all of one [`tenants`] layout at `ctx`'s cut and phases
+/// and `options.diis_space`; `work` the turn's host buffers
+/// ([`Work::budget`]).
 ///
 /// # Errors
 /// A phase's, a copy's or the update's failure; `Numerical` at
 /// `max_iterations`, naming the last two.
-#[debug_requires(!gpus.is_empty(), "the iteration runs on a device")]
-#[debug_requires(eq!(rings.len(), gpus.len()), "a ring stream a GPU")]
-#[debug_requires(eq!(on.len(), gpus.len()), "a GPU's tenants a GPU")]
+#[debug_requires(!gpus.guards.is_empty(), "the iteration runs on a device")]
+#[debug_requires(eq!(gpus.rings.len(), gpus.guards.len()), "a ring stream a GPU")]
+#[debug_requires(eq!(carved.on.len(), gpus.guards.len()), "a GPU's tenants a GPU")]
 pub fn iterate(
     ctx: &Context<'_>,
-    (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
-    (on, zero): (&mut [OnGpu<'_>], &mut Gpu0<'_>),
+    gpus: Gpus<'_, '_>,
+    carved: Carved<'_, OnGpu<'_>, Gpu0<'_>>,
     work: &mut Work,
-    (t1, t2): (&mut [f64], &mut [f64]),
+    t: Vector<&mut [f64]>,
     options: &Options,
 ) -> Result<Converged> {
+    let Gpus {
+        guards: gpus,
+        rings,
+    } = gpus;
+    let Carved { on, zero } = carved;
+    let (t1, t2) = (t.singles, t.doubles);
     t1.fill(0.0);
     let stage = scope!("start");
     ctx.dress((&mut *gpus, rings), on, t1, work)?;
@@ -116,7 +123,19 @@ pub fn iterate(
             ctx.dress((&mut *gpus, rings), on, t1, work)?;
         }
         let first = iteration == 1;
-        ctx.turn((&mut *gpus, rings), on, zero, work, first, (&*t1, &*t2))?;
+        let all = Gpus {
+            guards: &mut *gpus,
+            rings,
+        };
+        let carved = Carved {
+            on: &mut *on,
+            zero: &mut *zero,
+        };
+        let t = Vector {
+            singles: &*t1,
+            doubles: &*t2,
+        };
+        ctx.turn(all, carved, work, first, t)?;
         everywhere(stage, gpus, rings)?;
         let energy = ctx.update(gpus, on, zero, &mut diis, t1, t2)?;
         last = ((energy.0 - previous).abs(), energy.1);
@@ -342,22 +361,27 @@ impl Context<'_> {
     /// ladder share straight into Ω's buffer and its residual rows kept,
     /// every other GPU's slices and rows down; then on gpu0 the other
     /// GPUs' slices and rows up and placed, and Ω summed there. `gpus`
-    /// and `rings` are every GPU's guard and ring stream, gpu0 first, `on`
-    /// their tenants and `zero` gpu0's, whose Ω the turn leaves summed;
-    /// `first` the first turn, whose amplitudes every GPU holds from the
-    /// start.
+    /// are every GPU's guard and ring stream, gpu0 first, `carved.on`
+    /// their tenants and `carved.zero` gpu0's, whose Ω the turn leaves
+    /// summed; `first` the first turn, whose amplitudes `t` every GPU holds
+    /// from the start.
     ///
     /// # Errors
     /// A phase's or a copy's failure.
     pub fn turn(
         &self,
-        (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
-        on: &mut [OnGpu<'_>],
-        zero: &mut Gpu0<'_>,
+        gpus: Gpus<'_, '_>,
+        carved: Carved<'_, OnGpu<'_>, Gpu0<'_>>,
         work: &mut Work,
         first: bool,
-        (t1, t2): (&[f64], &[f64]),
+        t: Vector<&[f64]>,
     ) -> Status {
+        let Gpus {
+            guards: gpus,
+            rings,
+        } = gpus;
+        let Carved { on, zero } = carved;
+        let (t1, t2) = (t.singles, t.doubles);
         let (c, p, n) = (&self.cut, &self.phases, gpus.len());
         let l2 = c.l2();
         let Gpu0 {

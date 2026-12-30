@@ -5,6 +5,7 @@
 //! result kept in the `Output`. Its scopes are `scopes.rs`'s.
 
 use fb_cc::ccsd::iteration::{self, Context, Gpu0, OnGpu, carve, carve_gpu0, tenants};
+use fb_cc::ccsd::{Carved, Gpus, Vector};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::ForkStream;
@@ -62,10 +63,19 @@ pub(crate) fn iterate(
     let rings: Vec<&ForkStream> = streams.gpus().iter().map(ring_of).collect::<Result<_>>()?;
     let ended = iteration::iterate(
         &ctx,
-        (&mut held.all_gpus(), &rings),
-        (&mut on, &mut zero),
+        Gpus {
+            guards: &mut held.all_gpus(),
+            rings: &rings,
+        },
+        Carved {
+            on: &mut on,
+            zero: &mut zero,
+        },
         &mut out.work,
-        (&mut out.t1, &mut out.t2),
+        Vector {
+            singles: &mut out.t1,
+            doubles: &mut out.t2,
+        },
         &iteration::Options {
             energy_tolerance: options.energy_tolerance,
             amplitude_tolerance: options.amplitude_tolerance,

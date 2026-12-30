@@ -212,10 +212,19 @@ pub(crate) fn ccsd(
     let (mut t1, mut t2) = (vec![0.0; cut.o * cut.v], vec![0.0; cut.l2()]);
     let ended = iteration::iterate(
         &ctx,
-        (&mut [&mut *gpu], &[&ring]),
-        (&mut on, &mut zero),
+        Gpus {
+            guards: &mut [&mut *gpu],
+            rings: &[&ring],
+        },
+        Carved {
+            on: &mut on,
+            zero: &mut zero,
+        },
         &mut work,
-        (&mut t1, &mut t2),
+        Vector {
+            singles: &mut t1,
+            doubles: &mut t2,
+        },
         &iteration::Options {
             energy_tolerance: 1e-11,
             amplitude_tolerance: case["config"]["ccsd"]["amplitude_tolerance"]

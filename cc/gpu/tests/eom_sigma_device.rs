@@ -49,6 +49,7 @@ mod common;
 use std::sync::Arc;
 
 use fb_cc::ccsd::iteration::{self, Context, Cut, carve, carve_gpu0, energy_and_phi, home};
+use fb_cc::ccsd::{Carved, Gpus, Vector};
 use fb_cc::eom::solve::{self, Phases, Sigma, Work, tenants};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
@@ -226,12 +227,20 @@ impl Step<Run> for ResidualProbe {
                 (zero.h_scalars, on.h_amps) = (Some(h_scalars), Some(h_amps));
             }
             ctx.turn(
-                (&mut guards, &rings),
-                &mut gpus,
-                &mut zero,
+                Gpus {
+                    guards: &mut guards,
+                    rings: &rings,
+                },
+                Carved {
+                    on: &mut gpus,
+                    zero: &mut zero,
+                },
                 &mut out.work,
                 false,
-                (t1, t2),
+                Vector {
+                    singles: t1,
+                    doubles: t2,
+                },
             )?;
             let gpu = &*guards[GPU0];
             let down = (gpu.stream()).download(home(&mut gpus[GPU0].h_out)?, &zero.omega)?;
