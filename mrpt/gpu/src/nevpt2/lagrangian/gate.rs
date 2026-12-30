@@ -708,27 +708,28 @@ impl Gate<'_> {
     /// b_o's Fock part, g^ρ + Σ ζ_sr g^(sr), into `into` over the packed
     /// pairs (the module's "The QD Lagrangian in the W form", step 5): one
     /// [`FockPoint::run`] at γ_ρ + Σ ζ_sr γ^(sr) and Γ alike, less (1 − ω)
-    /// times one at zero RDMs, each in `room` ([`FockPoint::run`]'s).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the manager's call, the point, the Lagrangian, the output and the room"
-    )]
+    /// times one at zero RDMs, each in `point`'s room.
     #[expect(
         clippy::float_cmp,
         reason = "the literal 1.0 is the unscaled core, which skips the product"
     )]
-    pub(super) fn rho_gradient(
+    pub(super) fn rho_gradient<R: DeviceSliceMut<f64>>(
         &mut self,
-        manager: &EriManager,
-        (dims, basis): (&EriDims, &BasisSet),
-        held: &mut Held<'_>,
-        f: &Functional,
-        (c, h_ao): (Part<'_, f64>, Part<'_, f64>),
-        strings: (&DeviceStringSet, &DeviceStringSet),
+        point: GatePoint<'_, '_, R>,
         over: &Over<'_>,
         into: &mut [f64],
-        room: &mut impl DeviceSliceMut<f64>,
     ) -> Result<()> {
+        let GatePoint {
+            manager,
+            dims,
+            basis,
+            held,
+            f,
+            c,
+            h_ao,
+            strings,
+            room,
+        } = point;
         let (m, nc, act) = (f.n_mo(), f.frozen + f.counts.core, f.counts.act);
         let (mm, aa, a4) = (m * m, act * act, act.pow(4));
         let Gate { device, fock, host } = self;

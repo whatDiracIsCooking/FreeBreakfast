@@ -422,12 +422,17 @@ impl Beside<'_, '_> {
         } = *point;
         let gate = (self.gate.as_mut()).expect("the tenants are the QD layout, Spans::qd's");
         gate.rho_gradient(
-            manager,
-            (dims, basis),
-            held,
-            &f,
-            (c, h_ao),
-            strings,
+            super::super::gate::GatePoint {
+                manager,
+                dims,
+                basis,
+                held,
+                f: &f,
+                c,
+                h_ao,
+                strings,
+                room: self.scratch,
+            },
             &Over {
                 roots,
                 dim,
@@ -438,7 +443,6 @@ impl Beside<'_, '_> {
                 theta: &[],
             },
             b_o,
-            self.scratch,
         )
     }
 
