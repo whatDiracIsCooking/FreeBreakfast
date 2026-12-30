@@ -232,7 +232,7 @@ impl Tenants<'_> {
         let back = self.gram_derivative(held.gpu(GPU0), &rows)?;
 
         // 12. The three terms summed over the splits.
-        let h_run = &laid_out(&mut self.rotation).h_run;
+        let h_run = &rotation_tenants(&mut self.rotation).h_run;
         let metric_term = &self.h_terms[n33..];
         let n32 = n3 * n3;
         for (zz, out) in fit.chunks_mut(n32).enumerate() {
@@ -279,7 +279,7 @@ struct Host<'a> {
 ///
 /// # Panics
 /// If the spans were laid out without the rotation.
-fn laid_out<'r, 'a>(rotation: &'r mut Option<Rotation<'a>>) -> &'r mut Rotation<'a> {
+fn rotation_tenants<'r, 'a>(rotation: &'r mut Option<Rotation<'a>>) -> &'r mut Rotation<'a> {
     rotation
         .as_mut()
         .expect("the spans were laid out with the rotation")
@@ -308,7 +308,7 @@ impl<'a> Tenants<'a> {
             kappa,
             ..
         } = *orbitals;
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let (mut gamma_device, mut c_tilde) = (whole(&mut rot.gamma), whole(&mut rot.c_tilde));
         let (mut d_core, mut d_core_l) = (whole(&mut rot.d_core), whole(&mut rot.d_core_l));
         let mut up = home(&mut self.h_cx, "uploads'");
@@ -392,7 +392,7 @@ impl<'a> Tenants<'a> {
             ..
         } = *orbitals;
         let c_act = part(&c, n * nc, n * a);
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let (gamma_device, c_tilde) = (whole(&mut rot.gamma), whole(&mut rot.c_tilde));
         let (mut half, mut d_act) = (whole(&mut rot.half), whole(&mut rot.d_act));
         let (d_core_l, mut d_act_l, mut d_sum) = (
@@ -459,7 +459,7 @@ impl<'a> Tenants<'a> {
         orbitals: &Orbitals<'_>,
     ) -> Status {
         let Orbitals { n, q, .. } = *orbitals;
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let (dc, da, dcl, dal) = (
             part(&rot.d_core, 0, n * n),
             part(&rot.d_act, 0, n * n),
@@ -497,7 +497,7 @@ impl<'a> Tenants<'a> {
     ) -> Status {
         let Orbitals { n, q, o, c, .. } = *orbitals;
         let c_occ = part(&c, 0, n * o);
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let (partner, partner_l) = rot.h_partners.split_at_mut(q * o * o);
         at.manager.transform(
             at.dims,
@@ -541,7 +541,7 @@ impl<'a> Tenants<'a> {
             ..
         } = *orbitals;
         let (blk, space) = (q * o * o, Space { q, nc, a });
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let v = |k: usize| &rot.h_vectors[k * q..(k + 1) * q];
         let (v_c, v_a, v_cl, v_al, v_first, v_third) = (v(0), v(1), v(2), v(3), v(4), v(5));
         let (partner, partner_l) = rot.h_partners.split_at(blk);
@@ -621,7 +621,7 @@ impl<'a> Tenants<'a> {
     ) -> Status {
         let Orbitals { n, m, q, o, c, .. } = *orbitals;
         let c_occ = part(&c, 0, n * o);
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let (dc, da, dcl, dal) = (
             part(&rot.d_core, 0, n * n),
             part(&rot.d_act, 0, n * n),
@@ -647,7 +647,7 @@ impl<'a> Tenants<'a> {
     /// Forms the fitted pairs c = L⁻ᵀ B and c′ = L⁻ᵀ B′ on gpu0.
     fn pairs_and_derivative(&mut self, gpu: &GpuResources, blas: Blas) -> Status {
         let Blas { e, qi, o2i, .. } = blas;
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let factor = whole(&mut self.factor);
         let (mut pairs, mut pairs_l) = (whole(&mut self.pairs), whole(&mut rot.pairs));
         let (partner, partner_l) = rot.h_partners.split_at(e.blk);
@@ -675,7 +675,7 @@ impl<'a> Tenants<'a> {
         let Shape { atoms, most, .. } = self.shape;
         let Orbitals { n, o, c, .. } = *orbitals;
         let c_occ = part(&c, 0, n * o);
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let factor = whole(&mut self.factor);
         let (pairs, pairs_l) = (whole(&mut self.pairs), whole(&mut rot.pairs));
         let (mut slab, mut term) = (whole(&mut self.slab), whole(&mut self.term));
@@ -724,7 +724,7 @@ impl<'a> Tenants<'a> {
         rdms: Functional<'_>,
     ) -> Result<(PinnedScratch<'a, f64>, PinnedScratch<'a, f64>)> {
         let Extents { q, o, blk, n3, .. } = e;
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let (cx, mut ct) = (whole(&mut self.cx), whole(&mut self.ct));
         let (mut cx_l, mut ct_l) = (whole(&mut rot.cx), whole(&mut rot.ct));
         fb_recipes::transpose(gpu, (e.q, e.o2, e.n3), &cx, &mut ct)?;
@@ -786,7 +786,7 @@ impl<'a> Tenants<'a> {
             q2l,
         } = blas;
         let (q, n3) = (e.q, e.n3);
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let (pairs, pairs_l) = (whole(&mut self.pairs), whole(&mut rot.pairs));
         let (mut cx, mut cx_l) = (whole(&mut self.cx), whole(&mut rot.cx));
         let (mut st, mut st_l) = (whole(&mut self.st), whole(&mut rot.st));
@@ -826,7 +826,7 @@ impl<'a> Tenants<'a> {
         let Extents { q, blk, n3, .. } = e;
         let Orbitals { n, o, c, .. } = *orbitals;
         let c_occ = part(&c, 0, n * o);
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let (dc, da, dcl, dal) = (
             part(&rot.d_core, 0, n * n),
             part(&rot.d_act, 0, n * n),
@@ -874,7 +874,7 @@ impl<'a> Tenants<'a> {
         gpu: &GpuResources,
         rows: &MetricRows<'_>,
     ) -> Result<PinnedScratch<'a, f64>> {
-        let rot = laid_out(&mut self.rotation);
+        let rot = rotation_tenants(&mut self.rotation);
         let (mut cx, ct, st) = (
             whole(&mut self.cx),
             whole(&mut self.ct),
