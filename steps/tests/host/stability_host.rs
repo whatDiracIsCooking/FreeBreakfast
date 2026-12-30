@@ -181,7 +181,8 @@ fn the_scratch_is_exact_at(dir: &std::path::Path, (molecule, kind): (&str, &str)
     let shared = plan.bus().shared();
     let dims = &shared.dims;
     let (n, a, o) = (dims.n_ao, dims.n_alpha, dims.n_beta);
-    let rotations = |a, o| fb_scf::OrbitalHessian::rotations((n, a, o));
+    let rotations =
+        |alpha, beta| fb_scf::OrbitalHessian::rotations(fb_scf::Occupations { n, alpha, beta });
     let per = 1 + usize::from(a > o);
     let eri = shared.config.options::<EriStep>();
     let w = (roots * per).min(EriManager::jk_densities(

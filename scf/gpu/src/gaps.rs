@@ -72,8 +72,22 @@ pub fn gaps(epsilon: &[f64], o: usize, (gaps, inverse): (&mut [f64], &mut [f64])
 /// ```
 #[debug_requires(
     le!(n_beta + 1, n_alpha) && le!(n_alpha + 1, epsilon.len())
-        && le!(crate::OrbitalHessian::rotations((epsilon.len(), n_alpha, n_beta)), gaps.len())
-        && le!(crate::OrbitalHessian::rotations((epsilon.len(), n_alpha, n_beta)), inverse.len()),
+        && le!(
+            crate::OrbitalHessian::rotations(crate::Occupations {
+                n: epsilon.len(),
+                alpha: n_alpha,
+                beta: n_beta,
+            }),
+            gaps.len()
+        )
+        && le!(
+            crate::OrbitalHessian::rotations(crate::Occupations {
+                n: epsilon.len(),
+                alpha: n_alpha,
+                beta: n_beta,
+            }),
+            inverse.len()
+        ),
     "an open and a virtual orbital, and gaps and inverse hold every rotation"
 )]
 pub fn open_gaps(

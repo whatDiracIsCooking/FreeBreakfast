@@ -31,16 +31,15 @@
 
 #![forbid(unsafe_code)]
 
-use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, Layout as Spans, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
+use fb_integrals::df_eri::{Density, JkSum};
 use fb_recipes::davidson::{Davidson, Eigensolver, Start, default_subspace};
 
-use crate::{GPU0, OrbitalHessian};
+use crate::{Fit, GPU0, Occupations, OpenOrbitals, OrbitalHessian, SpinFock};
 
 /// The check's stopping rule and roots (`[scf.stability]`'s `roots`,
 /// `tolerance` and `max_iterations`).
@@ -54,15 +53,24 @@ pub struct Options {
     pub max_iterations: usize,
 }
 
-/// The mode a kind's check takes and its order, at `n`
-/// orbitals of which `a` alpha and `o` beta occupied.
+/// A value for each kind of check.
+#[derive(Clone, Copy, Debug)]
+pub struct Kinds<T> {
+    /// The singlet's.
+    pub singlet: T,
+    /// The triplet's.
+    pub triplet: T,
+}
+
+/// The mode a kind's check takes and its order, at `occ`.
 ///
 /// For the triplet at an
 /// open shell (ROHF → UHF) they are 1 and UHF's rotations, each spin's
 /// closed-shell count, else 0 and [`OrbitalHessian::rotations`].
 #[must_use]
-pub fn mode((n, a, o): (usize, usize, usize), triplet: bool) -> (usize, usize) {
-    let rotations = |a, o| OrbitalHessian::rotations((n, a, o));
+pub fn mode(occ: Occupations, triplet: bool) -> (usize, usize) {
+    let (n, a, o) = (occ.n, occ.alpha, occ.beta);
+    let rotations = |alpha, beta| OrbitalHessian::rotations(Occupations { n, alpha, beta });
     if triplet && a > o {
         (1, rotations(a, a) + rotations(o, o))
     } else {
@@ -102,8 +110,7 @@ struct Solve {
     davidson: Davidson,
 }
 
-/// The layout at `n` orbitals of which `a` alpha and `o` beta occupied,
-/// the kinds `(singlet, triplet)` checked, `roots` pairs and passes of
+/// The layout at `occ`, the `kinds` checked, `roots` pairs and passes of
 /// `w` densities.
 ///
 /// `lwork` is syevd's work at an order on gpu0, asked for
@@ -112,19 +119,20 @@ struct Solve {
 /// # Errors
 /// `lwork`'s failure.
 pub fn layout(
-    (n, a, o): (usize, usize, usize),
-    (singlet, triplet): (bool, bool),
+    occ: Occupations,
+    kinds: Kinds<bool>,
     roots: usize,
     w: usize,
     mut lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Layout> {
+    let (n, a, o) = (occ.n, occ.alpha, occ.beta);
     let (mut device, mut pinned) = (Spans::new(), Spans::new());
     let (left, half) = (device.span(n * a * w), device.span(n * a * w));
     let sums = (0..w).map(|_| device.span(n * n)).collect();
     let fock = (a > o).then(|| (device.span(n * n), device.span(n * n)));
     let mut solves = [None, None];
-    for (wanted, triplet) in [(singlet, false), (triplet, true)] {
-        let (m, vo) = mode((n, a, o), triplet);
+    for (wanted, triplet) in [(kinds.singlet, false), (kinds.triplet, true)] {
+        let (m, vo) = mode(occ, triplet);
         if !wanted || solves[m].is_some() {
             continue;
         }
@@ -193,21 +201,34 @@ struct Carving<'l> {
     davidson: Eigensolver<'l>,
 }
 
-/// One kind's results: its eigenvalues and residuals, `roots` each,
-/// which [`check`] fills.
-pub type Roots<'a> = (&'a mut [f64], &'a mut [f64]);
+/// One kind's results, `roots` each, which [`check`] fills.
+pub struct Roots<'a> {
+    /// Its eigenvalues.
+    pub eigenvalues: &'a mut [f64],
+    /// Their residuals.
+    pub residuals: &'a mut [f64],
+}
 
-/// Each kind's check asked for, `singlet` and `triplet` (the module
-/// doc), returning each kind's Davidson iterations and J/K calls.
+/// The SCF's solution [`check`] tests.
+pub struct Reference<'a, C, R> {
+    /// Its occupations.
+    pub occ: Occupations,
+    /// The orbital energies.
+    pub eps: &'a [f64],
+    /// The orbitals on gpu0, `n × n` column-major, occupied first.
+    pub c: &'a C,
+    /// At an open shell, the SCF's Roothaan matrix on gpu0.
+    pub roothaan: Option<&'a R>,
+}
+
+/// Each kind's check asked for in `roots` (the module doc), returning
+/// each kind's Davidson iterations and J/K calls.
 ///
-/// At `n` orbitals of which `a` alpha and `o` beta occupied, the
-/// orbital energies `eps`, the orbitals `c` on gpu0, `n × n` column-major,
-/// occupied first, and at an open shell the SCF's Roothaan matrix
-/// `roothaan` on gpu0, through `system`'s J/K calls, every GPU's under
-/// `held`, in `carved` ([`layout`]'s, of these kinds and `options.roots`);
-/// `weights` holds the pass's J/K weights, `2 w²`. Each kind's Davidson
-/// iterations and J/K calls, the singlet's first, 0 for a kind not
-/// checked.
+/// The solution `at` is checked through `fit`'s J/K calls, every GPU's
+/// under `held`, in `carved` ([`layout`]'s, of these kinds and
+/// `options.roots`); `weights` holds the pass's J/K weights, `2 w²`. Each
+/// kind's Davidson iterations and J/K calls, the singlet's first, 0 for a
+/// kind not checked.
 ///
 /// # Errors
 /// The manager's calls' and the copies' failures; the Davidson's
@@ -215,24 +236,17 @@ pub type Roots<'a> = (&'a mut [f64], &'a mut [f64]);
 /// its `Numerical` when it stagnates or its syevd reports a flag, each
 /// naming the step; `Unsupported` at an open shell with no Roothaan
 /// matrix.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the check's system, orbitals, tenants, weights, options and results, in order; its callers are outside this file group"
-)]
 pub fn check(
     held: &mut Held<'_>,
-    (manager, dims, basis): (&EriManager, &EriDims, &BasisSet),
-    (n, a, o): (usize, usize, usize),
-    (eps, c, roothaan): (
-        &[f64],
-        &impl DeviceSlice<f64>,
-        Option<&impl DeviceSlice<f64>>,
-    ),
+    fit: Fit<'_>,
+    at: Reference<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
     carved: Carved<'_>,
     weights: &mut [f64],
     options: &Options,
-    (singlet, triplet): (Option<Roots<'_>>, Option<Roots<'_>>),
+    roots: Kinds<Option<Roots<'_>>>,
 ) -> Result<[(usize, usize); 2]> {
+    let (manager, occ, c) = (fit.manager, at.occ, at.c);
+    let (n, a, o) = (occ.n, occ.alpha, occ.beta);
     let Carved {
         w,
         mut left,
@@ -243,26 +257,23 @@ pub fn check(
     } = carved;
     let (k, per) = (options.roots, 1 + usize::from(a > o));
     let jk = &mut |held: &mut Held<'_>, d: (&[Density<'_>], bool), sums: &mut [JkSum<'_, '_>]| {
-        manager.build_jk(dims, basis, held, d, sums)
+        manager.build_jk(fit.dims, fit.basis, held, d, sums)
     };
     let (c_o, c_v) = (part(c, 0, n * a), part(c, n * a, n * (n - a)));
-    let mut solves = readied(held, carvings, n, a, o, eps, k)?;
+    let mut solves = readied(held, carvings, n, a, o, at.eps, k)?;
 
     let mut passes = manager.passes();
     if let Some((fa, fb)) = &mut fock {
-        let Some(roothaan) = roothaan else {
-            return Err(Error::unsupported(
-                "stability: an open shell's SCF left no Roothaan matrix",
-            ));
-        };
-        let (delta, t) = sums.split_at_mut(1);
-        let scratch = (&mut delta[0], &mut t[0]);
-        OrbitalHessian::spin_fock(held, jk, (n, a, o), (c, roothaan), (fa, fb), scratch)?;
+        reference_fock(held, jk, &at, fa, fb, &mut sums)?;
     }
     let _davidson = scope!(info, "davidson");
     let mut records = [(0, 0); 2];
-    for (triplet, roots) in [(false, singlet), (true, triplet)] {
-        let Some((eigenvalues, residuals)) = roots else {
+    for (triplet, roots) in [(false, roots.singlet), (true, roots.triplet)] {
+        let Some(Roots {
+            eigenvalues,
+            residuals,
+        }) = roots
+        else {
             continue;
         };
         let Some(Ready {
@@ -271,7 +282,7 @@ pub fn check(
             start,
             vectors,
             solver,
-        }) = &mut solves[mode((n, a, o), triplet).0]
+        }) = &mut solves[mode(occ, triplet).0]
         else {
             continue;
         };
@@ -285,7 +296,7 @@ pub fn check(
             } else {
                 OrbitalHessian::open
             };
-            mode((n, a, o), (c_o, c_v, c_sv), (fa, fb), weights)
+            mode(occ, OpenOrbitals { c_o, c_v, c_sv }, fa, fb, weights)
         } else {
             if triplet {
                 OrbitalHessian::triplet_weights(weights, w);
@@ -331,6 +342,38 @@ pub fn check(
     Ok(records)
 }
 
+/// An open shell's spin Fock matrices into `fa` and `fb`
+/// ([`OrbitalHessian::spin_fock`]), through the first two of `sums`.
+///
+/// # Errors
+/// `Unsupported` where the SCF left no Roothaan matrix;
+/// [`OrbitalHessian::spin_fock`]'s.
+fn reference_fock<'t, F>(
+    held: &mut Held<'_>,
+    jk: &mut F,
+    at: &Reference<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+    fa: &mut DeviceScratch<'t, f64>,
+    fb: &mut DeviceScratch<'t, f64>,
+    sums: &mut [DeviceScratch<'t, f64>],
+) -> Result<()>
+where
+    F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Result<()>,
+{
+    let Some(roothaan) = at.roothaan else {
+        return Err(Error::unsupported(
+            "stability: an open shell's SCF left no Roothaan matrix",
+        ));
+    };
+    let (delta, t) = sums.split_at_mut(1);
+    let into = SpinFock {
+        fa,
+        fb,
+        delta: &mut delta[0],
+        t: &mut t[0],
+    };
+    OrbitalHessian::spin_fock(held, jk, at.occ, at.c, roothaan, into)
+}
+
 /// One mode's solve made ready for its Davidson: its order, its diagonal
 /// and floored inverse on the device, the start, the Ritz vectors' tenant
 /// and the solver.
@@ -374,7 +417,12 @@ fn readied<'l>(
         else {
             continue;
         };
-        let vo = mode((n, a, o), m == 1).1;
+        let occ = Occupations {
+            n,
+            alpha: a,
+            beta: o,
+        };
+        let vo = mode(occ, m == 1).1;
         let (gaps, inverse) = h_constants.split_at_mut(vo);
         let (e, diagonal) = (&eps[..n], (&mut *gaps, &mut *inverse));
         match (m, open) {
