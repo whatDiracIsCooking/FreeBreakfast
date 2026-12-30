@@ -1,10 +1,11 @@
-//! A (state-averaged) CASSCF's orbital Hessian with the CI relaxed, on
-//! gpu0: the energy side of `cpp-final:src/response/relaxed_hessian`
+//! Applies a (state-averaged) CASSCF's orbital Hessian with the CI relaxed,
+//! on gpu0.
+//!
+//! It is the energy side of `cpp-final:src/response/relaxed_hessian`
 //! (`docs/casscf.md`, "The CI-relaxed Hessian"). With the CI re-solved at
-//! every orbital point, the energy `Σ_r w_r E_r` is a function of the
-//! packed rotation x alone, and its Hessian in that coordinate is the
-//! Schur complement of the coupled one over (x, δ), δ_r ⊥ c_r root r's
-//! change:
+//! every orbital point, the energy `Σ_r w_r E_r` is a function of the packed
+//! rotation x alone, and its Hessian in that coordinate is the Schur
+//! complement of the coupled one over (x, δ), δ_r ⊥ c_r root r's change:
 //!
 //! ```text
 //! H̃ = H − H_oc H_cc⁻¹ H_co      (H_co x)_r = 2 w_r (1 − c_r c_rᵀ) H′(x) c_r
@@ -543,13 +544,15 @@ impl Response {
     }
 }
 
-/// What a [`RelaxedHessian`]'s products and its CI rows' solves
-/// ([`RelaxedHessian::respond`]) have cost its CI response since it was
-/// built ([`RelaxedHessian::counts`]): the work of the module's steps 2
-/// and 3, which H's J/K calls are not part of. Each column takes one
-/// product's H′; each product one solve over its columns' vectors of the
-/// roots of weight, those whose right-hand side is not already within its
-/// stop, unless none is, and each `respond` one over its own.
+/// Counts what the products of a [`RelaxedHessian`] and the solves of its CI
+/// rows ([`RelaxedHessian::respond`]) have cost its CI response since it was
+/// built ([`RelaxedHessian::counts`]).
+///
+/// That is the work of the module's steps 2 and 3, which H's J/K calls are
+/// not part of. Each column takes one product's H′; each product one solve
+/// over its columns' vectors of the roots of weight, those whose right-hand
+/// side is not already within its stop, unless none is, and each `respond`
+/// one over its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ResponseCounts {
     /// The columns of H̃ applied.

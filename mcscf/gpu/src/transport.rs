@@ -1,8 +1,10 @@
-//! λ carried from one MD step's geometry to the next by the MO overlap,
-//! the block solve's start ([`crate::zvector::BlockTenants::solve`],
-//! `docs/casscf_gradient.md`, "The state-averaged Lagrangian"). λ's rows
-//! are pair rotations and CI vectors in the step's own MO frame, so they
-//! carry by the overlap of the two frames, not by an AO density:
+//! Carries λ from one MD step's geometry to the next by the MO overlap, the
+//! block solve's start ([`crate::zvector::BlockTenants::solve`],
+//! `docs/casscf_gradient.md`, "The state-averaged Lagrangian").
+//!
+//! The rows of λ are pair rotations and CI vectors in the step's own MO
+//! frame, so they carry by the overlap of the two frames, not by an AO
+//! density:
 //!
 //! - **The orbital rows** through `U = C_fromᵀ S_to C_to`, κ' = Uᵀ κ U
 //!   read back at the non-redundant pairs (κ_pq = x_pq, κ_qp = −x_pq,
@@ -30,17 +32,18 @@ pub fn work_len(n_ao: usize, n_mo: usize) -> usize {
     n_ao + 3 * n_mo * n_mo
 }
 
-/// λ's columns (`lambda`'s orbital, CI and rotation stacks, a column
-/// after another, as [`crate::zvector::Lambda`] holds them) carried in
-/// place from the frame of the orbitals `orbitals.0` and the roots
-/// `roots.0` to that of `orbitals.1` and `roots.1`, `overlap` the AO
-/// overlap at the new geometry; each column's pair of roots its
-/// right-hand side is bilinear in, if any, in `columns`. The pairs and
-/// the rotating pairs are `pairs`' and `weights`'. The orbitals are
-/// `n_ao × m` column-major, the roots side by side in the full layout.
-/// The roots' overlaps `c_r^fromᵀ c_r^to` into `overlaps`, near ±1 for
-/// roots that carried in order: a caller reads a swap off them. In
-/// `work`, [`work_len`] long.
+/// Carries λ's columns in place from the frame of the orbitals `orbitals.0`
+/// and the roots `roots.0` to that of `orbitals.1` and `roots.1`.
+///
+/// The columns are `lambda`'s orbital, CI and rotation stacks, a column
+/// after another, as [`crate::zvector::Lambda`] holds them; `overlap` the AO
+/// overlap at the new geometry; each column's pair of roots its right-hand
+/// side is bilinear in, if any, in `columns`. The pairs and the rotating
+/// pairs are `pairs`' and `weights`'. The orbitals are `n_ao × m`
+/// column-major, the roots side by side in the full layout. The roots'
+/// overlaps `c_r^fromᵀ c_r^to` into `overlaps`, near ±1 for roots that
+/// carried in order: a caller reads a swap off them. In `work`, [`work_len`]
+/// long.
 #[debug_requires(
     eq!(overlap.len().isqrt().pow(2), overlap.len())
         && le!(1, overlap.len())

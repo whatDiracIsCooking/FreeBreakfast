@@ -1,8 +1,10 @@
-//! The coupled orbital–CI solve of the CP-CASSCF's equations, on gpu0:
-//! the unreduced system `A λ = −b` over (λ_o, λ_c) by one
+//! Solves the coupled orbital–CI system of the CP-CASSCF's equations, on
+//! gpu0.
+//!
+//! It is the unreduced system `A λ = −b` over (λ_o, λ_c) by one
 //! `fb_recipes::pcg` a block of at most k columns, its product
-//! [`RelaxedHessian::apply_coupled`] over the block's columns still
-//! going, which solves nothing, beside the block solve
+//! [`RelaxedHessian::apply_coupled`] over the block's columns still going,
+//! which solves nothing, beside the block solve
 //! ([`BlockTenants::solve`](crate::zvector::BlockTenants::solve)), whose
 //! every product of H̃ solves the CI response inside it
 //! (`docs/casscf_gradient.md`, "The state-averaged Lagrangian", has the

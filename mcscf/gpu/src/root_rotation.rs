@@ -1,6 +1,8 @@
-//! The eliminated pairs of a state average's roots, on gpu0: the
-//! orbital-relaxed coupling ℋ^x, the mixing θ^x and root I's term ΔH_I of
-//! `docs/casscf_hessian.md`, "Root rotations", the port of
+//! Computes the terms of the eliminated pairs of a state average's roots, on
+//! gpu0.
+//!
+//! They are the orbital-relaxed coupling ℋ^x, the mixing θ^x and root I's
+//! term ΔH_I of `docs/casscf_hessian.md`, "Root rotations", the port of
 //! `cpp-final:src/mcscf/root_rotation` per pair.
 //!
 //! **Which pairs.** A pair r < s whose weights agree to
@@ -217,11 +219,13 @@ impl Spans {
     }
 }
 
-/// The eliminated pairs' gaps (the module's first refusal), before any
-/// device work: `Numerical` for a pair r < s whose `weights` agree
+/// Checks the eliminated pairs' gaps (the module's first refusal), before
+/// any device work.
+///
+/// It returns `Numerical` for a pair r < s whose `weights` agree
 /// ([`rotating_pairs`] false) and whose `energies` are under 1e-8 hartree
-/// apart, naming the pair. [`Tenants::run`] makes the same check; a
-/// caller makes it first to refuse before its own work.
+/// apart, naming the pair. [`Tenants::run`] makes the same check; a caller
+/// makes it first to refuse before its own work.
 ///
 /// # Errors
 /// That refusal.
@@ -241,13 +245,14 @@ pub fn gaps(weights: &[f64], energies: &[f64]) -> Status {
     Ok(())
 }
 
-/// The rotating pairs' mixing rate (the module's second refusal, at a
-/// pair that is a parameter): `Numerical` for λ^x's Θ (`theta`, a rotating
-/// pair of `weights` a coordinate, in pair order, as
-/// [`zvector`](crate::zvector)'s `Lambda::theta`) past 10 per bohr,
-/// naming the pair and the coordinate. Θ^x_rs is the rate root r turns
-/// into root s per bohr, as θ^x is an eliminated pair's, and the same
-/// bound holds it.
+/// Checks the rotating pairs' mixing rate (the module's second refusal, at a
+/// pair that is a parameter).
+///
+/// It returns `Numerical` for λ^x's Θ (`theta`, a rotating pair of `weights`
+/// a coordinate, in pair order, as [`zvector`](crate::zvector)'s
+/// `Lambda::theta`) past 10 per bohr, naming the pair and the coordinate.
+/// Θ^x_rs is the rate root r turns into root s per bohr, as θ^x is an
+/// eliminated pair's, and the same bound holds it.
 ///
 /// # Errors
 /// That refusal.
@@ -281,15 +286,17 @@ pub fn mixing(weights: &[f64], theta: &[f64]) -> Status {
     Ok(())
 }
 
-/// The eliminated pairs' term (the module's ΔH) over two perturbation
-/// stacks into `term`: root I's ΔH_I(x, y) = 2 Σ_s ℋ^x_Is ℋ^y_Is / (E_I −
-/// E_s) at `x + n_x (y + n_y I)`, x over the `n_x` columns of `left` and y
-/// over the `n_y` of `right`, each ℋ stack `(r, s)` at `r + R s + R² x` as
-/// [`Rotations::coupling`] holds it, R the `weights`' roots. The two
-/// sides are any perturbations [`Tenants::coupling`] took: two nuclear
-/// coordinates in [`Tenants::run`], or a coordinate and a field component
-/// for the dipole derivative (`docs/casscf_hessian.md`, "The dipole
-/// derivative"). Zero but for the eliminated pairs; on the host.
+/// Writes the eliminated pairs' term (the module's ΔH) over two perturbation
+/// stacks into `term`.
+///
+/// It is root I's ΔH_I(x, y) = 2 Σ_s ℋ^x_Is ℋ^y_Is / (E_I − E_s) at `x + n_x
+/// (y + n_y I)`, x over the `n_x` columns of `left` and y over the `n_y` of
+/// `right`, each ℋ stack `(r, s)` at `r + R s + R² x` as
+/// [`Rotations::coupling`] holds it, R the `weights`' roots. The two sides
+/// are any perturbations [`Tenants::coupling`] took: two nuclear coordinates
+/// in [`Tenants::run`], or a coordinate and a field component for the dipole
+/// derivative (`docs/casscf_hessian.md`, "The dipole derivative"). Zero but
+/// for the eliminated pairs; on the host.
 ///
 /// # Errors
 /// [`gaps`]', before anything is written.

@@ -1,8 +1,9 @@
-//! A state-averaged root's Hessian terms that carry the gradient's
-//! multipliers z, L_xλ and L_xy's z part, on gpu0: the port of
-//! `cpp-final:src/hessian/df_sacasscf_z.cpp` (`docs/casscf_hessian.md`,
-//! "The state-averaged Hessian"), assembled from its parts' results and
-//! solving nothing:
+//! Assembles the Hessian terms of a state-averaged root that carry the
+//! gradient's multipliers z, L_xλ and L_xy's z part, on gpu0.
+//!
+//! It is the port of `cpp-final:src/hessian/df_sacasscf_z.cpp`
+//! (`docs/casscf_hessian.md`, "The state-averaged Hessian"), assembled from
+//! its parts' results and solving nothing:
 //!
 //! ```text
 //! L_xλ = ∂_x ∂_λ E_v + Σ_r w_r ∂_x (∇²E_r) z = G_v^x + I^x z
@@ -146,11 +147,12 @@ use crate::zvector::rotating_pairs;
 /// The GPU the operator and the walk's outputs live on.
 const GPU0: usize = 0;
 
-/// The `(device, pinned)` bytes of the ERI buffer [`Tenants::lxl`]'s
-/// manager calls take at their least at `n_mo` orbitals: the larger of
-/// the operator's transform of C by C (its [`ThirdDerivative::new`], which
-/// the caller makes) and the walk's derivative transform, both over
-/// `(n_mo, n_mo)`.
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the manager
+/// calls of [`Tenants::lxl`] need at the least, at `n_mo` orbitals.
+///
+/// It is the larger of the operator's transform of C by C (its
+/// [`ThirdDerivative::new`], which the caller makes) and the walk's
+/// derivative transform, both over `(n_mo, n_mo)`.
 ///
 /// ```
 /// use fb_integrals::df_eri::{EriDims, EriManager};
@@ -318,10 +320,11 @@ struct Z<'a> {
     h_partner: PinnedScratch<'a, f64>,
 }
 
-/// Where [`Tenants::z_c`] leaves z_c's densities, on the host: the
-/// transition RDMs `Σ_r w_r (⟨dc_r|E|c_r⟩ + ⟨c_r|E|dc_r⟩)`, γ_T (`n_act²`)
-/// and Γ_T (`n_act⁴`), and F^\[x\] at them with no core, `3 n_atom n_mo²`
-/// (the module's "L_xy's z part").
+/// Holds where [`Tenants::z_c`] leaves z_c's densities, on the host.
+///
+/// They are the transition RDMs `Σ_r w_r (⟨dc_r|E|c_r⟩ + ⟨c_r|E|dc_r⟩)`, γ_T
+/// (`n_act²`) and Γ_T (`n_act⁴`), and F^\[x\] at them with no core, `3
+/// n_atom n_mo²` (the module's "L_xy's z part").
 pub struct Transition<'a> {
     /// γ_T, `γ_tu` at `t + n_act u`.
     pub gamma: &'a mut [f64],
@@ -345,10 +348,11 @@ pub struct Tenants<'a> {
     terms: Option<Terms<'a>>,
 }
 
-/// The caller's right-hand side at the weights v: [`derivative`]'s
-/// [`Stacks`] `rhs_orbital`, `rhs_ci` and
-/// `rhs_theta` over every coordinate, in order, from a run at the point's
-/// weights `weights`, one-hot on a root or a mix.
+/// Holds the caller's right-hand side at the weights v.
+///
+/// It is [`derivative`]'s [`Stacks`] `rhs_orbital`, `rhs_ci` and `rhs_theta`
+/// over every coordinate, in order, from a run at the point's weights
+/// `weights`, one-hot on a root or a mix.
 pub struct Rhs<'s> {
     /// The orbital right-hand side, the packed pairs a coordinate.
     pub orbital: &'s [f64],

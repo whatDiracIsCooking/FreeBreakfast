@@ -1,8 +1,10 @@
-//! A (state-averaged) CASSCF's energy, its inactive, active and
+//! Builds a (state-averaged) CASSCF's energy, its inactive, active and
 //! generalized Fock matrices and its orbital gradient at fixed orbitals C
-//! and fixed weighted RDMs γ and Γ, on gpu0: the port of the
-//! density-fitted overload of `cpp-final:src/response/fock`, over the
-//! SCF's `EriManager` (`docs/casscf.md`, "The energy at fixed orbitals").
+//! and fixed weighted RDMs γ and Γ, on gpu0.
+//!
+//! It is the port of the density-fitted overload of
+//! `cpp-final:src/response/fock`, over the SCF's `EriManager`
+//! (`docs/casscf.md`, "The energy at fixed orbitals").
 //!
 //! With `P_c = C_core C_coreᵀ`, every matrix over C's `n_mo` orbitals,
 //! column-major, `(p, q)` at `p + n_mo q`:
@@ -73,26 +75,29 @@ pub struct Matrices<'a> {
     pub gradient: PartMut<'a, f64>,
 }
 
-/// The device scratch [`build`] takes, in doubles, at `n_ao` AOs, `n_mo`
-/// orbitals and `n_act` active ones: the core's `G = 2 J − K` and then
-/// `2 (F − Fᵀ)`, one `n_ao × n_mo` intermediate, the gathered
-/// `n_mo n_act³` (pu|vw), and the energy's two sums.
+/// Returns the device scratch [`build`] takes, in doubles, at `n_ao` AOs,
+/// `n_mo` orbitals and `n_act` active ones.
+///
+/// It holds the core's `G = 2 J − K` and then `2 (F − Fᵀ)`, one `n_ao ×
+/// n_mo` intermediate, the gathered `n_mo n_act³` (pu|vw), and the energy's
+/// two sums.
 #[must_use]
 pub fn scratch_len(n_ao: usize, n_mo: usize, n_act: usize) -> usize {
     n_ao * n_ao + n_ao * n_mo + n_mo * n_act * n_act * n_act + 2
 }
 
-/// The energy and `into`'s F^I, F^A, F and g (the module's table) of the
-/// orbitals `c` with the weighted RDMs `gamma` and `gamma2`, returned with
-/// `host`. C's columns `[0, n_core)` are the core, `[n_core, n_core +
-/// n_act)` the active space and the rest to `n_mo` the virtuals: `c` is
-/// `n_ao × n_mo` and `h`, the core Hamiltonian, `n_ao × n_ao`, both on
-/// gpu0. `e_core` and `integrals` are what [`EriManager::active_space`]
-/// returned and left at the same C; γ is `n_act × n_act`, `γ_tu` at
-/// `t + n_act u`, and Γ `n_act⁴`, `Γ_tuvw` at
-/// `t + n_act (u + n_act (v + n_act w))`, so that
-/// `E = E_core + Σ h_eff γ + ½ Σ (tu|vw) Γ` (`docs/casscf.md`, "Orbitals,
-/// pairs and conventions").
+/// Builds the energy and `into`'s F^I, F^A, F and g (the module's table) of
+/// the orbitals `c` with the weighted RDMs `gamma` and `gamma2`, and returns
+/// the energy with `host`.
+///
+/// C's columns `[0, n_core)` are the core, `[n_core, n_core + n_act)` the
+/// active space and the rest to `n_mo` the virtuals: `c` is `n_ao × n_mo`
+/// and `h`, the core Hamiltonian, `n_ao × n_ao`, both on gpu0. `e_core` and
+/// `integrals` are what [`EriManager::active_space`] returned and left at
+/// the same C; γ is `n_act × n_act`, `γ_tu` at `t + n_act u`, and Γ
+/// `n_act⁴`, `Γ_tuvw` at `t + n_act (u + n_act (v + n_act w))`, so that `E =
+/// E_core + Σ h_eff γ + ½ Σ (tu|vw) Γ` (`docs/casscf.md`, "Orbitals, pairs
+/// and conventions").
 ///
 /// The core's J/K call is the manager's, over every GPU, with the GPU
 /// guards and the manager's in `held`, as for [`EriManager::build_jk`]:
@@ -174,11 +179,12 @@ where
     )
 }
 
-/// [`build`] over a RASSCF's `pairs`: g packed over them, the
-/// active–active ones across two subspaces among them and a held RAS1's
-/// left out (`docs/rasscf.md`, "The pairs"). F is the full matrix whatever
-/// the pairs, so only the packing differs; [`Pairs::new`]'s are [`build`].
-/// Everything else is as for [`build`].
+/// Runs [`build`] over a RASSCF's `pairs`: g packed over them, the
+/// active–active ones across two subspaces among them and a held RAS1's left
+/// out (`docs/rasscf.md`, "The pairs").
+///
+/// F is the full matrix whatever the pairs, so only the packing differs;
+/// [`Pairs::new`]'s are [`build`]. Everything else is as for [`build`].
 ///
 /// # Errors
 /// The pass's, an enqueue's or the read's failure.

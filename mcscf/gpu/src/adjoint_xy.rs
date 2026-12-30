@@ -1,9 +1,10 @@
-//! The DF second derivative at an MO adjoint: the port of
-//! `cpp-final:src/hessian/df_adjoint_xy.cpp` (its README's "The DF second
-//! derivative at an MO adjoint"), over the SCF's `EriManager` and no kernel
-//! of its own. For a fixed symmetric MO adjoint (h̄, Λ), the shapes of
-//! [`MoAdjoint`], it is the skeleton of `docs/nevpt2_hessian.md` ("The
-//! skeleton and its gauge"),
+//! Computes the DF second derivative at an MO adjoint, over the SCF's
+//! `EriManager` and no kernel of its own.
+//!
+//! It is the port of `cpp-final:src/hessian/df_adjoint_xy.cpp` (its README's
+//! "The DF second derivative at an MO adjoint"). For a fixed symmetric MO
+//! adjoint (h̄, Λ), the shapes of [`MoAdjoint`], it is the skeleton of
+//! `docs/nevpt2_hessian.md` ("The skeleton and its gauge"),
 //!
 //! ```text
 //! Φ_xy = Σ_pq h̄_pq h^xy_pq + Σ_Q,pq Λ_Q,pq B^xy_Q,pq
@@ -91,14 +92,16 @@ const GPU0: usize = 0;
 /// τ^y⟩ and ⟨sym(G) μ^x, μ^y⟩, in that order.
 const GRAMS: usize = 5;
 
-/// The `(device, pinned)` bytes of the ERI buffer [`Tenants::build`]'s
-/// manager calls take at their least at `n_mo` orbitals over `n_gpus`
-/// GPUs: the largest of [`EriManager::transform`]'s of C by C, the walk's
-/// [`EriManager::transform_derivative`] over `(n_mo, n_mo)` and the
-/// explicit pass's over a store of `n_mo × n_mo` and no Coulomb pair
-/// ([`EriManager::three_center_least`]; none for a basis past the
-/// derivative kernels). What the `eri` step makes the buffer at for a plan
-/// that calls it.
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the manager
+/// calls of [`Tenants::build`] need at the least, at `n_mo` orbitals over
+/// `n_gpus` GPUs.
+///
+/// It is the largest of [`EriManager::transform`]'s of C by C, the walk's
+/// [`EriManager::transform_derivative`] over `(n_mo, n_mo)` and the explicit
+/// pass's over a store of `n_mo × n_mo` and no Coulomb pair
+/// ([`EriManager::three_center_least`]; none for a basis past the derivative
+/// kernels). What the `eri` step makes the buffer at for a plan that calls
+/// it.
 ///
 /// ```
 /// use fb_integrals::df_eri::{EriDims, EriManager};
@@ -162,8 +165,10 @@ struct Shape {
     most: usize,
 }
 
-/// [`Tenants::build`]'s tenants of the caller's step scratch: on every GPU
-/// first the explicit pass's resident scratch
+/// Holds the layout of the tenants [`Tenants::build`] lays in the caller's
+/// step scratch.
+///
+/// On every GPU first the explicit pass's resident scratch
 /// ([`EriManager::hessian_scratch`] at no Coulomb pair); on gpu0 then the
 /// walk's records ([`EriManager::transform_derivative_scratch`]) and past
 /// them its own (the module's "What it holds").

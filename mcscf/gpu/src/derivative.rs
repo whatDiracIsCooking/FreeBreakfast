@@ -1,8 +1,11 @@
-//! The CASSCF energy's first derivatives at fixed parameters, a run of
-//! atoms at a time: the derivative generalized Fock F^\[x\] and the
-//! CP-CASSCF right-hand sides of `docs/casscf_hessian.md` ("The
-//! equations"), the port of `cpp-final:src/mcscf/derivative`, its rotated
-//! densities included ([`Tenants::fock_rotated`]), over the SCF's `EriManager` and no kernel of its own.
+//! Computes the CASSCF energy's first derivatives at fixed parameters, a run
+//! of atoms at a time.
+//!
+//! They are the derivative generalized Fock F^\[x\] and the CP-CASSCF
+//! right-hand sides of `docs/casscf_hessian.md` ("The equations"), the port
+//! of `cpp-final:src/mcscf/derivative`, its rotated densities included
+//! ([`Tenants::fock_rotated`]), over the SCF's `EriManager` and no kernel of
+//! its own.
 //!
 //! **The weights choose the energy.** At the orbitals C, the roots c_r and
 //! weights w (a state average's, or one-hot on a root), E = Σ_r w_r
@@ -39,11 +42,8 @@
 //! | H̃^x | `E_core = Σ_i (h̃_ii + F̃^I_ii)`, `h̃ = h^x + τ h + h τ` by strided-batched gemms on gpu0, h_eff the active block of F̃^I, `(tu\|vw)~ = (tu\|vw)^x + Σ_a τ_a· (a·\|··)` on each index, the τ terms by strided-batched gemms over ppaa on gpu0, 8-fold symmetrized on the host; one sigma of the roots a coordinate on gpu0 |
 //!
 //! **The integrals over every pair.** [`Tenants::integrals`] writes, for a
-//! run, h^x and τ^x in the MO basis and the fitted B^x over (C, C), the
-//! derivative integrals over every orbital pair that I^x z reads, from the
-//! same AO stacks and M¹ and [`EriManager::transform_derivative`] at
-//! `(n_mo, n_mo)`; its least is that call's, at
-//! [`EriManager::transform_derivative_least`], not [`least`]'s.
+//! run, the derivative integrals over every orbital pair that I^x z reads;
+//! its least is its own call's, not [`least`]'s.
 //!
 //! **A field is a perturbation too.** [`Tenants::field`] takes one-electron
 //! perturbations in the MO basis, a field component's `h^F = Cᵀ r_c C`
@@ -85,14 +85,16 @@ const GPU0: usize = 0;
 /// The ring the τ pass is sized at: the deeper of the two a manager takes.
 const RING: usize = 2;
 
-/// The `(device, pinned)` bytes of the ERI buffer [`Tenants::run`]'s
-/// manager calls take at their least, at `(n_mo, n_core, n_act)`
-/// orbitals: the larger of the derivative J/K's at a run of one atom (one
-/// column of the core's factor; two, L and R, of the active density's,
-/// with the fitted derivative transform over `(n_mo, n_act)` on its walk),
-/// the transform's over `(n_mo, n_act)`, and the τ pass's two shared
-/// densities at `n_occ`.
-/// What the `eri` step makes the buffer at for a plan that calls it.
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the manager
+/// calls of [`Tenants::run`] need at the least, at `(n_mo, n_core, n_act)`
+/// orbitals.
+///
+/// It is the larger of the derivative J/K's at a run of one atom (one column
+/// of the core's factor; two, L and R, of the active density's, with the
+/// fitted derivative transform over `(n_mo, n_act)` on its walk), the
+/// transform's over `(n_mo, n_act)`, and the τ pass's two shared densities
+/// at `n_occ`. What the `eri` step makes the buffer at for a plan that calls
+/// it.
 #[must_use]
 pub fn least(
     dims: &EriDims,
@@ -114,10 +116,11 @@ pub fn least(
     .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))
 }
 
-/// Refuse a plan [`Tenants::run`] cannot run at a run of one atom: a basis
-/// past the derivative kernels, or a set `[eri] mem_per_gpu` under any of
-/// [`least`]'s calls, the step's `mem_budget` question before any device
-/// work.
+/// Refuses a plan [`Tenants::run`] cannot run at a run of one atom.
+///
+/// That is a basis past the derivative kernels, or a set `[eri] mem_per_gpu`
+/// under any of [`least`]'s calls, the step's `mem_budget` question before
+/// any device work.
 ///
 /// ```
 /// use fb_integrals::df_eri::EriDims;
@@ -183,13 +186,15 @@ const DOWN: usize = STACKS + 2;
 /// uploaded from it) and the roots.
 const ZERO: usize = 3;
 
-/// [`Tenants::run`]'s tenants of the caller's step scratch on gpu0: the
-/// manager's records past what the caller laid out before, then the run's
-/// AO and MO stacks, the derivative slab, B and its Γ products, the τ
-/// passes' factors (a run's coordinates' each) and a pair of sums a
-/// coordinate, the assembly's Ã stack, Q, R and G1 and G2, and the sigma's
-/// products and scratch on the device; the uploads', the transform's and
-/// each read's host end and the host's work pinned.
+/// Holds the layout of the tenants [`Tenants::run`] lays in the caller's
+/// step scratch on gpu0.
+///
+/// In order: the manager's records past what the caller laid out before,
+/// then the run's AO and MO stacks, the derivative slab, B and its Γ
+/// products, the τ passes' factors (a run's coordinates' each) and a pair of
+/// sums a coordinate, the assembly's Ã stack, Q, R and G1 and G2, and the
+/// sigma's products and scratch on the device; the uploads', the transform's
+/// and each read's host end and the host's work pinned.
 pub struct Spans {
     shape: Shape,
     /// The `(device, pinned)` bytes before the records.
@@ -457,12 +462,14 @@ pub struct Tenants<'a> {
     rotation: Option<Rotation<'a>>,
 }
 
-/// The point the derivatives are taken at, on gpu0: C (`n_ao × n_mo`,
-/// core, active, virtual columns), the core Hamiltonian h (`n_ao²`), the
-/// Fock matrices and the active-space integrals' ppaa and papa
-/// ([`EriManager::active_space`]'s) at C, and the roots, their weights and
-/// the RDMs γ and Γ at those weights (`fb_ci::rdm::rdm12`'s), with which
-/// the Fock matrices were built ([`crate::fock::build`]).
+/// Holds the point the derivatives are taken at, on gpu0.
+///
+/// That is C (`n_ao × n_mo`, core, active, virtual columns), the core
+/// Hamiltonian h (`n_ao²`), the Fock matrices and the active-space
+/// integrals' ppaa and papa ([`EriManager::active_space`]'s) at C, and the
+/// roots, their weights and the RDMs γ and Γ at those weights
+/// (`fb_ci::rdm::rdm12`'s), with which the Fock matrices were built
+/// ([`crate::fock::build`]).
 pub struct Point<'p> {
     /// C, `n_ao × n_mo`.
     pub c: Part<'p, f64>,

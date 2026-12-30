@@ -1,9 +1,10 @@
-//! The third derivative of a state-averaged CASSCF energy in its
+//! Applies the third derivative of a state-averaged CASSCF energy in its
 //! parameters, contracted once with a fixed z, as an action on a block of
-//! vectors: the parameter-space half of `cpp-final:src/mcscf/third_derivative`
-//! (`docs/casscf_hessian.md`, "The state-averaged Hessian"'s
-//! `Λᵀ T(·, ·, z) Λ`). For each column v, the covector
-//! `a ↦ T(a, v, z)` of
+//! vectors.
+//!
+//! It is the parameter-space half of `cpp-final:src/mcscf/third_derivative`
+//! (`docs/casscf_hessian.md`, "The state-averaged Hessian"'s `Λᵀ T(·, ·, z)
+//! Λ`). For each column v, the covector `a ↦ T(a, v, z)` of
 //!
 //! ```text
 //! E_SA(λ) = Σ_r w_r ⟨c_r(λ)| H(C e^K) |c_r(λ)⟩,    c_r(λ) = e^A c_r

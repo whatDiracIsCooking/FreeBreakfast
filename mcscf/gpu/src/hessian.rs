@@ -1,9 +1,12 @@
-//! A (state-averaged) CASSCF's exact orbital Hessian at fixed CI, on gpu0:
-//! the port of the density-fitted overload of
+//! Builds a (state-averaged) CASSCF's exact orbital Hessian at fixed CI, on
+//! gpu0.
+//!
+//! It is the port of the density-fitted overload of
 //! `cpp-final:src/response/hessian`, over the SCF's `EriManager`
 //! (`docs/casscf.md`, "Orbitals, pairs and conventions"). H is the second
 //! derivative of `E(C exp(κ(x)))` at `x = 0` with the RDMs fixed, in the
-//! packed coordinate of the gradient [`fock::build`](crate::fock::build) leaves:
+//! packed coordinate of the gradient [`fock::build`](crate::fock::build)
+//! leaves:
 //!
 //! ```text
 //! E(C exp(κ(x))) = E + g·x + ½ xᵀ H x + O(x³)
@@ -108,10 +111,12 @@ use crate::fock::Matrices;
 use crate::orbital_pairs::Pairs;
 use crate::{OP_N, OP_T, as_i32, as_i64};
 
-/// The device store [`Hessian::new`] takes, in doubles, at `n_ao` AOs,
-/// `n_mo` orbitals, `n_core` core and `n_act` active ones: what the
-/// operator keeps, `Cᵀ h C` and `H_act` (`n_mo² (1 + n_act²)`), then the
-/// scratch its build and each product share, the larger of the two.
+/// Returns the device store [`Hessian::new`] takes, in doubles, at `n_ao`
+/// AOs, `n_mo` orbitals, `n_core` core and `n_act` active ones.
+///
+/// It holds what the operator keeps, `Cᵀ h C` and `H_act` (`n_mo² (1 +
+/// n_act²)`), then the scratch its build and each product share, the larger
+/// of the two.
 #[must_use]
 pub fn store_len(n_ao: usize, n_mo: usize, n_core: usize, n_act: usize) -> usize {
     let (n, m, a) = (n_ao, n_mo, n_act);
@@ -121,13 +126,14 @@ pub fn store_len(n_ao: usize, n_mo: usize, n_core: usize, n_act: usize) -> usize
     m * m * (1 + a * a) + build.max(product)
 }
 
-/// The device scratch one column of [`Hessian::block`]'s block holds, in
-/// doubles, at `n_ao` AOs, `n_mo` orbitals, `n_core` core and `n_act`
-/// active ones: its X₂ (`n_mo²`), the passes' two left factors (`n_ao
-/// n_occ` each, of which L₃ takes the first `n_core` columns and L₄ the
-/// last `n_act`) and its two sums (`n_ao²` each). A caller's block is k of
-/// these, k whatever its lease holds past its other tenants, one at the
-/// least.
+/// Returns the device scratch one column of the block of [`Hessian::block`]
+/// holds, in doubles, at `n_ao` AOs, `n_mo` orbitals, `n_core` core and
+/// `n_act` active ones.
+///
+/// That is its X₂ (`n_mo²`), the passes' two left factors (`n_ao n_occ`
+/// each, of which L₃ takes the first `n_core` columns and L₄ the last
+/// `n_act`) and its two sums (`n_ao²` each). A caller's block is k of these,
+/// k whatever its lease holds past its other tenants, one at the least.
 #[must_use]
 pub fn block_least(n_ao: usize, n_mo: usize, n_core: usize, n_act: usize) -> usize {
     column_lens(n_ao, n_mo, n_core, n_act).iter().sum()
@@ -196,9 +202,10 @@ pub fn host_len(n_mo: usize, n_core: usize, n_act: usize) -> usize {
     pieces_len(n_mo, n_core, n_act) + count
 }
 
-/// The host [`Hessian::with_subspaces`] takes over `pairs`, in doubles:
-/// what its one read brings down, with the active–active pieces when two
-/// subspaces have a pair, then the diagonal over the pairs.
+/// Returns the host doubles [`Hessian::with_subspaces`] takes over `pairs`.
+///
+/// They are what its one read brings down, with the active–active pieces
+/// when two subspaces have a pair, then the diagonal over the pairs.
 /// [`Pairs::new`]'s is [`host_len`].
 #[must_use]
 pub fn host_len_with_subspaces(pairs: &Pairs) -> usize {
@@ -222,12 +229,13 @@ fn crossing_len(a: usize, crossing: bool) -> usize {
     if crossing { 2 * a * a } else { 0 }
 }
 
-/// The orbital Hessian at fixed CI at one point (the module's doc), and
-/// its product as a [`LinearOperator`] of order [`Pairs::count`]: each
-/// column two [`EriManager::build_jk`] calls of a density each when
-/// there is a core, with the GPU guards and the manager's in the `held`
-/// the solver
-/// hands it, and everything else on gpu0's stream.
+/// Holds the orbital Hessian at fixed CI at one point (the module's doc),
+/// and applies its product as a [`LinearOperator`] of order
+/// [`Pairs::count`].
+///
+/// Each column is two [`EriManager::build_jk`] calls of a density each when
+/// there is a core, with the GPU guards and the manager's in the `held` the
+/// solver hands it, and everything else on gpu0's stream.
 pub struct Hessian<'a> {
     manager: &'a EriManager,
     dims: &'a EriDims,

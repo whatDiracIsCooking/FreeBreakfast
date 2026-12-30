@@ -1,9 +1,11 @@
-//! The CASSCF Hessian's explicit two-electron part at fixed orbitals and
-//! any active (γ, Γ): the port of
-//! `cpp-final:src/hessian/df_casscf_two_electron.cpp` in the store form of
-//! `docs/casscf_hessian.md` ("E_xy"), over the SCF's `EriManager` and no
-//! kernel of its own. For the functional `E_ω(γ, Γ) = ω E_cc + E_act(γ, Γ)`
-//! of [`crate::gradient`] at converged orbitals C,
+//! Computes the CASSCF Hessian's explicit two-electron part at fixed
+//! orbitals and any active (γ, Γ), over the SCF's `EriManager` and no kernel
+//! of its own.
+//!
+//! It is the port of `cpp-final:src/hessian/df_casscf_two_electron.cpp` in
+//! the store form of `docs/casscf_hessian.md` ("E_xy"). For the functional
+//! `E_ω(γ, Γ) = ω E_cc + E_act(γ, Γ)` of [`crate::gradient`] at converged
+//! orbitals C,
 //!
 //! ```text
 //! E₂^xy = Σ Γ_P,mn (mn|P)^xy + Σ W_PQ (P|Q)^xy + Σ r^x Γ^AO r^y
@@ -73,14 +75,16 @@ const PAIRS: usize = 2;
 /// The cross terms' sides: a store and its partner.
 const SIDES: usize = 2;
 
-/// The `(device, pinned)` bytes of the ERI buffer [`Tenants::build`]'s manager calls
-/// take at their least, at `n_core` core and `n_act` active orbitals over
-/// `n_gpus` GPUs: the largest of [`gradient::least`]'s, the cross terms' at
-/// a batch of one column ([`EriManager::hessian_least`]: the explicit
-/// store's own at `n_occ`, which the pass asks of its manager, and two
-/// sides at `n_core`) and the active block's
-/// ([`EriManager::transform_derivative_least`] over `(n_act, n_act)`). What
-/// the `eri` step makes the buffer at for a plan that calls it.
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the manager
+/// calls of [`Tenants::build`] need at the least, at `n_core` core and
+/// `n_act` active orbitals over `n_gpus` GPUs.
+///
+/// It is the largest of [`gradient::least`]'s, the cross terms' at a batch
+/// of one column ([`EriManager::hessian_least`]: the explicit store's own at
+/// `n_occ`, which the pass asks of its manager, and two sides at `n_core`)
+/// and the active block's ([`EriManager::transform_derivative_least`] over
+/// `(n_act, n_act)`). What the `eri` step makes the buffer at for a plan
+/// that calls it.
 #[must_use]
 pub fn least(
     dims: &EriDims,
@@ -107,15 +111,16 @@ pub fn least(
     .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))
 }
 
-/// The `(device, pinned)` bytes of the ERI buffer [`Tenants::rotated`]'s
-/// manager calls take at their least, at `n_mo` orbitals, `n_core` core and
-/// `n_act` active over `n_gpus` GPUs: [`least`]'s, the Lagrangian
-/// gradient's at `(n_occ, n_mo)` ([`gradient::lagrangian_least`]: the
-/// transform of C by C_occ and the passes over the widened store), and the
-/// first pass's with a base, two pairs of cross sides
-/// ([`EriManager::hessian_two_pairs_least`], at the explicit store's
-/// `n_occ` and at two sides of `n_core`). What the `eri` step makes the
-/// buffer at for a plan that calls it.
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the manager
+/// calls of [`Tenants::rotated`] need at the least, at `n_mo` orbitals,
+/// `n_core` core and `n_act` active over `n_gpus` GPUs.
+///
+/// They are [`least`]'s, the Lagrangian gradient's at `(n_occ, n_mo)`
+/// ([`gradient::lagrangian_least`]: the transform of C by C_occ and the
+/// passes over the widened store), and the first pass's with a base, two
+/// pairs of cross sides ([`EriManager::hessian_two_pairs_least`], at the
+/// explicit store's `n_occ` and at two sides of `n_core`). What the `eri`
+/// step makes the buffer at for a plan that calls it.
 ///
 /// ```
 /// use fb_integrals::df_eri::EriDims;
@@ -215,18 +220,20 @@ struct Shape {
     most: usize,
 }
 
-/// [`Tenants::build`]'s tenants of the caller's step scratch: on every GPU
-/// first the fit's resident scratch ([`EriManager::fit_scratch`]), then the
-/// explicit pass's past it ([`EriManager::hessian_scratch`] at two pairs);
-/// on gpu0 then the active block's records
-/// ([`EriManager::transform_derivative_scratch`]) and past them its own:
-/// D, D_c, D_a, `C_act γ` and C_occ G, the metric's factor and its tile and
-/// flag, the exchange side's fitted c, the active pairs fitted, Γ, the
-/// run's derivative slab and its metric term, the r-gauge block of every
-/// coordinate and the Gram matrix on the device; γ, Γ, the two exchange
-/// slabs, the active pairs, the five fitted vectors and the Gram matrix's
-/// host end pinned. [`Spans::with_rotation`] lays [`Tenants::rotated`]'s
-/// own past them.
+/// Holds the layout of the tenants [`Tenants::build`] lays in the caller's
+/// step scratch.
+///
+/// On every GPU first the fit's resident scratch
+/// ([`EriManager::fit_scratch`]), then the explicit pass's past it
+/// ([`EriManager::hessian_scratch`] at two pairs); on gpu0 then the active
+/// block's records ([`EriManager::transform_derivative_scratch`]) and past
+/// them its own: D, D_c, D_a, `C_act γ` and C_occ G, the metric's factor and
+/// its tile and flag, the exchange side's fitted c, the active pairs fitted,
+/// Γ, the run's derivative slab and its metric term, the r-gauge block of
+/// every coordinate and the Gram matrix on the device; γ, Γ, the two
+/// exchange slabs, the active pairs, the five fitted vectors and the Gram
+/// matrix's host end pinned. [`Spans::with_rotation`] lays
+/// [`Tenants::rotated`]'s own past them.
 pub struct Spans {
     shape: Shape,
     /// The `(device, pinned)` bytes before the fit's, the pass's and the

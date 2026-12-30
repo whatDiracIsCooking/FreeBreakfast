@@ -1,6 +1,8 @@
-//! The CP-CASSCF response's pieces both the Hessian's stacks and its
-//! response read (`docs/casscf_hessian.md`, "The dipole derivative",
-//! "Steps"): a state average's root's response terms by name
+//! Holds the pieces of the CP-CASSCF response that both the Hessian's stacks
+//! and its response read (`docs/casscf_hessian.md`, "The dipole derivative",
+//! "Steps").
+//!
+//! They are a state average's root's response terms by name
 //! ([`RESPONSE_TERMS`]), Λ's columns on the host ([`Columns`]), and the
 //! field's products on gpu0, h^F = Cᵀ r_c C ([`integrals`]) and the
 //! connection −Σ W^F S^x ([`connection`]). Written from the safe wrappers
@@ -92,11 +94,12 @@ impl Columns<'_> {
 /// `3 n_mo²`.
 pub type Device<'l> = [DeviceScratch<'l, f64>; 3];
 
-/// h^F = Cᵀ r_c C of the three components, `n_mo²` each in C's columns,
-/// read to the host through `h_h`: the dipole integrals of `basis` about
-/// `origin` on `pool` into `h_r`, then two products a component on gpu0 at
-/// the orbitals `c`, `n_ao × n_mo`. Each host end is handed back home, so
-/// a later call reuses it.
+/// Builds h^F = Cᵀ r_c C of the three components, `n_mo²` each in C's
+/// columns, and reads it to the host through `h_h`.
+///
+/// It takes the dipole integrals of `basis` about `origin` on `pool` into
+/// `h_r`, then two products a component on gpu0 at the orbitals `c`, `n_ao ×
+/// n_mo`. Each host end is handed back home, so a later call reuses it.
 ///
 /// # Errors
 /// An enqueue's, a product's or the read's failure.
@@ -138,11 +141,13 @@ pub fn integrals<'l>(
     Ok(())
 }
 
-/// The field's connection `−Σ_μν W^F_μν S^x_μν` into `into`, element
-/// `(x, c)` at `3 x + c`: W^F = C sym(F^\[F\]) Cᵀ of the field's stacks
-/// `fock` (`n_mo²` a component) on gpu0 at the orbitals `c`, then each
-/// coordinate's S^x of `s_x` (`n_ao²` a coordinate) against it on the host,
-/// through the host ends `h_f` and `h_w`, each handed back home.
+/// Writes the field's connection `−Σ_μν W^F_μν S^x_μν` into `into`, element
+/// `(x, c)` at `3 x + c`.
+///
+/// It builds W^F = C sym(F^\[F\]) Cᵀ of the field's stacks `fock` (`n_mo²` a
+/// component) on gpu0 at the orbitals `c`, then each coordinate's S^x of
+/// `s_x` (`n_ao²` a coordinate) against it on the host, through the host
+/// ends `h_f` and `h_w`, each handed back home.
 ///
 /// # Errors
 /// An enqueue's, a product's or the read's failure.

@@ -1,9 +1,11 @@
-//! The orbital fourth derivative of the energy polynomial, ℰ⁽⁴⁾\[I; a₁, a₂,
-//! a₃, a₄\]: the energy at the integrals I∘X (every index transformed by
-//! X, `h → Xᵀ h X`) differentiated at X = 1 along four general matrices,
-//! each on a different index, summed over every ordered choice of
-//! positions. The one-electron part has two indices and drops out, so it
-//! is the two-electron part alone,
+//! Computes the orbital fourth derivative of the energy polynomial, ℰ⁽⁴⁾\[I;
+//! a₁, a₂, a₃, a₄\].
+//!
+//! It is the energy at the integrals I∘X (every index transformed by X, `h →
+//! Xᵀ h X`) differentiated at X = 1 along four general matrices, each on a
+//! different index, summed over every ordered choice of positions. The
+//! one-electron part has two indices and drops out, so it is the
+//! two-electron part alone,
 //!
 //! ```text
 //! ℰ⁽⁴⁾[I; a₁, a₂, a₃, a₄] = ½ Σ_σ Σ_pqkl (pq|kl)[a_σ1, a_σ2, a_σ3, a_σ4] Γ_pqkl
