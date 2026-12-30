@@ -4,6 +4,7 @@
 
 use fb_cc::ccsd::hessian::store;
 use fb_cc::ccsd::{Gpus, Vector};
+use fb_cc::eom::solve::zeta;
 use fb_core::error_handling::Status;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
@@ -159,11 +160,21 @@ impl Run<'_, '_> {
             self.sigma.zeta(
                 held,
                 self.rings,
-                (&self.z.zeta, &mut device.on_zeta, host.zeta),
-                (&host.densities.vv, &host.densities.lad),
-                host.h,
-                (of.lambda.l1(), of.lambda.l2()),
-                t_y,
+                zeta::Own {
+                    p: &self.z.zeta,
+                    on: &mut device.on_zeta,
+                    work: host.zeta,
+                },
+                zeta::Along {
+                    vv: &host.densities.vv,
+                    lad: &host.densities.lad,
+                    h: host.h,
+                    l: Vector {
+                        singles: of.lambda.l1(),
+                        doubles: of.lambda.l2(),
+                    },
+                    t_x: t_y,
+                },
                 host.xi,
             )?;
             for (x, t) in host.t_x.chunks_exact(column).enumerate() {

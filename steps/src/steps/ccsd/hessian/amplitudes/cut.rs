@@ -85,7 +85,7 @@ pub(super) fn layout(
         h_h: h.span(n * n),
     };
     let tenants = store::layout(cut, &z.densities, &mut *d, &mut *h);
-    let zeta = zeta::Tenants::new(cut, &z.zeta, (d, h));
+    let zeta = zeta::Tenants::new(cut, &z.zeta, d, h);
     (l, spans, tenants, zeta)
 }
 

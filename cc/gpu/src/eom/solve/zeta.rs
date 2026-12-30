@@ -44,7 +44,7 @@ use crate::ccsd::{Pinned, Share, Vector, Vv};
 /// let least = Phases::least(&cut);
 /// let p = Phases::within(&cut, least).unwrap();
 /// let (mut device, mut pinned) = (Layout::new(), Layout::new());
-/// let _ = Tenants::new(&cut, &p, (&mut device, &mut pinned));
+/// let _ = Tenants::new(&cut, &p, &mut device, &mut pinned);
 /// assert!(device.bytes() as u64 <= least);
 /// assert!(Phases::within(&cut, least - 1).is_err());
 /// ```
@@ -163,7 +163,7 @@ impl Tenants {
     /// staging and one landing. The device spans take [`Phases::least`]'s
     /// bytes at the least, and at any limit `p` was cut within no more than it.
     #[must_use]
-    pub fn new(cut: &Cut, p: &Phases, (device, pinned): (&mut Layout, &mut Layout)) -> Self {
+    pub fn new(cut: &Cut, p: &Phases, device: &mut Layout, pinned: &mut Layout) -> Self {
         let ([lam, singles, u_x, zero, phi_x, rows], _) = resident(cut, device);
         let staging = (p.lambda.staging_len())
             .max(p.ladder.staging_len())
@@ -263,10 +263,28 @@ impl Work {
 }
 
 /// ζ's cut, every GPU's tenants at it, gpu0 first, and its host buffers.
-struct Own<'a, 'l> {
-    p: &'a Phases,
-    on: &'a mut [OnGpu<'l>],
-    work: &'a mut Work,
+pub struct Own<'a, 'l> {
+    /// ζ's phases, the cut the tenants and the buffers were sized at.
+    pub p: &'a Phases,
+    /// Every GPU's tenants of ζ, gpu0 first.
+    pub on: &'a mut [OnGpu<'l>],
+    /// ζ's host buffers.
+    pub work: &'a mut Work,
+}
+
+/// What [`Sigma::zeta`] reads on the host.
+#[derive(Clone, Copy, Debug)]
+pub struct Along<'a> {
+    /// `B̃_vv`'s host slab, as the densities' start leaves it.
+    pub vv: &'a [f64],
+    /// The ladder's part, as the densities' start leaves it.
+    pub lad: &'a [f64],
+    /// The core Hamiltonian in the orbitals, `n_mo × n_mo` row-major.
+    pub h: &'a [f64],
+    /// The converged multipliers, in the amplitudes' layouts.
+    pub l: Vector<&'a [f64]>,
+    /// The direction tˣ, `[t2ˣ, t1ˣ]`.
+    pub t_x: &'a [f64],
 }
 
 /// What a GPU's rows of ζ read beside its tenants.
@@ -292,14 +310,14 @@ struct Rows<'a> {
 impl Sigma<'_, '_> {
     /// ζˣ = L_tt tˣ into `zeta` on the host, `[ζ2, ζ1]` in the
     /// amplitudes' `[t2, t1]` layout, after [`start`](Sigma::start), at
-    /// the multipliers `l1` and `l2` along `t_x`, `[t2ˣ, t1ˣ]` with the
-    /// pair symmetry. `p`, `on` and `work` are ζ's cut, every GPU's
-    /// tenants of one [`Tenants::new`] at it, gpu0 first, and its host buffers;
-    /// `vv` and `lad` are `B̃_vv` and the ladder's part at t and λ on the
-    /// host, as [`store::start`](crate::ccsd::hessian::store::start)
-    /// leaves them, and `h` the core Hamiltonian in the orbitals, `n_mo ×
-    /// n_mo` row-major, whose Fock matrix is the sigma's `diag(ε)`. Every
-    /// element of `zeta` is written; the sigma's next turn is unchanged.
+    /// the multipliers `from.l` along `from.t_x`, `[t2ˣ, t1ˣ]` with the
+    /// pair symmetry. `own` is ζ's cut, every GPU's tenants of one
+    /// [`Tenants::new`] at it, gpu0 first, and its host buffers;
+    /// `from.vv` and `from.lad` are `B̃_vv` and the ladder's part at t and
+    /// λ on the host, as
+    /// [`store::start`](crate::ccsd::hessian::store::start) leaves them,
+    /// and `from.h`'s Fock matrix is the sigma's `diag(ε)`. Every element
+    /// of `zeta` is written; the sigma's next turn is unchanged.
     ///
     /// The sum is [`hessian::lambda`](crate::ccsd::hessian::lambda)'s:
     /// on every GPU t2ˣ in R2's place, uˣ, λ and `[t1, t1ˣ]` up; on gpu0
@@ -315,45 +333,47 @@ impl Sigma<'_, '_> {
     /// # Errors
     /// A phase's, a copy's or a contraction's failure.
     #[debug_requires(
-        eq!(rings.len(), self.n) && eq!(on.len(), self.n),
+        eq!(rings.len(), self.n) && eq!(own.on.len(), self.n),
         "a ring stream and ζ's tenants a GPU"
     )]
     #[debug_requires(
-        eq!(vv.len(), self.cut.vv_len()) && eq!(lad.len(), self.cut.vv_len()),
+        eq!(from.vv.len(), self.cut.vv_len()) && eq!(from.lad.len(), self.cut.vv_len()),
         "B̃_vv and the ladder's part are n_vir × n_vir × n_aux"
     )]
     #[debug_requires(
         {
             let n = self.cut.f + self.cut.o + self.cut.v;
-            h.len() == n * n
+            from.h.len() == n * n
         },
         "h is n_mo × n_mo"
     )]
     #[debug_requires(
-        eq!(l1.len(), self.cut.o * self.cut.v)
-            && eq!(l2.len(), self.cut.l2())
-            && eq!(t_x.len(), self.cut.column())
+        eq!(from.l.singles.len(), self.cut.o * self.cut.v)
+            && eq!(from.l.doubles.len(), self.cut.l2())
+            && eq!(from.t_x.len(), self.cut.column())
             && eq!(zeta.len(), self.cut.column()),
         "λ1 is o v, λ2 o² v², tˣ and ζ o² v² + o v"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn zeta(
         &mut self,
         held: &mut Held<'_>,
         rings: &[&ForkStream],
-        (p, on, work): (&Phases, &mut [OnGpu<'_>], &mut Work),
-        (vv, lad): (&[f64], &[f64]),
-        h: &[f64],
-        (l1, l2): (&[f64], &[f64]),
-        t_x: &[f64],
+        mut own: Own<'_, '_>,
+        from: Along<'_>,
         zeta: &mut [f64],
     ) -> Status {
+        let Along {
+            vv,
+            lad,
+            h,
+            l: Vector {
+                singles: l1,
+                doubles: l2,
+            },
+            t_x,
+        } = from;
         let c = self.cut;
         let t1x = &t_x[c.l2()..];
-        let mut own = Own { p, on, work };
         let stage = scope!("up");
         let residual = ResidualPhase::new(c.q, c.o, c.v, usize::MAX)?;
         self.tangent_up(held, own.on, &residual, l1, l2, t_x)?;
