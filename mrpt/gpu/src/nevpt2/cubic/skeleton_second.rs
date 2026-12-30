@@ -22,11 +22,11 @@ use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -114,11 +114,7 @@ pub fn skeleton_second_scratch(f: &Functional) -> (usize, usize) {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the build's arguments, then the point, the two adjoints, κ and the ends, each once"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the one-index terms, the build and the sum, in order"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -136,11 +132,9 @@ pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     first_order: (Part<'_, f64>, Part<'_, f64>),
     kappa: Part<'_, f64>,
     (host, scratch): (&mut Option<H>, &mut impl DeviceSliceMut<f64>),
-    pieces: Skeleton<'_>,
+    mut pieces: Skeleton<'_>,
     into: &mut [f64],
 ) -> Status {
-    let (m, q) = (f.n_mo(), f.counts.aux);
-    let (m2, bq) = (m * m, q * m * m);
     let (dims, bases) = eri;
     let nx = 3 * bases.0.natoms() as usize;
     let (need, pinned) = skeleton_second_scratch(f);
@@ -152,70 +146,221 @@ pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
-    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "nevpt2 cubic k = 2: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
+    let x = Extents::new(f, nx, need)?;
+    let line = Line {
+        x,
+        manager,
+        dims,
+        bases,
+        c,
+        h,
+        metric,
+        m1,
+        ao,
+        charges,
+        h_mo: point.0,
+        b_mo: point.1,
+        h_bar: adjoint.0,
+        lambda: adjoint.1,
+        first_h: first_order.0,
+        first_l: first_order.1,
+        kappa,
     };
-    let (mi, qi, qmi) = (
-        blas("n_mo", m)?,
-        blas("n_aux", q)?,
-        blas("n_aux n_mo", q * m)?,
-    );
-    let _ = blas("n_aux n_mo²", bq)?;
-    let stride = i64::from(qmi);
-    let (h_mo, b_mo) = point;
-    let (h_bar, lambda) = adjoint;
-    let (first_h, first_l) = first_order;
     let (mut hat, _) = split_at_mut(scratch, need);
-    let Skeleton {
-        phi,
-        density,
-        weight,
-        w,
-    } = pieces;
 
     for (j, at) in run.enumerate() {
+        line.one_index_adjoint(j, held, &mut hat)?;
+        line.build_at(tenants, held, host, &mut hat, &mut pieces)?;
+        line.add_splits(at, &pieces, into);
+    }
+    Ok(())
+}
+
+/// The extents [`skeleton_second`]'s stages take, each gemm's within the
+/// BLAS's 32-bit dispatch.
+#[derive(Clone, Copy)]
+struct Extents {
+    /// `n_mo²`.
+    m2: usize,
+    /// `n_aux n_mo²`.
+    bq: usize,
+    /// The coordinates, `3 n_atom`.
+    nx: usize,
+    /// â^C's doubles, [`skeleton_second_scratch`]'s.
+    need: usize,
+    /// `n_mo`.
+    mi: i32,
+    /// `n_aux`.
+    qi: i32,
+    /// `n_aux n_mo`.
+    qmi: i32,
+    /// A slab's stride in Λ's layout, `n_aux n_mo`.
+    stride: i64,
+}
+
+impl Extents {
+    /// The extents at `f`'s shape over `nx` coordinates, â^C `need`
+    /// doubles.
+    ///
+    /// # Errors
+    /// `InvalidConfig` naming the first extent past the BLAS's 32-bit
+    /// dispatch.
+    fn new(f: &Functional, nx: usize, need: usize) -> Result<Self> {
+        let (m, q) = (f.n_mo(), f.counts.aux);
+        let (m2, bq) = (m * m, q * m * m);
+        // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
+        let blas = |what: &str, extent: usize| {
+            i32::try_from(extent).map_err(|_| {
+                Error::config(format!(
+                    "nevpt2 cubic k = 2: {what} of {extent} is past the BLAS's 32-bit dispatch"
+                ))
+            })
+        };
+        let (mi, qi, qmi) = (
+            blas("n_mo", m)?,
+            blas("n_aux", q)?,
+            blas("n_aux n_mo", q * m)?,
+        );
+        let _ = blas("n_aux n_mo²", bq)?;
+        let stride = i64::from(qmi);
+        Ok(Self {
+            m2,
+            bq,
+            nx,
+            need,
+            mi,
+            qi,
+            qmi,
+            stride,
+        })
+    }
+}
+
+/// What [`skeleton_second`]'s stages read: the build's arguments, then on
+/// gpu0 the point, N's adjoint and the run's first-order adjoints and κ.
+struct Line<'a> {
+    x: Extents,
+    manager: &'a EriManager,
+    dims: &'a EriDims,
+    /// The orbital basis, then the fitting one.
+    bases: (&'a BasisSet, &'a BasisSet),
+    /// C, as [`Tenants::build`] takes it.
+    c: Part<'a, f64>,
+    /// h, likewise.
+    h: Part<'a, f64>,
+    /// The metric, likewise.
+    metric: Part<'a, f64>,
+    /// M¹, likewise.
+    m1: Part<'a, f64>,
+    /// S^x and h^x, likewise.
+    ao: (&'a [f64], &'a [f64]),
+    /// The nuclei the host's potential Hessian takes.
+    charges: &'a [PointCharge],
+    /// The point's h, `n_mo²`.
+    h_mo: Part<'a, f64>,
+    /// The point's B, `n_aux n_mo²`.
+    b_mo: Part<'a, f64>,
+    /// N's adjoint's h̄.
+    h_bar: Part<'a, f64>,
+    /// N's adjoint's Λ.
+    lambda: Part<'a, f64>,
+    /// The run's first-order adjoints' h̄, a coordinate each.
+    first_h: Part<'a, f64>,
+    /// The run's first-order adjoints' Λ, a coordinate each.
+    first_l: Part<'a, f64>,
+    /// The run's κ, `n_mo²` column-major a coordinate.
+    kappa: Part<'a, f64>,
+}
+
+impl Line<'_> {
+    /// â^C of the run's coordinate `j` and its X into `hat`, laid out
+    /// [h̄ | X | Λ].
+    #[track_caller]
+    fn one_index_adjoint(
+        &self,
+        j: usize,
+        held: &mut Held<'_>,
+        hat: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let Self {
+            h_mo,
+            b_mo,
+            h_bar,
+            lambda,
+            first_h,
+            first_l,
+            kappa,
+            ..
+        } = self;
+        let Extents {
+            m2,
+            bq,
+            mi,
+            qi,
+            qmi,
+            stride,
+            ..
+        } = self.x;
         // â^C = 𝔞^C + κ h̄ − h̄ κ on h̄, and on each Λ_Q, B's outer index by
         // one gemm over Λ as the (n_aux n_mo) × n_mo matrix, its inner one
         // slab by slab; then X = 2 h ĥ̄ + 2 Σ_Q B_Q Λ̂_Q, laid out
         // [h̄ | X | Λ].
-        {
-            let gpu = held.gpu(GPU0);
-            let ka = part(&kappa, j * m2, m2);
-            let (mut hh, mut rest) = split_at_mut(&mut hat, m2);
-            let (mut xx, mut ll) = split_at_mut(&mut rest, m2);
-            gpu.stream()
-                .copy_device(&mut hh, &part(&first_h, j * m2, m2))?;
-            gpu.gemm(
-                OP_N, OP_N, mi, mi, mi, 1.0, &ka, mi, &h_bar, mi, 1.0, &mut hh, mi,
-            )?;
-            gpu.gemm(
-                OP_N, OP_N, mi, mi, mi, -1.0, &h_bar, mi, &ka, mi, 1.0, &mut hh, mi,
-            )?;
-            gpu.stream()
-                .copy_device(&mut ll, &part(&first_l, j * bq, bq))?;
-            gpu.gemm_strided_batched(
-                OP_N, OP_T, qi, mi, mi, 1.0, &lambda, qi, stride, &ka, mi, 0, 1.0, &mut ll, qi,
-                stride, mi,
-            )?;
-            gpu.gemm(
-                OP_N, OP_N, qmi, mi, mi, -1.0, &lambda, qmi, &ka, mi, 1.0, &mut ll, qmi,
-            )?;
-            gpu.gemm(
-                OP_N, OP_N, mi, mi, mi, 2.0, &h_mo, mi, &hh, mi, 0.0, &mut xx, mi,
-            )?;
-            gpu.gemm(
-                OP_T, OP_N, mi, mi, qmi, 2.0, &b_mo, qmi, &ll, qmi, 1.0, &mut xx, mi,
-            )?;
-        }
+        let gpu = held.gpu(GPU0);
+        let ka = part(kappa, j * m2, m2);
+        let (mut hh, mut rest) = split_at_mut(hat, m2);
+        let (mut xx, mut ll) = split_at_mut(&mut rest, m2);
+        gpu.stream()
+            .copy_device(&mut hh, &part(first_h, j * m2, m2))?;
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, 1.0, &ka, mi, h_bar, mi, 1.0, &mut hh, mi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, -1.0, h_bar, mi, &ka, mi, 1.0, &mut hh, mi,
+        )?;
+        gpu.stream()
+            .copy_device(&mut ll, &part(first_l, j * bq, bq))?;
+        gpu.gemm_strided_batched(
+            OP_N, OP_T, qi, mi, mi, 1.0, lambda, qi, stride, &ka, mi, 0, 1.0, &mut ll, qi, stride,
+            mi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, qmi, mi, mi, -1.0, lambda, qmi, &ka, mi, 1.0, &mut ll, qmi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, mi, 2.0, h_mo, mi, &hh, mi, 0.0, &mut xx, mi,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, qmi, 2.0, b_mo, qmi, &ll, qmi, 1.0, &mut xx, mi,
+        )
+    }
+
+    /// The build at â^C: `hat` read down through the host end, which
+    /// comes home once [`Tenants::build`] has read it into `pieces`.
+    #[track_caller]
+    fn build_at<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        tenants: &mut Tenants<'_>,
+        held: &mut Held<'_>,
+        host: &mut Option<H>,
+        hat: &mut PartMut<'_, f64>,
+        pieces: &mut Skeleton<'_>,
+    ) -> Status {
+        let Self {
+            manager,
+            dims,
+            bases,
+            c,
+            h,
+            metric,
+            m1,
+            ao,
+            ..
+        } = *self;
+        let Extents { m2, need, .. } = self.x;
         // Read where it lands: the end comes home once the build has read it.
         let end = fb_mcscf::home(host, "nevpt2 cubic k = 2's");
         let stream = held.gpu(GPU0).stream();
-        let end = turn_read!(stream.download(end, &part_mut(&mut hat, 0, need))?)?;
+        let end = turn_read!(stream.download(end, &part_mut(hat, 0, need))?)?;
         let down = &end[..need];
         tenants.build(
             manager,
@@ -231,13 +376,27 @@ pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 lambda: ([None, None], &down[2 * m2..]),
             },
             Skeleton {
-                phi: &mut *phi,
-                density: &mut *density,
-                weight: &mut *weight,
-                w: &mut *w,
+                phi: &mut *pieces.phi,
+                density: &mut *pieces.density,
+                weight: &mut *pieces.weight,
+                w: &mut *pieces.w,
             },
         )?;
         *host = Some(end);
+        Ok(())
+    }
+
+    /// Φ^C of the coordinate `at`, the build's `pieces` with the host's
+    /// one-electron and metric Hessians, onto `into` at its three splits.
+    fn add_splits(&self, at: usize, pieces: &Skeleton<'_>, into: &mut [f64]) {
+        let Self { bases, charges, .. } = *self;
+        let nx = self.x.nx;
+        let Skeleton {
+            phi,
+            density,
+            weight,
+            w,
+        } = pieces;
         let terms = [
             kinetic_hessian(bases.0, density),
             potential_en_hessian(bases.0, charges, density),
@@ -253,5 +412,4 @@ pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             }
         }
     }
-    Ok(())
 }
