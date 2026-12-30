@@ -320,7 +320,7 @@ impl HessianLayout {
                 {
                     // Both orders of the pair; the ket's derivative the
                     // bra's negated.
-                    let v = 2.0 * dot_block(block, m, n, (a.row0, nsa), (b.row0, nsb));
+                    let v = 2.0 * dot_block(block, m, n, a.row0, nsa, b.row0, nsb);
                     x[3 * a.atom + k] += v;
                     x[3 * b.atom + k] -= v;
                 }
@@ -370,7 +370,7 @@ impl HessianLayout {
                         3..6 => 3 * b.atom + i - 3,
                         _ => i - 6,
                     };
-                    x[row] += weight * dot_block(part, m, n, (a.row0, nsa), (b.row0, nsb));
+                    x[row] += weight * dot_block(part, m, n, a.row0, nsa, b.row0, nsb);
                 }
             },
             |_, x| {

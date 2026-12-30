@@ -566,7 +566,7 @@ impl HessianLayout {
                     let mut sum = [0.0; 6];
                     for (term, s) in sum.iter_mut().enumerate() {
                         let block = &block[term * nsa * nsb..][..nsa * nsb];
-                        *s = 2.0 * dot_block(block, mz, n, (a.row0, nsa), (b.row0, nsb));
+                        *s = 2.0 * dot_block(block, mz, n, a.row0, nsa, b.row0, nsb);
                     }
                     for (o, v) in xz[6 * b.atom..6 * b.atom + 6].iter_mut().zip(sum) {
                         *o += v;
@@ -643,7 +643,7 @@ impl HessianLayout {
                     for (c, nucleus) in block.chunks_exact(TERMS * nsa * nsb).enumerate() {
                         let mut f = [0.0; TERMS];
                         for (v, term) in f.iter_mut().zip(nucleus.chunks_exact(nsa * nsb)) {
-                            *v = weight * dot_block(term, mz, n, (a.row0, nsa), (b.row0, nsb));
+                            *v = weight * dot_block(term, mz, n, a.row0, nsa, b.row0, nsb);
                         }
                         add_nucleus(&all, &f, [a.atom, b.atom], c, n3, gz);
                     }
@@ -667,8 +667,10 @@ pub(crate) fn dot_block(
     block: &[f64],
     m: &[f64],
     n: usize,
-    (row_a, nsa): (usize, usize),
-    (row_b, nsb): (usize, usize),
+    row_a: usize,
+    nsa: usize,
+    row_b: usize,
+    nsb: usize,
 ) -> f64 {
     let mut sum = 0.0;
     for mu in 0..nsa {
