@@ -399,7 +399,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Ends<'_, '_, H> {
         v: &Part<'_, f64>,
         len: i32,
     ) -> Result<f64> {
-        inner_product(gpu, (x, v, len), &mut self.dot, self.host)
+        inner_product(gpu, x, v, len, &mut self.dot, self.host)
     }
 }
 
