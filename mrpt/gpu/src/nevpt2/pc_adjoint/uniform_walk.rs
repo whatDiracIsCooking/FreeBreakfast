@@ -1,6 +1,7 @@
 //! Walks the uniform solve's stacked pencil backwards, as its own walk or its fixed walk.
 
 mod batch;
+mod checks;
 mod frame;
 
 use std::ops::DerefMut;
@@ -15,6 +16,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
 use self::batch::{BatchTenants, Batches, Span, Sums, Tally};
+use self::checks::check_held;
 use self::frame::{energies_from_frame, h_from_frame};
 use super::held::{Held, HeldField, Report};
 use super::matrices::{dyall_back, metric_back};
@@ -134,34 +136,7 @@ where
     let n1 = n1(class, n);
     let big = roots * d;
     if let Some(held) = held {
-        let m = held.lambda.len();
-        let rows = if rows_of.is_some() {
-            0
-        } else {
-            roots * shares(class) * total * m
-        };
-        let span = if m < big { (big * big, big) } else { (0, 0) };
-        let want = [
-            ("U", held.u.doubles(), big * m),
-            ("V", held.v.doubles(), span.0),
-            ("σ", held.sigma.len(), span.1),
-            ("ȳ", held.y_bar.host().len(), rows),
-            ("M", held.m.doubles(), m * m),
-            ("M_Δ", held.m_delta.doubles(), m * m),
-            ("the core bar", held.core_bar.len(), counts.core),
-            ("the virtual bar", held.virt_bar.len(), counts.virt),
-            ("H̄′", held.h_frame.len(), roots * roots),
-        ];
-        if m == 0 || m > big {
-            return Err(Error::config(format!(
-                "nevpt2 PC {class:?} uniform fixed walk: {m} kept modes of {big}"
-            )));
-        }
-        if let Some((what, got, len)) = want.iter().find(|(_, got, len)| got != len) {
-            return Err(Error::config(format!(
-                "nevpt2 PC {class:?} uniform fixed walk: {what} is {got} doubles, not {len}"
-            )));
-        }
+        check_held(class, counts, roots, big, total, held, rows_of.is_some())?;
     }
     let lwork = syevd_lwork(1..=big, |k| gpu.syevd_lwork(k))?;
     let host_len = host.as_ref().map_or(0, HostSlice::len);
