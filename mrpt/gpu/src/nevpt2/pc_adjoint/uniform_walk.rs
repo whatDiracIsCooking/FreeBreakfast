@@ -12,26 +12,21 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, part, part_mut,
     split_at_mut, syevd_lwork,
 };
-use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
-use self::batch::{BatchTenants, Batches, Span, Sums, Tally};
+use self::batch::{Batches, Hooks, Sums, Tally};
 use self::checks::check_held;
 use self::frame::{energies_from_frame, h_from_frame};
 use super::held::{Held, HeldField, Report};
 use super::matrices::{dyall_back, metric_back};
 use super::one_class::none;
 use super::span::span_rotation;
-use super::terms::up;
 use super::uniform::{UniformRows, uniform_adjoint_plan};
-use crate::class::{
-    Batch, Class, n1, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
-};
+use crate::class::{Batch, Class, n1, shares, sizes, t_dims, t1_dims, tuples};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
 use crate::intermediates::make_transition_adjoint;
 use crate::nevpt2::pc::{
-    ClassEnergy, Poles, Solved, Walk, dispatch, frame, h1e_v_dims, make_pair, matrices,
-    right_sides, stack,
+    ClassEnergy, Poles, Solved, Walk, dispatch, frame, make_pair, matrices, right_sides, stack,
 };
 use crate::nevpt2::sc::EnergyInputs;
 use crate::nevpt2::sc_adjoint::{self, EnergyBars, Seed};
@@ -81,7 +76,7 @@ pub(in crate::nevpt2) fn uniform_walk<B, R, H, I>(
     pairs: &[&EnergyInputs<'_>],
     (h, w_bar): (&[f64], &[f64]),
     (batch, floor): (Batch, f64),
-    (held, mut rows_of): (Option<&Held<B>>, Option<UniformRows<'_>>),
+    (held, rows_of): (Option<&Held<B>>, Option<UniformRows<'_>>),
     rep: R,
     bars: &mut [EnergyBars<'_>],
     h_bar: &mut [f64],
@@ -289,12 +284,6 @@ where
         aw: vec![0.0; roots],
         ww: vec![0.0; roots],
     };
-    let slabs_len = |nb: usize| -> usize {
-        walked(class)
-            .iter()
-            .map(|w| slab_dims(w.0, counts, nb).iter().product::<usize>())
-            .sum()
-    };
     // Srsi's ket poles on the device (`fb_ci::srsi::finish`): every ket's
     // λ and the orbital energies at the region's tail.
     let on_card = class == Class::Srsi;
@@ -345,6 +334,8 @@ where
         e: &e,
         lambda: &solved.lambda,
         dead: &dead,
+        step,
+        extent,
     };
     let mut sums = Sums {
         t_bars: &mut t_bars,
@@ -352,77 +343,18 @@ where
         mgg: &mut mgg,
         mgg_delta: &mut mgg_delta,
     };
-    let mut b0 = 0;
-    while b0 < extent {
-        let b1 = (b0 + step).min(extent);
-        let nb = b1 - b0;
-        let count = tuples(class, counts, nb);
-        let rows = count * m;
-        let out = y_dims(class, counts, nb, m);
-        let (h1e_dims, copy) = h1e_v_dims(class, counts, nb);
-        let dense = Block::whole(&[n, nb]);
-        let (y, mut rest) = split_at_mut(&mut walk_region, roots * sh * rows);
-        let (y_bar, mut rest) = split_at_mut(&mut rest, roots * sh * rows);
-        let (a_rows, mut rest) = split_at_mut(&mut rest, roots * rows);
-        let (w_rows, mut rest) = split_at_mut(&mut rest, roots * rows);
-        let (ad_rows, mut rest) = split_at_mut(&mut rest, roots * rows);
-        let (xs, mut rest) = split_at_mut(&mut rest, slabs_len(nb));
-        let (x_bars, mut rest) = split_at_mut(&mut rest, slabs_len(nb));
-        let (h1e_copy, mut rest) = split_at_mut(&mut rest, copy);
-        let (h1e_bar, work) = split_at_mut(&mut rest, copy);
-        let span = Span {
-            b0,
-            b1,
-            nb,
-            count,
-            rows,
-            out,
-            h1e_dims,
-            copy,
-            dense,
-        };
-        let mut t = BatchTenants {
-            y,
-            y_bar,
-            a_rows,
-            w_rows,
-            ad_rows,
-            xs,
-            x_bars,
-            h1e_copy,
-            h1e_bar,
-            work,
-        };
-        of.forward(&span, &mut t)?;
-
-        // The batch's y on the host, the forward's C′ and poles from it,
-        // and the multipliers after it in the host end, each up in turn.
-        let all = roots * sh * rows;
-        let mut end = fb_mcscf::home(walk.host, "nevpt2 PC's");
-        if on_card {
-            end = of.srsi_poles(&span, &mut t, end, &mut tally.poles)?;
-        }
-        end = turn_read!(on.download(end, &part(&t.y, 0, all))?)?;
-        of.host_terms(&span, &mut end, &mut tally, rows_of.as_mut());
-        let ups = if held.is_some() { 1 } else { 4 };
-        for (dst, from) in [
-            (&mut t.y_bar, all),
-            (&mut t.a_rows, 2 * all),
-            (&mut t.w_rows, 2 * all + roots * rows),
-            (&mut t.ad_rows, 2 * all + 2 * roots * rows),
-        ]
-        .into_iter()
-        .take(ups)
-        {
-            end = up(on, dst, end, from)?;
-        }
-        *walk.host = Some(end);
-
-        of.accumulate_m(&span, &t, &mut sums)?;
-        of.one_body_back(&span, &mut t, &mut sums, &mut bars[0])?;
-        of.slabs_back(&span, &mut t, &mut sums, &mut lambda)?;
-        b0 = b1;
-    }
+    let mut hooks = Hooks {
+        rows_of,
+        bars: &mut bars[0],
+        lambda: &mut lambda,
+    };
+    of.run(
+        &mut walk_region,
+        &mut walk,
+        &mut tally,
+        &mut sums,
+        &mut hooks,
+    )?;
     let Tally {
         c,
         poles,

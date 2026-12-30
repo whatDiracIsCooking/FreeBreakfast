@@ -12,13 +12,13 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::held::{Held, HeldField};
 use super::super::plan::swapped;
-use super::super::terms::{Pair, each_tuple};
+use super::super::terms::{Pair, each_tuple, up};
 use super::super::uniform::UniformRows;
 use super::Sizes;
-use crate::class::{Class, one_body, slab_dims, tuples, walked};
+use crate::class::{Class, one_body, slab_dims, tuples, walked, y_dims};
 use crate::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
 use crate::intermediates::einsum;
-use crate::nevpt2::pc::{Poles, dispatch, finish_over};
+use crate::nevpt2::pc::{Poles, Walk, dispatch, finish_over, h1e_v_dims};
 use crate::nevpt2::sc::EnergyInputs;
 use crate::nevpt2::sc_adjoint::EnergyBars;
 
@@ -47,6 +47,8 @@ pub(super) struct Batches<'a, S, B> {
     pub(super) e: &'a [f64],
     pub(super) lambda: &'a [f64],
     pub(super) dead: &'a Poles,
+    pub(super) step: usize,
+    pub(super) extent: usize,
 }
 
 /// One batch `[b0, b1)` of the extent: its `count` tuples, `rows` a
@@ -84,6 +86,14 @@ pub(super) struct Sums<'a, 's> {
     pub(super) t1_bars: &'a mut PartMut<'s, f64>,
     pub(super) mgg: &'a mut PartMut<'s, f64>,
     pub(super) mgg_delta: &'a mut PartMut<'s, f64>,
+}
+
+/// The caller's ends a batch reaches: its rows' hook, the first pair's
+/// bars and its Λ target.
+pub(super) struct Hooks<'a, 'r, 'e, L> {
+    pub(super) rows_of: Option<UniformRows<'r>>,
+    pub(super) bars: &'a mut EnergyBars<'e>,
+    pub(super) lambda: &'a mut L,
 }
 
 /// What the batches add to on the host: the eigenframe's C′, every ket's
@@ -225,6 +235,117 @@ impl<S: BlockSource, B: HeldField> Batches<'_, S, B> {
             };
             (spec, h1e_v)
         })
+    }
+
+    /// A batch's slabs' length, every walked block's.
+    fn slabs_len(&self, nb: usize) -> usize {
+        walked(self.sizes.class)
+            .iter()
+            .map(|w| slab_dims(w.0, self.counts, nb).iter().product::<usize>())
+            .sum()
+    }
+
+    /// The walk backwards over the extent, `step` a batch: a batch's
+    /// extents, its tenants carved off `walk_region`, then its stages,
+    /// the host end taken from `walk` for the host terms and put back.
+    #[track_caller]
+    pub(super) fn run<H, I, Y, L>(
+        &self,
+        walk_region: &mut PartMut<'_, f64>,
+        walk: &mut Walk<'_, '_, H, I>,
+        tally: &mut Tally<Y>,
+        sums: &mut Sums<'_, '_>,
+        hooks: &mut Hooks<'_, '_, '_, L>,
+    ) -> Status
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+        Y: DerefMut<Target = [f64]>,
+        L: LambdaTarget,
+    {
+        let Sizes {
+            class,
+            roots,
+            n,
+            m,
+            sh,
+            ..
+        } = self.sizes;
+        let counts = self.counts;
+        let on = self.gpu.stream();
+        let on_card = class == Class::Srsi;
+        let mut b0 = 0;
+        while b0 < self.extent {
+            let b1 = (b0 + self.step).min(self.extent);
+            let nb = b1 - b0;
+            let count = tuples(class, counts, nb);
+            let rows = count * m;
+            let out = y_dims(class, counts, nb, m);
+            let (h1e_dims, copy) = h1e_v_dims(class, counts, nb);
+            let dense = Block::whole(&[n, nb]);
+            let (y, mut rest) = split_at_mut(walk_region, roots * sh * rows);
+            let (y_bar, mut rest) = split_at_mut(&mut rest, roots * sh * rows);
+            let (a_rows, mut rest) = split_at_mut(&mut rest, roots * rows);
+            let (w_rows, mut rest) = split_at_mut(&mut rest, roots * rows);
+            let (ad_rows, mut rest) = split_at_mut(&mut rest, roots * rows);
+            let (xs, mut rest) = split_at_mut(&mut rest, self.slabs_len(nb));
+            let (x_bars, mut rest) = split_at_mut(&mut rest, self.slabs_len(nb));
+            let (h1e_copy, mut rest) = split_at_mut(&mut rest, copy);
+            let (h1e_bar, work) = split_at_mut(&mut rest, copy);
+            let span = Span {
+                b0,
+                b1,
+                nb,
+                count,
+                rows,
+                out,
+                h1e_dims,
+                copy,
+                dense,
+            };
+            let mut t = BatchTenants {
+                y,
+                y_bar,
+                a_rows,
+                w_rows,
+                ad_rows,
+                xs,
+                x_bars,
+                h1e_copy,
+                h1e_bar,
+                work,
+            };
+            self.forward(&span, &mut t)?;
+
+            // The batch's y on the host, the forward's C′ and poles from it,
+            // and the multipliers after it in the host end, each up in turn.
+            let all = roots * sh * rows;
+            let mut end = fb_mcscf::home(walk.host, "nevpt2 PC's");
+            if on_card {
+                end = self.srsi_poles(&span, &mut t, end, &mut tally.poles)?;
+            }
+            end = turn_read!(on.download(end, &part(&t.y, 0, all))?)?;
+            self.host_terms(&span, &mut end, tally, hooks.rows_of.as_mut());
+            let ups = if self.held.is_some() { 1 } else { 4 };
+            for (dst, from) in [
+                (&mut t.y_bar, all),
+                (&mut t.a_rows, 2 * all),
+                (&mut t.w_rows, 2 * all + roots * rows),
+                (&mut t.ad_rows, 2 * all + 2 * roots * rows),
+            ]
+            .into_iter()
+            .take(ups)
+            {
+                end = up(on, dst, end, from)?;
+            }
+            *walk.host = Some(end);
+
+            self.accumulate_m(&span, &t, sums)?;
+            self.one_body_back(&span, &mut t, sums, hooks.bars)?;
+            self.slabs_back(&span, &mut t, sums, hooks.lambda)?;
+            b0 = b1;
+        }
+        Ok(())
     }
 
     /// Every root's y of the batch: each walked slab against its T, and
