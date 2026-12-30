@@ -161,6 +161,16 @@ pub(super) fn line_scratch(
 /// take it: its MO blocks and its energy inputs.
 pub(super) type At<'b, 'i> = (&'b MoBlocks<Part<'b, f64>>, &'b EnergyInputs<'i>);
 
+/// What a class walk writes: the bars, Λ and its frozen offset, the host
+/// end and the scratch.
+pub(super) struct Room<'r, 'b, 'l, 's, H> {
+    pub(super) bars: &'r mut EnergyBars<'b>,
+    pub(super) lambda: &'r mut PartMut<'l, f64>,
+    pub(super) frozen: usize,
+    pub(super) host: &'r mut Option<H>,
+    pub(super) scratch: &'r mut PartMut<'s, f64>,
+}
+
 /// The second line tangent's one body over the walks `walks` (the module's
 /// "The line on the bars"): the class walk backwards, its second order
 /// (given the line's CI part u along the line, none along the curve's
