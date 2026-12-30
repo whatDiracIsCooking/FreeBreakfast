@@ -170,7 +170,7 @@ pub fn three_center_gradient_class<'s, H: HostSlice<i32>>(
     let view = crate::fb_primitive_pair_class_view {
         ea: rec.wrapping_add(11 * n_rec),
         eb: rec.wrapping_add(12 * n_rec),
-        ..class_view((la, lb), n_rec, records)
+        ..class_view(la, lb, n_rec, records)
     };
     let _current = ScopedDevice::new(stream.physical());
     #[expect(

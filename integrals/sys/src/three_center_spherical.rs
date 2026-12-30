@@ -140,7 +140,7 @@ pub fn three_center_spherical_class<'s, H: HostSlice<i32>>(
     );
     let len = cells.len();
     let uploaded = stream.upload(&mut part_mut(cells_dev, 0, len), cells)?;
-    let view = class_view((la, lb), n_rec, records);
+    let view = class_view(la, lb, n_rec, records);
     let _current = ScopedDevice::new(stream.physical());
     #[expect(
         clippy::cast_possible_truncation,

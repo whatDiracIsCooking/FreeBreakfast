@@ -279,7 +279,8 @@ pub(crate) const VIEW_FIELDS: usize = 11;
 /// The pointers are formed, never read, here: a caller's contracts put the
 /// fields inside `records`, and `n_rec` inside an `i32`.
 pub(crate) fn class_view(
-    (la, lb): (i32, i32),
+    la: i32,
+    lb: i32,
     n_rec: usize,
     records: &impl DeviceSlice<f64>,
 ) -> fb_primitive_pair_class_view {
@@ -358,7 +359,7 @@ pub fn record_bound(
     records: &impl DeviceSlice<f64>,
     bound: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let view = class_view((la, lb), n_rec, records);
+    let view = class_view(la, lb, n_rec, records);
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: the view's eleven fields are runs of n_rec doubles inside
     // records, of which the kernel reads zeta, P - A, P - B and s, and

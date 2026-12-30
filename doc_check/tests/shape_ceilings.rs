@@ -67,7 +67,7 @@ integrals/gpu code 3 24 11 271
 integrals/gpu tests 18 1 1 46
 integrals/host code 4 1 0 43
 integrals/host tests 0 0 0 6
-integrals/sys code 0 8 0 45
+integrals/sys code 0 8 0 44
 integrals/sys tests 2 0 0 5
 localization/gpu code 0 2 0 13
 mcscf/gpu code 12 66 7 709
