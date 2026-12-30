@@ -13,9 +13,10 @@ use fb_core_gpu::turn_read;
 
 use super::cut::{Gpu0, OnGpu, Work, phi_len};
 use super::turn::{Context, GPU0};
-use crate::ccsd::Share;
 use crate::ccsd::dress::{Dressed, Ends, Undressed};
 use crate::ccsd::iteration::{fill_fock, h_mo, home, up_at};
+use crate::ccsd::residual::Energies;
+use crate::ccsd::{Share, Vector};
 
 impl Context<'_> {
     /// `h = Cᵀ H C` on gpu0 from the core Hamiltonian `core_h` and the
@@ -139,11 +140,15 @@ impl Context<'_> {
                 (p.residual).start(
                     gpu,
                     &b_ov,
-                    &e_occ,
-                    &e_vir,
+                    Energies {
+                        occ: &e_occ,
+                        vir: &e_vir,
+                    },
                     &mut on.g,
-                    &mut t1d,
-                    &mut t2d,
+                    Vector {
+                        singles: &mut t1d,
+                        doubles: &mut t2d,
+                    },
                     &mut on.phases,
                 )?;
             }

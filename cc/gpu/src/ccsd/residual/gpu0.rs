@@ -9,45 +9,51 @@ use fb_recipes::einsum::{Block, contract, permute};
 use fb_recipes::{divide_t1, divide_t2};
 
 use super::ResidualPhase;
+use crate::ccsd::Vector;
+
+/// The active orbitals' energies on the device.
+pub struct Energies<'a, O, V> {
+    /// The active occupied orbitals', `n_act`.
+    pub occ: &'a O,
+    /// The virtuals', `n_vir`.
+    pub vir: &'a V,
+}
 
 impl ResidualPhase {
     /// The start on `gpu`'s stream: the undressed `(ia|jb)` from `b_ov`
     /// (`B_Q,ia` at `Q + n_aux (a + v i)`) into `g`, `o × o × v × v`, the
-    /// layout [`run_share`](ResidualPhase::run_share) reads; `t1 = 0`; and
-    /// the MP2 amplitudes `t2 = (ia|jb) / D_ij^ab` over the active
-    /// orbitals' energies. Their energy is [`energy`](ResidualPhase::energy)'s.
+    /// layout [`run_share`](ResidualPhase::run_share) reads; `t`'s singles
+    /// zero; and its doubles the MP2 amplitudes `t2 = (ia|jb) / D_ij^ab`
+    /// over the active orbitals' energies `eps`. Their energy is
+    /// [`energy`](ResidualPhase::energy)'s.
     /// Enqueue-only.
     ///
     /// # Errors
     /// A contraction's, a permute's, a zero's or a division's failure.
     #[debug_requires(
         eq!(b_ov.len(), self.n_aux * self.n_act * self.n_vir)
-            && eq!(eps_occ.len(), self.n_act)
-            && eq!(eps_vir.len(), self.n_vir),
+            && eq!(eps.occ.len(), self.n_act)
+            && eq!(eps.vir.len(), self.n_vir),
         "B_ov is n_aux × n_act × n_vir, and an energy an active orbital"
     )]
     #[debug_requires(
         eq!(g.len(), self.amplitudes())
-            && eq!(t1.len(), self.n_act * self.n_vir)
-            && eq!(t2.len(), self.amplitudes())
+            && eq!(t.singles.len(), self.n_act * self.n_vir)
+            && eq!(t.doubles.len(), self.amplitudes())
             && le!(self.device_len(), scratch.len()),
         "the amplitudes and (ia|jb) are whole, the scratch the phase's"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the start's operands and buffers"
     )]
     pub fn start(
         &self,
         gpu: &GpuResources,
         b_ov: &impl DeviceSlice<f64>,
-        eps_occ: &impl DeviceSlice<f64>,
-        eps_vir: &impl DeviceSlice<f64>,
+        eps: Energies<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
         g: &mut impl DeviceSliceMut<f64>,
-        t1: &mut impl DeviceSliceMut<f64>,
-        t2: &mut impl DeviceSliceMut<f64>,
+        t: Vector<&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>>,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
+        let (eps_occ, eps_vir) = (eps.occ, eps.vir);
+        let (t1, t2) = (t.singles, t.doubles);
         let [spec, ..] = self.update_specs();
         contract(
             gpu,

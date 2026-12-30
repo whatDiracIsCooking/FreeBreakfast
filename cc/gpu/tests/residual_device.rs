@@ -31,8 +31,8 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_cc::ccsd::Vv;
-use fb_cc::ccsd::residual::ResidualPhase;
+use fb_cc::ccsd::residual::{Energies, Operands, ResidualPhase};
+use fb_cc::ccsd::{Share, Vector, Vv};
 use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::max_abs;
 use fb_core::testing::Seeded;
@@ -424,14 +424,26 @@ fn every_placements_residual_matches_the_hosts_dense_terms() {
                     None => Vv::Host(&x.vv),
                 };
                 let staging = phase.run_share(
-                    (k, n),
-                    h,
-                    ring,
+                    Share {
+                        k,
+                        n_gpus: n,
+                        gpu: h,
+                        ring,
+                    },
                     staging,
                     vv,
-                    (&r.t2, &r.u),
-                    (&r.g, &r.oo, &r.ov, &r.vo),
-                    (&r.f_ov, &r.f_vo, &r.fp_oo, &r.fp_vv),
+                    &Operands {
+                        t2: part(&r.t2, 0, r.t2.len()),
+                        u: part(&r.u, 0, r.u.len()),
+                        g: part(&r.g, 0, r.g.len()),
+                        oo: part(&r.oo, 0, r.oo.len()),
+                        ov: part(&r.ov, 0, r.ov.len()),
+                        vo: part(&r.vo, 0, r.vo.len()),
+                        f_ov: part(&r.f_ov, 0, r.f_ov.len()),
+                        f_vo: part(&r.f_vo, 0, r.f_vo.len()),
+                        fp_oo: part(&r.fp_oo, 0, r.fp_oo.len()),
+                        fp_vv: part(&r.fp_vv, 0, r.fp_vv.len()),
+                    },
                     &mut scratch,
                     &mut out,
                 )?;
@@ -559,14 +571,26 @@ fn omega_formed_on_gpu0_is_the_hosts_exactly() {
             let staging = budget.pinned::<f64>(k, phase.staging_len().max(1));
             phase
                 .run_share(
-                    (k, n),
-                    h,
-                    &ForkStream::new(0),
+                    Share {
+                        k,
+                        n_gpus: n,
+                        gpu: h,
+                        ring: &ForkStream::new(0),
+                    },
                     staging,
                     Vv::Host(&x.vv),
-                    (&r.t2, &r.u),
-                    (&r.g, &r.oo, &r.ov, &r.vo),
-                    (&r.f_ov, &r.f_vo, &r.fp_oo, &r.fp_vv),
+                    &Operands {
+                        t2: part(&r.t2, 0, r.t2.len()),
+                        u: part(&r.u, 0, r.u.len()),
+                        g: part(&r.g, 0, r.g.len()),
+                        oo: part(&r.oo, 0, r.oo.len()),
+                        ov: part(&r.ov, 0, r.ov.len()),
+                        vo: part(&r.vo, 0, r.vo.len()),
+                        f_ov: part(&r.f_ov, 0, r.f_ov.len()),
+                        f_vo: part(&r.f_vo, 0, r.f_vo.len()),
+                        fp_oo: part(&r.fp_oo, 0, r.fp_oo.len()),
+                        fp_vv: part(&r.fp_vv, 0, r.fp_vv.len()),
+                    },
                     &mut scratch,
                     &mut out,
                 )
@@ -660,11 +684,15 @@ fn the_starts_energy_is_the_pair_phases() {
         .start(
             &held,
             &b_ov,
-            &eps_occ,
-            &eps_vir,
+            Energies {
+                occ: &eps_occ,
+                vir: &eps_vir,
+            },
             &mut g,
-            &mut t1,
-            &mut t2,
+            Vector {
+                singles: &mut t1,
+                doubles: &mut t2,
+            },
             &mut scratch,
         )
         .unwrap();

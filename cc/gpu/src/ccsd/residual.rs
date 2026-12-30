@@ -26,6 +26,9 @@ mod gather;
 mod gpu0;
 mod task;
 
+pub use gpu0::Energies;
+pub use task::Operands;
+
 /// Holds the cut of the residual phase of a closed-shell DF-CCSD turn on one
 /// GPU.
 ///

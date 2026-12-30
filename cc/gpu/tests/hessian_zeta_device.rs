@@ -49,11 +49,11 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{fock_blocks, turn_blocks};
+use common::{fock_blocks, turn_blocks, whole};
 use fb_cc::ccsd::hessian::store;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::ccsd::residual::ResidualPhase;
+use fb_cc::ccsd::residual::{Operands, ResidualPhase};
 use fb_cc::ccsd::{Pinned, Share, Vv};
 use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants, zeta};
 use fb_core::dense::matmul;
@@ -627,14 +627,26 @@ fn lagrangian(budget: &Budget<'_>, gpu: &GpuResources, c: &Case) -> f64 {
     let staging = budget.pinned::<f64>(0, phase.staging_len());
     drop(
         (phase.run_share(
-            (0, 1),
-            gpu,
-            &ring,
+            Share {
+                k: 0,
+                n_gpus: 1,
+                gpu,
+                ring: &ring,
+            },
             staging,
             Vv::Host(b_vv),
-            (&t2, &d_u),
-            (&d_g, &oo, &ov, &vo),
-            (&d_f_ov, &d_f_vo, &d_fp_oo, &d_fp_vv),
+            &Operands {
+                t2: whole(&t2),
+                u: whole(&d_u),
+                g: whole(&d_g),
+                oo: whole(&oo),
+                ov: whole(&ov),
+                vo: whole(&vo),
+                f_ov: whole(&d_f_ov),
+                f_vo: whole(&d_f_vo),
+                fp_oo: whole(&d_fp_oo),
+                fp_vv: whole(&d_fp_vv),
+            },
             &mut scratch,
             &mut out,
         ))

@@ -11,8 +11,9 @@ use fb_core_gpu::{scope, turn_read};
 
 use super::buffers::{Gpu0, OnGpu, Work, energy_and_phi, home, up_at};
 use super::{Context, GPU0, everywhere};
-use crate::ccsd::Share;
 use crate::ccsd::dress::{Dressed, Ends, Undressed};
+use crate::ccsd::residual::Energies;
+use crate::ccsd::{Share, Vector};
 
 impl Context<'_> {
     /// The dress phase at `t1` on every GPU, its batches dealt, into the
@@ -132,11 +133,15 @@ impl Context<'_> {
                 (p.residual).start(
                     gpu,
                     &b_ov,
-                    &e_occ,
-                    &e_vir,
+                    Energies {
+                        occ: &e_occ,
+                        vir: &e_vir,
+                    },
                     &mut on.g,
-                    &mut t1,
-                    &mut t2,
+                    Vector {
+                        singles: &mut t1,
+                        doubles: &mut t2,
+                    },
                     &mut on.phases,
                 )?;
             }
