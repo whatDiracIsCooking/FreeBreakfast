@@ -134,8 +134,9 @@ pub fn three_center_spherical_class<'s, H: HostSlice<i32>>(
     check_cells(
         &cells,
         n_cell,
-        (n_rec, n_aux_rec),
-        block_span((la, lb, lp), n_aux),
+        n_rec,
+        n_aux_rec,
+        block_span(la, lb, lp, n_aux),
         n_col * n_aux,
     );
     let len = cells.len();
@@ -180,7 +181,7 @@ pub fn three_center_spherical_class<'s, H: HostSlice<i32>>(
 /// element's offset: `n_aux ((2 la + 1)(2 lb + 1) - 1) + 2 lp + 1`, widened
 /// so it cannot wrap. A momentum outside the table gives what it gives: the
 /// launcher refuses that class before reading a cell.
-fn block_span((la, lb, lp): (i32, i32, i32), n_aux: usize) -> i64 {
+fn block_span(la: i32, lb: i32, lp: i32, n_aux: usize) -> i64 {
     let n = |l: i32| 2 * i64::from(l) + 1;
     #[expect(
         clippy::cast_possible_wrap,
@@ -198,7 +199,8 @@ fn block_span((la, lb, lp): (i32, i32, i32), n_aux: usize) -> i64 {
 fn check_cells(
     cells: &impl HostSlice<i32>,
     n_cell: usize,
-    (n_rec, n_aux_rec): (usize, usize),
+    n_rec: usize,
+    n_aux_rec: usize,
     span: i64,
     len: usize,
 ) {
