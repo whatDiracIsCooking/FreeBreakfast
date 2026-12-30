@@ -1202,7 +1202,7 @@ mod tests {
             ] {
                 let mut y = budget.device::<f64>(0, n_det);
                 stream.zero(&mut y).unwrap();
-                launch::dm1_adjoint(&gpu, transpose, n, sets, &xd, v, &mut y).unwrap();
+                launch::dm1_adjoint(&gpu, transpose, &tile, &xd, v, &mut y).unwrap();
                 let got = dot(onto, &read(&budget, stream, &y));
                 let scale = norm(&read(&budget, stream, &dm1)) * norm(&x);
                 worst = worst.max(check(&what(name), fx, got, scale));

@@ -55,7 +55,7 @@ const COUNTS: [&str; 4] = [
 const CEILINGS: &str = "\
 cc/gpu code 7 36 0 199
 cc/gpu tests 12 2 0 31
-ci/gpu code 2 17 2 86
+ci/gpu code 1 16 1 77
 ci/gpu tests 3 3 1 55
 core/gpu code 0 12 1 10
 core/gpu tests 0 0 0 1
