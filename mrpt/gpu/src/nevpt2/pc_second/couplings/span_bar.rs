@@ -15,7 +15,7 @@ use super::super::super::pc_hvp::{FAR, add, at_base, put, put_with, span_bar_dot
 use super::super::super::sc_hvp::LINE;
 use super::super::frame::{Bar, Frame, span_bar_second};
 use super::super::rows::{Multiplied, walk_at, walk_base};
-use super::super::span::{Leak, Turned};
+use super::super::span::{Leak, Sink, Turned};
 use super::{Extents, Pass, Walk};
 
 impl<K, D, B, P, L, H, I, N> Pass<'_, '_, '_, '_, '_, K, D, B, P, L, H, I, N>
@@ -125,9 +125,13 @@ where
             let (ket_dot, bras_dot) = ddot[..dl].split_at_mut(own);
             <Multiplied<'_> as Rows<H>>::bars(
                 &mut Multiplied {
-                    g: (1.0, &dot[..dl]),
-                    base: (0.0, &[], &[]),
-                    weights: (weight, weights),
+                    scale: 1.0,
+                    g: &dot[..dl],
+                    centre: 0.0,
+                    y_bar: &[],
+                    ys_bar: &[],
+                    weight,
+                    weights,
                     class,
                     counts,
                     m,
@@ -196,14 +200,26 @@ where
             } {
                 let mut rows_of = Leak {
                     class,
-                    dims: (d, m, count),
+                    d,
+                    m,
+                    count,
                     sinks: [None, None],
                     tile: &mut slots.s2p,
                 };
                 if k == 0.0 {
                     rows_of.sinks = [
-                        Some((1.0, (base.y_bar.host(), base.ys_bar.host()), &mut slots.s1p)),
-                        Some((1.0, (y_bar_dot, ys_bar_dot), &mut slots.k1p)),
+                        Some(Sink {
+                            c: 1.0,
+                            y_bar: base.y_bar.host(),
+                            ys_bar: base.ys_bar.host(),
+                            to: &mut slots.s1p,
+                        }),
+                        Some(Sink {
+                            c: 1.0,
+                            y_bar: y_bar_dot,
+                            ys_bar: ys_bar_dot,
+                            to: &mut slots.k1p,
+                        }),
                     ];
                     walk_base(walk, sinks, &probe, &mut rows_of)?;
                     continue;
@@ -211,8 +227,12 @@ where
                 let s = s1.unwrap_or(0.0);
                 let t = sign * k * s;
                 let c = sign * w / (2.0 * k * s);
-                rows_of.sinks[0] =
-                    Some((c, (base.y_bar.host(), base.ys_bar.host()), &mut slots.k1p));
+                rows_of.sinks[0] = Some(Sink {
+                    c,
+                    y_bar: base.y_bar.host(),
+                    ys_bar: base.ys_bar.host(),
+                    to: &mut slots.k1p,
+                });
                 walk_at(walk, sinks, first, t, &probe, &mut rows_of)?;
             }
         }
@@ -395,7 +415,9 @@ where
                 Some((&inject, Some(part(&base_matrices, 0, mats_len)))),
                 Some(&mut Leak::<PartMut<'_, f64>, _> {
                     class,
-                    dims: (d, d, count),
+                    d,
+                    m: d,
+                    count,
                     sinks: [None, None],
                     tile: &mut t1,
                 }),

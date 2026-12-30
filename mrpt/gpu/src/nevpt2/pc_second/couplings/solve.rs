@@ -38,7 +38,7 @@ impl Orders<'_> {
 
     /// Tuple `t`'s w at mode `k` at order `o`, the ket's.
     fn wk(&self, o: usize, t: usize, pair: Pair, k: usize) -> f64 {
-        w_of(&|at| self.g(o, at), (t, pair, k), (self.mu.m, self.mu.rows))
+        w_of(&|at| self.g(o, at), t, pair, k, self.mu.m, self.mu.rows)
     }
 
     /// Row `at`'s a at order `o`, over the ket's and every bra's at their
@@ -288,14 +288,12 @@ where
             let (mut x5, _) = split_at_mut(&mut rest, p);
             for (o, to) in [&mut x0, &mut x1, &mut x2].into_iter().enumerate() {
                 put_with(gpu, sinks.host, &mut part_mut(to, 0, len), |x| {
-                    fill(class, counts, (t0..t1, m), x, &|t, pair, k| {
-                        wk(o, t, pair, k)
-                    });
+                    fill(class, counts, t0..t1, m, x, &|t, pair, k| wk(o, t, pair, k));
                 })?;
             }
             for (o, to) in [&mut x3, &mut x4, &mut x5].into_iter().enumerate() {
                 put_with(gpu, sinks.host, &mut part_mut(to, 0, len), |x| {
-                    fill(class, counts, (t0..t1, m), x, &|t, _, k| ak(o, t * m + k));
+                    fill(class, counts, t0..t1, m, x, &|t, _, k| ak(o, t * m + k));
                 })?;
             }
             let outer =
@@ -384,7 +382,7 @@ where
             ];
             for (o, to) in [&mut x3, &mut x4, &mut x5].into_iter().enumerate() {
                 put_with(gpu, sinks.host, &mut part_mut(to, 0, len), |x| {
-                    fill(class, counts, (t0..t1, m), x, &|t, _, k| deltas[o](t, k));
+                    fill(class, counts, t0..t1, m, x, &|t, _, k| deltas[o](t, k));
                 })?;
             }
             {

@@ -30,31 +30,59 @@ pub(super) struct Turned {
     pub(super) early: Vec<f64>,
 }
 
-/// The kept span's turn along a line whose raw metric tangents are
-/// `s_dot`, `k_dot` and `s_ddot` (`d × d`), at the base walk's V, U, M
-/// and K: U̇ = V_n Θ′ into `u_dot` and Ü = V_n Ẍ into `u_ddot` (`d × m`
-/// each), E, Θ and Θ′ through `e`, `theta` and `theta_u`, over the four
-/// `d²` tiles `t`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "span_turn's and span_turn_second's, the base walk's M and K beside them"
-)]
+/// The raw metric tangents of a line, `d × d` each.
+pub(super) struct Raw<'a> {
+    pub(super) s_dot: Part<'a, f64>,
+    pub(super) k_dot: Part<'a, f64>,
+    pub(super) s_ddot: Part<'a, f64>,
+}
+
+/// What the turn reads of the base walk: V, U, M and K on the device and
+/// S's eigenvalues.
+pub(super) struct AtBase<'a> {
+    pub(super) v: Part<'a, f64>,
+    pub(super) u: Part<'a, f64>,
+    pub(super) mb: Part<'a, f64>,
+    pub(super) k0: Part<'a, f64>,
+    pub(super) sigma: &'a [f64],
+}
+
+/// Where the turn leaves E (`d × d`), Θ and Θ′ (`nd × m`), and U̇ = V_n Θ′
+/// and Ü = V_n Ẍ (`d × m` each).
+pub(super) struct TurnOut<'a, T> {
+    pub(super) e: &'a mut T,
+    pub(super) theta: &'a mut T,
+    pub(super) theta_u: &'a mut T,
+    pub(super) u_dot: &'a mut T,
+    pub(super) u_ddot: &'a mut T,
+}
+
+/// The kept span's turn along the line whose raw metric tangents are
+/// `raw`, at the base walk's V, U, M and K, over the four `d²` `tiles`.
 #[track_caller]
 pub(super) fn turn<H, T>(
     gpu: &GpuResources,
     class: Class,
     host: &mut Option<H>,
-    (s_dot, k_dot, s_ddot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    (v, u, mb, k0): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    sigma: &[f64],
-    [t0, t1, t2, t3]: [&mut T; 4],
-    (e, theta, theta_u): (&mut T, &mut T, &mut T),
-    (u_dot, u_ddot): (&mut T, &mut T),
+    raw: &Raw<'_>,
+    base: &AtBase<'_>,
+    tiles: [&mut T; 4],
+    out: TurnOut<'_, T>,
 ) -> Result<Turned>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     T: DeviceSliceMut<f64>,
 {
+    let (s_dot, k_dot, s_ddot) = (raw.s_dot, raw.k_dot, raw.s_ddot);
+    let (v, u, mb, k0, sigma) = (base.v, base.u, base.mb, base.k0, base.sigma);
+    let [t0, t1, t2, t3] = tiles;
+    let TurnOut {
+        e,
+        theta,
+        theta_u,
+        u_dot,
+        u_ddot,
+    } = out;
     let d = sigma.len();
     let m = DeviceSlice::len(&u) / d;
     let nd = d - m;
@@ -118,26 +146,52 @@ where
     })
 }
 
-/// One metric's sandwich by U along the line: `A′₁ = Uᵀ Ȧ U` and `A′₂ =
-/// Uᵀ Ä U` into `to`'s two, `m × m`, from the raw base `a0`, Ȧ and Ä
-/// (`d × d`), and with U turning (`moving`, U̇ and Ü) their shares `U̇ᵀ A
-/// U + Uᵀ A U̇` onto A′₁ and `2 (U̇ᵀ Ȧ U + Uᵀ Ȧ U̇) + 2 U̇ᵀ A U̇ + Üᵀ A U +
-/// Uᵀ A Ü` onto A′₂ (A symmetric), through the four `d × m` tiles `t`.
-#[expect(clippy::type_complexity, reason = "U and, turning, U̇ and Ü")]
+/// U̇ and Ü of a turning U, `d × m` each.
+#[derive(Clone, Copy)]
+pub(super) struct Moving<'a> {
+    pub(super) u_dot: Part<'a, f64>,
+    pub(super) u_ddot: Part<'a, f64>,
+}
+
+/// The U the metrics are sandwiched by, held or `moving`, and `d` and `m`
+/// as the BLAS dispatches them.
+pub(super) struct By<'a> {
+    pub(super) di: i32,
+    pub(super) mi: i32,
+    pub(super) u: Part<'a, f64>,
+    pub(super) moving: Option<Moving<'a>>,
+}
+
+/// One metric along the line: the raw base A, Ȧ and Ä, `d × d` each.
+pub(super) struct Metric<'a> {
+    pub(super) a0: Part<'a, f64>,
+    pub(super) a1: Part<'a, f64>,
+    pub(super) a2: Part<'a, f64>,
+}
+
+/// One metric's sandwich by U along the line: `A′₁ = Uᵀ Ȧ U` into `to1`
+/// and `A′₂ = Uᵀ Ä U` into `to2`, `m × m`.
+///
+/// With U turning, their shares `U̇ᵀ A U + Uᵀ A U̇` go onto A′₁ and `2 (U̇ᵀ Ȧ
+/// U + Uᵀ Ȧ U̇) + 2 U̇ᵀ A U̇ + Üᵀ A U + Uᵀ A Ü` onto A′₂ (A symmetric),
+/// through the four `d × m` `tiles`.
 #[track_caller]
 pub(super) fn sandwich<T: DeviceSliceMut<f64>>(
     gpu: &GpuResources,
-    (di, mi): (i32, i32),
-    (u, moving): (Part<'_, f64>, Option<(Part<'_, f64>, Part<'_, f64>)>),
-    (a0, a1, a2): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    [p, q, r, w]: [&mut T; 4],
-    (to1, to2): (&mut T, &mut T),
+    by: &By<'_>,
+    metric: &Metric<'_>,
+    tiles: [&mut T; 4],
+    to1: &mut T,
+    to2: &mut T,
 ) -> Status {
+    let (di, mi, u, moving) = (by.di, by.mi, by.u, by.moving);
+    let (a0, a1, a2) = (metric.a0, metric.a1, metric.a2);
+    let [p, q, r, w] = tiles;
     gpu.gemm(OP_N, OP_N, di, mi, di, 1.0, &a1, di, &u, di, 0.0, p, di)?;
     gpu.gemm(OP_T, OP_N, mi, mi, di, 1.0, &u, di, &*p, di, 0.0, to1, mi)?;
     gpu.gemm(OP_N, OP_N, di, mi, di, 1.0, &a2, di, &u, di, 0.0, w, di)?;
     gpu.gemm(OP_T, OP_N, mi, mi, di, 1.0, &u, di, &*w, di, 0.0, to2, mi)?;
-    let Some((u_dot, u_ddot)) = moving else {
+    let Some(Moving { u_dot, u_ddot }) = moving else {
         return Ok(());
     };
     gpu.gemm(OP_N, OP_N, di, mi, di, 1.0, &a0, di, &u, di, 0.0, q, di)?;
@@ -158,20 +212,28 @@ pub(super) fn sandwich<T: DeviceSliceMut<f64>>(
     Ok(())
 }
 
-/// A leak walk's rows at U = V (the module's "The kept span"): its `ȳ`
-/// zero and nothing read on the host; of the rows' leak `Vᵀ b` (`d` a
-/// row), the ket's and each bra's, it adds `c Σ_rows (Vᵀ b) ȳᵀ` onto each
-/// sink's `d × m` on the device, ȳ the sink's two, the ket's rows laid as
-/// the base walk's `y_bar` and the bras' as its `ys_bar`, `d` rows at a
-/// time through `tile`. `dims` is `(d, m, count)`.
-#[expect(
-    clippy::type_complexity,
-    reason = "each sink's ȳ, the ket's and the bras'"
-)]
+/// One sink of a leak walk: `c Σ_rows (Vᵀ b) ȳᵀ` onto `to`'s `d × m`, ȳ
+/// the ket's rows (`y_bar`, laid as the base walk's) and the bras'
+/// (`ys_bar`).
+pub(super) struct Sink<'r, V> {
+    pub(super) c: f64,
+    pub(super) y_bar: &'r [f64],
+    pub(super) ys_bar: &'r [f64],
+    pub(super) to: &'r mut V,
+}
+
+/// A leak walk's rows at U = V (the module's "The kept span").
+///
+/// Its `ȳ` is zero and nothing is read on the host; of the rows' leak
+/// `Vᵀ b` (`d` a row), the ket's and each bra's, it adds each sink's sum
+/// on the device, `d` rows at a time through `tile`, `m` modes over
+/// `count` tuples.
 pub(super) struct Leak<'r, V, T> {
     pub(super) class: Class,
-    pub(super) dims: (usize, usize, usize),
-    pub(super) sinks: [Option<(f64, (&'r [f64], &'r [f64]), &'r mut V)>; 2],
+    pub(super) d: usize,
+    pub(super) m: usize,
+    pub(super) count: usize,
+    pub(super) sinks: [Option<Sink<'r, V>>; 2],
     pub(super) tile: &'r mut T,
 }
 
@@ -195,10 +257,16 @@ where
         ts: Range<usize>,
         (y, ys): (Part<'_, f64>, Part<'_, f64>),
     ) -> Status {
-        let (d, m, count) = self.dims;
+        let (d, m, count) = (self.d, self.m, self.count);
         let nb = ts.len();
         let (di, mi) = (dispatch(self.class, d)?, dispatch(self.class, m)?);
-        for (c, (ket, theirs), to) in self.sinks.iter_mut().flatten() {
+        for Sink {
+            c,
+            y_bar: ket,
+            ys_bar: theirs,
+            to,
+        } in self.sinks.iter_mut().flatten()
+        {
             for (bar, leak) in [(*ket, &y), (*theirs, &ys)] {
                 let rows = DeviceSlice::len(leak) / d;
                 for r0 in (0..rows).step_by(d) {

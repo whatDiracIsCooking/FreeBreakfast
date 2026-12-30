@@ -11,7 +11,7 @@ use super::super::super::pc::dispatch;
 use super::super::super::pc_adjoint::{Held, HeldField};
 use super::super::super::pc_hvp::{at_base, norm, put, scale, with_read};
 use super::super::super::sc_hvp::LINE;
-use super::super::rows::{Multiplied, Rung, walk_at, walk_base};
+use super::super::rows::{Multiplied, Read, Rung, walk_at, walk_base};
 use super::super::span::Turned;
 use super::{Extents, OrbitalBars, Pass, Walk};
 
@@ -99,10 +99,12 @@ where
                         [(odd, Some(&mut *dot)), (c, Some(&mut *ddot))]
                     } else {
                         [(c, Some(&mut *ddot)), (0.0, None)]
-                    };
+                    }
+                    .map(|(c, slab)| Read { c, slab });
                     let mut rows_of = Rung {
                         c,
-                        bars: (base.y_bar.host(), base.ys_bar.host()),
+                        y_bar: base.y_bar.host(),
+                        ys_bar: base.ys_bar.host(),
                         m,
                         count,
                         reads,
@@ -186,10 +188,12 @@ where
                     );
                     let mut rows_of = Rung {
                         c,
-                        bars: (base.y_bar.host(), base.ys_bar.host()),
+                        y_bar: base.y_bar.host(),
+                        ys_bar: base.ys_bar.host(),
                         m,
                         count,
-                        reads: [(c, Some(&mut *ddot)), (0.0, None)],
+                        reads: [(c, Some(&mut *ddot)), (0.0, None)]
+                            .map(|(c, slab)| Read { c, slab }),
                     };
                     walk_base(walk, sinks, &at, &mut rows_of)?;
                 }
@@ -240,9 +244,13 @@ where
                         ),
                     );
                     let mut rows_of = Multiplied {
-                        g: (c, &dot[..dl]),
-                        base: (0.0, &[], &[]),
-                        weights: (weight, weights),
+                        scale: c,
+                        g: &dot[..dl],
+                        centre: 0.0,
+                        y_bar: &[],
+                        ys_bar: &[],
+                        weight,
+                        weights,
                         class,
                         counts,
                         m,
@@ -326,9 +334,13 @@ where
                     ),
                 );
                 let mut rows_of = Multiplied {
-                    g: (c, &dot[..dl]),
-                    base: (0.0, &[], &[]),
-                    weights: (weight, weights),
+                    scale: c,
+                    g: &dot[..dl],
+                    centre: 0.0,
+                    y_bar: &[],
+                    ys_bar: &[],
+                    weight,
+                    weights,
                     class,
                     counts,
                     m,
@@ -407,9 +419,13 @@ where
             )
         };
         let mut rows_of = Multiplied {
-            g: (1.0, &ddot[..dl]),
-            base: (centre, base.y_bar.host(), base.ys_bar.host()),
-            weights: (weight, weights),
+            scale: 1.0,
+            g: &ddot[..dl],
+            centre,
+            y_bar: base.y_bar.host(),
+            ys_bar: base.ys_bar.host(),
+            weight,
+            weights,
             class,
             counts,
             m,

@@ -134,7 +134,7 @@ where
         scratch: scratch.len(),
         host: host.as_ref().map_or(0, HostSlice::len),
     };
-    let x = Extents::checked(class, counts, (floor, rotation), base, &given)?;
+    let x = Extents::checked(class, counts, floor, rotation, base, &given)?;
     let (held, mut rest) = split_at_mut(scratch, x.shifted_len);
     let (mats, mut rest) = split_at_mut(&mut rest, x.mats_len);
     let (mut alg, mut work) = split_at_mut(&mut rest, x.alg_len);
@@ -152,7 +152,7 @@ where
         no_bars,
         info,
     };
-    let (s1, s2) = steps(gpu, blocks, ket, [first, second], &mut sinks)?;
+    let (s1, s2) = steps(gpu, blocks, inputs, bras, [first, second], &mut sinks)?;
     if s1.is_none() && s2.is_none() {
         return Ok(());
     }
@@ -262,7 +262,8 @@ impl Extents {
     fn checked<B: HeldField>(
         class: Class,
         counts: &Counts,
-        (floor, rotation): (f64, Rotation),
+        floor: f64,
+        rotation: Rotation,
         base: &Held<B>,
         given: &Given,
     ) -> Result<Self> {
@@ -551,7 +552,8 @@ pub(super) struct Pass<'r, 'w, 's, 'k, 'b, K, D, B, P, L, H, I, N> {
 fn steps<K, D, P, L, H, I, N>(
     gpu: &GpuResources,
     blocks: &MoBlocks<K>,
-    ket: ((&EnergyInputs<'_>, f64), &[(&EnergyInputs<'_>, f64)]),
+    inputs: &EnergyInputs<'_>,
+    bras: &[(&EnergyInputs<'_>, f64)],
     line: [Tangent<'_, D>; 2],
     sinks: &mut Sinks<'_, '_, P, L, H, I, N>,
 ) -> Result<(Option<f64>, Option<f64>)>
@@ -560,7 +562,6 @@ where
     D: DeviceSlice<f64>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
-    let ((inputs, _), bras) = ket;
     let [first, second] = line;
     let work = &mut sinks.work;
     // A tangent's step, the smallest over the ket's and every bra's.
