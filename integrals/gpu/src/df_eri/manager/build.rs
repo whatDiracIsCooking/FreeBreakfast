@@ -13,7 +13,7 @@ use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 
 use super::EriManager;
 use crate::df_eri::GPU0;
-use crate::df_eri::builder::{gpu_build, gpu_load};
+use crate::df_eri::builder::{Build, Card, Rows, gpu_build, gpu_load};
 use crate::df_eri::dims::EriDims;
 use crate::df_eri::layout::{batches, share};
 
@@ -213,25 +213,34 @@ impl EriManager {
             .collect();
         // Whoever fans out, joins: every GPU's batches are in B, and its
         // streams joined, before this returns.
+        let build = Build {
+            d,
+            basis: bases.0,
+            aux: bases.1,
+            threshold,
+            width,
+            depth,
+            scratch,
+        };
         let built = fan_out(
             work,
             |(((((gpu, streams), st), l), (rows, rows32)), (run, placed))| {
                 let mine = &all[run.clone()];
-                let first = col_of(run.start);
-                gpu_build(
-                    d,
-                    bases,
-                    threshold,
-                    &metric[streams.gpu()],
+                let first_col = col_of(run.start);
+                let card = Card {
                     gpu,
                     streams,
                     st,
+                    metric: &metric[streams.gpu()],
                     l,
-                    scratch,
-                    (width, depth),
-                    mine,
-                    (rows, rows32, first, placed),
-                )
+                };
+                let rows = Rows {
+                    rows,
+                    rows32,
+                    first_col,
+                    placed,
+                };
+                gpu_build(&build, card, mine, rows)
             },
         )?;
         // Every GPU screens every pair alike and factors one metric;
@@ -318,17 +327,14 @@ impl EriManager {
             .zip(self.l.iter_mut())
             .collect();
         let pivots = fan_out(work, |(((gpu, streams), st), l)| {
-            gpu_load(
-                d,
-                basis,
-                &metric[streams.gpu()],
+            let card = Card {
                 gpu,
                 streams,
                 st,
+                metric: &metric[streams.gpu()],
                 l,
-                scratch,
-                depth,
-            )
+            };
+            gpu_load(d, basis, card, scratch, depth)
         })?;
         self.pivots = pivots[GPU0];
         Ok(())

@@ -38,6 +38,56 @@ use super::{CELL_FIELDS, EriDims};
 const TARGET: usize = FB_THREE_CENTER_PACKED_CELL_TARGET as usize;
 use crate::records::{BraRecords, RecordsLayout};
 
+/// What every GPU's part of a build reads: the dimensions, the orbital
+/// and the aux basis, the screen's threshold, the pair batch width, the
+/// ring's depth and the step's scratch.
+pub(crate) struct Build<'a> {
+    pub(crate) d: &'a EriDims,
+    pub(crate) basis: &'a BasisSet,
+    pub(crate) aux: &'a BasisSet,
+    pub(crate) threshold: f64,
+    pub(crate) width: usize,
+    pub(crate) depth: usize,
+    pub(crate) scratch: &'a Lease<'a>,
+}
+
+/// One GPU's side of a build or a load: the GPU, the step's streams on
+/// it, its part of the manager's state, the metric there and the
+/// factor's home `l`.
+pub(crate) struct Card<'a> {
+    pub(crate) gpu: &'a GpuResources,
+    pub(crate) streams: &'a GpuStreams,
+    pub(crate) st: &'a mut GpuState,
+    pub(crate) metric: &'a DeviceBuf<f64>,
+    pub(crate) l: &'a mut DeviceBuf<f64>,
+}
+
+/// A GPU's columns of B's rows, and of the fp32 copy's with it: each
+/// row's slice from column `first_col`, and the rows `placed` on the
+/// device, the GPU's resident ones.
+pub(crate) struct Rows<'a> {
+    pub(crate) rows: Vec<&'a mut [f64]>,
+    pub(crate) rows32: Option<Vec<&'a mut [f32]>>,
+    pub(crate) first_col: usize,
+    pub(crate) placed: Range<usize>,
+}
+
+/// The factor's scratch on the device: the solver's tile, held while the
+/// factorization is enqueued, its `flag` and L's diagonal, `pivots`.
+struct Factored<'l> {
+    _tile: DeviceScratch<'l, f64>,
+    flag: DeviceScratch<'l, i32>,
+    pivots: DeviceScratch<'l, f64>,
+}
+
+/// The pinned spans a build's last reads go through: the gather
+/// weights', the factor's flag's and its pivots'.
+struct HostEnds {
+    weights: Span<f64>,
+    flag: Span<i32>,
+    pivots: Span<f64>,
+}
+
 /// What a GPU's batches read once the records are formed: the aux
 /// records and their shells, each class's pair prefixes and records, and
 /// the shell pairs the screen keeps.
@@ -62,50 +112,33 @@ struct Records<'a> {
 /// screen dropped, of all of them, and their bound
 /// (`BraRecords::dropped_bound`), and the factor's pivots
 /// ([`weights_and_flag`]).
-#[expect(
-    clippy::too_many_arguments,
-    clippy::type_complexity,
-    reason = "a step's inner task, spelled out"
-)]
 pub(crate) fn gpu_build(
-    d: &EriDims,
-    (basis, aux): (&BasisSet, &BasisSet),
-    threshold: f64,
-    metric: &DeviceBuf<f64>,
-    gpu: &GpuResources,
-    streams: &GpuStreams,
-    st: &mut GpuState,
-    l: &mut DeviceBuf<f64>,
-    scratch: &Lease<'_>,
-    (width, depth): (usize, usize),
+    build: &Build<'_>,
+    mut card: Card<'_>,
     mine: &[Batch],
-    rows: (
-        Vec<&mut [f64]>,
-        Option<Vec<&mut [f32]>>,
-        usize,
-        Range<usize>,
-    ),
+    rows: Rows<'_>,
 ) -> Result<((usize, f64), (f64, f64))> {
+    let &Build {
+        d,
+        basis,
+        width,
+        depth,
+        scratch,
+        ..
+    } = build;
+    let streams = card.streams;
     let g = streams.gpu();
     let mut sl = scratch_layout(d);
     // The build's staging, after the rest of the scratch, as
     // `EriManager::new` declared it.
-    let staging = staging_layout(&mut sl, d, (width, depth), rows.1.is_some());
+    let staging = staging_layout(&mut sl, d, (width, depth), rows.rows32.is_some());
     let streams = &streams.streams()[..depth];
     let s0 = streams[0].stream();
-    fork_streams(gpu, st, depth);
+    fork_streams(card.gpu, card.st, depth);
 
     // The records the batches read, and the screen's verdict on each
     // shell pair, formed on the first stream.
-    let records = Records::form(
-        d,
-        (basis, aux),
-        threshold,
-        s0,
-        scratch,
-        g,
-        ((sl.aux, sl.h_aux), sl.records),
-    )?;
+    let records = Records::form(build, s0, g, sl.aux, sl.h_aux, sl.records)?;
     let dropped = (
         records.bra.kept.iter().filter(|&&k| !k).count(),
         records.bra.dropped_bound,
@@ -117,7 +150,7 @@ pub(crate) fn gpu_build(
 
     // The metric's factor, on the GPU's stream before the loop: it
     // overlaps the first batch's kernels.
-    let factored = factor(d, metric, gpu, l, scratch, g, (sl.tile, sl.flag, sl.pivots))?;
+    let factored = factor(d, &mut card, scratch, sl.tile, sl.flag, sl.pivots)?;
 
     // The pair batches, through the ring.
     let staging = staging
@@ -127,26 +160,13 @@ pub(crate) fn gpu_build(
             (scratch.device(g, wide), cast)
         })
         .collect();
-    ring(
-        &records,
-        (gpu, l),
-        streams,
-        st,
-        (width, staging),
-        mine,
-        rows,
-    )?;
-    let host = (sl.h_weights, sl.h_flag, sl.h_pivots);
-    let pivots = weights_and_flag(
-        d,
-        basis,
-        gpu,
-        st,
-        scratch,
-        (g, depth),
-        host,
-        (&factored.1, &factored.2),
-    )?;
+    ring(&records, &mut card, streams, width, staging, mine, rows)?;
+    let host = HostEnds {
+        weights: sl.h_weights,
+        flag: sl.h_flag,
+        pivots: sl.h_pivots,
+    };
+    let pivots = weights_and_flag(d, basis, &mut card, scratch, depth, host, &factored)?;
     Ok((dropped, pivots))
 }
 
@@ -155,35 +175,22 @@ pub(crate) fn gpu_build(
 /// on its first build or load; the metric's factor into `l`; the gather
 /// weights a J/K call reads; the factor's flag; its pivots
 /// ([`weights_and_flag`]), returned.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a step's inner task, spelled out"
-)]
 pub(crate) fn gpu_load(
     d: &EriDims,
     basis: &BasisSet,
-    metric: &DeviceBuf<f64>,
-    gpu: &GpuResources,
-    streams: &GpuStreams,
-    st: &mut GpuState,
-    l: &mut DeviceBuf<f64>,
+    mut card: Card<'_>,
     scratch: &Lease<'_>,
     depth: usize,
 ) -> Result<(f64, f64)> {
-    let (g, sl) = (streams.gpu(), scratch_layout(d));
-    fork_streams(gpu, st, depth);
-    let factored = factor(d, metric, gpu, l, scratch, g, (sl.tile, sl.flag, sl.pivots))?;
-    let host = (sl.h_weights, sl.h_flag, sl.h_pivots);
-    weights_and_flag(
-        d,
-        basis,
-        gpu,
-        st,
-        scratch,
-        (g, depth),
-        host,
-        (&factored.1, &factored.2),
-    )
+    let sl = scratch_layout(d);
+    fork_streams(card.gpu, card.st, depth);
+    let factored = factor(d, &mut card, scratch, sl.tile, sl.flag, sl.pivots)?;
+    let host = HostEnds {
+        weights: sl.h_weights,
+        flag: sl.h_flag,
+        pivots: sl.h_pivots,
+    };
+    weights_and_flag(d, basis, &mut card, scratch, depth, host, &factored)
 }
 
 /// The manager's own streams on the GPU, `depth` of them, made on its
@@ -195,25 +202,21 @@ fn fork_streams(gpu: &GpuResources, st: &mut GpuState, depth: usize) {
     }
 }
 
-/// The metric's factor, `L L^T = metric`, into `l` on the GPU's stream,
-/// in the step's scratch, `(tile, flag, pivots)` its spans, then L's
-/// diagonal gathered into the pivots' span: a 2-D copy of the 1 × `n_aux`
-/// matrix at leading dimension `n_aux + 1` that starts at `L[0][0]`,
-/// which is L's diagonal. Returns the three, the flag and the diagonal
-/// for [`weights_and_flag`] to read.
+/// The metric's factor, `L L^T = metric`, into the card's `l` on the
+/// GPU's stream, in the step's scratch, `tile`, `flag` and `pivots` its
+/// spans, then L's diagonal gathered into the pivots' span: a 2-D copy of
+/// the 1 × `n_aux` matrix at leading dimension `n_aux + 1` that starts at
+/// `L[0][0]`, which is L's diagonal. Returns the three, the flag and the
+/// diagonal for [`weights_and_flag`] to read.
 fn factor<'l>(
     d: &EriDims,
-    metric: &DeviceBuf<f64>,
-    gpu: &GpuResources,
-    l: &mut DeviceBuf<f64>,
+    card: &mut Card<'_>,
     scratch: &'l Lease<'_>,
-    g: usize,
-    (tile, flag, pivots): (Span<f64>, Span<i32>, Span<f64>),
-) -> Result<(
-    DeviceScratch<'l, f64>,
-    DeviceScratch<'l, i32>,
-    DeviceScratch<'l, f64>,
-)> {
+    tile: Span<f64>,
+    flag: Span<i32>,
+    pivots: Span<f64>,
+) -> Result<Factored<'l>> {
+    let (gpu, metric, l, g) = (card.gpu, card.metric, &mut *card.l, card.streams.gpu());
     let mut tile = scratch.device(g, tile);
     let mut flag = scratch.device(g, flag);
     let mut pivots = scratch.device(g, pivots);
@@ -225,30 +228,32 @@ fn factor<'l>(
         blas_extent("d.n_aux", d.n_aux)? + 1,
     );
     gpu.stream().copy_2d(&mut pivots, 1, l, ld, 1, q)?;
-    Ok((tile, flag, pivots))
+    Ok(Factored {
+        _tile: tile,
+        flag,
+        pivots,
+    })
 }
 
 /// The gather weights a J/K call reads, written once into the ERI
-/// buffer, then the factor's flag and diagonal, `(flag, pivots)`, read on
-/// the host after the GPU's last enqueue, each through its pinned span of
-/// `(h_weights, h_flag, h_pivots)`: a metric that is not positive
-/// definite is `Numerical`, naming the GPU `g` and the leading minor.
-/// Returns the least and the greatest pivot `L_ii²`
+/// buffer, then `factored`'s flag and diagonal, read on the host after
+/// the GPU's last enqueue, each through its pinned span of `host`: a
+/// metric that is not positive definite is `Numerical`, naming the card's
+/// GPU and the leading minor. Returns the least and the greatest pivot
+/// `L_ii²`
 /// ([`EriManager::metric_pivots`](super::EriManager::metric_pivots)).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a step's inner task, spelled out"
-)]
 fn weights_and_flag(
     d: &EriDims,
     basis: &BasisSet,
-    gpu: &GpuResources,
-    st: &mut GpuState,
+    card: &mut Card<'_>,
     scratch: &Lease<'_>,
-    (g, depth): (usize, usize),
-    (h_weights, h_flag, h_pivots): (Span<f64>, Span<i32>, Span<f64>),
-    (flag, pivots): (&DeviceScratch<'_, i32>, &DeviceScratch<'_, f64>),
+    depth: usize,
+    host: HostEnds,
+    factored: &Factored<'_>,
 ) -> Result<(f64, f64)> {
+    let (gpu, st, g) = (card.gpu, &mut *card.st, card.streams.gpu());
+    let (h_weights, h_flag, h_pivots) = (host.weights, host.flag, host.pivots);
+    let (flag, pivots) = (&factored.flag, &factored.pivots);
     // The gather weights a J/K call reads, written once: 1 on a diagonal
     // pair's column, 2 on any other.
     // The weights are the pass layout's first region, at any density
@@ -296,7 +301,8 @@ pub(super) fn upload_aux<'a>(
     d: &EriDims,
     aux: &BasisSet,
     s0: &Stream,
-    (mut aux_dev, mut h_aux): (DeviceScratch<'a, f64>, PinnedScratch<'_, f64>),
+    mut aux_dev: DeviceScratch<'a, f64>,
+    mut h_aux: PinnedScratch<'_, f64>,
 ) -> Result<(DeviceScratch<'a, f64>, Vec<i32>, Vec<i32>, Vec<Vec<usize>>)> {
     let n_aux_rec = d.n_aux_prim;
     let mut aux_rec = Vec::new();
@@ -328,16 +334,23 @@ impl<'a> Records<'a> {
     /// The aux records, built in pinned scratch and uploaded on `s0`;
     /// then the bra records and their screen, `BraRecords::form`.
     fn form(
-        d: &'a EriDims,
-        (basis, aux): (&BasisSet, &BasisSet),
-        threshold: f64,
+        build: &Build<'a>,
         s0: &Stream,
-        scratch: &'a Lease<'_>,
         g: usize,
-        ((aux_span, h_aux_span), sl): ((Span<f64>, Span<f64>), RecordsLayout),
+        aux_span: Span<f64>,
+        h_aux_span: Span<f64>,
+        sl: RecordsLayout,
     ) -> Result<Self> {
+        let &Build {
+            d,
+            basis,
+            aux,
+            threshold,
+            scratch,
+            ..
+        } = build;
         let (aux_dev, h_aux) = (scratch.device(g, aux_span), scratch.pinned(g, h_aux_span));
-        let (aux_dev, aux_rec, aux_sph, aux_of_l) = upload_aux(d, aux, s0, (aux_dev, h_aux))?;
+        let (aux_dev, aux_rec, aux_sph, aux_of_l) = upload_aux(d, aux, s0, aux_dev, h_aux)?;
         let bra = BraRecords::form(
             basis,
             (d.n_shell, d.n_prim),
@@ -379,27 +392,25 @@ type Staging<'l> = (
 /// them and landed in the copy's rows, and the resident rows are cast
 /// once, after the last batch.
 #[expect(
-    clippy::type_complexity,
-    reason = "the fp32 copy's rows, spelled out beside B's"
-)]
-#[expect(
     clippy::too_many_lines,
     reason = "one ring's life: its staging, its launches and its last cast share the buffers and streams"
 )]
 fn ring<'l>(
     records: &Records<'_>,
-    (gpu, l): (&GpuResources, &DeviceBuf<f64>),
+    card: &mut Card<'_>,
     streams: &[ForkStream],
-    st: &mut GpuState,
-    (width, staging): (usize, Vec<Staging<'l>>),
+    width: usize,
+    staging: Vec<Staging<'l>>,
     mine: &[Batch],
-    (mut rows, mut rows32, first_col, placed): (
-        Vec<&mut [f64]>,
-        Option<Vec<&mut [f32]>>,
-        usize,
-        Range<usize>,
-    ),
+    rows: Rows<'_>,
 ) -> Result<()> {
+    let (gpu, l, st) = (card.gpu, &*card.l, &mut *card.st);
+    let Rows {
+        mut rows,
+        mut rows32,
+        first_col,
+        placed,
+    } = rows;
     let (d, depth) = (records.d, streams.len());
     let (q, n_col) = (d.n_aux, d.n_col);
     // The ring at this width, each launch's sub-cells in runs of as many as
@@ -517,7 +528,10 @@ fn ring<'l>(
             let stream = fork.stream();
             let cols = batch.cols(d);
             let (cells, tensor) = &mut buffer_dev[s];
-            let h_cells = (&ring.p, &ring.buffers[s].h_cells[..]);
+            let h_cells = HostCells {
+                regions: &ring.p,
+                at: &ring.buffers[s].h_cells[..],
+            };
             let (wide, narrow) = &mut staged[s];
             // A dependent's negative control alone (feature
             // `test-support`) drops the event before the fit and enqueues
@@ -531,9 +545,22 @@ fn ring<'l>(
             // The resident rows span every column of B: the batch's place
             // among them is its own column.
             if dropped {
-                let place = (&mut *resident, placed.clone(), batch.first_col, n_col);
-                let staging = (&mut *wide, narrow.as_mut());
-                fit((gpu, l), fork, tensor, place, staging, (q, cols), false)?;
+                let place = Place {
+                    resident: &mut *resident,
+                    placed: placed.clone(),
+                    at: batch.first_col,
+                    n_col,
+                };
+                let staging = Staged {
+                    wide: &mut *wide,
+                    narrow: narrow.as_mut(),
+                };
+                let fitted = BatchTensor {
+                    tensor: &mut *tensor,
+                    q,
+                    cols,
+                };
+                fit(gpu, l, fork, fitted, place, staging, false)?;
             }
             let uploads = launch(
                 records,
@@ -541,12 +568,26 @@ fn ring<'l>(
                 stream,
                 &mut st.pinned,
                 h_cells,
-                (cells, tensor),
+                cells,
+                tensor,
             )?;
             if !dropped {
-                let place = (&mut *resident, placed.clone(), batch.first_col, n_col);
-                let staging = (&mut *wide, narrow.as_mut());
-                fit((gpu, l), fork, tensor, place, staging, (q, cols), true)?;
+                let place = Place {
+                    resident: &mut *resident,
+                    placed: placed.clone(),
+                    at: batch.first_col,
+                    n_col,
+                };
+                let staging = Staged {
+                    wide: &mut *wide,
+                    narrow: narrow.as_mut(),
+                };
+                let fitted = BatchTensor {
+                    tensor: &mut *tensor,
+                    q,
+                    cols,
+                };
+                fit(gpu, l, fork, fitted, place, staging, true)?;
             }
             // The streamed rows' download, and the fp32 copy's behind it on
             // the same stream; none with every row resident.
@@ -591,6 +632,38 @@ fn ring<'l>(
     Ok(())
 }
 
+/// A ring buffer's pinned cells: the staging's regions and, per aux
+/// momentum, the index `at` of its cells' region among them.
+struct HostCells<'a> {
+    regions: &'a Regions,
+    at: &'a [usize],
+}
+
+/// A batch's tensor in its ring buffer: `q` rows of `cols` columns, aux
+/// fastest.
+struct BatchTensor<'a> {
+    tensor: &'a mut DeviceTenant<f64>,
+    q: usize,
+    cols: usize,
+}
+
+/// Where a fitted batch's resident rows go: the rows `placed` into
+/// `resident`, the GPU's resident rows at `n_col` a row, at the batch's
+/// column `at`.
+struct Place<'a> {
+    resident: &'a mut DeviceBuf<f64>,
+    placed: Range<usize>,
+    at: usize,
+    n_col: usize,
+}
+
+/// A ring buffer's staging for a fitted batch's streamed rows: `wide`,
+/// and `narrow`, the fp32 copy's, when it is kept.
+struct Staged<'a, 'l> {
+    wide: &'a mut DeviceScratch<'l, f64>,
+    narrow: Option<&'a mut DeviceScratch<'l, f32>>,
+}
+
 /// One batch's cells and kernels, on its ring buffer's `stream`: the
 /// batch zeroed, then the batch's pairs the screen keeps crossed with every
 /// aux shell of one momentum, one launch per momentum from the highest,
@@ -608,9 +681,14 @@ fn launch<'s>(
     batch: &Batch,
     stream: &'s Stream,
     pinned: &mut PinnedBuf<u8>,
-    (regions, h_cells): (&Regions, &[usize]),
-    (cells, tensor): (&mut DeviceTenant<i32>, &mut DeviceTenant<f64>),
+    h_cells: HostCells<'_>,
+    cells: &mut DeviceTenant<i32>,
+    tensor: &mut DeviceTenant<f64>,
 ) -> Result<Vec<Pending<'s, PinnedTenant<i32>>>> {
+    let HostCells {
+        regions,
+        at: h_cells,
+    } = h_cells;
     let d = records.d;
     let q = d.n_aux;
     let class = &d.classes[batch.class];
@@ -713,17 +791,22 @@ fn launch<'s>(
 /// buffer is forked from the GPU's stream behind them, so its download
 /// comes after.
 fn fit(
-    (gpu, l): (&GpuResources, &DeviceBuf<f64>),
+    gpu: &GpuResources,
+    l: &DeviceBuf<f64>,
     fork: &ForkStream,
-    tensor: &mut DeviceTenant<f64>,
-    (resident, placed, at, n_col): (&mut DeviceBuf<f64>, Range<usize>, usize, usize),
-    (wide, narrow): (
-        &mut DeviceScratch<'_, f64>,
-        Option<&mut DeviceScratch<'_, f32>>,
-    ),
-    (q, cols): (usize, usize),
+    fitted: BatchTensor<'_>,
+    place: Place<'_>,
+    staging: Staged<'_, '_>,
     join: bool,
 ) -> Result<()> {
+    let BatchTensor { tensor, q, cols } = fitted;
+    let Place {
+        resident,
+        placed,
+        at,
+        n_col,
+    } = place;
+    let Staged { wide, narrow } = staging;
     if join {
         fork.record_join()?;
         fork.join_into(gpu.stream())?;

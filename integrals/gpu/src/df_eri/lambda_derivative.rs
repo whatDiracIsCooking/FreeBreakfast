@@ -347,7 +347,8 @@ impl EriManager {
             d,
             aux,
             gpu.stream(),
-            (scratch.device(GPU0, sl.aux), scratch.pinned(GPU0, sl.h_aux)),
+            scratch.device(GPU0, sl.aux),
+            scratch.pinned(GPU0, sl.h_aux),
         )?;
         let bra = BraRecords::form(
             basis,
