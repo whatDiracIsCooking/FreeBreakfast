@@ -25,6 +25,7 @@ use super::qd_body::{QD_WHO, add_onto, fold, keep_pair};
 use crate::nevpt2::adjoint::{Built, Field, Field as F, Functional, Shape, read, tile_of, whole};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdBuilt, off_diagonal, own_len, traces_adjoint};
 use crate::nevpt2::sc_adjoint::{EnergyBars, transition_len};
+use crate::nevpt2::tangent::QdOutputs;
 
 /// What a QD sweep reads: the functional, the roots at their weights, one
 /// direction's ċ and ẇ, the arrays' value, tangent and Ē, and Ē's own and
@@ -53,6 +54,106 @@ pub(super) struct QdPoint<'r, V> {
     pub(super) fixed_own: Part<'r, f64>,
     /// Ē's pair bars, folded.
     pub(super) fixed_pairs: Part<'r, f64>,
+}
+
+/// What a QD entry reads over every direction, a [`QdPoint`] before it is
+/// sliced: the functional, the roots at their weights, the integrals, and
+/// every direction's ḣ, Ḃ, ċ, ẇ and polarization steps.
+pub(super) struct QdWhole<'r, V> {
+    pub(super) f: &'r Functional,
+    pub(super) weights: &'r [f64],
+    /// h and B at the point.
+    pub(super) integrals: (Part<'r, f64>, Part<'r, f64>),
+    pub(super) strings: (&'r DeviceStringSet<'r>, &'r DeviceStringSet<'r>),
+    /// The roots, stacked.
+    pub(super) vectors: &'r V,
+    /// Every direction's ḣ.
+    pub(super) h_dot: Part<'r, f64>,
+    /// Every direction's Ḃ.
+    pub(super) b_dot: Part<'r, f64>,
+    /// Every direction's ċ, every root's, stacked.
+    pub(super) c_dot: Part<'r, f64>,
+    /// Every direction's ẇ, none at fixed weights.
+    pub(super) w_dot: Option<&'r [f64]>,
+    /// Each root's polarization step, direction after direction.
+    pub(super) steps: &'r [Option<f64>],
+}
+
+impl<V: DeviceSlice<f64>> QdWhole<'_, V> {
+    /// Direction `k`'s [`QdPoint`] over the point's `folded` and Ē's pair
+    /// bars `fixed_pairs`.
+    pub(super) fn direction<'p>(
+        &'p self,
+        k: usize,
+        folded: &'p QdFolded<'_>,
+        fixed_pairs: Part<'p, f64>,
+    ) -> QdPoint<'p, V> {
+        let (n, ny) = (self.weights.len(), self.vectors.len());
+        QdPoint {
+            f: self.f,
+            weights: self.weights,
+            w_dot: self.w_dot.map(|w| &w[k * n..(k + 1) * n]),
+            gamma_bar: folded.gamma_bar,
+            gammas: &folded.gammas,
+            strings: self.strings,
+            vectors: self.vectors,
+            c_dot: part(&self.c_dot, k * ny, ny),
+            steps: &self.steps[k * n..(k + 1) * n],
+            x: &folded.x.qd,
+            dot: &folded.dots[k].qd,
+            fixed: &folded.fixed,
+            fixed_own: folded.fixed_own,
+            fixed_pairs,
+        }
+    }
+}
+
+/// What every direction's sweep reads at the point beside a [`QdWhole`]:
+/// γ̄_SA, each root's γ_r, the builders' value and every direction's
+/// tangent, and Ē's shared and own bars.
+pub(super) struct QdFolded<'r> {
+    /// γ̄_SA at the point.
+    pub(super) gamma_bar: &'r [f64],
+    /// Each root's γ_r at the point.
+    pub(super) gammas: Vec<Vec<f64>>,
+    pub(super) x: QdOutputs<'r>,
+    /// A direction's tangent each.
+    pub(super) dots: Vec<QdOutputs<'r>>,
+    /// Ē's shared bars.
+    pub(super) fixed: Built<'r>,
+    /// Ē's bars of each root's own RDMs.
+    pub(super) fixed_own: Part<'r, f64>,
+}
+
+/// The three runs of an adjoint or of a product, each of its own type: h̄,
+/// Λ and every root's ȳ, or every direction's ḣ̄, Λ̇ and ẏ.
+pub(super) struct QdTriple<'r, A, B, C> {
+    pub(super) h: &'r mut A,
+    pub(super) lambda: &'r mut B,
+    pub(super) y: &'r mut C,
+}
+
+impl<'r, A, B, C> From<(&'r mut A, &'r mut B, &'r mut C)> for QdTriple<'r, A, B, C> {
+    fn from((h, lambda, y): (&'r mut A, &'r mut B, &'r mut C)) -> Self {
+        Self { h, lambda, y }
+    }
+}
+
+impl<A, B, C> QdTriple<'_, A, B, C>
+where
+    A: DeviceSliceMut<f64>,
+    B: DeviceSliceMut<f64>,
+    C: DeviceSliceMut<f64>,
+{
+    /// Direction `k`'s runs of a product, `lens` doubles a direction each.
+    pub(super) fn direction(&mut self, k: usize, lens: [usize; 3]) -> [PartMut<'_, f64>; 3] {
+        let [h, lambda, y] = lens;
+        [
+            part_mut(self.h, k * h, h),
+            part_mut(self.lambda, k * lambda, lambda),
+            part_mut(self.y, k * y, y),
+        ]
+    }
 }
 
 /// A QD sweep's room beside Ė's bars: the pairs' Ė, the held spares, the
