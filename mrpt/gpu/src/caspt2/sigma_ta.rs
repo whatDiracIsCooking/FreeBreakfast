@@ -71,7 +71,7 @@
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::le;
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, split_at_mut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, PartMut, split_at_mut};
 use fb_recipes::einsum::{Block, contract, most_bytes, permute};
 
 use super::{FockBlock, Inputs, Space};
@@ -141,7 +141,7 @@ fn shapes(pair: TaPair, c: &Counts) -> [(usize, usize); 2] {
 
 /// The doubles of `y` and of `σ` `toward` a class: the from-class's
 /// tuples × modes and the to-class's.
-fn lens(pair: TaPair, c: &Counts, toward: Toward, (m_lo, m_up): (usize, usize)) -> (usize, usize) {
+fn lens(pair: TaPair, c: &Counts, toward: Toward, m_lo: usize, m_up: usize) -> (usize, usize) {
     let [(t_lo, _), (t_up, _)] = shapes(pair, c);
     let (lo, up) = (t_lo * m_lo, t_up * m_up);
     match toward {
@@ -401,8 +401,8 @@ pub fn sigma_ta_scratch(
     "each basis holds its d × m"
 )]
 #[debug_requires(
-    le!(lens(pair, &inputs.space.counts, toward, (lower.1, upper.1)).0, y.len())
-        && le!(lens(pair, &inputs.space.counts, toward, (lower.1, upper.1)).1, sigma.len()),
+    le!(lens(pair, &inputs.space.counts, toward, lower.1, upper.1).0, y.len())
+        && le!(lens(pair, &inputs.space.counts, toward, lower.1, upper.1).1, sigma.len()),
     "y holds the from-class's tuples × modes, σ the to-class's"
 )]
 #[debug_requires(
@@ -414,10 +414,6 @@ pub fn sigma_ta_scratch(
     reason = "the pair, its way, the metric, two bases, the amplitudes, σ and the scratch"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one coupling's blocks laid once, then one arm a class pair over them"
-)]
 pub fn sigma_ta(
     gpu: &GpuResources,
     inputs: &Inputs<'_>,
@@ -442,224 +438,313 @@ pub fn sigma_ta(
     if t_lo * d_lo * t_up * d_up == 0 {
         return Ok(());
     }
-    let (m_lo, m_up) = (lower.1, upper.1);
     let paired_len = if lower_paired(pair, &c).is_some() {
         t_lo * d_lo
     } else {
         0
     };
-    let (mut x, mut rest) = split_at_mut(scratch, t_up * d_up);
-    let (mut z, mut rest) = split_at_mut(&mut rest, t_lo * d_lo);
-    let (mut w, mut rest) = split_at_mut(&mut rest, t_lo * d_lo);
-    let (mut v, mut rest) = split_at_mut(&mut rest, paired_len);
-    let (mut g, mut work) = split_at_mut(&mut rest, delta_len(pair, &c));
-    let f = inputs.space.block(FockBlock::ActiveVirtual);
-    let (raw, steps, count) = swaps(pair, &c);
-    let steps = &steps[..count];
-    let (n, nv) = (c.act, c.virt);
-    let (gb, gamma) = (Block::whole(&[nv, n]), Block::whole(&[n; 4]));
-    let xb = Block::whole(&[t_up, d_up]);
-    let zb = Block::whole(&[t_lo, d_lo]);
-    let s = Block::whole(&[d_lo, d_lo]);
+    let (x, mut rest) = split_at_mut(scratch, t_up * d_up);
+    let (z, mut rest) = split_at_mut(&mut rest, t_lo * d_lo);
+    let (w, mut rest) = split_at_mut(&mut rest, t_lo * d_lo);
+    let (v, mut rest) = split_at_mut(&mut rest, paired_len);
+    let (g, work) = split_at_mut(&mut rest, delta_len(pair, &c));
+    let laid = Laid::of(pair, &inputs.space);
+    let of = Coupling {
+        inputs,
+        metric,
+        lower: lower.0,
+        m_lo: lower.1,
+        upper: upper.0,
+        m_up: upper.1,
+    };
+    let mut held = Raw {
+        x,
+        z,
+        w,
+        v,
+        g,
+        work,
+    };
     match toward {
-        Toward::Lower => {
-            // x = U_up y over the upper's raw labels, z = M x, w = S z
-            // less the δ terms, σ += U_loᵀ w.
-            let ub = Block::whole(&[m_up, d_up]);
-            let yb = Block::whole(&[t_up, m_up]);
+        Toward::Lower => onto_lower(gpu, &of, &laid, y, sigma, &mut held),
+        Toward::Upper => onto_upper(gpu, &of, &laid, y, sigma, &mut held),
+    }
+}
+
+/// What one coupling reads beside the amplitudes: the state, the lower
+/// class's metric, and each class's basis with its modes.
+struct Coupling<'a, 'i, M, L, U> {
+    inputs: &'a Inputs<'i>,
+    /// The lower class's S, `d × d` row-major.
+    metric: &'a M,
+    /// The lower class's U, `d × m` column-major.
+    lower: &'a L,
+    m_lo: usize,
+    /// The upper class's U, `d × m` column-major.
+    upper: &'a U,
+    m_up: usize,
+}
+
+/// One coupling's blocks, laid once for both ways.
+struct Laid {
+    pair: TaPair,
+    counts: Counts,
+    /// f_ta within the Fock.
+    f: Block,
+    /// The lower class's raw labels, tuples then PC's basis.
+    raw: Block,
+    /// The pair's label swaps, [`Laid::steps`]' the first `count`.
+    swaps: [Swap; 2],
+    count: usize,
+    /// The δ terms' g, `n_virt × n_act`.
+    gb: Block,
+    /// dm2, `n_act⁴`.
+    gamma: Block,
+    /// The upper class's raw amplitudes, tuples × d.
+    xb: Block,
+    /// The lower class's raw amplitudes, tuples × d.
+    zb: Block,
+    /// The lower class's metric, `d × d`.
+    s: Block,
+}
+
+impl Laid {
+    /// The blocks of `pair` over `space`.
+    fn of(pair: TaPair, space: &Space) -> Self {
+        let c = &space.counts;
+        let [(t_lo, d_lo), (t_up, d_up)] = shapes(pair, c);
+        let f = space.block(FockBlock::ActiveVirtual);
+        let (raw, swaps, count) = swaps(pair, c);
+        let (n, nv) = (c.act, c.virt);
+        let (gb, gamma) = (Block::whole(&[nv, n]), Block::whole(&[n; 4]));
+        Self {
+            pair,
+            counts: *c,
+            f,
+            raw,
+            swaps,
+            count,
+            gb,
+            gamma,
+            xb: Block::whole(&[t_up, d_up]),
+            zb: Block::whole(&[t_lo, d_lo]),
+            s: Block::whole(&[d_lo, d_lo]),
+        }
+    }
+
+    /// The pair's label swaps.
+    fn steps(&self) -> &[Swap] {
+        &self.swaps[..self.count]
+    }
+}
+
+/// The scratch's tenants: the upper class's raw amplitudes `x`, the
+/// lower's `z`, its covariant `w`, a paired lower class's sum `v`, the δ
+/// terms' `g`, and the contractions' `work`.
+struct Raw<'a> {
+    x: PartMut<'a, f64>,
+    z: PartMut<'a, f64>,
+    w: PartMut<'a, f64>,
+    v: PartMut<'a, f64>,
+    g: PartMut<'a, f64>,
+    work: PartMut<'a, f64>,
+}
+
+/// σ of the lower class from the upper's amplitudes `y`: x = U_up y over
+/// the upper's raw labels, z = M x, w = S z less the δ terms, σ += U_loᵀ w.
+#[track_caller]
+fn onto_lower(
+    gpu: &GpuResources,
+    of: &Coupling<'_, '_, impl DeviceSlice<f64>, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+    laid: &Laid,
+    y: &impl DeviceSlice<f64>,
+    sigma: &mut impl DeviceSliceMut<f64>,
+    held: &mut Raw<'_>,
+) -> Result<()> {
+    let [(t_lo, d_lo), (t_up, d_up)] = shapes(laid.pair, &laid.counts);
+    let ub = Block::whole(&[of.m_up, d_up]);
+    let yb = Block::whole(&[t_up, of.m_up]);
+    contract(
+        gpu,
+        1.0,
+        "tk,ka->ta",
+        (y, &yb),
+        (of.upper, &ub),
+        0.0,
+        (&mut held.x, &laid.xb),
+        &mut held.work,
+    )?;
+    gpu.stream().zero(&mut held.z)?;
+    for swap in laid.steps() {
+        contract(
+            gpu,
+            1.0,
+            swap.down,
+            (&of.inputs.fock, &laid.f),
+            (&held.x, &swap.upper),
+            1.0,
+            (&mut held.z, &swap.lower),
+            &mut held.work,
+        )?;
+    }
+    held.covariant(gpu, laid, of.metric)?;
+    if laid.pair == TaPair::SrSrs {
+        for (k, spec) in DELTA_G.into_iter().enumerate() {
+            let beta = if k == 0 { 0.0 } else { 1.0 };
             contract(
                 gpu,
                 1.0,
-                "tk,ka->ta",
-                (y, &yb),
-                (upper.0, &ub),
-                0.0,
-                (&mut x, &xb),
-                &mut work,
-            )?;
-            gpu.stream().zero(&mut z)?;
-            for swap in steps {
-                contract(
-                    gpu,
-                    1.0,
-                    swap.down,
-                    (&inputs.fock, &f),
-                    (&x, &swap.upper),
-                    1.0,
-                    (&mut z, &swap.lower),
-                    &mut work,
-                )?;
-            }
-            covariant(
-                gpu,
-                pair,
-                &c,
-                (metric, &s),
-                &z,
-                (&mut w, &zb),
-                &mut v,
-                &mut work,
-            )?;
-            if pair == TaPair::SrSrs {
-                for (k, spec) in DELTA_G.into_iter().enumerate() {
-                    let beta = if k == 0 { 0.0 } else { 1.0 };
-                    contract(
-                        gpu,
-                        1.0,
-                        spec,
-                        (&inputs.fock, &f),
-                        (&x, &steps[0].upper),
-                        beta,
-                        (&mut g, &gb),
-                        &mut work,
-                    )?;
-                }
-                contract(
-                    gpu,
-                    -1.0,
-                    DELTA_GAMMA,
-                    (&inputs.dm2, &gamma),
-                    (&g, &gb),
-                    1.0,
-                    (&mut w, &raw),
-                    &mut work,
-                )?;
-            }
-            let ub = Block::whole(&[m_lo, d_lo]);
-            contract(
-                gpu,
-                1.0,
-                "ka,ta->tk",
-                (lower.0, &ub),
-                (&w, &zb),
-                1.0,
-                (sigma, &Block::whole(&[t_lo, m_lo])),
-                &mut work,
+                spec,
+                (&of.inputs.fock, &laid.f),
+                (&held.x, &laid.steps()[0].upper),
+                beta,
+                (&mut held.g, &laid.gb),
+                &mut held.work,
             )?;
         }
-        Toward::Upper => {
-            // z = U_lo y over the lower's raw labels, w = S z, x = Mᵀ w
-            // less the δ terms, σ += U_upᵀ x.
-            let (yb, ub) = (Block::whole(&[t_lo, m_lo]), Block::whole(&[m_lo, d_lo]));
+        contract(
+            gpu,
+            -1.0,
+            DELTA_GAMMA,
+            (&of.inputs.dm2, &laid.gamma),
+            (&held.g, &laid.gb),
+            1.0,
+            (&mut held.w, &laid.raw),
+            &mut held.work,
+        )?;
+    }
+    let ub = Block::whole(&[of.m_lo, d_lo]);
+    contract(
+        gpu,
+        1.0,
+        "ka,ta->tk",
+        (of.lower, &ub),
+        (&held.w, &laid.zb),
+        1.0,
+        (sigma, &Block::whole(&[t_lo, of.m_lo])),
+        &mut held.work,
+    )
+}
+
+/// σ of the upper class from the lower's amplitudes `y`: z = U_lo y over
+/// the lower's raw labels, w = S z, x = Mᵀ w less the δ terms, σ += U_upᵀ x.
+#[track_caller]
+fn onto_upper(
+    gpu: &GpuResources,
+    of: &Coupling<'_, '_, impl DeviceSlice<f64>, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+    laid: &Laid,
+    y: &impl DeviceSlice<f64>,
+    sigma: &mut impl DeviceSliceMut<f64>,
+    held: &mut Raw<'_>,
+) -> Result<()> {
+    let [(t_lo, d_lo), (t_up, d_up)] = shapes(laid.pair, &laid.counts);
+    let (n, nv) = (laid.counts.act, laid.counts.virt);
+    let (yb, ub) = (
+        Block::whole(&[t_lo, of.m_lo]),
+        Block::whole(&[of.m_lo, d_lo]),
+    );
+    contract(
+        gpu,
+        1.0,
+        "tk,ka->ta",
+        (y, &yb),
+        (of.lower, &ub),
+        0.0,
+        (&mut held.z, &laid.zb),
+        &mut held.work,
+    )?;
+    held.covariant(gpu, laid, of.metric)?;
+    gpu.stream().zero(&mut held.x)?;
+    for swap in laid.steps() {
+        contract(
+            gpu,
+            1.0,
+            swap.up,
+            (&of.inputs.fock, &laid.f),
+            (&held.w, &swap.lower),
+            1.0,
+            (&mut held.x, &swap.upper),
+            &mut held.work,
+        )?;
+    }
+    if laid.pair == TaPair::SrSrs {
+        contract(
+            gpu,
+            1.0,
+            DELTA_H,
+            (&of.inputs.dm2, &laid.gamma),
+            (&held.z, &laid.raw),
+            0.0,
+            (&mut held.g, &laid.gb),
+            &mut held.work,
+        )?;
+        for spec in DELTA_UP {
             contract(
                 gpu,
+                -1.0,
+                spec,
+                (&of.inputs.fock, &laid.f),
+                (&held.g, &laid.gb),
                 1.0,
-                "tk,ka->ta",
-                (y, &yb),
-                (lower.0, &ub),
-                0.0,
-                (&mut z, &zb),
-                &mut work,
-            )?;
-            covariant(
-                gpu,
-                pair,
-                &c,
-                (metric, &s),
-                &z,
-                (&mut w, &zb),
-                &mut v,
-                &mut work,
-            )?;
-            gpu.stream().zero(&mut x)?;
-            for swap in steps {
-                contract(
-                    gpu,
-                    1.0,
-                    swap.up,
-                    (&inputs.fock, &f),
-                    (&w, &swap.lower),
-                    1.0,
-                    (&mut x, &swap.upper),
-                    &mut work,
-                )?;
-            }
-            if pair == TaPair::SrSrs {
-                contract(
-                    gpu,
-                    1.0,
-                    DELTA_H,
-                    (&inputs.dm2, &gamma),
-                    (&z, &raw),
-                    0.0,
-                    (&mut g, &gb),
-                    &mut work,
-                )?;
-                for spec in DELTA_UP {
-                    contract(
-                        gpu,
-                        -1.0,
-                        spec,
-                        (&inputs.fock, &f),
-                        (&g, &gb),
-                        1.0,
-                        (&mut x, &Block::whole(&[nv, nv, n, n])),
-                        &mut work,
-                    )?;
-                }
-            }
-            let ub = Block::whole(&[m_up, d_up]);
-            contract(
-                gpu,
-                1.0,
-                "ka,ta->tk",
-                (upper.0, &ub),
-                (&x, &xb),
-                1.0,
-                (sigma, &Block::whole(&[t_up, m_up])),
-                &mut work,
+                (&mut held.x, &Block::whole(&[nv, nv, n, n])),
+                &mut held.work,
             )?;
         }
     }
-    Ok(())
+    let ub = Block::whole(&[of.m_up, d_up]);
+    contract(
+        gpu,
+        1.0,
+        "ka,ta->tk",
+        (of.upper, &ub),
+        (&held.x, &laid.xb),
+        1.0,
+        (sigma, &Block::whole(&[t_up, of.m_up])),
+        &mut held.work,
+    )
 }
 
-/// The lower class's covariant `out` of its raw amplitudes `z` over its
-/// whole per-tuple metric: `S z` a tuple, or a paired lower class's
-/// `S (α z_t + β z_t′)` ([`lower_paired`]), the sum formed in `v`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the pair, its counts, the metric, the amplitudes, the covariant and two buffers"
-)]
-#[track_caller]
-fn covariant(
-    gpu: &GpuResources,
-    pair: TaPair,
-    c: &Counts,
-    (metric, s): (&impl DeviceSlice<f64>, &Block),
-    z: &impl DeviceSlice<f64>,
-    (out, zb): (&mut impl DeviceSliceMut<f64>, &Block),
-    v: &mut impl DeviceSliceMut<f64>,
-    work: &mut impl DeviceSliceMut<f64>,
-) -> Result<()> {
-    let Some((tuples, partner, own, other)) = lower_paired(pair, c) else {
-        return contract(
+impl Raw<'_> {
+    /// The lower class's covariant `w` of its raw amplitudes `z` over its
+    /// whole per-tuple `metric`: `S z` a tuple, or a paired lower class's
+    /// `S (α z_t + β z_t′)` ([`lower_paired`]), the sum formed in `v`.
+    #[track_caller]
+    fn covariant(
+        &mut self,
+        gpu: &GpuResources,
+        laid: &Laid,
+        metric: &impl DeviceSlice<f64>,
+    ) -> Result<()> {
+        let (s, zb) = (&laid.s, &laid.zb);
+        let Some((tuples, partner, own, other)) = lower_paired(laid.pair, &laid.counts) else {
+            return contract(
+                gpu,
+                1.0,
+                "ab,ib->ia",
+                (metric, s),
+                (&self.z, zb),
+                0.0,
+                (&mut self.w, zb),
+                &mut self.work,
+            );
+        };
+        permute(gpu, own, (&self.z, &tuples), 0.0, (&mut self.v, &tuples))?;
+        permute(
+            gpu,
+            other,
+            (&self.z, &tuples.permuted(&partner)),
+            1.0,
+            (&mut self.v, &tuples),
+        )?;
+        contract(
             gpu,
             1.0,
             "ab,ib->ia",
             (metric, s),
-            (z, zb),
+            (&self.v, zb),
             0.0,
-            (out, zb),
-            work,
-        );
-    };
-    permute(gpu, own, (z, &tuples), 0.0, (v, &tuples))?;
-    permute(
-        gpu,
-        other,
-        (z, &tuples.permuted(&partner)),
-        1.0,
-        (v, &tuples),
-    )?;
-    contract(
-        gpu,
-        1.0,
-        "ab,ib->ia",
-        (metric, s),
-        (v, zb),
-        0.0,
-        (out, zb),
-        work,
-    )
+            (&mut self.w, zb),
+            &mut self.work,
+        )
+    }
 }
