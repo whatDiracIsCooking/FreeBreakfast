@@ -981,32 +981,34 @@ fn contract_block(
                         &mut part_mut(&mut *g, p0 + q * xl, nb),
                     )?;
                 }
+                let nbi_ni = blas_extent("nb * n", nb * n)?;
                 gpu.gemm(
                     OP_T,
                     OP_N,
                     ni,
                     nri,
-                    nbi * ni,
+                    nbi_ni,
                     1.0,
                     &xk,
-                    nbi * ni,
+                    nbi_ni,
                     &*zb,
-                    nbi * ni,
+                    nbi_ni,
                     1.0,
                     &mut part_mut(&mut *kh, atk, nnr),
                     ni,
                 )?;
+                let ni_nbi = blas_extent("n * nb", n * nb)?;
                 gpu.gemm(
                     OP_N,
                     OP_N,
                     ni,
                     nri,
-                    ni * nbi,
+                    ni_nbi,
                     1.0,
                     &ek,
                     ni,
                     &*zv,
-                    ni * nbi,
+                    ni_nbi,
                     1.0,
                     &mut part_mut(&mut *kh, atk, nnr),
                     ni,
@@ -1039,10 +1041,11 @@ fn contract_block(
                 let at_x = nb * (k * n_row * n + n * (m0 - r0)) + c0;
                 let xa = part(x, at_x, nb * n * w - c0);
                 if let Some((dv, jh)) = coulomb.as_mut() {
+                    let ni_wi = blas_extent("n * w", n * w)?;
                     gpu.gemv(
                         OP_T,
                         nci,
-                        ni * wi,
+                        ni_wi,
                         -1.0,
                         &xa,
                         nbi,
@@ -1055,7 +1058,7 @@ fn contract_block(
                     gpu.gemv(
                         OP_N,
                         nci,
-                        ni * wi,
+                        blas_extent("n * w", n * w)?,
                         -2.0,
                         &xa,
                         nbi,
@@ -1083,17 +1086,18 @@ fn contract_block(
                     i64::from(nci) * i64::from(oi),
                     wi,
                 )?;
+                let nci_oi = blas_extent("nc * o", nc * o)?;
                 gpu.gemm(
                     OP_T,
                     OP_N,
                     wi,
                     nri,
-                    nci * oi,
+                    nci_oi,
                     -1.0,
                     &part(fm, 0, nc * o * w),
-                    nci * oi,
+                    nci_oi,
                     &*cfb,
-                    nci * oi,
+                    nci_oi,
                     1.0,
                     &mut part_mut(&mut *kh, atk + m0, nnr - m0),
                     ni,
@@ -1114,7 +1118,7 @@ fn contract_block(
             continue;
         }
         let (m0, wi) = (ma.start, blas_extent("w", w)?);
-        let wb = wi * nbi;
+        let wb = blas_extent("w * nb", w * nb)?;
         gpu.gemm_strided_batched(
             OP_N,
             OP_T,
@@ -2094,7 +2098,7 @@ impl EriManager {
                 //    G = L⁻¹ (u^x − M^x d).
                 for cut in chunk_ranges(0..k, kb) {
                     let (j0, o) = (cut.start, cut.len());
-                    let (no, oi) = (n * o, blas_extent("o", o)?);
+                    let no = n * o;
                     let noi = blas_extent("no", no)?;
                     if fitted != Some(j0) {
                         let stage = scope!("fit");
@@ -2171,17 +2175,18 @@ impl EriManager {
                                     OP_N, OP_N, qai, noi, qi, 1.0, &m1k, qi, cf, qi, 0.0, &mut fm,
                                     qai,
                                 )?;
+                                let qai_oi = blas_extent("qa * o", qa * o)?;
                                 gpu.gemm(
                                     OP_T,
                                     OP_N,
                                     ni,
                                     ni,
-                                    qai * oi,
+                                    qai_oi,
                                     -1.0,
                                     &cfb,
-                                    qai * oi,
+                                    qai_oi,
                                     &fm,
-                                    qai * oi,
+                                    qai_oi,
                                     1.0,
                                     &mut part_mut(&mut kh, slab * i + xl * n2, n2),
                                     ni,
@@ -3058,7 +3063,7 @@ impl EriManager {
                                 ni,
                                 0.0,
                                 &mut part_mut(&mut y, kpq * sl, kpq * (ks * n - sl)),
-                                kpqi * ksi,
+                                blas_extent("k * pq * ks", k * pq * ks)?,
                             )?;
                         }
                         for axis in 0..3 {
@@ -3119,7 +3124,7 @@ impl EriManager {
                                 ki,
                                 stride("k * kc", k * kc)?,
                                 &z,
-                                ki * ni,
+                                blas_extent("k * n", k * n)?,
                                 stride("k", k)?,
                                 beta,
                                 &mut ha,

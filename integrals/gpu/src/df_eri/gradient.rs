@@ -2630,7 +2630,7 @@ fn pass_one(
                 ni,
                 1.0,
                 &part(&xy, 0, rows * n * k),
-                ni * ki,
+                blas_extent("n * k", n * k)?,
                 i64::from(ni),
                 &c,
                 ni,
@@ -3533,7 +3533,7 @@ pub(super) fn three_center(
             {
                 let (l, k) = (store.left.len() / n, store.right.len() / n);
                 let (li, ki) = (blas_extent("l", l)?, blas_extent("k", k)?);
-                let rl = r * li;
+                let rl = blas_extent("rows * l", rows * l)?;
                 gpu.gemm(
                     OP_N,
                     OP_T,

@@ -714,17 +714,18 @@ fn gpu_lambda(
         )?;
         // Λ += [B_1 … B_rows] H, the squares side by side against the
         // stack.
+        let ni_r = blas_extent("n * rows", n * rows)?;
         gpu.gemm(
             OP_N,
             OP_N,
             ni,
             li,
-            ni * r,
+            ni_r,
             1.0,
             &part(&squares, 0, rows * n2),
             ni,
             &part(&half, 0, rows * n * n_l),
-            ni * r,
+            ni_r,
             1.0,
             &mut lambda,
             ni,

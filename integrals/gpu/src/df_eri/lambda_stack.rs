@@ -397,10 +397,7 @@ fn gpu_lambda_stack(
     // slab up, then the two gemms into Λ.
     for cut in chunk_ranges(share.start..share.end, rows_max) {
         let (p0, rows) = (cut.start, cut.len());
-        let (r, rr) = (
-            blas_extent("rows", rows)?,
-            blas_extent("rows * n_r", rows * n_r)?,
-        );
+        let rr = blas_extent("rows * n_r", rows * n_r)?;
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
         if here > 0 {
             packed_gather(
@@ -438,10 +435,11 @@ fn gpu_lambda_stack(
         ring.join_into(gpu.stream())?;
         // B_Q F for the batch at once: [B_1 … B_rows]ᵀ F, each B_Q
         // symmetric, (μ, Q, c) at μ + n_ao (Q + rows c).
+        let ni_r = blas_extent("n * rows", n * rows)?;
         gpu.gemm(
             OP_T,
             OP_N,
-            ni * r,
+            ni_r,
             ci,
             ni,
             1.0,
@@ -451,7 +449,7 @@ fn gpu_lambda_stack(
             ni,
             0.0,
             &mut part_mut(&mut half, 0, rows * n * cols),
-            ni * r,
+            ni_r,
         )?;
         // Λ^x += Σ_(Q, r) (B_Q F_x)_(μ, r) G_Q,rl, a factor each: its
         // half-transforms are n_ao × (rows n_r) at n_ao rows n_r x.

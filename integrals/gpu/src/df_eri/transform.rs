@@ -546,7 +546,7 @@ fn gpu_transform(
             ni,
             1.0,
             &part(&half, 0, rows * n * n_left),
-            ni * li,
+            blas_extent("n * n_left", n * n_left)?,
             i64::from(ni),
             &right,
             ni,

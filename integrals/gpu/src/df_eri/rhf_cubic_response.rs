@@ -377,9 +377,8 @@ impl EriManager {
         let w = 3 * s;
         let c_o = part(&c_all, 0, no);
         // In range: the caller held every extent to an i32.
-        let (ni, oi, qi, xi, ooi, noi) = (
+        let (ni, qi, xi, ooi, noi) = (
             blas_extent("n", n)?,
-            blas_extent("o", o)?,
             blas_extent("q", q)?,
             blas_extent("x", x)?,
             blas_extent("oo", oo)?,
@@ -452,7 +451,7 @@ impl EriManager {
                 OP_N,
                 OP_N,
                 ni,
-                oi * xi,
+                blas_extent("o * x", o * x)?,
                 ni,
                 1.0,
                 &c_all,

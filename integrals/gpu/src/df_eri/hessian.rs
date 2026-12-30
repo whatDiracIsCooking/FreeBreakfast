@@ -1642,12 +1642,12 @@ fn cross_columns(
                                 wa_i,
                                 -1.0,
                                 &part(&ub, us, nb * uo * n - us),
-                                nbi * blas_extent("uo", uo)?,
+                                blas_extent("nb * uo", nb * uo)?,
                                 &part(&cj, m0, n * jb - m0),
                                 ni,
                                 1.0,
                                 &mut part_mut(&mut v, vg, nb * ob * jb - nb * g),
-                                nbi * obi,
+                                blas_extent("nb * ob", nb * ob)?,
                             )?;
                         }
                     }
@@ -1687,7 +1687,7 @@ fn cross_columns(
                     &mut part_mut(&mut r, own, n_sides * n3 * qoj - own),
                     qi,
                     stride("q", q)?,
-                    3 * obi * jbi,
+                    blas_extent("3 * ob * jb", 3 * ob * jb)?,
                 )?;
             }
             stage.end([gpu.stream()])?;
@@ -1695,7 +1695,7 @@ fn cross_columns(
         // − M^x S and on the first batch − M^x d: M¹[k]'s rows on A against
         // the columns, and their transpose against the columns' rows on A.
         let stage = fb_core_gpu::scope!(trace, "M^x");
-        let (qoji, owide) = (blas_extent("qoj", qoj)?, obi * jbi);
+        let (qoji, owide) = (blas_extent("qoj", qoj)?, blas_extent("ob * jb", ob * jb)?);
         for (a, (_, pa)) in blocks.iter().enumerate() {
             if pa.is_empty() {
                 continue;
@@ -1791,7 +1791,7 @@ fn cross_columns(
             OP_N,
             non_unit,
             qi,
-            blas_extent("n_sides", n_sides)? * n3i * owide,
+            blas_extent("n_sides * n3 * ob * jb", n_sides * n3 * ob * jb)?,
             1.0,
             l_fac,
             qi,
@@ -1807,7 +1807,7 @@ fn cross_columns(
                     OP_N,
                     non_unit,
                     qi,
-                    2 * n3i,
+                    blas_extent("2 * n3", 2 * n3)?,
                     1.0,
                     l_fac,
                     qi,
@@ -1952,11 +1952,12 @@ fn gather(
             )?;
         }
         let (turned, mut below) = split_at_mut(&mut *r, 2 * whole);
+        let oi_jbi = blas_extent("o * jb", o * jb)?;
         gpu.gemm(
             OP_T,
             OP_N,
             blas_extent("pn", pn)?,
-            oi * jbi,
+            oi_jbi,
             qi,
             1.0,
             &part(&*x, 0, q * pn),
@@ -1989,7 +1990,7 @@ fn gather(
             &mut part_mut(&mut first, 0, o * jb),
             1,
             1,
-            oi * jbi,
+            blas_extent("o * jb", o * jb)?,
         )?;
     }
     ring.fork_from(gpu.stream())?;
@@ -2905,7 +2906,7 @@ impl EriManager {
             OP_T,
             non_unit,
             qi,
-            2 * oo,
+            blas_extent("2 * o * o", 2 * o * o)?,
             1.0,
             l_fac,
             qi,

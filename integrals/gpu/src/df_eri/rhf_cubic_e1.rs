@@ -111,9 +111,8 @@ impl EriManager {
         let (n, o, x) = (dims.n_ao, n_occ, 3 * n_atom);
         let no = n * o;
         // In range: the caller held every extent to an i32.
-        let (ni, oi, xi, noi) = (
+        let (ni, xi, noi) = (
             blas_extent("n", n)?,
-            blas_extent("o", o)?,
             blas_extent("x", x)?,
             blas_extent("no", no)?,
         );
@@ -207,7 +206,7 @@ impl EriManager {
                     OP_N,
                     OP_N,
                     ni,
-                    oi * xi,
+                    blas_extent("o * x", o * x)?,
                     ni,
                     1.0,
                     &part(&*hx, n * n * zl, n * n),
