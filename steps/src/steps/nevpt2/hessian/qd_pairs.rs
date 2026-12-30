@@ -22,7 +22,7 @@ use super::pc_qd::qd_state;
 use super::product::{At, Run, Wz};
 use super::qd_product::QdTerms;
 use super::tenants::{PcTenants, copy_up};
-use super::terms::{rotation, rows};
+use super::terms::{Turn, rotation, rows};
 use crate::steps::GPU0;
 
 /// The blocks a pair keeps, `files::PARTS`' `hvp` to `degenerate`.
@@ -190,23 +190,24 @@ fn one<'h, D: DeviceSliceMut<f64>>(
         w_dot: of.slot,
     };
     let terms = qd_state(held, at, wz, &mut *tenants.carve, run.again())?;
-    let turned = rotation(
-        held,
-        at.f,
-        at.point_mo,
-        &of.adjoint,
-        (&mut *tenants.h_bar, &mut *tenants.lambda),
-        (&mut *tenants.io, &mut *tenants.b_end),
-        rotating,
-        (run.end, run.work),
-    )?;
+    let turn = Turn {
+        point_mo: at.point_mo,
+        stacks: rotating,
+        h_bar: &mut *tenants.h_bar,
+        lambda: &mut *tenants.lambda,
+        io: &mut *tenants.io,
+        b_end: &mut *tenants.b_end,
+        end: run.end,
+        work: run.work,
+    };
+    let turned = rotation(held, at.f, &of.adjoint, turn)?;
     let four = [
         &turned.tau[..],
         &turned.kappa,
         &turned.kappa_oo,
         &terms.degenerate,
     ];
-    rows(into, (&terms.hvp[..k * k], four), at.x);
+    rows(into, &terms.hvp[..k * k], four, at.x);
     if keyed {
         to_cartesian(q, into);
     }

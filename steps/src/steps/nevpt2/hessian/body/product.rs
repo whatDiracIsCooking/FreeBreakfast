@@ -17,7 +17,7 @@ use super::super::product::{At, Product, Run, Wz, product};
 use super::super::qd_pairs::{PairTenants, QdCarve, each_pair};
 use super::super::qd_product::w_of;
 use super::super::tenants::{PcTenants, copy_up};
-use super::super::terms::rotation;
+use super::super::terms::{Turn, rotation};
 use super::point::{Fixed, Point};
 use super::tangents::{Kept, Tangents};
 use super::{Body, Reads};
@@ -169,16 +169,17 @@ impl<'a> Body<'_, 'a> {
             h_work: &mut produced.h_work[..],
             work: &mut tangents.work,
         };
-        let rotation = rotation(
-            held,
-            r.f,
-            at.point_mo,
-            &r.lagrangian.adjoint(0),
-            (&mut produced.h_bar, &mut produced.lambda),
-            (&mut self.io, &mut point.b_end),
-            at.rotating,
-            (&mut *run.end, &mut *run.work),
-        )?;
+        let turn = Turn {
+            point_mo: at.point_mo,
+            stacks: at.rotating,
+            h_bar: &mut produced.h_bar,
+            lambda: &mut produced.lambda,
+            io: &mut self.io,
+            b_end: &mut point.b_end,
+            end: &mut *run.end,
+            work: &mut *run.work,
+        };
+        let rotation = rotation(held, r.f, &r.lagrangian.adjoint(0), turn)?;
         // Each coupling pair's, at its W^PQ and kept z^c and adjoint.
         if let (Some(carve), Some(into), Some(ev)) = (
             produced.qd_carve.as_mut(),
