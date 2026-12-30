@@ -29,7 +29,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, PinnedScratch, Span};
 use fb_core_gpu::device::{
     DeviceSlice, Part as Piece, PartMut as PieceMut, Stream, part, part_mut,
 };
@@ -378,10 +378,6 @@ where
 /// # Errors
 /// `Io` for a file gone or cut short since setup; `InvalidConfig` for a
 /// record that does not parse; an upload's failure.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the one loop over a step's files, an arm for each kind of home a file has"
-)]
 pub(crate) fn load<S: Entry>(
     out: &mut S::Output,
     view: &View<'_, MainBus, S>,
@@ -438,69 +434,109 @@ pub(crate) fn load<S: Entry>(
             ) => {
                 let mut staged = scratch.pinned(GPU0, span);
                 fb_io::npy::read_npy_into(&path, &file.shape, &mut staged)?;
-                let end = end_stream::<S>(held, streams)?;
-                // Each column up from the staging's front, the next moved
-                // there once the last's copy is done.
-                for (j, column) in get_mut(out).iter_mut().enumerate() {
-                    let len = column.len();
-                    staged.copy_within(j * len..(j + 1) * len, 0);
-                    #[expect(
-                        clippy::disallowed_methods,
-                        reason = "a step's load waits for each column's upload before the staging's front is reused (docs/programming_model.md, \"Granularity\")"
-                    )]
-                    let back = end.upload(column, staged)?.sync()?;
-                    staged = back;
-                }
+                columns_up::<S>(held, streams, get_mut(out), staged)?;
             }
             (Part::Record { set, .. }, _) => {
-                let text = std::fs::read_to_string(&path)
-                    .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-                let value = serde_json::from_str(&text).map_err(|e| {
-                    Error::config(format!(
-                        "[{}] load = true: '{}': {e}",
-                        S::TABLE,
-                        path.display()
-                    ))
-                })?;
+                let value = parsed_record::<S>(&path)?;
                 set(out, shared, value)?;
             }
             (Part::Rows { get_mut, .. }, Some(span)) => {
-                let mut staged = scratch.pinned(GPU0, span);
-                let io =
-                    |e: std::io::Error| Error::io(format!("cannot read '{}': {e}", path.display()));
-                let mut r = std::io::BufReader::new(std::fs::File::open(&path).map_err(io)?);
-                let header = fb_io::npy::npy_header(&file.shape)?;
-                let mut got = header.clone();
-                r.read_exact(&mut got).map_err(io)?;
-                if got != header {
-                    return Err(Error::config(format!(
-                        "[{}] load = true: '{}' is not of the header its write writes",
-                        S::TABLE,
-                        path.display()
-                    )));
-                }
-                let end = end_stream::<S>(held, streams)?;
-                for run in get_mut(out) {
-                    match run {
-                        RunMut::Host(data) => take(&mut r, data).map_err(io)?,
-                        RunMut::Device(mut piece) => {
-                            for from in (0..piece.len()).step_by(staged.len().max(1)) {
-                                let len = staged.len().min(piece.len() - from);
-                                take(&mut r, &mut staged[..len]).map_err(io)?;
-                                let up =
-                                    end.upload(&mut part_mut(&mut piece, from, len), staged)?;
-                                #[expect(
-                                    clippy::disallowed_methods,
-                                    reason = "a step's load waits for each row's upload before the staging is reused (docs/programming_model.md, \"Granularity\")"
-                                )]
-                                let back = up.sync()?;
-                                staged = back;
-                            }
-                        }
-                    }
-                }
+                let staged = scratch.pinned(GPU0, span);
+                runs_up::<S>(held, streams, &path, &file.shape, get_mut(out), staged)?;
             }
             (Part::Device { .. } | Part::Rows { .. } | Part::Own | Part::Text { .. }, _) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Step `S`'s load of a device array held as `columns`, its file read into
+/// `staged`: each column up from the staging's front on the stream the
+/// step's work on gpu0 ends on.
+fn columns_up<S: Entry>(
+    held: &mut Held<'_>,
+    streams: &StepStreams,
+    columns: &mut [DeviceBuf<f64>],
+    mut staged: PinnedScratch<'_, f64>,
+) -> Status {
+    let end = end_stream::<S>(held, streams)?;
+    // Each column up from the staging's front, the next moved
+    // there once the last's copy is done.
+    for (j, column) in columns.iter_mut().enumerate() {
+        let len = column.len();
+        staged.copy_within(j * len..(j + 1) * len, 0);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a step's load waits for each column's upload before the staging's front is reused (docs/programming_model.md, \"Granularity\")"
+        )]
+        let back = end.upload(column, staged)?.sync()?;
+        staged = back;
+    }
+    Ok(())
+}
+
+/// Step `S`'s record at `path`, read and parsed as JSON.
+///
+/// # Errors
+/// `Io` for a file that cannot be read; `InvalidConfig`, naming the step's
+/// table and the file, for one that does not parse.
+fn parsed_record<S: Entry>(path: &Path) -> Result<Value> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
+    serde_json::from_str(&text).map_err(|e| {
+        Error::config(format!(
+            "[{}] load = true: '{}': {e}",
+            S::TABLE,
+            path.display()
+        ))
+    })
+}
+
+/// Step `S`'s load of an array held as `runs` from the file at `path` of
+/// `shape`: its header checked against the write's, then each run read in
+/// the file's order, a host run as it lies and a device run through
+/// `staged`, a staging's length at a time.
+///
+/// # Errors
+/// `Io` for a file gone or cut short; `InvalidConfig` for a header other
+/// than the write's; an upload's failure.
+fn runs_up<S: Entry>(
+    held: &mut Held<'_>,
+    streams: &StepStreams,
+    path: &Path,
+    shape: &[usize],
+    runs: Vec<RunMut<'_>>,
+    mut staged: PinnedScratch<'_, f64>,
+) -> Status {
+    let io = |e: std::io::Error| Error::io(format!("cannot read '{}': {e}", path.display()));
+    let mut r = std::io::BufReader::new(std::fs::File::open(path).map_err(io)?);
+    let header = fb_io::npy::npy_header(shape)?;
+    let mut got = header.clone();
+    r.read_exact(&mut got).map_err(io)?;
+    if got != header {
+        return Err(Error::config(format!(
+            "[{}] load = true: '{}' is not of the header its write writes",
+            S::TABLE,
+            path.display()
+        )));
+    }
+    let end = end_stream::<S>(held, streams)?;
+    for run in runs {
+        match run {
+            RunMut::Host(data) => take(&mut r, data).map_err(io)?,
+            RunMut::Device(mut piece) => {
+                for from in (0..piece.len()).step_by(staged.len().max(1)) {
+                    let len = staged.len().min(piece.len() - from);
+                    take(&mut r, &mut staged[..len]).map_err(io)?;
+                    let up = end.upload(&mut part_mut(&mut piece, from, len), staged)?;
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "a step's load waits for each row's upload before the staging is reused (docs/programming_model.md, \"Granularity\")"
+                    )]
+                    let back = up.sync()?;
+                    staged = back;
+                }
+            }
         }
     }
     Ok(())
