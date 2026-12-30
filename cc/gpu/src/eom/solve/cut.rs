@@ -26,10 +26,11 @@ use crate::ccsd::iteration::Cut;
 use crate::ccsd::ladder::LadderPhase;
 use crate::eom::right::RightPhase;
 
-/// A sigma's three phases, cut from one grant, the same on every GPU: the
-/// dress phase, which the first-order dress shares; the ladder, cut for
-/// the rows of `B̃ˣ_vv` and `B̃_vv` together; and the right phase; both
-/// read the two slabs in place when they are [`held`](Phases::held).
+/// A sigma's three phases, cut from one grant, the same on every GPU.
+///
+/// They are the dress phase, which the first-order dress shares; the ladder,
+/// cut for the rows of `B̃ˣ_vv` and `B̃_vv` together; and the right phase;
+/// both read the two slabs in place when they are [`held`](Phases::held).
 ///
 /// ```
 /// use fb_cc::ccsd::iteration::Cut;
@@ -165,12 +166,13 @@ fn resident(cut: &Cut, l: &mut Layout) -> [Span<f64>; 7] {
     ]
 }
 
-/// A sigma's scratch, one layout for a caller's budget and its lease's
-/// carving ([`Tenants::carve`], [`Tenants::carve_gpu0`]): on every GPU the
-/// resident set, `B̃_vv` and `B̃ˣ_vv` where [held](Phases::held), then the
-/// phases' one scratch, `device_common` and `pinned_common` bytes; then on
-/// gpu0 alone the other GPUs' results on their way to their places, then
-/// σ2's transpose in the sum, and Φᴿ (or Φˣ).
+/// A sigma's scratch as one layout, which a caller's budget and its lease's
+/// carving both read ([`Tenants::carve`], [`Tenants::carve_gpu0`]).
+///
+/// It holds on every GPU the resident set, `B̃_vv` and `B̃ˣ_vv` where
+/// [held](Phases::held), then the phases' one scratch, `device_common` and
+/// `pinned_common` bytes; then on gpu0 alone the other GPUs' results on their
+/// way to their places, then σ2's transpose in the sum, and Φᴿ (or Φˣ).
 pub struct Tenants {
     /// Every tenant of gpu0's device scratch.
     pub device: Layout,
@@ -264,12 +266,14 @@ pub fn tenants(cut: &Cut, p: &Phases) -> Tenants {
     }
 }
 
-/// A sigma's host buffers, on the heap, charged by a caller's budget:
-/// the dress phase's slabs and shares at t and F̃, their first-order
+/// The host buffers of a sigma, held on the heap and charged by a caller's
+/// budget.
+///
+/// They are the dress phase's slabs and shares at t and F̃, their first-order
 /// counterparts along R1 or at a first-order store (the shares either
-/// dress's; `B_ov`'s none, its slab taking ξ's undressed `Bˣ_ov` once
-/// the start has sent it up) and F̃ˣ, and the ladder's slices of every
-/// GPU but gpu0 on their way to gpu0, every GPU's for ξ.
+/// dress's; `B_ov`'s none, its slab taking ξ's undressed `Bˣ_ov` once the
+/// start has sent it up) and F̃ˣ, and the ladder's slices of every GPU but
+/// gpu0 on their way to gpu0, every GPU's for ξ.
 pub struct Work {
     pub(super) oo: HeapBuf<f64>,
     pub(super) vo: HeapBuf<f64>,

@@ -1,12 +1,14 @@
 //! EOM-CCSD's one-particle transition densities (`docs/eom_ccsd.md`, "The
-//! transition densities"): `D^{0k}` from a right vector with the ground
-//! state's λ, and its r0, and `D^{k0}` from a left vector, each over every
-//! orbital and undressed, on gpu0 ([`TransitionPhase`]); r0's two
-//! integrals, `(ia|jb)` and F̃_ov, from the MO store's `(ai|Q)`
-//! ([`ground`](TransitionPhase::ground)); and the dipole moments of a
-//! density ([`moments`](TransitionPhase::moments)). Amplitude-sized
-//! contractions but `(ia|jb)`'s one gemm; written from the safe wrappers
-//! alone: the gemm, the contraction and the permute-add.
+//! transition densities").
+//!
+//! They are `D^{0k}` from a right vector with the ground state's λ, and its
+//! r0, and `D^{k0}` from a left vector, each over every orbital and
+//! undressed, on gpu0 ([`TransitionPhase`]); r0's two integrals, `(ia|jb)`
+//! and F̃_ov, from the MO store's `(ai|Q)`
+//! ([`ground`](TransitionPhase::ground)); and the dipole moments of a density
+//! ([`moments`](TransitionPhase::moments)). Amplitude-sized contractions but
+//! `(ia|jb)`'s one gemm; written from the safe wrappers alone: the gemm, the
+//! contraction and the permute-add.
 
 #![forbid(unsafe_code)]
 

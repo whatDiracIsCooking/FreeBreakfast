@@ -1,10 +1,12 @@
-//! The ladder phase of the CCSD residual, the particle-particle term
-//! `Ω^lad_ij^ab = Σ_cd x_ij^cd (ac|bd)~` over the dressed virtual-virtual
-//! block, dealt by virtual block pair over every GPU, and the host's
-//! layout of what the tasks leave: [`LadderPhase`] (`docs/ccsd.md`, "The
-//! phases"); and the same walk over the EOM-CCSD right sigma's mixed tile
-//! of two slabs (`docs/eom_ccsd.md`, "The right sigma"). Written from the
-//! safe wrappers alone.
+//! The ladder phase of the CCSD residual, dealt by virtual block pair over
+//! every GPU.
+//!
+//! It is the particle-particle term `Ω^lad_ij^ab = Σ_cd x_ij^cd (ac|bd)~`
+//! over the dressed virtual-virtual block, dealt by virtual block pair over
+//! every GPU, and the host's layout of what the tasks leave: [`LadderPhase`]
+//! (`docs/ccsd.md`, "The phases"); and the same walk over the EOM-CCSD right
+//! sigma's mixed tile of two slabs (`docs/eom_ccsd.md`, "The right sigma").
+//! Written from the safe wrappers alone.
 
 #![forbid(unsafe_code)]
 

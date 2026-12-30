@@ -1,11 +1,12 @@
-//! The Hessian's first-order dress (`docs/ccsd_hessian.md`, "The
-//! first-order quantities"): the dressing's total derivative along a
-//! first-order store `B^x` on every block and a first-order singles
-//! vector `t1^x`, either or both, `𝒯(B^x) + [B̃, x(t1^x)]` with the
-//! undressed `B^x_ov`, and the first-order dressed Fock matrix `F̃^(x)`
-//! beside it ([`FirstOrderDress`]). The dress phase's batches, deal and
-//! host layouts ([`DressPhase`]), cut for one more stack of a batch's rows.
-//! Written from the safe wrappers alone.
+//! The Hessian's first-order dress (`docs/ccsd_hessian.md`, "The first-order
+//! quantities"), with the first-order dressed Fock matrix beside it.
+//!
+//! It is the dressing's total derivative along a first-order store `B^x` on
+//! every block and a first-order singles vector `t1^x`, either or both,
+//! `𝒯(B^x) + [B̃, x(t1^x)]` with the undressed `B^x_ov`, and the first-order
+//! dressed Fock matrix `F̃^(x)` beside it ([`FirstOrderDress`]). The dress
+//! phase's batches, deal and host layouts ([`DressPhase`]), cut for one more
+//! stack of a batch's rows. Written from the safe wrappers alone.
 
 use std::ops::DerefMut;
 use std::sync::Mutex;
@@ -19,10 +20,11 @@ use fb_core_gpu::device::{
 
 use crate::ccsd::dress::{DressPhase, Dressed};
 
-/// The dress phase cut for the first-order dress at a first-order store:
-/// its batches also hold the first-order store's rows, undressed and then
-/// dressed, so its least and its bytes are a stack of `n_mo²` a row over
-/// the dress phase's, and a grant holds a narrower batch.
+/// The dress phase cut for the first-order dress at a first-order store.
+///
+/// Its batches also hold the first-order store's rows, undressed and then
+/// dressed, so its least and its bytes are a stack of `n_mo²` a row over the
+/// dress phase's, and a grant holds a narrower batch.
 ///
 /// A batch's arithmetic is [`DressPhase::run_share`]'s on the batch's rows
 /// of `B^x`, `𝒯(B^x)` by the same blocks, and along `t1^x`

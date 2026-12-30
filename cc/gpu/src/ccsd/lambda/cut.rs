@@ -18,11 +18,12 @@ use crate::ccsd::residual::ResidualPhase;
 /// gpu0, where the sum and the update run.
 const GPU0: usize = 0;
 
-/// The phases of a Λ turn, cut from one grant, the same on every GPU: the
-/// dress phase, run once at the converged `t1`; the ladder phase over the
-/// exchanged `B̃_vv` with λ2 in `t2`'s place; the residual phase's start,
-/// `u`, Φ and Jacobi update; the Λ phase; and the density phase's ladder
-/// part and Λ1's residual.
+/// The phases of a Λ turn, cut from one grant, the same on every GPU.
+///
+/// They are the dress phase, run once at the converged `t1`; the ladder phase
+/// over the exchanged `B̃_vv` with λ2 in `t2`'s place; the residual phase's
+/// start, `u`, Φ and Jacobi update; the Λ phase; and the density phase's
+/// ladder part and Λ1's residual.
 #[derive(Clone, Copy, Debug)]
 pub struct Phases {
     /// The dress phase, run once at the converged `t1`.
@@ -131,10 +132,12 @@ pub fn phases(cut: &Cut, limit: u64) -> Result<Phases> {
     })
 }
 
-/// The step's scratch, one layout for `mem_budget`'s declaration and the
-/// body's carving: on every GPU first, the resident tensors then the
-/// phases' one scratch, `device_common` and `pinned_common` bytes; then
-/// on gpu0 alone, beside the grant, the update's and h's.
+/// The step's scratch as one layout, which `mem_budget`'s declaration and the
+/// body's carving both read.
+///
+/// It holds on every GPU first, the resident tensors then the phases' one
+/// scratch, `device_common` and `pinned_common` bytes; then on gpu0 alone,
+/// beside the grant, the update's and h's.
 pub struct Tenants {
     /// Every device span, gpu0's beside the grant last.
     pub device: Layout,
@@ -331,12 +334,13 @@ pub fn gpu0_of<'l>(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
     }
 }
 
-/// The turn's host buffers, on the heap, charged by `mem_budget`: the
-/// dress phase's four slabs and its batches' shares and F̃, once at the
-/// converged `t1`; `B̃_vv` with its virtual indices exchanged; the
+/// The host buffers of a turn, held on the heap and charged by `mem_budget`.
+///
+/// They are the dress phase's four slabs and its batches' shares and F̃, once
+/// at the converged `t1`; `B̃_vv` with its virtual indices exchanged; the
 /// ladder's slices of every GPU but gpu0, on their way to gpu0's sum; the
-/// density phase's ladder part of Γ̃3 and its batches' g1 shares; and h
-/// in the orbitals.
+/// density phase's ladder part of Γ̃3 and its batches' g1 shares; and h in
+/// the orbitals.
 pub struct Work {
     /// `B̃_oo`'s slab.
     pub oo: HeapBuf<f64>,

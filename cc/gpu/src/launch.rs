@@ -11,10 +11,13 @@ use fb_core_gpu::device::{
 
 use crate::fb_cc_dress;
 
-/// `m` rows `B_Q`, each `n × n` row-major over `orbitals`, `(n_frz,
-/// n_act, n_vir)` in that order, dressed into `bt` on `gpu`'s stream:
-/// the library's [`fb_cc_dress`], `B̃_Q = (1 − t) B_Q (1 + t)` by its
-/// blocks (`docs/ccsd.md`, "The dressing"),
+/// Dresses `m` rows `B_Q` into `bt` on `gpu`'s stream, by the library's
+/// [`fb_cc_dress`].
+///
+/// `m` rows `B_Q`, each `n × n` row-major over `orbitals`, `(n_frz, n_act,
+/// n_vir)` in that order, dressed into `bt` on `gpu`'s stream: the library's
+/// [`fb_cc_dress`], `B̃_Q = (1 − t) B_Q (1 + t)` by its blocks
+/// (`docs/ccsd.md`, "The dressing"),
 ///
 /// ```text
 /// X_Q,pj  = B_Q,pj + Σ_b B_Q,pb t_j^b       j active, any p

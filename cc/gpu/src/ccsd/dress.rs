@@ -1,15 +1,16 @@
-//! The dress phase (`docs/ccsd.md`, "The phases"): the MO store's blocks
-//! carried through the similarity transform by `exp(T1)` a batch of aux
-//! rows at a time, `B̃_Q = (1 − t) B_Q (1 + t)` ("The dressing"), into the
+//! The dress phase (`docs/ccsd.md`, "The phases"), which carries the MO
+//! store's blocks through the similarity transform by `exp(T1)` a batch of
+//! aux rows at a time.
+//!
+//! Each batch goes as `B̃_Q = (1 − t) B_Q (1 + t)` ("The dressing"), into the
 //! host slabs the ladder and residual phases read, or `B̃_vv` into the
 //! caller's device copy, and each batch's share of `G̃ − 𝒯(G)` for the
 //! dressed Fock matrix ("The dressed Fock matrix"): [`DressPhase`] and its
 //! host's ends, [`Dressed`] and [`DressPhase::fock`]; the same batches
 //! carried to the first-order dress along a singles vector
-//! (`docs/eom_ccsd.md`, "The first-order dress"), `B̃ˣ_Q = [B̃_Q, x]` and
-//! F̃ˣ ([`DressPhase::run_first_order_share`],
-//! [`DressPhase::first_order_fock`]), the body the Hessian's first-order
-//! dress at a first-order B shares
+//! (`docs/eom_ccsd.md`, "The first-order dress"), `B̃ˣ_Q = [B̃_Q, x]` and F̃ˣ
+//! ([`DressPhase::run_first_order_share`], [`DressPhase::first_order_fock`]),
+//! the body the Hessian's first-order dress at a first-order B shares
 //! ([`FirstOrderDress`](super::hessian::dress::FirstOrderDress)); and
 //! `B̃_vv`'s host slab up to a device copy ([`DressPhase::upload_vv`]).
 //! Written from the safe wrappers alone.
@@ -90,13 +91,15 @@ pub struct DressPhase {
 
 /// The host's ends of a dress phase, written by every GPU's
 /// [`run_share`](DressPhase::run_share), each batch's elements by its task
-/// alone: the four slabs of `docs/ccsd.md`, "The phases", aux-fastest over
+/// alone.
+///
+/// They are the four slabs of `docs/ccsd.md`, "The phases", aux-fastest over
 /// the active occupied orbitals (`o`) and the virtuals (`v`), and every
-/// batch's share of `G̃ − 𝒯(G)`. `vv` is not written by a share that
-/// writes `B̃_vv` on its device instead. The first-order dress
+/// batch's share of `G̃ − 𝒯(G)`. `vv` is not written by a share that writes
+/// `B̃_vv` on its device instead. The first-order dress
 /// ([`run_first_order_share`](DressPhase::run_first_order_share)) writes
-/// `B̃ˣ`'s blocks into `oo`, `vo` and `vv` in the same layouts and its
-/// shares into `shares`, and leaves `ov` alone.
+/// `B̃ˣ`'s blocks into `oo`, `vo` and `vv` in the same layouts and its shares
+/// into `shares`, and leaves `ov` alone.
 #[derive(Debug)]
 pub struct Dressed<'a> {
     /// `B̃_Q,ki` at `Q + n_aux (k + o i)`.

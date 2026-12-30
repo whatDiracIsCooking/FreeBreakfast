@@ -1,11 +1,13 @@
 //! The residual phase of the closed-shell DF-CCSD amplitude equations
-//! (`docs/ccsd.md`, "The phases"): every term of the `t1` and `t2`
-//! residuals but the particle-particle ladder, a task a block of active
-//! occupied orbitals ([`ResidualPhase`]); gpu0's gather of the tasks'
-//! rows and its sum with the ladder's ([`ResidualPhase::gather_rest`],
-//! [`ResidualPhase::sum`]); and on gpu0 the start, the Jacobi update,
-//! `u`, Φ and the energy. Written from the safe wrappers alone: the
-//! contraction, the permute-add and the divisions of this crate.
+//! (`docs/ccsd.md`, "The phases").
+//!
+//! It holds every term of the `t1` and `t2` residuals but the
+//! particle-particle ladder, a task a block of active occupied orbitals
+//! ([`ResidualPhase`]); gpu0's gather of the tasks' rows and its sum with the
+//! ladder's ([`ResidualPhase::gather_rest`], [`ResidualPhase::sum`]); and on
+//! gpu0 the start, the Jacobi update, `u`, Φ and the energy. Written from the
+//! safe wrappers alone: the contraction, the permute-add and the divisions of
+//! this crate.
 
 #![forbid(unsafe_code)]
 
@@ -24,10 +26,11 @@ use fb_recipes::{divide_t1, divide_t2};
 
 use crate::ccsd::Vv;
 
-/// The residual phase of a closed-shell DF-CCSD turn on one GPU, cut from
-/// the device bytes its caller grants beside the resident tensors: the
-/// occupied block width, and how many virtual rows of `B̃_vv` it holds at
-/// once.
+/// The residual phase of a closed-shell DF-CCSD turn on one GPU, cut from the
+/// device bytes its caller grants beside the resident tensors.
+///
+/// The cut is the occupied block width, and how many virtual rows of `B̃_vv`
+/// it holds at once.
 ///
 /// A task is a block I of `width` active occupied orbitals, the last one
 /// ragged. It forms, for its own i alone, the intermediates of

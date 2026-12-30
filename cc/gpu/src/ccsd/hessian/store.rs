@@ -1,9 +1,10 @@
 //! A coordinate's first-order densities over every GPU
-//! (`docs/ccsd_hessian.md`, "The first-order quantities", "The Hessian"):
-//! the tangent in t along `t^x`, D^(x) and Γ3^(x), and the blocks' family
-//! `Γ3_rel[X] = Γ3[X] + Γ3z[X]` at a first-order X in B's slot, each brought
-//! down to the host ([`coordinate`]), from the zeroth-order `B̃_vv` and the
-//! ladder's rows a [`start`] forms once at t and λ.
+//! (`docs/ccsd_hessian.md`, "The first-order quantities", "The Hessian").
+//!
+//! They are the tangent in t along `t^x`, D^(x) and Γ3^(x), and the blocks'
+//! family `Γ3_rel[X] = Γ3[X] + Γ3z[X]` at a first-order X in B's slot, each
+//! brought down to the host ([`coordinate`]), from the zeroth-order `B̃_vv`
+//! and the ladder's rows a [`start`] forms once at t and λ.
 //!
 //! A coordinate runs six families in turn, each [`fan_out`] over every
 //! GPU and each dealt as its phase deals it:
@@ -133,11 +134,12 @@ pub struct Tenants {
     h_land: Span<f64>,
 }
 
-/// The tenants at `cut` and the phases `p`, laid into the caller's
-/// `device` and `pinned` layouts from their next 64-byte boundaries: the
-/// resident tensors and the phases' one scratch, then their pinned ends.
-/// The device spans take [`Phases::least`]'s bytes at the least, and at
-/// any limit `p` was cut within no more than it.
+/// Lays the tenants at `cut` and the phases `p` into the caller's `device`
+/// and `pinned` layouts, from their next 64-byte boundaries.
+///
+/// They are the resident tensors and the phases' one scratch, then their
+/// pinned ends. The device spans take [`Phases::least`]'s bytes at the least,
+/// and at any limit `p` was cut within no more than it.
 #[must_use]
 pub fn layout(cut: &Cut, p: &Phases, (device, pinned): (&mut Layout, &mut Layout)) -> Tenants {
     let ([amps, lam, amps_x], _) = resident(cut, device);
@@ -198,10 +200,12 @@ pub struct OnGpu<'l> {
     pub h_land: Option<PinnedScratch<'l, f64>>,
 }
 
-/// The phases' host buffers, on the heap, charged by `mem_budget`: the
-/// dress's slabs and shares, of which the coordinate reads the virtual
-/// blocks alone; `B̃_vv` and the ladder's rows, the start's, read by every
-/// coordinate; and a coordinate's first-order virtual block and ladder
+/// The host buffers of the phases, held on the heap and charged by
+/// `mem_budget`.
+///
+/// They are the dress's slabs and shares, of which the coordinate reads the
+/// virtual blocks alone; `B̃_vv` and the ladder's rows, the start's, read by
+/// every coordinate; and a coordinate's first-order virtual block and ladder
 /// rows, first along `t^x`, then at X.
 pub struct Work {
     /// The dress's `oo` slab.
@@ -232,14 +236,16 @@ pub fn lens(cut: &Cut, p: &Phases) -> [usize; 11] {
     [n * n, g3, g3, oo, vo, ov, vv, shares, vv, vv, vv]
 }
 
-/// The start, once at the converged amplitudes `t1`, `t2` and multipliers
-/// `l1`, `l2`, every one row-major, the doubles with the pair symmetry,
-/// over the MO store's blocks `store` (`docs/memory.md`, "The MO store"):
-/// on every GPU the amplitudes and the multipliers up into `on`'s, `B̃_vv`
-/// by the dress at `t1` gathered into `work.vv`, and the ladder's rows into
-/// `work.lad` by virtual row block. `gpus` and `rings` are every GPU's
-/// guard and ring stream, gpu0 first, `on` their tenants of one
-/// [`layout`] at `cut` and `p`.
+/// Runs the start, once at the converged amplitudes and multipliers, over the
+/// MO store's blocks on every GPU.
+///
+/// It runs at the converged amplitudes `t1`, `t2` and multipliers `l1`, `l2`,
+/// every one row-major, the doubles with the pair symmetry, over the MO
+/// store's blocks `store` (`docs/memory.md`, "The MO store"): on every GPU
+/// the amplitudes and the multipliers up into `on`'s, `B̃_vv` by the dress at
+/// `t1` gathered into `work.vv`, and the ladder's rows into `work.lad` by
+/// virtual row block. `gpus` and `rings` are every GPU's guard and ring
+/// stream, gpu0 first, `on` their tenants of one [`layout`] at `cut` and `p`.
 ///
 /// # Errors
 /// A phase's or a copy's failure.
@@ -339,17 +345,19 @@ pub fn start(
     Ok(())
 }
 
-/// One coordinate's first-order densities over every GPU, at the
-/// [`start`]'s t, λ, `B̃_vv` and ladder rows (`t1` its singles again, on
-/// the host): along `t1x` and `t2x`, `t1`'s and `t2`'s layouts, `t2x` with
-/// the pair symmetry, D^(x) from gpu0 into `d_x`, `n_mo × n_mo` row-major,
-/// and Γ3^(x) into `g3_x`; at `first`, X in the MO store's blocks, `Γ3[X]`
-/// into `g3_rel`, then `Γ3z[X]` by the gradient's frozen-active block `x`
-/// and Z-vector `z` added there. Γ3^(x) and `Γ3_rel[X]` are `n_aux × n_mo ×
-/// n_mo` in aux rows, as the MO store's rows are. Each family's tasks
-/// are dealt `p mod n`, each slice of a result one task's, so the result
-/// is the same on any GPU count. `gpus`, `rings` and `on` are the
-/// start's.
+/// Forms one coordinate's first-order densities over every GPU and brings
+/// them down to the host.
+///
+/// One coordinate's first-order densities over every GPU, at the [`start`]'s
+/// t, λ, `B̃_vv` and ladder rows (`t1` its singles again, on the host): along
+/// `t1x` and `t2x`, `t1`'s and `t2`'s layouts, `t2x` with the pair symmetry,
+/// D^(x) from gpu0 into `d_x`, `n_mo × n_mo` row-major, and Γ3^(x) into
+/// `g3_x`; at `first`, X in the MO store's blocks, `Γ3[X]` into `g3_rel`,
+/// then `Γ3z[X]` by the gradient's frozen-active block `x` and Z-vector `z`
+/// added there. Γ3^(x) and `Γ3_rel[X]` are `n_aux × n_mo × n_mo` in aux rows,
+/// as the MO store's rows are. Each family's tasks are dealt `p mod n`, each
+/// slice of a result one task's, so the result is the same on any GPU count.
+/// `gpus`, `rings` and `on` are the start's.
 ///
 /// # Errors
 /// A phase's or a copy's failure.
