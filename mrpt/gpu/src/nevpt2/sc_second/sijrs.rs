@@ -476,7 +476,7 @@ struct Rate<'r, 's> {
     e: &'r PartMut<'s, f64>,
 }
 
-/// `out = Ḋ ⊙ src`, Ḋ = ε̇_j − ẇ[i, a, b] laid [j][i][a][b] from the
+/// `out = Ḋ ⊙ src`, Ḋ = ε̇_j − `ẇ[i, a, b]` laid `[j][i][a][b]` from the
 /// tangent `of`: ẇ's slab over every j into `bar`, then the two scales.
 fn rate(
     gpu: &GpuResources,
@@ -552,7 +552,7 @@ where
     L: DeviceSliceMut<f64>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
-    /// Uploads D's rows w = ε_a + ε_b − ε_i, laid [i][a][b], its tangents
+    /// Uploads D's rows w = ε_a + ε_b − ε_i, laid `[i][a][b]`, its tangents
     /// the same way, the core's ε, ε̇ and ε̈ and `run` ones, and zeroes
     /// the sums and the orbital energies' bars.
     #[expect(
