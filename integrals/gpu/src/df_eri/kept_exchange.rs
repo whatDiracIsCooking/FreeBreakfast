@@ -21,10 +21,13 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
+use self::gpu_build::{Inputs, Shape, Share, gpu_build};
 use super::layout::Regions;
 use super::manager::GpuState;
 use super::{EriManager, Fragment, GPU0, broadcast, reduce};
 use crate::stride;
+
+mod gpu_build;
 
 /// What [`EriManager::kept_exchange_blocks`] found: the kept pairs, in
 /// their blocks' order across the GPUs, and every pair's fitted norm.
@@ -496,16 +499,24 @@ pub(super) fn build(
     let pairs_ref = &pairs;
     fan_out(work, |((gpu, st), out)| {
         let g = gpu.gpu();
-        gpu_build(
-            gpu,
-            st,
-            (o, v, q),
-            widths,
-            (share(q, g, n_gpus), &pairs_ref[share(kept, g, n_gpus)]),
-            store,
+        let shape = Shape {
+            o,
+            v,
+            q,
+            pb_max: widths.0,
+            rows_max: widths.1,
+        };
+        let mine = Share {
+            rows: share(q, g, n_gpus),
+            pairs: &pairs_ref[share(kept, g, n_gpus)],
+        };
+        let inputs = Inputs {
+            oo: store.0,
+            vo: store.1,
+            vv: store.2,
             u,
-            out,
-        )
+        };
+        gpu_build(gpu, st, shape, &mine, &inputs, out)
     })?;
     Ok(KeptExchange { pairs, norms })
 }
@@ -602,163 +613,6 @@ fn unpack_squares(o: usize, rows: &[f64], squares: &mut [f64]) {
         square[..n_oo].copy_from_slice(row);
         unpack_lower(o, square);
     }
-}
-
-/// One GPU's part of the build into its buffer `out`: U and its `rows`
-/// of `(ai|Q)` cast to `f32` on the host and uploaded, then its `pairs`'
-/// blocks, a batch of `widths.0` pairs at a time over every aux row in
-/// batches of `widths.1`, each batch's fp64 sums cast into `out` once,
-/// all on the GPU's stream. Each aux batch's uploads are joined after its
-/// products are enqueued, so the host stages the next while the GPU
-/// computes; the stream orders the next upload behind them.
-///
-/// # Errors
-/// A copy's, a launch's or the library's failure.
-#[expect(clippy::too_many_arguments, reason = "a manager's inner task")]
-#[expect(clippy::too_many_lines, reason = "the build, step for step")]
-fn gpu_build(
-    gpu: &GpuResources,
-    st: &mut GpuState,
-    (o, v, q): (usize, usize, usize),
-    (pb_max, rows_max): (usize, usize),
-    (rows, pairs): (Range<usize>, &[(usize, usize)]),
-    (oo, vo, vv): (&[f64], &[f64], &[f64]),
-    u: &[f64],
-    out: &mut PartMut<'_, f32>,
-) -> Status {
-    let (o2, n_vo, v2, n_oo, n_vv) = (o * o, v * o, v * v, triangle_len(o), triangle_len(v));
-    let l = build_layout((o, v), (pb_max, rows_max));
-    let GpuState { buf, pinned, .. } = st;
-    let stream = gpu.stream();
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the product holds U and (ai|Q) in f32"
-    )]
-    let narrow = |x: f64| x as f32;
-    // U and the GPU's rows of (ai|Q), in f32.
-    {
-        let mut h_u32 = pinned.tenant(&l.p.span::<f32>(l.h_u32, o2));
-        for (to, &from) in h_u32.iter_mut().zip(u) {
-            *to = narrow(from);
-        }
-        drop(ring_wait!(
-            stream.upload(&mut part_mut(out, 0, o2), h_u32)?
-        )?);
-        let mut h_w32 = Some(pinned.tenant(&l.p.span::<f32>(l.h_w32, rows_max * n_vo)));
-        for cut in chunk_ranges(rows.clone(), rows_max) {
-            let (r0, nr) = (cut.start, cut.len());
-            let mut hw = h_w32.take().expect("the host end is home");
-            for (to, &from) in hw.iter_mut().zip(&vo[r0 * n_vo..(r0 + nr) * n_vo]) {
-                *to = narrow(from);
-            }
-            let at = o2 + (r0 - rows.start) * n_vo;
-            let up = stream.upload(&mut part_mut(out, at, nr * n_vo), hw)?;
-            h_w32 = Some(ring_wait!(up)?);
-        }
-    }
-    if pairs.is_empty() {
-        return Ok(());
-    }
-    let blocks_at = o2 + rows.len() * n_vo;
-    let mut d_u = buf.tenant(&l.r.span::<f64>(l.u, o2));
-    let mut z = buf.tenant(&l.r.span::<f64>(l.z, o2 * pb_max));
-    let mut sel = buf.tenant(&l.r.span::<f64>(l.sel, rows_max * pb_max));
-    let mut acc = buf.tenant(&l.r.span::<f64>(l.acc, v2 * pb_max));
-    let mut osq = buf.tenant(&l.r.span::<f64>(l.osq, rows_max * o2));
-    let mut w = buf.tenant(&l.r.span::<f64>(l.w, rows_max * n_vo));
-    let mut wloc = buf.tenant(&l.r.span::<f64>(l.wloc, rows_max * n_vo));
-    let mut vsq = buf.tenant(&l.r.span::<f64>(l.vsq, rows_max * v2));
-    let mut h_u = pinned.tenant(&l.p.span::<f64>(l.h_u, o2));
-    let mut h_z = Some(pinned.tenant(&l.p.span::<f64>(l.h_z, o2 * pb_max)));
-    let mut h_osq = Some(pinned.tenant(&l.p.span::<f64>(l.h_osq, rows_max * o2)));
-    let mut h_w = Some(pinned.tenant(&l.p.span::<f64>(l.h_w, rows_max * n_vo)));
-    let mut h_vsq = Some(pinned.tenant(&l.p.span::<f64>(l.h_vsq, rows_max * v2)));
-    h_u.copy_from_slice(u);
-    let up_u = stream.upload(&mut d_u, h_u)?;
-    // In range: the caller's contracts hold each square and row to i32,
-    // and a batch of pairs is at most n_occ², of rows at most n_aux.
-    let (oi, vi, vo_i, o2_i, v2_i) = (
-        blas_extent("o", o)?,
-        blas_extent("v", v)?,
-        blas_extent("n_vo", n_vo)?,
-        blas_extent("o2", o2)?,
-        blas_extent("v2", v2)?,
-    );
-    for slice in chunk_ranges(0..pairs.len(), pb_max) {
-        let (p0, pb) = (slice.start, slice.len());
-        let batch = &pairs[p0..p0 + pb];
-        let pbi = blas_extent("pb", pb)?;
-        // The selector: column p is vec(U_i U_jᵀ), so its dot with a row's
-        // square is (Uᵀ O_Q U)_ij.
-        let mut hz = h_z.take().expect("the host end is home");
-        for (col, &(i, j)) in hz.chunks_exact_mut(o2).zip(batch) {
-            for k in 0..o {
-                for m in 0..o {
-                    col[k + o * m] = u[k + o * i] * u[m + o * j];
-                }
-            }
-        }
-        let up_z = stream.upload(&mut part_mut(&mut z, 0, o2 * pb), hz)?;
-        stream.zero(&mut part_mut(&mut acc, 0, v2 * pb))?;
-        for cut in chunk_ranges(0..q, rows_max) {
-            let (q0, nr) = (cut.start, cut.len());
-            let ri = blas_extent("nr", nr)?;
-            let (mut hosq, mut hw, mut hvsq) = (
-                h_osq.take().expect("the host end is home"),
-                h_w.take().expect("the host end is home"),
-                h_vsq.take().expect("the host end is home"),
-            );
-            unpack_squares(o, &oo[q0 * n_oo..(q0 + nr) * n_oo], &mut hosq[..nr * o2]);
-            hw[..nr * n_vo].copy_from_slice(&vo[q0 * n_vo..(q0 + nr) * n_vo]);
-            unpack_squares(v, &vv[q0 * n_vv..(q0 + nr) * n_vv], &mut hvsq[..nr * v2]);
-            let up_osq = stream.upload(&mut part_mut(&mut osq, 0, nr * o2), hosq)?;
-            let up_w = stream.upload(&mut part_mut(&mut w, 0, nr * n_vo), hw)?;
-            let up_vsq = stream.upload(&mut part_mut(&mut vsq, 0, nr * v2), hvsq)?;
-            // The pairs' localized rows, nr × pb: O_Qᵀ Z.
-            gpu.gemm(
-                OP_T, OP_N, ri, pbi, o2_i, 1.0, &osq, o2_i, &z, o2_i, 0.0, &mut sel, ri,
-            )?;
-            // (ab|ij) for the batch: the squares against the rows.
-            gpu.gemm(
-                OP_N, OP_N, v2_i, pbi, ri, 1.0, &vsq, v2_i, &sel, ri, 1.0, &mut acc, v2_i,
-            )?;
-            // (aj|bi): (ai|Q) U a row, then V_j V_iᵀ a pair, V_j the v × nr
-            // run of column j's block at ld n_vir n_occ.
-            let n_vo_64 = stride("n_vo", n_vo)?;
-            gpu.gemm_strided_batched(
-                OP_N, OP_N, vi, oi, oi, 1.0, &w, vi, n_vo_64, &d_u, oi, 0, 0.0, &mut wloc, vi,
-                n_vo_64, ri,
-            )?;
-            let span = (nr - 1) * n_vo + v;
-            for (p, &(i, j)) in batch.iter().enumerate() {
-                gpu.gemm(
-                    OP_N,
-                    OP_T,
-                    vi,
-                    vi,
-                    ri,
-                    1.0,
-                    &part(&wloc, v * j, span),
-                    vo_i,
-                    &part(&wloc, v * i, span),
-                    vo_i,
-                    1.0,
-                    &mut part_mut(&mut acc, p * v2, v2),
-                    vi,
-                )?;
-            }
-            let ((hosq, hw), hvsq) = ring_wait!(up_osq.join(up_w)?.join(up_vsq)?)?;
-            (h_osq, h_w, h_vsq) = (Some(hosq), Some(hw), Some(hvsq));
-        }
-        fb_recipes::cast(
-            gpu,
-            &part(&acc, 0, v2 * pb),
-            &mut part_mut(out, blocks_at + p0 * v2, v2 * pb),
-        )?;
-        h_z = Some(ring_wait!(up_z)?);
-    }
-    drop(ring_wait!(up_u)?);
-    Ok(())
 }
 
 /// [`EriManager::kept_exchange_product`] over `gpus` and their `state`,
