@@ -232,7 +232,6 @@ const CAST_LINTS: [&str; 3] = [
 const UNCONVERTED_CASTS: &[&str] = &[
     "cc/gpu/src/lib.rs",
     "core/gpu/src/lib.rs",
-    "localization/gpu/src/lib.rs",
     "orbital_opt/gpu/src/lib.rs",
     "steps/src/lib.rs",
     "steps/src/main.rs",

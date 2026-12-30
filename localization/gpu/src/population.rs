@@ -34,7 +34,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 
-use crate::{GPU0, OP_N, OP_T};
+use crate::{GPU0, OP_N, OP_T, dimension};
 
 /// A d shell's functions.
 const D: usize = 5;
@@ -77,10 +77,9 @@ pub fn populations(
         true => minimal.ao_offset_sphe(shell) as usize,
         false => m,
     };
-    for (a, atom) in molecule.atoms().iter().enumerate() {
-        // In range: a < natoms, a u32.
-        let first = minimal.atom_shell_offset(a as u32);
-        let rows = start(first)..start(first + minimal.atom_shell_count(a as u32));
+    for ((a, atom), index) in molecule.atoms().iter().enumerate().zip(0u32..) {
+        let first = minimal.atom_shell_offset(index);
+        let rows = start(first)..start(first + minimal.atom_shell_count(index));
         let on = |i: usize| -> f64 { c_iao[m * i..][rows.clone()].iter().map(|c| c * c).sum() };
         // One running sum: β its first n_beta columns, α all, so a closed
         // shell's are the same bits.
@@ -97,9 +96,9 @@ pub fn populations(
 /// shell of l = 2; `None` where it has none or several.
 #[must_use]
 pub fn d_shell(minimal: &BasisSet, atom: usize) -> Option<usize> {
-    // In range of u32: the caller's atom is one of minimal's.
-    let first = minimal.atom_shell_offset(atom as u32);
-    let mut d = (first..first + minimal.atom_shell_count(atom as u32))
+    let atom = u32::try_from(atom).ok()?;
+    let first = minimal.atom_shell_offset(atom);
+    let mut d = (first..first + minimal.atom_shell_count(atom))
         .filter(|&s| minimal.shells()[s as usize].angular_momentum() == 2);
     match (d.next(), d.next()) {
         (Some(s), None) => Some(minimal.ao_offset_sphe(s) as usize),
@@ -139,6 +138,12 @@ impl DBlock {
         let count = |w: &[f64; 5]| w.iter().filter(|&&v| v > threshold).count();
         let (alpha_count, beta_count) = (count(&alpha), count(&beta));
         let d_count = alpha_count + beta_count;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "a count among two spins' five eigenvalues"
+        )]
+        let oxidation_state = z - 18 - d_count as i32;
         DBlock {
             atom,
             alpha_occupations: alpha,
@@ -146,8 +151,7 @@ impl DBlock {
             alpha_count,
             beta_count,
             d_count,
-            // A count of at most 10.
-            oxidation_state: z - 18 - d_count as i32,
+            oxidation_state,
         }
     }
 }
@@ -202,14 +206,13 @@ pub fn d_blocks<'l>(
     let dev = |span| scratch.device(GPU0, span);
     let (mut blocks, mut values) = (dev(spans.blocks), dev(spans.values));
     let (mut work, mut info) = (dev(spans.work), scratch.device(GPU0, spans.info));
-    // Each in range of i32: 5, and m and n_alpha the IAOs' own.
-    let (di, mi) = (D as i32, m as i32);
+    let (di, mi) = (dimension(D)?, dimension(m)?);
+    let counts = [dimension(n_alpha)?, dimension(n_beta)?];
     for (a, &row) in rows.iter().enumerate() {
         let d = part(c_iao, row, c_iao.len() - row);
-        for (s, n) in [n_alpha, n_beta].into_iter().enumerate() {
+        for (s, ni) in counts.into_iter().enumerate() {
             let b = 2 * a + s;
             let mut block = part_mut(&mut blocks, D * D * b, D * D);
-            let ni = n as i32;
             gpu.gemm(
                 OP_N, OP_T, di, di, ni, 1.0, &d, mi, &d, mi, 0.0, &mut block, di,
             )?;

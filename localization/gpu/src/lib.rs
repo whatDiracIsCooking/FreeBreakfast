@@ -46,12 +46,6 @@
 //! `unsafe`, which the sys crate's FFI needs.
 
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    reason = "style milestone: casts not yet converted"
-)]
 
 /// A solver's flag read: its download's `Pending` synced, after the
 /// body's last enqueue (`docs/gpu_layer.md`, "The runtime").
@@ -264,6 +258,11 @@ where
     localize_over(gpu, basis, scratch, spans, block, over, c_host, energies)
 }
 
+/// An extent as the `i32` BLAS and the kernels take.
+pub(crate) fn dimension(n: usize) -> Result<i32> {
+    i32::try_from(n).map_err(|_| Error::unsupported(format!("an extent of {n} is past an i32")))
+}
+
 /// [`localize_block`] over the populations of `over`'s `C_IAO` (`m_min ×
 /// m`, a function per function of its basis, orthonormal) where it is
 /// given, the IBOs, and over Mulliken's in `basis` where it is not.
@@ -293,8 +292,7 @@ where
     let (n, m, n_atom) = (block.n, block.m, basis.natoms() as usize);
     let options = block.options;
     let exponent = options.exponent;
-    // In range: check_blocks refused an n m, an m² n_atom past i32.
-    let (ni, mi) = (n as i32, m as i32);
+    let (ni, mi) = (dimension(n)?, dimension(m)?);
     let dev = |span| scratch.device(GPU0, span);
     let (c_b, eps) = (part(block.c, 0, n * m), part(block.epsilon, 0, m));
     let (mut w, mut pops, mut pops_pong) = (dev(spans.w), dev(spans.pops), dev(spans.pops_pong));
@@ -309,18 +307,23 @@ where
     let (basis, ld) = over.map_or((basis, n), |(_, b)| (b, b.nao_sphe() as usize));
     let mut h_offsets = scratch.pinned(GPU0, spans.h_offsets);
     let n_shells = basis.nshells();
-    for (a, o) in h_offsets.iter_mut().enumerate() {
-        // In range: a is at most n_atom, a u32, and the offsets at most n.
-        let shell = if a < n_atom {
-            basis.atom_shell_offset(a as u32)
+    let ld_i = dimension(ld)?;
+    for (a, o) in (0u32..).zip(h_offsets.iter_mut()) {
+        let shell = if (a as usize) < n_atom {
+            basis.atom_shell_offset(a)
         } else {
             n_shells
         };
-        *o = if shell < n_shells {
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "an offset is at most ld, converted above"
+        )]
+        let offset = if shell < n_shells {
             basis.ao_offset_sphe(shell) as i32
         } else {
-            ld as i32
+            ld_i
         };
+        *o = offset;
     }
     // Each `Pending` is dropped: its pinned end is a tenant of the lease,
     // carved until the lease drops after the wrapper's step-end sync.
@@ -428,17 +431,21 @@ where
 
     // The last turn's columns, stably sorted by ⟨i|F|i⟩ = G_ii.
     let mut order = scratch.pinned(GPU0, spans.h_order);
-    for (j, o) in order.iter_mut().enumerate() {
-        // In range: j < m, which fits an i32.
-        *o = j as i32;
+    for (j, o) in (0i32..).zip(order.iter_mut()) {
+        *o = j;
     }
-    let key = |j: i32| h_scalars[1 + j as usize * (m + 1)];
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "the order's entries are the columns' indices, written above from 0"
+    )]
+    let column = |j: i32| j as usize;
+    let key = |j: i32| h_scalars[1 + column(j) * (m + 1)];
     order.sort_by(|&a, &b| key(a).total_cmp(&key(b)));
     for (j, &from) in order.iter().enumerate() {
         if let Some(energies) = energies.as_deref_mut() {
             energies[j] = key(from);
         }
-        let from = from as usize;
+        let from = column(from);
         c_host[j * n..(j + 1) * n].copy_from_slice(&h_t[from * n..(from + 1) * n]);
     }
     log::info!("localization: converged in {sweeps} sweeps, L = {last:.12} (from {before:.12})");

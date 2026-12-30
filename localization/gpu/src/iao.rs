@@ -57,7 +57,7 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, PartMut, pa
 use fb_integrals_host::pool::HostPool;
 use fb_recipes::congruence;
 
-use crate::{GPU0, OP_N, OP_T, RIGHT};
+use crate::{GPU0, OP_N, OP_T, RIGHT, dimension};
 
 /// The eigenvalues' inverse square roots in place, those at or under the
 /// caller's floor zero: `fb_recipes::inverse_sqrt` at the floor, as the
@@ -219,7 +219,7 @@ impl Eigen<'_> {
         r: usize,
         solve: usize,
     ) -> Status {
-        let ri = r as i32;
+        let ri = dimension(r)?;
         let (mut vectors, mut values) = (
             part_mut(&mut self.vectors, 0, r * r),
             part_mut(&mut self.values, 0, r),
@@ -248,7 +248,7 @@ impl Eigen<'_> {
         out: &mut impl DeviceSliceMut<f64>,
         solve: usize,
     ) -> Status {
-        let (ni, ri) = (n as i32, r as i32);
+        let (ni, ri) = (dimension(n)?, dimension(r)?);
         let mut m = part_mut(&mut self.vectors, 0, r * r);
         let (x_t, x_n) = ((OP_T, &*x), (OP_N, &*x));
         congruence(gpu, (r, n, n, r), x_t, s, x_n, (1.0, 0.0), sx, &mut m)?;
@@ -285,7 +285,7 @@ pub fn intrinsic_atomic_orbitals<'l>(
     (n, k): (usize, usize),
 ) -> Result<(DeviceScratch<'l, f64>, DeviceScratch<'l, f64>)> {
     let m = minimal.n();
-    let (ni, mi, ki) = (n as i32, m as i32, k as i32);
+    let (ni, mi, ki) = (dimension(n)?, dimension(m)?, dimension(k)?);
     let dev = |span| scratch.device(GPU0, span);
 
     // S12 and S2, MINAO's functions normalized, from the overlap of the
