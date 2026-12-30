@@ -38,7 +38,8 @@ impl Measured {
     pub(super) fn of<T>(
         &mut self,
         c: Composite,
-        (device, pinned): (&mut Layout, &mut Layout),
+        device: &mut Layout,
+        pinned: &mut Layout,
         lay: impl FnOnce(&mut Layout, &mut Layout) -> T,
     ) -> T {
         let before = [device.bytes(), pinned.bytes()];
@@ -71,24 +72,21 @@ fn spans<T, const N: usize>(names: [&'static str; N], s: &[Span<T>; N]) -> [Row;
     std::array::from_fn(|i| span(names[i], false, &s[i]))
 }
 
-/// `t`'s rows, in the order `layout` lays them out.
-#[expect(
-    clippy::too_many_lines,
-    reason = "a table, one row a tenant, in the order layout lays them"
-)]
-fn rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
-    let m = &t.measured.composites;
-    let both = |name, c: Composite| {
-        let [device, pinned] = m[c as usize];
-        [(false, device), (true, pinned)].map(|(pinned, bytes)| Row {
-            name,
-            pinned,
-            bytes,
-            padded: false,
-        })
-    };
+/// `c`'s two rows of `t`, device then pinned, under `name`.
+fn both(t: &Tenants, name: &'static str, c: Composite) -> [Row; 2] {
+    let [device, pinned] = t.measured.composites[c as usize];
+    [(false, device), (true, pinned)].map(|(pinned, bytes)| Row {
+        name,
+        pinned,
+        bytes,
+        padded: false,
+    })
+}
+
+/// The rows of the point's tenants: the explicit pass's region, the
+/// strings, the sigma, the integrals, the RDMs, the Fock and the point.
+fn point_rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
     let explicit = t.explicit.gpu0();
-    let p = &t.pc_tenants;
     let head = [false, true].map(|pinned| Row {
         name: "explicit",
         pinned,
@@ -108,6 +106,23 @@ fn rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
         "matrices[2] F",
         "matrices[3] g",
     ];
+    (head.into_iter())
+        .chain(both(t, "strings", Composite::Strings))
+        .chain(both(t, "sigma", Composite::Sigma))
+        .chain(spans(integrals, &t.integrals))
+        .chain(both(t, "active_space", Composite::ActiveSpace))
+        .chain(spans(rdms, &t.rdms))
+        .chain(spans(matrices, &t.matrices))
+        .chain([span("fock", false, &t.fock)])
+        .chain(spans(
+            ["point[0] h C", "point[1] h_MO", "point[2] B_MO"],
+            &t.point,
+        ))
+}
+
+/// The rows of the walk's, the operator's and the terms' tenants, then
+/// the runs', the stacks', the columns' and the multipliers'.
+fn operator_rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
     let stacks = [
         "stacks[0] ḣ",
         "stacks[1] Ḃ, the Ḃ stack",
@@ -130,6 +145,22 @@ fn rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
         "multipliers[2] h̄",
         "multipliers[3] Λ",
     ];
+    (both(t, "walk", Composite::Walk).into_iter())
+        .chain(both(t, "op", Composite::Op))
+        .chain(both(t, "connection", Composite::Connection))
+        .chain(both(t, "terms", Composite::Terms))
+        .chain(spans(["run[0] h^x", "run[1] τ^x", "run[2] W^x"], &t.run))
+        .chain(spans(stacks, &t.stacks))
+        .chain(spans(chunk, &t.chunk))
+        .chain([span("q_t", false, &t.q_t)])
+        .chain(spans(["columns[0] Λ", "columns[1] Y"], &t.columns))
+        .chain(spans(multipliers, &t.multipliers))
+}
+
+/// The rows of the product's tenants, a QD state's, the work and M¹,
+/// then the host ends.
+fn product_rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
+    let p = &t.pc_tenants;
     let h_first = [
         "h_first[0] M¹",
         "h_first[1] S^x",
@@ -147,45 +178,26 @@ fn rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
         span("h_energy", true, &t.h_energy),
     ];
     let h_first = spans(h_first, &t.h_first).map(|r| Row { pinned: true, ..r });
-    (head.into_iter())
-        .chain(both("strings", Composite::Strings))
-        .chain(both("sigma", Composite::Sigma))
-        .chain(spans(integrals, &t.integrals))
-        .chain(both("active_space", Composite::ActiveSpace))
-        .chain(spans(rdms, &t.rdms))
-        .chain(spans(matrices, &t.matrices))
-        .chain([span("fock", false, &t.fock)])
-        .chain(spans(
-            ["point[0] h C", "point[1] h_MO", "point[2] B_MO"],
-            &t.point,
-        ))
-        .chain(both("walk", Composite::Walk))
-        .chain(both("op", Composite::Op))
-        .chain(both("connection", Composite::Connection))
-        .chain(both("terms", Composite::Terms))
-        .chain(spans(["run[0] h^x", "run[1] τ^x", "run[2] W^x"], &t.run))
-        .chain(spans(stacks, &t.stacks))
-        .chain(spans(chunk, &t.chunk))
-        .chain([span("q_t", false, &t.q_t)])
-        .chain(spans(["columns[0] Λ", "columns[1] Y"], &t.columns))
-        .chain(spans(multipliers, &t.multipliers))
-        .chain(spans(
-            [
-                "pc_tenants.products[0] every direction's",
-                "pc_tenants.products[1] their pairing",
-            ],
-            &p.products,
-        ))
+    let products = [
+        "pc_tenants.products[0] every direction's",
+        "pc_tenants.products[1] their pairing",
+    ];
+    (spans(products, &p.products).into_iter())
         .chain([
             span("pc_tenants.info", false, &p.info),
             span("pc_tenants.h_info", true, &p.h_info),
             span("pc_tenants.h_hvp", true, &p.h_hvp),
             span("pc_tenants.degenerate", false, &p.degenerate),
         ])
-        .chain(both("qd", Composite::Qd))
+        .chain(both(t, "qd", Composite::Qd))
         .chain([span("work", false, &t.work), span("m1", false, &t.m1)])
         .chain(h_first)
         .chain(pinned)
+}
+
+/// `t`'s rows, in the order `layout` lays them out.
+fn rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
+    point_rows(t).chain(operator_rows(t)).chain(product_rows(t))
 }
 
 /// Whether `t`'s rows, each kind's laid out in turn, end where its
