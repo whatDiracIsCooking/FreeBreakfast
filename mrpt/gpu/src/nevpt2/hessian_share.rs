@@ -230,7 +230,7 @@ pub fn every_pair(weights: &[f64], theta: &[f64], columns: usize) -> Vec<f64> {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the operator, ρ, x, the right-hand side, the batch, the scratch and into"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
