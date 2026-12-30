@@ -113,14 +113,39 @@ pub(super) fn first_spin_densities(
     }
 }
 
+/// What one J/K call of the loop is given.
+#[derive(Clone, Copy)]
+pub(super) struct JkCall {
+    /// Which Fock matrices the pass forms.
+    pub(super) pass: Pass,
+    /// The columns of C a closed shell's or a spinless pass's factor is.
+    pub(super) cols: usize,
+    /// Whether the pass is fp32 ("Mixed precision").
+    pub(super) fp32: bool,
+}
+
+/// The pinned spans the converged turn's products are read through.
+pub(super) struct PublishedSpans {
+    /// C's.
+    pub(super) c: Span<f64>,
+    /// ε's.
+    pub(super) epsilon: Span<f64>,
+    /// D's.
+    pub(super) d: Span<f64>,
+    /// The open block's flag's.
+    pub(super) open_info: Span<i32>,
+}
+
 /// A turn's J/K call by the manager, into gpu0's J and K tenants the
-/// two-electron part of each Fock matrix, each formed on every GPU before
+/// two-electron part of each Fock matrix.
+///
+/// Each is formed on every GPU before
 /// the fragments cross, so one matrix is reduced a Fock matrix: a closed
 /// shell's `J - K/2` of C's first `cols` columns into J's tenant; an open
 /// shell's `Fa - H` into J's tenant and `Fb - H` into K's, but after
 /// [`Pass::Spinless`], whose two are one, in J's alone ([`Pass`] has
-/// each), at `(n, n_alpha, n_beta)`. An fp32 pass with `fp32` ("Mixed
-/// precision"). The pass is `jk`'s, the caller's manager.
+/// each), at `n` AOs and `n_alpha` and `n_beta` electrons. The pass is
+/// `jk`'s, the caller's manager.
 ///
 /// # Errors
 /// The manager's failure.
@@ -128,12 +153,15 @@ pub(super) fn jk_pass<F>(
     jk: &mut F,
     held: &mut Held<'_>,
     lp: &mut Tenants<'_>,
-    (n, n_alpha, n_beta): (usize, usize, usize),
-    (pass, cols, fp32): (Pass, usize, bool),
+    n: usize,
+    n_alpha: usize,
+    n_beta: usize,
+    call: JkCall,
 ) -> Status
 where
     F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
 {
+    let JkCall { pass, cols, fp32 } = call;
     let n2 = n * n;
     let open = n_alpha > n_beta;
     // Each sum's weights on each density's J and K: an open shell's spin
@@ -164,9 +192,10 @@ where
 }
 
 /// The turn's read, after its last enqueue: gpu0's E and `‖e‖²`, the
-/// DIIS solve's flag and the eigensolve's into the pinned tenants `h`, in
-/// that order, the three copies joined: one wait. The tenants, handed
-/// back.
+/// DIIS solve's flag and the eigensolve's into their pinned tenants, the
+/// three copies joined: one wait.
+///
+/// The tenants are handed back, in the parameters' order.
 ///
 /// # Errors
 /// An enqueue's or the read's failure; `Numerical` for a failed
@@ -174,18 +203,15 @@ where
 pub(super) fn read_turn<'p>(
     held: &mut Held<'_>,
     lp: &Tenants<'_>,
-    h: (
-        PinnedScratch<'p, f64>,
-        PinnedScratch<'p, i32>,
-        PinnedScratch<'p, i32>,
-    ),
+    h_scalars: PinnedScratch<'p, f64>,
+    h_singular: PinnedScratch<'p, i32>,
+    h_info: PinnedScratch<'p, i32>,
     iteration: usize,
 ) -> Result<(
     PinnedScratch<'p, f64>,
     PinnedScratch<'p, i32>,
     PinnedScratch<'p, i32>,
 )> {
-    let (h_scalars, h_singular, h_info) = h;
     let on = held.gpu(GPU0).stream();
     let (read_scalars, read_singular, read_info) = (
         on.download(h_scalars, &lp.scalars)?,
@@ -204,9 +230,11 @@ pub(super) fn read_turn<'p>(
 }
 
 /// The converged turn's last work ([`Tenants::publish`]), then its read on
-/// the host, after the step's last enqueue: the solver flags with the
+/// the host, after the step's last enqueue.
+///
+/// The solver flags come with the
 /// orbitals they vouch for, every copy joined, one wait, into the pinned
-/// tenants `published`, C's, ε's and D's and the open block's flag's; C,
+/// tenants `published`; C,
 /// ε and D into `hosts`, in that order.
 ///
 /// # Errors
@@ -217,14 +245,19 @@ pub(super) fn publish(
     lp: &mut Tenants<'_>,
     turn: &Turn,
     scratch: &Lease<'_>,
-    published: ([Span<f64>; 3], Span<i32>),
+    published: PublishedSpans,
     h_info: PinnedScratch<'_, i32>,
     hosts: [&mut [f64]; 3],
 ) -> Status {
     let gpu = held.gpu(GPU0);
     lp.publish(gpu, turn)?;
     let r0 = &*lp;
-    let ([c, epsilon, d], open_info) = published;
+    let PublishedSpans {
+        c,
+        epsilon,
+        d,
+        open_info,
+    } = published;
     let on = gpu.stream();
     let (h_c, h_epsilon, h_d) = (
         on.download(scratch.pinned(GPU0, c), &*r0.c)?,

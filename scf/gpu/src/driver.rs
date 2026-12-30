@@ -23,7 +23,8 @@ use fb_recipes::diis::{Diis, DiisRing, EnergyRing};
 
 use self::decisions::{MAX_FOLLOW_ROTATION, not_converged, radius_after};
 use self::passes::{
-    counted, factor_guess, first_spin_densities, jk_pass, publish, read_loaded, read_turn,
+    JkCall, PublishedSpans, counted, factor_guess, first_spin_densities, jk_pass, publish,
+    read_loaded, read_turn,
 };
 use crate::diis::drop_the_guess;
 use crate::layout::{HostEnds, ScfLayout};
@@ -350,7 +351,8 @@ impl<'a> Loop<'a> {
                         let diis_turn = diis.advance();
                         // J and K of the carried D, from its factor: the
                         // manager's, into this step's scratch on gpu0.
-                        jk_pass(&mut jk, held, &mut lp, dims, (pass, cols, fp32))?;
+                        let call = JkCall { pass, cols, fp32 };
+                        jk_pass(&mut jk, held, &mut lp, n, n_alpha, n_beta, call)?;
                         // The rest of the turn, on gpu0.
                         let turn = Turn {
                             n,
@@ -365,8 +367,8 @@ impl<'a> Loop<'a> {
                         // The turn's read and the host's decisions on it,
                         // to the iteration's end.
                         let _read = scope!("read");
-                        let h = (h_scalars, h_singular, h_info);
-                        (h_scalars, h_singular, h_info) = read_turn(held, &lp, h, iteration)?;
+                        (h_scalars, h_singular, h_info) =
+                            read_turn(held, &lp, h_scalars, h_singular, h_info, iteration)?;
                         let energy = h_scalars[0] + e_nuc;
                         let norm = h_scalars[1].sqrt();
                         let change = energy - last_energy;
@@ -491,8 +493,12 @@ impl<'a> Loop<'a> {
                     loop {
                         let gpu = held.gpu(GPU0);
                         closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
-                        let trial = (after_roothaan, n_alpha, false);
-                        jk_pass(&mut jk, held, &mut lp, dims, trial)?;
+                        let trial = JkCall {
+                            pass: after_roothaan,
+                            cols: n_alpha,
+                            fp32: false,
+                        };
+                        jk_pass(&mut jk, held, &mut lp, n, n_alpha, n_beta, trial)?;
                         let gpu = held.gpu(GPU0);
                         lp.fock(gpu, n, after_roothaan)?;
                         g.canonical(gpu, (n, n_beta), (&lp.f, &*lp.c), &mut lp.t1, &mut lp.work)?;
@@ -635,13 +641,12 @@ impl<'a> Loop<'a> {
                         [&mut lp.t1, &mut lp.t2],
                     )?;
                     closed_density(held.gpu(GPU0), n, n_beta, &*lp.c, &mut *lp.d)?;
-                    jk_pass(
-                        &mut jk,
-                        held,
-                        &mut lp,
-                        dims,
-                        (after_roothaan, n_alpha, false),
-                    )?;
+                    let trial = JkCall {
+                        pass: after_roothaan,
+                        cols: n_alpha,
+                        fp32: false,
+                    };
+                    jk_pass(&mut jk, held, &mut lp, n, n_alpha, n_beta, trial)?;
                     let gpu = held.gpu(GPU0);
                     lp.fock(gpu, n, after_roothaan)?;
                     m.after_pass(gpu, g, (&lp.f, &*lp.c), &mut lp.t1, &mut lp.work)?;
@@ -794,8 +799,12 @@ impl<'a> Loop<'a> {
                             &mut *lp.c,
                         )?;
                         closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
-                        let trial = (after_roothaan, n_alpha, false);
-                        jk_pass(&mut jk, held, &mut lp, dims, trial)?;
+                        let trial = JkCall {
+                            pass: after_roothaan,
+                            cols: n_alpha,
+                            fp32: false,
+                        };
+                        jk_pass(&mut jk, held, &mut lp, n, n_alpha, n_beta, trial)?;
                         let gpu = held.gpu(GPU0);
                         lp.fock(gpu, n, after_roothaan)?;
                         let on = gpu.stream();
@@ -899,7 +908,12 @@ impl<'a> Loop<'a> {
                 }
             }
             let _publish = scope!("publish");
-            let published = ([h_c, h_epsilon, h_d], h_open_info);
+            let published = PublishedSpans {
+                c: h_c,
+                epsilon: h_epsilon,
+                d: h_d,
+                open_info: h_open_info,
+            };
             publish(held, &mut lp, &turn, scratch, published, h_info, hosts)?;
             out.converged = true;
             out.jk_passes = passes.get();
