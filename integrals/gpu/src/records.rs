@@ -56,6 +56,13 @@ pub(crate) struct BraRecords<'a> {
     pub(crate) bounds: Vec<f64>,
 }
 
+/// The screen's scratch: each class's record bounds on the device, and
+/// their host ends.
+struct BoundSpans {
+    device: Vec<Span<f64>>,
+    pinned: Vec<Span<f64>>,
+}
+
 /// The index of class `(la, lb)` in `classes`.
 pub(crate) fn class_of(classes: &[ClassDim], la: i32, lb: i32) -> usize {
     classes
@@ -109,14 +116,16 @@ fn spherical_factor(c: &ClassDim) -> f64 {
     row_sum(c.la) * largest(c.lb)
 }
 
-/// The shell table, `shells`' host end: each primitive's exponent and
-/// coefficient, then each shell's centre, uploaded on `s0` into its
-/// device end, which is returned.
+/// The shell table, written in `h_shells`: each primitive's exponent and
+/// coefficient, then each shell's centre, uploaded on `s0` into `shells`,
+/// its device end, which is returned.
 fn upload_shells<'a>(
     basis: &BasisSet,
-    (n_shell, n_prim): (usize, usize),
+    n_shell: usize,
+    n_prim: usize,
     s0: &Stream,
-    (mut shells, mut h_shells): (DeviceScratch<'a, f64>, PinnedScratch<'_, f64>),
+    mut shells: DeviceScratch<'a, f64>,
+    mut h_shells: PinnedScratch<'_, f64>,
 ) -> Result<DeviceScratch<'a, f64>> {
     let mut prim = 0;
     for (s, shell) in basis.shells().iter().enumerate() {
@@ -150,7 +159,8 @@ fn pair_tables(
     basis: &BasisSet,
     classes: &[ClassDim],
     tables: &mut [PinnedScratch<'_, i32>],
-    (prefix, diagonal): (&mut [i32], &mut [i32]),
+    prefix: &mut [i32],
+    diagonal: &mut [i32],
 ) -> Vec<usize> {
     let n_shell = basis.nshells() as usize;
     let first_pair: Vec<usize> = classes
@@ -226,7 +236,7 @@ impl<'a> BraRecords<'a> {
     /// then the screen at `threshold`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a step's inner task, spelled out"
+        reason = "its callers are outside this file group"
     )]
     pub(crate) fn form(
         basis: &BasisSet,
@@ -246,8 +256,8 @@ impl<'a> BraRecords<'a> {
         for class in classes {
             table_extent("a pair class's records", class.n_rec)?;
         }
-        let shells = (scratch.device(g, sl.shells), scratch.pinned(g, sl.h_shells));
-        let shells = upload_shells(basis, (n_shell, n_prim), s0, shells)?;
+        let (shells, h_shells) = (scratch.device(g, sl.shells), scratch.pinned(g, sl.h_shells));
+        let shells = upload_shells(basis, n_shell, n_prim, s0, shells, h_shells)?;
         let mut prefix = scratch.pinned(g, sl.h_prefix);
         let mut diagonal = scratch.pinned(g, sl.h_diagonal);
         let mut tables: Vec<_> = sl
@@ -255,7 +265,7 @@ impl<'a> BraRecords<'a> {
             .into_iter()
             .map(|span| scratch.pinned(g, span))
             .collect();
-        let first_pair = pair_tables(basis, classes, &mut tables, (&mut prefix, &mut diagonal));
+        let first_pair = pair_tables(basis, classes, &mut tables, &mut prefix, &mut diagonal);
         let mut rec_f: Vec<_> = sl.rec_f.into_iter().map(|s| scratch.device(g, s)).collect();
         let mut rec_i: Vec<_> = sl.rec_i.into_iter().map(|s| scratch.device(g, s)).collect();
         for (c, ((t, span), (f, i))) in tables
@@ -286,8 +296,12 @@ impl<'a> BraRecords<'a> {
             dropped_bound: 0.0,
             bounds: Vec::new(),
         };
+        let spans = BoundSpans {
+            device: sl.bounds,
+            pinned: sl.h_bounds,
+        };
         (records.kept, records.dropped_bound, records.bounds) =
-            records.screen(classes, threshold, s0, scratch, g, (sl.bounds, sl.h_bounds))?;
+            records.screen(classes, threshold, s0, scratch, g, spans)?;
         Ok(records)
     }
 
@@ -305,7 +319,7 @@ impl<'a> BraRecords<'a> {
         s0: &Stream,
         scratch: &Lease<'_>,
         g: usize,
-        (bounds, h_bounds): (Vec<Span<f64>>, Vec<Span<f64>>),
+        spans: BoundSpans,
     ) -> Result<(Vec<bool>, f64, Vec<f64>)> {
         let n_shell_pair = classes.iter().map(|c| c.n_pair).sum();
         #[expect(
@@ -324,7 +338,7 @@ impl<'a> BraRecords<'a> {
                 sums = vec![0.0; n_shell_pair];
             }
             let mut downs = Vec::new();
-            for (c, (span, h_span)) in bounds.into_iter().zip(h_bounds).enumerate() {
+            for (c, (span, h_span)) in spans.device.into_iter().zip(spans.pinned).enumerate() {
                 let class = &classes[c];
                 let mut bound = scratch.device(g, span);
                 record_bound(
