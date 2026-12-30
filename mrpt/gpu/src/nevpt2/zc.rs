@@ -83,8 +83,8 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::max_abs;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
@@ -300,10 +300,6 @@ pub(super) fn lens(
     clippy::too_many_arguments,
     reason = "the integrals, the sigma, the roots, z, the four adjoints and the three scratches"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the module's table, quantity by quantity"
-)]
 #[track_caller]
 pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -321,12 +317,6 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<f64> {
-    let (m, nc, a, q) = (
-        f.n_mo(),
-        f.frozen + f.counts.core,
-        f.counts.act,
-        f.counts.aux,
-    );
     let roots = weights.len();
     let n_det = sigma.dim(CiLayout::Full);
     let sigma_work = sigma.scratch_len(CiLayout::Full);
@@ -340,83 +330,242 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             work.len()
         )));
     }
-    // Not `blas_extent`, whose refusal is `Unsupported`.
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "nevpt2 z^c adjoint: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
+    let e = Extents::new(f, roots, n_det)?;
+    let qmi = blas("n_aux n_mo", e.q * e.m)?;
+    let (mm, aa) = (e.m * e.m, e.a * e.a);
+
+    let (d, mut rest) = split_at_mut(scratch, mm);
+    let (g, mut rest) = split_at_mut(&mut rest, e.q);
+    let (w, mut rest) = split_at_mut(&mut rest, e.q);
+    let (fock, mut rest) = split_at_mut(&mut rest, mm);
+    let (w_phi, mut rest) = split_at_mut(&mut rest, aa + 1);
+    let mut held = Held {
+        d,
+        g,
+        w,
+        fock,
+        w_phi,
     };
-    let (mi, mmi, qi, qmi, ai) = (
-        blas("n_mo", m)?,
-        blas("n_mo²", m * m)?,
-        blas("n_aux", q)?,
-        blas("n_aux n_mo", q * m)?,
-        blas("n_act", a)?,
-    );
-    let (mm, qm, aa) = (m * m, q * m, a * a);
-    let stride = i64::from(qmi);
-    let stream = gpu.stream();
+    let set = Roots {
+        alpha: strings.0,
+        beta: strings.1,
+        weights,
+        vectors,
+    };
+    let mut host = Host { end: host, work };
+    let b = Whole { h_mo, b_mo, z, qmi };
 
-    let (mut d, mut rest) = split_at_mut(scratch, mm);
-    let (mut g, mut rest) = split_at_mut(&mut rest, q);
-    let (mut w, mut rest) = split_at_mut(&mut rest, q);
-    let (mut fock, mut rest) = split_at_mut(&mut rest, mm);
-    let (mut w_phi, mut rest) = split_at_mut(&mut rest, aa + 1);
-
-    // Each root's γ, down; γ_SA on the host, symmetrized, and D up.
+    density(gpu, sigma, &e, &set, &mut host, &mut held.d, &mut rest)?;
     {
-        let (mut gammas, mut sigma_scratch) = split_at_mut(&mut rest, aa * roots);
-        for r in 0..roots {
-            sigma.rdm1(
-                gpu,
-                strings.0,
-                strings.1,
-                CiLayout::Full,
-                &part(&vectors, r * n_det, n_det),
-                &mut part_mut(&mut gammas, r * aa, aa),
-                &mut sigma_scratch,
-            )?;
-        }
-        let end = fb_mcscf::home(host, "nevpt2 z^c adjoint's");
-        let mut end = turn_read!(stream.download(end, &part(&gammas, 0, aa * roots))?)?;
-        let gamma = &mut work[..aa];
-        gamma.fill(0.0);
-        for (r, &weight) in weights.iter().enumerate() {
-            for (k, g) in gamma.iter_mut().enumerate() {
-                *g += weight * end[r * aa + k];
-            }
-        }
-        let dens = &mut end[..mm];
-        dens.fill(0.0);
-        for i in 0..nc {
-            dens[i * (m + 1)] = 2.0;
-        }
-        for t in 0..a {
-            for u in 0..a {
-                dens[(nc + t) + m * (nc + u)] = 0.5 * (gamma[t * a + u] + gamma[u * a + t]);
-            }
-        }
-        *host = Some(turn_read!(stream.upload(&mut d, end)?)?);
+        let (mut left, mut prod) = split_at_mut(&mut rest, e.q * mm);
+        let mut prod = part_mut(&mut prod, 0, e.q * mm);
+        fock_and_phi(gpu, &e, &b, &mut held, &mut left)?;
+        lambda_phi(gpu, &e, &b, &held, &mut left, &mut prod, lambda)?;
+        w_active(gpu, &e, &b, &mut held, &mut left, w_act)?;
     }
+    let phi = operator(gpu, sigma, &e, &mut host, &held.w_phi)?;
+    y_c(gpu, sigma, &e, &set, &mut rest, y)?;
+    let square = Block::whole(&[e.m, e.m]);
+    permute(gpu, 1.0, (&b.z, &square), 1.0, (h_bar, &square))?;
+    Ok(phi)
+}
 
+/// Returns `extent` as the BLAS's 32-bit one, refused as a configuration's.
+///
+/// Not `blas_extent`, whose refusal is `Unsupported`.
+#[track_caller]
+fn blas(what: &str, extent: usize) -> Result<i32> {
+    i32::try_from(extent).map_err(|_| {
+        Error::config(format!(
+            "nevpt2 z^c adjoint: {what} of {extent} is past the BLAS's 32-bit dispatch"
+        ))
+    })
+}
+
+/// One call's extents, as counts and as the BLAS's 32-bit ones.
+#[derive(Clone, Copy)]
+struct Extents {
+    /// `n_mo`.
+    m: usize,
+    /// The whole core's orbitals, the frozen ones included.
+    nc: usize,
+    /// `n_act`.
+    a: usize,
+    /// `n_aux`.
+    q: usize,
+    /// The roots averaged over.
+    roots: usize,
+    /// A vector's length, the sigma's full layout's.
+    n_det: usize,
+    /// `n_mo` for the BLAS.
+    mi: i32,
+    /// `n_mo²` for the BLAS.
+    mmi: i32,
+    /// `n_aux` for the BLAS.
+    qi: i32,
+    /// `n_act` for the BLAS.
+    ai: i32,
+}
+
+impl Extents {
+    /// Returns `f`'s extents over `roots` vectors of `n_det` each.
+    #[track_caller]
+    fn new(f: &Functional, roots: usize, n_det: usize) -> Result<Self> {
+        let (m, a, q) = (f.n_mo(), f.counts.act, f.counts.aux);
+        Ok(Self {
+            m,
+            nc: f.frozen + f.counts.core,
+            a,
+            q,
+            roots,
+            n_det,
+            mi: blas("n_mo", m)?,
+            mmi: blas("n_mo²", m * m)?,
+            qi: blas("n_aux", q)?,
+            ai: blas("n_act", a)?,
+        })
+    }
+}
+
+/// The scratch a call holds from its first enqueue to its last read.
+struct Held<'a> {
+    /// D, `n_mo²`.
+    d: PartMut<'a, f64>,
+    /// g = B vec(D), `n_aux`.
+    g: PartMut<'a, f64>,
+    /// w = B vec(z), `n_aux`.
+    w: PartMut<'a, f64>,
+    /// f, `n_mo²`.
+    fock: PartMut<'a, f64>,
+    /// 𝒲 then Φ, `n_act² + 1`.
+    w_phi: PartMut<'a, f64>,
+}
+
+/// The roots a call averages over: the sigma's string sets, the weights
+/// and the vectors side by side.
+struct Roots<'a> {
+    /// The alpha strings.
+    alpha: &'a DeviceStringSet<'a>,
+    /// The beta strings.
+    beta: &'a DeviceStringSet<'a>,
+    /// A weight a root.
+    weights: &'a [f64],
+    /// The vectors, in the sigma's full layout.
+    vectors: Part<'a, f64>,
+}
+
+/// The caller's host scratch: the pinned end the reads go through and the
+/// pageable work.
+struct Host<'a, H> {
+    /// The host end, home between reads.
+    end: &'a mut Option<H>,
+    /// γ_SA, then 𝒲 + 𝒲ᵀ and the operator's zero two-electron part.
+    work: &'a mut [f64],
+}
+
+/// The integrals [`adjoint`] reads whole on gpu0, and z.
+struct Whole<'a> {
+    /// h, `n_mo²`.
+    h_mo: Part<'a, f64>,
+    /// B_MO, `[p][q][Q]`.
+    b_mo: Part<'a, f64>,
+    /// The multipliers, `n_mo²`.
+    z: Part<'a, f64>,
+    /// `n_aux n_mo` for the BLAS.
+    qmi: i32,
+}
+
+/// Writes D into `d`: each root's γ down, γ_SA on the host, symmetrized,
+/// and D up.
+///
+/// `rest` holds the γs beside the sigma's scratch.
+#[track_caller]
+fn density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    sigma: &Sigma<'_>,
+    e: &Extents,
+    set: &Roots<'_>,
+    host: &mut Host<'_, H>,
+    d: &mut PartMut<'_, f64>,
+    rest: &mut PartMut<'_, f64>,
+) -> Result<()> {
+    let (m, nc, a, roots, n_det) = (e.m, e.nc, e.a, e.roots, e.n_det);
+    let (mm, aa) = (m * m, a * a);
+    let stream = gpu.stream();
+    let (mut gammas, mut sigma_scratch) = split_at_mut(rest, aa * roots);
+    for r in 0..roots {
+        sigma.rdm1(
+            gpu,
+            set.alpha,
+            set.beta,
+            CiLayout::Full,
+            &part(&set.vectors, r * n_det, n_det),
+            &mut part_mut(&mut gammas, r * aa, aa),
+            &mut sigma_scratch,
+        )?;
+    }
+    let end = fb_mcscf::home(host.end, "nevpt2 z^c adjoint's");
+    let mut end = turn_read!(stream.download(end, &part(&gammas, 0, aa * roots))?)?;
+    let gamma = &mut host.work[..aa];
+    gamma.fill(0.0);
+    for (r, &weight) in set.weights.iter().enumerate() {
+        for (k, g) in gamma.iter_mut().enumerate() {
+            *g += weight * end[r * aa + k];
+        }
+    }
+    let dens = &mut end[..mm];
+    dens.fill(0.0);
+    for i in 0..nc {
+        dens[i * (m + 1)] = 2.0;
+    }
+    for t in 0..a {
+        for u in 0..a {
+            dens[(nc + t) + m * (nc + u)] = 0.5 * (gamma[t * a + u] + gamma[u * a + t]);
+        }
+    }
+    *host.end = Some(turn_read!(stream.upload(d, end)?)?);
+    Ok(())
+}
+
+/// Forms g, w and f from B whole, D B^L into `left`, and Φ = ⟨z, f⟩ after
+/// 𝒲 in its read.
+#[track_caller]
+fn fock_and_phi(
+    gpu: &GpuResources,
+    e: &Extents,
+    b: &Whole<'_>,
+    held: &mut Held<'_>,
+    left: &mut PartMut<'_, f64>,
+) -> Result<()> {
+    let (mi, mmi, qi, qmi) = (e.mi, e.mmi, e.qi, b.qmi);
+    let stride = i64::from(qmi);
+    let (b_mo, z) = (&b.b_mo, &b.z);
     // g = B vec(D) and w = B vec(z), B an n_aux × n_mo² matrix.
-    gpu.gemv(OP_N, qi, mmi, 1.0, &b_mo, qi, &d, 0.0, &mut g)?;
-    gpu.gemv(OP_N, qi, mmi, 1.0, &b_mo, qi, &z, 0.0, &mut w)?;
+    gpu.gemv(OP_N, qi, mmi, 1.0, b_mo, qi, &held.d, 0.0, &mut held.g)?;
+    gpu.gemv(OP_N, qi, mmi, 1.0, b_mo, qi, z, 0.0, &mut held.w)?;
 
-    let (mut left, mut prod) = split_at_mut(&mut rest, q * mm);
-    let mut prod = part_mut(&mut prod, 0, q * mm);
     // (L, r, p) = Σ_s B_L,sp M_sr = (M B_L)_rp for a symmetric M: per p,
     // the n_aux × n_mo block of B times M, one strided-batched gemm.
     // f = h + Σ_L g_L B_L − ½ Σ_{L,r} B_L,rp (D B_L)_rq.
     gpu.gemm_strided_batched(
-        OP_N, OP_N, qi, mi, mi, 1.0, &b_mo, qi, stride, &d, mi, 0, 0.0, &mut left, qi, stride, mi,
+        OP_N, OP_N, qi, mi, mi, 1.0, b_mo, qi, stride, &held.d, mi, 0, 0.0, left, qi, stride, mi,
     )?;
-    stream.copy_device(&mut fock, &h_mo)?;
-    gpu.gemv(OP_T, qi, mmi, 1.0, &b_mo, qi, &g, 1.0, &mut fock)?;
+    gpu.stream().copy_device(&mut held.fock, &b.h_mo)?;
+    gpu.gemv(OP_T, qi, mmi, 1.0, b_mo, qi, &held.g, 1.0, &mut held.fock)?;
     gpu.gemm(
-        OP_T, OP_N, mi, mi, qmi, -0.5, &b_mo, qmi, &left, qmi, 1.0, &mut fock, mi,
+        OP_T,
+        OP_N,
+        mi,
+        mi,
+        qmi,
+        -0.5,
+        b_mo,
+        qmi,
+        &*left,
+        qmi,
+        1.0,
+        &mut held.fock,
+        mi,
     )?;
     // Φ = ⟨z, f⟩, after 𝒲 in its read.
     gpu.gemv(
@@ -424,121 +573,177 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         mmi,
         1,
         1.0,
-        &z,
+        z,
         mmi,
-        &fock,
+        &held.fock,
         0.0,
-        &mut part_mut(&mut w_phi, aa, 1),
+        &mut part_mut(&mut held.w_phi, e.a * e.a, 1),
     )?;
+    Ok(())
+}
 
+/// Adds Λ^Φ = g zᵀ + w Dᵀ − ½ S onto `lambda`, S = (D B^L z) + its
+/// transpose per L, from D B^L in `left`.
+#[track_caller]
+fn lambda_phi(
+    gpu: &GpuResources,
+    e: &Extents,
+    b: &Whole<'_>,
+    held: &Held<'_>,
+    left: &mut PartMut<'_, f64>,
+    prod: &mut PartMut<'_, f64>,
+    lambda: &mut impl DeviceSliceMut<f64>,
+) -> Result<()> {
+    let (m, q, mi, mmi, qi, qmi) = (e.m, e.q, e.mi, e.mmi, e.qi, b.qmi);
+    let z = &b.z;
     // Λ += g zᵀ + w Dᵀ, rank one each over (L, pq).
     gpu.gemm(
-        OP_N, OP_T, qi, mmi, 1, 1.0, &g, qi, &z, mmi, 1.0, lambda, qi,
+        OP_N, OP_T, qi, mmi, 1, 1.0, &held.g, qi, z, mmi, 1.0, lambda, qi,
     )?;
     gpu.gemm(
-        OP_N, OP_T, qi, mmi, 1, 1.0, &w, qi, &d, mmi, 1.0, lambda, qi,
+        OP_N, OP_T, qi, mmi, 1, 1.0, &held.w, qi, &held.d, mmi, 1.0, lambda, qi,
     )?;
     // (D B_L z)_rq into prod; S = prod + prodᵀ per L into left, exactly
     // symmetric, and Λ −= ½ S.
     gpu.gemm(
-        OP_N, OP_N, qmi, mi, mi, 1.0, &left, qmi, &z, mi, 0.0, &mut prod, qmi,
+        OP_N, OP_N, qmi, mi, mi, 1.0, &*left, qmi, z, mi, 0.0, prod, qmi,
     )?;
     let whole = Block::whole(&[m, m, q]);
-    permute(gpu, 1.0, (&prod, &whole), 0.0, (&mut left, &whole))?;
+    permute(gpu, 1.0, (&*prod, &whole), 0.0, (&mut *left, &whole))?;
     permute(
         gpu,
         1.0,
-        (&prod, &whole.permuted(&[1, 0, 2])),
+        (&*prod, &whole.permuted(&[1, 0, 2])),
         1.0,
-        (&mut left, &whole),
+        (&mut *left, &whole),
     )?;
-    permute(gpu, -0.5, (&left, &whole), 1.0, (lambda, &whole))?;
+    permute(gpu, -0.5, (&*left, &whole), 1.0, (lambda, &whole))?;
+    Ok(())
+}
 
-    // 𝒲 = Σ_L w_L B_L,aa − ½ Σ_{L,r} B_L,rt (z B_L)_ru, the active
-    // columns; the first per u, A_u the n_aux × n_act block of column
-    // n_core + u.
+/// Writes 𝒲 = Σ_L w_L B_L,aa − ½ Σ_{L,r} B_L,rt (z B_L)_ru, the active
+/// columns, into the scratch's and into `w_act`.
+///
+/// `left` is left z B^L.
+#[track_caller]
+fn w_active(
+    gpu: &GpuResources,
+    e: &Extents,
+    b: &Whole<'_>,
+    held: &mut Held<'_>,
+    left: &mut PartMut<'_, f64>,
+    w_act: &mut impl DeviceSliceMut<f64>,
+) -> Result<()> {
+    let (m, nc, a, q) = (e.m, e.nc, e.a, e.q);
+    let (mi, qi, ai, qmi) = (e.mi, e.qi, e.ai, b.qmi);
+    let (qm, aa, stride) = (q * m, a * a, i64::from(qmi));
+    let (b_mo, z) = (&b.b_mo, &b.z);
+    // The first per u, A_u the n_aux × n_act block of column n_core + u.
     gpu.gemm_strided_batched(
-        OP_N, OP_N, qi, mi, mi, 1.0, &b_mo, qi, stride, &z, mi, 0, 0.0, &mut left, qi, stride, mi,
+        OP_N, OP_N, qi, mi, mi, 1.0, b_mo, qi, stride, z, mi, 0, 0.0, left, qi, stride, mi,
     )?;
-    {
-        let mut w_aa = part_mut(&mut w_phi, 0, aa);
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            ai,
-            ai,
-            qmi,
-            -0.5,
-            &part(&b_mo, qm * nc, qm * a),
-            qmi,
-            &part(&left, qm * nc, qm * a),
-            qmi,
-            0.0,
-            &mut w_aa,
-            ai,
-        )?;
-        let at = q * (nc + m * nc);
-        gpu.gemm_strided_batched(
-            OP_T,
-            OP_N,
-            ai,
-            1,
-            qi,
-            1.0,
-            &part(&b_mo, at, b_mo.len() - at),
-            qi,
-            stride,
-            &w,
-            qi,
-            0,
-            1.0,
-            &mut w_aa,
-            ai,
-            i64::from(ai),
-            ai,
-        )?;
-        stream.copy_device(w_act, &w_aa)?;
-    }
+    let mut w_aa = part_mut(&mut held.w_phi, 0, aa);
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        ai,
+        ai,
+        qmi,
+        -0.5,
+        &part(b_mo, qm * nc, qm * a),
+        qmi,
+        &part(&*left, qm * nc, qm * a),
+        qmi,
+        0.0,
+        &mut w_aa,
+        ai,
+    )?;
+    let at = q * (nc + m * nc);
+    gpu.gemm_strided_batched(
+        OP_T,
+        OP_N,
+        ai,
+        1,
+        qi,
+        1.0,
+        &part(b_mo, at, b_mo.len() - at),
+        qi,
+        stride,
+        &held.w,
+        qi,
+        0,
+        1.0,
+        &mut w_aa,
+        ai,
+        i64::from(ai),
+        ai,
+    )?;
+    gpu.stream().copy_device(w_act, &w_aa)?;
+    Ok(())
+}
 
-    // 𝒲 and Φ down; 𝒲 + 𝒲ᵀ, row-major, the sigma's one-body operator.
-    let end = fb_mcscf::home(host, "nevpt2 z^c adjoint's");
-    let end = turn_read!(stream.download(end, &w_phi)?)?;
+/// Returns Φ: 𝒲 and Φ down, and 𝒲 + 𝒲ᵀ, row-major, set as the sigma's
+/// one-body operator.
+#[track_caller]
+fn operator<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    sigma: &mut Sigma<'_>,
+    e: &Extents,
+    host: &mut Host<'_, H>,
+    w_phi: &PartMut<'_, f64>,
+) -> Result<f64> {
+    let a = e.a;
+    let aa = a * a;
+    let stream = gpu.stream();
+    let end = fb_mcscf::home(host.end, "nevpt2 z^c adjoint's");
+    let end = turn_read!(stream.download(end, w_phi)?)?;
     let phi = end[aa];
-    let (operator, eri) = work[..aa + a.pow(4)].split_at_mut(aa);
+    let (operator, eri) = host.work[..aa + a.pow(4)].split_at_mut(aa);
     for t in 0..a {
         for u in 0..a {
             operator[t * a + u] = end[t + a * u] + end[u + a * t];
         }
     }
     eri.fill(0.0);
-    *host = Some(turn_read!(
+    *host.end = Some(turn_read!(
         sigma.set_integrals(stream, 0.0, operator, eri, end)?
     )?);
-
-    // y^c: one sigma of the roots, each column added at its weight.
-    {
-        let (mut y_c, mut sigma_scratch) = split_at_mut(&mut rest, n_det * roots);
-        sigma.apply(
-            gpu,
-            strings.0,
-            strings.1,
-            CiLayout::Full,
-            &vectors,
-            &mut y_c,
-            &mut sigma_scratch,
-        )?;
-        let one = Block::whole(&[n_det]);
-        for (r, &weight) in weights.iter().enumerate() {
-            permute(
-                gpu,
-                weight,
-                (&part(&y_c, r * n_det, n_det), &one),
-                1.0,
-                (&mut part_mut(y, r * n_det, n_det), &one),
-            )?;
-        }
-    }
-    let square = Block::whole(&[m, m]);
-    permute(gpu, 1.0, (&z, &square), 1.0, (h_bar, &square))?;
     Ok(phi)
+}
+
+/// Adds y^c onto `y`: one sigma of the roots, each column added at its
+/// weight.
+///
+/// `rest` holds y^c beside the sigma's scratch.
+#[track_caller]
+fn y_c(
+    gpu: &GpuResources,
+    sigma: &Sigma<'_>,
+    e: &Extents,
+    set: &Roots<'_>,
+    rest: &mut PartMut<'_, f64>,
+    y: &mut impl DeviceSliceMut<f64>,
+) -> Result<()> {
+    let n_det = e.n_det;
+    let (mut y_c, mut sigma_scratch) = split_at_mut(rest, n_det * e.roots);
+    sigma.apply(
+        gpu,
+        set.alpha,
+        set.beta,
+        CiLayout::Full,
+        &set.vectors,
+        &mut y_c,
+        &mut sigma_scratch,
+    )?;
+    let one = Block::whole(&[n_det]);
+    for (r, &weight) in set.weights.iter().enumerate() {
+        permute(
+            gpu,
+            weight,
+            (&part(&y_c, r * n_det, n_det), &one),
+            1.0,
+            (&mut part_mut(y, r * n_det, n_det), &one),
+        )?;
+    }
+    Ok(())
 }
