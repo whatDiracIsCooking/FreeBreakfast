@@ -47,10 +47,10 @@ use contracts::debug_requires;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 
@@ -58,7 +58,7 @@ use super::super::adjoint::{Functional, read};
 use super::super::hessian_product::{pc_hessian_product, product_len, qd_pc_hessian_product};
 use super::super::hessian_tangents::{CLUSTER, Degenerate};
 use super::super::pc_adjoint::HeldPool;
-use super::product_terms::{Extents, Stacks, pair_with};
+use super::product_terms::{Extents as Pairing, Stacks, pair_with};
 use crate::class::Batch;
 
 /// Returns the orbitals each cluster of `pairs` joins.
@@ -205,6 +205,533 @@ fn identity(m: usize) -> Vec<f64> {
         .collect()
 }
 
+/// The orbital count and the extents a turn hands the BLAS, beside the
+/// pairing's.
+struct Extents {
+    m: usize,
+    mi: i32,
+    qi: i32,
+    qmi: i32,
+    stride: i64,
+    pairing: Pairing,
+}
+
+/// The point the readings are taken at: h, B and the CI vectors.
+struct Point<'a> {
+    h_mo: Part<'a, f64>,
+    b_mo: Part<'a, f64>,
+    vector: Part<'a, f64>,
+}
+
+/// A QD state's operands: the roots' weights, W and, at dynamic weights,
+/// the coordinates' weight slot.
+#[derive(Clone, Copy)]
+struct Qd<'a> {
+    weights: &'a [f64],
+    w: &'a [f64],
+    w_dot: Option<&'a [f64]>,
+}
+
+/// The held scratch a reading writes: U and the direction, the turned
+/// point, a turn's work, the zeros, the product and the pairing's column.
+struct Tenants<'a> {
+    ud: PartMut<'a, f64>,
+    point: PartMut<'a, f64>,
+    w: PartMut<'a, f64>,
+    zero: PartMut<'a, f64>,
+    product: PartMut<'a, f64>,
+    column: PartMut<'a, f64>,
+}
+
+/// The pairs' host tables: M_PP' (`np × np`), M^dP (`np`) and G^P_j (`k` a
+/// pair).
+struct Tables {
+    mm: Vec<f64>,
+    mixed: Vec<f64>,
+    g: Vec<f64>,
+}
+
+/// What every reading of [`degenerate_terms`] takes, and the largest
+/// shift of E_corr its turned bases have shown.
+struct Readings<'a, 's, H, I, S, N> {
+    gpu: &'a GpuResources,
+    f: &'a Functional,
+    e: Extents,
+    at: Point<'a>,
+    sigma: &'a mut Sigma<'s>,
+    strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    qd: Option<Qd<'a>>,
+    settings: (Batch, f64, usize),
+    stacks: Stacks<'a>,
+    energy: f64,
+    to: Tenants<'a>,
+    host: &'a mut Option<H>,
+    host_info: &'a mut Option<I>,
+    work: &'a mut [f64],
+    pool: &'a HeldPool,
+    scratch: &'a mut S,
+    info: &'a mut N,
+    rotation_shift: f64,
+}
+
+/// Narrows the extents of `k` coordinates over `m` orbitals, `q` auxiliary
+/// functions and `n_det` determinants, one past the BLAS's 32-bit dispatch
+/// refused `InvalidConfig`.
+fn turn_extents(m: usize, q: usize, n_det: usize, k: usize) -> Result<Extents> {
+    let (m2, bq) = (m * m, q * m * m);
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 degenerate pairs: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (mi, qi, qmi) = (
+        blas("n_mo", m)?,
+        blas("n_aux", q)?,
+        blas("n_aux n_mo", q * m)?,
+    );
+    let pairing = Pairing {
+        m2,
+        bq,
+        n_det,
+        k,
+        m2i: blas("n_mo²", m2)?,
+        bqi: blas("n_aux n_mo²", bq)?,
+        ni: blas("n_det", n_det)?,
+        ki: blas("k", k)?,
+    };
+    let stride = i64::from(qmi);
+    Ok(Extents {
+        m,
+        mi,
+        qi,
+        qmi,
+        stride,
+        pairing,
+    })
+}
+
+/// The split of `diagonal` over the pair.
+fn split_in(diagonal: &[f64], [p, q]: [usize; 2]) -> f64 {
+    diagonal[p] - diagonal[q]
+}
+
+/// The h direction of a unit step in the pair's split: +1 at p, −1 at q.
+fn split_of(m: usize, [p, q]: [usize; 2]) -> Vec<f64> {
+    #[expect(clippy::disallowed_macros, reason = "n_mo doubles on the host")]
+    let mut along = vec![0.0; m];
+    (along[p], along[q]) = (1.0, -1.0);
+    along
+}
+
+/// The orbital pairs `a` and `b` share, none when they are disjoint.
+fn shared(pairs: &[[usize; 2]], a: usize, b: usize) -> Option<usize> {
+    (pairs[a].iter()).find(|o| pairs[b].contains(o)).copied()
+}
+
+impl<H, I, S, N> Readings<'_, '_, H, I, S, N>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    S: DeviceSliceMut<f64>,
+    N: DeviceSliceMut<i32>,
+{
+    /// Takes `u` and diag(`along`) up through the host end.
+    fn upload_turn(&mut self, u: &[f64], along: &[f64]) -> Status {
+        let (m, m2) = (self.e.m, self.e.pairing.m2);
+        let mut end = fb_mcscf::home(self.host, "nevpt2 degenerate pairs'");
+        end[..m2].copy_from_slice(u);
+        end[m2..2 * m2].fill(0.0);
+        for (r, a) in along.iter().enumerate() {
+            end[m2 + r * (m + 1)] = *a;
+        }
+        *self.host = Some(turn_read!(self.gpu.stream().upload(&mut self.to.ud, end)?)?);
+        Ok(())
+    }
+
+    /// Forms the turned point (Uᵀ h U, Uᵀ B_Q U).
+    fn turn_point(&mut self) -> Status {
+        let (gpu, to) = (self.gpu, &mut self.to);
+        let (mi, qi, qmi, stride) = (self.e.mi, self.e.qi, self.e.qmi, self.e.stride);
+        let (m2, bq) = (self.e.pairing.m2, self.e.pairing.bq);
+        let u = part(&to.ud, 0, m2);
+        // (Uᵀ h U, Uᵀ B_Q U): B U as rows (Q, p), then each r slab by U.
+        // Not fb_recipes::congruence: (Uᵀ h) U associates the other way.
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            mi,
+            mi,
+            mi,
+            1.0,
+            &u,
+            mi,
+            &self.at.h_mo,
+            mi,
+            0.0,
+            &mut to.w,
+            mi,
+        )?;
+        let mut turned_h = part_mut(&mut to.point, 0, m2);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            mi,
+            mi,
+            1.0,
+            &to.w,
+            mi,
+            &u,
+            mi,
+            0.0,
+            &mut turned_h,
+            mi,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            qmi,
+            mi,
+            mi,
+            1.0,
+            &self.at.b_mo,
+            qmi,
+            &u,
+            mi,
+            0.0,
+            &mut to.w,
+            qmi,
+        )?;
+        let mut turned_b = part_mut(&mut to.point, m2, bq);
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            qi,
+            mi,
+            mi,
+            1.0,
+            &to.w,
+            qi,
+            stride,
+            &u,
+            mi,
+            0,
+            0.0,
+            &mut turned_b,
+            qi,
+            stride,
+            mi,
+        )
+    }
+
+    /// Runs the product at the turned point along the direction, Ḃ = 0 and
+    /// ċ = 0: its E_corr there and, at a QD state, its weight row ṗ.
+    fn product_at(&mut self) -> Result<(f64, Vec<f64>)> {
+        let (gpu, f) = (self.gpu, self.f);
+        let (m2, bq, n_det) = (self.e.pairing.m2, self.e.pairing.bq, self.e.pairing.n_det);
+        gpu.stream().zero(&mut self.to.w)?;
+        let direction = part(&self.to.ud, m2, m2);
+        let turned = (part(&self.to.point, 0, m2), part(&self.to.point, m2, bq));
+        let along = (
+            direction,
+            part(&self.to.w, 0, bq),
+            part(&self.to.zero, m2, n_det),
+        );
+        Ok(match self.qd {
+            None => (
+                pc_hessian_product(
+                    gpu,
+                    f,
+                    turned,
+                    (&mut *self.sigma, self.strings),
+                    part(&self.at.vector, 0, n_det),
+                    part(&self.to.zero, 0, m2),
+                    self.settings,
+                    along,
+                    &mut self.to.product,
+                    (
+                        &mut *self.host,
+                        &mut *self.host_info,
+                        &mut *self.work,
+                        self.pool,
+                    ),
+                    &mut *self.scratch,
+                    &mut *self.info,
+                )?
+                .energies
+                .total,
+                Vec::new(),
+            ),
+            Some(Qd {
+                weights, w: w_qd, ..
+            }) => {
+                let none = part(&self.to.zero, 0, 0);
+                let got = qd_pc_hessian_product(
+                    gpu,
+                    f,
+                    turned,
+                    (&mut *self.sigma, self.strings),
+                    (weights, part(&self.at.vector, 0, n_det)),
+                    (w_qd, part(&self.to.zero, 0, m2)),
+                    self.settings,
+                    (along.0, along.1, along.2, None),
+                    (none, none, none),
+                    &mut self.to.product,
+                    (
+                        &mut *self.host,
+                        &mut *self.host_info,
+                        &mut *self.work,
+                        self.pool,
+                    ),
+                    &mut *self.scratch,
+                    &mut *self.info,
+                )?;
+                let total = (w_qd.iter().zip(&got.adjoint.walked))
+                    .map(|(w, e)| w * e.total)
+                    .sum();
+                (total, got.p_dot)
+            }
+        })
+    }
+
+    /// Turns the product back, U · Uᵀ on h̄'s and each Λ_Q's change, into
+    /// the point's place, ẏ as it stands beside them.
+    fn turn_back(&mut self) -> Status {
+        let (gpu, to) = (self.gpu, &mut self.to);
+        let (mi, qi, qmi, stride) = (self.e.mi, self.e.qi, self.e.qmi, self.e.stride);
+        let (m2, bq, n_det) = (self.e.pairing.m2, self.e.pairing.bq, self.e.pairing.n_det);
+        let u = part(&to.ud, 0, m2);
+        // Not fb_recipes::congruence: (U h̄) Uᵀ associates the other way.
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            mi,
+            mi,
+            1.0,
+            &u,
+            mi,
+            &to.product,
+            mi,
+            0.0,
+            &mut to.w,
+            mi,
+        )?;
+        let mut back_h = part_mut(&mut to.point, 0, m2);
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            mi,
+            mi,
+            mi,
+            1.0,
+            &to.w,
+            mi,
+            &u,
+            mi,
+            0.0,
+            &mut back_h,
+            mi,
+        )?;
+        let lambda = part(&to.product, m2, bq);
+        gpu.gemm(
+            OP_N, OP_T, qmi, mi, mi, 1.0, &lambda, qmi, &u, mi, 0.0, &mut to.w, qmi,
+        )?;
+        let mut back_b = part_mut(&mut to.point, m2, bq);
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_T,
+            qi,
+            mi,
+            mi,
+            1.0,
+            &to.w,
+            qi,
+            stride,
+            &u,
+            mi,
+            0,
+            0.0,
+            &mut back_b,
+            qi,
+            stride,
+            mi,
+        )?;
+        let y = part(&to.product, m2 + bq, n_det);
+        gpu.stream()
+            .copy_device(&mut part_mut(&mut to.point, m2 + bq, n_det), &y)
+    }
+
+    /// Runs the product at C U along diag(along) there: h̄'s change's
+    /// diagonal, and with `paired` ⟨t_j, U P Uᵀ⟩ over every j.
+    fn product_in(
+        &mut self,
+        u: &[f64],
+        along: &[f64],
+        paired: bool,
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
+        let m = self.e.m;
+        let (m2, bq, n_det, k) = (
+            self.e.pairing.m2,
+            self.e.pairing.bq,
+            self.e.pairing.n_det,
+            self.e.pairing.k,
+        );
+        self.upload_turn(u, along)?;
+        self.turn_point()?;
+        let (total, p_dot) = self.product_at()?;
+        self.rotation_shift = self.rotation_shift.max((total - self.energy).abs());
+        let h_bar = read(self.gpu, self.host, &part(&self.to.product, 0, m2))?;
+        let diagonal = (0..m).map(|r| h_bar[r * (m + 1)]).collect();
+        if !paired {
+            return Ok((diagonal, Vec::new()));
+        }
+        self.turn_back()?;
+        let back = part(&self.to.point, 0, m2 + bq + n_det);
+        pair_with(
+            self.gpu,
+            &self.stacks,
+            &self.e.pairing,
+            &back,
+            0,
+            1,
+            &mut self.to.column,
+        )?;
+        let mut paired = read(self.gpu, self.host, &part(&self.to.column, 0, k))?;
+        // The weight slot's share, ⟨ẇ^j, ṗ⟩, ṗ the reading's ∂p/∂δ_P.
+        if let Some(w_dot) = self.qd.and_then(|qd| qd.w_dot) {
+            let n = p_dot.len();
+            for (j, g) in paired.iter_mut().enumerate() {
+                *g += (w_dot[j * n..(j + 1) * n].iter().zip(&p_dot))
+                    .map(|(w, p)| w * p)
+                    .sum::<f64>();
+            }
+        }
+        Ok((diagonal, paired))
+    }
+
+    /// Takes each pair's own three readings: the splits at 0, π/4 (M_PP,
+    /// with G^P) and π/8 (M^dP).
+    fn own_readings(&mut self, pairs: &[[usize; 2]], t: &mut Tables) -> Status {
+        let (m, k, np) = (self.e.m, self.e.pairing.k, pairs.len());
+        let Tables { mm, mixed, g } = t;
+        for (at, &pair) in pairs.iter().enumerate() {
+            let along = split_of(m, pair);
+            let mut u = identity(m);
+            let dd = split_in(&self.product_in(&u, &along, false)?.0, pair);
+            turn(&mut u, m, pair, TURN);
+            let (diagonal, paired) = self.product_in(&u, &along, true)?;
+            mm[at * (np + 1)] = split_in(&diagonal, pair);
+            g[at * k..(at + 1) * k].copy_from_slice(&paired);
+            turn(&mut u, m, pair, HALF_TURN);
+            let half = split_in(&self.product_in(&u, &along, false)?.0, pair);
+            mixed[at] = half - 0.5 * (dd + mm[at * (np + 1)]);
+        }
+        Ok(())
+    }
+
+    /// Reads M_PP' of disjoint pairs: P with as many of its partners not
+    /// yet read as are disjoint from each other, turned by π/4 at once.
+    fn disjoint_partners(&mut self, pairs: &[[usize; 2]], mm: &mut [f64]) -> Status {
+        let (m, np) = (self.e.m, pairs.len());
+        #[expect(clippy::disallowed_macros, reason = "np² flags on the host")]
+        let mut known = vec![false; np * np];
+        for at in 0..np {
+            loop {
+                let mut group: Vec<usize> = Vec::new();
+                for other in 0..np {
+                    if other == at
+                        || known[at + np * other]
+                        || shared(pairs, at, other).is_some()
+                        || group.iter().any(|&g0| shared(pairs, g0, other).is_some())
+                    {
+                        continue;
+                    }
+                    group.push(other);
+                }
+                if group.is_empty() {
+                    break;
+                }
+                let mut u = identity(m);
+                for &p in std::iter::once(&at).chain(&group) {
+                    turn(&mut u, m, pairs[p], TURN);
+                }
+                let diagonal = self.product_in(&u, &split_of(m, pairs[at]), false)?.0;
+                for other in group {
+                    let s = split_in(&diagonal, pairs[other]);
+                    (mm[at + np * other], mm[other + np * at]) = (s, s);
+                    (known[at + np * other], known[other + np * at]) = (true, true);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads M_PP' of pairs sharing an orbital, by the polarization of
+    /// Y = δ_P + δ_P'.
+    fn sharing_partners(&mut self, pairs: &[[usize; 2]], mm: &mut [f64]) -> Status {
+        let (m, np) = (self.e.m, pairs.len());
+        // M_PP' of pairs sharing orbital s, P = (a, s) and P' = (s, b): Y = δ_P
+        // + δ_P' is [[0, 1, 0], [1, 0, 1], [0, 1, 0]] over (a, s, b), whose
+        // eigenvectors (1, √2, 1) / 2, (1, 0, −1) / √2 and (1, −√2, 1) / 2
+        // (eigenvalues √2, 0, −√2) are U's columns a, s and b; along
+        // diag(√2, 0, −√2) there Y·Y = √2 (h̄_aa − h̄_bb).
+        let (root, half_root) = (std::f64::consts::SQRT_2, std::f64::consts::FRAC_1_SQRT_2);
+        for at in 0..np {
+            for other in 0..at {
+                let Some(s) = shared(pairs, at, other) else {
+                    continue;
+                };
+                let end = |pair: [usize; 2]| if pair[0] == s { pair[1] } else { pair[0] };
+                let (a, b) = (end(pairs[at]), end(pairs[other]));
+                let mut u = identity(m);
+                for (col, va, vs, vb) in [
+                    (a, 0.5, half_root, 0.5),
+                    (s, half_root, 0.0, -half_root),
+                    (b, 0.5, -half_root, 0.5),
+                ] {
+                    (u[a + m * col], u[s + m * col], u[b + m * col]) = (va, vs, vb);
+                }
+                #[expect(clippy::disallowed_macros, reason = "n_mo doubles on the host")]
+                let mut along = vec![0.0; m];
+                (along[a], along[b]) = (root, -root);
+                let diagonal = self.product_in(&u, &along, false)?.0;
+                let yy = root * (diagonal[a] - diagonal[b]);
+                let value = 0.5 * (yy - mm[at * (np + 1)] - mm[other * (np + 1)]);
+                (mm[at + np * other], mm[other + np * at]) = (value, value);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Sums the pairs' terms into `out`, `k × k`: K^P_j = G^P_j + M^dP d^P_j −
+/// M_PP φ^P_j, then Σ_P (φ^P_i K^P_j + φ^P_j K^P_i) + Σ_PP' M_PP' φ^P_i
+/// φ^P'_j.
+fn pairs_part(k: usize, phi: &[f64], split: &[f64], t: &Tables, out: &mut [f64]) {
+    let Tables { mm, mixed, g } = t;
+    let np = mixed.len();
+    // K^P_j = G^P_j + M^dP d^P_j − M_PP φ^P_j, then the terms.
+    let kk: Vec<f64> = (0..np * k)
+        .map(|at| g[at] + mixed[at / k] * split[at] - mm[(at / k) * (np + 1)] * phi[at])
+        .collect();
+    for j in 0..k {
+        for i in 0..k {
+            let mut sum = 0.0;
+            for at in 0..np {
+                sum += phi[at * k + i] * kk[at * k + j] + phi[at * k + j] * kk[at * k + i];
+                for other in 0..np {
+                    sum += mm[at + np * other] * phi[at * k + i] * phi[other * k + j];
+                }
+            }
+            out[i + k * j] = sum;
+        }
+    }
+}
+
 /// Returns a degenerate inactive pair's own terms (the module's "A
 /// degenerate inactive pair") over the k coordinates.
 ///
@@ -266,15 +793,11 @@ fn identity(m: usize) -> Vec<f64> {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "pc_hessian_product's, with the pairs, the stacks and the call's own scratch"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the turned product, then each pair's three readings, the partners' and the sum"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the product's operands, as it takes them"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn degenerate_terms<H, I>(
@@ -316,313 +839,55 @@ where
             held.len()
         )));
     }
-    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "nevpt2 degenerate pairs: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
-    };
-    let (mi, qi, qmi) = (
-        blas("n_mo", m)?,
-        blas("n_aux", q)?,
-        blas("n_aux n_mo", q * m)?,
-    );
-    let dims = Extents {
-        m2,
-        bq,
-        n_det,
-        k,
-        m2i: blas("n_mo²", m2)?,
-        bqi: blas("n_aux n_mo²", bq)?,
-        ni: blas("n_det", n_det)?,
-        ki: blas("k", k)?,
-    };
+    let e = turn_extents(m, q, n_det, k)?;
     let (t_h, t_b, t_c) = stacks;
-    let t = Stacks { t_h, t_b, t_c };
-    let stride = i64::from(qmi);
-    let (mut ud, mut rest) = split_at_mut(held, 2 * m2);
-    let (mut point, mut rest) = split_at_mut(&mut rest, m2 + bq + n_det);
-    let (mut w, mut rest) = split_at_mut(&mut rest, bq);
+    let (ud, mut rest) = split_at_mut(held, 2 * m2);
+    let (point, mut rest) = split_at_mut(&mut rest, m2 + bq + n_det);
+    let (w, mut rest) = split_at_mut(&mut rest, bq);
     let (mut zero, mut rest) = split_at_mut(&mut rest, m2 + n_det);
-    let (mut product, mut column) = split_at_mut(&mut rest, product_len(f, n_det));
+    let (product, column) = split_at_mut(&mut rest, product_len(f, n_det));
     gpu.stream().zero(&mut zero)?;
-
-    // The product at C U along diag(along) there: h̄'s change's diagonal,
-    // and with `paired` ⟨t_j, U P Uᵀ⟩ over every j.
-    let mut product_in = |u: &[f64], along: &[f64], paired: bool| -> Result<(Vec<f64>, Vec<f64>)> {
-        let mut end = fb_mcscf::home(host, "nevpt2 degenerate pairs'");
-        end[..m2].copy_from_slice(u);
-        end[m2..2 * m2].fill(0.0);
-        for (r, a) in along.iter().enumerate() {
-            end[m2 + r * (m + 1)] = *a;
-        }
-        *host = Some(turn_read!(gpu.stream().upload(&mut ud, end)?)?);
-        let (u, direction) = (part(&ud, 0, m2), part(&ud, m2, m2));
-        // (Uᵀ h U, Uᵀ B_Q U): B U as rows (Q, p), then each r slab by U.
-        // Not fb_recipes::congruence: (Uᵀ h) U associates the other way.
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, mi, 1.0, &u, mi, &h_mo, mi, 0.0, &mut w, mi,
-        )?;
-        let mut turned_h = part_mut(&mut point, 0, m2);
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            mi,
-            mi,
-            mi,
-            1.0,
-            &w,
-            mi,
-            &u,
-            mi,
-            0.0,
-            &mut turned_h,
-            mi,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, qmi, mi, mi, 1.0, &b_mo, qmi, &u, mi, 0.0, &mut w, qmi,
-        )?;
-        let mut turned_b = part_mut(&mut point, m2, bq);
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_N,
-            qi,
-            mi,
-            mi,
-            1.0,
-            &w,
-            qi,
-            stride,
-            &u,
-            mi,
-            0,
-            0.0,
-            &mut turned_b,
-            qi,
-            stride,
-            mi,
-        )?;
-        gpu.stream().zero(&mut w)?;
-        let turned = (part(&point, 0, m2), part(&point, m2, bq));
-        let along = (direction, part(&w, 0, bq), part(&zero, m2, n_det));
-        let (total, p_dot) = match qd {
-            None => (
-                pc_hessian_product(
-                    gpu,
-                    f,
-                    turned,
-                    (&mut *sigma, strings),
-                    part(&vector, 0, n_det),
-                    part(&zero, 0, m2),
-                    (batch, floor, lwork),
-                    along,
-                    &mut product,
-                    (&mut *host, &mut *host_info, &mut *work, pool),
-                    &mut *scratch,
-                    &mut *info,
-                )?
-                .energies
-                .total,
-                Vec::new(),
-            ),
-            Some((weights, w_qd, _)) => {
-                let none = part(&zero, 0, 0);
-                let got = qd_pc_hessian_product(
-                    gpu,
-                    f,
-                    turned,
-                    (&mut *sigma, strings),
-                    (weights, part(&vector, 0, n_det)),
-                    (w_qd, part(&zero, 0, m2)),
-                    (batch, floor, lwork),
-                    (along.0, along.1, along.2, None),
-                    (none, none, none),
-                    &mut product,
-                    (&mut *host, &mut *host_info, &mut *work, pool),
-                    &mut *scratch,
-                    &mut *info,
-                )?;
-                let total = (w_qd.iter().zip(&got.adjoint.walked))
-                    .map(|(w, e)| w * e.total)
-                    .sum();
-                (total, got.p_dot)
-            }
-        };
-        out.rotation_shift = out.rotation_shift.max((total - energy).abs());
-        let h_bar = read(gpu, host, &part(&product, 0, m2))?;
-        let diagonal = (0..m).map(|r| h_bar[r * (m + 1)]).collect();
-        if !paired {
-            return Ok((diagonal, Vec::new()));
-        }
-        // U · Uᵀ on h̄'s and each Λ_Q's change, into the point's place; ẏ
-        // as it stands beside them.
-        // Not fb_recipes::congruence: (U h̄) Uᵀ associates the other way.
-        gpu.gemm(
-            OP_N, OP_N, mi, mi, mi, 1.0, &u, mi, &product, mi, 0.0, &mut w, mi,
-        )?;
-        let mut back_h = part_mut(&mut point, 0, m2);
-        gpu.gemm(
-            OP_N,
-            OP_T,
-            mi,
-            mi,
-            mi,
-            1.0,
-            &w,
-            mi,
-            &u,
-            mi,
-            0.0,
-            &mut back_h,
-            mi,
-        )?;
-        let lambda = part(&product, m2, bq);
-        gpu.gemm(
-            OP_N, OP_T, qmi, mi, mi, 1.0, &lambda, qmi, &u, mi, 0.0, &mut w, qmi,
-        )?;
-        let mut back_b = part_mut(&mut point, m2, bq);
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_T,
-            qi,
-            mi,
-            mi,
-            1.0,
-            &w,
-            qi,
-            stride,
-            &u,
-            mi,
-            0,
-            0.0,
-            &mut back_b,
-            qi,
-            stride,
-            mi,
-        )?;
-        let y = part(&product, m2 + bq, n_det);
-        gpu.stream()
-            .copy_device(&mut part_mut(&mut point, m2 + bq, n_det), &y)?;
-        let back = part(&point, 0, m2 + bq + n_det);
-        pair_with(gpu, &t, &dims, &back, 0, 1, &mut column)?;
-        let mut paired = read(gpu, host, &part(&column, 0, k))?;
-        // The weight slot's share, ⟨ẇ^j, ṗ⟩, ṗ the reading's ∂p/∂δ_P.
-        if let Some(w_dot) = qd.and_then(|(_, _, w_dot)| w_dot) {
-            let n = p_dot.len();
-            for (j, g) in paired.iter_mut().enumerate() {
-                *g += (w_dot[j * n..(j + 1) * n].iter().zip(&p_dot))
-                    .map(|(w, p)| w * p)
-                    .sum::<f64>();
-            }
-        }
-        Ok((diagonal, paired))
-    };
-    let split_in = |diagonal: &[f64], [p, q]: [usize; 2]| diagonal[p] - diagonal[q];
-    let split_of = |[p, q]: [usize; 2]| {
-        #[expect(clippy::disallowed_macros, reason = "n_mo doubles on the host")]
-        let mut along = vec![0.0; m];
-        (along[p], along[q]) = (1.0, -1.0);
-        along
+    let mut readings = Readings {
+        gpu,
+        f,
+        e,
+        at: Point { h_mo, b_mo, vector },
+        sigma,
+        strings,
+        qd: qd.map(|(weights, w, w_dot)| Qd { weights, w, w_dot }),
+        settings: (batch, floor, lwork),
+        stacks: Stacks { t_h, t_b, t_c },
+        energy,
+        to: Tenants {
+            ud,
+            point,
+            w,
+            zero,
+            product,
+            column,
+        },
+        host,
+        host_info,
+        work,
+        pool,
+        scratch,
+        info,
+        rotation_shift: 0.0,
     };
 
     #[expect(
         clippy::disallowed_macros,
         reason = "np², np and np k doubles on the host"
     )]
-    let (mut mm, mut mixed, mut g) = (vec![0.0; np * np], vec![0.0; np], vec![0.0; np * k]);
-    for (at, &pair) in pairs.iter().enumerate() {
-        let along = split_of(pair);
-        let mut u = identity(m);
-        let dd = split_in(&product_in(&u, &along, false)?.0, pair);
-        turn(&mut u, m, pair, TURN);
-        let (diagonal, paired) = product_in(&u, &along, true)?;
-        mm[at * (np + 1)] = split_in(&diagonal, pair);
-        g[at * k..(at + 1) * k].copy_from_slice(&paired);
-        turn(&mut u, m, pair, HALF_TURN);
-        let half = split_in(&product_in(&u, &along, false)?.0, pair);
-        mixed[at] = half - 0.5 * (dd + mm[at * (np + 1)]);
-    }
-    // The orbital two pairs share, none when they are disjoint.
-    let shared = |a: usize, b: usize| (pairs[a].iter()).find(|o| pairs[b].contains(o)).copied();
-    // M_PP' of disjoint pairs: P with as many of its partners not yet read
-    // as are disjoint from each other, turned by π/4 at once.
-    #[expect(clippy::disallowed_macros, reason = "np² flags on the host")]
-    let mut known = vec![false; np * np];
-    for at in 0..np {
-        loop {
-            let mut group: Vec<usize> = Vec::new();
-            for other in 0..np {
-                if other == at
-                    || known[at + np * other]
-                    || shared(at, other).is_some()
-                    || group.iter().any(|&g0| shared(g0, other).is_some())
-                {
-                    continue;
-                }
-                group.push(other);
-            }
-            if group.is_empty() {
-                break;
-            }
-            let mut u = identity(m);
-            for &p in std::iter::once(&at).chain(&group) {
-                turn(&mut u, m, pairs[p], TURN);
-            }
-            let diagonal = product_in(&u, &split_of(pairs[at]), false)?.0;
-            for other in group {
-                let s = split_in(&diagonal, pairs[other]);
-                (mm[at + np * other], mm[other + np * at]) = (s, s);
-                (known[at + np * other], known[other + np * at]) = (true, true);
-            }
-        }
-    }
-    // M_PP' of pairs sharing orbital s, P = (a, s) and P' = (s, b): Y = δ_P
-    // + δ_P' is [[0, 1, 0], [1, 0, 1], [0, 1, 0]] over (a, s, b), whose
-    // eigenvectors (1, √2, 1) / 2, (1, 0, −1) / √2 and (1, −√2, 1) / 2
-    // (eigenvalues √2, 0, −√2) are U's columns a, s and b; along
-    // diag(√2, 0, −√2) there Y·Y = √2 (h̄_aa − h̄_bb).
-    let (root, half_root) = (std::f64::consts::SQRT_2, std::f64::consts::FRAC_1_SQRT_2);
-    for at in 0..np {
-        for other in 0..at {
-            let Some(s) = shared(at, other) else {
-                continue;
-            };
-            let end = |pair: [usize; 2]| if pair[0] == s { pair[1] } else { pair[0] };
-            let (a, b) = (end(pairs[at]), end(pairs[other]));
-            let mut u = identity(m);
-            for (col, va, vs, vb) in [
-                (a, 0.5, half_root, 0.5),
-                (s, half_root, 0.0, -half_root),
-                (b, 0.5, -half_root, 0.5),
-            ] {
-                (u[a + m * col], u[s + m * col], u[b + m * col]) = (va, vs, vb);
-            }
-            #[expect(clippy::disallowed_macros, reason = "n_mo doubles on the host")]
-            let mut along = vec![0.0; m];
-            (along[a], along[b]) = (root, -root);
-            let diagonal = product_in(&u, &along, false)?.0;
-            let yy = root * (diagonal[a] - diagonal[b]);
-            let value = 0.5 * (yy - mm[at * (np + 1)] - mm[other * (np + 1)]);
-            (mm[at + np * other], mm[other + np * at]) = (value, value);
-        }
-    }
-    // K^P_j = G^P_j + M^dP d^P_j − M_PP φ^P_j, then the terms.
-    let kk: Vec<f64> = (0..np * k)
-        .map(|at| g[at] + mixed[at / k] * split[at] - mm[(at / k) * (np + 1)] * phi[at])
-        .collect();
-    for j in 0..k {
-        for i in 0..k {
-            let mut sum = 0.0;
-            for at in 0..np {
-                sum += phi[at * k + i] * kk[at * k + j] + phi[at * k + j] * kk[at * k + i];
-                for other in 0..np {
-                    sum += mm[at + np * other] * phi[at * k + i] * phi[other * k + j];
-                }
-            }
-            out.part[i + k * j] = sum;
-        }
-    }
+    let mut tables = Tables {
+        mm: vec![0.0; np * np],
+        mixed: vec![0.0; np],
+        g: vec![0.0; np * k],
+    };
+    readings.own_readings(pairs, &mut tables)?;
+    readings.disjoint_partners(pairs, &mut tables.mm)?;
+    readings.sharing_partners(pairs, &mut tables.mm)?;
+    out.rotation_shift = readings.rotation_shift;
+    pairs_part(k, phi, split, &tables, &mut out.part);
     Ok(out)
 }
