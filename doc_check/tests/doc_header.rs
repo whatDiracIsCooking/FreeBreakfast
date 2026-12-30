@@ -53,8 +53,6 @@ integrals/host/tests/host/df_metric_cubic.rs 72
 integrals/host/tests/host/one_electron_cubic.rs 65
 io/src/basis/mod.rs 66
 mcscf/gpu/src/adjoint_xy.rs 68
-mcscf/gpu/src/cubic/explicit.rs 67
-mcscf/gpu/src/cubic/exyz.rs 65
 mcscf/gpu/src/fourth_derivative.rs 66
 mcscf/gpu/src/hessian.rs 92
 mcscf/gpu/src/relaxed_hessian.rs 101
