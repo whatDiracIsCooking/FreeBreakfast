@@ -39,6 +39,32 @@ pub struct Dynamic<'a> {
     pub gradients: &'a [f64],
 }
 
+/// What [`Dynamic::shares`] reads: the functional, the roots' energies, ρ
+/// and the kept derivatives, Q's rows `k × x`, the kept ḣ, Ḃ and ċ and
+/// the strings.
+#[derive(Clone, Copy)]
+pub(super) struct ShareInputs<'a> {
+    pub(super) f: &'a Functional,
+    pub(super) energies: &'a [f64],
+    pub(super) rho: &'a [f64],
+    pub(super) kept: &'a Kept,
+    pub(super) rows: &'a [f64],
+    pub(super) x: usize,
+    pub(super) h_dot: &'a [f64],
+    pub(super) b_dot: &'a [f64],
+    pub(super) c_dot: &'a [f64],
+    pub(super) sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+}
+
+/// What [`Dynamic::shares`] writes through: the sigma, the device
+/// scratch, the pinned end and the host arrays.
+pub(super) struct ShareEnds<'e, 's, 'p, H> {
+    pub(super) sigma: &'e mut Sigma<'s>,
+    pub(super) scratch: &'e mut PartMut<'p, f64>,
+    pub(super) end: &'e mut Option<H>,
+    pub(super) host: &'e mut Host,
+}
+
 /// The coordinates' first derivatives: D_A E_s at `s + R A` and ẇ^A.
 pub(super) struct Kept {
     total: Vec<f64>,
@@ -74,15 +100,12 @@ impl Dynamic<'_> {
         Kept { total, slot }
     }
 
-    /// b^A's E_ρ share at ρ with the weights' ([`qd_weight_share`]), and
-    /// the product's `p_dot` made its ω rows, over the coordinates of
-    /// `directions` = (ḣ, Ḃ, ċ) along Q's `rows`; each root's D_A g_r onto
-    /// the projected Cartesians in `host`, whose point and Lagrangian this
-    /// reads.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "rho_share's, the coordinates and the host arrays"
-    )]
+    /// b^A's E_ρ share at `at`'s ρ with the weights' ([`qd_weight_share`]),
+    /// and the product's `p_dot` made its ω rows, over the coordinates of
+    /// `at`'s directions along Q's rows.
+    ///
+    /// Each root's D_A g_r goes onto the projected Cartesians in `ends`'
+    /// host arrays, whose point and Lagrangian this reads.
     #[expect(
         clippy::disallowed_methods,
         clippy::disallowed_macros,
@@ -92,16 +115,27 @@ impl Dynamic<'_> {
     pub(super) fn shares<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
         gpu: &GpuResources,
-        f: &Functional,
-        (energies, rho, kept): (&[f64], &[f64], &Kept),
-        (rows, x): (&[f64], usize),
-        directions: (&[f64], &[f64], &[f64]),
+        at: &ShareInputs<'_>,
         p_dot: &mut [f64],
-        (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet<'_>, &DeviceStringSet<'_>)),
-        scratch: &mut PartMut<'_, f64>,
-        end: &mut Option<H>,
-        host: &mut Host,
+        ends: ShareEnds<'_, '_, '_, H>,
     ) -> Result<QdRhoShare> {
+        let ShareInputs {
+            f,
+            energies,
+            rho,
+            kept,
+            rows,
+            x,
+            sets,
+            ..
+        } = *at;
+        let directions = (at.h_dot, at.b_dot, at.c_dot);
+        let ShareEnds {
+            sigma,
+            scratch,
+            end,
+            host,
+        } = ends;
         let (r, k) = (rho.len(), rows.len() / x);
         let (count, ny) = (self.gradients.len() / r, host.roots.len());
         let per = host.lagrangian.len();
@@ -152,7 +186,7 @@ impl Dynamic<'_> {
     /// `mu` along Q's `rows`, and as many zeros: [`Roots`]' `p_dot` and
     /// `a_dot`, read as their sum alone.
     #[expect(clippy::disallowed_macros, reason = "two numbers a root and Cartesian")]
-    pub(super) fn back(&self, mu: &[f64], (rows, x): (&[f64], usize)) -> [Vec<f64>; 2] {
+    pub(super) fn back(&self, mu: &[f64], rows: &[f64], x: usize) -> [Vec<f64>; 2] {
         let r = self.b.len();
         let mut back = vec![0.0; r * x];
         expand(rows, x, (r, |c, s| -mu[c * r + s]), &mut back);
