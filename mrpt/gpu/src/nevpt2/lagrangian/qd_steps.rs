@@ -186,11 +186,8 @@ impl<'a> Tenants<'a> {
         {
             return Err(on_the_host());
         }
-        let inputs = inputs_at(
-            (h_mo, b.lent(f.counts.aux * f.n_mo() * f.n_mo())?),
-            strings,
-            roots,
-        );
+        let b_len = f.counts.aux * f.n_mo() * f.n_mo();
+        let inputs = inputs_at(h_mo, b.lent(b_len)?, strings.0, strings.1, roots);
         let note = (self.forward.take()).filter(|was| was.at == inputs && was.weights == weights);
         let forward = note.as_ref().map(|was| was.epsilon.clone());
         // The walk backwards reads the arrays and writes none: a held note

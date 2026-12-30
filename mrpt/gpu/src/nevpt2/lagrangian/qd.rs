@@ -631,7 +631,8 @@ impl<'a> Tenants<'a> {
         let f = self.f;
         let mut b: BPieces<'_, '_, _> = b.into();
         let b_len = f.counts.aux * f.n_mo() * f.n_mo();
-        let at = inputs_at((h_mo, BMo::Host(lent(b.end, b_len)?)), strings, roots);
+        let b_host = BMo::Host(lent(b.end, b_len)?);
+        let at = inputs_at(h_mo, b_host, strings.0, strings.1, roots);
         // The uniform adjoint builds the arrays again: at a held forward's
         // inputs to the same values, which keeps its note.
         let note = (self.forward.take()).filter(|was| was.held && was.at == at);
