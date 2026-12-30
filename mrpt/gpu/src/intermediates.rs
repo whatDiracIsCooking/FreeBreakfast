@@ -136,9 +136,14 @@ thread_local! {
     /// string, then by its operands' and output's extents, each list led
     /// by its rank (the module's "The einsum"): a string is looked up
     /// without a copy of it or its extents.
-    #[expect(clippy::type_complexity, reason = "the string, its extents, and the shared lowering")]
-    static LOWERED: RefCell<HashMap<String, Vec<(Vec<usize>, Rc<Lowered>)>>> =
-        RefCell::new(HashMap::new());
+    static LOWERED: RefCell<HashMap<String, Vec<Kept>>> = RefCell::new(HashMap::new());
+}
+
+/// One kept lowering of a string: its operands' and output's extents,
+/// each list led by its rank, and the lowering they share.
+struct Kept {
+    extents: Vec<usize>,
+    lowered: Rc<Lowered>,
 }
 
 /// This thread's kept lowerings, forgotten, the map's own allocation
