@@ -10,7 +10,6 @@ use fb_core::primitives::lower_index;
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{
     Budget, Claim, DeviceBuf, HeapResident, Kind, Lease, LockId, ManagerId, Rank, Resident,
-    widest_in,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
@@ -18,14 +17,16 @@ use fb_core_gpu::launch::unpack_lower;
 use fb_core_gpu::scope;
 use fb_integrals_sys::{FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES, pack_lower};
 
-use super::build::{GpuBuild, GpuSlab, PASSES, build_layout, build_scratch, gpu_build};
+use super::build::{GpuBuild, GpuSlab, PASSES, build_scratch, gpu_build};
 use super::pack::combine;
 use super::pass::{Element, Homes, PassLayout, pass, pass_layout};
 use super::rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area, shell_rows};
-use crate::df_eri::{
-    DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, GpuState, JkSum, PASS_STAGING_BYTES,
-};
+use crate::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, GpuState, JkSum};
 use crate::records::spherical_factors;
+
+mod sizing;
+
+use sizing::{buffer_bytes, element_bytes, widest_product, widest_rectangle};
 
 /// A slab the manager holds (`docs/conventional_eri.md`, "The tensors",
 /// "What a plan holds"), each a symmetric `n_pp × n_pp` matrix over the
@@ -90,60 +91,6 @@ impl Home {
         let host32 = self.host32.as_ref().expect("the fp32 copies are kept");
         (&self.resident32, host32)
     }
-}
-
-/// The widest product a plan asks for, `(with_x, sums)`, as its slabs and
-/// sums: through both slabs with `X`, through `G` alone without it, and
-/// into `sums` matrices.
-fn widest_product((with_x, sums): (bool, usize)) -> (usize, usize) {
-    (if with_x { 2 } else { 1 }, sums)
-}
-
-/// The bytes of one GPU's ERI buffer and of its pinned staging,
-/// `(device, pinned)`, at rectangles of `most` elements and a ring of
-/// `depth`: the build's ring, or the plan's widest product over the same
-/// ring (`(slabs, sums)`: its vectors, products and gpu0's matrices beside
-/// the rectangles, and with `fp32` an fp32 pass's vectors and products),
-/// whichever is larger.
-fn buffer_bytes(
-    d: &EriDims,
-    product: (usize, usize),
-    most: usize,
-    depth: usize,
-    fp32: bool,
-) -> (usize, usize) {
-    let build = build_layout(d, most, depth);
-    let pass = pass_layout(
-        (lower_index(d.n_ao, 0), d.n_ao * d.n_ao),
-        product,
-        most,
-        depth,
-        fp32,
-    );
-    (
-        build.r.bytes().max(pass.r.bytes()),
-        build.p.bytes().max(pass.p.bytes()),
-    )
-}
-
-/// The widest rectangle a ring buffer holds at `limit` bytes a GPU: the
-/// largest whose buffer fits the limit, never under the largest shell
-/// row block's (`least`), nor past the whole triangle's square, what one
-/// pinned buffer of a pass holds, or an `i32`.
-fn widest_rectangle(
-    d: &EriDims,
-    (product, fp32): ((usize, usize), bool),
-    least: usize,
-    depth: usize,
-    limit: u64,
-) -> usize {
-    let n_pp = lower_index(d.n_ao, 0);
-    let most = (n_pp * n_pp)
-        .min(PASS_STAGING_BYTES / size_of::<f64>())
-        .min(i32::MAX as usize)
-        .max(least);
-    let fits = |m: usize| buffer_bytes(d, product, m, depth, fp32).0 as u64 <= limit;
-    widest_in(least, most, fits).unwrap_or(least)
 }
 
 /// Holds the slabs of the conventional ERI and builds them: [`Slab::G`]
@@ -1018,10 +965,4 @@ fn pass_over<'h, T: Element>(
         .collect();
     let homes: Vec<Homes<'_, T>> = (guards.iter()).map(|(r, h)| (&r[..], &h[..])).collect();
     pass(gpus, state, &homes, rows, l, x, y)
-}
-
-/// The bytes of one element of a slab, in both precisions with the fp32
-/// copy.
-fn element_bytes(fp32: bool) -> usize {
-    size_of::<f64>() + if fp32 { size_of::<f32>() } else { 0 }
 }
