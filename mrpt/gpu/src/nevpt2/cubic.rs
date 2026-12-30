@@ -60,7 +60,7 @@ use std::ops::{DerefMut, Range};
 use contracts::debug_requires;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
@@ -69,7 +69,7 @@ use fb_core_gpu::device::{
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 
 use crate::nevpt2::adjoint::{Functional, read};
-use crate::nevpt2::hessian::{rotation_scratch, rotation_terms};
+use crate::nevpt2::hessian::{RotationTerms, rotation_scratch, rotation_terms};
 use crate::nevpt2::hessian_product::{phi_tangent, phi_tangent_scratch};
 use crate::nevpt2::zc;
 
@@ -248,17 +248,13 @@ pub fn phi_parts_scratch(f: &Functional, sigma: &SigmaSpans, n: usize) -> (usize
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "zc::adjoint's, the tangents, the adjoint, the product and the block"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the five tangents and the adjoint's four, spelled out once"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Φ's tangents once, then every part of its Hessian paired from them"
-)]
 pub fn phi_parts<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -285,108 +281,278 @@ pub fn phi_parts<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     block: &mut [f64],
 ) -> Status {
     let n = block.len().isqrt();
-    let (bq, dim) = (point.1.len(), vector.len());
-    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "nevpt2 cubic Φ parts: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
-    };
-    let (ni, bi, di) = (
-        blas("n", n)?,
-        blas("n_aux n_mo²", bq)?,
-        blas("the CI space", dim)?,
-    );
+    let x = Extents::new(n, point.1.len(), vector.len())?;
     let (h_dot, b_dot, c_dot, kappa, kappa_nr) = tangents;
-    let (m2, ml, yl) = (h_bar.len(), lambda.len(), y.len());
-    gpu.stream().zero(&mut part_mut(h_bar, 0, m2))?;
-    gpu.stream().zero(&mut part_mut(lambda, 0, ml))?;
-    gpu.stream().zero(&mut part_mut(y, 0, yl))?;
-    zc::adjoint(
+    let line = Line {
+        x,
         gpu,
         f,
         point,
-        (&mut *sigma, strings),
-        (&[1.0], vector),
-        z,
-        (&mut *h_bar, &mut *lambda, &mut *y, &mut *w_act),
-        (&mut *host, &mut *work),
-        &mut *scratch,
-    )?;
-    let rotation = rotation_terms(
-        gpu,
-        f,
-        point,
-        (part(&*h_bar, 0, m2), part(&*lambda, 0, ml)),
-        (h_dot, b_dot, kappa, kappa_nr),
-        &mut *host,
-        &mut *scratch,
-    )?;
-    let (lambda_dot, y_dot) = product;
-    let (ll, yl) = (lambda_dot.len(), y_dot.len());
-    gpu.stream().zero(&mut part_mut(lambda_dot, 0, ll))?;
-    gpu.stream().zero(&mut part_mut(y_dot, 0, yl))?;
-    phi_tangent(
-        gpu,
-        f,
-        point,
-        (sigma, strings),
+        strings,
         vector,
         z,
-        (b_dot, c_dot),
-        (&mut *lambda_dot, &mut *y_dot),
-        (&mut *host, work),
-        &mut *scratch,
-    )?;
-    // ⟨t_A, H_Φ t_B⟩ = Ḃ_A·Λ̇_B + ċ_A·(ẏ_B − ċ_B (c·y^c)), the sphere's
-    // term the Rayleigh normalization's, column-major at A + n B.
-    let (mut gram, mut rest) = split_at_mut(scratch, n * n);
-    let (mut cy, _) = split_at_mut(&mut rest, 1);
-    gpu.gemm(
-        OP_T,
-        OP_N,
-        1,
-        1,
-        di,
-        1.0,
-        &vector,
-        di,
-        &part(&*y, 0, dim),
-        di,
-        0.0,
-        &mut cy,
-        1,
-    )?;
-    let c_y = read(gpu, host, &cy)?[0];
-    gpu.gemm(
-        OP_T,
-        OP_N,
-        ni,
-        ni,
-        bi,
-        1.0,
-        &b_dot,
-        bi,
-        &*lambda_dot,
-        bi,
-        0.0,
-        &mut gram,
-        ni,
-    )?;
-    gpu.gemm(
-        OP_T, OP_N, ni, ni, di, 1.0, &c_dot, di, &*y_dot, di, 1.0, &mut gram, ni,
-    )?;
-    gpu.gemm(
-        OP_T, OP_N, ni, ni, di, -c_y, &c_dot, di, &c_dot, di, 1.0, &mut gram, ni,
-    )?;
-    let gram = read(gpu, host, &gram)?;
-    for a in 0..n {
-        for b in 0..n {
-            let at = a + n * b;
-            block[a * n + b] = gram[at] + rotation.tau[at] + rotation.kappa[at];
+        h_dot,
+        b_dot,
+        c_dot,
+        kappa,
+        kappa_nr,
+    };
+    let mut ends = Ends {
+        host,
+        work,
+        scratch,
+    };
+    line.phi_adjoint(sigma, h_bar, lambda, y, w_act, &mut ends)?;
+    let rotation = line.rotation_cross(&*h_bar, &*lambda, &mut ends)?;
+    let (lambda_dot, y_dot) = product;
+    line.phi_tangents(sigma, lambda_dot, y_dot, &mut ends)?;
+    let gram = line.sphere_gram(&*y, &*lambda_dot, &*y_dot, &mut ends)?;
+    line.sum_parts(&gram, &rotation, block);
+    Ok(())
+}
+
+/// The extents [`phi_parts`]' stages take, each gemm's within the BLAS's
+/// 32-bit dispatch.
+#[derive(Clone, Copy)]
+struct Extents {
+    /// The coordinates.
+    n: usize,
+    /// The CI space.
+    dim: usize,
+    /// `n`.
+    ni: i32,
+    /// `n_aux n_mo²`.
+    bi: i32,
+    /// `dim`.
+    di: i32,
+}
+
+impl Extents {
+    /// The extents over `n` coordinates, B's `bq` doubles and a CI vector's
+    /// `dim`.
+    ///
+    /// # Errors
+    /// `InvalidConfig` naming the first extent past the BLAS's 32-bit
+    /// dispatch.
+    fn new(n: usize, bq: usize, dim: usize) -> Result<Self> {
+        // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
+        let blas = |what: &str, extent: usize| {
+            i32::try_from(extent).map_err(|_| {
+                Error::config(format!(
+                    "nevpt2 cubic Φ parts: {what} of {extent} is past the BLAS's 32-bit dispatch"
+                ))
+            })
+        };
+        let (ni, bi, di) = (
+            blas("n", n)?,
+            blas("n_aux n_mo²", bq)?,
+            blas("the CI space", dim)?,
+        );
+        Ok(Self { n, dim, ni, bi, di })
+    }
+}
+
+/// What [`phi_parts`]' stages read, all on gpu0: the point, the root, z
+/// and the coordinates' tangents.
+struct Line<'a> {
+    x: Extents,
+    gpu: &'a GpuResources,
+    f: &'a Functional,
+    /// The point's `(h_mo, b_mo)`.
+    point: (Part<'a, f64>, Part<'a, f64>),
+    /// The sigma's string sets.
+    strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    /// The root.
+    vector: Part<'a, f64>,
+    /// The inactive multipliers, `n_mo²`.
+    z: Part<'a, f64>,
+    /// The coordinates' ḣ, a coordinate each.
+    h_dot: Part<'a, f64>,
+    /// Their Ḃ.
+    b_dot: Part<'a, f64>,
+    /// Their ċ, off the root.
+    c_dot: Part<'a, f64>,
+    /// Their κ, the total.
+    kappa: Part<'a, f64>,
+    /// Their κ_nr.
+    kappa_nr: Part<'a, f64>,
+}
+
+/// The scratch [`phi_parts`]' stages share: the host end, the host's work
+/// and the device's doubles.
+struct Ends<'a, H, S> {
+    host: &'a mut Option<H>,
+    work: &'a mut [f64],
+    scratch: &'a mut S,
+}
+
+impl Line<'_> {
+    /// Φ's adjoint at z into `(h_bar, lambda, y, w_act)`, each zeroed
+    /// first: [`zc::adjoint`] at one root of weight 1.
+    #[track_caller]
+    fn phi_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        sigma: &mut Sigma<'_>,
+        h_bar: &mut impl DeviceSliceMut<f64>,
+        lambda: &mut impl DeviceSliceMut<f64>,
+        y: &mut impl DeviceSliceMut<f64>,
+        w_act: &mut impl DeviceSliceMut<f64>,
+        ends: &mut Ends<'_, H, impl DeviceSliceMut<f64>>,
+    ) -> Status {
+        let Self {
+            gpu,
+            f,
+            point,
+            strings,
+            vector,
+            z,
+            ..
+        } = *self;
+        let (m2, ml, yl) = (h_bar.len(), lambda.len(), y.len());
+        gpu.stream().zero(&mut part_mut(h_bar, 0, m2))?;
+        gpu.stream().zero(&mut part_mut(lambda, 0, ml))?;
+        gpu.stream().zero(&mut part_mut(y, 0, yl))?;
+        zc::adjoint(
+            gpu,
+            f,
+            point,
+            (&mut *sigma, strings),
+            (&[1.0], vector),
+            z,
+            (&mut *h_bar, &mut *lambda, &mut *y, &mut *w_act),
+            (&mut *ends.host, &mut *ends.work),
+            &mut *ends.scratch,
+        )?;
+        Ok(())
+    }
+
+    /// τκ and κκ over the coordinates, [`rotation_terms`] at Φ's adjoint
+    /// `(h_bar, lambda)`.
+    #[track_caller]
+    fn rotation_cross<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        h_bar: &impl DeviceSlice<f64>,
+        lambda: &impl DeviceSlice<f64>,
+        ends: &mut Ends<'_, H, impl DeviceSliceMut<f64>>,
+    ) -> Result<RotationTerms> {
+        let Self {
+            gpu,
+            f,
+            point,
+            h_dot,
+            b_dot,
+            kappa,
+            kappa_nr,
+            ..
+        } = *self;
+        let (m2, ml) = (h_bar.len(), lambda.len());
+        rotation_terms(
+            gpu,
+            f,
+            point,
+            (part(h_bar, 0, m2), part(lambda, 0, ml)),
+            (h_dot, b_dot, kappa, kappa_nr),
+            &mut *ends.host,
+            &mut *ends.scratch,
+        )
+    }
+
+    /// Λ̇ and ẏ along every coordinate's tangent into `lambda_dot` and
+    /// `y_dot`, each zeroed first: [`phi_tangent`] along (Ḃ, ċ).
+    #[track_caller]
+    fn phi_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        sigma: &mut Sigma<'_>,
+        lambda_dot: &mut impl DeviceSliceMut<f64>,
+        y_dot: &mut impl DeviceSliceMut<f64>,
+        ends: &mut Ends<'_, H, impl DeviceSliceMut<f64>>,
+    ) -> Status {
+        let Self {
+            gpu,
+            f,
+            point,
+            strings,
+            vector,
+            z,
+            b_dot,
+            c_dot,
+            ..
+        } = *self;
+        let (ll, yl) = (lambda_dot.len(), y_dot.len());
+        gpu.stream().zero(&mut part_mut(lambda_dot, 0, ll))?;
+        gpu.stream().zero(&mut part_mut(y_dot, 0, yl))?;
+        phi_tangent(
+            gpu,
+            f,
+            point,
+            (sigma, strings),
+            vector,
+            z,
+            (b_dot, c_dot),
+            (&mut *lambda_dot, &mut *y_dot),
+            (&mut *ends.host, &mut *ends.work),
+            &mut *ends.scratch,
+        )
+    }
+
+    /// The product's Φ share ⟨t_A, H_Φ t_B⟩ on the sphere, `n²`
+    /// column-major at `A + n B`, read from the device.
+    #[track_caller]
+    fn sphere_gram<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        y: &impl DeviceSlice<f64>,
+        lambda_dot: &impl DeviceSlice<f64>,
+        y_dot: &impl DeviceSlice<f64>,
+        ends: &mut Ends<'_, H, impl DeviceSliceMut<f64>>,
+    ) -> Result<Vec<f64>> {
+        let Self {
+            gpu,
+            vector,
+            b_dot,
+            c_dot,
+            ..
+        } = *self;
+        let Extents { n, dim, ni, bi, di } = self.x;
+        // ⟨t_A, H_Φ t_B⟩ = Ḃ_A·Λ̇_B + ċ_A·(ẏ_B − ċ_B (c·y^c)), the sphere's
+        // term the Rayleigh normalization's, column-major at A + n B.
+        let (mut gram, mut rest) = split_at_mut(&mut *ends.scratch, n * n);
+        let (mut cy, _) = split_at_mut(&mut rest, 1);
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            1,
+            1,
+            di,
+            1.0,
+            &vector,
+            di,
+            &part(y, 0, dim),
+            di,
+            0.0,
+            &mut cy,
+            1,
+        )?;
+        let c_y = read(gpu, ends.host, &cy)?[0];
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, bi, 1.0, &b_dot, bi, lambda_dot, bi, 0.0, &mut gram, ni,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, di, 1.0, &c_dot, di, y_dot, di, 1.0, &mut gram, ni,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, di, -c_y, &c_dot, di, &c_dot, di, 1.0, &mut gram, ni,
+        )?;
+        read(gpu, ends.host, &gram)
+    }
+
+    /// `gram`'s share, τκ and κκ summed into `block`, `n²` at `A n + B`.
+    fn sum_parts(&self, gram: &[f64], rotation: &RotationTerms, block: &mut [f64]) {
+        let n = self.x.n;
+        for a in 0..n {
+            for b in 0..n {
+                let at = a + n * b;
+                block[a * n + b] = gram[at] + rotation.tau[at] + rotation.kappa[at];
+            }
         }
     }
-    Ok(())
 }
