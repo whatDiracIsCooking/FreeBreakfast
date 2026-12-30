@@ -58,7 +58,7 @@ use super::super::adjoint::{Functional, read};
 use super::super::hessian_product::{pc_hessian_product, product_len, qd_pc_hessian_product};
 use super::super::hessian_tangents::{CLUSTER, Degenerate};
 use super::super::pc_adjoint::HeldPool;
-use super::product_terms::pair_with;
+use super::product_terms::{Extents, Stacks, pair_with};
 use crate::class::Batch;
 
 /// Returns the orbitals each cluster of `pairs` joins.
@@ -329,15 +329,18 @@ where
         blas("n_aux", q)?,
         blas("n_aux n_mo", q * m)?,
     );
-    let dims = (
-        (m2, bq, n_det),
-        (
-            blas("n_mo²", m2)?,
-            blas("n_aux n_mo²", bq)?,
-            blas("n_det", n_det)?,
-            blas("k", k)?,
-        ),
-    );
+    let dims = Extents {
+        m2,
+        bq,
+        n_det,
+        k,
+        m2i: blas("n_mo²", m2)?,
+        bqi: blas("n_aux n_mo²", bq)?,
+        ni: blas("n_det", n_det)?,
+        ki: blas("k", k)?,
+    };
+    let (t_h, t_b, t_c) = stacks;
+    let t = Stacks { t_h, t_b, t_c };
     let stride = i64::from(qmi);
     let (mut ud, mut rest) = split_at_mut(held, 2 * m2);
     let (mut point, mut rest) = split_at_mut(&mut rest, m2 + bq + n_det);
@@ -503,7 +506,7 @@ where
         gpu.stream()
             .copy_device(&mut part_mut(&mut point, m2 + bq, n_det), &y)?;
         let back = part(&point, 0, m2 + bq + n_det);
-        pair_with(gpu, &stacks, dims, (&back, (0, 1)), &mut column)?;
+        pair_with(gpu, &t, &dims, &back, 0, 1, &mut column)?;
         let mut paired = read(gpu, host, &part(&column, 0, k))?;
         // The weight slot's share, ⟨ẇ^j, ṗ⟩, ṗ the reading's ∂p/∂δ_P.
         if let Some(w_dot) = qd.and_then(|(_, _, w_dot)| w_dot) {
