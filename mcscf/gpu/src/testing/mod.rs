@@ -1,10 +1,12 @@
-//! What `fb-mcscf`'s tests and its dependents' share, a test build's alone
-//! (feature `test-support`): the committed fixtures' directory
-//! ([`data_dir`]), the finite-difference references ([`fd`]), the host's κ,
-//! rotation and corrected gradient a difference of the orbital gradient is
-//! taken over, PySCF's AO order ([`pyscf_rows`]), a CI covector's singlet
-//! part ([`singlet`]), a step's device tables ([`Tables`]), the water
-//! point with its H̃ ([`water`]), a carried golden's reference point
+//! Holds what `fb-mcscf`'s tests and its dependents' share, a test build's
+//! alone (feature `test-support`).
+//!
+//! That is the committed fixtures' directory ([`data_dir`]), the
+//! finite-difference references ([`fd`]), the host's κ, rotation and
+//! corrected gradient a difference of the orbital gradient is taken over,
+//! PySCF's AO order ([`pyscf_rows`]), a CI covector's singlet part
+//! ([`singlet`]), a step's device tables ([`Tables`]), the water point with
+//! its H̃ ([`water`]), a carried golden's reference point
 //! ([`reference_point`]), and one derivative pass over its state-averaged
 //! point ([`pass`]). Nothing here names the crate's NEVPT2 or CASPT2: what
 //! their tests add to these is their own, under `tests/common`.
@@ -161,11 +163,12 @@ pub fn rotated(c: &[f64], n: usize, m: usize, kappa: &[f64], t: f64) -> Vec<f64>
     multiply(c, n, &exp)
 }
 
-/// For each of the tree's AOs, its row in the fixture's `c`: PySCF orders
-/// an atom's shells by angular momentum, where the tree keeps the BSE
-/// document's order, so 6-31G's sp shells, `1s 2s 2p 3s 3p` here, are
-/// `1s 2s 3s 2p 3p` there (cc-pVDZ's are sorted already, and the two
-/// agree). Within a shell the functions agree.
+/// Returns, for each of the tree's AOs, its row in the fixture's `c`.
+///
+/// The orders differ: PySCF orders an atom's shells by angular momentum,
+/// where the tree keeps the BSE document's order, so 6-31G's sp shells, `1s
+/// 2s 2p 3s 3p` here, are `1s 2s 3s 2p 3p` there (cc-pVDZ's are sorted
+/// already, and the two agree). Within a shell the functions agree.
 pub fn pyscf_rows(basis: &BasisSet) -> Vec<usize> {
     let shells = basis.shells();
     let mut tree = Vec::new();
@@ -222,11 +225,12 @@ pub fn spin_square(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
     y
 }
 
-/// The part of every `dim` column of `x` at the least spin S = S_z, a
-/// singlet at N_α = N_β and a doublet at N_α = N_β + 1:
-/// `(S² − λ₁)(S² − λ₂) / ((λ − λ₁)(λ − λ₂))`, λ = S (S + 1) and λ_k S + k's,
-/// the projector where the space's spins are S, S + 1 and S + 2 (up to four
-/// open shells past S_z's).
+/// Returns the part of every `dim` column of `x` at the least spin S = S_z,
+/// a singlet at N_α = N_β and a doublet at N_α = N_β + 1.
+///
+/// It is `(S² − λ₁)(S² − λ₂) / ((λ − λ₁)(λ − λ₂))`, λ = S (S + 1) and λ_k
+/// S + k's, the projector where the space's spins are S, S + 1 and S + 2 (up
+/// to four open shells past S_z's).
 pub fn singlet(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
     let dim = alpha.count() * beta.count();
     let spin = 0.5 * (alpha.n_electrons() as f64 - beta.n_electrons() as f64);

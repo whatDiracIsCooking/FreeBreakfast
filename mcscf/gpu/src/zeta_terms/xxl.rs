@@ -1,12 +1,14 @@
-//! ζ's mixed third share ∂³T/∂R∂R∂λ along a caller's columns, the group
-//! k = 2 of T's third path derivative (`docs/nevpt2_cubic.md`, "A QD
-//! state": ζ's term T is its full third path derivative), on gpu0:
-//! `Σ_(xy|z) e^xy[𝔡^z]`, [`k2::Tenants::build`]'s E_xy at the first-order
-//! density of T along each coordinate z's column x^z, then [`k2::split`].
-//! x^z is in [`Tenants::lxl`](super::Tenants::lxl)'s layout, every pair's
-//! rotation a parameter: K_z its packed pairs unpacked, and each root's
-//! change `dc_r = Q ξ_r + Σ_s Θ_sr c_s`, ξ its CI rows taken off every root
-//! and Θ every pair's, c_r gaining Θ_sr c_s.
+//! Computes ζ's mixed third share ∂³T/∂R∂R∂λ along a caller's columns, the
+//! group k = 2 of T's third path derivative (`docs/nevpt2_cubic.md`, "A QD
+//! state": ζ's term T is its full third path derivative).
+//!
+//! It runs on gpu0 and is `Σ_(xy|z) e^xy[𝔡^z]`, [`k2::Tenants::build`]'s
+//! E_xy at the first-order density of T along each coordinate z's column
+//! x^z, then [`k2::split`]. x^z is in
+//! [`Tenants::lxl`](super::Tenants::lxl)'s layout, every pair's rotation a
+//! parameter: K_z its packed pairs unpacked, and each root's change `dc_r =
+//! Q ξ_r + Σ_s Θ_sr c_s`, ξ its CI rows taken off every root and Θ every
+//! pair's, c_r gaining Θ_sr c_s.
 //!
 //! **T's first-order density.** T is half the difference of the two signs'
 //! energies at the polarized roots v± = c ± C S, weights 1/n (the module's

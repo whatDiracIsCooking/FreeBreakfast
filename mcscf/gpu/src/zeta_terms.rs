@@ -1,7 +1,9 @@
-//! ζ's term of a QD-NEVPT2 Lagrangian's Hessian on gpu0, the port of
-//! `cpp-final:src/hessian/df_qd_zeta.cpp` (its README, "The zeta term";
-//! `docs/nevpt2_hessian.md`, "The Z terms"). The Lagrangian holds its
-//! equal-weight roots apart with the multipliers ζ, so it carries
+//! Computes ζ's term of a QD-NEVPT2 Lagrangian's Hessian on gpu0, the port
+//! of `cpp-final:src/hessian/df_qd_zeta.cpp` (its README, "The zeta term";
+//! `docs/nevpt2_hessian.md`, "The Z terms").
+//!
+//! The Lagrangian holds its equal-weight roots apart with the multipliers ζ,
+//! so it carries
 //!
 //! ```text
 //! T = Σ_{r<s} ζ_sr ⟨c_s|H|c_r⟩ = ½ Σ_{r≠s} 𝒵_rs ⟨c_s|H|c_r⟩
@@ -176,13 +178,15 @@ pub struct Tenants<'a> {
     h_partner: PinnedScratch<'a, f64>,
 }
 
-/// Where [`Tenants::polarized`] leaves the polarized roots' halves, on the
-/// host: the folded transition RDMs Σ_{r<s} ζ_sr T^(sr), γ^ζ (`n_act²`)
-/// and Γ^ζ (`n_act⁴`), and every coordinate's [`Stacks`] at them, each
-/// half the difference of [`derivative::Tenants::run`] at c ± C S: F^\[x\]
-/// (`3 n_atom n_mo²`), the orbital and CI right-hand sides (`3 n_atom`
-/// columns of the packed pairs and of `dim × n_roots`), no Θ rows (the
-/// polarized roots' weights are equal) and H̃^x (`3 n_atom n_roots²`).
+/// Holds where [`Tenants::polarized`] leaves the polarized roots' halves, on
+/// the host.
+///
+/// They are the folded transition RDMs Σ_{r<s} ζ_sr T^(sr), γ^ζ (`n_act²`)
+/// and Γ^ζ (`n_act⁴`), and every coordinate's [`Stacks`] at them, each half
+/// the difference of [`derivative::Tenants::run`] at c ± C S: F^\[x\] (`3
+/// n_atom n_mo²`), the orbital and CI right-hand sides (`3 n_atom` columns
+/// of the packed pairs and of `dim × n_roots`), no Θ rows (the polarized
+/// roots' weights are equal) and H̃^x (`3 n_atom n_roots²`).
 pub struct Polarized<'a> {
     /// γ^ζ, `γ_tu` at `t + n_act u`.
     pub gamma: &'a mut [f64],

@@ -1,8 +1,10 @@
-//! ζ's parameter third share ∇³_λ T, the group k = 0 of T's third path
-//! derivative (`docs/nevpt2_cubic.md`, "A QD state": ζ's term T is its full
-//! third path derivative), contracted with three of a caller's columns
-//! in [`Tenants::lxl`](super::Tenants::lxl)'s layout, every pair's
-//! rotation a parameter, on gpu0.
+//! Computes ζ's parameter third share ∇³_λ T, the group k = 0 of T's third
+//! path derivative (`docs/nevpt2_cubic.md`, "A QD state": ζ's term T is its
+//! full third path derivative).
+//!
+//! It is contracted with three of a caller's columns in
+//! [`Tenants::lxl`](super::Tenants::lxl)'s layout, every pair's rotation a
+//! parameter, on gpu0.
 //!
 //! **𝒵's eigenbasis**, [`xx_r`](super::xx_r)'s: with 𝒵 = V λ Vᵀ and the
 //! roots u = C V, T = ½ Σ_k λ_k ⟨u_k|H|u_k⟩, the same generator over u
