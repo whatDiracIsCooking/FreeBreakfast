@@ -179,24 +179,34 @@ pub(crate) enum Pass {
     Both,
 }
 
-/// `Fa` and `Fb` into `o.fa` and `o.fb` from the pass's sums, `ga` and
-/// `gb` their two-electron parts (after [`Pass::Spinless`] `ga` alone,
-/// the two being one); and `tr(D H + Da Fa + Db Fb)/2` into `energy[0]`,
-/// on the GPU's stream.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the build's operands, each its own"
-)]
-pub(crate) fn spin_fock(
+/// What [`spin_fock`] reads beside the spin densities: H, a pass's sums
+/// and D.
+pub(crate) struct PassSums<'a, H, G, D> {
+    pub(crate) h: &'a H,
+    /// The two-electron part of `Fa`, and after [`Pass::Spinless`] of `Fb`
+    /// too.
+    pub(crate) ga: &'a G,
+    /// The two-electron part of `Fb` after any other pass.
+    pub(crate) gb: &'a G,
+    pub(crate) d: &'a D,
+}
+
+/// `Fa` and `Fb` into `o.fa` and `o.fb` from the pass's sums `b`, and
+/// `tr(D H + Da Fa + Db Fb)/2` into `energy[0]`, on the GPU's stream.
+pub(crate) fn spin_fock<H, G, D>(
     gpu: &GpuResources,
     n: usize,
     pass: Pass,
-    h: &impl DeviceSlice<f64>,
-    (ga, gb): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-    d: &impl DeviceSlice<f64>,
+    b: PassSums<'_, H, G, D>,
     o: &mut Open<'_>,
     energy: &mut impl DeviceSliceMut<f64>,
-) -> Status {
+) -> Status
+where
+    H: DeviceSlice<f64>,
+    G: DeviceSlice<f64>,
+    D: DeviceSlice<f64>,
+{
+    let PassSums { h, ga, gb, d } = b;
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -238,8 +248,8 @@ pub(crate) fn roothaan_fock<'a, M: DeviceSliceMut<f64> + 'a, S: DeviceSlice<f64>
     gpu: &GpuResources,
     n: usize,
     s: &impl DeviceSlice<f64>,
-    [fa, fb, da, db, identity]: [&S; 5],
-    r: RoothaanScratch<'a, M>,
+    spin: [&S; 5],
+    mut r: RoothaanScratch<'a, M>,
     f: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     #[expect(
@@ -248,18 +258,24 @@ pub(crate) fn roothaan_fock<'a, M: DeviceSliceMut<f64> + 'a, S: DeviceSlice<f64>
         reason = "layout's refusal of an n² past the i32"
     )]
     let ni = n as i32;
+    projectors(gpu, ni, s, spin, &mut r)?;
+    core_and_virtual_terms(gpu, ni, &mut r)?;
+    open_terms(gpu, ni, spin, &mut r)?;
+    // A + Aᵀ is symmetric bit for bit.
+    gpu.geam(OP_N, OP_T, ni, ni, 1.0, &*r.a, ni, 1.0, &*r.a, ni, f, ni)
+}
+
+/// `Fc`, `Fo/2` and the projectors `Pc`, `Po` and `Pv` into their tenants
+/// of `r`, each call following the one before on the stream.
+fn projectors<M: DeviceSliceMut<f64>, S: DeviceSlice<f64>>(
+    gpu: &GpuResources,
+    ni: i32,
+    s: &impl DeviceSlice<f64>,
+    [fa, fb, da, db, identity]: [&S; 5],
+    r: &mut RoothaanScratch<'_, M>,
+) -> Status {
     let w = OPEN_BLOCK_BETA_WEIGHT;
-    let RoothaanScratch {
-        fc,
-        fo_half,
-        pc,
-        po,
-        pv,
-        a,
-        work,
-    } = r;
-    // Each call follows the one before on the stream.
-    gpu.geam(OP_N, OP_N, ni, ni, 0.5, fa, ni, 0.5, fb, ni, fc, ni)?;
+    gpu.geam(OP_N, OP_N, ni, ni, 0.5, fa, ni, 0.5, fb, ni, &mut *r.fc, ni)?;
     gpu.geam(
         OP_N,
         OP_N,
@@ -271,58 +287,240 @@ pub(crate) fn roothaan_fock<'a, M: DeviceSliceMut<f64> + 'a, S: DeviceSlice<f64>
         0.5 * w,
         fb,
         ni,
-        fo_half,
+        &mut *r.fo_half,
         ni,
     )?;
-    square(gpu, ni, OP_N, 1.0, db, s, 0.0, pc)?;
-    gpu.geam(OP_N, OP_N, ni, ni, 1.0, da, ni, -1.0, db, ni, work, ni)?;
-    square(gpu, ni, OP_N, 1.0, &*work, s, 0.0, po)?;
-    gpu.stream().copy_device(pv, identity)?;
-    square(gpu, ni, OP_N, -1.0, da, s, 1.0, pv)?;
-    // Fc Pc: A = Pcᵀ (Fc Pc)/2 + Pvᵀ (Fc Pc).
-    square(gpu, ni, OP_N, 1.0, &*fc, &*pc, 0.0, work)?;
-    square(gpu, ni, OP_T, 0.5, &*pc, &*work, 0.0, a)?;
-    square(gpu, ni, OP_T, 1.0, &*pv, &*work, 1.0, a)?;
-    // Fc Pv: A += Pvᵀ (Fc Pv)/2.
-    square(gpu, ni, OP_N, 1.0, &*fc, &*pv, 0.0, work)?;
-    square(gpu, ni, OP_T, 0.5, &*pv, &*work, 1.0, a)?;
-    // Every term with Po on the left: A += Poᵀ (Fo Po/2 + Fb Pc + Fa Pv).
-    square(gpu, ni, OP_N, 1.0, &*fo_half, &*po, 0.0, work)?;
-    square(gpu, ni, OP_N, 1.0, fb, &*pc, 1.0, work)?;
-    square(gpu, ni, OP_N, 1.0, fa, &*pv, 1.0, work)?;
-    square(gpu, ni, OP_T, 1.0, &*po, &*work, 1.0, a)?;
-    // A + Aᵀ is symmetric bit for bit.
-    gpu.geam(OP_N, OP_T, ni, ni, 1.0, &*a, ni, 1.0, &*a, ni, f, ni)
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_N,
+            alpha: 1.0,
+            x: db,
+            y: s,
+            beta: 0.0,
+            z: &mut *r.pc,
+        },
+    )?;
+    gpu.geam(
+        OP_N,
+        OP_N,
+        ni,
+        ni,
+        1.0,
+        da,
+        ni,
+        -1.0,
+        db,
+        ni,
+        &mut *r.work,
+        ni,
+    )?;
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_N,
+            alpha: 1.0,
+            x: &*r.work,
+            y: s,
+            beta: 0.0,
+            z: &mut *r.po,
+        },
+    )?;
+    gpu.stream().copy_device(&mut *r.pv, identity)?;
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_N,
+            alpha: -1.0,
+            x: da,
+            y: s,
+            beta: 1.0,
+            z: &mut *r.pv,
+        },
+    )
 }
 
-/// `z = alpha op(x) y + beta z` for `n × n` matrices, `op` the transpose
-/// or not: the Roothaan matrix's one shape of product.
-#[expect(clippy::too_many_arguments, reason = "the gemm's own operands")]
-fn square(
+/// The terms of A with no Po, into `r.a`: `Pcᵀ Fc Pc/2 + Pvᵀ Fc Pc +
+/// Pvᵀ Fc Pv/2`.
+fn core_and_virtual_terms<M: DeviceSliceMut<f64>>(
     gpu: &GpuResources,
-    n: i32,
+    ni: i32,
+    r: &mut RoothaanScratch<'_, M>,
+) -> Status {
+    // Fc Pc: A = Pcᵀ (Fc Pc)/2 + Pvᵀ (Fc Pc).
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_N,
+            alpha: 1.0,
+            x: &*r.fc,
+            y: &*r.pc,
+            beta: 0.0,
+            z: &mut *r.work,
+        },
+    )?;
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_T,
+            alpha: 0.5,
+            x: &*r.pc,
+            y: &*r.work,
+            beta: 0.0,
+            z: &mut *r.a,
+        },
+    )?;
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_T,
+            alpha: 1.0,
+            x: &*r.pv,
+            y: &*r.work,
+            beta: 1.0,
+            z: &mut *r.a,
+        },
+    )?;
+    // Fc Pv: A += Pvᵀ (Fc Pv)/2.
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_N,
+            alpha: 1.0,
+            x: &*r.fc,
+            y: &*r.pv,
+            beta: 0.0,
+            z: &mut *r.work,
+        },
+    )?;
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_T,
+            alpha: 0.5,
+            x: &*r.pv,
+            y: &*r.work,
+            beta: 1.0,
+            z: &mut *r.a,
+        },
+    )
+}
+
+/// Every term of A with Po on the left, added to `r.a`: `Poᵀ (Fo Po/2 +
+/// Fb Pc + Fa Pv)`.
+fn open_terms<M: DeviceSliceMut<f64>, S: DeviceSlice<f64>>(
+    gpu: &GpuResources,
+    ni: i32,
+    [fa, fb, ..]: [&S; 5],
+    r: &mut RoothaanScratch<'_, M>,
+) -> Status {
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_N,
+            alpha: 1.0,
+            x: &*r.fo_half,
+            y: &*r.po,
+            beta: 0.0,
+            z: &mut *r.work,
+        },
+    )?;
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_N,
+            alpha: 1.0,
+            x: fb,
+            y: &*r.pc,
+            beta: 1.0,
+            z: &mut *r.work,
+        },
+    )?;
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_N,
+            alpha: 1.0,
+            x: fa,
+            y: &*r.pv,
+            beta: 1.0,
+            z: &mut *r.work,
+        },
+    )?;
+    square(
+        gpu,
+        ni,
+        Product {
+            op: OP_T,
+            alpha: 1.0,
+            x: &*r.po,
+            y: &*r.work,
+            beta: 1.0,
+            z: &mut *r.a,
+        },
+    )
+}
+
+/// One product of the Roothaan matrix, `z = alpha op(x) y + beta z`.
+struct Product<'a, X, Y, Z> {
     op: wwr_blas_operation,
     alpha: f64,
-    x: &impl DeviceSlice<f64>,
-    y: &impl DeviceSlice<f64>,
+    x: &'a X,
+    y: &'a Y,
     beta: f64,
-    z: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    gpu.gemm(op, OP_N, n, n, n, alpha, x, n, y, n, beta, z, n)
+    z: &'a mut Z,
+}
+
+/// The product `p` for `n × n` matrices, `p.op` the transpose or not: the
+/// Roothaan matrix's one shape of product.
+fn square<X, Y, Z>(gpu: &GpuResources, n: i32, p: Product<'_, X, Y, Z>) -> Status
+where
+    X: DeviceSlice<f64>,
+    Y: DeviceSlice<f64>,
+    Z: DeviceSliceMut<f64>,
+{
+    gpu.gemm(p.op, OP_N, n, n, n, p.alpha, p.x, n, p.y, n, p.beta, p.z, n)
+}
+
+/// PySCF's matrix's operands beside the spin Fock matrices.
+pub(crate) struct PyscfFock<'a, F, P, T, O> {
+    /// The iterated Roothaan matrix.
+    pub(crate) f: &'a F,
+    /// Po at the densities `f` was built at.
+    pub(crate) po: &'a P,
+    pub(crate) t1: &'a mut T,
+    pub(crate) t2: &'a mut T,
+    pub(crate) out: &'a mut O,
 }
 
 /// PySCF's Roothaan matrix, `w = 1/2`, from the iterated one `f` built at
 /// the same densities: they differ by `G + Gᵀ`, `G = Poᵀ (Fa - Fb)/8 Po`,
 /// the open block's term at the two weights. Into `out`, symmetric bit for
 /// bit; `t1` and `t2` scratch.
-pub(crate) fn pyscf_fock(
+pub(crate) fn pyscf_fock<F, P, T, O>(
     gpu: &GpuResources,
     n: usize,
-    (f, po): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     o: &Open<'_>,
-    (t1, t2): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    out: &mut impl DeviceSliceMut<f64>,
-) -> Status {
+    p: PyscfFock<'_, F, P, T, O>,
+) -> Status
+where
+    F: DeviceSlice<f64>,
+    P: DeviceSlice<f64>,
+    T: DeviceSliceMut<f64>,
+    O: DeviceSliceMut<f64>,
+{
+    let PyscfFock { f, po, t1, t2, out } = p;
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -373,25 +571,45 @@ pub fn spin_densities(
     gpu.geam(OP_N, OP_N, ni, ni, 1.0, &o.da, ni, 1.0, &o.db, ni, d, ni)
 }
 
-/// The open columns `[n_beta, n_alpha)` of `c` rotated among themselves to
-/// diagonalize `fc` there, and their energies in `epsilon` replaced by its
-/// eigenvalues: `C_oᵀ Fc C_o = U diag(w) Uᵀ` by syevd at `m` into
-/// `o.block` and `o.w`, its flag into `o.info`, then `C_o U` and `w` into
-/// place (the C++ `canonicalize_open`).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the published orbitals' operands"
-)]
-pub(crate) fn canonical_open(
+/// The published orbitals' open block's operands beside the open shell's
+/// tenants.
+pub(crate) struct OpenBlock<'a, F, W, C, E> {
+    pub(crate) n_alpha: usize,
+    pub(crate) n_beta: usize,
+    pub(crate) fc: &'a F,
+    /// The eigensolve's workspace.
+    pub(crate) work: &'a mut W,
+    pub(crate) c: &'a mut C,
+    pub(crate) epsilon: &'a mut E,
+}
+
+/// The open columns `[n_beta, n_alpha)` of `b.c` rotated among themselves
+/// to diagonalize `b.fc` there, and their energies in `b.epsilon` replaced
+/// by its eigenvalues.
+///
+/// `C_oᵀ Fc C_o = U diag(w) Uᵀ` by syevd at `m` into `o.block` and `o.w`,
+/// its flag into `o.info`, then `C_o U` and `w` into place (the C++
+/// `canonicalize_open`).
+pub(crate) fn canonical_open<F, W, C, E>(
     gpu: &GpuResources,
     n: usize,
-    (n_alpha, n_beta): (usize, usize),
-    fc: &impl DeviceSlice<f64>,
     o: &mut Open<'_>,
-    work: &mut impl DeviceSliceMut<f64>,
-    c: &mut impl DeviceSliceMut<f64>,
-    epsilon: &mut impl DeviceSliceMut<f64>,
-) -> Status {
+    b: OpenBlock<'_, F, W, C, E>,
+) -> Status
+where
+    F: DeviceSlice<f64>,
+    W: DeviceSliceMut<f64>,
+    C: DeviceSliceMut<f64>,
+    E: DeviceSliceMut<f64>,
+{
+    let OpenBlock {
+        n_alpha,
+        n_beta,
+        fc,
+        work,
+        c,
+        epsilon,
+    } = b;
     let m = n_alpha - n_beta;
     let [ni, mi] = blas_dims([n, m])?;
     gpu.stream()
