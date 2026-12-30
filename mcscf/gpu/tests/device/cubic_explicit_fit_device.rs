@@ -440,9 +440,9 @@ impl Step<Run> for Probe {
         let n_atom = s.basis.natoms() as usize;
         let hessian = hessian_explicit::Spans::new(&s.dims, n_atom, (m, nc, a), n_atom);
         let cubic = hessian.gpu0();
-        let pass = EriManager::cubic_scratch(&s.dims, n_atom, PAIRS, cubic);
-        let records = EriManager::hessian_scratch(&s.dims, n_atom, PAIRS, pass);
-        let own = EriManager::transform_derivative_scratch(&s.dims, records);
+        let pass = EriManager::cubic_scratch(&s.dims, n_atom, PAIRS, cubic.into());
+        let records = EriManager::hessian_scratch(&s.dims, n_atom, PAIRS, pass.into());
+        let own = EriManager::transform_derivative_scratch(&s.dims, records.into());
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(own.0);
         let _: Span<u8> = pinned.span(own.1);

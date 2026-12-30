@@ -48,7 +48,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{
-    Bases, CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store,
+    Bases, CrossSide, EriDims, EriManager, HessianInto, Past, ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_mcscf::hessian_explicit::{self, Pieces, Spans};
@@ -519,7 +519,8 @@ impl<const K: usize> Step<Run> for Probe<K> {
         let spans = Spans::new(&s.dims, n_atom, (r.n_mo, nc, a), 1);
         let (mut device, mut pinned) = spans.gpu0();
         if K == RHF {
-            (device, pinned) = EriManager::hessian_scratch(&s.dims, n_atom, 1, (device, pinned));
+            (device, pinned) =
+                EriManager::hessian_scratch(&s.dims, n_atom, 1, Past { device, pinned });
         }
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);

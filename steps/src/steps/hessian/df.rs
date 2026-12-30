@@ -148,7 +148,7 @@ fn pass_layout(
 ) -> (Layout, Layout, Option<[Span<f64>; 2]>) {
     let dims = &shared.dims;
     let (device_bytes, pinned_bytes) =
-        EriManager::hessian_scratch(&dims.eri, dims.n_atom, pairs, (0, 0));
+        EriManager::hessian_scratch(&dims.eri, dims.n_atom, pairs, Past::NONE);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let _: Span<u8> = device.span(device_bytes);
     let _: Span<u8> = pinned.span(pinned_bytes);

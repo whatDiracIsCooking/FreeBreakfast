@@ -443,8 +443,8 @@ struct Probe;
 /// The probe's scratch: the Hessian's at one pair, the cubic's past it.
 fn pasts(s: &Shared) -> [(usize, usize); 2] {
     let n_atom = s.basis.natoms() as usize;
-    let h = EriManager::hessian_scratch(&s.dims, n_atom, 1, (0, 0));
-    [h, EriManager::cubic_scratch(&s.dims, n_atom, 1, h)]
+    let h = EriManager::hessian_scratch(&s.dims, n_atom, 1, Past::NONE);
+    [h, EriManager::cubic_scratch(&s.dims, n_atom, 1, h.into())]
 }
 
 /// `data` up into `to` through its staging, of its length, waited on.

@@ -1082,11 +1082,11 @@ impl Step<Run> for PiecesS {
         let (n3, n33) = (3 * n_atom, (3 * n_atom).pow(3));
         let hessian = hessian_explicit::Spans::new(d, n_atom, (m, nc, a), n_atom);
         let plain = hessian.gpu0();
-        let rotated = EriManager::cubic_scratch(d, n_atom, PAIRS, plain);
-        let fit = EriManager::cubic_scratch(d, n_atom, ROTATED_PAIRS, rotated);
+        let rotated = EriManager::cubic_scratch(d, n_atom, PAIRS, plain.into());
+        let fit = EriManager::cubic_scratch(d, n_atom, ROTATED_PAIRS, rotated.into());
         let run = EriManager::fit_scratch(d, fit.into());
-        let records = EriManager::hessian_scratch(d, n_atom, PAIRS, run);
-        let own = EriManager::transform_derivative_scratch(d, records);
+        let records = EriManager::hessian_scratch(d, n_atom, PAIRS, run.into());
+        let own = EriManager::transform_derivative_scratch(d, records.into());
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(own.0);
         let _: Span<u8> = pinned.span(own.1);

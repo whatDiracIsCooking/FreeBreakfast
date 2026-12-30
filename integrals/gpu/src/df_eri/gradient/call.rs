@@ -359,7 +359,7 @@ impl EriManager {
     /// `scratch` holds the call's tenants at the start of the step's
     /// regions on every GPU, the fit's then the pass's: the step declares
     /// [`Self::three_center_scratch`]'s bytes at `coulomb`'s count past
-    /// [`Self::fit_scratch`]'s at `(0, 0)`, and calls this once a run, as
+    /// [`Self::fit_scratch`]'s at `Past::NONE`, and calls this once a run, as
     /// it calls [`Self::gradient`]. The ERI buffer holds the fit's chunk of
     /// one column of the store and of its partner, `2 n_aux` doubles, and
     /// pass two's least ([`Self::three_center_fits`]). The locks, `dims`

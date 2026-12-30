@@ -427,10 +427,10 @@ impl Step<Run> for Probe {
         let (device, pinned) = match s.job {
             Job::Gradient => EriManager::gradient_scratch(&s.dims, n_atom),
             Job::Hessian { .. } | Job::Partner { .. } | Job::Held => {
-                EriManager::hessian_scratch(&s.dims, n_atom, 1, (0, 0))
+                EriManager::hessian_scratch(&s.dims, n_atom, 1, Past::NONE)
             }
             Job::NoPair { zero } => {
-                EriManager::hessian_scratch(&s.dims, n_atom, usize::from(zero), (0, 0))
+                EriManager::hessian_scratch(&s.dims, n_atom, usize::from(zero), Past::NONE)
             }
         };
         for gpu in 0..budget.gpus() {
@@ -1605,7 +1605,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         let (device, pinned) = if WHICH == THREE_CENTER {
             EriManager::three_center_scratch(&s.dims, n_atom, pairs, Past::NONE)
         } else {
-            EriManager::hessian_scratch(&s.dims, n_atom, pairs, (0, 0))
+            EriManager::hessian_scratch(&s.dims, n_atom, pairs, Past::NONE)
         };
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);

@@ -477,8 +477,11 @@ struct ProbeOutput {
 /// The probe's scratch: the Hessian's at two pairs, the cubic's past it.
 fn pasts(s: &Shared) -> [(usize, usize); 2] {
     let n_atom = s.basis.natoms() as usize;
-    let h = EriManager::hessian_scratch(&s.dims, n_atom, PAIRS, (0, 0));
-    [h, EriManager::cubic_scratch(&s.dims, n_atom, PAIRS, h)]
+    let h = EriManager::hessian_scratch(&s.dims, n_atom, PAIRS, Past::NONE);
+    [
+        h,
+        EriManager::cubic_scratch(&s.dims, n_atom, PAIRS, h.into()),
+    ]
 }
 
 /// `data` up into `to` through its staging, waited on.

@@ -29,7 +29,7 @@ use super::jk_derivative::{
     CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_on, kept_pairs,
 };
 use super::lambda::Share;
-use super::layout::{Regions, scratch_layout_past};
+use super::layout::{Past, Regions, scratch_layout_past};
 use super::manager::GpuState;
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0};
 
@@ -170,10 +170,10 @@ impl EriManager {
     /// ends with [`Self::transform_derivative`]'s resident scratch, the
     /// bra and aux records (the build's scratch, formed again): what the
     /// caller's `mem_budget` declares on gpu0, and hands the call a
-    /// [`ResidentScratch`] of at the same `past`, the `(device, pinned)`
-    /// bytes at the start of the region that are another tenant's, `(0,
-    /// 0)` with none. The first call carves it and every later one reuses
-    /// it; the other GPUs read their ERI buffers alone.
+    /// [`ResidentScratch`] of at the same `past`, the bytes at the start
+    /// of the region that are another tenant's, [`Past::NONE`] with none.
+    /// The first call carves it and every later one reuses it; the other
+    /// GPUs read their ERI buffers alone.
     ///
     /// ```
     /// use fb_integrals::df_eri::{EriDims, EriManager, Past};
@@ -186,17 +186,17 @@ impl EriManager {
     /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     /// let dims = EriDims::count(&basis, Some(&aux));
     /// // The records alone: the gradient's scratch holds them and its own.
-    /// let alone = EriManager::transform_derivative_scratch(&dims, (0, 0));
+    /// let alone = EriManager::transform_derivative_scratch(&dims, Past::NONE);
     /// let gradient = EriManager::gradient_scratch(&dims, 1);
     /// assert!(alone.0 < gradient.0 && alone.1 < gradient.1);
     /// // Past the fit's bytes, a step's region of both.
     /// let fit = EriManager::fit_scratch(&dims, Past::NONE);
-    /// let both = EriManager::transform_derivative_scratch(&dims, fit);
+    /// let both = EriManager::transform_derivative_scratch(&dims, fit.into());
     /// assert!(both.0 >= fit.0 + alone.0 && both.0 < fit.0 + alone.0 + 64);
     /// ```
     #[must_use]
-    pub fn transform_derivative_scratch(dims: &EriDims, past: (usize, usize)) -> (usize, usize) {
-        let s = scratch_layout_past(dims, past.into());
+    pub fn transform_derivative_scratch(dims: &EriDims, past: Past) -> (usize, usize) {
+        let s = scratch_layout_past(dims, past);
         (s.device.bytes(), s.pinned.bytes())
     }
 

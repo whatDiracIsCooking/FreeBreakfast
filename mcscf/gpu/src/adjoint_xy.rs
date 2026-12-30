@@ -215,8 +215,8 @@ impl Spans {
     pub fn new(dims: &EriDims, n_atom: usize, n_mo: usize, most: usize) -> Self {
         let (n, q, m) = (dims.n_ao, dims.n_aux, n_mo);
         let (mm, x) = (m * m, 3 * n_atom);
-        let pass = EriManager::hessian_scratch(dims, n_atom, 0, (0, 0));
-        let records = EriManager::transform_derivative_scratch(dims, pass);
+        let pass = EriManager::hessian_scratch(dims, n_atom, 0, Past::NONE);
+        let records = EriManager::transform_derivative_scratch(dims, pass.into());
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(records.0);
         let _: Span<u8> = pinned.span(records.1);

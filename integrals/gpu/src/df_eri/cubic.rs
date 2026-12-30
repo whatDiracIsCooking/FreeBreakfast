@@ -234,9 +234,9 @@ impl EriManager {
         dims: &EriDims,
         n_atom: usize,
         pairs: usize,
-        past: (usize, usize),
+        past: Past,
     ) -> (usize, usize) {
-        let s = cubic_scratch(dims, n_atom, pairs, past.into());
+        let s = cubic_scratch(dims, n_atom, pairs, past);
         (s.base.device.bytes(), s.base.pinned.bytes())
     }
 
