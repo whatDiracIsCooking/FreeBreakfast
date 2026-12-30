@@ -43,7 +43,15 @@ pub fn make(
     out: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    build(gpu, which, n_act, (inputs, None), built, None, out, scratch)
+    let at = Reads { inputs, built };
+    let job = Job {
+        which,
+        n_act,
+        at,
+        transition: None,
+        along: None,
+    };
+    build(gpu, &job, out, scratch)
 }
 
 /// Builds the intermediate `which` of the pair `inputs` and `overlap` =
@@ -81,16 +89,15 @@ pub fn make_transition(
             "nevpt2 A25: Si's one-body block has no transition form (overlap {overlap})"
         )));
     }
-    build(
-        gpu,
+    let at = Reads { inputs, built };
+    let job = Job {
         which,
         n_act,
-        (inputs, Some(overlap)),
-        built,
-        None,
-        out,
-        scratch,
-    )
+        at,
+        transition: Some(overlap),
+        along: None,
+    };
+    build(gpu, &job, out, scratch)
 }
 
 /// The doubles of scratch [`make_transition_tangent`] and
@@ -179,16 +186,20 @@ pub fn make_transition_tangent(
             .map(|j| (chain[j], part(&done, offs[j], lens[j])))
             .collect();
         let mut into = part_mut(&mut tail, 0, lens[w]);
-        build(
-            gpu,
+        let job = Job {
             which,
             n_act,
-            (inputs, Some(0.0)),
-            &values,
-            Some((along, &tangents)),
-            &mut into,
-            scratch,
-        )?;
+            at: Reads {
+                inputs,
+                built: &values,
+            },
+            transition: Some(0.0),
+            along: Some(Reads {
+                inputs: along,
+                built: &tangents,
+            }),
+        };
+        build(gpu, &job, &mut into, scratch)?;
     }
     Ok(())
 }
@@ -331,27 +342,36 @@ pub fn make_transition_adjoint(
     Ok(())
 }
 
+/// What a row reads: a state's or a pair's inputs, and the intermediates
+/// built of them, each by name.
+#[derive(Clone, Copy)]
+struct Reads<'a, 'p> {
+    inputs: &'a EnergyInputs<'p>,
+    built: &'a [(Intermediate, Part<'p, f64>)],
+}
+
+/// One intermediate's build: which, over how many active orbitals, what
+/// its rows read, a transition's overlap and the tangent's direction.
+struct Job<'a, 'p> {
+    which: Intermediate,
+    n_act: usize,
+    at: Reads<'a, 'p>,
+    /// ⟨I|J⟩ over a transition, `None` for a state's own.
+    transition: Option<f64>,
+    /// A direction of `at`, for the tangent.
+    along: Option<Reads<'a, 'p>>,
+}
+
 /// [`make`]'s body, or [`make_transition`]'s at `Some` overlap; at
 /// `Some` `along`, a direction of `inputs` and of `built`, the tangent.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "make's arguments and the direction"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the direction: the inputs and the intermediates read"
-)]
 #[track_caller]
 fn build(
     gpu: &GpuResources,
-    which: Intermediate,
-    n_act: usize,
-    (inputs, transition): (&EnergyInputs<'_>, Option<f64>),
-    built: &[(Intermediate, Part<'_, f64>)],
-    along: Option<(&EnergyInputs<'_>, &[(Intermediate, Part<'_, f64>)])>,
+    job: &Job<'_, '_>,
     out: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let (which, n_act, transition) = (job.which, job.n_act, job.transition);
     let need = which.scratch(n_act)?;
     if scratch.len() < need {
         return Err(Error::config(format!(
@@ -362,19 +382,18 @@ fn build(
     gpu.stream().zero(out)?;
     let rows = which.rows();
     let n4 = n_act.pow(4);
-    let at = (inputs, built);
     for k in 0..=rows.len() {
         for &(_, slice_rows, add, alpha) in which.slices().iter().filter(|s| s.0 == k) {
             let (mut fdm2, mut work) = split_at_mut(scratch, n4);
             gpu.stream().zero(&mut fdm2)?;
             for &row in slice_rows {
-                run(gpu, which, row, n_act, at, along, &mut fdm2, &mut work)?;
+                run(gpu, job, row, &mut fdm2, &mut work)?;
             }
             diagonal(gpu, add, n_act, alpha, part(&fdm2, 0, n4), out)?;
         }
         if let Some(&row) = rows.get(k) {
             let row = transition.map_or(row, |overlap| transition_row(which, k, row, overlap));
-            run(gpu, which, row, n_act, at, along, out, scratch)?;
+            run(gpu, job, row, out, scratch)?;
         }
     }
     Ok(())
@@ -418,25 +437,17 @@ fn operand<'p>(
 /// output names, by `einsum`; at `Some` `along`, its tangent: the row once
 /// for each operand but δ, that operand along the direction and the others
 /// at `inputs` and `built`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "make's arguments, the row and the direction"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the direction: the inputs and the intermediates read"
-)]
 #[track_caller]
 fn run(
     gpu: &GpuResources,
-    which: Intermediate,
-    (spec, ops, alpha): Row,
-    n_act: usize,
-    (inputs, built): (&EnergyInputs<'_>, &[(Intermediate, Part<'_, f64>)]),
-    along: Option<(&EnergyInputs<'_>, &[(Intermediate, Part<'_, f64>)])>,
+    job: &Job<'_, '_>,
+    row: Row,
     out: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let (which, n_act, along) = (job.which, job.n_act, job.along);
+    let Reads { inputs, built } = job.at;
+    let (spec, ops, alpha) = row;
     let all = [n_act; 6];
     let (in_terms, out_term) = terms(spec)?;
     let len: usize = out_term.iter().map(|_| n_act).product();
@@ -452,7 +463,7 @@ fn run(
             .enumerate()
             .map(|(k, (&op, t))| {
                 let p = match along {
-                    Some((a, a_built)) if m == k => operand(which, op, a, a_built),
+                    Some(a) if m == k => operand(which, op, a.inputs, a.built),
                     _ => operand(which, op, inputs, built),
                 };
                 p.map(|p| (p, &all[..t.len()]))

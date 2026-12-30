@@ -11,7 +11,7 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
-use super::{LOWERED, LOWERED_KEPT, MAX_RANK};
+use super::{Kept, LOWERED, LOWERED_KEPT, MAX_RANK};
 
 /// The input terms and the output term of `spec`, `"ab,bc->ac"`.
 pub(crate) fn terms(spec: &str) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
@@ -166,8 +166,8 @@ pub(super) fn lowering(spec: &str, dims: &[&[usize]], out: &[usize]) -> Result<R
     };
     let kept = LOWERED.with_borrow(|kept| {
         let mut at = kept.get(spec)?.iter();
-        at.find(|(e, _)| e.iter().copied().eq(extents()))
-            .map(|(_, lowered)| Rc::clone(lowered))
+        at.find(|k| k.extents.iter().copied().eq(extents()))
+            .map(|k| Rc::clone(&k.lowered))
     });
     if let Some(lowered) = kept {
         return Ok(lowered);
@@ -177,7 +177,10 @@ pub(super) fn lowering(spec: &str, dims: &[&[usize]], out: &[usize]) -> Result<R
         if kept.values().map(Vec::len).sum::<usize>() >= LOWERED_KEPT {
             kept.clear();
         }
-        let entry = (extents().collect(), Rc::clone(&lowered));
+        let entry = Kept {
+            extents: extents().collect(),
+            lowered: Rc::clone(&lowered),
+        };
         kept.entry(spec.to_owned()).or_default().push(entry);
     });
     Ok(lowered)
@@ -243,17 +246,10 @@ fn block_at(g: &[(u8, usize)], looped: &[u8], at: &[usize]) -> Block {
     Block::of(&whole, &first, &dims)
 }
 
-/// The lowering, its need and its calls.
-#[expect(
-    clippy::disallowed_macros,
-    reason = "the lowering's bookkeeping, a few letters and extents a term, never an array's elements"
-)]
-#[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one lowering, whose traces and products take their caps and slots from the same counters"
-)]
-fn lower(spec: &str, dims: &[&[usize]], out_dims: &[usize]) -> Result<Lowered> {
+/// The operands' terms of `spec` over `dims` and its output's letters,
+/// every term its rank, every letter one extent and none twice in the
+/// output.
+fn checked(spec: &str, dims: &[&[usize]], out_dims: &[usize]) -> Result<(Vec<Term>, Vec<u8>)> {
     let fail = |why: String| Error::config(format!("einsum {spec}: {why}"));
     let (ins, out) = terms(spec)?;
     if ins.len() != dims.len() {
@@ -292,11 +288,19 @@ fn lower(spec: &str, dims: &[&[usize]], out_dims: &[usize]) -> Result<Lowered> {
     if out.iter().enumerate().any(|(k, c)| out[..k].contains(c)) {
         return Err(fail("a letter twice in the output".into()));
     }
+    Ok((list, out))
+}
 
-    // 1. Each trace a contraction with δ, over a fresh capital letter.
+/// The module's step 1: each trace of `list` a contraction with δ, over a
+/// fresh capital letter, the δ terms joined after the operands.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "the lowering's bookkeeping, a few letters and extents a term, never an array's elements"
+)]
+fn untrace(list: &mut Vec<Term>) {
     let mut fresh = b'A';
     let mut traces = Vec::new();
-    for term in &mut list {
+    for term in list.iter_mut() {
         for k in 0..term.letters.len() {
             let c = term.letters[k];
             if term.letters[..k].contains(&c) {
@@ -311,6 +315,55 @@ fn lower(spec: &str, dims: &[&[usize]], out_dims: &[usize]) -> Result<Lowered> {
         }
     }
     list.extend(traces);
+}
+
+/// Two terms of a list to contract next: their places, the first the
+/// lower, the letters their product keeps and its doubles.
+struct Pair {
+    i: usize,
+    j: usize,
+    kept: Vec<u8>,
+    len: usize,
+}
+
+/// The pair of `list` whose product, over the letters `out_term` or a
+/// later term reads, is the least; none where every pair shares such a
+/// letter.
+fn least_pair(list: &[Term], out_term: &Term) -> Option<Pair> {
+    let mut best: Option<Pair> = None;
+    for i in 0..list.len() {
+        for j in i + 1..list.len() {
+            let later = |c: &u8| {
+                out_term.letters.contains(c)
+                    || (0..list.len()).any(|k| k != i && k != j && list[k].letters.contains(c))
+            };
+            let (a, b) = (&list[i].letters, &list[j].letters);
+            if a.iter().any(|c| b.contains(c) && later(c)) {
+                continue;
+            }
+            let mut kept: Vec<u8> = Vec::new();
+            for &c in a.iter().chain(b) {
+                if later(&c) && !kept.contains(&c) {
+                    kept.push(c);
+                }
+            }
+            let len = kept.iter().map(|&c| extent_of(list, c)).product();
+            if best.as_ref().is_none_or(|b| len < b.len) {
+                best = Some(Pair { i, j, kept, len });
+            }
+        }
+    }
+    best
+}
+
+/// The lowering, its need and its calls.
+#[track_caller]
+fn lower(spec: &str, dims: &[&[usize]], out_dims: &[usize]) -> Result<Lowered> {
+    let fail = |why: String| Error::config(format!("einsum {spec}: {why}"));
+    let (mut list, out) = checked(spec, dims, out_dims)?;
+
+    // 1. Each trace a contraction with δ, over a fresh capital letter.
+    untrace(&mut list);
 
     // 2. Two operands at a time, the least product first.
     let mut need = Need::default();
@@ -321,31 +374,8 @@ fn lower(spec: &str, dims: &[&[usize]], out_dims: &[usize]) -> Result<Lowered> {
         dims: out_dims.to_vec(),
     };
     while list.len() > 2 {
-        let mut best: Option<(usize, usize, Vec<u8>, usize)> = None;
-        for i in 0..list.len() {
-            for j in i + 1..list.len() {
-                let later = |c: &u8| {
-                    out_term.letters.contains(c)
-                        || (0..list.len()).any(|k| k != i && k != j && list[k].letters.contains(c))
-                };
-                let (a, b) = (&list[i].letters, &list[j].letters);
-                if a.iter().any(|c| b.contains(c) && later(c)) {
-                    continue;
-                }
-                let mut kept: Vec<u8> = Vec::new();
-                for &c in a.iter().chain(b) {
-                    if later(&c) && !kept.contains(&c) {
-                        kept.push(c);
-                    }
-                }
-                let size = kept.iter().map(|&c| extent_of(&list, c)).product();
-                if best.as_ref().is_none_or(|b| size < b.3) {
-                    best = Some((i, j, kept, size));
-                }
-            }
-        }
-        let (i, j, kept, len) =
-            best.ok_or_else(|| fail("every pair of operands shares a batch index".into()))?;
+        let Pair { i, j, kept, len } = least_pair(&list, &out_term)
+            .ok_or_else(|| fail("every pair of operands shares a batch index".into()))?;
         let tmp = Term {
             slot: Slot::Tmp { at: need.tmp, len },
             dims: kept.iter().map(|&c| extent_of(&list, c)).collect(),
