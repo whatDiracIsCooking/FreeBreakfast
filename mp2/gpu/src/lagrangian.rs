@@ -9,9 +9,9 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Result, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, OP_N, OP_T, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
@@ -105,11 +105,7 @@ impl Lagrangian {
     /// is carved twice in one run.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the guard, the scratch, the manager, the orbitals, the density, the Lagrangian and its work arrays"
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Λ's projections, P⁰ and its congruence, over tenants each stage overwrites"
+        reason = "its callers are outside this file group"
     )]
     pub fn run<C: DeviceSlice<f64>>(
         self,
@@ -168,79 +164,32 @@ impl Lagrangian {
         project(n, c_occ, lambda_v, y_ov);
         project(n, c_vir, lambda_v, y_vv);
 
-        // P⁰'s occupied block: P_ij among the active orbitals and the
-        // frozen-active block from Y^oo's frozen rows.
-        p_occupied.fill(0.0);
-        for j in 0..a {
-            for i in 0..a {
-                p_occupied[frozen + i + o * (frozen + j)] = p_ij[i + a * j];
-            }
-            for core in 0..frozen {
-                let p = 2.0 * y_oo[core + o * j] / (eps[frozen + j] - eps[core]);
-                p_occupied[core + o * (frozen + j)] = p;
-                p_occupied[frozen + j + o * core] = p;
-            }
-        }
-
+        frozen_active(frozen, o, eps, p_ij, y_oo, p_occupied);
         drop(stage);
 
-        // P⁰ in the MO basis, its two diagonal blocks, on its way up.
         let stage = scope!("separable");
-        let mut staged = scratch.pinned(GPU0, self.h_p_mo);
-        staged.fill(0.0);
-        for p in 0..o {
-            staged[n * p..n * p + o].copy_from_slice(&p_occupied[o * p..o * (p + 1)]);
-        }
-        for b in 0..v {
-            staged[n * (o + b) + o..n * (o + b + 1)].copy_from_slice(&p_ab[v * b..v * (b + 1)]);
-        }
+        let staged = staged(scratch, self.h_p_mo, n, o, p_occupied, p_ab);
         // In range for the congruence too: o and v are at most n.
         let dn = blas_extent(step, n)?;
-        let mut p_mo = scratch.device(GPU0, self.p_mo);
-        let mut half = scratch.device(GPU0, self.half);
-        let mut p_ao = scratch.device(GPU0, self.p_ao);
-        let mut g_ao = scratch.device(GPU0, self.g_ao);
-        let mut g_vo = scratch.device(GPU0, self.g_vo);
-        {
-            let gpu = held.gpu(GPU0);
-            drop(gpu.stream().upload(&mut p_mo, staged)?);
-            // P⁰_AO = (C P⁰) Cᵀ, C P⁰ first, where congruence takes P⁰ Cᵀ first.
-            gpu.gemm(
-                OP_N, OP_N, dn, dn, dn, 1.0, c_device, dn, &p_mo, dn, 0.0, &mut half, dn,
-            )?;
-            gpu.gemm(
-                OP_N, OP_T, dn, dn, dn, 1.0, &half, dn, c_device, dn, 0.0, &mut p_ao, dn,
-            )?;
-        }
-        // G(P⁰_AO) = J − ½ K: one pass, one dense density.
-        manager.build_jk(
+        let mut t = Carved {
+            p_mo: scratch.device(GPU0, self.p_mo),
+            half: scratch.device(GPU0, self.half),
+            p_ao: scratch.device(GPU0, self.p_ao),
+            g_ao: scratch.device(GPU0, self.g_ao),
+            g_vo: scratch.device(GPU0, self.g_vo),
+        };
+        drop(held.gpu(GPU0).stream().upload(&mut t.p_mo, staged)?);
+        let eri = Integrals {
+            manager,
             dims,
             basis,
-            held,
-            (&[Density::Dense(part(&p_ao, 0, n * n))], false),
-            &mut [JkSum {
-                j: &[1.0],
-                k: &[-0.5],
-                into: part_mut(&mut g_ao, 0, n * n),
-            }],
-        )?;
-        let gpu = held.gpu(GPU0);
-        // C_virᵀ (G C_occ), `n_vir × n_occ`.
-        congruence(
-            gpu,
-            (v, n, n, o),
-            (OP_T, &part(c_device, n * o, n * v)),
-            &g_ao,
-            (OP_N, &part(c_device, 0, n * o)),
-            (1.0, 0.0),
-            &mut part_mut(&mut half, 0, n * o),
-            &mut g_vo,
-        )?;
-        let stream = gpu.stream();
+        };
+        separable(held, dn, &eri, c_device, &mut t, n, o)?;
+        let stream = held.gpu(GPU0).stream();
         let read = stream
-            .download(scratch.pinned(GPU0, self.h_p_ao), &p_ao)?
-            .join(stream.download(scratch.pinned(GPU0, self.h_g_ao), &g_ao)?)?
-            .join(stream.download(scratch.pinned(GPU0, self.h_g_vo), &g_vo)?)?;
+            .download(scratch.pinned(GPU0, self.h_p_ao), &t.p_ao)?
+            .join(stream.download(scratch.pinned(GPU0, self.h_g_ao), &t.g_ao)?)?
+            .join(stream.download(scratch.pinned(GPU0, self.h_g_vo), &t.g_vo)?)?;
         #[expect(
             clippy::disallowed_methods,
             reason = "the mp2_lagrangian step reads P⁰_AO, G and its virtual-occupied block on the host, to form ℓ and hold them for the response, after its last enqueue (docs/gpu_layer.md, \"The runtime\")"
@@ -263,5 +212,146 @@ impl Lagrangian {
             }
         }
         Ok(widths)
+    }
+}
+
+/// P⁰ in the MO basis, its two diagonal blocks, in its pinned host end on its way up.
+fn staged<'l>(
+    scratch: &'l Lease<'_>,
+    h_p_mo: Span<f64>,
+    n: usize,
+    o: usize,
+    p_occupied: &[f64],
+    p_ab: &[f64],
+) -> PinnedScratch<'l, f64> {
+    let v = n - o;
+    let mut staged = scratch.pinned(GPU0, h_p_mo);
+    staged.fill(0.0);
+    for p in 0..o {
+        staged[n * p..n * p + o].copy_from_slice(&p_occupied[o * p..o * (p + 1)]);
+    }
+    for b in 0..v {
+        staged[n * (o + b) + o..n * (o + b + 1)].copy_from_slice(&p_ab[v * b..v * (b + 1)]);
+    }
+    staged
+}
+
+/// `P⁰_AO = C P⁰ Cᵀ` from the P⁰ in `t`, `G(P⁰_AO)` and `C_virᵀ G C_occ` on gpu0, enqueued with
+/// no read; `dn` is `n` as a gemm takes it.
+fn separable<C: DeviceSlice<f64>>(
+    held: &mut Held<'_>,
+    dn: i32,
+    eri: &Integrals<'_>,
+    c_device: &C,
+    t: &mut Carved<'_>,
+    n: usize,
+    o: usize,
+) -> Status {
+    let v = n - o;
+    {
+        let gpu = held.gpu(GPU0);
+        // P⁰_AO = (C P⁰) Cᵀ, C P⁰ first, where congruence takes P⁰ Cᵀ first.
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            dn,
+            dn,
+            dn,
+            1.0,
+            c_device,
+            dn,
+            &t.p_mo,
+            dn,
+            0.0,
+            &mut t.half,
+            dn,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            dn,
+            dn,
+            dn,
+            1.0,
+            &t.half,
+            dn,
+            c_device,
+            dn,
+            0.0,
+            &mut t.p_ao,
+            dn,
+        )?;
+    }
+    // G(P⁰_AO) = J − ½ K: one pass, one dense density.
+    eri.manager.build_jk(
+        eri.dims,
+        eri.basis,
+        held,
+        (&[Density::Dense(part(&t.p_ao, 0, n * n))], false),
+        &mut [JkSum {
+            j: &[1.0],
+            k: &[-0.5],
+            into: part_mut(&mut t.g_ao, 0, n * n),
+        }],
+    )?;
+    let gpu = held.gpu(GPU0);
+    // C_virᵀ (G C_occ), `n_vir × n_occ`.
+    congruence(
+        gpu,
+        (v, n, n, o),
+        (OP_T, &part(c_device, n * o, n * v)),
+        &t.g_ao,
+        (OP_N, &part(c_device, 0, n * o)),
+        (1.0, 0.0),
+        &mut part_mut(&mut t.half, 0, n * o),
+        &mut t.g_vo,
+    )
+}
+
+/// The manager with the ERI's dimensions and the orbital basis its calls take.
+pub(crate) struct Integrals<'a> {
+    /// The manager.
+    pub(crate) manager: &'a EriManager,
+    /// The ERI's dimensions.
+    pub(crate) dims: &'a EriDims,
+    /// The orbital basis.
+    pub(crate) basis: &'a BasisSet,
+}
+
+/// The Lagrangian's device tenants on gpu0, carved.
+struct Carved<'l> {
+    /// P⁰ in the MO basis.
+    p_mo: DeviceScratch<'l, f64>,
+    /// `C P⁰`, then `G C_occ` in its head.
+    half: DeviceScratch<'l, f64>,
+    /// P⁰_AO.
+    p_ao: DeviceScratch<'l, f64>,
+    /// `G(P⁰_AO)`.
+    g_ao: DeviceScratch<'l, f64>,
+    /// `C_virᵀ G C_occ`.
+    g_vo: DeviceScratch<'l, f64>,
+}
+
+/// P⁰'s occupied block into `p_occupied`, `o × o`: P_ij among the active orbitals and the
+/// frozen-active block from Y^oo's frozen rows.
+fn frozen_active(
+    frozen: usize,
+    o: usize,
+    eps: &[f64],
+    p_ij: &[f64],
+    y_oo: &[f64],
+    p_occupied: &mut [f64],
+) {
+    let a = o - frozen;
+    p_occupied.fill(0.0);
+    for j in 0..a {
+        for i in 0..a {
+            p_occupied[frozen + i + o * (frozen + j)] = p_ij[i + a * j];
+        }
+        for core in 0..frozen {
+            let p = 2.0 * y_oo[core + o * j] / (eps[frozen + j] - eps[core]);
+            p_occupied[core + o * (frozen + j)] = p;
+            p_occupied[frozen + j + o * core] = p;
+        }
     }
 }

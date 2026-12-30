@@ -15,11 +15,29 @@ use crate::{
     fb_mp2_amplitudes, fb_mp2_combine_tiles, fb_mp2_density_factors, fb_mp2_pair_energies,
 };
 
+/// A block pair of occupied orbitals a launch runs over: the `ni` orbitals from `i0` against the
+/// `nj` from `j0`, of `n_occ` occupied and `n_vir` virtual orbitals.
+#[derive(Clone, Copy, Debug)]
+pub struct BlockPair {
+    /// The occupied orbitals.
+    pub n_occ: i32,
+    /// The virtual orbitals.
+    pub n_vir: i32,
+    /// Block I's first orbital.
+    pub i0: i32,
+    /// Block I's orbitals.
+    pub ni: i32,
+    /// Block J's first orbital.
+    pub j0: i32,
+    /// Block J's orbitals.
+    pub nj: i32,
+}
+
 /// The MP2 pair energies of one block pair of occupied orbitals, on
 /// `gpu`'s stream: the library's [`fb_mp2_pair_energies`], one block of
 /// threads a pair.
 ///
-/// For each occupied i of the `ni` from `i0` and j of the
+/// For each occupied i of `at`'s `ni` from `i0` and j of its
 /// `nj` from `j0`, with `T_ab = (ia|jb)` the pair's `n_vir × n_vir` tile
 /// of `v`,
 ///
@@ -41,38 +59,34 @@ use crate::{
 /// The launch's failure, or its refusal of `ni nj` past `i32::MAX`
 /// blocks; a fault inside the kernel surfaces at the next sync.
 #[requires(
-    le!(1, n_occ) && le!(1, n_vir) && le!(1, ni) && le!(1, nj),
+    le!(1, at.n_occ) && le!(1, at.n_vir) && le!(1, at.ni) && le!(1, at.nj),
     "an occupied orbital, a virtual one, and a block of each side"
 )]
 #[requires(
-    le!(0, i0) && le!(0, j0) && le!(ni, n_occ - i0) && le!(nj, n_occ - j0),
+    le!(0, at.i0) && le!(0, at.j0) && le!(at.ni, at.n_occ - at.i0) && le!(at.nj, at.n_occ - at.j0),
     "the blocks lie in the occupied orbitals"
 )]
 #[requires(
-    fits_i32!(ni.checked_mul(n_vir)) && fits_i32!(nj.checked_mul(n_vir)),
+    fits_i32!(at.ni.checked_mul(at.n_vir)) && fits_i32!(at.nj.checked_mul(at.n_vir)),
     "the block pair's sides fit a 32-bit index"
 )]
 #[requires(
-    le!(extent(ni * n_vir, nj * n_vir, ni * n_vir), v.len() as u64),
+    le!(extent(at.ni * at.n_vir, at.nj * at.n_vir, at.ni * at.n_vir), v.len() as u64),
     "v holds the block pair"
 )]
 #[requires(
-    le!(extent(n_occ, 1, n_occ), eps_occ.len() as u64)
-        && le!(extent(n_vir, 1, n_vir), eps_vir.len() as u64),
+    le!(extent(at.n_occ, 1, at.n_occ), eps_occ.len() as u64)
+        && le!(extent(at.n_vir, 1, at.n_vir), eps_vir.len() as u64),
     "the orbital energies hold every orbital"
 )]
 #[requires(
-    le!(2 * extent(n_occ, n_occ, n_occ), pairs.len() as u64),
+    le!(2 * extent(at.n_occ, at.n_occ, at.n_occ), pairs.len() as u64),
     "pairs holds the two n_occ × n_occ blocks"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub fn pair_energies(
     gpu: &GpuResources,
-    n_occ: i32,
-    n_vir: i32,
-    (i0, ni): (i32, i32),
-    (j0, nj): (i32, i32),
+    at: BlockPair,
     v: &impl DeviceSlice<f64>,
     eps_occ: &impl DeviceSlice<f64>,
     eps_vir: &impl DeviceSlice<f64>,
@@ -89,12 +103,12 @@ pub fn pair_energies(
     let launch = || unsafe {
         fb_mp2_pair_energies(
             gpu.stream().raw(),
-            n_occ,
-            n_vir,
-            i0,
-            ni,
-            j0,
-            nj,
+            at.n_occ,
+            at.n_vir,
+            at.i0,
+            at.ni,
+            at.j0,
+            at.nj,
             v.as_ptr(),
             eps_occ.as_ptr(),
             eps_vir.as_ptr(),
@@ -109,7 +123,7 @@ pub fn pair_energies(
 /// [`fb_mp2_amplitudes`], one block of threads a tile.
 ///
 /// For each occupied i
-/// of the `ni` from `i0` and j of the `nj` from `j0`, with `T_ab` the
+/// of `at`'s `ni` from `i0` and j of its `nj` from `j0`, with `T_ab` the
 /// pair's `n_vir × n_vir` tile of `row`,
 ///
 /// ```text
@@ -127,30 +141,26 @@ pub fn pair_energies(
 /// The launch's failure, or its refusal of `ni nj` past `i32::MAX`
 /// blocks; a fault inside the kernel surfaces at the next sync.
 #[requires(
-    le!(1, n_occ) && le!(1, n_vir) && le!(1, ni) && le!(1, nj),
+    le!(1, at.n_occ) && le!(1, at.n_vir) && le!(1, at.ni) && le!(1, at.nj),
     "an occupied orbital, a virtual one, and a block of each side"
 )]
 #[requires(
-    le!(0, i0) && le!(0, j0) && le!(ni, n_occ - i0) && le!(nj, n_occ - j0),
+    le!(0, at.i0) && le!(0, at.j0) && le!(at.ni, at.n_occ - at.i0) && le!(at.nj, at.n_occ - at.j0),
     "the blocks lie in the occupied orbitals"
 )]
 #[requires(
-    le!(tiles_extent(n_vir, ni, n_occ), row.len() as u128),
+    le!(tiles_extent(at.n_vir, at.ni, at.n_occ), row.len() as u128),
     "row holds the ni orbitals' n_occ tiles"
 )]
 #[requires(
-    le!(extent(n_occ, 1, n_occ), eps_occ.len() as u64)
-        && le!(extent(n_vir, 1, n_vir), eps_vir.len() as u64),
+    le!(extent(at.n_occ, 1, at.n_occ), eps_occ.len() as u64)
+        && le!(extent(at.n_vir, 1, at.n_vir), eps_vir.len() as u64),
     "the orbital energies hold every orbital"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub fn amplitudes(
     gpu: &GpuResources,
-    n_occ: i32,
-    n_vir: i32,
-    (i0, ni): (i32, i32),
-    (j0, nj): (i32, i32),
+    at: BlockPair,
     eps_occ: &impl DeviceSlice<f64>,
     eps_vir: &impl DeviceSlice<f64>,
     row: &mut impl DeviceSliceMut<f64>,
@@ -165,12 +175,12 @@ pub fn amplitudes(
     let launch = || unsafe {
         fb_mp2_amplitudes(
             gpu.stream().raw(),
-            n_occ,
-            n_vir,
-            i0,
-            ni,
-            j0,
-            nj,
+            at.n_occ,
+            at.n_vir,
+            at.i0,
+            at.ni,
+            at.j0,
+            at.nj,
             eps_occ.as_ptr(),
             eps_vir.as_ptr(),
             row,
@@ -184,8 +194,8 @@ pub fn amplitudes(
 /// [`fb_mp2_combine_tiles`], by the kernel [`amplitudes`] launches.
 ///
 /// With
-/// `(direct, exchange)` the two weights, for each occupied i of the `ni`
-/// from `i0` and j of the `nj` from `j0`, over the pair's tile `T_ab` of
+/// `direct` and `exchange` the two weights, for each occupied i of `at`'s `ni`
+/// from `i0` and j of its `nj` from `j0`, over the pair's tile `T_ab` of
 /// `row`,
 ///
 /// ```text
@@ -203,31 +213,28 @@ pub fn amplitudes(
 /// The launch's failure, or its refusal of `ni nj` past `i32::MAX`
 /// blocks; a fault inside the kernel surfaces at the next sync.
 #[requires(
-    le!(1, n_occ) && le!(1, n_vir) && le!(1, ni) && le!(1, nj),
+    le!(1, at.n_occ) && le!(1, at.n_vir) && le!(1, at.ni) && le!(1, at.nj),
     "an occupied orbital, a virtual one, and a block of each side"
 )]
 #[requires(
-    le!(0, i0) && le!(0, j0) && le!(ni, n_occ - i0) && le!(nj, n_occ - j0),
+    le!(0, at.i0) && le!(0, at.j0) && le!(at.ni, at.n_occ - at.i0) && le!(at.nj, at.n_occ - at.j0),
     "the blocks lie in the occupied orbitals"
 )]
 #[requires(
-    le!(tiles_extent(n_vir, ni, n_occ), row.len() as u128),
+    le!(tiles_extent(at.n_vir, at.ni, at.n_occ), row.len() as u128),
     "row holds the ni orbitals' n_occ tiles"
 )]
 #[requires(
-    le!(extent(n_occ, 1, n_occ), energies.map_or(u64::MAX, |(eps_occ, _)| eps_occ.len() as u64))
-        && le!(extent(n_vir, 1, n_vir), energies.map_or(u64::MAX, |(_, eps_vir)| eps_vir.len() as u64)),
+    le!(extent(at.n_occ, 1, at.n_occ), energies.map_or(u64::MAX, |(eps_occ, _)| eps_occ.len() as u64))
+        && le!(extent(at.n_vir, 1, at.n_vir), energies.map_or(u64::MAX, |(_, eps_vir)| eps_vir.len() as u64)),
     "the orbital energies, when given, hold every orbital"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub fn combine_tiles<E: DeviceSlice<f64>>(
     gpu: &GpuResources,
-    n_occ: i32,
-    n_vir: i32,
-    (i0, ni): (i32, i32),
-    (j0, nj): (i32, i32),
-    (direct, exchange): (f64, f64),
+    at: BlockPair,
+    direct: f64,
+    exchange: f64,
     energies: Option<(&E, &E)>,
     row: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
@@ -246,12 +253,12 @@ pub fn combine_tiles<E: DeviceSlice<f64>>(
     let launch = || unsafe {
         fb_mp2_combine_tiles(
             gpu.stream().raw(),
-            n_occ,
-            n_vir,
-            i0,
-            ni,
-            j0,
-            nj,
+            at.n_occ,
+            at.n_vir,
+            at.i0,
+            at.ni,
+            at.j0,
+            at.nj,
             direct,
             exchange,
             eps_occ,

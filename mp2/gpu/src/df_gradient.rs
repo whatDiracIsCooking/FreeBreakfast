@@ -41,15 +41,24 @@ pub struct DfGradient {
     h_d_rel: Span<f64>,
 }
 
+/// The store's dimensions: the aux functions and the frozen, active and virtual orbitals.
+#[derive(Clone, Copy)]
+struct Blocks {
+    /// The aux functions.
+    q: usize,
+    /// The frozen orbitals.
+    frozen: usize,
+    /// The active occupied orbitals.
+    a: usize,
+    /// The virtual orbitals.
+    v: usize,
+}
+
 /// `scale` times Γ, laid out as B_ia (`n_aux × n_vir × n_act`), added
 /// into the active-virtual block of `store`, `n_aux × n_occ × n_mo`, at
-/// `(n_aux, frozen, n_act, n_vir)`.
-fn av_add(
-    store: &mut [f64],
-    gamma: &[f64],
-    (q, frozen, a, v): (usize, usize, usize, usize),
-    scale: f64,
-) {
+/// the dimensions `at`.
+fn av_add(store: &mut [f64], gamma: &[f64], at: Blocks, scale: f64) {
+    let Blocks { q, frozen, a, v } = at;
     let o = frozen + a;
     for i in 0..a {
         for b in 0..v {
@@ -57,6 +66,59 @@ fn av_add(
             let of = &gamma[q * (b + v * i)..][..q];
             column.iter_mut().zip(of).for_each(|(s, g)| *s += scale * g);
         }
+    }
+}
+
+/// D̄, the unit matrix on the `o` occupied orbitals plus `p_mo`, into `h_d_bar`, and D_rel, `d_host`
+/// plus `p_ao`, into `h_d_rel`, each `n × n`.
+fn fill_densities(
+    n: usize,
+    o: usize,
+    p_mo: &[f64],
+    d_host: &[f64],
+    p_ao: &[f64],
+    h_d_bar: &mut [f64],
+    h_d_rel: &mut [f64],
+) {
+    h_d_bar.copy_from_slice(p_mo);
+    for i in 0..o {
+        h_d_bar[i + n * i] += 1.0;
+    }
+    for ((x, d), p) in h_d_rel.iter_mut().zip(d_host).zip(p_ao) {
+        *x = d + p;
+    }
+}
+
+/// −2 Γ into the active-virtual block of `store`'s first `len`, and whether the Hessian's sides are
+/// kept: T and Γ beside S⁰, against zeros in `partner`, which add nothing to the weight.
+fn gamma_into(
+    store: &mut [f64],
+    partner: &mut [f64],
+    gamma: &[f64],
+    len: usize,
+    at: Blocks,
+) -> bool {
+    let hessian = store.len() > len;
+    if hessian {
+        store[len..2 * len].copy_from_slice(&partner[..len]);
+        store[2 * len..].copy_from_slice(gamma);
+        partner[len..].fill(0.0);
+    }
+    av_add(&mut store[..len], gamma, at, -2.0);
+    hessian
+}
+
+/// Wᴶ from `d` and `d_rel` into `w`, `q` a column, added to what it holds where `fused`, then `d_rel − d` left in
+/// `d_rel`.
+fn coulomb_weight(q: usize, d: &[f64], d_rel: &mut [f64], w: &mut [f64], fused: bool) {
+    for (col, w) in w.chunks_mut(q).enumerate() {
+        for (row, x) in w.iter_mut().enumerate() {
+            let w_j = 0.5 * d[row] * d[col] - 0.5 * (d_rel[row] * d[col] + d[row] * d_rel[col]);
+            *x = if fused { *x + w_j } else { w_j };
+        }
+    }
+    for (x, d) in d_rel.iter_mut().zip(d) {
+        *x -= d;
     }
 }
 
@@ -175,11 +237,7 @@ impl DfGradient {
     #[debug_requires(eq!(kept.is_some(), self.lent), "C D̄ is lent where the layout was cut for it")]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the guard, the scratch, the step, the manager, the orbitals, the SCF, the relaxed densities, the stores, the terms and C D̄"
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "pass one, the fit and pass two over the same slabs, each spending what the last one left"
+        reason = "its callers are outside this file group"
     )]
     pub fn run<C: DeviceSlice<f64>, D: DeviceSlice<f64>>(
         self,
@@ -204,14 +262,8 @@ impl DfGradient {
         // D̄, the unit matrix on the occupied block plus P, and D_rel.
         let stage = scope!("densities");
         let mut h_d_bar = scratch.pinned(GPU0, self.h_d_bar);
-        h_d_bar.copy_from_slice(p_mo);
-        for i in 0..o {
-            h_d_bar[i + n * i] += 1.0;
-        }
         let mut h_d_rel = scratch.pinned(GPU0, self.h_d_rel);
-        for ((x, d), p) in h_d_rel.iter_mut().zip(d_host).zip(p_ao) {
-            *x = d + p;
-        }
+        fill_densities(n, o, p_mo, d_host, p_ao, &mut h_d_bar, &mut h_d_rel);
         let mut d_bar = scratch.device(GPU0, self.d_bar);
         let mut own;
         let mut left = if let Some(kept) = kept {
@@ -256,13 +308,8 @@ impl DfGradient {
         // −2 Γ_Q,ia into the active-virtual block; for the Hessian, T and
         // Γ beside S⁰ against zeros, which add nothing to the weight.
         let stage = scope!("gamma");
-        let hessian = store.len() > len;
-        if hessian {
-            store[len..2 * len].copy_from_slice(&partner[..len]);
-            store[2 * len..].copy_from_slice(gamma);
-            partner[len..].fill(0.0);
-        }
-        av_add(&mut store[..len], gamma, (q, frozen, a, v), -2.0);
+        let at = Blocks { q, frozen, a, v };
+        let hessian = gamma_into(store, partner, gamma, len, at);
         drop(stage);
         // The fit: S = L⁻ᵀ S⁰ in place, Wᴷ = W[S⁰, T].
         let (three_center_k, w_k) = match exchange {
@@ -283,27 +330,13 @@ impl DfGradient {
         // L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ into the partner's first slab.
         if hessian {
             partner[..len].copy_from_slice(&store[..len]);
-            av_add(
-                &mut partner[..len],
-                &store[2 * len..],
-                (q, frozen, a, v),
-                2.0,
-            );
+            av_add(&mut partner[..len], &store[2 * len..], at, 2.0);
         }
         // d and d_rel, then Wᴶ, then d_rel − d.
         let stage = scope!("coulomb");
         manager.coulomb_vector(dims, basis, held, d_scf, d_vec)?;
         manager.coulomb_vector(dims, basis, held, part(&d_rel, 0, n2), d_rel_vec)?;
-        for (col, w) in w.chunks_mut(q).enumerate() {
-            for (row, x) in w.iter_mut().enumerate() {
-                let (d, d_r) = (&*d_vec, &*d_rel_vec);
-                let w_j = 0.5 * d[row] * d[col] - 0.5 * (d_r[row] * d[col] + d[row] * d_r[col]);
-                *x = if fused { *x + w_j } else { w_j };
-            }
-        }
-        for (x, d) in d_rel_vec.iter_mut().zip(d_vec.iter()) {
-            *x -= d;
-        }
+        coulomb_weight(q, d_vec, d_rel_vec, w, fused);
         drop(stage);
         // Pass two.
         let pairs: [CoulombPair<'_>; 2] = [(&*d_vec, part(&d_rel, 0, n2)), (&*d_rel_vec, d_scf)];

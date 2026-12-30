@@ -9,14 +9,22 @@
 use std::ops::DerefMut;
 
 use contracts::{debug_requires, requires};
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, OP_N, OP_T, Part, Ring,
-    part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Ring, part, part_mut,
+    split_at_mut,
 };
 
-use crate::{PairPhase, combine_tiles, density_factors};
+use crate::density_phase::Pair;
+use crate::{BlockPair, PairPhase};
+
+mod stages;
+
+use stages::{
+    Block, Inputs, Scratch, Sizes, Task, densities, first_order_tiles, fock_rows, fock_terms,
+    gamma, row_tiles, stream,
+};
 
 /// The response phase of a closed-shell DF-MP2 Hessian on one GPU, cut
 /// from the device bytes its caller grants.
@@ -483,8 +491,10 @@ impl ResponsePhase {
         eq!(tasks.len(), (self.tasks() + share.1 - 1 - share.0) / share.1),
         "tasks holds the share's tasks, as deal cut them"
     )]
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
-    #[expect(clippy::too_many_lines, reason = "one task's walk, in its order")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),
@@ -501,18 +511,98 @@ impl ResponsePhase {
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [(Vec<&mut [f64]>, &mut [f64])],
     ) -> Result<(H, H)> {
-        let (q, o, v, w, kp) = (self.n_aux, self.n_occ, self.n_vir, self.width, self.pass);
+        let (o, w, kp) = (self.n_occ, self.width, self.pass);
         let (k, n_gpus) = share;
         if w == 0 || tasks.is_empty() {
             return Ok((staging, landing));
         }
-        // One occupied orbital's B_i and Γ_i; a tile; an orbital's row of
-        // tiles; a block's row; the two shares; B_ia's part.
-        let (run, tile) = (q * v, v * v);
+        let s = self.sizes();
+        let (run, b_len) = (s.run, s.b_len);
+        // The energies and the Fock blocks as one slice type, for the
+        // launch's one parameter.
+        let inp = Inputs {
+            b_ia,
+            b_x,
+            eps_occ: part(eps_occ, 0, o),
+            eps_vir: part(eps_vir, 0, s.v),
+            f_oo: part(f_oo, 0, f_oo.len()),
+            f_vv: part(f_vv, 0, f_vv.len()),
+        };
+        let (results, mut rest) = split_at_mut(scratch, self.landing_len());
+        let (b, mut rest) = split_at_mut(&mut rest, b_len);
+        let (bx, mut rest) = split_at_mut(&mut rest, kp * b_len);
+        let (t_row, mut rest) = split_at_mut(&mut rest, s.row_len);
+        let other_len = if s.blocks > 1 { s.row_len } else { 0 };
+        let (other, n_rows) = split_at_mut(&mut rest, other_len);
+        let mut dev = Scratch {
+            results,
+            b,
+            bx,
+            t_row,
+            other,
+            n_rows,
+        };
+        // Resident, B_ia whole ahead of the first task, the first copy
+        // forked behind what the caller enqueued on the scratch.
+        let mut staging = if self.resident {
+            let len = run * o;
+            Ring::upload_chunked(
+                gpu.stream(),
+                ring,
+                staging,
+                &b_ia[..len],
+                &mut part_mut(&mut dev.b, 0, len),
+                true,
+            )?
+        } else {
+            Ring::Home(staging)
+        };
+        let mut landing = Ring::<H, false>::Home(landing);
+        let mut loaded = None;
+        for at_task in 0..tasks.len() {
+            let task = self.task(k + n_gpus * at_task);
+            // Resident, the pass's B̃^x whole at its first task here, forked
+            // behind the tasks before, which read the last pass's.
+            if self.resident && loaded != Some(task.pass) {
+                for xl in 0..task.kx {
+                    let dst = &mut part_mut(&mut dev.bx, b_len * xl, run * o);
+                    let src = &b_x[s.whole * (task.x0 + xl)..][..run * o];
+                    staging = Ring::upload_chunked(
+                        gpu.stream(),
+                        ring,
+                        staging.home()?,
+                        src,
+                        dst,
+                        xl == 0,
+                    )?;
+                }
+                loaded = Some(task.pass);
+            }
+            staging = self.run_task(gpu, ring, staging, &inp, &task, &mut dev)?;
+            // The task before's results, landed while this one was
+            // enqueued: out of the landing buffer before it is rewritten.
+            let host = match landing {
+                Ring::Home(host) => host,
+                copy => self.land(copy.home()?, &mut tasks[at_task - 1]),
+            };
+            let down = part(&dev.results, 0, kp * s.shares + w * run * task.kx);
+            landing = Ring::download(gpu.stream(), ring, host, &down)?;
+        }
+        let staging = staging.home()?;
+        // The last task's results; a share with a task has enqueued one.
+        let last = tasks.len() - 1;
+        let landing = match landing {
+            Ring::Home(host) => host,
+            copy => self.land(copy.home()?, &mut tasks[last]),
+        };
+        Ok((staging, landing))
+    }
+
+    /// The walk's extents, as the host indexes them and as a gemm and a launch take them.
+    fn sizes(&self) -> Sizes {
+        let (q, o, v) = (self.n_aux, self.n_occ, self.n_vir);
+        let tile = v * v;
         let slab = o * tile;
-        let row_len = self.row_len();
-        let shares = self.shares_len();
-        let (b_len, blocks, whole) = (self.b_len(), self.blocks(), q * o * v);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_possible_wrap,
@@ -525,290 +615,153 @@ impl ResponsePhase {
             reason = "ResponsePhase::new's refusal of a row's n_occ n_vir² past i32"
         )]
         let ov_i = (o * v) as i32;
-        let tile_l = i64::from(tile_i);
-        // The energies as one slice type, for the launch's one parameter.
-        let (eps_occ, eps_vir) = (part(eps_occ, 0, o), part(eps_vir, 0, v));
-        let energies = Some((&eps_occ, &eps_vir));
-        let unit: Option<(&Part<'_, f64>, &Part<'_, f64>)> = None;
-        let (mut results, mut rest) = split_at_mut(scratch, self.landing_len());
-        let (mut b, mut rest) = split_at_mut(&mut rest, b_len);
-        let (mut bx, mut rest) = split_at_mut(&mut rest, kp * b_len);
-        let (mut t_row, mut rest) = split_at_mut(&mut rest, row_len);
-        let other_len = if blocks > 1 { row_len } else { 0 };
-        let (mut other, mut n_rows) = split_at_mut(&mut rest, other_len);
-        // Resident, B_ia whole ahead of the first task, the first copy
-        // forked behind what the caller enqueued on the scratch.
-        let mut staging = if self.resident {
-            let len = run * o;
-            Ring::upload_chunked(
-                gpu.stream(),
-                ring,
-                staging,
-                &b_ia[..len],
-                &mut part_mut(&mut b, 0, len),
-                true,
-            )?
-        } else {
-            Ring::Home(staging)
-        };
-        let mut landing = Ring::<H, false>::Home(landing);
-        // Where blocks I and J of B_ia, or of a B̃^x, lie in their part:
-        // slices of it, or the two streamed blocks, the diagonal's both I's.
-        let at = |i0: usize, j0: usize| match (self.resident, j0 == i0) {
-            (true, _) => (run * i0, run * j0),
-            (false, true) => (0, 0),
-            (false, false) => (0, run * w),
-        };
-        let mut loaded = None;
-        for at_task in 0..tasks.len() {
-            let p = k + n_gpus * at_task;
-            let (pass, block) = (p / blocks, p % blocks);
-            let (x0, kx) = (pass * kp, self.pass_len(pass));
-            let (i0, ni) = (w * block, w.min(o - w * block));
-            // Resident, the pass's B̃^x whole at its first task here, forked
-            // behind the tasks before, which read the last pass's.
-            if self.resident && loaded != Some(pass) {
-                for xl in 0..kx {
-                    let dst = &mut part_mut(&mut bx, b_len * xl, run * o);
-                    let src = &b_x[whole * (x0 + xl)..][..run * o];
-                    staging = Ring::upload_chunked(
-                        gpu.stream(),
-                        ring,
-                        staging.home()?,
-                        src,
-                        dst,
-                        xl == 0,
-                    )?;
-                }
-                loaded = Some(pass);
-            }
-            gpu.stream()
-                .zero(&mut part_mut(&mut n_rows, 0, kx * row_len))?;
-            // Every other block's row of t, then I's own, which stays in
-            // t_row: each block's share of Σ_k F_ik t_kj into the N^x.
-            for kb in (0..blocks).filter(|&kb| kb != block).chain([block]) {
-                let own = kb == block;
-                let (k0, nk) = (w * kb, w.min(o - w * kb));
-                if !self.resident {
-                    let dst = &mut part_mut(&mut b, 0, run * nk);
-                    staging = Ring::upload(
-                        gpu.stream(),
-                        ring,
-                        staging.fill(&b_ia[run * k0..][..run * nk])?,
-                        dst,
-                        true,
-                    )?;
-                    for xl in (0..kx).filter(|_| own) {
-                        let dst = &mut part_mut(&mut bx, b_len * xl, run * nk);
-                        let src = &b_x[whole * (x0 + xl) + run * k0..][..run * nk];
-                        staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
-                    }
-                }
-                let mut row = part_mut(if own { &mut t_row } else { &mut other }, 0, nk * slab);
-                for j0 in (0..o).step_by(w) {
-                    let nj = w.min(o - j0);
-                    if !self.resident && j0 != k0 {
-                        let dst = &mut part_mut(&mut b, run * w, run * nj);
-                        staging = Ring::upload(
-                            gpu.stream(),
-                            ring,
-                            staging.fill(&b_ia[run * j0..][..run * nj])?,
-                            dst,
-                            true,
-                        )?;
-                        for xl in (0..kx).filter(|_| own) {
-                            let dst = &mut part_mut(&mut bx, b_len * xl + run * w, run * nj);
-                            let src = &b_x[whole * (x0 + xl) + run * j0..][..run * nj];
-                            staging =
-                                Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
-                        }
-                    }
-                    let (at_k, at_j) = at(k0, j0);
-                    let b_j = part(&b, at_j, run * nj);
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_possible_wrap,
-                        reason = "ResponsePhase::new's contract and refusal: at most a row's n_occ n_vir²"
-                    )]
-                    let cols = (nj * v) as i32;
-                    // (ka|jb) for an orbital k of the block against J.
-                    for kl in 0..nk {
-                        let b_k = part(&b, at_k + run * kl, run);
-                        let out = &mut part_mut(&mut row, slab * kl + tile * j0, tile * nj);
-                        gpu.gemm(
-                            OP_T, OP_N, vi, cols, qi, 1.0, &b_k, qi, &b_j, qi, 0.0, out, vi,
-                        )?;
-                    }
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_possible_wrap,
-                        reason = "ResponsePhase::new's contract and refusal: a block lies in the occupied orbitals"
-                    )]
-                    let (block_k, block_j) = ((k0 as i32, nk as i32), (j0 as i32, nj as i32));
-                    combine_tiles(
-                        gpu,
-                        oi,
-                        vi,
-                        block_k,
-                        block_j,
-                        (1.0, 0.0),
-                        energies,
-                        &mut row,
-                    )?;
-                    // The own row's (ia|jb)^x, B̃^x_iᵀ B_J + B_iᵀ B̃^x_J.
-                    for xl in (0..kx).filter(|_| own) {
-                        let bx_j = part(&bx, b_len * xl + at_j, run * nj);
-                        for il in 0..nk {
-                            let b_i = part(&b, at_k + run * il, run);
-                            let bx_i = part(&bx, b_len * xl + at_k + run * il, run);
-                            let at_out = row_len * xl + slab * il + tile * j0;
-                            let out = &mut part_mut(&mut n_rows, at_out, tile * nj);
-                            gpu.gemm(
-                                OP_T, OP_N, vi, cols, qi, 1.0, &bx_i, qi, &b_j, qi, 1.0, out, vi,
-                            )?;
-                            gpu.gemm(
-                                OP_T, OP_N, vi, cols, qi, 1.0, &b_i, qi, &bx_j, qi, 1.0, out, vi,
-                            )?;
-                        }
-                    }
-                }
-                // N^x_I −= t_K F^x_I,Kᵀ: the row as a (n_occ n_vir²) × nk
-                // matrix against F^x's rows I and columns K.
-                for xl in 0..kx {
-                    let f = part(f_oo, o * o * (x0 + xl) + i0 + o * k0, o * (nk - 1) + ni);
-                    let out = &mut part_mut(&mut n_rows, row_len * xl, ni * slab);
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_possible_wrap,
-                        reason = "ResponsePhase::new's contract and refusal: each is at most n_occ"
-                    )]
-                    let (nii, nki) = (ni as i32, nk as i32);
-                    gpu.gemm(
-                        OP_N, OP_T, slab_i, nii, nki, -1.0, &row, slab_i, &f, oi, 1.0, out, slab_i,
-                    )?;
-                }
-            }
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_possible_wrap,
-                reason = "ResponsePhase::new's contract and refusal: a block lies in the occupied orbitals"
-            )]
-            let block_i = (i0 as i32, ni as i32);
-            let every = (0, oi);
-            for xl in 0..kx {
-                let f_o = part(f_oo, o * o * (x0 + xl), o * o);
-                let f_v = part(f_vv, v * v * (x0 + xl), v * v);
-                for il in 0..ni {
-                    let t_i = part(&t_row, slab * il, slab);
-                    let out = &mut part_mut(&mut n_rows, row_len * xl + slab * il, slab);
-                    // − t_i F_oo, + F_vv t_ij, + t_ij F_vv.
-                    gpu.gemm(
-                        OP_N, OP_N, tile_i, oi, oi, -1.0, &t_i, tile_i, &f_o, oi, 1.0, out, tile_i,
-                    )?;
-                    gpu.gemm(
-                        OP_N, OP_N, vi, ov_i, vi, 1.0, &f_v, vi, &t_i, vi, 1.0, out, vi,
-                    )?;
-                    gpu.gemm_strided_batched(
-                        OP_N, OP_N, vi, vi, vi, 1.0, &t_i, vi, tile_l, &f_v, vi, 0, 1.0, out, vi,
-                        tile_l, oi,
-                    )?;
-                }
-                let n_x = &mut part_mut(&mut n_rows, row_len * xl, ni * slab);
-                combine_tiles(gpu, oi, vi, block_i, every, (1.0, 0.0), energies, n_x)?;
-                combine_tiles(gpu, oi, vi, block_i, every, (2.0, -1.0), unit, n_x)?;
-            }
-            let t_i = &mut part_mut(&mut t_row, 0, ni * slab);
-            combine_tiles(gpu, oi, vi, block_i, every, (2.0, -1.0), unit, t_i)?;
-            // Γ^x_i = Σ_J (B_J T̃^x_i,Jᵀ + B̃^x_J T̃_i,Jᵀ), the first column
-            // block's overwriting what the task before left. Streamed, B_I
-            // and the B̃^x_I are in their first slots from the row above.
-            for j0 in (0..o).step_by(w) {
-                let nj = w.min(o - j0);
-                if !self.resident && j0 != i0 {
-                    let dst = &mut part_mut(&mut b, run * w, run * nj);
-                    staging = Ring::upload(
-                        gpu.stream(),
-                        ring,
-                        staging.fill(&b_ia[run * j0..][..run * nj])?,
-                        dst,
-                        true,
-                    )?;
-                    for xl in 0..kx {
-                        let dst = &mut part_mut(&mut bx, b_len * xl + run * w, run * nj);
-                        let src = &b_x[whole * (x0 + xl) + run * j0..][..run * nj];
-                        staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, true)?;
-                    }
-                }
-                let (_, at_j) = at(i0, j0);
-                let b_j = part(&b, at_j, run * nj);
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_possible_wrap,
-                    reason = "ResponsePhase::new's contract and refusal: at most a row's n_occ n_vir²"
-                )]
-                let cols = (nj * v) as i32;
-                let beta = if j0 == 0 { 0.0 } else { 1.0 };
-                for xl in 0..kx {
-                    let bx_j = part(&bx, b_len * xl + at_j, run * nj);
-                    for il in 0..ni {
-                        let at_tiles = slab * il + tile * j0;
-                        let tt_x = part(&n_rows, row_len * xl + at_tiles, tile * nj);
-                        let tt = part(&t_row, at_tiles, tile * nj);
-                        let at_gamma = kp * shares + w * run * xl + run * il;
-                        let out = &mut part_mut(&mut results, at_gamma, run);
-                        gpu.gemm(
-                            OP_N, OP_T, qi, vi, cols, 1.0, &b_j, qi, &tt_x, vi, beta, out, qi,
-                        )?;
-                        gpu.gemm(
-                            OP_N, OP_T, qi, vi, cols, 1.0, &bx_j, qi, &tt, vi, 1.0, out, qi,
-                        )?;
-                    }
-                }
-            }
-            // T̃ to X, and each T̃^x to X^x; the shares are then Gram
-            // products of the two.
-            let tiles_i = i32::try_from(ni * o).map_err(|_| {
-                Error::unsupported(format!(
-                    "the MP2 response: a block's {ni} × {o} tiles are past the launch's i32"
-                ))
-            })?;
-            density_factors(gpu, vi, tiles_i, &mut part_mut(&mut t_row, 0, ni * slab))?;
-            for xl in 0..kx {
-                let n_x = &mut part_mut(&mut n_rows, row_len * xl, ni * slab);
-                density_factors(gpu, vi, tiles_i, n_x)?;
-                for il in 0..ni {
-                    let x_i = part(&t_row, slab * il, slab);
-                    let xx_i = part(&n_rows, row_len * xl + slab * il, slab);
-                    let beta = if il == 0 { 0.0 } else { 1.0 };
-                    let p_ij = &mut part_mut(&mut results, shares * xl, o * o);
-                    for (l, r, beta) in [(&xx_i, &x_i, beta), (&x_i, &xx_i, 1.0)] {
-                        gpu.gemm(
-                            OP_T, OP_N, oi, oi, tile_i, -2.0, l, tile_i, r, tile_i, beta, p_ij, oi,
-                        )?;
-                    }
-                    let p_ab = &mut part_mut(&mut results, shares * xl + o * o, tile);
-                    for (l, r, beta) in [(&xx_i, &x_i, beta), (&x_i, &xx_i, 1.0)] {
-                        gpu.gemm(OP_N, OP_T, vi, vi, ov_i, 2.0, l, vi, r, vi, beta, p_ab, vi)?;
-                    }
-                }
-            }
-            // The task before's results, landed while this one was
-            // enqueued: out of the landing buffer before it is rewritten.
-            let host = match landing {
-                Ring::Home(host) => host,
-                copy => self.land(copy.home()?, &mut tasks[at_task - 1]),
-            };
-            let down = part(&results, 0, kp * shares + w * run * kx);
-            landing = Ring::download(gpu.stream(), ring, host, &down)?;
+        Sizes {
+            o,
+            v,
+            w: self.width,
+            kp: self.pass,
+            run: q * v,
+            tile,
+            slab,
+            row_len: self.row_len(),
+            shares: self.shares_len(),
+            b_len: self.b_len(),
+            blocks: self.blocks(),
+            whole: q * o * v,
+            qi,
+            oi,
+            vi,
+            tile_i,
+            slab_i,
+            ov_i,
         }
-        let staging = staging.home()?;
-        // The last task's results; a share with a task has enqueued one.
-        let last = tasks.len() - 1;
-        let landing = match landing {
-            Ring::Home(host) => host,
-            copy => self.land(copy.home()?, &mut tasks[last]),
+    }
+
+    /// Task `p` of the walk: its pass, its perturbations and its block I.
+    fn task(&self, p: usize) -> Task {
+        let (o, w, blocks) = (self.n_occ, self.width, self.blocks());
+        let (pass, block) = (p / blocks, p % blocks);
+        Task {
+            pass,
+            block,
+            x0: pass * self.pass,
+            kx: self.pass_len(pass),
+            i0: w * block,
+            ni: w.min(o - w * block),
+        }
+    }
+
+    /// The block pair of the blocks from `i0` and `j0`, and where the two lie in `B_ia`'s part, or
+    /// in a B̃^x's: slices of it, or the two streamed blocks, the diagonal's both I's.
+    fn pair(&self, s: &Sizes, i0: usize, j0: usize) -> Pair {
+        let (ni, nj) = (s.w.min(s.o - i0), s.w.min(s.o - j0));
+        let (at_i, at_j) = match (self.resident, j0 == i0) {
+            (true, _) => (s.run * i0, s.run * j0),
+            (false, true) => (0, 0),
+            (false, false) => (0, s.run * s.w),
         };
-        Ok((staging, landing))
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "ResponsePhase::new's contract and refusal: a block lies in the occupied orbitals, its columns at most a row's n_occ n_vir²"
+        )]
+        let (cols, block) = (
+            (nj * s.v) as i32,
+            BlockPair {
+                n_occ: s.oi,
+                n_vir: s.vi,
+                i0: i0 as i32,
+                ni: ni as i32,
+                j0: j0 as i32,
+                nj: nj as i32,
+            },
+        );
+        Pair {
+            i0,
+            ni,
+            j0,
+            nj,
+            at_i,
+            at_j,
+            cols,
+            block,
+        }
+    }
+
+    /// One task's work enqueued, over the scratch `dev`: every block's row of t and its share of
+    /// the N^x, the Fock terms, the Γ^x and the shares of the densities.
+    ///
+    /// Streamed, each block goes up through `staging` ([`stream`]), which is handed back, held
+    /// by its last copy.
+    fn run_task<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        gpu: &GpuResources,
+        ring: &'s ForkStream,
+        mut staging: Ring<'s, H>,
+        inp: &Inputs<'_>,
+        task: &Task,
+        dev: &mut Scratch<'_>,
+    ) -> Result<Ring<'s, H>> {
+        let s = self.sizes();
+        let (o, w, run) = (s.o, s.w, s.run);
+        gpu.stream()
+            .zero(&mut part_mut(&mut dev.n_rows, 0, task.kx * s.row_len))?;
+        // Every other block's row of t, then I's own, which stays in
+        // t_row: each block's share of Σ_k F_ik t_kj into the N^x.
+        for kb in (0..s.blocks)
+            .filter(|&kb| kb != task.block)
+            .chain([task.block])
+        {
+            let own = kb == task.block;
+            let (k0, nk) = (w * kb, w.min(o - w * kb));
+            // The B̃^x go up beside a block of the own row alone.
+            let xs = task.x0..task.x0 + if own { task.kx } else { 0 };
+            if !self.resident {
+                let up = Block {
+                    slot: 0,
+                    first: k0,
+                    n: nk,
+                    xs: xs.clone(),
+                };
+                staging = stream(gpu, ring, staging, inp, &s, &up, dev)?;
+            }
+            for j0 in (0..o).step_by(w) {
+                let pair = self.pair(&s, k0, j0);
+                if !self.resident && j0 != k0 {
+                    let up = Block {
+                        slot: run * w,
+                        first: j0,
+                        n: pair.nj,
+                        xs: xs.clone(),
+                    };
+                    staging = stream(gpu, ring, staging, inp, &s, &up, dev)?;
+                }
+                row_tiles(gpu, &s, &pair, own, inp, dev)?;
+                if own {
+                    first_order_tiles(gpu, &s, &pair, task.kx, dev)?;
+                }
+            }
+            fock_rows(gpu, &s, task, k0, nk, inp, dev)?;
+        }
+        fock_terms(gpu, &s, task, inp, dev)?;
+        // Γ^x_i = Σ_J (B_J T̃^x_i,Jᵀ + B̃^x_J T̃_i,Jᵀ), the first column
+        // block's overwriting what the task before left. Streamed, B_I
+        // and the B̃^x_I are in their first slots from the row above.
+        for j0 in (0..o).step_by(w) {
+            let pair = self.pair(&s, task.i0, j0);
+            if !self.resident && j0 != task.i0 {
+                let up = Block {
+                    slot: run * w,
+                    first: j0,
+                    n: pair.nj,
+                    xs: task.x0..task.x0 + task.kx,
+                };
+                staging = stream(gpu, ring, staging, inp, &s, &up, dev)?;
+            }
+            gamma(gpu, &s, &pair, task.kx, dev)?;
+        }
+        densities(gpu, &s, task, dev)?;
+        Ok(staging)
     }
 
     /// A task's results out of the landing buffer into its host ends: the

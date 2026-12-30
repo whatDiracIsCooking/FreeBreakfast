@@ -826,7 +826,9 @@ GPUs onto one of them.
   called from a reader's body) returns; what each holder stages and when it waits is its doc comment
   (`fb_integrals::df_eri::EriManager`, its build's ring and a J/K call's;
   `fb_mp2::PairPhase::run_share`, `fb_mp2::DensityPhase::run_share`,
+  `fb_mp2::density_phase::stream_block`,
   `fb_mp2::ResponsePhase::run_share`,
+  `fb_mp2::ResponsePhase::run_task`, `fb_mp2::response_phase::stages::stream`,
   `fb_cc::ccsd::ladder::LadderPhase::run`,
   `fb_cc::ccsd::dress::DressPhase::run`,
   `fb_cc::ccsd::dress::DressPhase::upload_vv`,

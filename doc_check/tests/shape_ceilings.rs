@@ -73,7 +73,7 @@ localization/gpu code 3 3 0 15
 localization/sys code 0 2 0 2
 mcscf/gpu code 54 86 15 938
 mcscf/gpu tests 80 2 1 112
-mp2/gpu code 6 15 1 62
+mp2/gpu code 2 12 1 54
 mp2/gpu tests 1 0 0 1
 mrpt/gpu code 108 247 84 1344
 mrpt/gpu tests 184 35 29 583
