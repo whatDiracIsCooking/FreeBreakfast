@@ -17,15 +17,16 @@ use fb_core::primitives::{chunk_ranges, lower_index, triangle_len, unpack_lower}
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId, Plain, widest_in};
 use fb_core_gpu::device::{
-    Blas, DeviceSlice, ForkStream, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, UPPER,
-    blas_extent, part, part_mut,
+    Blas, DeviceSlice, ForkStream, GpuResources, LEFT, OP_N, Part, PartMut, UPPER, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
+use self::gpu_product::{Blocks, Columns, Shape, gpu_product};
 use super::layout::Regions;
 use super::manager::GpuState;
 use super::{EriManager, Fragment, GPU0, broadcast, reduce};
-use crate::stride;
+
+mod gpu_product;
 
 /// What a product's columns are: a rotation `U`, `n_vir × n_occ`, whose
 /// density is `D_U = 2 (C_v U C_oᵀ + C_o Uᵀ C_vᵀ)`, its two-electron
@@ -509,17 +510,23 @@ fn product_in<T: Precision>(
         let (l_ref, cols_ref) = (&l, &cols);
         fan_out(work, |(gpu, st)| {
             let g = gpu.gpu();
-            gpu_product::<T>(
-                gpu,
-                st,
-                l_ref,
+            let shape = Shape {
                 kind,
-                (o, v, kc, rows),
-                share(q, g, n_gpus),
-                blocks,
-                (g == GPU0).then_some(cols_ref),
-                if g == GPU0 { gap } else { None },
-            )
+                o,
+                v,
+                kc,
+                rows_max: rows,
+            };
+            let store = Blocks {
+                oo: blocks.0,
+                vo: blocks.1,
+                vv: blocks.2,
+            };
+            let columns = Columns {
+                here: (g == GPU0).then_some(cols_ref),
+                gap: if g == GPU0 { gap } else { None },
+            };
+            gpu_product::<T>(gpu, st, l_ref, shape, share(q, g, n_gpus), &store, &columns)
         })?;
         if across {
             for (gpu, st) in gpus.iter().zip(state.iter()) {
@@ -580,321 +587,6 @@ fn stage<T: Precision>(
             }
         }
     }
-}
-
-/// One GPU's part of a product: its `rows` of the store, in aux batches
-/// of `rows_max`, contracted with the `kc` columns (gpu0 the caller's
-/// `here`, every other GPU its copy) into its fragments, gpu0's vir-occ
-/// one starting at `gap ∘ U`, every other at zero, all on the GPU's
-/// stream. Each batch's uploads are joined after its products are
-/// enqueued, so the host stages the next while the GPU computes; the
-/// stream orders the next upload behind them. In `f32` the columns are
-/// cast first, and each batch's sum is zeroed, formed and folded into
-/// the vir-occ fragment.
-///
-/// # Errors
-/// A copy's, a launch's or the library's failure.
-#[expect(clippy::too_many_arguments, reason = "a manager's inner task")]
-#[expect(clippy::too_many_lines, reason = "the product, step for step")]
-fn gpu_product<T: Precision>(
-    gpu: &GpuResources,
-    st: &mut GpuState,
-    l: &ProductLayout,
-    kind: Kind,
-    (o, v, kc, rows_max): (usize, usize, usize, usize),
-    rows: Range<usize>,
-    (oo, vo, vv): (&[f64], &[f64], &[f64]),
-    here: Option<&Part<'_, f64>>,
-    gap: Option<&Part<'_, f64>>,
-) -> Status {
-    let (n_vo, o2, v2) = (v * o, o * o, v * v);
-    let rotation = kind != Kind::Occupied;
-    let width = if rotation { n_vo } else { o2 };
-    let fp32 = |len: usize| if T::FP32 { len } else { 0 };
-    let GpuState { buf, pinned, .. } = st;
-    let copy = buf.tenant(&l.r.span::<f64>(l.input, kc * width));
-    let x64 = match here {
-        Some(cols) => part(cols, 0, kc * width),
-        None => part(&copy, 0, kc * width),
-    };
-    let mut cols32 = buf.tenant(&l.r.span::<f32>(l.cols32, fp32(kc * width)));
-    let mut sum32 = buf.tenant(&l.r.span::<f32>(l.sum32, fp32(kc * n_vo)));
-    let mut vo_frag = buf.tenant(&l.r.span::<f64>(l.vo_frag, kc * n_vo));
-    let mut oo_frag = buf.tenant(&l.r.span::<f64>(l.oo_frag, if rotation { 0 } else { kc * o2 }));
-    let mut y = buf.tenant(&l.r.span::<T>(l.y, if rotation { kc * n_vo } else { 0 }));
-    let mut pp = buf.tenant(&l.r.span::<T>(l.pp, kc * o2));
-    let mut d_osq = buf.tenant(&l.r.span::<T>(l.osq, rows_max * o2));
-    let mut d_w = buf.tenant(&l.r.span::<T>(l.w, rows_max * n_vo));
-    let mut d_vsq = buf.tenant(&l.r.span::<T>(l.vsq, if rotation { rows_max * v2 } else { 0 }));
-    let mut gamma = buf.tenant(&l.r.span::<T>(l.gamma, rows_max * kc));
-    let mut h_osq = Some(pinned.tenant(&l.p.span::<T>(l.h_osq, rows_max * o2)));
-    let mut h_w = Some(pinned.tenant(&l.p.span::<T>(l.h_w, rows_max * n_vo)));
-    let mut h_vsq =
-        Some(pinned.tenant(&l.p.span::<T>(l.h_vsq, if rotation { rows_max * v2 } else { 0 })));
-    let stream = gpu.stream();
-    match gap {
-        Some(gap) => {
-            let left = LEFT;
-            let vo_i = blas_extent("n_vo", n_vo)?;
-            let kc_i = blas_extent("kc", kc)?;
-            gpu.dgmm(left, vo_i, kc_i, &x64, vo_i, gap, &mut vo_frag, vo_i)?;
-        }
-        None => stream.zero(&mut vo_frag)?,
-    }
-    if !rotation {
-        stream.zero(&mut oo_frag)?;
-    }
-    if T::FP32 {
-        fb_recipes::cast(gpu, &x64, &mut cols32)?;
-    }
-    let x = T::columns(x64, &cols32);
-    let c = T::of;
-    // In range: the callers' contracts hold each block and the columns to i32.
-    let (oi, vi, vo_i, o2_i, ki) = (
-        blas_extent("o", o)?,
-        blas_extent("v", v)?,
-        blas_extent("n_vo", n_vo)?,
-        blas_extent("o2", o2)?,
-        blas_extent("kc", kc)?,
-    );
-    for cut in chunk_ranges(rows, rows_max) {
-        let (q0, nr) = (cut.start, cut.len());
-        let ri = blas_extent("nr", nr)?;
-        // INVARIANT: each host end is joined home before the next aux
-        // batch takes it.
-        let mut hosq = h_osq.take().expect("the host end is home");
-        let mut hw = h_w.take().expect("the host end is home");
-        let mut hvsq = h_vsq.take().expect("the host end is home");
-        stage(
-            (o, v),
-            (oo, vo, rotation.then_some(vv)),
-            q0..q0 + nr,
-            (&mut hosq, &mut hw, &mut hvsq),
-        );
-        let up_osq = stream.upload(&mut part_mut(&mut d_osq, 0, nr * o2), hosq)?;
-        let up_w = stream.upload(&mut part_mut(&mut d_w, 0, nr * n_vo), hw)?;
-        let up_vsq = if rotation {
-            Some(stream.upload(&mut part_mut(&mut d_vsq, 0, nr * v2), hvsq)?)
-        } else {
-            h_vsq = Some(hvsq);
-            None
-        };
-        if T::FP32 {
-            stream.zero(&mut sum32)?;
-        }
-        let w = part(&d_w, 0, nr * n_vo);
-        let osq = part(&d_osq, 0, nr * o2);
-        if rotation {
-            // J: γ = Wᵀ U, then 4 W γ.
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ri,
-                ki,
-                vo_i,
-                c(1.0),
-                &w,
-                vo_i,
-                &x,
-                vo_i,
-                c(0.0),
-                &mut gamma,
-                ri,
-            )?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                vo_i,
-                ki,
-                ri,
-                c(4.0),
-                &w,
-                vo_i,
-                &gamma,
-                ri,
-                c(1.0),
-                T::sums(&mut vo_frag, &mut sum32),
-                vo_i,
-            )?;
-            let oi_ki = blas_extent("o * kc", o * kc)?;
-            for r in 0..nr {
-                let (w_q, o_q) = (part(&w, r * n_vo, n_vo), part(&osq, r * o2, o2));
-                // −(ab|Q) U (ij|Q): Y = V_Q U for every column, then each
-                // column's Y_c O_Q.
-                let mut v_q = part_mut(&mut d_vsq, r * v2, v2);
-                T::square(gpu, (vi, oi_ki), &mut v_q, &x, &mut y)?;
-                let n_vo_64 = stride("n_vo", n_vo)?;
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_N,
-                    vi,
-                    oi,
-                    oi,
-                    c(-1.0),
-                    &y,
-                    vi,
-                    n_vo_64,
-                    &o_q,
-                    oi,
-                    0,
-                    c(1.0),
-                    T::sums(&mut vo_frag, &mut sum32),
-                    vi,
-                    n_vo_64,
-                    ki,
-                )?;
-                // −(aj|Q) Uᵀ (bi|Q): P = Uᵀ W_Q for every column, rows
-                // o c.. of an o kc × o matrix, then each column's W_Q P_c.
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    oi_ki,
-                    oi,
-                    vi,
-                    c(1.0),
-                    &x,
-                    vi,
-                    &w_q,
-                    vi,
-                    c(0.0),
-                    &mut pp,
-                    oi_ki,
-                )?;
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_N,
-                    vi,
-                    oi,
-                    oi,
-                    c(-1.0),
-                    &w_q,
-                    vi,
-                    0,
-                    &pp,
-                    oi_ki,
-                    stride("o", o)?,
-                    c(1.0),
-                    T::sums(&mut vo_frag, &mut sum32),
-                    vi,
-                    n_vo_64,
-                    ki,
-                )?;
-            }
-        } else {
-            // `Kind::Occupied` has no fp32 form: in fp64 its sums are
-            // its fragments.
-            // J: γ = Oᵀ T, then 2 O γ and 2 W γ.
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ri,
-                ki,
-                o2_i,
-                c(1.0),
-                &osq,
-                o2_i,
-                &x,
-                o2_i,
-                c(0.0),
-                &mut gamma,
-                ri,
-            )?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                o2_i,
-                ki,
-                ri,
-                c(2.0),
-                &osq,
-                o2_i,
-                &gamma,
-                ri,
-                c(1.0),
-                T::sums(&mut oo_frag, &mut sum32),
-                o2_i,
-            )?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                vo_i,
-                ki,
-                ri,
-                c(2.0),
-                &w,
-                vo_i,
-                &gamma,
-                ri,
-                c(1.0),
-                T::sums(&mut vo_frag, &mut sum32),
-                vo_i,
-            )?;
-            for r in 0..nr {
-                let (w_q, o_q) = (part(&w, r * n_vo, n_vo), part(&osq, r * o2, o2));
-                // −(pk|Q) T (li|Q): P_c = T_c O_Q, then W_Q P and O_Q P
-                // over every column at once.
-                let o2_64 = stride("o2", o2)?;
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_N,
-                    oi,
-                    oi,
-                    oi,
-                    c(1.0),
-                    &x,
-                    oi,
-                    o2_64,
-                    &o_q,
-                    oi,
-                    0,
-                    c(0.0),
-                    &mut pp,
-                    oi,
-                    o2_64,
-                    ki,
-                )?;
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    vi,
-                    blas_extent("o * kc", o * kc)?,
-                    oi,
-                    c(-1.0),
-                    &w_q,
-                    vi,
-                    &pp,
-                    oi,
-                    c(1.0),
-                    T::sums(&mut vo_frag, &mut sum32),
-                    vi,
-                )?;
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    oi,
-                    blas_extent("o * kc", o * kc)?,
-                    oi,
-                    c(-1.0),
-                    &o_q,
-                    oi,
-                    &pp,
-                    oi,
-                    c(1.0),
-                    T::sums(&mut oo_frag, &mut sum32),
-                    oi,
-                )?;
-            }
-        }
-        if T::FP32 {
-            fb_recipes::axpy(gpu, 1.0, &sum32, &mut vo_frag)?;
-        }
-        let (hosq, hw) = ring_wait!(up_osq.join(up_w)?)?;
-        (h_osq, h_w) = (Some(hosq), Some(hw));
-        if let Some(up) = up_vsq {
-            h_vsq = Some(ring_wait!(up)?);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
