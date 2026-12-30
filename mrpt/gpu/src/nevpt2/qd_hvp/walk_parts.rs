@@ -3,7 +3,7 @@
 
 use std::ops::DerefMut;
 
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, PartMut, split_at_mut,
 };
@@ -218,4 +218,13 @@ pub(super) fn sijrs_at_trace<
         host,
         work,
     )
+}
+
+/// `x` as the BLAS's 32-bit extent, or `who`'s `InvalidConfig`.
+///
+/// Not `blas_extent`: this refusal is `InvalidConfig`, `blas_extent`'s
+/// `Unsupported`.
+pub(super) fn in_dispatch(who: &str, x: usize) -> Result<i32> {
+    i32::try_from(x)
+        .map_err(|_| Error::config(format!("{who}: {x} is past the BLAS's 32-bit dispatch")))
 }
