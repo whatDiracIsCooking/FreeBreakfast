@@ -21,25 +21,20 @@
 //! budgeted without it: the multipliers are in that run's CI phases and
 //! orbitals, which another CASSCF need not share.
 
-use fb_ci::rdm;
-use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
-use fb_mcscf::fock::{self, Matrices};
+use fb_core_gpu::scope;
+use fb_integrals::df_eri::EriManager;
 use fb_mcscf::hessian::Hessian;
-use fb_mcscf::nac;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::response_tolerance_for;
 
-use super::coupling::{gap, pair};
-use super::dynamic::{Into, Kept, System};
+use super::coupling::pair;
 pub use super::files::CasscfResponseOutput;
-use super::files::{response_files, response_lines, root};
+use super::files::{response_files, response_lines};
 use super::tenants::{columns, response_layout, space_of};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -47,6 +42,9 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
+
+mod point;
+use point::{Focks, HostEnds, Integrals, Point, Sides, active_space, right_hand_sides, solve};
 
 /// The `casscf_response` step runs on gpu0 under the manager's lock and every
 /// GPU's.
@@ -158,7 +156,6 @@ impl Step<MainBus> for CasscfResponseStep {
     /// probe's `Divergence` for a saddle (naming its `p·Ap`) and the
     /// solve's (`Divergence`, `MaxIterationsExceeded`); with dynamic
     /// weights `Numerical` naming β for a singular `1 + M W′ᵀ`.
-    #[expect(clippy::too_many_lines, reason = "the point's pieces, then the solve")]
     fn compute(
         out: &mut CasscfResponseOutput,
         view: &View<'_, MainBus, Self>,
@@ -167,31 +164,13 @@ impl Step<MainBus> for CasscfResponseStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let dims = &shared.dims;
         let (space, _) = space_of(shared)?;
-        let (roots, pair) = (out.one_hot.len(), pair(&shared.config));
         let t = response_layout(shared, &space, &out.sets)?;
-        // The right-hand sides: the functional's, or every root's g_r and
-        // a coupling's g^(IJ) past them; v with dynamic weights alone.
-        let (solves, dynamic) = (out.residuals.len(), !out.mix.is_empty());
-        let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
-        let m = n;
-        let (dim, count) = (
-            out.sets.0.count() * out.sets.1.count(),
-            Pairs::new(m, nc, a)?.count(),
-        );
-        let block = dim * roots;
         let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
         let eri = view.read(EriStep);
         let manager = eri.fitted()?;
-        let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
-        let vectors = part(casscf.vectors(), 0, block);
-        let tolerance = shared.options::<CasscfStep>().response_tolerance;
-        let tolerance = match pair {
-            Some(pair) => nac::tolerance(tolerance, gap(&shared.config, casscf.energies(), pair)?),
-            None => tolerance,
-        };
-        let root = root(&shared.config);
+        let at = Point::new(shared, &space, out, &casscf, &h, manager)?;
+        let (m, a, count) = (at.m, at.a, at.count);
 
         let point = scope!(info, "hessian");
         let strings = (t.strings).carve(held.gpu(GPU0).stream(), &out.sets, scratch)?;
@@ -200,118 +179,52 @@ impl Step<MainBus> for CasscfResponseStep {
             t.sigmas.0.carve(scratch, GPU0),
             t.sigmas.1.carve(scratch, GPU0),
         );
-        let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
-        let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
-        let mut into = ActiveSpaceInto {
-            h_eff: part_mut(&mut h_eff, 0, a * a),
-            eri: part_mut(&mut eri_act, 0, a.pow(4)),
-            ppaa: part_mut(&mut ppaa, 0, m * m * a * a),
-            papa: part_mut(&mut papa, 0, m * m * a * a),
+        let mut integrals = Integrals::carve([t.h_eff, t.eri, t.ppaa, t.papa], scratch);
+        let mut into = integrals.parts(m, a);
+        let ends = HostEnds {
+            slab: t.h_slab,
+            h_eff: t.h_h_eff,
+            eri: t.h_eri,
+            sigma: t.h_sigma,
         };
-        let mut slab = scratch.pinned(GPU0, t.h_slab);
-        let e_core = manager.active_space(
-            &dims.eri,
-            &shared.basis,
+        let e_core = active_space(
+            &at,
             held,
-            (h, c, m),
-            (nc, a),
-            shared.e_nuc,
-            (&mut t.active_space.carve(scratch), &mut slab),
+            scratch,
+            t.active_space,
+            ends,
+            &mut sigma,
             &mut into,
         )?;
-        // H₀ into the sigma: (tu|vw) column-major is its row-major order,
-        // by its 8-fold symmetry, and h_eff is symmetric.
-        let on = held.gpu(GPU0).stream();
-        let reads = on
-            .download(scratch.pinned(GPU0, t.h_h_eff), &into.h_eff)?
-            .join(on.download(scratch.pinned(GPU0, t.h_eri), &into.eri)?)?;
-        let (h_h_eff, h_eri) = turn_read!(reads)?;
-        let staging = scratch.pinned(GPU0, t.h_sigma);
-        drop(sigma.set_integrals(on, e_core, &h_h_eff[..a * a], &h_eri[..a.pow(4)], staging)?);
 
         let (mut gamma, mut gamma2) = (
             scratch.device(GPU0, t.gamma),
             scratch.device(GPU0, t.gamma2),
         );
-        let [inactive, active, generalized, g_packed] = t.matrices;
-        let (mut inactive, mut active) =
-            (scratch.device(GPU0, inactive), scratch.device(GPU0, active));
-        let (mut generalized, mut g_packed) = (
-            scratch.device(GPU0, generalized),
-            scratch.device(GPU0, g_packed),
-        );
-        let mut matrices = Matrices {
-            inactive: part_mut(&mut inactive, 0, m * m),
-            active: part_mut(&mut active, 0, m * m),
-            generalized: part_mut(&mut generalized, 0, m * m),
-            gradient: part_mut(&mut g_packed, 0, count),
-        };
-        let (mut fock_scratch, mut rdm_scratch) =
-            (scratch.device(GPU0, t.fock), scratch.device(GPU0, t.rdm));
-        let mut h_energy = scratch.pinned(GPU0, t.h_energy);
+        let mut focks = Focks::carve(t.matrices, scratch);
+        let mut matrices = focks.parts(m, count);
         let mut rhs = scratch.device(GPU0, t.rhs);
-        // g_I at root I's RDMs, g^(IJ) at the pair's or every g_r at its
-        // root's (then g^(IJ), the last column), then F at the weighted
-        // ones, H's.
-        for at in 0..=solves {
-            out.one_hot.fill(0.0);
-            out.one_hot[if dynamic { at % roots } else { root }] = 1.0;
-            let weights = [&out.one_hot[..], casscf.weights()][usize::from(at == solves)];
-            match pair.filter(|_| at + 1 == solves) {
-                Some((bra, ket)) => rdm::trans_rdm12(
-                    held.gpu(GPU0),
-                    strings,
-                    CiLayout::Full,
-                    &part(&vectors, bra * dim, dim),
-                    &part(&vectors, ket * dim, dim),
-                    &mut gamma,
-                    &mut gamma2,
-                    &mut rdm_scratch,
-                ),
-                None => rdm::rdm12(
-                    held.gpu(GPU0),
-                    strings,
-                    CiLayout::Full,
-                    weights,
-                    &vectors,
-                    &mut gamma,
-                    &mut gamma2,
-                    &mut rdm_scratch,
-                ),
-            }?;
-            (_, h_energy) = fock::build(
-                manager,
-                (&dims.eri, &shared.basis),
-                held,
-                (h, c, m),
-                (nc, a),
-                (e_core, &into),
-                (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
-                (&mut fock_scratch, h_energy),
-                &mut matrices,
-            )?;
-            match (at < solves, pair.filter(|_| at + 1 == solves)) {
-                (true, None) => (held.gpu(GPU0).stream()).copy_device(
-                    &mut part_mut(&mut rhs, at * count, count),
-                    &matrices.gradient,
-                )?,
-                (true, Some(_)) => nac::transition_gradient(
-                    held.gpu(GPU0),
-                    (m, nc),
-                    &part(&matrices.inactive, 0, m * m),
-                    &part(&matrices.gradient, 0, count),
-                    &mut part_mut(&mut rhs, at * count, count),
-                )?,
-                (false, _) => (),
-            }
-        }
+        let sides = Sides {
+            strings,
+            e_core,
+            integrals: &into,
+            gamma: &mut gamma,
+            gamma2: &mut gamma2,
+            matrices: &mut matrices,
+            rhs: &mut rhs,
+            one_hot: &mut out.one_hot,
+            rdm: scratch.device(GPU0, t.rdm),
+            fock: scratch.device(GPU0, t.fock),
+            h_energy: scratch.pinned(GPU0, t.h_energy),
+        };
+        right_hand_sides(&at, held, sides)?;
         let mut store = scratch.device(GPU0, t.store);
         let (hessian, host) = Hessian::new(
             manager,
-            (&dims.eri, &shared.basis),
+            (&shared.dims.eri, &shared.basis),
             held,
-            (h, c, m),
-            (nc, a),
+            (at.h, at.c, m),
+            (at.nc, a),
             &into,
             (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
             &matrices,
@@ -323,7 +236,7 @@ impl Step<MainBus> for CasscfResponseStep {
             held,
             (&sigma, &mut response),
             strings,
-            (casscf.energies(), casscf.weights(), vectors),
+            (at.energies, at.weights, at.vectors),
             (
                 part(&matrices.inactive, 0, m * m),
                 part(&into.ppaa, 0, m * m * a * a),
@@ -331,36 +244,14 @@ impl Step<MainBus> for CasscfResponseStep {
             ),
             &mut responding,
         )?
-        .response_tolerance(response_tolerance_for(tolerance));
+        .response_tolerance(response_tolerance_for(at.tolerance));
         drop(point);
 
-        let solve = scope!(info, "solve");
-        t.solves.solve(
-            scratch,
-            held,
-            &mut relaxed,
-            &System {
-                gradients: &part(&rhs, 0, count * solves),
-                diagonal: &host[..count],
-                tolerance,
-                energies: casscf.energies(),
-                root,
-                sigma: &sigma,
-                alpha: strings.0,
-                beta: strings.1,
-                vectors: &vectors,
-            },
-            Into {
-                z_o: &mut part_mut(&mut out.z_o, 0, count),
-                z_c: &mut part_mut(&mut out.z_c, 0, block),
-                theta: &mut out.theta,
-                v: &mut out.mix,
-                kept: Kept::new(out.roots.each_mut().map(|k| &mut k[..])),
-                residuals: &mut out.residuals,
-                products: &mut out.products,
-            },
-        )?;
-        drop(solve);
+        let solving = scope!(info, "solve");
+        let gradients = part(&rhs, 0, count * at.solves);
+        let system = at.system(&gradients, &host[..count], &sigma, strings.0, strings.1);
+        solve(t.solves, scratch, held, &mut relaxed, &system, out, &at)?;
+        drop(solving);
         Ok(())
     }
 
