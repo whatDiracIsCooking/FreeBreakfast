@@ -26,15 +26,15 @@ pub(crate) use options::triangle;
 pub use output::HessianResponseOutput;
 use record::{RECORD, Record};
 
-use crate::bus::{MainBus, Shared};
-use crate::files;
+use crate::bus::{Config, Dims, MainBus, Shared};
+use crate::files::{self, File};
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::{ORIGIN, ResponseRequest, eri_limit};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
-use crate::steps::{GPU0, aux_basis, lock_eri_and_every_gpu, read_record};
+use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, read_record};
 
 /// Forms the response part of the closed-shell DF-RHF Hessian
 /// (`docs/hessian.md`, "The equations", "Steps").
@@ -375,14 +375,33 @@ pub(crate) fn side<'s>(streams: &'s StepStreams, step: &str) -> Result<&'s ForkS
         .ok_or_else(|| Error::config(format!("the {step} step runs on a device")))
 }
 
+/// `hessian_response.json` and the arrays' files (`entry`'s module doc,
+/// "Its files"), the MO store where its options ask for it, and the
+/// step's report line.
+impl Entry for HessianResponseStep {
+    type Options = options::HessianResponseTable;
+    const TABLE: &'static str = "scf.response";
+    fn files(config: &Config, dims: &Dims) -> Vec<File<HessianResponseOutput>> {
+        entry::files(config, dims)
+    }
+
+    /// The MO store where its options ask for it ([`mo_store::wanted`]).
+    fn requests(shared: &Shared) -> Vec<&'static str> {
+        let wanted = mo_store::wanted(&shared.config);
+        Vec::from_iter(wanted.then_some(MoStoreStep::NAME))
+    }
+
+    fn lines(out: &HessianResponseOutput, shared: &Shared) -> Vec<String> {
+        entry::lines(out, shared)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use fb_core::error_handling::ErrorKind;
     use fb_core::primitives::triangle_len;
 
     use super::*;
-    use crate::bus::Config;
-    use crate::steps::Entry;
 
     /// A batch's least in cc-pVDZ / cc-pVDZ-JKFIT, water at one atom and
     /// at every atom: with the products from the MO store, the default,
