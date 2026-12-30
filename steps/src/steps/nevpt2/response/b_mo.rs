@@ -50,11 +50,12 @@ fn pieces_cap() -> usize {
     }
 }
 
-/// The pieces of B in the MO basis `nevpt2_response`'s claims ask for,
-/// for the crate's own tests alone (feature `test-support`): 2, the
-/// default, the corners store and B whole; 1 the corners store alone; 0
-/// none, B on its host end alone. Without the feature it does not exist
-/// and the claims ask for both.
+/// The pieces of B in the MO basis `nevpt2_response`'s claims ask for, for
+/// the crate's own tests alone (feature `test-support`).
+///
+/// The values are 2, the default, the corners store and B whole; 1 the
+/// corners store alone; 0 none, B on its host end alone. Without the feature
+/// it does not exist and the claims ask for both.
 #[cfg(feature = "test-support")]
 pub static B_MO_PIECES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2);
 

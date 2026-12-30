@@ -54,9 +54,10 @@ use crate::steps::nevpt2::response::{Nevpt2ResponseOutput, Nevpt2ResponseStep};
 use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::{Entry, StepKind, aux_basis};
 
-/// The CASSCF's part of [`GradientOutput`], `Gradient<Casscf>`'s: the
-/// gradient of the CASSCF's root `[gradient] root`, or of each QD state of
-/// `[gradient] roots`, one after another in the output's total
+/// The CASSCF's part of [`GradientOutput`], `Gradient<Casscf>`'s.
+///
+/// It is the gradient of the CASSCF's root `[gradient] root`, or of each QD
+/// state of `[gradient] roots`, one after another in the output's total
 /// (`docs/casscf_gradient.md`, "The gradient"), `n_atom × 3` at `3 A + k`,
 /// hartree/bohr,
 ///

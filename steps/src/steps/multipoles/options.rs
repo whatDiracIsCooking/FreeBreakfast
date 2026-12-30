@@ -12,15 +12,16 @@ use crate::steps::multipoles::Multipoles;
 
 /// `[multipoles]`: the multipole moments of the run's method's density
 /// through `max_order` about a fixed `origin`
-/// ([`Multipoles`](crate::Multipoles)), every key at its default
-/// when absent. It requests the moments of the run's method, the SCF's
-/// density's under `[scf]` and the MP2 relaxed density's alone under
-/// `[mp2]`; with no
-/// method table it is refused at its line, naming the fix, add `[scf]`
-/// ([`plan`](crate::plan)). Setup refuses a `max_order` outside 1 to
-/// [`MAX_ORDER`](fb_integrals_host::r_moment::MAX_ORDER), an origin
-/// that is not finite and `moment_matrices` beside `write = false`,
-/// `InvalidConfig` naming the key.
+/// ([`Multipoles`](crate::Multipoles)).
+///
+/// Every key is at its default when absent. It requests the moments of the
+/// run's method, the SCF's density's under `[scf]` and the MP2 relaxed
+/// density's alone under `[mp2]`; with no method table it is refused at its
+/// line, naming the fix, add `[scf]` ([`plan`](crate::plan)). Setup refuses a
+/// `max_order` outside 1 to
+/// [`MAX_ORDER`](fb_integrals_host::r_moment::MAX_ORDER), an origin that is
+/// not finite and `moment_matrices` beside `write = false`, `InvalidConfig`
+/// naming the key.
 ///
 /// ```
 /// use std::path::Path;

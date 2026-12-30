@@ -49,12 +49,13 @@ const L2_FILE: &str = "eom_l2.npy";
 pub struct EomLeftStep;
 
 /// The left vectors of the `eom` step's roots (`docs/eom_ccsd.md`, "The
-/// eigenproblem"): `L_k A = ω_k L_k`, `L_k = [L1, L2]` in the right
-/// vectors' layout, `L_ij^ab = L_ji^ba`, scaled to `L_k·R_k = 1` over
-/// every element and over a degenerate group biorthonormal to its right
-/// vectors; the left ω ascending, each root's residual `‖L A − ω L‖` at
-/// `‖L‖ = 1` before the scaling, the pairings `L_j·R_k` and the solve's
-/// iterations.
+/// eigenproblem").
+///
+/// They solve `L_k A = ω_k L_k`, `L_k = [L1, L2]` in the right vectors'
+/// layout, `L_ij^ab = L_ji^ba`, scaled to `L_k·R_k = 1` over every element
+/// and over a degenerate group biorthonormal to its right vectors; the left ω
+/// ascending, each root's residual `‖L A − ω L‖` at `‖L‖ = 1` before the
+/// scaling, the pairings `L_j·R_k` and the solve's iterations.
 pub struct EomLeftOutput {
     omega: HeapBuf<f64>,
     residuals: HeapBuf<f64>,

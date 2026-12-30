@@ -7,9 +7,10 @@ use serde::Deserialize;
 use crate::registry::Table;
 
 /// `[hessian_shell]`: the one-electron store's bytes, which
-/// `one_electron_hessian`, `hessian_response` and `one_electron_cubic`
-/// size their runs by too ([`HessianShellStep`](crate::HessianShellStep)),
-/// every key at its default when absent (`docs/hessian.md`, "Config"). It
+/// `one_electron_hessian`, `hessian_response` and `one_electron_cubic` size
+/// their runs by too ([`HessianShellStep`](crate::HessianShellStep)).
+///
+/// Every key is at its default when absent (`docs/hessian.md`, "Config"). It
 /// tunes and plans nothing: it is read where the Hessian is planned and
 /// refused where it is not.
 ///

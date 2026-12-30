@@ -15,19 +15,19 @@ use crate::steps::nac::Nac;
 use crate::steps::nevpt2::Nevpt2Step;
 
 /// `[nevpt2_response]`: its `load`, `write`, `write_lambda`, `symmetry_gate`
-/// and `start`, the
-/// step's other options being `[nevpt2]`'s and `[casscf]`'s. Where the config asks for
-/// `[gradient]` beside `[nevpt2]`, setup refuses, each `InvalidConfig`
-/// naming its key (`docs/nevpt2_gradient.md`, "Config"): a `[casci]`
-/// reference; without `quasi_degenerate`, a `[casscf]` of two or more
-/// roots (the state-specific gradient of a state average's root: its
+/// and `start`, the step's other options being `[nevpt2]`'s and `[casscf]`'s.
+///
+/// Where the config asks for `[gradient]` beside `[nevpt2]`, setup refuses,
+/// each `InvalidConfig` naming its key (`docs/nevpt2_gradient.md`, "Config"):
+/// a `[casci]` reference; without `quasi_degenerate`, a `[casscf]` of two or
+/// more roots (the state-specific gradient of a state average's root: its
 /// reference is the QD gradient) and `[gradient] root` other than 0. With
-/// `quasi_degenerate`, at fixed or dynamic weights, `[gradient] root` is
-/// the QD state K, H_eff's eigenvalues ascending; fewer than two
-/// roots are `[nevpt2]`'s refusal and a K past them `[gradient]`'s.
-/// `frozen_core` is taken. Where it asks for `[nac]` beside `[nevpt2]
-/// quasi_degenerate`, at fixed or dynamic weights: a `frozen_core` other
-/// than none, naming the key, since the coupling is all-electron.
+/// `quasi_degenerate`, at fixed or dynamic weights, `[gradient] root` is the
+/// QD state K, H_eff's eigenvalues ascending; fewer than two roots are
+/// `[nevpt2]`'s refusal and a K past them `[gradient]`'s. `frozen_core` is
+/// taken. Where it asks for `[nac]` beside `[nevpt2] quasi_degenerate`, at
+/// fixed or dynamic weights: a `frozen_core` other than none, naming the key,
+/// since the coupling is all-electron.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Nevpt2ResponseTable {

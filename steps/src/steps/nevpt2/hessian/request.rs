@@ -35,18 +35,18 @@ const PAIRS: [&str; 4] = [
 ];
 
 /// What a reader asks of `nevpt2_hessian_response` (`docs/nevpt2_cubic.md`,
-/// "Steps"): with `kept_tangents` the coordinates' tangent stacks and Q
-/// kept on the host heap
-/// ([`Nevpt2HessianResponseOutput::kept`]),
-/// which the NEVPT2 cubic's response reads; with `coupling_pairs` each
-/// coupling pair's Z terms, E_ρ and ζ parts, and product and rotation
-/// rows ([`Nevpt2HessianResponseOutput::z_pairs`],
+/// "Steps").
+///
+/// With `kept_tangents` the coordinates' tangent stacks and Q kept on the
+/// host heap ([`Nevpt2HessianResponseOutput::kept`]), which the NEVPT2
+/// cubic's response reads; with `coupling_pairs` each coupling pair's Z
+/// terms, E_ρ and ζ parts, and product and rotation rows
+/// ([`Nevpt2HessianResponseOutput::z_pairs`],
 /// [`Nevpt2HessianResponseOutput::rho_pairs`],
 /// [`Nevpt2HessianResponseOutput::product_pairs`]), and at dynamic weights
 /// each pair's two corrections and ṗ, the product taking the state's weight
 /// slot ([`Nevpt2HessianResponseOutput::dynamic_pairs`]), which term (i) at
-/// W^PQ reads. Each folded by union; absent, the step
-/// keeps neither.
+/// W^PQ reads. Each folded by union; absent, the step keeps neither.
 ///
 /// ```
 /// use fb_core_gpu::flow::Request;

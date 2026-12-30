@@ -35,18 +35,19 @@ const BESIDE: [&str; 7] = [
     "casci", "casscf", "rasscf", "gradient", "nac", "hessian", "nevpt2",
 ];
 
-/// The RASCI (`[rasci]`), the run's method: [`CasciStep`](super::CasciStep)'s
-/// body, its stages, its scratch and its files, over the restricted space
-/// of `[rasci] ras`, `min_holes`, `max_holes` and `max_electrons`
-/// ([`fb_mcscf::ras::Spec`]): the strings of each spin by class and the CI
-/// vectors over the space's blocks, the sigma's intermediate over the
-/// extended space's rows, in the full layout (`docs/rasscf.md`, "The
-/// space"). Its energies are the DF RASCI reference's, PySCF's
-/// `mcscf.CASCI` over a masked `fci.direct_spin1` at the SCF's density fit
-/// (`docs/rasscf.md`, "The bars"). `[eri] mode = "conventional"` is
-/// refused, as `[casci]` refuses it. With `transition_dipoles` it ends
-/// with the dipoles from the input `[rasscf]` run's roots to its own
-/// ([`fb_mcscf::transition_dipoles`]).
+/// The RASCI (`[rasci]`), the run's method, over a restricted active space.
+///
+/// It is [`CasciStep`](super::CasciStep)'s body, its stages, its scratch and
+/// its files, over the restricted space of `[rasci] ras`, `min_holes`,
+/// `max_holes` and `max_electrons` ([`fb_mcscf::ras::Spec`]): the strings of
+/// each spin by class and the CI vectors over the space's blocks, the sigma's
+/// intermediate over the extended space's rows, in the full layout
+/// (`docs/rasscf.md`, "The space"). Its energies are the DF RASCI
+/// reference's, PySCF's `mcscf.CASCI` over a masked `fci.direct_spin1` at the
+/// SCF's density fit (`docs/rasscf.md`, "The bars"). `[eri] mode =
+/// "conventional"` is refused, as `[casci]` refuses it. With
+/// `transition_dipoles` it ends with the dipoles from the input `[rasscf]`
+/// run's roots to its own ([`fb_mcscf::transition_dipoles`]).
 ///
 /// | Exploit | Answer |
 /// |---|---|
@@ -150,10 +151,11 @@ impl Entry for RasciStep {
 
 /// `[rasci]`: the RASCI over the SCF's orbitals, RHF or ROHF, a restricted
 /// active space named by index ([`RasciStep`]), the run's method.
+///
 /// `[casci]`'s keys with `ras` in `ncas`'s place (`docs/rasscf.md`,
-/// "Config"): `ras` and `nelecas` are required, and each limit exactly
-/// when its subspace is not empty. A key out of range is `InvalidConfig`
-/// at setup, naming it.
+/// "Config"): `ras` and `nelecas` are required, and each limit exactly when
+/// its subspace is not empty. A key out of range is `InvalidConfig` at setup,
+/// naming it.
 ///
 /// ```
 /// use std::path::Path;

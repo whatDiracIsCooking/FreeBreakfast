@@ -45,11 +45,11 @@ use crate::steps::{Entry, GPU0, StepKind, read_record};
 
 mod record;
 
-/// The `cubic` step of method `M` (`[cubic]`), two impls, `Cubic<Scf>`
-/// and the CASSCF's (`casscf::cubic::sum`): generic so that `[cubic]`
-/// under another method is refused as every property it does not
-/// implement is (`docs/derivatives.md`, "The refusal"). No other method's
-/// cubic is a step:
+/// The `cubic` step of method `M` (`[cubic]`), two impls, `Cubic<Scf>` and the CASSCF's
+/// (`casscf::cubic::sum`).
+///
+/// It is generic so that `[cubic]` under another method is refused as every property it does not
+/// implement is (`docs/derivatives.md`, "The refusal"). No other method's cubic is a step:
 ///
 /// ```compile_fail,E0277
 /// use fb_steps::{Config, Cubic, Mp2};

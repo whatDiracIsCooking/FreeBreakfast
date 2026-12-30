@@ -155,11 +155,12 @@ fn rows_cap(m: usize) -> usize {
     m
 }
 
-/// The rows of Λ `nevpt2_response`'s two claims ask for, for the crate's
-/// own tests alone (feature `test-support`): `usize::MAX`, the default,
-/// every row; 0 none, Λ all on the host; the core rows alone, the
-/// [`Rank::LambdaCore`] claim's. Without the feature it does not exist and
-/// the claims ask for every row.
+/// The rows of Λ `nevpt2_response`'s two claims ask for, for the crate's own
+/// tests alone (feature `test-support`).
+///
+/// The values are `usize::MAX`, the default, every row; 0 none, Λ all on the
+/// host; the core rows alone, the [`Rank::LambdaCore`] claim's. Without the
+/// feature it does not exist and the claims ask for every row.
 #[cfg(feature = "test-support")]
 pub static LAMBDA_ROWS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(usize::MAX);

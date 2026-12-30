@@ -58,9 +58,10 @@ pub(in crate::steps::nevpt2) use qd::{multipliers, spectrum};
 use tenants::{functional, layout};
 use walks::walk_back as walk;
 
-/// The `nevpt2_response` step, `[gradient]`'s target beside `[nevpt2]` over a
-/// one-root `[casscf]` (`docs/nevpt2_gradient.md`, "Steps"): on gpu0 under
-/// the manager's lock and every GPU's, at the CASSCF's canonical C and root,
+/// The `nevpt2_response` step, `[gradient]`'s target beside `[nevpt2]` over a one-root `[casscf]`
+/// (`docs/nevpt2_gradient.md`, "Steps").
+///
+/// It runs on gpu0 under the manager's lock and every GPU's, at the CASSCF's canonical C and root,
 ///
 /// 1. the point as `casscf_response` builds it: the active-space
 ///    integrals and H₀ into the sigma, the root's γ and Γ, the Fock
@@ -81,10 +82,9 @@ use walks::walk_back as walk;
 ///    and Φ backwards, z^c, X and A, the Z-vector to `[casscf] response_tolerance` and the
 ///    symmetry gate, refused past 1e-8 (none under `[nevpt2_response] symmetry_gate = false`).
 ///
-/// Of a QD state in a Hessian's or a cubic's run, the table of divisions comes between
-/// H_eff and the Lagrangian (the `edge` module's): the ensemble's edge by
-/// one more CI solve over n + 1 roots, and two roots or the edge under
-/// 1e-8 Eh refused before any CP solve.
+/// Of a QD state in a Hessian's or a cubic's run, the table of divisions comes between H_eff and
+/// the Lagrangian (the `edge` module's): the ensemble's edge by one more CI solve over n + 1
+/// roots, and two roots or the edge under 1e-8 Eh refused before any CP solve.
 ///
 /// Of a QD coupling (`[nac]` beside `[nevpt2] quasi_degenerate`), the
 /// coupling's three solves in a part of its own, `Coupling`; beside

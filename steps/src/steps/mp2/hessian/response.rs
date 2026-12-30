@@ -47,11 +47,11 @@ const RESPONSE_FILE: &str = "mp2_response_hessian.npy";
 /// The field's file, its terms `8 × (3 n_atom + 3) × 3` in C order.
 const RESPONSE_FIELD_FILE: &str = "mp2_response_field.npy";
 
-/// The `mp2_hessian_response` step: all-GPU under the manager's lock,
-/// reading the manager, the SCF, the overlap, `hessian_shell`'s
-/// M¹, `hessian_response`'s U and whole stacks, Γ, the relaxed density, W
-/// and `G(P_AO)` of `mp2_response`, and `mp2_hessian_amplitudes`'
-/// first-order stacks. It solves no linear system.
+/// The `mp2_hessian_response` step: all-GPU under the manager's lock.
+///
+/// It reads the manager, the SCF, the overlap, `hessian_shell`'s M¹, `hessian_response`'s U and
+/// whole stacks, Γ, the relaxed density, W and `G(P_AO)` of `mp2_response`, and
+/// `mp2_hessian_amplitudes`' first-order stacks. It solves no linear system.
 ///
 /// With x and y nuclear coordinates `3 A + k`, U^x over every orbital pair
 /// (as `mp2_hessian_amplitudes` forms it), `δ^x X = U^x X + X U^xᵀ`,

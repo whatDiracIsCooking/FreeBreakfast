@@ -52,13 +52,15 @@ use options::THREE_D;
 use record::{RECORD, Record, check, record, set_record};
 
 /// The SCF solution's IAO populations (`[scf.population]`): `population`,
-/// after the SCF, on gpu0 under gpu0's lock, its table's presence planning
-/// it under any run's method. Each atom A's α and β populations over the
-/// IAOs of MINAO, its charge `Z_A − α_A − β_A` and its spin population
-/// `α_A − β_A` ([`fb_localization::population`]); at a closed shell α and
-/// β are the same bits and every spin population is zero. Each atom of
-/// `d_block_atoms`' d block, its spins' eigenvalues, their counts above
-/// `d_threshold` and its oxidation state.
+/// after the SCF, on gpu0 under gpu0's lock, its table's presence planning it
+/// under any run's method.
+///
+/// Each atom A's α and β populations over the IAOs of MINAO, its charge `Z_A
+/// − α_A − β_A` and its spin population `α_A − β_A`
+/// ([`fb_localization::population`]); at a closed shell α and β are the same
+/// bits and every spin population is zero. Each atom of `d_block_atoms`' d
+/// block, its spins' eigenvalues, their counts above `d_threshold` and its
+/// oxidation state.
 #[derive(Clone, Copy)]
 pub struct PopulationStep;
 

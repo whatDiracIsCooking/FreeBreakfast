@@ -54,9 +54,11 @@ use crate::steps::nevpt2::tenants::space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 /// The `nevpt2_eigenvector_response` step, `[hessian]` beside `[nevpt2]
-/// quasi_degenerate` at QD state P = `[hessian] root`, or a cubic's
-/// `[cubic] root`: on gpu0 under the
-/// manager's lock and every GPU's, at the CASSCF's canonical C and roots,
+/// quasi_degenerate` at QD state P = `[hessian] root`, or a cubic's `[cubic]
+/// root`.
+///
+/// It runs on gpu0 under the manager's lock and every GPU's, at the CASSCF's
+/// canonical C and roots,
 ///
 /// 1. `nevpt2_response`'s point (`prelude::prelude`) and `df_gradient`'s
 ///    prelude (`passes::prelude`), once; with `[casscf]

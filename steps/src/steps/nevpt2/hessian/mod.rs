@@ -157,11 +157,12 @@ impl crate::HessianTable {
     }
 }
 
-/// The dynamically weighted QD Hessian's weight-slot control, for the
-/// crate's own tests alone (feature `test-support`): set, the product
-/// takes its directions without their weight slot ẇ, its
-/// corrections and κ_oo's slot kept. It misses the reference by more than
-/// ten times its bar, the chain's one check of the slot
+/// The dynamically weighted QD Hessian's weight-slot control, for the crate's
+/// own tests alone (feature `test-support`).
+///
+/// Set, the product takes its directions without their weight slot ẇ, its
+/// corrections and κ_oo's slot kept. It misses the reference by more than ten
+/// times its bar, the chain's one check of the slot
 /// (`docs/nevpt2_hessian.md`, "The bars"). Without the feature it does not
 /// exist and the slot is always taken.
 #[cfg(feature = "test-support")]

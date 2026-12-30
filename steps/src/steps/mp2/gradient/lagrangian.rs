@@ -33,9 +33,11 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
 pub struct Mp2LagrangianStep;
 
 /// The Z-vector's right-hand side and what it is formed from
-/// (`docs/mp2_gradient.md`, "The Lagrangian"). With Λ° and Λᵛ, Γ against
-/// AO B with its virtual and its occupied index back-transformed, o any
-/// occupied orbital, frozen or active, c a frozen one and i, j active:
+/// (`docs/mp2_gradient.md`, "The Lagrangian").
+///
+/// With Λ° and Λᵛ, Γ against AO B with its virtual and its occupied index
+/// back-transformed, o any occupied orbital, frozen or active, c a frozen one
+/// and i, j active:
 ///
 /// ```text
 /// Y^vo = C_virᵀ Λ°    Y^oo = C_occᵀ Λ°    Y^ov = C_occᵀ Λᵛ    Y^vv = C_virᵀ Λᵛ

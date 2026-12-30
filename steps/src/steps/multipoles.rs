@@ -57,12 +57,13 @@ mod scf;
 
 use record::{ORDERS, RECORD, label, record, set_record};
 
-/// The `multipoles` step of method `M`, one impl a method
-/// (`[multipoles]`): after the method's density, on the host. For each
-/// order k from 1 to `[multipoles] max_order` and each Cartesian power `e`
-/// of it, in [`components`]`(k)`'s lexicographic order (x, y, z; xx, xy,
-/// xz, yy, yz, zz; xxx, …, zzz), about the fixed origin O, `[multipoles]
-/// origin` in bohr:
+/// The `multipoles` step of method `M`, one impl a method (`[multipoles]`):
+/// after the method's density, on the host.
+///
+/// For each order k from 1 to `[multipoles] max_order` and each Cartesian
+/// power `e` of it, in [`components`]`(k)`'s lexicographic order (x, y, z;
+/// xx, xy, xz, yy, yz, zz; xxx, …, zzz), about the fixed origin O,
+/// `[multipoles] origin` in bohr:
 ///
 /// ```text
 /// electronic_e = −Σ_μν D_μν ⟨μ| (r − O)^e |ν⟩

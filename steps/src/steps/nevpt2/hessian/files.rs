@@ -41,10 +41,11 @@ pub(crate) const PARTS: [&str; 13] = [
     "dynamic_second",
 ];
 
-/// What `nevpt2_hessian_response` found beside its parts: SC's defect,
-/// pairs, t_mix and rounding bounds (0, 0 and null under PC), PC's kept
-/// eigenvalues, lift steps, degenerate pairs and their clusters and
-/// rotation shift (absent under SC), and max |κ_oo|.
+/// What `nevpt2_hessian_response` found beside its parts.
+///
+/// It is SC's defect, pairs, t_mix and rounding bounds (0, 0 and null under PC), PC's kept
+/// eigenvalues, lift steps, degenerate pairs and their clusters and rotation shift (absent under
+/// SC), and max |κ_oo|.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Report {
     /// The largest accepted pair's weighted defect, 0 when none.
@@ -208,13 +209,12 @@ impl Nevpt2HessianSkeletonOutput {
     }
 }
 
-/// The NEVPT2's part of `Hessian<Casscf>`'s record beside `[nevpt2]`
-/// ([`CasscfHessianRecord::nevpt2`](crate::CasscfHessianRecord::nevpt2)):
-/// the SC- or PC-NEVPT2 Hessian's contraction, energies, multipliers and
-/// the response's report, with PC's floor and a QD state's record, which
-/// `hessian.json` holds beside the total in place of the CASSCF's; the
-/// total, its parts under `[hessian] terms`, its checks and the
-/// frequencies are [`HessianOutput`]'s.
+/// The NEVPT2's part of `Hessian<Casscf>`'s record beside `[nevpt2]`.
+///
+/// It is [`CasscfHessianRecord::nevpt2`](crate::CasscfHessianRecord::nevpt2): the SC- or PC-NEVPT2
+/// Hessian's contraction, energies, multipliers and the response's report, with PC's floor and a QD
+/// state's record, which `hessian.json` holds beside the total in place of the CASSCF's; the total,
+/// its parts under `[hessian] terms`, its checks and the frequencies are [`HessianOutput`]'s.
 pub struct Nevpt2HessianRecord {
     /// Every part past E_xy summed, the response [`total`] adds.
     ///

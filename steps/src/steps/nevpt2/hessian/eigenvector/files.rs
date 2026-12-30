@@ -81,9 +81,10 @@ pub struct Nevpt2EigenvectorResponseOutput {
     pub(super) scalars: Scalars,
 }
 
-/// A pair P < Q's quantities the coupling h_PQ's pass ran at, W^PQ's
-/// (`docs/nevpt2_gradient.md`, "The coupling"), in the sign of
-/// [`Nevpt2EigenvectorResponseOutput::spectrum`]'s R: what
+/// The quantities of a pair P < Q that the pass of the coupling h_PQ ran at, those of W^PQ
+/// (`docs/nevpt2_gradient.md`, "The coupling").
+///
+/// They are in the sign of [`Nevpt2EigenvectorResponseOutput::spectrum`]'s R: what
 /// `fb_mcscf::nac::numerator` and the Hessian's term (i) at W^PQ read.
 #[derive(Clone, Copy, Debug)]
 pub struct CouplingPair<'a> {

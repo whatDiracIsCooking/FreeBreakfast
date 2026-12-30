@@ -92,28 +92,30 @@ pub(crate) fn beside_qd(config: &Config) -> bool {
 }
 
 /// The dynamically weighted Hessian's control, for the crate's own tests
-/// alone (feature `test-support`): set, the chain runs with its
-/// corrections off, W′ = W″ = 0, the fixed-weight Hessian at the converged
-/// weights: `casscf_response`'s u zero, so v = e_I and z root I's own;
-/// `DfHessian<Casscf>`'s average's right-hand sides without the W′ term;
-/// `casscf_hessian_response`'s CP solve without the Woodbury step and
-/// `dynamic_first` and `dynamic_second` zero; beside a QD `[nevpt2]`,
-/// `nevpt2_response`'s and term (ii)'s Lagrangians at W′ = 0, q and u
-/// zero and their Z-vectors the fixed-weight solve's, and the NEVPT2
-/// Hessian's ẇ and corrections zero. It misses the reference by
-/// more than ten times its bar, which shows the corrections are what the
-/// case tests (`docs/casscf_hessian.md`, "The bars"). Without the feature
-/// it does not exist and the corrections are always on.
+/// alone (feature `test-support`).
+///
+/// Set, the chain runs with its corrections off, W′ = W″ = 0, the
+/// fixed-weight Hessian at the converged weights: `casscf_response`'s u zero,
+/// so v = e_I and z root I's own; `DfHessian<Casscf>`'s average's right-hand
+/// sides without the W′ term; `casscf_hessian_response`'s CP solve without
+/// the Woodbury step and `dynamic_first` and `dynamic_second` zero; beside a
+/// QD `[nevpt2]`, `nevpt2_response`'s and term (ii)'s Lagrangians at W′ = 0,
+/// q and u zero and their Z-vectors the fixed-weight solve's, and the NEVPT2
+/// Hessian's ẇ and corrections zero. It misses the reference by more than ten
+/// times its bar, which shows the corrections are what the case tests
+/// (`docs/casscf_hessian.md`, "The bars"). Without the feature it does not
+/// exist and the corrections are always on.
 #[cfg(feature = "test-support")]
 pub static DYNAMIC_CORRECTIONS_OFF: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// The bytes `DfHessian<Casscf>`'s dynamically weighted stacks are held
-/// against in place of the host cap, for the crate's own tests alone
-/// (feature `test-support`); 0, the default, the host cap. The stacks of a
-/// small case are far under the host cap's MiB, so the walk a root at a
-/// time is reached through this cap of their own. Without the feature it
-/// does not exist and the host cap holds them.
+/// against in place of the host cap, for the crate's own tests alone (feature
+/// `test-support`); 0, the default, the host cap.
+///
+/// The stacks of a small case are far under the host cap's MiB, so the walk a
+/// root at a time is reached through this cap of their own. Without the
+/// feature it does not exist and the host cap holds them.
 #[cfg(feature = "test-support")]
 pub static DERIVATIVE_STACKS_CAP: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
