@@ -1,7 +1,24 @@
-//! Takes the uniform walk's host sums out of the model Hamiltonian's eigenframe: h̄ and every pair's C.
+//! Takes the uniform walk's host sums into and out of the model Hamiltonian's eigenframe: C̄′, h̄ and every pair's C.
 
 use super::super::one_class::none;
 use crate::nevpt2::pc::{ClassEnergy, Solved};
+
+/// C̄′ = Vᵀ W̄ V into `cb`, the multipliers on the eigenframe's C′; `v`
+/// is V_MN, column-major: column N the eigenvector of e_N.
+pub(super) fn multipliers_in_frame(roots: usize, v: &[f64], w_bar: &[f64], cb: &mut [f64]) {
+    let vv = |m: usize, k: usize| v[k * roots + m];
+    for p in 0..roots {
+        for q in 0..roots {
+            let mut sum = 0.0;
+            for i in 0..roots {
+                for j in 0..roots {
+                    sum += vv(i, p) * w_bar[i * roots + j] * vv(j, q);
+                }
+            }
+            cb[p * roots + q] = sum;
+        }
+    }
+}
 
 /// h̄′ through the frame, V (−Σ a ⊗ w) Vᵀ (`h_frame` the sum), onto
 /// `h_dots`, A's share, and h̄ symmetrized, less its trace's share on the
