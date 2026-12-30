@@ -29,7 +29,7 @@ use crate::ccsd::iteration::{
 use crate::ccsd::ladder::LadderPhase;
 use crate::ccsd::lambda::LambdaPhase;
 use crate::ccsd::residual::ResidualPhase;
-use crate::ccsd::{Pinned, Share, Vv};
+use crate::ccsd::{Pinned, Share, Vector, Vv};
 
 /// ζ's three phases, cut from one grant, the same on every GPU: g2's
 /// rows, Λ2's mixed ladder over both exchanged slabs, and the density
@@ -594,8 +594,7 @@ impl Rows<'_> {
         mut tasks: Vec<&mut [f64]>,
         mut parts: Vec<&mut [f64]>,
     ) -> Status {
-        let (c, p, gpu, ring) = (&self.cut, self.p, share.gpu, share.ring);
-        let (k, n) = (share.k, share.n_gpus);
+        let (c, p, gpu) = (&self.cut, self.p, share.gpu);
         let (len2, ov, at) = (c.l2(), c.o * c.v, up_at(c));
         let (vv, vv_x) = (self.vv, self.vv_x);
         let mut up = home(&mut s.h_up_x)?;
@@ -613,30 +612,49 @@ impl Rows<'_> {
         let mut scratch = part_mut(&mut z.phases, 0, p.lambda.device_len());
         let staging = lambda::run_zeta_share(
             &p.lambda,
-            (k, n),
-            gpu,
-            ring,
+            *share,
             home(&mut z.h_stage)?,
-            [vv, vv_x],
-            (&s.t2, &s.u),
-            (&s.r2, &z.u_x),
-            (&l1, &l2),
-            (&s.g, &block(UP_OO), &block(UP_OV), &block(UP_VO)),
-            (&g_x, &block_x(UP_OO), &block_x(UP_OV), &block_x(UP_VO)),
-            (&block_x(UP_F_OV), &block_x(UP_F_OO), &block_x(UP_F_VV)),
-            (&phi_x(UP_F_OO), &phi_x(UP_F_VV)),
+            &lambda::Zeta {
+                integrals: lambda::AlongIntegrals {
+                    vv: [vv, vv_x],
+                    t: lambda::Doubles {
+                        t2: part(&s.t2, 0, s.t2.len()),
+                        u: part(&s.u, 0, s.u.len()),
+                    },
+                    l: Vector {
+                        singles: l1,
+                        doubles: l2,
+                    },
+                    blocks: lambda::Blocks {
+                        oo: block(UP_OO),
+                        ov: block(UP_OV),
+                        vo: block(UP_VO),
+                    },
+                    g_x,
+                    blocks_x: lambda::Blocks {
+                        oo: block_x(UP_OO),
+                        ov: block_x(UP_OV),
+                        vo: block_x(UP_VO),
+                    },
+                    f_ov: block_x(UP_F_OV),
+                    fp_oo: block_x(UP_F_OO),
+                    fp_vv: block_x(UP_F_VV),
+                },
+                t_x: lambda::Doubles {
+                    t2: part(&s.r2, 0, s.r2.len()),
+                    u: part(&z.u_x, 0, z.u_x.len()),
+                },
+                g: part(&s.g, 0, s.g.len()),
+                phi_oo: phi_x(UP_F_OO),
+                phi_vv: phi_x(UP_F_VV),
+            },
             &mut scratch,
             &mut z.rows,
             &mut s.out,
         )?;
         let mut scratch = part_mut(&mut z.phases, 0, p.ladder.device_len());
         let Pinned { staging, landing } = p.ladder.run_mixed_share(
-            Share {
-                k,
-                n_gpus: n,
-                gpu,
-                ring,
-            },
+            *share,
             Pinned {
                 staging,
                 landing: home(&mut z.h_land)?,
@@ -648,12 +666,7 @@ impl Rows<'_> {
         )?;
         let mut scratch = part_mut(&mut z.phases, 0, p.density.device_len());
         let (staging, landing) = p.density.run_ladder_x_share(
-            Share {
-                k,
-                n_gpus: n,
-                gpu,
-                ring,
-            },
+            *share,
             Pinned { staging, landing },
             LadderSources {
                 b_vv: vv_x,

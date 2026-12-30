@@ -76,7 +76,7 @@ use fb_cc::ccsd::hessian::lambda;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::lambda::{LambdaPhase, Operands};
 use fb_cc::ccsd::residual::ResidualPhase;
-use fb_cc::ccsd::{Pinned, Share, Vv};
+use fb_cc::ccsd::{Pinned, Share, Vector, Vv};
 use fb_core::dense::matmul;
 use fb_core::primitives::max_abs;
 use fb_core::testing::Seeded;
@@ -321,16 +321,38 @@ fn tangent(
         drop(
             lambda::run_share(
                 &phase,
-                (k, n),
-                gpu,
-                &ring,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring: &ring,
+                },
                 staging,
-                [b_vv, x_vv],
-                (&t2, &d_u),
-                (&l1, &l2),
-                (&oo, &ov, &vo),
-                (&gx, &oox, &ovx, &vox),
-                (&fx_ov, &fpx_oo, &fpx_vv),
+                &lambda::AlongIntegrals {
+                    vv: [b_vv, x_vv],
+                    t: lambda::Doubles {
+                        t2: whole(&t2),
+                        u: whole(&d_u),
+                    },
+                    l: Vector {
+                        singles: whole(&l1),
+                        doubles: whole(&l2),
+                    },
+                    blocks: lambda::Blocks {
+                        oo: whole(&oo),
+                        ov: whole(&ov),
+                        vo: whole(&vo),
+                    },
+                    g_x: whole(&gx),
+                    blocks_x: lambda::Blocks {
+                        oo: whole(&oox),
+                        ov: whole(&ovx),
+                        vo: whole(&vox),
+                    },
+                    f_ov: whole(&fx_ov),
+                    fp_oo: whole(&fpx_oo),
+                    fp_vv: whole(&fpx_vv),
+                },
                 &mut scratch,
                 &mut out,
             )
@@ -512,14 +534,26 @@ fn t2_tangent(
         drop(
             lambda::run_t2_share(
                 &phase,
-                (k, n),
-                gpu,
-                &ring,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring: &ring,
+                },
                 staging,
-                (&t2x, &ux),
-                (&l1, &l2),
-                &gd,
-                (&oo, &vv),
+                &lambda::AlongT2 {
+                    t_x: lambda::Doubles {
+                        t2: whole(&t2x),
+                        u: whole(&ux),
+                    },
+                    l: Vector {
+                        singles: whole(&l1),
+                        doubles: whole(&l2),
+                    },
+                    g: whole(&gd),
+                    phi_oo: whole(&oo),
+                    phi_vv: whole(&vv),
+                },
                 &mut scratch,
                 &mut out,
             )

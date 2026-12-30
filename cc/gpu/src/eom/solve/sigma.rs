@@ -20,6 +20,7 @@ use super::cut::{Gpu0, OnGpu, Phases, Work};
 use super::{Context, GPU0};
 use crate::ccsd::dress::{Dressed, Ends, Undressed};
 use crate::ccsd::hessian::dress::Direction;
+use crate::ccsd::hessian::lambda::{Blocks, Doubles};
 use crate::ccsd::hessian::omega;
 use crate::ccsd::iteration::{
     Cut, UP_F_OO, UP_F_OV, UP_F_VO, UP_F_VV, UP_OO, UP_OV, UP_VO, b_vv, fill_fock, home, up_at,
@@ -751,20 +752,36 @@ impl<'a, 'l> Sigma<'a, 'l> {
             let mut s = part_mut(&mut on.phases, 0, p.right.device_len());
             let staging = omega::run_share(
                 &p.right,
-                (k, n),
-                gpu,
-                ring,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
                 home(&mut on.h_right)?,
-                [d_vv, d_vv_x],
-                (&on.t2, &on.u),
-                (&on.g, &block(UP_OO), &block(UP_OV), &block(UP_VO)),
-                (&on.r2, &block_x(UP_OO), &block_x(UP_OV), &block_x(UP_VO)),
-                (
-                    &block_x(UP_F_OV),
-                    &block_x(UP_F_VO),
-                    &block_x(UP_F_OO),
-                    &block_x(UP_F_VV),
-                ),
+                &omega::AlongIntegrals {
+                    vv: [d_vv, d_vv_x],
+                    t: Doubles {
+                        t2: part(&on.t2, 0, on.t2.len()),
+                        u: part(&on.u, 0, on.u.len()),
+                    },
+                    g: part(&on.g, 0, on.g.len()),
+                    blocks: Blocks {
+                        oo: block(UP_OO),
+                        ov: block(UP_OV),
+                        vo: block(UP_VO),
+                    },
+                    g_x: part(&on.r2, 0, on.r2.len()),
+                    blocks_x: Blocks {
+                        oo: block_x(UP_OO),
+                        ov: block_x(UP_OV),
+                        vo: block_x(UP_VO),
+                    },
+                    f_ov: block_x(UP_F_OV),
+                    f_vo: block_x(UP_F_VO),
+                    fp_oo: block_x(UP_F_OO),
+                    fp_vv: block_x(UP_F_VV),
+                },
                 &mut s,
                 &mut on.out,
             )?;
