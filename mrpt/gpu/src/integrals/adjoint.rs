@@ -4,13 +4,15 @@
 use std::ops::Range;
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, part, part_mut,
+};
 use fb_recipes::einsum::{Block, permute};
 
 use super::{
-    BlockSource, Counts, ExtBlock, IDENTITY, LambdaTarget, Mo, MoBlocks, Run, h2e_scratch,
+    Batch, BlockSource, Counts, ExtBlock, IDENTITY, LambdaTarget, Mo, MoBlocks, Run, h2e_scratch,
     lambda_len, tiles,
 };
 #[cfg(doc)]
@@ -49,17 +51,13 @@ pub fn h2e_adjoint(
     lambda: impl LambdaTarget,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let operands = ([Mo::Aa, Mo::Aa], [0, 2, 1, 3]);
-    reverse(
-        gpu,
-        counts,
-        blocks,
-        operands,
-        0..counts.act,
-        bar,
-        lambda,
-        scratch,
-    )
+    let batch = Batch {
+        x: Mo::Aa,
+        y: Mo::Aa,
+        axes: [0, 2, 1, 3],
+        range: 0..counts.act,
+    };
+    reverse(gpu, counts, blocks, batch, bar, lambda, scratch)
 }
 
 /// Adds onto Λ the adjoint of [`slab`] at `blocks`' B for the bar `bar` on
@@ -119,32 +117,24 @@ pub fn slab_adjoint(
     lambda: impl LambdaTarget,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    reverse(
-        gpu,
-        counts,
-        blocks,
-        (block.pair(), block.axes()),
+    let [x, y] = block.pair();
+    let batch = Batch {
+        x,
+        y,
+        axes: block.axes(),
         range,
-        bar,
-        lambda,
-        scratch,
-    )
+    };
+    reverse(gpu, counts, blocks, batch, bar, lambda, scratch)
 }
 
-/// The two gemms of [`slab_adjoint`] and [`h2e_adjoint`], over X and Y and
-/// the axes, `x` in `range`.
-#[expect(clippy::too_many_arguments, reason = "slab_adjoint's")]
+/// The two gemms of [`slab_adjoint`] and [`h2e_adjoint`], over `batch`'s X
+/// and Y and its axes, `x` in its range.
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the extents the two gemms trust, then the one loop nest that calls them"
-)]
 fn reverse(
     gpu: &GpuResources,
     counts: &Counts,
     blocks: &impl BlockSource,
-    ([x, y], axes): ([Mo; 2], [usize; 4]),
-    range: Range<usize>,
+    batch: Batch,
     bar: &impl DeviceSlice<f64>,
     mut lambda: impl LambdaTarget,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -152,6 +142,7 @@ fn reverse(
     // Y = B_vc is B_cv with C's last two axes swapped: slab axis k is then
     // the swapped C's axis SWAP[axes[k]].
     const SWAP: [usize; 4] = [0, 1, 3, 2];
+    let Batch { x, y, axes, range } = batch;
     let (y, axes) = if y == Mo::Vc {
         (Mo::Cv, axes.map(|a| SWAP[a]))
     } else {
@@ -165,28 +156,60 @@ fn reverse(
     if rows * cols == 0 || q == 0 {
         return Ok(());
     }
-    // Not `blas_extent`, whose refusal is `Unsupported`.
-    let dispatch = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "nevpt2 slab adjoint: its gemms' {what} {extent} is past the BLAS's 32-bit \
-                 dispatch"
-            ))
-        })
-    };
-    let past = |_| Error::config("nevpt2 slab adjoint: Λ's row stride is past the gemms' i64");
-    let stride = |line: usize| i64::try_from(line).map_err(past);
-    // Every gemm extent and leading dimension; the batch strides are i64.
-    let (q32, cols32) = (dispatch("aux count", q)?, dispatch("n_z n_w", cols)?);
-    dispatch("n_b n_y", rows)?;
-    dispatch("n_b", nb)?;
-    dispatch("n_z", nz)?;
-    let (ny32, nw32) = (dispatch("n_y", ny)?, dispatch("n_w", nw)?);
-    let run = ny * cols;
-    let run32 = dispatch("n_y n_z n_w", run)?;
-
-    // C̄, C's layout [n_b][n_y][n_z][n_w]: the bar, or permuted back.
     let c_dims = [nb, ny, nz, nw];
+    let gemms = Gemms::new(gpu, counts, c_dims)?;
+    let run = ny * cols;
+    let c_bar = permuted_back(gpu, bar, scratch, axes, c_dims)?;
+
+    // Over each run of X's rows and tile of Y's (Y's whole where it is
+    // resident): C̄'s block there, at C̄'s leading dimension, from `at`.
+    for (xr, zr) in tiles(blocks, counts, x, y, &range, nz) {
+        let at = (xr.start - range.start) * run + zr.start * nw;
+        let tile = Tile {
+            x: gemm_extent("n_b", xr.len())?,
+            xy: gemm_extent("n_b n_y", xr.len() * ny)?,
+            k: gemm_extent("n_z n_w", zr.len() * nw)?,
+            z: gemm_extent("n_z", zr.len())?,
+        };
+        let c_t = part(&c_bar, at, c_bar.len() - at);
+        let x_run = Run { block: x, rows: xr };
+        let y_run = Run { block: y, rows: zr };
+        blocks.operands(gpu, counts, x_run.clone(), y_run.clone(), |x_b, y_t| {
+            gemms.x_bar(&mut lambda, &x_run, &tile, &y_t, &c_t)?;
+            gemms.y_bar(&mut lambda, &y_run, &tile, &x_b, &c_t)
+        })?;
+    }
+    Ok(())
+}
+
+/// A gemm extent of [`reverse`] in the BLAS's 32-bit dispatch.
+///
+/// Not `blas_extent`, whose refusal is `Unsupported`.
+fn gemm_extent(what: &str, extent: usize) -> Result<i32> {
+    i32::try_from(extent).map_err(|_| {
+        Error::config(format!(
+            "nevpt2 slab adjoint: its gemms' {what} {extent} is past the BLAS's 32-bit \
+             dispatch"
+        ))
+    })
+}
+
+/// The doubles between a target's rows as a batch stride.
+fn stride(line: usize) -> Result<i64> {
+    let past = |_| Error::config("nevpt2 slab adjoint: Λ's row stride is past the gemms' i64");
+    i64::try_from(line).map_err(past)
+}
+
+/// C̄ in C's layout `[n_b][n_y][n_z][n_w]`: the bar, or the bar permuted
+/// back into `scratch`.
+fn permuted_back<'a>(
+    gpu: &GpuResources,
+    bar: &'a impl DeviceSlice<f64>,
+    scratch: &'a mut impl DeviceSliceMut<f64>,
+    axes: [usize; 4],
+    c_dims: [usize; 4],
+) -> Result<Part<'a, f64>> {
+    let len = c_dims.iter().product();
     if axes != IDENTITY {
         let mut inverse = [0; 4];
         for (k, &a) in axes.iter().enumerate() {
@@ -194,109 +217,172 @@ fn reverse(
         }
         let from = Block::whole(&axes.map(|a| c_dims[a])).permuted(&inverse);
         let to = Block::whole(&c_dims);
-        permute(gpu, 1.0, (bar, &from), 0.0, (scratch, &to))?;
+        permute(gpu, 1.0, (bar, &from), 0.0, (&mut *scratch, &to))?;
     }
-    let c_bar = if axes == IDENTITY {
-        part(bar, 0, rows * cols)
+    Ok(if axes == IDENTITY {
+        part(bar, 0, len)
     } else {
-        part(scratch, 0, rows * cols)
-    };
+        part(&*scratch, 0, len)
+    })
+}
 
-    // Over each run of X's rows and tile of Y's (Y's whole where it is
-    // resident): C̄'s block there, at C̄'s leading dimension, from `at`.
-    for (xr, zr) in tiles(blocks, counts, x, y, &range, nz) {
-        let at = (xr.start - range.start) * run + zr.start * nw;
-        let tx = dispatch("n_b", xr.len())?;
-        let txy = dispatch("n_b n_y", xr.len() * ny)?;
-        let tk = dispatch("n_z n_w", zr.len() * nw)?;
-        let tz = dispatch("n_z", zr.len())?;
-        let c_t = part(&c_bar, at, c_bar.len() - at);
-        let x_run = Run {
-            block: x,
-            rows: xr.clone(),
-        };
-        let y_run = Run {
-            block: y,
-            rows: zr.clone(),
-        };
-        blocks.operands(gpu, counts, x_run, y_run, |x_b, y_t| {
-            // X̄_b += C̄ Y: each (x, y) row of C̄ against Y's rows. A stride
-            // between the target's rows is under its length, a slice's.
-            lambda.open(gpu, counts, x, xr.clone())?;
-            let (mut onto, line, swapped) = lambda.seat(counts, x, [xr.start, 0]);
-            let line = stride(line)?;
-            if swapped {
-                // B_vc's (r, i) lies at B_cv's (i, r): over i, the run's
-                // r a run of rows n_aux apart.
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_N,
-                    q32,
-                    tx,
-                    tk,
-                    1.0,
-                    &y_t,
-                    q32,
-                    0,
-                    &c_t,
-                    run32,
-                    i64::from(cols32),
-                    1.0,
-                    &mut onto,
-                    q32,
-                    line,
-                    ny32,
-                )?;
-            } else {
-                // Over x, its y a run of rows n_aux apart.
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_N,
-                    q32,
-                    ny32,
-                    tk,
-                    1.0,
-                    &y_t,
-                    q32,
-                    0,
-                    &c_t,
-                    cols32,
-                    i64::from(run32),
-                    1.0,
-                    &mut onto,
-                    q32,
-                    line,
-                    tx,
-                )?;
-            }
+/// One tile's gemm extents: a run of X's rows against a tile of Y's.
+struct Tile {
+    /// The run's rows of x.
+    x: i32,
+    /// The run's `(x, y)` rows.
+    xy: i32,
+    /// The tile's `(z, w)` columns.
+    k: i32,
+    /// The tile's rows of z.
+    z: i32,
+}
 
-            // Ȳ += C̄ᵀ X_b, over z, its w a run of rows n_aux apart. Y is
-            // never B_vc here, so never swapped.
-            lambda.open(gpu, counts, y, zr.clone())?;
-            let (mut onto, line, _) = lambda.seat(counts, y, [zr.start, 0]);
-            let line = stride(line)?;
+/// What both gemms of one [`reverse`] call read beside their operands: the
+/// stream, the counts, and every whole extent and leading dimension.
+struct Gemms<'a> {
+    /// The GPU whose stream the gemms run on.
+    gpu: &'a GpuResources,
+    /// The counts.
+    counts: &'a Counts,
+    /// The aux count.
+    q: i32,
+    /// `n_z n_w`.
+    cols: i32,
+    /// `n_y`.
+    ny: i32,
+    /// `n_w`.
+    nw: i32,
+    /// `n_y n_z n_w`.
+    run: i32,
+}
+
+impl<'a> Gemms<'a> {
+    /// Every gemm extent and leading dimension of C `[nb][ny][nz][nw]`,
+    /// checked; the batch strides are i64.
+    fn new(
+        gpu: &'a GpuResources,
+        counts: &'a Counts,
+        [nb, ny, nz, nw]: [usize; 4],
+    ) -> Result<Self> {
+        let (rows, cols) = (nb * ny, nz * nw);
+        let (q32, cols32) = (
+            gemm_extent("aux count", counts.aux)?,
+            gemm_extent("n_z n_w", cols)?,
+        );
+        gemm_extent("n_b n_y", rows)?;
+        gemm_extent("n_b", nb)?;
+        gemm_extent("n_z", nz)?;
+        let (ny32, nw32) = (gemm_extent("n_y", ny)?, gemm_extent("n_w", nw)?);
+        let run = ny * cols;
+        let run32 = gemm_extent("n_y n_z n_w", run)?;
+        Ok(Gemms {
+            gpu,
+            counts,
+            q: q32,
+            cols: cols32,
+            ny: ny32,
+            nw: nw32,
+            run: run32,
+        })
+    }
+
+    /// X̄_b += C̄ Y: each (x, y) row of C̄ against Y's rows.
+    ///
+    /// A stride between the target's rows is under its length, a slice's.
+    fn x_bar(
+        &self,
+        lambda: &mut impl LambdaTarget,
+        x: &Run,
+        tile: &Tile,
+        y_t: &Part<'_, f64>,
+        c_t: &Part<'_, f64>,
+    ) -> Status {
+        let (gpu, counts) = (self.gpu, self.counts);
+        lambda.open(gpu, counts, x.block, x.rows.clone())?;
+        let (mut onto, line, swapped) = lambda.seat(counts, x.block, [x.rows.start, 0]);
+        let line = stride(line)?;
+        if swapped {
+            // B_vc's (r, i) lies at B_cv's (i, r): over i, the run's
+            // r a run of rows n_aux apart.
             gpu.gemm_strided_batched(
                 OP_N,
-                OP_T,
-                q32,
-                nw32,
-                txy,
+                OP_N,
+                self.q,
+                tile.x,
+                tile.k,
                 1.0,
-                &x_b,
-                q32,
+                y_t,
+                self.q,
                 0,
-                &c_t,
-                cols32,
-                i64::from(nw32),
+                c_t,
+                self.run,
+                i64::from(self.cols),
                 1.0,
                 &mut onto,
-                q32,
+                self.q,
                 line,
-                tz,
+                self.ny,
             )
-        })?;
+        } else {
+            // Over x, its y a run of rows n_aux apart.
+            gpu.gemm_strided_batched(
+                OP_N,
+                OP_N,
+                self.q,
+                self.ny,
+                tile.k,
+                1.0,
+                y_t,
+                self.q,
+                0,
+                c_t,
+                self.cols,
+                i64::from(self.run),
+                1.0,
+                &mut onto,
+                self.q,
+                line,
+                tile.x,
+            )
+        }
     }
-    Ok(())
+
+    /// Ȳ += C̄ᵀ X_b, over z, its w a run of rows n_aux apart.
+    ///
+    /// Y is never B_vc here, so never swapped.
+    fn y_bar(
+        &self,
+        lambda: &mut impl LambdaTarget,
+        y: &Run,
+        tile: &Tile,
+        x_b: &Part<'_, f64>,
+        c_t: &Part<'_, f64>,
+    ) -> Status {
+        let (gpu, counts) = (self.gpu, self.counts);
+        lambda.open(gpu, counts, y.block, y.rows.clone())?;
+        let (mut onto, line, _) = lambda.seat(counts, y.block, [y.rows.start, 0]);
+        let line = stride(line)?;
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_T,
+            self.q,
+            self.nw,
+            tile.xy,
+            1.0,
+            x_b,
+            self.q,
+            0,
+            c_t,
+            self.cols,
+            i64::from(self.nw),
+            1.0,
+            &mut onto,
+            self.q,
+            line,
+            tile.z,
+        )
+    }
 }
 
 /// Adds onto Λ the adjoint of the blocks' maps from B (the module's "The
