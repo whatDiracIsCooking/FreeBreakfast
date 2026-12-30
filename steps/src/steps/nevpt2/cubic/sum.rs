@@ -19,10 +19,10 @@ use fb_core_gpu::scope;
 use fb_mrpt::nevpt2::cubic::eigenvalue::{EigenvalueThird, eigenvalue_third};
 use fb_mrpt::nevpt2::cubic::response::project;
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
-use super::response::Nevpt2CubicResponseStep;
-use super::skeleton::Nevpt2CubicSkeletonStep;
+use super::response::{Nevpt2CubicResponseOutput, Nevpt2CubicResponseStep};
+use super::skeleton::{Nevpt2CubicSkeletonOutput, Nevpt2CubicSkeletonStep};
 use super::terms::{QD_DYNAMIC_TERMS, QD_TERMS, TERMS};
 use crate::bus::{MainBus, Shared};
 use crate::steps::casscf::CasscfStep;
@@ -32,10 +32,11 @@ use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::cubic::{Cubic, CubicOutput, budgeted, modes};
 use crate::steps::densities::Casscf;
 use crate::steps::df_cubic::DfCubic;
-use crate::steps::hessian::sum::Hessian;
+use crate::steps::hessian::sum::{Hessian, HessianOutput};
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::hessian::coordinates::projector;
 use crate::steps::nevpt2::hessian::eigenvector::{Nevpt2EigenvectorResponseStep, PairRequest};
+use crate::steps::nevpt2::hessian::files::Nevpt2HessianRecord;
 use crate::steps::nevpt2::hessian::response::{Nevpt2HessianRequest, Nevpt2HessianResponseStep};
 use crate::steps::nevpt2::options::Contraction;
 use crate::steps::nevpt2::response::derivative_state;
@@ -152,14 +153,7 @@ fn eigen(view: CubicView<'_, '_>) -> Result<Option<EigenvalueThird>> {
 ///
 /// # Errors
 /// `InvalidConfig` with a plan without the NEVPT2 cubic's steps.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one sum, its terms added in the order its checks and records name them"
-)]
 fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
-    let shared = view.shared();
-    let x = 3 * shared.dims.n_atom;
-    let x3 = x.pow(3);
     let (Some(skeleton), Some(response)) = (
         view.read_optional(Nevpt2CubicSkeletonStep),
         view.read_optional(Nevpt2CubicResponseStep),
@@ -169,6 +163,33 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
              nevpt2_cubic_response",
         ));
     };
+    let eigenvalue = total(out, view, &skeleton, &response)?;
+    let hessian = view.read(Hessian::<Casscf>(PhantomData));
+    let Some(n) = hessian.casscf().and_then(|c| c.nevpt2.as_ref()) else {
+        return Err(Error::config(
+            "the cubic step beside [nevpt2]: the hessian step holds no NEVPT2 record",
+        ));
+    };
+    out.residuals = Some(residuals(view, &response, &hessian, n.multipliers.2));
+    out.nevpt2 = Some(records(n, &response, eigenvalue.as_ref()));
+    Ok(())
+}
+
+/// The terms into `out`'s total and groups, projected where the
+/// coordinates are, then its asymmetry, symmetrized form and sum rule;
+/// the eigenvalue's terms at a QD state.
+///
+/// # Errors
+/// [`eigen`]'s.
+fn total(
+    out: &mut CubicOutput,
+    view: CubicView<'_, '_>,
+    skeleton: &Nevpt2CubicSkeletonOutput,
+    response: &Nevpt2CubicResponseOutput,
+) -> Result<Option<EigenvalueThird>> {
+    let shared = view.shared();
+    let x = 3 * shared.dims.n_atom;
+    let x3 = x.pow(3);
     let k3 = view.read(DfCubic::<Casscf>(PhantomData));
     let pi = projector(shared);
     #[expect(
@@ -204,18 +225,32 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
     }
     out.asymmetry = symmetrize(&mut out.total, x);
     out.sum_rule = sum_rule(&out.total, x);
-    let hessian = view.read(Hessian::<Casscf>(PhantomData));
-    let Some(n) = hessian.casscf().and_then(|c| c.nevpt2.as_ref()) else {
-        return Err(Error::config(
-            "the cubic step beside [nevpt2]: the hessian step holds no NEVPT2 record",
-        ));
-    };
-    let (max_zc, gap, residual) = n.multipliers;
+    Ok(eigenvalue)
+}
+
+/// The cubic's residuals: τ, the largest of the solves', and the bound s
+/// on what it leaves in the constants.
+fn residuals(
+    view: CubicView<'_, '_>,
+    response: &Nevpt2CubicResponseOutput,
+    hessian: &HessianOutput,
+    residual: f64,
+) -> [f64; 2] {
     let cp = max_abs(view.read(CasscfHessianResponseStep).residuals());
     let tau = cp.max(max_abs(response.residuals().0)).max(residual);
     let g = view.read(CasscfStep).gradient_norm();
     let s = 3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * max_abs(hessian.total());
-    out.residuals = Some([tau, s]);
+    [tau, s]
+}
+
+/// `cubic.json`'s `nevpt2` record: the Hessian's keys, the response's
+/// scalars, a QD state's and the contraction's own.
+fn records(
+    n: &Nevpt2HessianRecord,
+    response: &Nevpt2CubicResponseOutput,
+    eigenvalue: Option<&EigenvalueThird>,
+) -> Map<String, Value> {
+    let (max_zc, gap, _) = n.multipliers;
     let mut keys = Map::new();
     for (key, value) in [
         ("contraction", json!(n.contraction)),
@@ -228,7 +263,7 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
         keys.insert(key.to_owned(), value);
     }
     let r = &n.report;
-    if let (Some(qd), Some(e)) = (&n.qd, &eigenvalue) {
+    if let (Some(qd), Some(e)) = (&n.qd, eigenvalue) {
         for (key, value) in [
             ("state", json!(qd.state)),
             ("w", json!(qd.w)),
@@ -282,8 +317,7 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
     for (key, value) in own.into_iter().chain(kets) {
         keys.insert(key.to_owned(), value);
     }
-    out.nevpt2 = Some(keys);
-    Ok(())
+    keys
 }
 
 /// What `Cubic<Casscf>` asks at a QD state: every pair's h^A with each
