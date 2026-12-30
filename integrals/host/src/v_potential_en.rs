@@ -234,24 +234,36 @@ fn shell_pairs(centers: &[Center], ca: usize, cb: usize) -> impl Iterator<Item =
     })
 }
 
+/// What every pair of centers reads.
+#[derive(Clone, Copy)]
+struct Walk<'a> {
+    /// The basis's shells.
+    data: &'a [ShellData],
+    /// The centers, each with its shells.
+    centers: &'a [Center],
+    /// Each center's distinct exponents.
+    exponents: &'a [Vec<f64>],
+    /// The harmonics of every momentum of the basis.
+    views: &'a [SolidHarmonics],
+    /// The nuclei.
+    charges: &'a [PointCharge],
+    /// The nuclei's charges' sum, [`charge_sum`]'s.
+    charge_sum: f64,
+}
+
 /// What every shell pair of centers `ca >= cb` reads, into `scratch`: the
 /// distinct primitive pairs the kept shell pairs ask for, each to the
 /// highest order one asks, and each one's `W` (the module's "Every
 /// primitive pair once").
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the caller's own borrows, passed as they are: a struct would be built only to be taken apart here"
-)]
-fn center_pair(
-    data: &[ShellData],
-    centers: &[Center],
-    exponents: &[Vec<f64>],
-    ca: usize,
-    cb: usize,
-    charges: &[PointCharge],
-    charge_sum: f64,
-    scratch: &mut Scratch,
-) {
+fn center_pair(walk: &Walk, ca: usize, cb: usize, scratch: &mut Scratch) {
+    let Walk {
+        data,
+        centers,
+        exponents,
+        charges,
+        charge_sum,
+        ..
+    } = *walk;
     let Scratch {
         table,
         pairs,
@@ -323,14 +335,17 @@ fn center_pair(
 /// `ca >= cb`, into `scratch.out`, from the `W` [`center_pair`] built in
 /// `scratch` for them.
 fn shell_pair(
+    walk: &Walk,
     a: &ShellData,
     b: &ShellData,
-    views: &[SolidHarmonics],
-    (at_a, at_b): ([f64; 3], [f64; 3]),
+    at_a: [f64; 3],
+    at_b: [f64; 3],
     r2: f64,
-    charge_sum: f64,
     scratch: &mut Scratch,
 ) {
+    let Walk {
+        views, charge_sum, ..
+    } = *walk;
     let Scratch {
         e,
         pairs,
@@ -450,6 +465,14 @@ pub fn potential_en_into(basis: &BasisSet, charges: &[PointCharge], v: &mut [f64
     let exponents = distinct_exponents(&mut data, &centers);
     let charge_sum = charge_sum(charges);
     let l_max = views.len() - 1;
+    let walk = Walk {
+        data: &data,
+        centers: &centers,
+        exponents: &exponents,
+        views: &views,
+        charges,
+        charge_sum,
+    };
     per_center(
         &data,
         &centers,
@@ -461,13 +484,10 @@ pub fn potential_en_into(basis: &BasisSet, charges: &[PointCharge], v: &mut [f64
                 return None;
             }
             if scratch.built_for != Some((ca, cb)) {
-                center_pair(
-                    &data, &centers, &exponents, ca, cb, charges, charge_sum, scratch,
-                );
+                center_pair(&walk, ca, cb, scratch);
                 scratch.built_for = Some((ca, cb));
             }
-            let at = (centers[ca].at, centers[cb].at);
-            shell_pair(a, b, &views, at, r2, charge_sum, scratch);
+            shell_pair(&walk, a, b, centers[ca].at, centers[cb].at, r2, scratch);
             Some((&scratch.out[..], 1.0))
         },
     );
