@@ -180,7 +180,17 @@ pub fn row_tasks(
     (start, end): (usize, usize),
     out: &mut [i32],
 ) -> usize {
-    let kept = quartets(KERNEL, (la, lb, lc, ld), bra_pairs, ket_pairs, (start, end));
+    let bra = Side {
+        pairs: bra_pairs,
+        l0: la,
+        l1: lb,
+    };
+    let ket = Side {
+        pairs: ket_pairs,
+        l0: lc,
+        l1: ld,
+    };
+    let kept = quartets(KERNEL, bra, ket, start, end);
     let n_task = kept.clone().count();
     assert!(
         TASK_FIELDS * n_task <= out.len(),
@@ -201,17 +211,30 @@ pub fn row_tasks(
     n_task
 }
 
-/// The quartets `(bra pair, ket pair)` of class `(la, lb | lc, ld)` in the
-/// row batch `[start, end)`, as [`row_tasks`] documents them, after
+/// One side of a class: its pair table, field-major, and the momenta of
+/// each pair's two shells, in the table's order.
+#[derive(Clone, Copy)]
+struct Side<'t> {
+    /// The pair table, [`FB_CONVENTIONAL_PAIR_FIELDS`] fields a pair.
+    pairs: &'t [i32],
+    /// The momentum of each pair's first shell.
+    l0: i32,
+    /// Of its second.
+    l1: i32,
+}
+
+/// The quartets `(bra pair, ket pair)` of the class of `bra` and `ket` in
+/// the row batch `[start, end)`, as [`row_tasks`] documents them, after
 /// asserting, naming `kernel`, that the batch is cut between shells.
 #[track_caller]
 fn quartets<'t>(
     kernel: &str,
-    (la, lb, lc, ld): (i32, i32, i32, i32),
-    bra_pairs: &'t [i32],
-    ket_pairs: &'t [i32],
-    (start, end): (usize, usize),
+    bra: Side<'t>,
+    ket: Side<'t>,
+    start: usize,
+    end: usize,
 ) -> impl Iterator<Item = (usize, usize)> + Clone + 't {
+    let (bra_pairs, ket_pairs) = (bra.pairs, ket.pairs);
     let first_ao = |row: usize| {
         let ao = ((8 * row + 1).isqrt() - 1) / 2;
         assert!(
@@ -224,7 +247,8 @@ fn quartets<'t>(
     };
     let (ao0, ao1) = (first_ao(start), first_ao(end));
     // Each pair's two shells, of l0 and l1, whole on one side of each cut.
-    let whole = |table: &[i32], (l0, l1): (i32, i32)| {
+    let whole = |side: Side<'_>| {
+        let (table, l0, l1) = (side.pairs, side.l0, side.l1);
         let n = table.len() / PAIR_FIELDS;
         for k in 0..n {
             for (f, l) in [(2, l0), (3, l1)] {
@@ -238,15 +262,15 @@ fn quartets<'t>(
             }
         }
     };
-    whole(bra_pairs, (la, lb));
-    whole(ket_pairs, (lc, ld));
+    whole(bra);
+    whole(ket);
     // A pair's last shell's first AO.
     let last = |table: &[i32], k: usize| {
         let n = table.len() / PAIR_FIELDS;
         i64::from(table[2 * n + k].max(table[3 * n + k]))
     };
     let (n_bra, n_ket) = (bra_pairs.len() / PAIR_FIELDS, ket_pairs.len() / PAIR_FIELDS);
-    let same = (la, lb) == (lc, ld);
+    let same = (bra.l0, bra.l1) == (ket.l0, ket.l1);
     (0..n_bra)
         .flat_map(move |i| (0..n_ket).map(move |j| (i, j)))
         .filter(move |&(i, j)| {
@@ -410,13 +434,17 @@ pub fn pass_tasks(
     (start, end): (usize, usize),
     out: &mut [i32],
 ) -> usize {
-    let kept = quartets(
-        PASS_KERNEL,
-        (la, lb, lc, ld),
-        bra_pairs,
-        ket_pairs,
-        (start, end),
-    );
+    let bra = Side {
+        pairs: bra_pairs,
+        l0: la,
+        l1: lb,
+    };
+    let ket = Side {
+        pairs: ket_pairs,
+        l0: lc,
+        l1: ld,
+    };
+    let kept = quartets(PASS_KERNEL, bra, ket, start, end);
     let (n_bra, n_ket) = (bra_pairs.len() / PAIR_FIELDS, ket_pairs.len() / PAIR_FIELDS);
     let blocks = |(i, j): (usize, usize)| {
         let at = |table: &[i32], n: usize, f: usize, k: usize| table[f * n + k];
@@ -566,8 +594,8 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
         let t = unsafe { std::slice::from_raw_parts(tables.as_ptr(), tables.len()) };
         let (b, rest) = t.split_at(PAIR_FIELDS * n_bpair);
         let (k, tasks) = rest.split_at(PAIR_FIELDS * n_kpair);
-        check_pairs(KERNEL, "bra", b, (la, lb), n_brec, n_ao);
-        check_pairs(KERNEL, "ket", k, (lc, ld), n_krec, n_ao);
+        check_pairs(KERNEL, "bra", b, la, lb, n_brec, n_ao);
+        check_pairs(KERNEL, "ket", k, lc, ld, n_krec, n_ao);
         check_tasks(KERNEL, tasks, n_bpair, n_kpair);
     }
     let len = tables.len();
@@ -722,8 +750,8 @@ pub fn conventional_eri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
         let (b, rest) = t.split_at(PAIR_FIELDS * n_bpair);
         let (k, rest) = rest.split_at(PAIR_FIELDS * n_kpair);
         let (tasks, roles) = rest.split_at(TASK_FIELDS * n_task);
-        check_pairs(PASS_KERNEL, "bra", b, (la, lb), n_brec, n_ao);
-        check_pairs(PASS_KERNEL, "ket", k, (lc, ld), n_krec, n_ao);
+        check_pairs(PASS_KERNEL, "bra", b, la, lb, n_brec, n_ao);
+        check_pairs(PASS_KERNEL, "ket", k, lc, ld, n_krec, n_ao);
         check_tasks(PASS_KERNEL, tasks, n_bpair, n_kpair);
         check_roles(roles);
     }
@@ -787,7 +815,8 @@ fn check_pairs(
     kernel: &str,
     side: &str,
     table: &[i32],
-    (la, lb): (i32, i32),
+    la: i32,
+    lb: i32,
     n_rec: usize,
     n_ao: usize,
 ) {
