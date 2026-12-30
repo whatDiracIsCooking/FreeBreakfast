@@ -26,6 +26,7 @@
 //! - `w_checks`: W's refusals, and [`state`], a QD state's W.
 
 use fb_basis::BasisSet;
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Error;
@@ -183,6 +184,16 @@ struct Response<'r, 'h, 'i, 'd> {
     dynamic: Option<&'r Dynamic<'d>>,
     start: Option<(&'r [f64], &'r [f64], &'r [f64])>,
     extra: Option<(&'r [f64], f64)>,
+}
+
+/// The state average's roots: their string sets, the vectors side by side,
+/// the parity they declare to the builders, and their weights.
+#[derive(Clone, Copy)]
+struct States<'s> {
+    strings: (&'s DeviceStringSet<'s>, &'s DeviceStringSet<'s>),
+    roots: Part<'s, f64>,
+    parity: Parity,
+    weights: &'s [f64],
 }
 
 /// What a QD Lagrangian is taken at: the GPUs' hold, the point, B over

@@ -46,7 +46,8 @@ use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 use super::forward::inputs_at;
 use super::w_checks::{check_w, uniform_pairs};
 use super::{
-    Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, Tenants, on_the_host,
+    Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, States, Tenants,
+    on_the_host,
 };
 use crate::integrals::Streamed;
 use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo, WalkOnto, other_target};
@@ -115,9 +116,14 @@ impl<'a> Tenants<'a> {
         let mut outs = [(part_mut(h_bar, 0, len), lambda.reborrow())];
         let (walked, epsilon, mut each) = self.backwards(
             held,
-            (h_mo, b.reborrow()),
-            (strings, (roots, parity)),
-            weights,
+            h_mo,
+            b.reborrow(),
+            &States {
+                strings,
+                roots,
+                parity,
+                weights,
+            },
             |gpu, built, source, sets, ontos, handoff, host, scratch| {
                 let onto = ontos.into_iter().next().ok_or_else(other_target)?;
                 let bars = sets.first_mut().ok_or_else(other_target)?;
@@ -182,12 +188,9 @@ impl<'a> Tenants<'a> {
     pub(super) fn backwards<T>(
         &mut self,
         held: &mut Held<'_>,
-        (h_mo, b): (Part<'_, f64>, BRead<'_, '_, PinnedScratch<'a, f64>>),
-        (strings, (roots, parity)): (
-            (&DeviceStringSet, &DeviceStringSet),
-            (Part<'_, f64>, Parity),
-        ),
-        weights: &[f64],
+        h_mo: Part<'_, f64>,
+        b: BRead<'_, '_, PinnedScratch<'a, f64>>,
+        states: &States<'_>,
         walk: impl FnOnce(
             &GpuResources,
             &QdBuilt<'_>,
@@ -200,6 +203,12 @@ impl<'a> Tenants<'a> {
         ) -> Result<T>,
         outs: &mut [(PartMut<'_, f64>, LambdaAt<'_>)],
     ) -> Result<Seeded<T>> {
+        let States {
+            strings,
+            roots,
+            parity,
+            weights,
+        } = *states;
         let f = self.f;
         let (k, len) = (outs.len(), weights.len() * self.dim);
         if k > self.seeds {
