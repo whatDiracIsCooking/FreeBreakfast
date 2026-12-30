@@ -18,13 +18,14 @@ use fb_core_gpu::flow::{Held, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mrpt::nevpt2::adjoint::{BPieces, Built, Functional};
+use fb_mrpt::nevpt2::adjoint::{BPieces, BRead, Built, Functional};
 use fb_mrpt::nevpt2::lagrangian::Tenants as Lagrange;
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 
 use super::edge::order;
 use super::keep::keep;
 use super::prelude::{self, Point};
+use super::qd::roles::{Ci, Reference};
 use super::tenants::{PreludeSpans, Tenants};
 use super::walks::walk_back as walk;
 use super::{Nevpt2ResponseOutput, Nevpt2ResponseStep, b_mo, files, nac, start};
@@ -124,6 +125,34 @@ struct Here<'p> {
     h_mo: Part<'p, f64>,
     gradient: &'p [f64],
     diagonal: &'p [f64],
+}
+
+impl<'p> Here<'p> {
+    /// The reference a QD Lagrangian is taken at here, over `g`'s reads
+    /// and B as `b` holds it.
+    fn reference<'r, 'b, 'a>(
+        &self,
+        g: &Given<'p, '_>,
+        b: BRead<'r, 'b, PinnedScratch<'a, f64>>,
+    ) -> Reference<'p, 'r, 'b, 'a> {
+        let (shared, roots) = (g.view.shared(), self.roots);
+        Reference {
+            manager: g.manager,
+            dims: &shared.dims.eri,
+            basis: &shared.basis,
+            c: g.c,
+            h: g.h,
+            h_mo: self.h_mo,
+            b,
+            ci: Ci {
+                strings: roots.0,
+                vectors: roots.1.0,
+                parity: roots.1.1,
+            },
+            weights: g.weights,
+            energies: g.energies,
+        }
+    }
 }
 
 /// The tenants every solve writes, carved, and H̃.

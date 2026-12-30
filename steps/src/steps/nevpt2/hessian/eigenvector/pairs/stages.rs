@@ -64,21 +64,34 @@ impl Carved<'_> {
             true => BRead::from(&mut self.b_end),
             false => BRead::from(at.integrals.1),
         };
-        let ci = (at.strings, (at.roots, Parity::None));
         let (_, eigenvalues, eigenvectors) = spectrum(
             &mut self.lagrange,
             held,
-            (
-                (at.integrals.0, b_at),
-                ci,
-                (casscf.weights(), casscf.energies()),
-            ),
-            (at.floor, &at.counts, g.uniform.then_some(g.f)),
-            (
-                &mut self.host_info,
-                &mut self.info,
-                &mut self.perturbers[..],
-            ),
+            Reference {
+                manager: g.reads.manager,
+                dims: &g.reads.shared.dims.eri,
+                basis: &g.reads.shared.basis,
+                c: g.c,
+                h: g.reads.h,
+                h_mo: at.integrals.0,
+                b: b_at,
+                ci: Ci {
+                    strings: at.strings,
+                    vectors: at.roots,
+                    parity: Parity::None,
+                },
+                weights: casscf.weights(),
+                energies: casscf.energies(),
+            },
+            Walk {
+                pc: at.floor,
+                counts: &at.counts,
+                uniform: g.uniform,
+                host_info: &mut self.host_info,
+                info: &mut self.info,
+                perturbers: &mut self.perturbers[..],
+            },
+            g.f,
         )?;
         Ok([eigenvalues, eigenvectors])
     }
