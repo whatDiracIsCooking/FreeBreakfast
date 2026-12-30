@@ -11,7 +11,8 @@ use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 use super::super::dynamic::Weighted;
 use super::super::edge::Edge;
 use super::super::keep::keep;
-use super::super::qd::roles::Walk;
+use super::super::qd::State;
+use super::super::qd::roles::{Solve, Walk};
 use super::super::walks::Elements;
 use super::super::{Nevpt2ResponseOutput, nac, qd, start};
 use super::{Carved, Given, Here, QdSpans};
@@ -101,7 +102,7 @@ pub(super) fn point<'p, 'l>(
     })
 }
 
-impl<'l> Qd<'_, 'l> {
+impl<'p, 'l> Qd<'p, 'l> {
     /// Each of `states` on the same tenants ([`qd::solve`]), the last's
     /// walk beside h_PQ's seed (the uniform space's walks a seed alone),
     /// and each but the last, or beside a coupling each, kept into `out`
@@ -117,52 +118,52 @@ impl<'l> Qd<'_, 'l> {
         out: &mut Nevpt2ResponseOutput,
         held: &mut Held<'_>,
         g: &Given<'_, 'l>,
-        here: &Here<'_>,
-        mut b: BPieces<'_, '_, PinnedScratch<'l, f64>>,
+        here: &Here<'p>,
+        b: BPieces<'_, '_, PinnedScratch<'l, f64>>,
         states: &[usize],
     ) -> Result<Self> {
-        let (shared, solves_state) = (g.view.shared(), self.solves_state);
-        let walked_as = (&g.f.counts, g.uniform); // a QD state's, the uniform space's or its own
-        let last = out.report.len() - 1;
+        let (solves_state, last) = (self.solves_state, out.report.len() - 1);
+        let mut reference = here.reference(g, b.into());
+        // A QD state's walk, the uniform space's or its own.
+        let mut walk = Walk {
+            pc: self.floor,
+            counts: &g.f.counts,
+            uniform: g.uniform,
+            host_info: &mut self.carved.host_info,
+            info: &mut self.carved.info,
+            perturbers: &mut self.carved.perturbers[..],
+        };
         for (at, &k) in states.iter().enumerate().filter(|_| solves_state) {
-            let pq = out.coupling.is_some() && at == last && !g.uniform;
-            let c = &mut self.carved;
-            let start = self.carried.as_ref().map(|s| s.column(at));
-            self.walked = qd::solve(
-                out,
-                &mut c.lagrange,
-                (g.manager, (&shared.dims.eri, &shared.basis)),
-                held,
-                (
-                    (g.c, g.h),
-                    (here.h_mo, b.reborrow()),
-                    here.roots,
-                    (g.weights, g.energies),
-                ),
-                (
-                    self.floor,
-                    walked_as,
-                    ((at, k, pq), self.mult_ediff),
-                    &mut self.dynamic,
-                ),
-                &self.spectrum,
-                (self.edge.as_mut(), here.sigma),
-                (&mut c.relaxed, here.diagonal, g.tolerance, start),
-                (&mut c.h_bar, &mut c.x),
-                (&mut c.h_zo[..], &mut c.h_zc[..]),
-                (&mut c.host_info, &mut c.info, &mut c.perturbers[..]),
-            )?;
+            let solve = Solve {
+                relaxed: &mut self.carved.relaxed,
+                diagonal: here.diagonal,
+                tolerance: g.tolerance,
+                start: self.carried.as_ref().map(|s| s.column(at)),
+                dynamic: None,
+            };
+            let state = State {
+                at,
+                k,
+                pq: out.coupling.is_some() && at == last && !g.uniform,
+                mult_ediff: self.mult_ediff,
+                dynamic: &mut self.dynamic,
+                spectrum: &self.spectrum,
+                edge: self.edge.as_mut(),
+                sigma: here.sigma,
+                h_bar: &mut self.carved.h_bar,
+                x: &mut self.carved.x,
+                z_o: &mut self.carved.h_zo[..],
+                z_c: &mut self.carved.h_zc[..],
+            };
+            let (lagrange, at_k) = (&mut self.carved.lagrange, reference.reborrow());
+            self.walked = qd::solve(out, lagrange, held, at_k, walk.reborrow(), solve, state)?;
             // Kept into the `Output` before the next solve takes the same ends.
             if at < last || out.coupling.is_some() {
-                let c = self.carved;
-                let ends = (c.h_zo, c.h_zc, self.end.take().expect("an end"));
-                let kept = keep((out, at), false, held, [&c.h_bar, &c.x], ends)?;
-                self.carved = Carved {
-                    h_zo: kept.0,
-                    h_zc: kept.1,
-                    ..c
-                };
-                self.end = Some(kept.2);
+                let end = self.end.take().expect("an end");
+                let ends = (self.carved.h_zo, self.carved.h_zc, end);
+                let adjoint = [&self.carved.h_bar, &self.carved.x];
+                let kept = keep((out, at), false, held, adjoint, ends)?;
+                (self.carved.h_zo, self.carved.h_zc, self.end) = (kept.0, kept.1, Some(kept.2));
             }
         }
         Ok(self)
