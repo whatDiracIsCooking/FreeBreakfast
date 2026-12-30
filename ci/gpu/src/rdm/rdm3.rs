@@ -140,7 +140,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::triangle_len;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, part, part_mut, split_at_mut,
 };
 
 use crate::launch::rdm as launch;
@@ -150,11 +150,13 @@ use crate::strings::DeviceStringSet;
 mod adjoint;
 mod counts;
 mod one_hop_adjoint;
+mod walk;
 
 pub use adjoint::{
     rdm3_adjoint, rdm3_adjoint_scratch_len, trans_rdm3_adjoint, trans_rdm3_f3_adjoint,
 };
 pub use counts::{Rdm3Counts, rdm3_counts, trans_rdm3_counts};
+use walk::{Lower, Sources, Tensors, TileRoom, Vectors, Walk};
 
 /// A CI vector's parity under the swap of its α and β strings, `c(I_β, I_α) = ±c(I_α, I_β)`,
 /// as the caller of [`rdm3`] and [`trans_rdm3`] declares it.
@@ -266,7 +268,9 @@ pub(super) fn sigma(folded: bool, parity: Parity) -> i32 {
 /// BLAS calls a string.
 fn folded_dm1(
     gpu: &GpuResources,
-    (n, m, sigma): (usize, usize, i32),
+    n: usize,
+    m: usize,
+    sigma: i32,
     phi: &impl DeviceSlice<f64>,
     ket: &impl DeviceSlice<f64>,
     dm1: &mut impl DeviceSliceMut<f64>,
@@ -317,7 +321,7 @@ fn folded_dm1(
 /// determinants of a vector declared `parity`, `columns` of them walked,
 /// from `scratch` doubles, at least [`rdm3_scratch_len`]`(n, n_det, 1,
 /// parity)`: at most every column, and within the BLAS's i32.
-fn rdm3_width(n: usize, (n_det, columns, parity): (usize, usize, Parity), scratch: usize) -> usize {
+fn rdm3_width(n: usize, n_det: usize, columns: usize, parity: Parity, scratch: usize) -> usize {
     ((scratch - rdm3_scratch_len(n, n_det, 0, parity)) / (3 * n * n + wedge_rows(n)))
         .min(columns)
         .min(i32::MAX as usize)
@@ -378,8 +382,7 @@ fn folded(parity: (Parity, Parity)) -> bool {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the two sets, the vector and its parity, the integrals, the three outputs and the \
-              scratch"
+    reason = "its callers are outside this file group"
 )]
 pub fn rdm3(
     gpu: &GpuResources,
@@ -391,14 +394,15 @@ pub fn rdm3(
     f3ac: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<usize> {
-    build(
-        gpu,
-        (alpha, beta),
-        ((vector, vector), (parity, parity)),
-        eri,
-        (None, dm3, f3ca, f3ac),
-        scratch,
-    )
+    let vectors = Vectors {
+        alpha,
+        beta,
+        bra: vector,
+        ket: vector,
+        parity: (parity, parity),
+    };
+    let mut tensors = Tensors { dm3, f3ca, f3ac };
+    build(gpu, &vectors, eri, None, &mut tensors, scratch)
 }
 
 /// `Unsupported` naming `what` when `alpha` carries a restricted space's
@@ -415,51 +419,31 @@ fn not_over_a_space(what: &str, alpha: &DeviceStringSet) -> Status {
     }
 }
 
-/// [`rdm3`] between the bra and the ket of `vectors`, declared `parity`:
-/// with the transition dm1 and dm2 of `outputs`' first, which then names a
-/// transition, the ket's Φ̃ and R and the bra's Φ and L2, dm1 and dm2 into
-/// the caller's and the ca order's fdm2 over dm3 as it stands; without, one
-/// vector's, the bra, dm1 and dm2 in the scratch.
-#[expect(
-    clippy::type_complexity,
-    reason = "the transition's dm1 and dm2 beside the three n⁶ outputs"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the regions of one layout change owner through the build, so its order is its correctness"
-)]
-fn build(
-    gpu: &GpuResources,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    ((bra, ket), parity): (
-        (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (Parity, Parity),
-    ),
-    eri: &impl DeviceSlice<f64>,
-    (pair, dm3, f3ca, f3ac): (
-        Option<(PartMut<'_, f64>, PartMut<'_, f64>)>,
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
-    scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<usize> {
-    let what = if pair.is_some() {
-        "trans_rdm3_f3"
-    } else {
-        "rdm3"
-    };
+/// [`build`]'s refusals of its inputs, named `what`: over a restricted
+/// space, a vector of another length than the determinants', and more
+/// orbitals than the one-hop kernels take.
+fn refuse(
+    what: &str,
+    transition: bool,
+    vectors: &Vectors<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+) -> Status {
+    let &Vectors {
+        alpha,
+        beta,
+        bra,
+        ket,
+        ..
+    } = vectors;
     not_over_a_space(what, alpha)?;
     let n = alpha.n_orbitals();
-    let (nn, n4, rows) = (n * n, n.pow(4), wedge_rows(n));
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
     let n_det = n_alpha * n_beta;
-    let vectors = if pair.is_some() {
+    let lens = if transition {
         [("bra", bra.len()), ("ket", ket.len())]
     } else {
         [("vector", bra.len()); 2]
     };
-    for (which, v) in vectors {
+    for (which, v) in lens {
         if v != n_det {
             return Err(Error::config(format!(
                 "{what}: the {which} holds {v} doubles, but {n_alpha} × {n_beta} determinants \
@@ -472,6 +456,40 @@ fn build(
             "{what}: {n} orbitals, past the one-hop kernels' {ONE_HOP_MAX_ORBITALS}"
         )));
     }
+    Ok(())
+}
+
+/// [`rdm3`] between the bra and the ket of `vectors`: with `lower`, which
+/// then names a transition, the ket's Φ̃ and R and the bra's Φ and L2, dm1
+/// and dm2 into the caller's and the ca order's fdm2 over dm3 as it stands;
+/// without, one vector's, the bra, dm1 and dm2 in the scratch.
+fn build(
+    gpu: &GpuResources,
+    vectors: &Vectors<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+    eri: &impl DeviceSlice<f64>,
+    lower: Option<Lower<'_>>,
+    tensors: &mut Tensors<
+        '_,
+        impl DeviceSliceMut<f64>,
+        impl DeviceSliceMut<f64>,
+        impl DeviceSliceMut<f64>,
+    >,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<usize> {
+    let &Vectors {
+        alpha,
+        beta,
+        bra,
+        ket,
+        parity,
+    } = vectors;
+    let transition = lower.is_some();
+    let what = if transition { "trans_rdm3_f3" } else { "rdm3" };
+    refuse(what, transition, vectors)?;
+    let n = alpha.n_orbitals();
+    let (nn, n4, rows) = (n * n, n.pow(4), wedge_rows(n));
+    let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
+    let n_det = n_alpha * n_beta;
     let folded = folds(alpha, beta, parity);
     let walks = if folded { parity.0 } else { Parity::None };
     let least = rdm3_scratch_len(n, n_det, 1, walks);
@@ -483,8 +501,7 @@ fn build(
         )));
     }
     let columns = walked(n_det, folded);
-    let sigma = sigma(folded, parity.0);
-    let width = rdm3_width(n, (n_det, columns, walks), scratch.len());
+    let width = rdm3_width(n, n_det, columns, walks, scratch.len());
     let (mut phi, mut rest) = split_at_mut(scratch, nn * columns);
     let (mut tilde, mut rest) = split_at_mut(&mut rest, nn * columns);
     let (mut index, mut rest) = split_at_mut(&mut rest, index_len(n));
@@ -494,112 +511,82 @@ fn build(
     let (mut fdm2, mut rest) = split_at_mut(&mut rest, n4);
     let (mut b, mut l2) = split_at_mut(&mut rest, 3 * nn * width);
     let (mut alpha_index, mut beta_index) = split_at_mut(&mut index, nn * n_alpha);
-    let transition = pair.is_some();
-    let (mut dm1, mut dm2) = match pair {
-        Some(dms) => dms,
-        None => (part_mut(&mut own_dm1, 0, nn), part_mut(&mut own_dm2, 0, n4)),
+    let mut lower = lower.unwrap_or_else(|| Lower {
+        dm1: part_mut(&mut own_dm1, 0, nn),
+        dm2: part_mut(&mut own_dm2, 0, n4),
+    });
+    let walk = Walk {
+        gpu,
+        all: launch::Span {
+            n,
+            alpha,
+            beta,
+            space: None,
+            begin: 0,
+            count: columns,
+        },
+        folded,
+        sigma: sigma(folded, parity.0),
     };
 
-    // Φ̃ is the ket's and Φ the bra's: a transition gathers the ket's Φ
-    // first, for Φ̃, and then the bra's over it.
-    launch::gather_phi(gpu, folded, n, (alpha, beta), None, ket, &mut phi)?;
-    // The consume's copy lives in Out's region until Φ̃ is written.
-    let mut consume = part_mut(&mut out, 0, n4);
-    launch::consume_eri(gpu, n, eri, &mut consume)?;
-    // Φ's rows fit the gathers' i32, and n² at most 2⁸. Φ̃ᵀ = consumeᵀ Φᵀ,
-    // column-major: Φ and Φ̃ are n² × columns and the consume n² × n²,
-    // consume[x a, p q] at (x a) n² + p q.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap,
-        reason = "gather_phi's contracts: n is at most 16, so the wedge is 32 896 rows, and the determinants fit an i32"
-    )]
-    let (nn32, rows32, d32) = (nn as i32, rows as i32, columns as i32);
-    gpu.gemm(
-        OP_T, OP_N, nn32, d32, nn32, 1.0, &consume, nn32, &phi, nn32, 0.0, &mut tilde, nn32,
-    )?;
-    if transition {
-        launch::gather_phi(gpu, folded, n, (alpha, beta), None, bra, &mut phi)?;
-    }
-    gpu.stream().zero(&mut out)?;
-    launch::pair_index(gpu, n, alpha, &mut alpha_index)?;
-    if !folded {
-        launch::pair_index(gpu, n, beta, &mut beta_index)?;
-    }
+    let over = transition.then_some(bra);
+    walk.intermediates(over, ket, eri, &mut phi, &mut tilde, &mut out)?;
+    walk.pair_indices(&mut alpha_index, &mut beta_index)?;
     let beta_index = if folded {
         part(&alpha_index, 0, nn * n_beta)
     } else {
         part(&beta_index, 0, nn * n_beta)
     };
-    let mut tiles = 0;
-    for begin in (0..columns).step_by(width) {
-        let count = width.min(columns - begin);
-        let mut bt = part_mut(&mut b, 0, count * 3 * nn);
-        let mut l2t = part_mut(&mut l2, 0, count * rows);
-        launch::gather_b(
-            gpu,
-            (sigma, true),
-            n,
-            (alpha, beta),
-            None,
-            (begin, count),
-            (ket, &tilde),
-            &mut bt,
-        )?;
-        launch::gather_l2(
-            gpu,
-            (sigma, true),
-            n,
-            (alpha, beta),
-            None,
-            (begin, count),
-            (&alpha_index, &beta_index),
-            &phi,
-            &mut l2t,
-        )?;
-        // count is at most i32::MAX, and 3 n² and P at most 768 and 32 896.
-        // Out[x, w] += Σ_K B[K, x] L2[K, w] over the wedge's rows w:
-        // column-major, Out is 3 n² × P, B 3 n² × count and L2 P × count.
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "gather_l2's contract on the columns' end"
-        )]
-        let c32 = count as i32;
-        gpu.gemm(
-            OP_N,
-            OP_T,
-            3 * nn32,
-            rows32,
-            c32,
-            1.0,
-            &bt,
-            3 * nn32,
-            &l2t,
-            rows32,
-            1.0,
-            &mut out,
-            3 * nn32,
-        )?;
-        tiles += 1;
-    }
-    // dm1 = Φᵀ c over every determinant, the bra's Φ and the ket, dm2
-    // traced from Out's dm3, then each tensor rebuilt from Out, its rows
-    // (pq) < (rs) through the commutator with the tensor of one excitation
-    // fewer.
-    if folded {
-        folded_dm1(gpu, (n, n_alpha, sigma), &phi, ket, &mut dm1)?;
-    } else {
-        gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, ket, 0.0, &mut dm1)?;
-    }
-    let electrons = alpha.n_electrons() + beta.n_electrons();
-    launch::traced_dm2(gpu, n, (electrons, 3), &out, &dm1, &mut dm2)?;
-    launch::rebuild(gpu, n, (3, 0), &out, &dm2, dm3)?;
-    launch::fdm2(gpu, (false, transition), n, eri, &*dm3, &mut fdm2)?;
-    launch::rebuild(gpu, n, (3, 1), &out, &fdm2, f3ca)?;
-    launch::fdm2(gpu, (true, transition), n, eri, &*dm3, &mut fdm2)?;
-    launch::rebuild(gpu, n, (3, 2), &out, &fdm2, f3ac)?;
+    let from = Sources {
+        ket,
+        tilde: &tilde,
+        phi: &phi,
+        index: launch::PairIndex {
+            alpha: &alpha_index,
+            beta: &beta_index,
+        },
+    };
+    let mut room = TileRoom {
+        width,
+        b: &mut b,
+        l2: &mut l2,
+    };
+    let tiles = walk.digest(true, None, &from, &mut room, &mut out)?;
+    walk.dm1(&phi, ket, &mut lower.dm1)?;
+    walk.rebuilt(transition, eri, &out, &mut lower, &mut fdm2, tensors)?;
     Ok(tiles)
+}
+
+/// [`trans_rdm3`]'s refusals of its inputs: a bra or a ket of another
+/// length than the determinants', the space's over a restricted one, and
+/// more orbitals than the one-hop kernels take.
+fn refuse_trans(
+    alpha: &DeviceStringSet,
+    beta: &DeviceStringSet,
+    bra: &impl DeviceSlice<f64>,
+    ket: &impl DeviceSlice<f64>,
+) -> Status {
+    let n = alpha.n_orbitals();
+    let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
+    let space = alpha.dimensions();
+    let [n_vec, _] = space.unwrap_or([n_alpha * n_beta; 2]);
+    for (what, v) in [("bra", bra.len()), ("ket", ket.len())] {
+        if v != n_vec {
+            let over = match space {
+                Some(_) => "the restricted space's".to_owned(),
+                None => format!("{n_alpha} × {n_beta}"),
+            };
+            return Err(Error::config(format!(
+                "trans_rdm3: the {what} holds {v} doubles, but {over} determinants are {n_vec}"
+            )));
+        }
+    }
+    if n > ONE_HOP_MAX_ORBITALS {
+        return Err(Error::unsupported(format!(
+            "trans_rdm3: {n} orbitals, past the one-hop kernels' {ONE_HOP_MAX_ORBITALS}"
+        )));
+    }
+    Ok(())
 }
 
 /// [`trans_rdm3`] with f3ca and f3ac, the transition 4-RDM contracted with the integrals
@@ -659,8 +646,7 @@ fn build(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the two sets, the vectors and their parities, the integrals, the five outputs and \
-              the scratch"
+    reason = "its callers are outside this file group"
 )]
 pub fn trans_rdm3_f3(
     gpu: &GpuResources,
@@ -677,19 +663,19 @@ pub fn trans_rdm3_f3(
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<usize> {
     let (n1, n2) = (dm1.len(), dm2.len());
-    build(
-        gpu,
-        (alpha, beta),
-        ((bra, ket), parity),
-        eri,
-        (
-            Some((part_mut(dm1, 0, n1), part_mut(dm2, 0, n2))),
-            dm3,
-            f3ca,
-            f3ac,
-        ),
-        scratch,
-    )
+    let vectors = Vectors {
+        alpha,
+        beta,
+        bra,
+        ket,
+        parity,
+    };
+    let lower = Lower {
+        dm1: part_mut(dm1, 0, n1),
+        dm2: part_mut(dm2, 0, n2),
+    };
+    let mut tensors = Tensors { dm3, f3ca, f3ac };
+    build(gpu, &vectors, eri, Some(lower), &mut tensors, scratch)
 }
 
 /// The transition dm1 into `dm1` (`n²`), dm2 into `dm2` (`n⁴`) and dm3 into `dm3` (`n⁶`),
@@ -743,10 +729,6 @@ pub fn trans_rdm3_f3(
         && eq!(dm3.len(), alpha.n_orbitals().pow(6)),
     "dm1, dm2 and dm3 are n², n⁴ and n⁶"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the regions of one layout, then dm1 to dm3 over the same Φ, a restricted space's arm in each"
-)]
 pub fn trans_rdm3(
     gpu: &GpuResources,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
@@ -766,25 +748,9 @@ pub fn trans_rdm3(
     // space the space's and the extended space's.
     let space = alpha.dimensions();
     let [n_vec, n_det] = space.unwrap_or([n_alpha * n_beta; 2]);
-    for (what, v) in [("bra", bra.len()), ("ket", ket.len())] {
-        if v != n_vec {
-            let over = match space {
-                Some(_) => "the restricted space's".to_owned(),
-                None => format!("{n_alpha} × {n_beta}"),
-            };
-            return Err(Error::config(format!(
-                "trans_rdm3: the {what} holds {v} doubles, but {over} determinants are {n_vec}"
-            )));
-        }
-    }
-    if n > ONE_HOP_MAX_ORBITALS {
-        return Err(Error::unsupported(format!(
-            "trans_rdm3: {n} orbitals, past the one-hop kernels' {ONE_HOP_MAX_ORBITALS}"
-        )));
-    }
+    refuse_trans(alpha, beta, bra, ket)?;
     let folded = space.is_none() && folds(alpha, beta, parity);
     let columns = walked(n_det, folded);
-    let sigma = sigma(folded, parity.0);
     let fixed = trans_fixed(n, n_det, folded);
     // Over a space Φ and R gather the extended space's rows from the
     // space's vectors, and L2 the extended space's rows from Φ.
@@ -806,63 +772,44 @@ pub fn trans_rdm3(
     let (mut out, mut rest) = split_at_mut(&mut rest, nn * rows);
     let (mut r, mut l2) = split_at_mut(&mut rest, nn * width);
     let (mut alpha_index, mut beta_index) = split_at_mut(&mut index, nn * n_alpha);
+    let walk = Walk {
+        gpu,
+        all: launch::Span {
+            n,
+            alpha,
+            beta,
+            space: from_vector,
+            begin: 0,
+            count: columns,
+        },
+        folded,
+        sigma: sigma(folded, parity.0),
+    };
 
     gpu.stream().zero(&mut out)?;
     launch::gather_phi(gpu, folded, n, (alpha, beta), from_vector, bra, &mut phi)?;
-    launch::pair_index(gpu, n, alpha, &mut alpha_index)?;
-    if !folded {
-        launch::pair_index(gpu, n, beta, &mut beta_index)?;
-    }
+    walk.pair_indices(&mut alpha_index, &mut beta_index)?;
     let beta_index = if folded {
         part(&alpha_index, 0, nn * n_beta)
     } else {
         part(&beta_index, 0, nn * n_beta)
     };
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap,
-        reason = "pair_index's contract: n is at most 16, so the wedge is 32 896 rows"
-    )]
-    let (nn32, rows32) = (nn as i32, rows as i32);
-    let mut tiles = 0;
-    for begin in (0..columns).step_by(width) {
-        let count = width.min(columns - begin);
-        let mut rt = part_mut(&mut r, 0, count * nn);
-        let mut l2t = part_mut(&mut l2, 0, count * rows);
-        // R alone: Φ stands in for the Φ̃ it does not read.
-        launch::gather_b(
-            gpu,
-            (sigma, false),
-            n,
-            (alpha, beta),
-            from_vector,
-            (begin, count),
-            (ket, &phi),
-            &mut rt,
-        )?;
-        launch::gather_l2(
-            gpu,
-            (sigma, true),
-            n,
-            (alpha, beta),
-            from_phi,
-            (begin, count),
-            (&alpha_index, &beta_index),
-            &phi,
-            &mut l2t,
-        )?;
-        // Out[tu, w] += Σ_K R[K, tu] L2[K, w], column-major as in rdm3.
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "gather_l2's contract on the columns' end"
-        )]
-        let c32 = count as i32;
-        gpu.gemm(
-            OP_N, OP_T, nn32, rows32, c32, 1.0, &rt, nn32, &l2t, rows32, 1.0, &mut out, nn32,
-        )?;
-        tiles += 1;
-    }
+    // R alone: Φ stands in for the Φ̃ it does not read.
+    let from = Sources {
+        ket,
+        tilde: &phi,
+        phi: &phi,
+        index: launch::PairIndex {
+            alpha: &alpha_index,
+            beta: &beta_index,
+        },
+    };
+    let mut room = TileRoom {
+        width,
+        b: &mut r,
+        l2: &mut l2,
+    };
+    let tiles = walk.digest(false, from_phi, &from, &mut room, &mut out)?;
     // dm1[pq] = Σ_K ⟨I|E_pq|K⟩ ket[K] over the bra's Φ, dm2 traced from
     // Out's dm3, and dm3 rebuilt from Out with dm2. Over a space Φ's rows
     // are the extended space's, so dm1 takes the bra's D over the space's
@@ -870,32 +817,20 @@ pub fn trans_rdm3(
     // one row's n² + P.
     if space.is_some() {
         gpu.stream().zero(dm1)?;
-        let chunk = (rest.len() / nn).min(n_vec);
-        let sets = (alpha, beta);
-        super::add_gamma(
-            gpu,
-            sets,
-            false,
-            (n_vec, chunk),
-            1.0,
-            (bra, ket),
-            &mut rest,
-            dm1,
-        )?;
-    } else if folded {
-        folded_dm1(gpu, (n, n_alpha, sigma), &phi, ket, dm1)?;
+        let at = super::Chunks {
+            alpha,
+            beta,
+            symmetric: false,
+            rows: n_vec,
+            chunk: (rest.len() / nn).min(n_vec),
+        };
+        super::add_gamma(gpu, &at, 1.0, bra, ket, &mut rest, dm1)?;
     } else {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "gather_phi's contract holds the determinants within an i32, and Space::new a dimension under 2³¹"
-        )]
-        let d32 = n_det as i32;
-        gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, ket, 0.0, dm1)?;
+        walk.dm1(&phi, ket, dm1)?;
     }
     let electrons = alpha.n_electrons() + beta.n_electrons();
-    launch::traced_dm2(gpu, n, (electrons, 1), &out, &*dm1, dm2)?;
-    launch::rebuild(gpu, n, (1, 0), &out, &*dm2, dm3)?;
+    launch::traced_dm2(gpu, n, electrons, 1, &out, &*dm1, dm2)?;
+    launch::rebuild(gpu, n, 1, 0, &out, &*dm2, dm3)?;
     Ok(tiles)
 }
 
@@ -1011,6 +946,14 @@ mod tests {
             let (nn, n_det) = (n * n, alpha.count() * beta.count());
             let rows = walked(n_det, folded);
             let (begin, width) = (3, rows - 5);
+            let tile = launch::Span {
+                n,
+                alpha: sets.0,
+                beta: sets.1,
+                space: None,
+                begin,
+                count: width,
+            };
             let mut state = Seeded::splitmix64(
                 4667 + (n * 100 + na * 10 + nb) as u64 + u64::from(parity.unsigned_abs()),
             );
@@ -1030,7 +973,7 @@ mod tests {
             launch::gather_phi(&gpu, folded, n, sets, None, &cd, &mut phi).unwrap();
             let mut c_bar = budget.device::<f64>(0, n_det);
             stream.zero(&mut c_bar).unwrap();
-            launch::gather_phi_adjoint(&gpu, folded, n, sets, &yd, &mut c_bar).unwrap();
+            launch::gather_phi_adjoint(&gpu, folded, n, sets.0, sets.1, &yd, &mut c_bar).unwrap();
             let fx = read(&budget, stream, &phi);
             let ft = read(&budget, stream, &c_bar);
             worst = worst.max(check(
@@ -1048,27 +991,16 @@ mod tests {
                 let y = state.uniform(len);
                 let yd = device(&budget, stream, &y);
                 let mut b = budget.device::<f64>(0, len);
-                launch::gather_b(
-                    &gpu,
-                    (parity, with_w),
-                    n,
-                    sets,
-                    None,
-                    (begin, width),
-                    (&cd, &td),
-                    &mut b,
-                )
-                .unwrap();
+                launch::gather_b(&gpu, parity, with_w, &tile, &cd, &td, &mut b).unwrap();
                 let mut c_bar = budget.device::<f64>(0, n_det);
                 let mut tilde_bar = budget.device::<f64>(0, rows * nn);
                 stream.zero(&mut c_bar).unwrap();
                 stream.zero(&mut tilde_bar).unwrap();
                 launch::gather_b_adjoint(
                     &gpu,
-                    (parity, with_w),
-                    n,
-                    sets,
-                    (begin, width),
+                    parity,
+                    with_w,
+                    &tile,
                     &yd,
                     &mut c_bar,
                     &mut tilde_bar,
@@ -1098,12 +1030,13 @@ mod tests {
                 let mut l2 = budget.device::<f64>(0, len);
                 launch::gather_l2(
                     &gpu,
-                    (parity, wedge),
-                    n,
-                    sets,
-                    None,
-                    (begin, width),
-                    (&ia, &beta_index),
+                    parity,
+                    wedge,
+                    &tile,
+                    &launch::PairIndex {
+                        alpha: &ia,
+                        beta: &beta_index,
+                    },
                     &pd,
                     &mut l2,
                 )
@@ -1112,11 +1045,13 @@ mod tests {
                 stream.zero(&mut phi_bar).unwrap();
                 launch::gather_l2_adjoint(
                     &gpu,
-                    (parity, wedge),
-                    n,
-                    sets,
-                    (begin, width),
-                    (&ia, &beta_index),
+                    parity,
+                    wedge,
+                    &tile,
+                    &launch::PairIndex {
+                        alpha: &ia,
+                        beta: &beta_index,
+                    },
                     &yd,
                     &mut phi_bar,
                 )
@@ -1182,6 +1117,14 @@ mod tests {
             let n_det = alpha.count() * beta.count();
             let columns = walked(n_det, folded);
             let (begin, width) = (3, columns - 5);
+            let tile = launch::Span {
+                n,
+                alpha: sets.0,
+                beta: sets.1,
+                space: None,
+                begin,
+                count: width,
+            };
             let mut state = Seeded::splitmix64(
                 4668 + (n * 100 + na * 10 + nb) as u64 + u64::from(parity.unsigned_abs()),
             );
@@ -1198,11 +1141,11 @@ mod tests {
                     device(&budget, stream, &x_bar),
                 );
                 let mut x = budget.device::<f64>(0, n6);
-                launch::rebuild(&gpu, n, (tensors, block), &od, &yd, &mut x).unwrap();
+                launch::rebuild(&gpu, n, tensors, block, &od, &yd, &mut x).unwrap();
                 let mut out_bar = budget.device::<f64>(0, tensors * nn * rows);
                 let mut y_bar = budget.device::<f64>(0, n4);
                 stream.zero(&mut out_bar).unwrap();
-                launch::rebuild_adjoint(&gpu, n, (tensors, block), &xd, &mut out_bar, &mut y_bar)
+                launch::rebuild_adjoint(&gpu, n, tensors, block, &xd, &mut out_bar, &mut y_bar)
                     .unwrap();
                 let fx = read(&budget, stream, &x);
                 let got = dot(&out, &read(&budget, stream, &out_bar))
@@ -1223,11 +1166,11 @@ mod tests {
                 device(&budget, stream, &dm2_bar),
             );
             let mut dm2 = budget.device::<f64>(0, n4);
-            launch::traced_dm2(&gpu, n, (electrons, 3), &od, &d1d, &mut dm2).unwrap();
+            launch::traced_dm2(&gpu, n, electrons, 3, &od, &d1d, &mut dm2).unwrap();
             let mut out_bar = budget.device::<f64>(0, 3 * nn * rows);
             let mut dm1_bar = budget.device::<f64>(0, nn);
             stream.zero(&mut out_bar).unwrap();
-            launch::traced_dm2_adjoint(&gpu, n, (electrons, 3), &d2d, &mut out_bar, &mut dm1_bar)
+            launch::traced_dm2_adjoint(&gpu, n, electrons, 3, &d2d, &mut out_bar, &mut dm1_bar)
                 .unwrap();
             let fx = read(&budget, stream, &dm2);
             let got = dot(&out, &read(&budget, stream, &out_bar))
@@ -1273,17 +1216,7 @@ mod tests {
             );
             let mut r = budget.device::<f64>(0, width * nn);
             let mut l2 = budget.device::<f64>(0, width * rows);
-            launch::gather_r_l2(
-                &gpu,
-                folded,
-                n,
-                sets,
-                (begin, width),
-                (&bd, &kd),
-                &mut r,
-                &mut l2,
-            )
-            .unwrap();
+            launch::gather_r_l2(&gpu, folded, &tile, &bd, &kd, &mut r, &mut l2).unwrap();
             let mut ket_y = budget.device::<f64>(0, n_det);
             let mut bra_y = budget.device::<f64>(0, n_det);
             stream.zero(&mut ket_y).unwrap();
@@ -1291,10 +1224,9 @@ mod tests {
             launch::gather_adjoint(
                 &gpu,
                 folded,
-                n,
-                sets,
-                (begin, width),
-                (&rbd, &lbd),
+                &tile,
+                &rbd,
+                &lbd,
                 &mut ket_y,
                 Some(&mut bra_y),
             )

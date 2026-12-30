@@ -104,8 +104,8 @@ pub(super) fn one_hop_adjoint<'y>(
     // rows of Out's bar and its fdm2's bar, the fdm2s onto dm3's whole bar,
     // dm3's rebuild onto Out's and dm2's, and dm2's trace onto Out's and
     // dm1's, which goes onto the vectors through dm1 = ⟨bra|E_pq|ket⟩.
-    launch::rebuild_adjoint(gpu, n, (3, 1), &ca_bar, &mut out_bar, &mut fdm2_ca_bar)?;
-    launch::rebuild_adjoint(gpu, n, (3, 2), &ac_bar, &mut out_bar, &mut fdm2_ac_bar)?;
+    launch::rebuild_adjoint(gpu, n, 3, 1, &ca_bar, &mut out_bar, &mut fdm2_ca_bar)?;
+    launch::rebuild_adjoint(gpu, n, 3, 2, &ac_bar, &mut out_bar, &mut fdm2_ac_bar)?;
     if transition {
         // The kernel takes the ac order beside a zero ca bar, the consume's
         // bar's region, which Φ̃'s transpose overwrites. The transition's ca
@@ -119,7 +119,8 @@ pub(super) fn one_hop_adjoint<'y>(
             gpu,
             n,
             eri,
-            (&consume_bar, &fdm2_ac_bar),
+            &consume_bar,
+            &fdm2_ac_bar,
             dm3_bar,
             &mut dm3_whole_bar,
         )?;
@@ -144,13 +145,14 @@ pub(super) fn one_hop_adjoint<'y>(
             gpu,
             n,
             eri,
-            (&fdm2_ca_bar, &fdm2_ac_bar),
+            &fdm2_ca_bar,
+            &fdm2_ac_bar,
             dm3_bar,
             &mut dm3_whole_bar,
         )?;
     }
-    launch::rebuild_adjoint(gpu, n, (3, 0), &dm3_whole_bar, &mut out_bar, &mut dm2_bar)?;
-    launch::traced_dm2_adjoint(gpu, n, (electrons, 3), &dm2_bar, &mut out_bar, &mut dm1_bar)?;
+    launch::rebuild_adjoint(gpu, n, 3, 0, &dm3_whole_bar, &mut out_bar, &mut dm2_bar)?;
+    launch::traced_dm2_adjoint(gpu, n, electrons, 3, &dm2_bar, &mut out_bar, &mut dm1_bar)?;
     // dm1's bar is Σ dm1̄[pq] E_pq ket on the bra and, transposed,
     // Σ dm1̄[pq] E_qp bra on the ket.
     match bra_bar.as_mut() {
@@ -195,25 +197,24 @@ pub(super) fn one_hop_adjoint<'y>(
         let mut l2t = part_mut(&mut l2, 0, count * rows);
         let mut b_bar_t = part_mut(&mut b_bar, 0, count * 3 * nn);
         let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * rows);
-        let tile = (begin, count);
-        launch::gather_b(
-            gpu,
-            (sigma, true),
+        let tile = launch::Span {
             n,
-            (alpha, beta),
-            None,
-            tile,
-            (ket, &tilde),
-            &mut bt,
-        )?;
+            alpha,
+            beta,
+            space: None,
+            begin,
+            count,
+        };
+        launch::gather_b(gpu, sigma, true, &tile, ket, &tilde, &mut bt)?;
         launch::gather_l2(
             gpu,
-            (sigma, true),
-            n,
-            (alpha, beta),
-            None,
-            tile,
-            (&alpha_index, &beta_index),
+            sigma,
+            true,
+            &tile,
+            &launch::PairIndex {
+                alpha: &alpha_index,
+                beta: &beta_index,
+            },
             &phi,
             &mut l2t,
         )?;
@@ -274,23 +275,16 @@ pub(super) fn one_hop_adjoint<'y>(
             &mut l2_bar_t,
             rows32,
         )?;
-        launch::gather_b_adjoint(
-            gpu,
-            (sigma, true),
-            n,
-            (alpha, beta),
-            tile,
-            &b_bar_t,
-            ket_bar,
-            &mut tilde_bar,
-        )?;
+        launch::gather_b_adjoint(gpu, sigma, true, &tile, &b_bar_t, ket_bar, &mut tilde_bar)?;
         launch::gather_l2_adjoint(
             gpu,
-            (sigma, true),
-            n,
-            (alpha, beta),
-            tile,
-            (&alpha_index, &beta_index),
+            sigma,
+            true,
+            &tile,
+            &launch::PairIndex {
+                alpha: &alpha_index,
+                beta: &beta_index,
+            },
             &l2_bar_t,
             &mut phi_bar,
         )?;
@@ -303,7 +297,7 @@ pub(super) fn one_hop_adjoint<'y>(
     // last tile has read.
     let ket_phi = match bra_bar.as_mut() {
         Some(bra_bar) => {
-            launch::gather_phi_adjoint(gpu, folded, n, (alpha, beta), &phi_bar, &mut **bra_bar)?;
+            launch::gather_phi_adjoint(gpu, folded, n, alpha, beta, &phi_bar, &mut **bra_bar)?;
             launch::gather_phi(gpu, folded, n, (alpha, beta), None, ket, &mut tilde)?;
             &tilde
         }
@@ -339,7 +333,7 @@ pub(super) fn one_hop_adjoint<'y>(
         &mut consume_bar,
         nn32,
     )?;
-    launch::gather_phi_adjoint(gpu, folded, n, (alpha, beta), &phi_bar, ket_bar)?;
+    launch::gather_phi_adjoint(gpu, folded, n, alpha, beta, &phi_bar, ket_bar)?;
     if folded {
         launch::mirror(gpu, sigma, n_alpha, ket_bar)?;
         if let Some(bra_bar) = bra_bar.as_mut() {
@@ -351,12 +345,12 @@ pub(super) fn one_hop_adjoint<'y>(
     // the ket, dm2 traced, dm3 rebuilt.
     if resum {
         if folded {
-            folded_dm1(gpu, (n, n_alpha, sigma), &phi, ket, &mut dm1_bar)?;
+            folded_dm1(gpu, n, n_alpha, sigma, &phi, ket, &mut dm1_bar)?;
         } else {
             gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, ket, 0.0, &mut dm1_bar)?;
         }
-        launch::traced_dm2(gpu, n, (electrons, 1), &packed, &dm1_bar, &mut dm2_bar)?;
-        launch::rebuild(gpu, n, (1, 0), &packed, &dm2_bar, &mut out_bar)?;
+        launch::traced_dm2(gpu, n, electrons, 1, &packed, &dm1_bar, &mut dm2_bar)?;
+        launch::rebuild(gpu, n, 1, 0, &packed, &dm2_bar, &mut out_bar)?;
     }
     let dm3 = built
         .as_ref()
@@ -374,7 +368,8 @@ pub(super) fn one_hop_adjoint<'y>(
             gpu,
             n,
             &dm3,
-            (&dm2_bar, &fdm2_ac_bar),
+            &dm2_bar,
+            &fdm2_ac_bar,
             &consume_bar,
             &mut consume,
         )?;
@@ -401,7 +396,8 @@ pub(super) fn one_hop_adjoint<'y>(
             gpu,
             n,
             &dm3,
-            (&fdm2_ca_bar, &fdm2_ac_bar),
+            &fdm2_ca_bar,
+            &fdm2_ac_bar,
             &consume_bar,
             eri_bar,
         )?;

@@ -511,8 +511,8 @@ fn two_hop_adjoint<'y>(
         stream.zero(&mut **bra_bar)?;
     }
     let electrons = alpha.n_electrons() + beta.n_electrons();
-    launch::rebuild_adjoint(gpu, n, (1, 0), dm3_bar, &mut out_bar, &mut dm2_bar)?;
-    launch::traced_dm2_adjoint(gpu, n, (electrons, 1), &dm2_bar, &mut out_bar, &mut dm1_bar)?;
+    launch::rebuild_adjoint(gpu, n, 1, 0, dm3_bar, &mut out_bar, &mut dm2_bar)?;
+    launch::traced_dm2_adjoint(gpu, n, electrons, 1, &dm2_bar, &mut out_bar, &mut dm1_bar)?;
     // dm1[pq] = ⟨bra|E_pq|ket⟩: its bar is Σ dm1̄[pq] E_pq ket on the bra
     // and, transposed, Σ dm1̄[pq] E_qp bra on the ket.
     match bra_bar.as_mut() {
@@ -529,16 +529,15 @@ fn two_hop_adjoint<'y>(
         let mut l2t = part_mut(&mut l2, 0, count * rows);
         let mut r_bar_t = part_mut(&mut r_bar, 0, count * nn);
         let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * rows);
-        launch::gather_r_l2(
-            gpu,
-            folded,
+        let tile = launch::Span {
             n,
-            (alpha, beta),
-            (begin, count),
-            (bra, ket),
-            &mut rt,
-            &mut l2t,
-        )?;
+            alpha,
+            beta,
+            space: None,
+            begin,
+            count,
+        };
+        launch::gather_r_l2(gpu, folded, &tile, bra, ket, &mut rt, &mut l2t)?;
         digest_adjoint(
             gpu,
             n,
@@ -551,10 +550,9 @@ fn two_hop_adjoint<'y>(
         launch::gather_adjoint(
             gpu,
             folded,
-            n,
-            (alpha, beta),
-            (begin, count),
-            (&r_bar_t, &l2_bar_t),
+            &tile,
+            &r_bar_t,
+            &l2_bar_t,
             ket_bar,
             bra_bar.as_deref_mut(),
         )?;

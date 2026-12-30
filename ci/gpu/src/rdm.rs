@@ -152,40 +152,55 @@ fn over(alpha: &DeviceStringSet, rows: usize) -> Option<(usize, usize)> {
     alpha.dimensions().map(|_| (rows, 0))
 }
 
-/// `γ += w Dᵀ x` a chunk of `chunk` rows at a time in `d`, D of `c`
-/// gathered over the vector's own `rows`, the space's over a restricted
-/// one: γ's half of the module's, which reads D on the space's rows alone.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the two sets, the rows, the two vectors, D's room and gamma"
-)]
+/// The rows γ's D is gathered over, and the chunk of them one gather takes.
+#[derive(Clone, Copy)]
+struct Chunks<'a> {
+    /// The α strings' set, which carries a restricted space's tables.
+    alpha: &'a DeviceStringSet<'a>,
+    /// The β strings' set.
+    beta: &'a DeviceStringSet<'a>,
+    /// Whether the vectors are packed, [`Layout::Symmetric`]'s.
+    symmetric: bool,
+    /// The vector's own rows, the space's over a restricted one.
+    rows: usize,
+    /// The rows of D a gather writes at most.
+    chunk: usize,
+}
+
+/// `γ += w Dᵀ x` a chunk of `at`'s rows at a time in `d`, D of `c`
+/// gathered over the vector's own rows: γ's half of the module's, which
+/// reads D on the space's rows alone.
 fn add_gamma(
     gpu: &GpuResources,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    symmetric: bool,
-    (rows, chunk): (usize, usize),
+    at: &Chunks<'_>,
     w: f64,
-    (c, x): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    c: &impl DeviceSlice<f64>,
+    x: &impl DeviceSlice<f64>,
     d: &mut impl DeviceSliceMut<f64>,
     gamma: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Chunks {
+        alpha,
+        beta,
+        symmetric,
+        rows,
+        chunk,
+    } = *at;
     let n = alpha.n_orbitals();
     let nn = n * n;
     for begin in (0..rows).step_by(chunk) {
         let count = chunk.min(rows - begin);
         let mut dc = part_mut(d, 0, count * nn);
         gpu.stream().zero(&mut dc)?;
-        let sets = (alpha, beta);
-        launch::gather_pairs(
-            gpu,
+        let span = launch::Span {
             n,
-            sets,
-            symmetric,
-            over(alpha, 0),
-            (begin, count),
-            c,
-            &mut dc,
-        )?;
+            alpha,
+            beta,
+            space: over(alpha, 0),
+            begin,
+            count,
+        };
+        launch::gather_pairs(gpu, symmetric, &span, c, &mut dc)?;
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_possible_wrap,
@@ -272,7 +287,7 @@ pub fn scratch_len(n: usize, rows: usize) -> usize {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the two sets, the vectors and their weights, the two outputs and the scratch"
+    reason = "its callers are outside this file group"
 )]
 pub fn rdm12(
     gpu: &GpuResources,
@@ -303,16 +318,15 @@ pub fn rdm12(
             let count = chunk.min(extended - begin);
             let mut dc = part_mut(&mut d, 0, count * nn);
             gpu.stream().zero(&mut dc)?;
-            launch::gather_pairs(
-                gpu,
+            let span = launch::Span {
                 n,
-                (alpha, beta),
-                symmetric,
-                over(alpha, 1),
-                (begin, count),
-                &c,
-                &mut dc,
-            )?;
+                alpha,
+                beta,
+                space: over(alpha, 1),
+                begin,
+                count,
+            };
+            launch::gather_pairs(gpu, symmetric, &span, &c, &mut dc)?;
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_possible_wrap,
@@ -335,8 +349,14 @@ pub fn rdm12(
             }
         }
         if extended != rows {
-            let sets = (alpha, beta);
-            add_gamma(gpu, sets, false, (rows, chunk), w, (&c, &c), &mut d, gamma)?;
+            let at = Chunks {
+                alpha,
+                beta,
+                symmetric: false,
+                rows,
+                chunk,
+            };
+            add_gamma(gpu, &at, w, &c, &c, &mut d, gamma)?;
         }
     }
     launch::assemble(gpu, n, &m, &*gamma, gamma2)
@@ -391,17 +411,14 @@ pub fn trans_rdm1(
     let rows = spans(symmetric, alpha, beta)[0];
     let chunk = chunk(alpha.n_orbitals(), rows, 1);
     gpu.stream().zero(gamma)?;
-    let shape = (rows, chunk);
-    add_gamma(
-        gpu,
-        (alpha, beta),
+    let at = Chunks {
+        alpha,
+        beta,
         symmetric,
-        shape,
-        1.0,
-        (bra, ket),
-        scratch,
-        gamma,
-    )
+        rows,
+        chunk,
+    };
+    add_gamma(gpu, &at, 1.0, bra, ket, scratch, gamma)
 }
 
 /// The symmetrized transition RDMs of `bra` and `ket` in `layout`, into
@@ -450,7 +467,7 @@ pub fn trans_rdm1(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the two sets, the two vectors, the two outputs and the scratch"
+    reason = "its callers are outside this file group"
 )]
 pub fn trans_rdm12(
     gpu: &GpuResources,
@@ -477,11 +494,18 @@ pub fn trans_rdm12(
         let count = chunk.min(extended - begin);
         let mut db = part_mut(&mut d_bra, 0, count * nn);
         let mut dk = part_mut(&mut d_ket, 0, count * nn);
-        let (rows_at, sets, space) = ((begin, count), (alpha, beta), over(alpha, 1));
+        let span = launch::Span {
+            n,
+            alpha,
+            beta,
+            space: over(alpha, 1),
+            begin,
+            count,
+        };
         gpu.stream().zero(&mut db)?;
-        launch::gather_pairs(gpu, n, sets, symmetric, space, rows_at, bra, &mut db)?;
+        launch::gather_pairs(gpu, symmetric, &span, bra, &mut db)?;
         gpu.stream().zero(&mut dk)?;
-        launch::gather_pairs(gpu, n, sets, symmetric, space, rows_at, ket, &mut dk)?;
+        launch::gather_pairs(gpu, symmetric, &span, ket, &mut dk)?;
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_possible_wrap,
@@ -499,9 +523,15 @@ pub fn trans_rdm12(
         }
     }
     if extended != rows {
-        let (sets, shape) = ((alpha, beta), (rows, chunk));
-        add_gamma(gpu, sets, false, shape, 0.5, (bra, ket), &mut d_bra, gamma)?;
-        add_gamma(gpu, sets, false, shape, 0.5, (ket, bra), &mut d_bra, gamma)?;
+        let at = Chunks {
+            alpha,
+            beta,
+            symmetric: false,
+            rows,
+            chunk,
+        };
+        add_gamma(gpu, &at, 0.5, bra, ket, &mut d_bra, gamma)?;
+        add_gamma(gpu, &at, 0.5, ket, bra, &mut d_bra, gamma)?;
     }
     launch::assemble(gpu, n, &m, &*gamma, gamma2)
 }

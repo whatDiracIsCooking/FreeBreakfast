@@ -67,7 +67,7 @@ pub struct Rdm3Counts {
 pub fn rdm3_counts(n: usize, n_det: usize, scratch: usize, parity: Parity) -> Rdm3Counts {
     let per_det = 3 * n * n + wedge_rows(n);
     let columns = walked(n_det, parity != Parity::None);
-    let tiles = columns.div_ceil(rdm3_width(n, (n_det, columns, parity), scratch));
+    let tiles = columns.div_ceil(rdm3_width(n, n_det, columns, parity, scratch));
     let bytes = |per_det: usize| (per_det * columns * size_of::<f64>()) as u64;
     Rdm3Counts {
         tiles,

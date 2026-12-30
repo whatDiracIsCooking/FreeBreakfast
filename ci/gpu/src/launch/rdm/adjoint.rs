@@ -8,7 +8,10 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
 };
 
-use super::{MAX_ORBITALS, ONE_HOP_MAX_ORBITALS, l2_rows, per, rows, string_count, wedge_rows};
+use super::{
+    MAX_ORBITALS, ONE_HOP_MAX_ORBITALS, PairIndex, Span, l2_rows, per, rows, string_count,
+    wedge_rows,
+};
 use crate::strings::DeviceStringSet;
 use crate::{
     fb_ci_rdm3_dm1_adjoint, fb_ci_rdm3_eri_adjoint, fb_ci_rdm3_fdm2_adjoint,
@@ -40,7 +43,8 @@ pub(crate) fn fdm2_adjoint(
     gpu: &GpuResources,
     n: usize,
     eri: &impl DeviceSlice<f64>,
-    (fdm2_ca_bar, fdm2_ac_bar): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    fdm2_ca_bar: &impl DeviceSlice<f64>,
+    fdm2_ac_bar: &impl DeviceSlice<f64>,
     dm3_bar: &impl DeviceSlice<f64>,
     dm3_total_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
@@ -90,7 +94,8 @@ pub(crate) fn eri_adjoint(
     gpu: &GpuResources,
     n: usize,
     dm3: &impl DeviceSlice<f64>,
-    (fdm2_ca_bar, fdm2_ac_bar): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    fdm2_ca_bar: &impl DeviceSlice<f64>,
+    fdm2_ac_bar: &impl DeviceSlice<f64>,
     consume_bar: &impl DeviceSlice<f64>,
     eri_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
@@ -119,10 +124,10 @@ pub(crate) fn eri_adjoint(
     launch_status("fb_ci_rdm3_eri_adjoint", launch)
 }
 
-/// [`gather_r_l2`] transposed: from `r_bar`, `n² × width`, and `l2_bar`,
-/// [`wedge_rows`]` × width`, the bars on the R and L2 of determinants
-/// `[begin, begin + width)` in its layout, `r_bar` added into `r_y` and
-/// `l2_bar` into `l2_y`, or into `r_y` too when `l2_y` is `None`
+/// [`gather_r_l2`] transposed: from `r_bar`, `n² × count`, and `l2_bar`,
+/// [`wedge_rows`]` × count`, the bars on the R and L2 of `span`'s
+/// determinants `[begin, begin + count)` in its layout, `r_bar` added into
+/// `r_y` and `l2_bar` into `l2_y`, or into `r_y` too when `l2_y` is `None`
 /// (`fb_ci_rdm3_gather_adjoint`). One vector's bar is `r_y` alone; between
 /// two vectors `r_y` is the ket's and `l2_y` the bra's. `folded` as
 /// [`gather_r_l2`]'s, each off-diagonal column's adds scaled by √2: the
@@ -134,32 +139,39 @@ pub(crate) fn eri_adjoint(
 /// The launch's failure, or its refusal (determinants or triangle elements
 /// past the vectors', a fold over two sets of different counts); a fault
 /// inside the kernel surfaces at the next sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(le!(1, span.n) && le!(span.n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    fits_i32!(begin.checked_add(width)),
+    fits_i32!(span.begin.checked_add(span.count)),
     "the determinants' end fits a 32-bit index"
 )]
 #[requires(
-    le!(rows(false, alpha, beta), r_y.len())
-        && le!(rows(false, alpha, beta), l2_y.as_ref().map_or(usize::MAX, |y| y.len())),
+    le!(rows(false, span.alpha, span.beta), r_y.len())
+        && le!(rows(false, span.alpha, span.beta), l2_y.as_ref().map_or(usize::MAX, |y| y.len())),
     "r_y and l2_y, when given, hold the vector"
 )]
 #[requires(
-    le!(width * n * n, r_bar.len()) && le!(width * wedge_rows(n), l2_bar.len()),
+    le!(span.count * span.n * span.n, r_bar.len()) && le!(span.count * wedge_rows(span.n), l2_bar.len()),
     "r_bar and l2_bar hold the tile's bars"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[debug_requires(span.space.is_none(), "the transposes are not over a restricted space")]
 #[track_caller]
 pub(crate) fn gather_adjoint<Y: DeviceSliceMut<f64>>(
     gpu: &GpuResources,
     folded: bool,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    (begin, width): (usize, usize),
-    (r_bar, l2_bar): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    span: &Span<'_>,
+    r_bar: &impl DeviceSlice<f64>,
+    l2_bar: &impl DeviceSlice<f64>,
     r_y: &mut Y,
     l2_y: Option<&mut Y>,
 ) -> Status {
+    let Span {
+        n,
+        alpha,
+        beta,
+        space: _,
+        begin,
+        count: width,
+    } = *span;
     let _current = ScopedDevice::new(gpu.physical());
     let r_y = write_address(r_y);
     let l2_y = l2_y.map_or(r_y, |y| write_address(y));
@@ -258,7 +270,8 @@ pub(crate) fn gather_phi_adjoint(
     gpu: &GpuResources,
     folded: bool,
     n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    alpha: &DeviceStringSet,
+    beta: &DeviceStringSet,
     phi_bar: &impl DeviceSlice<f64>,
     c_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
@@ -295,7 +308,7 @@ pub(crate) fn gather_phi_adjoint(
     launch_status("fb_ci_rdm3_gather_phi_adjoint", launch)
 }
 
-/// [`gather_b`] transposed over columns `[begin, begin + width)`: `b_bar`,
+/// [`gather_b`] transposed over `span`'s columns `[begin, begin + count)`: `b_bar`,
 /// the bar on the tile's B in its layout, R's part added onto `c_bar`, the
 /// full-layout vector's, and with `with_w` the W parts onto `phi_tilde_bar`,
 /// Φ̃'s bar in its layout, by fp64 atomics (`fb_ci_rdm3_gather_b_adjoint`).
@@ -306,34 +319,41 @@ pub(crate) fn gather_phi_adjoint(
 /// over two sets of different counts); a fault inside the kernel surfaces
 /// at the next sync.
 #[requires(
-    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    le!(1, span.n) && le!(span.n, ONE_HOP_MAX_ORBITALS),
     "one to 16 orbitals"
 )]
 #[requires(
-    fits_i32!(begin.checked_add(width)),
+    fits_i32!(span.begin.checked_add(span.count)),
     "the columns' end fits a 32-bit index"
 )]
-#[requires(le!(rows(false, alpha, beta), c_bar.len()), "c_bar holds the vector")]
+#[requires(le!(rows(false, span.alpha, span.beta), c_bar.len()), "c_bar holds the vector")]
 #[requires(
-    le!(rows(parity != 0, alpha, beta) * n * n, phi_tilde_bar.len()),
+    le!(rows(parity != 0, span.alpha, span.beta) * span.n * span.n, phi_tilde_bar.len()),
     "phi_tilde_bar holds Φ̃'s bar"
 )]
 #[requires(
-    le!(width * n * n * if with_w { 3 } else { 1 }, b_bar.len()),
+    le!(span.count * span.n * span.n * if with_w { 3 } else { 1 }, b_bar.len()),
     "b_bar holds the tile's bar"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[debug_requires(span.space.is_none(), "the transposes are not over a restricted space")]
 #[track_caller]
 pub(crate) fn gather_b_adjoint(
     gpu: &GpuResources,
-    (parity, with_w): (i32, bool),
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    (begin, width): (usize, usize),
+    parity: i32,
+    with_w: bool,
+    span: &Span<'_>,
     b_bar: &impl DeviceSlice<f64>,
     c_bar: &mut impl DeviceSliceMut<f64>,
     phi_tilde_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Span {
+        n,
+        alpha,
+        beta,
+        space: _,
+        begin,
+        count: width,
+    } = *span;
     let _current = ScopedDevice::new(gpu.physical());
     let c_bar = write_address(c_bar);
     let phi_tilde_bar = write_address(phi_tilde_bar);
@@ -373,7 +393,7 @@ pub(crate) fn gather_b_adjoint(
     launch_status("fb_ci_rdm3_gather_b_adjoint", launch)
 }
 
-/// [`gather_l2`] transposed over columns `[begin, begin + width)`:
+/// [`gather_l2`] transposed over `span`'s columns `[begin, begin + count)`:
 /// `l2_bar`, the bar on the tile's L2 in its layout, added onto `phi_bar`,
 /// Φ's bar in its layout, by fp64 atomics (`fb_ci_rdm3_gather_l2_adjoint`).
 /// Enqueue-only.
@@ -383,38 +403,45 @@ pub(crate) fn gather_b_adjoint(
 /// over two sets of different counts); a fault inside the kernel surfaces
 /// at the next sync.
 #[requires(
-    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    le!(1, span.n) && le!(span.n, ONE_HOP_MAX_ORBITALS),
     "one to 16 orbitals"
 )]
 #[requires(
-    fits_i32!(begin.checked_add(width)),
+    fits_i32!(span.begin.checked_add(span.count)),
     "the columns' end fits a 32-bit index"
 )]
 #[requires(
-    le!(alpha.strings().len() * n * n, index.0.len())
-        && le!(beta.strings().len() * n * n, index.1.len()),
+    le!(span.alpha.strings().len() * span.n * span.n, index.alpha.len())
+        && le!(span.beta.strings().len() * span.n * span.n, index.beta.len()),
     "the indices hold the sets'"
 )]
 #[requires(
-    le!(rows(parity != 0, alpha, beta) * n * n, phi_bar.len()),
+    le!(rows(parity != 0, span.alpha, span.beta) * span.n * span.n, phi_bar.len()),
     "phi_bar holds Φ's bar"
 )]
 #[requires(
-    le!(width * l2_rows(n, wedge), l2_bar.len()),
+    le!(span.count * l2_rows(span.n, wedge), l2_bar.len()),
     "l2_bar holds the tile's bar"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[debug_requires(span.space.is_none(), "the transposes are not over a restricted space")]
 #[track_caller]
 pub(crate) fn gather_l2_adjoint(
     gpu: &GpuResources,
-    (parity, wedge): (i32, bool),
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    (begin, width): (usize, usize),
-    index: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    parity: i32,
+    wedge: bool,
+    span: &Span<'_>,
+    index: &PairIndex<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
     l2_bar: &impl DeviceSlice<f64>,
     phi_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Span {
+        n,
+        alpha,
+        beta,
+        space: _,
+        begin,
+        count: width,
+    } = *span;
     let _current = ScopedDevice::new(gpu.physical());
     let phi_bar = write_address(phi_bar);
     #[expect(
@@ -436,8 +463,8 @@ pub(crate) fn gather_l2_adjoint(
             n,
             string_count(alpha),
             string_count(beta),
-            index.0.as_ptr(),
-            index.1.as_ptr(),
+            index.alpha.as_ptr(),
+            index.beta.as_ptr(),
             begin,
             width,
             l2_bar.as_ptr(),
@@ -473,7 +500,8 @@ pub(crate) fn gather_l2_adjoint(
 pub(crate) fn rebuild_adjoint(
     gpu: &GpuResources,
     n: usize,
-    (tensors, block): (usize, usize),
+    tensors: usize,
+    block: usize,
     x_bar: &impl DeviceSlice<f64>,
     out_bar: &mut impl DeviceSliceMut<f64>,
     y_bar: &mut impl DeviceSliceMut<f64>,
@@ -530,7 +558,8 @@ pub(crate) fn rebuild_adjoint(
 pub(crate) fn traced_dm2_adjoint(
     gpu: &GpuResources,
     n: usize,
-    (electrons, tensors): (usize, usize),
+    electrons: usize,
+    tensors: usize,
     dm2_bar: &impl DeviceSlice<f64>,
     out_bar: &mut impl DeviceSliceMut<f64>,
     dm1_bar: &mut impl DeviceSliceMut<f64>,
