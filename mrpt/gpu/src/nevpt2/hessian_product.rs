@@ -1,13 +1,14 @@
-//! The tangent of the functional E(h, B, c)'s adjoint at a point along
-//! directions of its integrals, forward over the reverse pass
-//! (`docs/nevpt2_hessian.md`, "The Hessian-vector product"): the core of
-//! the port of `cpp-final:src/nevpt2/gradient/hessian_product.cpp`'s
-//! `hessian_product` and `bars_tangent` (its README, "The SC
-//! Hessian-vector product in (h, B, c)"). [`adjoint_tangent`] takes the
-//! class walk backwards and its second order as two closures, so SC's walk
-//! and PC's feed the one body: [`sc_hessian_product`] and
-//! [`pc_hessian_product`] (its README's "The PC Hessian-vector product in
-//! (h, B, c)").
+//! Computes the tangent of the functional E(h, B, c)'s adjoint at a point
+//! along directions of its integrals, forward over the reverse pass
+//! (`docs/nevpt2_hessian.md`, "The Hessian-vector product").
+//!
+//! It is the core of the port of
+//! `cpp-final:src/nevpt2/gradient/hessian_product.cpp`'s `hessian_product`
+//! and `bars_tangent` (its README, "The SC Hessian-vector product in (h,
+//! B, c)"). [`adjoint_tangent`] takes the class walk backwards and its
+//! second order as two closures, so SC's walk and PC's feed the one body:
+//! [`sc_hessian_product`] and [`pc_hessian_product`] (its README's "The PC
+//! Hessian-vector product in (h, B, c)").
 //!
 //! # Forward over reverse
 //!
@@ -439,10 +440,11 @@ impl Functional {
     }
 }
 
-/// The tangent of [`sc_adjoint`]'s h̄, Λ and y along each direction
+/// Builds the tangent of [`sc_adjoint`]'s h̄, Λ and y along each direction
 /// (ḣ, Ḃ, ċ) at the point `(h_mo, b_mo, vector)` (the module's "Forward
-/// over reverse"), the class walk backwards and its second order passed in
-/// as `walks`.
+/// over reverse").
+///
+/// The class walk backwards and its second order are passed in as `walks`.
 ///
 /// The point and the directions are as [`builders_tangent`] takes them:
 /// direction k's ḣ at `h_dot + k n_mo²`, Ḃ at `b_dot + k n_aux n_mo²` in
@@ -1211,11 +1213,14 @@ fn qd_held_len(s: &Shape, roots: usize, n_det: usize) -> usize {
     2 * roots * roots.saturating_sub(1) * transition_len(s.a) + spares_len(s, n_det)
 }
 
-/// The `(device, pinned)` doubles of scratch [`qd_adjoint_tangent`] takes
-/// over `roots` roots of `n_det` determinants each, `walks` the more of
-/// the QD walk backwards' and of its second order's: a held head (each
-/// ordered pair's transition bars, Ē's and a direction's Ė, held whole,
-/// and [`Functional::adjoint_tangent_scratch`]'s spares) and the more of
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`qd_adjoint_tangent`] takes over `roots` roots of `n_det` determinants
+/// each.
+///
+/// `walks` is the more of the QD walk backwards' and of its second
+/// order's. They are a held head (each ordered pair's transition bars, Ē's
+/// and a direction's Ė, held whole, and
+/// [`Functional::adjoint_tangent_scratch`]'s spares) and the more of
 /// [`Functional::tangent_scratch`]'s and [`qd_adjoint::adjoint_scratch`]'s
 /// at the walks', which take the rest in turn; pinned, the more of theirs.
 ///
@@ -1252,10 +1257,12 @@ pub fn qd_adjoint_tangent_scratch(
     ))
 }
 
-/// The tangent of [`qd_adjoint()`]'s h̄, Λ and every root's ȳ, E\[W\]'s
-/// adjoint at `weights`, along each direction (ḣ, Ḃ, {ċ_r}) at the point
-/// `(h_mo, b_mo, vectors)` (the module's "The QD body"), the QD walk
-/// backwards and its second order passed in as `walks`.
+/// Builds the tangent of [`qd_adjoint()`]'s h̄, Λ and every root's ȳ along
+/// each direction (ḣ, Ḃ, {ċ_r}) at the point `(h_mo, b_mo, vectors)` (the
+/// module's "The QD body").
+///
+/// They are E\[W\]'s adjoint at `weights`. The QD walk backwards and its
+/// second order are passed in as `walks`.
 ///
 /// The roots are stacked as [`qd_adjoint()`] takes them, root r at
 /// `r n_det`. Direction k's ḣ is at `h_dot + k n_mo²`, its Ḃ at
@@ -1690,16 +1697,19 @@ fn add_onto(
     fb_recipes::axpy(gpu, 1.0, from, &mut part_mut(onto, 0, from.len()))
 }
 
-/// The tangent of [`qd_adjoint::uniform_pair_fold`] (the module's "The QD
-/// body", the uniform pairs) at its point, `vectors` (c_I, c_J) of the
-/// swap `parity`, `eri`, `delta` and (I, J)'s transition `dm3`, and the
-/// bars `bars` (I, J)'s dm3, f3ca and f3ac then (J, I)'s, along
-/// `vectors_dot`, `eri`'s and `dm3`'s tangents `dot` and the bars'
-/// tangents `bars_dot`, laid as the fold takes them: ẏ_I, ẏ_J and (tu|vw)'s
-/// bar's tangent added onto `onto`. `bars` is read; `bars_dot`'s (I, J)
-/// three and (J, I)'s dm3 bar are consumed, as the fold consumes its bars.
-/// `scratch` holds `5 n_act⁶` doubles beyond
-/// [`qd_adjoint::uniform_pair_fold_scratch`]'s. Enqueue-only.
+/// Adds the tangent of [`qd_adjoint::uniform_pair_fold`] (the module's
+/// "The QD body", the uniform pairs), ẏ_I, ẏ_J and the tangent of
+/// (tu|vw)'s bar, onto `onto`.
+///
+/// It is taken at its point, `vectors` (c_I, c_J) of the swap `parity`,
+/// `eri`, `delta` and (I, J)'s transition `dm3`, and the bars `bars` (I,
+/// J)'s dm3, f3ca and f3ac then (J, I)'s, along `vectors_dot`, `eri`'s and
+/// `dm3`'s tangents `dot` and the bars' tangents `bars_dot`, laid as the
+/// fold takes them: ẏ_I, ẏ_J and (tu|vw)'s bar's tangent added onto
+/// `onto`. `bars` is read; `bars_dot`'s (I, J) three and (J, I)'s dm3 bar
+/// are consumed, as the fold consumes its bars. `scratch` holds `5 n_act⁶`
+/// doubles beyond [`qd_adjoint::uniform_pair_fold_scratch`]'s.
+/// Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for `scratch` under its
@@ -2278,16 +2288,18 @@ fn uniform_pair_runs<'r, 'x>(
 /// [`qd_uniform_adjoint_tangent`]'s name in its errors.
 const UNIFORM_WHO: &str = "nevpt2::qd_uniform_adjoint_tangent";
 
-/// The `(device, pinned)` doubles of scratch [`qd_uniform_adjoint_tangent`]
-/// takes over `roots` roots of `n_det` determinants each, `walks` the
-/// more of the uniform walk backwards' and of its second order's: a held
-/// head (every ordered pair's f3s at the point, the uniform pair bars of
-/// Ē and of a direction's Ė, the pairs' share of ȳ and the integrals'
-/// bar they collect, and [`Functional::adjoint_tangent_scratch`]'s spares)
-/// and the most of [`Functional::tangent_scratch`]'s, of
-/// [`qd_adjoint::adjoint_scratch`]'s at the walks' with the pairs' f3s and
-/// fold beside them, and of [`uniform_pair_fold_tangent`]'s; pinned, the
-/// more of theirs.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`qd_uniform_adjoint_tangent`] takes over `roots` roots of `n_det`
+/// determinants each.
+///
+/// `walks` is the more of the uniform walk backwards' and of its second
+/// order's. They are a held head (every ordered pair's f3s at the point,
+/// the uniform pair bars of Ē and of a direction's Ė, the pairs' share of
+/// ȳ and the integrals' bar they collect, and
+/// [`Functional::adjoint_tangent_scratch`]'s spares) and the most of
+/// [`Functional::tangent_scratch`]'s, of [`qd_adjoint::adjoint_scratch`]'s
+/// at the walks' with the pairs' f3s and fold beside them, and of
+/// [`uniform_pair_fold_tangent`]'s; pinned, the more of theirs.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -2328,13 +2340,14 @@ pub fn qd_uniform_adjoint_tangent_scratch(
     ))
 }
 
-/// [`qd_adjoint_tangent`] under the uniform perturber space (the module's
-/// "The QD body", the uniform pairs): the tangent of
-/// [`qd_adjoint::qd_adjoint_uniform_streamed`]'s h̄, Λ and every root's ȳ,
-/// E\[W\]'s adjoint at `weights` over the uniform pairs, along each
-/// direction at the point, its arguments, layouts and result
-/// [`qd_adjoint_tangent`]'s but the walks', `value` and `tangents` holding
-/// [`qd_uniform_outputs_len`] doubles a set.
+/// Runs [`qd_adjoint_tangent`] under the uniform perturber space (the
+/// module's "The QD body", the uniform pairs).
+///
+/// It is the tangent of [`qd_adjoint::qd_adjoint_uniform_streamed`]'s h̄,
+/// Λ and every root's ȳ, E\[W\]'s adjoint at `weights` over the uniform
+/// pairs, along each direction at the point, its arguments, layouts and
+/// result [`qd_adjoint_tangent`]'s but the walks', `value` and `tangents`
+/// holding [`qd_uniform_outputs_len`] doubles a set.
 ///
 /// First [`qd_adjoint()`] runs, its walk every ordered pair's f3s by
 /// [`qd_adjoint::uniform_f3s`] and then `walks.0` over the n × n
@@ -3082,10 +3095,12 @@ fn qd_roots_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(p_dot)
 }
 
-/// The `(device, host end, host work)` doubles [`phi_tangent`] takes at
-/// `f`'s shape over the sigma `sigma` lays out: a held head (the shifted B
-/// and c, Λ^Φ and y^c there, h̄^Φ and 𝒲 dropped, a dot) beside
-/// [`zc::adjoint_scratch`]'s at one root, and its host end and work.
+/// Returns the `(device, host end, host work)` doubles [`phi_tangent`]
+/// takes at `f`'s shape over the sigma `sigma` lays out.
+///
+/// They are a held head (the shifted B and c, Λ^Φ and y^c there, h̄^Φ and
+/// 𝒲 dropped, a dot) beside [`zc::adjoint_scratch`]'s at one root, and its
+/// host end and work.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
@@ -3117,15 +3132,17 @@ fn phi_held(f: &Functional, n_det: usize) -> usize {
     2 * q * m * m + 2 * n_det + m * m + a * a + 1
 }
 
-/// Φ's share of the product (the module's "Φ's share"): along each
-/// direction (Ḃ, u), stacked as [`adjoint_tangent`] takes them (Ḃ at
-/// `k n_aux n_mo²`, u at `k n_det`, raw), the tangent of [`zc::adjoint`]'s
-/// Λ^Φ and y^c at the point `(h_mo, b_mo, vector)` and the fixed
-/// multipliers `z`, one root of weight 1, added onto direction k's Λ̇ and
-/// ẏ in `product`; h̄^Φ = z does not move, and Φ reads no ḣ. Four
-/// [`zc::adjoint`] calls a direction, none where Ḃ and u are both zero.
-/// Everything is on gpu0, enqueued on `gpu`'s stream with three reads a
-/// direction; `scratch`, the host end and `work` hold
+/// Adds Φ's share of the product onto `product` (the module's "Φ's
+/// share").
+///
+/// It is taken along each direction (Ḃ, u), stacked as [`adjoint_tangent`]
+/// takes them (Ḃ at `k n_aux n_mo²`, u at `k n_det`, raw), the tangent of
+/// [`zc::adjoint`]'s Λ^Φ and y^c at the point `(h_mo, b_mo, vector)` and
+/// the fixed multipliers `z`, one root of weight 1, added onto direction
+/// k's Λ̇ and ẏ in `product`; h̄^Φ = z does not move, and Φ reads no ḣ.
+/// Four [`zc::adjoint`] calls a direction, none where Ḃ and u are both
+/// zero. Everything is on gpu0, enqueued on `gpu`'s stream with three
+/// reads a direction; `scratch`, the host end and `work` hold
 /// [`phi_tangent_scratch`]'s.
 ///
 /// # Errors
@@ -3186,10 +3203,11 @@ pub fn phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     .map(drop)
 }
 
-/// The `(device, host end, host work)` doubles [`qd_phi_tangent`] takes
-/// over `roots` roots of the sigma `sigma` lays out: [`phi_tangent`]'s
-/// held head over every root's determinants beside
-/// [`zc::adjoint_scratch`]'s at the roots.
+/// Returns the `(device, host end, host work)` doubles [`qd_phi_tangent`]
+/// takes over `roots` roots of the sigma `sigma` lays out.
+///
+/// They are [`phi_tangent`]'s held head over every root's determinants
+/// beside [`zc::adjoint_scratch`]'s at the roots.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
@@ -3216,12 +3234,14 @@ pub fn qd_phi_tangent_scratch(
     (phi_held(f, roots * n_det) + device, host, work)
 }
 
-/// Φ^SA's share of the QD product (the module's "The QD product"):
-/// [`phi_tangent`] at `weights` over the roots `vector`, each root's
+/// Adds Φ^SA's share of the QD product onto `product` (the module's "The
+/// QD product").
+///
+/// It is [`phi_tangent`] at `weights` over the roots `vector`, each root's
 /// `n_det` side by side, each direction's u every root's (`k n n_det`,
 /// raw) and its third entry the weights' tangent ẇ (`k n`), the line's
-/// weights w + t ẇ, or `None` at fixed weights, added onto direction k's Λ̇
-/// and ẏ in `product`; returns each direction's 𝒲̇ (`k n_act²`,
+/// weights w + t ẇ, or `None` at fixed weights, added onto direction k's
+/// Λ̇ and ẏ in `product`; returns each direction's 𝒲̇ (`k n_act²`,
 /// [`zc::adjoint`]'s layout), the stencil over 𝒲, quadratic in B and so
 /// exact. `scratch`, the host end and `work` hold
 /// [`qd_phi_tangent_scratch`]'s.
@@ -3392,14 +3412,17 @@ pub fn qd_phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(w_dot_act)
 }
 
-/// The orbital source term's tangent in the MO basis (the module's "X and
-/// A"): along each direction (ḣ, Ḃ), stacked as [`adjoint_tangent`] takes
-/// them, with the adjoint `(h_bar, lambda)` at the point and its tangent
-/// `(h_bar_dot, lambda_dot)` stacked the same way (E_corr's and Φ's summed,
-/// symmetric, in [`sc_adjoint`]'s layouts), direction k's Ẋ and Ȧ written
-/// at `k n_mo²` of `x_dot` and `a_dot`, each `n_mo²` column-major, X_xy at
-/// `x + n_mo y`, as [`super::adjoint::orbital_source`] lays X and A out.
-/// Four gemms, a copy and a permute a direction, on `gpu`'s stream.
+/// Writes the orbital source term's tangent in the MO basis into `source`
+/// (the module's "X and A").
+///
+/// It is taken along each direction (ḣ, Ḃ), stacked as [`adjoint_tangent`]
+/// takes them, with the adjoint `(h_bar, lambda)` at the point and its
+/// tangent `(h_bar_dot, lambda_dot)` stacked the same way (E_corr's and
+/// Φ's summed, symmetric, in [`sc_adjoint`]'s layouts), direction k's Ẋ
+/// and Ȧ written at `k n_mo²` of `x_dot` and `a_dot`, each `n_mo²`
+/// column-major, X_xy at `x + n_mo y`, as
+/// [`super::adjoint::orbital_source`] lays X and A out. Four gemms, a copy
+/// and a permute a direction, on `gpu`'s stream.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for an extent past the
@@ -3515,17 +3538,19 @@ pub struct ScHessianProduct {
     pub reports: Vec<EmptyReport>,
 }
 
-/// The `(device, pinned, host work)` doubles of scratch
+/// Returns the `(device, pinned, host work)` doubles of scratch
 /// [`sc_hessian_product`] takes at `f`'s shape over `count` sets, the
-/// sigma `sigma` lays out and the walk's `batch`, a direction one set and
-/// a partnered direction two (its partner's tangent beside its own): the
-/// held head (the builders' value twice, Ē and one direction's Ė, the base
-/// adjoint, 𝒲 and a dot, and a set's tangent and projected u each) beside
-/// the more of [`Functional::adjoint_tangent_scratch`]'s at SC's walks and
-/// [`phi_tangent_scratch`]'s, which take the rest in turn; the host end the
-/// more of theirs; and the host work [`zc::adjoint`]'s. A smaller scratch
-/// is taken in chunks of directions (the module's "Batched from the
-/// budget"), at least one direction's.
+/// sigma `sigma` lays out and the walk's `batch`.
+///
+/// A direction one set and a partnered direction two (its partner's
+/// tangent beside its own): the held head (the builders' value twice, Ē
+/// and one direction's Ė, the base adjoint, 𝒲 and a dot, and a set's
+/// tangent and projected u each) beside the more of
+/// [`Functional::adjoint_tangent_scratch`]'s at SC's walks and
+/// [`phi_tangent_scratch`]'s, which take the rest in turn; the host end
+/// the more of theirs; and the host work [`zc::adjoint`]'s. A smaller
+/// scratch is taken in chunks of directions (the module's "Batched from
+/// the budget"), at least one direction's.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
@@ -3590,10 +3615,12 @@ fn product_set(f: &Functional, n_det: usize) -> usize {
     f.outputs_len() + n_det
 }
 
-/// SC-NEVPT2's Hessian-vector product of E_corr + Φ in (h, B, c) at the
-/// point `(h_mo, b_mo, vector)` and the fixed multipliers `z` (the
-/// module's "The product on the sphere"), one root of weight 1,
-/// all-electron, the class walks SC's at `batch`.
+/// Returns SC-NEVPT2's Hessian-vector product of E_corr + Φ in (h, B, c)
+/// at the point `(h_mo, b_mo, vector)` and the fixed multipliers `z` (the
+/// module's "The product on the sphere").
+///
+/// It is for one root of weight 1, all-electron, the class walks SC's at
+/// `batch`.
 ///
 /// `vector` is the unit root over `strings` in the sigma's full layout,
 /// `sigma` the caller's over the same strings (its integrals are left
@@ -4084,17 +4111,18 @@ pub struct QdScHessianProduct {
 /// [`qd_sc_hessian_product`]'s name in its errors.
 const QD_SC_WHO: &str = "nevpt2::qd_sc_hessian_product";
 
-/// The `(device, pinned, host work)` doubles of scratch
+/// Returns the `(device, pinned, host work)` doubles of scratch
 /// [`qd_sc_hessian_product`] takes at `f`'s shape over `roots` roots,
-/// `count` sets, the sigma `sigma` lays out and the walk's `batch`, a
-/// direction one set and a partnered direction two: the held head (the QD
-/// builders' value twice, Ē and one direction's Ė, the base adjoint, the
-/// moved ẏ, 𝒲 and the roots' overlaps, and a set's tangent and generator
-/// u each) beside the more of [`qd_adjoint_tangent_scratch`]'s at SC's pair
-/// walks (the transition dm3 bars held whole, n(n − 1) n_act⁶ twice among
-/// them) and Φ^SA's at the roots, which take the rest in turn; the host end
-/// the more of theirs; and the host work [`zc::adjoint`]'s at the roots. A
-/// smaller scratch is taken in chunks of directions, as
+/// `count` sets, the sigma `sigma` lays out and the walk's `batch`.
+///
+/// A direction one set and a partnered direction two: the held head (the
+/// QD builders' value twice, Ē and one direction's Ė, the base adjoint,
+/// the moved ẏ, 𝒲 and the roots' overlaps, and a set's tangent and
+/// generator u each) beside the more of [`qd_adjoint_tangent_scratch`]'s
+/// at SC's pair walks (the transition dm3 bars held whole, n(n − 1) n_act⁶
+/// twice among them) and Φ^SA's at the roots, which take the rest in turn;
+/// the host end the more of theirs; and the host work [`zc::adjoint`]'s at
+/// the roots. A smaller scratch is taken in chunks of directions, as
 /// [`sc_hessian_product`]'s, at least one direction's.
 ///
 /// ```
@@ -4172,11 +4200,13 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
     qd_outputs_len(f, roots) + roots * n_det
 }
 
-/// SC-QD-NEVPT2's Hessian-vector product of E\[W\] + Φ^SA in
-/// (h, B, {c_r}) and, with a weight slot, in the weights, at the point
-/// `(h_mo, b_mo, vectors)` and the weights `weights`, any symmetric `w` and
-/// the fixed multipliers `z`
-/// (the module's "The QD product"), all-electron, the pair walks SC's at
+/// Returns SC-QD-NEVPT2's Hessian-vector product of E\[W\] + Φ^SA in (h,
+/// B, {c_r}) and, with a weight slot, in the weights (the module's "The QD
+/// product").
+///
+/// It is taken at the point `(h_mo, b_mo, vectors)` and the weights
+/// `weights`, any symmetric `w` and the fixed multipliers `z` (the
+/// module's "The QD product"), all-electron, the pair walks SC's at
 /// `batch`.
 ///
 /// `vectors` are the roots over `strings` in the sigma's full layout,
@@ -4983,16 +5013,17 @@ fn qd_pc_product_work(
     Ok((td.max(phi_held(f, roots * n_det) + zc.0), tp.max(zc.1)))
 }
 
-/// The `(device, pinned, host work)` doubles of scratch
+/// Returns the `(device, pinned, host work)` doubles of scratch
 /// [`qd_pc_hessian_product`] takes at `f`'s shape over `roots` roots,
-/// `count` sets, the sigma `sigma` lays out, the walk's `batch` and
-/// `lwork` syevd's work at every order up to the largest basis: a
+/// `count` sets, the sigma `sigma` lays out and the walk's `batch`.
+///
+/// `lwork` is syevd's work at every order up to the largest basis: a
 /// direction one set and a partnered one two, as
 /// [`qd_sc_hessian_product_scratch`]'s; the held head that one's, every
 /// root's base walks' S, K and S₁ and its bras' transition metrics beside
-/// it (one store of them, ket after ket), and the more of [`qd_adjoint_tangent_scratch`]'s at PC's pair
-/// walks and lifts and Φ^SA's. The caller adds one `i32` on the device and
-/// one pinned.
+/// it (one store of them, ket after ket), and the more of
+/// [`qd_adjoint_tangent_scratch`]'s at PC's pair walks and lifts and
+/// Φ^SA's. The caller adds one `i32` on the device and one pinned.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
@@ -5273,11 +5304,13 @@ where
     Ok((elements, bases))
 }
 
-/// PC-QD-NEVPT2's Hessian-vector product of E\[W\] + Φ^SA in
-/// (h, B, {c_r}) and, with a weight slot, in the weights (the module's
-/// "PC-QD"; the port of `cpp-final:src/nevpt2/gradient/hessian_product.cpp`'s
-/// `qd_pc_hessian_product`): [`qd_sc_hessian_product`] with PC's pair
-/// walks in SC's places, every pair at the conditioning floor `floor`
+/// Returns PC-QD-NEVPT2's Hessian-vector product of E\[W\] + Φ^SA in (h,
+/// B, {c_r}) and, with a weight slot, in the weights (the module's
+/// "PC-QD").
+///
+/// It is the port of `cpp-final:src/nevpt2/gradient/hessian_product.cpp`'s
+/// `qd_pc_hessian_product`: [`qd_sc_hessian_product`] with PC's pair walks
+/// in SC's places, every pair at the conditioning floor `floor`
 /// (`[hessian] pc_floor`), `lwork` as [`qd_pc_hessian_product_scratch`]
 /// takes it.
 ///
@@ -5681,13 +5714,15 @@ fn qd_uniform_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
     qd_uniform_outputs_len(f, roots) + roots * n_det
 }
 
-/// The `(device, pinned, host work)` doubles of scratch
+/// Returns the `(device, pinned, host work)` doubles of scratch
 /// [`qd_pc_uniform_hessian_product`] takes at `f`'s shape over `roots`
-/// roots, `count` directions, the sigma `sigma` lays out, the walk's
-/// `batch` and `lwork` syevd's work at every order up to the stacks': the
+/// roots and `count` directions.
+///
+/// It takes them at the sigma `sigma` lays out, the walk's `batch` and
+/// `lwork`, syevd's work at every order up to the stacks'. They are the
 /// held head (the uniform builders' value, Ē and one direction's Ė, the
-/// base adjoint, the moved ẏ, 𝒲 and the roots' overlaps, and a
-/// direction's tangent and generator u each) beside the more of
+/// base adjoint, the moved ẏ, 𝒲 and the roots' overlaps, and a direction's
+/// tangent and generator u each) beside the more of
 /// [`qd_uniform_adjoint_tangent_scratch`]'s at the uniform walks and lifts
 /// and Φ^SA's at the roots; the host end the more of theirs, `n_act⁴` at
 /// least; and the host work [`zc::adjoint`]'s at the roots. The caller
@@ -5735,16 +5770,18 @@ pub fn qd_pc_uniform_hessian_product_scratch(
     ))
 }
 
-/// The slabs, in doubles, of the [`HeldPool`]
+/// Returns the slabs, in doubles, of the [`HeldPool`]
 /// [`qd_pc_uniform_hessian_product`] holds its base walks' reports on and
-/// lends its hvp's from, over `counts` at `roots` roots (the module's
-/// "Uniform PC-QD"): [`pc_effective_hamiltonian_uniform_hvp_pool`]'s, then
-/// every class with a solve and a tuple its base walk's seven, at `m` kept
-/// modes of the stack's `roots · d`, charged at `m = roots · d`: U, V, M and
-/// M_Δ `(roots d)²` each, its rows, y and ȳ, `roots · shares · tuples ·
-/// roots d` each, and Δ `tuples`. A step's `mem_budget` makes each
-/// through its `Budget`; the base walks are held across the call and
-/// every slab is back by its return.
+/// lends its hvp's from (the module's "Uniform PC-QD").
+///
+/// They are over `counts` at `roots` roots:
+/// [`pc_effective_hamiltonian_uniform_hvp_pool`]'s, then every class with
+/// a solve and a tuple its base walk's seven, at `m` kept modes of the
+/// stack's `roots · d`, charged at `m = roots · d`: U, V, M and M_Δ
+/// `(roots d)²` each, its rows, y and ȳ, `roots · shares · tuples · roots
+/// d` each, and Δ `tuples`. A step's `mem_budget` makes each through its
+/// `Budget`; the base walks are held across the call and every slab is
+/// back by its return.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian_product::qd_pc_uniform_hessian_product_pool;
@@ -5988,13 +6025,14 @@ fn uniform_through_h<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     put(gpu, host, &mut first.h2e, bar.into_iter())
 }
 
-/// Uniform PC-QD-NEVPT2's Hessian-vector product of E\[W\] + Φ^SA in
-/// (h, B, {c_r}) and, with a weight slot, in the weights (the module's
-/// "Uniform PC-QD"): [`qd_pc_hessian_product`] over
-/// [`qd_uniform_adjoint_tangent`], the uniform walk in the pair walk's
-/// place, every pair at the conditioning floor `floor` (`[hessian]
-/// pc_floor`), `lwork` as [`qd_pc_uniform_hessian_product_scratch`] takes
-/// it.
+/// Returns uniform PC-QD-NEVPT2's Hessian-vector product of E\[W\] + Φ^SA
+/// in (h, B, {c_r}) and, with a weight slot, in the weights (the module's
+/// "Uniform PC-QD").
+///
+/// It is [`qd_pc_hessian_product`] over [`qd_uniform_adjoint_tangent`],
+/// the uniform walk in the pair walk's place, every pair at the
+/// conditioning floor `floor` (`[hessian] pc_floor`), `lwork` as
+/// [`qd_pc_uniform_hessian_product_scratch`] takes it.
 ///
 /// Its arguments are [`qd_pc_hessian_product`]'s but the partners, which it
 /// takes none of, and the product, its layout and ṗ the same. It returns
@@ -6474,17 +6512,19 @@ fn pc_product_work(
     Ok((td.max(phi_held(f, n_det) + zc.0), tp.max(zc.1)))
 }
 
-/// The `(device, pinned, host work)` doubles of scratch
+/// Returns the `(device, pinned, host work)` doubles of scratch
 /// [`pc_hessian_product`] takes at `f`'s shape over `count` directions,
-/// the sigma `sigma` lays out, the walk's `batch` and `lwork` syevd's work
-/// at every order up to the largest basis (as `pc_adjoint`'s
-/// `class_energies_adjoint_scratch` takes it): [`sc_hessian_product_scratch`]'s
-/// held head with no partners, the base walks' S, K and S₁ beside it (one
-/// store of them, every class with a solve), and the more of
-/// [`Functional::adjoint_tangent_scratch`]'s at PC's walks and
-/// [`phi_tangent_scratch`]'s. A smaller scratch is taken in chunks of
-/// directions (the module's "Batched from the budget"), at least one
-/// direction's. The caller adds one `i32` on the device and one pinned.
+/// the sigma `sigma` lays out and the walk's `batch`.
+///
+/// `lwork` is syevd's work at every order up to the largest basis (as
+/// `pc_adjoint`'s `class_energies_adjoint_scratch` takes it). They are
+/// [`sc_hessian_product_scratch`]'s held head with no partners, the base
+/// walks' S, K and S₁ beside it (one store of them, every class with a
+/// solve), and the more of [`Functional::adjoint_tangent_scratch`]'s at
+/// PC's walks and [`phi_tangent_scratch`]'s. A smaller scratch is taken in
+/// chunks of directions (the module's "Batched from the budget"), at least
+/// one direction's. The caller adds one `i32` on the device and one
+/// pinned.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
@@ -6522,12 +6562,14 @@ pub fn pc_hessian_product_scratch(
     ))
 }
 
-/// The slabs, in doubles, of the [`HeldPool`] [`qd_sc_hessian_product`]
-/// lends its rows from over `counts` at `roots`: its pair walks',
-/// [`sc_effective_hamiltonian_hvp_pool`]'s, then one for the base
-/// adjoint's perturbers, [`sc_effective_hamiltonian_adjoint_seeds_host`]'s
-/// at one seed, which the walks take in turn. A step's `mem_budget` makes
-/// each through its `Budget`; every call hands them back by its return.
+/// Returns the slabs, in doubles, of the [`HeldPool`]
+/// [`qd_sc_hessian_product`] lends its rows from over `counts` at `roots`.
+///
+/// They are its pair walks', [`sc_effective_hamiltonian_hvp_pool`]'s, then
+/// one for the base adjoint's perturbers,
+/// [`sc_effective_hamiltonian_adjoint_seeds_host`]'s at one seed, which
+/// the walks take in turn. A step's `mem_budget` makes each through its
+/// `Budget`; every call hands them back by its return.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_pool;
@@ -6549,19 +6591,21 @@ pub fn qd_sc_hessian_product_pool(counts: &Counts, roots: usize) -> impl Iterato
         .filter(|&len| len > 0)
 }
 
-/// The slabs, in doubles, of the [`HeldPool`] [`pc_hessian_product`]
-/// (`roots` 1) or [`qd_pc_hessian_product`] (`roots` its roots) holds its
-/// base walks' reports on over `counts` (the module's "PC"): every root's
-/// every class with a solve four, U, V, M and M_Δ, each that class's `d²`
-/// (U is `d × m` and M and M_Δ `m × m`, at `m ≤ d` kept modes), and its
-/// rows, y and ȳ `shares · tuples · d` each, the bras' y and ȳ
-/// `(roots − 1) · tuples · d` each (none at one root) and Δ `tuples`; then one for
-/// the rows a class's product carries from one fixed walk to the next
-/// (`docs/nevpt2_hessian.md`, "What it holds"), the largest class's
-/// `(shares + bras) · tuples · d + tuples` at `roots − 1` bras, the
-/// classes' products running one at a time. A step's `mem_budget` makes
-/// each through its `Budget`; every call hands them back by its return,
-/// so one pool serves the calls in turn.
+/// Returns the slabs, in doubles, of the [`HeldPool`]
+/// [`pc_hessian_product`] (`roots` 1) or [`qd_pc_hessian_product`]
+/// (`roots` its roots) holds its base walks' reports on (the module's
+/// "PC").
+///
+/// Over `counts` they are every root's every class with a solve four, U,
+/// V, M and M_Δ, each that class's `d²` (U is `d × m` and M and M_Δ `m ×
+/// m`, at `m ≤ d` kept modes), and its rows, y and ȳ `shares · tuples · d`
+/// each, the bras' y and ȳ `(roots − 1) · tuples · d` each (none at one
+/// root) and Δ `tuples`; then one for the rows a class's product carries
+/// from one fixed walk to the next (`docs/nevpt2_hessian.md`, "What it
+/// holds"), the largest class's `(shares + bras) · tuples · d + tuples` at
+/// `roots − 1` bras, the classes' products running one at a time. A step's
+/// `mem_budget` makes each through its `Budget`; every call hands them
+/// back by its return, so one pool serves the calls in turn.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian_product::pc_hessian_product_pool;
@@ -6616,11 +6660,13 @@ struct PcWalks<'s, I> {
     host_info: &'s mut Option<I>,
 }
 
-/// PC-NEVPT2's Hessian-vector product of E_corr + Φ in (h, B, c) at the
-/// point `(h_mo, b_mo, vector)` and the fixed multipliers `z` (the
-/// module's "PC"), one root of weight 1, all-electron, the class walks
-/// PC's at `batch` and the conditioning floor `floor` (`[hessian]
-/// pc_floor`), `lwork` as [`pc_hessian_product_scratch`] takes it.
+/// Returns PC-NEVPT2's Hessian-vector product of E_corr + Φ in (h, B, c)
+/// at the point `(h_mo, b_mo, vector)` and the fixed multipliers `z` (the
+/// module's "PC").
+///
+/// It is for one root of weight 1, all-electron, the class walks PC's at
+/// `batch` and the conditioning floor `floor` (`[hessian] pc_floor`),
+/// `lwork` as [`pc_hessian_product_scratch`] takes it.
 ///
 /// It is [`sc_hessian_product`] with PC's walks in SC's places and no
 /// partners: `vector`, `sigma`, the directions and `product` are as there,

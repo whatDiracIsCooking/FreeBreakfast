@@ -28,10 +28,6 @@
 //! `fb-steps` and none of the CASSCF's cases.
 
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::too_long_first_doc_paragraph,
-    reason = "style milestone: not yet converted"
-)]
 
 pub mod caspt2;
 pub mod class;

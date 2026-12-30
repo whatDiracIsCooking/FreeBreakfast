@@ -1,10 +1,11 @@
-//! The state-specific NEVPT2 of a reference's roots on gpu0, over the
-//! SCF's `EriManager` (`docs/nevpt2.md`, "The state-specific result"): the
-//! body of `fb-steps`' `[nevpt2]`, which wires this crate's Fock, its
-//! canonicalization, the MO blocks and the class walks with `fb-ci`'s RDMs
-//! root by root, so the step holds its wiring alone: the body of
-//! `cpp-final:src/pipeline/nevpt2` over density fitting. At the reference's
-//! canonical C and its CI vectors:
+//! Runs the state-specific NEVPT2 of a reference's roots on gpu0, over the
+//! SCF's `EriManager` (`docs/nevpt2.md`, "The state-specific result").
+//!
+//! It is the body of `fb-steps`' `[nevpt2]`, which wires this crate's
+//! Fock, its canonicalization, the MO blocks and the class walks with
+//! `fb-ci`'s RDMs root by root, so the step holds its wiring alone: the
+//! body of `cpp-final:src/pipeline/nevpt2` over density fitting. At the
+//! reference's canonical C and its CI vectors:
 //!
 //! Once, the active-space integrals (`EriManager::active_space`: h_eff,
 //! (tu|vw), ppaa and papa), and F^I by [`fock::build`] over root 0's
@@ -518,11 +519,13 @@ fn whole<'a>(x: &'a DeviceScratch<'_, f64>) -> Part<'a, f64> {
     part(x, 0, x.len())
 }
 
-/// What the roots read: the manager of `dims` and `basis` (the SCF's,
-/// made at a least holding [`EriManager::active_space_least`]'s, the core
-/// pass's and [`crate::integrals::mo_blocks_least`]'s), H, the
-/// reference's canonical C (`n_ao × n_ao`: core, active, virtual) and its
-/// CI vectors side by side on gpu0, and E_nuc.
+/// Holds what the roots read.
+///
+/// They are the manager of `dims` and `basis` (the SCF's, made at a least
+/// holding [`EriManager::active_space_least`]'s, the core pass's and
+/// [`crate::integrals::mo_blocks_least`]'s), H, the reference's canonical
+/// C (`n_ao × n_ao`: core, active, virtual) and its CI vectors side by
+/// side on gpu0, and E_nuc.
 pub struct Reference<'a> {
     /// The SCF's manager.
     pub manager: &'a EriManager,

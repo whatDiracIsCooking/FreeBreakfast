@@ -1,10 +1,11 @@
-//! The inactive multipliers z^c of a correlation energy's Lagrangian and
-//! the term Φ = ⟨z^c, f⟩ they add, with its adjoints
-//! (`docs/nevpt2_gradient.md`, "The inactive multipliers z^c"): the port of
-//! `cpp-final:src/nevpt2/gradient/zc.cpp` and its README's "The inactive
-//! multipliers z^c". [`multipliers`] is one division a pair from A and ε;
-//! [`adjoint`] is Φ over the generalized Fock at γ_SA and its adjoints,
-//! added onto a correlation energy's.
+//! Computes the inactive multipliers z^c of a correlation energy's
+//! Lagrangian and the term Φ = ⟨z^c, f⟩ they add, with its adjoints
+//! (`docs/nevpt2_gradient.md`, "The inactive multipliers z^c").
+//!
+//! It is the port of `cpp-final:src/nevpt2/gradient/zc.cpp` and its
+//! README's "The inactive multipliers z^c". [`multipliers`] is one
+//! division a pair from A and ε; [`adjoint`] is Φ over the generalized
+//! Fock at γ_SA and its adjoints, added onto a correlation energy's.
 //!
 //! # The multipliers
 //!
@@ -107,13 +108,15 @@ pub struct Multipliers {
     pub min_gap: f64,
 }
 
-/// z^c into `z` (`n_mo²`, symmetric, zero off the core–core and the
-/// virtual–virtual pairs and on the diagonal) from `a`, A over every
-/// orbital, `n_mo²` column-major with A_pq at `p + n_mo q` as
-/// [`super::adjoint::orbital_source`] leaves it, and `epsilon`, the
-/// orbital energies (`n_mo`; the active ones not read), at `f`'s shape:
-/// the module's division and its degenerate-pair rule over the whole core,
-/// the frozen orbitals the first, and the virtuals.
+/// Writes the multipliers z^c into `z` from `a`, A over every orbital, and
+/// `epsilon`, the orbital energies, at `f`'s shape.
+///
+/// `z` is `n_mo²`, symmetric, zero off the core–core and the
+/// virtual–virtual pairs and on the diagonal; `a` is `n_mo²` column-major
+/// with A_pq at `p + n_mo q` as [`super::adjoint::orbital_source`] leaves
+/// it; `epsilon` is `n_mo`, the active ones not read. It is the module's
+/// division and its degenerate-pair rule over the whole core, the frozen
+/// orbitals the first, and the virtuals.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -189,13 +192,15 @@ pub fn multipliers(
     Ok(out)
 }
 
-/// The `(device, host end, host work)` doubles [`adjoint`] takes at `f`'s
-/// shape over `roots` vectors of the sigma `sigma` lays out, in its full
-/// layout: on gpu0 D, g, w, f, 𝒲 and Φ, then the most of each root's γ
-/// beside the sigma's scratch, the two `n_aux n_mo²` products, and y^c
-/// beside the sigma's scratch; the host end the γs coming down, D going
-/// up, 𝒲 and Φ coming down and the sigma's staging; and the host work
-/// γ_SA, then 𝒲 + 𝒲ᵀ and the operator's zero two-electron part.
+/// Returns the `(device, host end, host work)` doubles [`adjoint`] takes
+/// at `f`'s shape over `roots` vectors of the sigma `sigma` lays out, in
+/// its full layout.
+///
+/// On gpu0 D, g, w, f, 𝒲 and Φ, then the most of each root's γ beside the
+/// sigma's scratch, the two `n_aux n_mo²` products, and y^c beside the
+/// sigma's scratch; the host end the γs coming down, D going up, 𝒲 and Φ
+/// coming down and the sigma's staging; and the host work γ_SA, then 𝒲 +
+/// 𝒲ᵀ and the operator's zero two-electron part.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
@@ -241,18 +246,20 @@ pub(super) fn lens(
     (held + phases, host, a * a + a.pow(4))
 }
 
-/// Φ = ⟨z, f⟩ of the module's "Φ's adjoints", returned, with its adjoints
-/// added onto the caller's: `h_bar` (`n_mo²`) += z, `lambda` (`n_aux n_mo²`
-/// in B_MO's `[p][q][Q]` layout) += Λ^Φ, exactly symmetric in the pair
-/// where it was, and `y` (the vectors' layout) += y^c, raw; and 𝒲
-/// (`n_act²`, symmetric, `𝒲_tu` at `t + n_act u`) written into `w_act`.
-/// `h_mo` is h (`n_mo²`) and `b_mo` B_MO over every orbital, `z` the
-/// multipliers ([`multipliers`]'), the roots `vectors`, `weights.len()`
-/// side by side in the sigma's full layout at those weights; one root is
-/// weight 1. Everything is on gpu0, enqueued on `gpu`'s stream; the
-/// sigma's integrals are left the one-body operator 𝒲 + 𝒲ᵀ's. Three reads:
-/// the γs, 𝒲 and Φ, and the sigma's staging's upload, each through the
-/// host end; `work` is host scratch, `scratch` device, each at least
+/// Returns Φ = ⟨z, f⟩ of the module's "Φ's adjoints", adds its adjoints
+/// onto the caller's and writes 𝒲 into `w_act`.
+///
+/// The adjoints are `h_bar` (`n_mo²`) += z, `lambda` (`n_aux n_mo²` in
+/// B_MO's `[p][q][Q]` layout) += Λ^Φ, exactly symmetric in the pair where
+/// it was, and `y` (the vectors' layout) += y^c, raw; and 𝒲 (`n_act²`,
+/// symmetric, `𝒲_tu` at `t + n_act u`) written into `w_act`. `h_mo` is h
+/// (`n_mo²`) and `b_mo` B_MO over every orbital, `z` the multipliers
+/// ([`multipliers`]'), the roots `vectors`, `weights.len()` side by side
+/// in the sigma's full layout at those weights; one root is weight 1.
+/// Everything is on gpu0, enqueued on `gpu`'s stream; the sigma's
+/// integrals are left the one-body operator 𝒲 + 𝒲ᵀ's. Three reads: the γs,
+/// 𝒲 and Φ, and the sigma's staging's upload, each through the host end;
+/// `work` is host scratch, `scratch` device, each at least
 /// [`adjoint_scratch`]'s.
 ///
 /// # Errors
@@ -532,19 +539,14 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(phi)
 }
 
-/// Φ = ⟨z, f⟩ of the module's "Φ's adjoints", returned, with its adjoints
-/// added onto the caller's: `h_bar` (`n_mo²`) += z, `lambda` (`n_aux n_mo²`
-/// in B_MO's `[p][q][Q]` layout) += Λ^Φ, exactly symmetric in the pair
-/// where it was, and `y` (the vectors' layout) += y^c, raw; and 𝒲
-/// (`n_act²`, symmetric, `𝒲_tu` at `t + n_act u`) written into `w_act`.
-/// `h_mo` is h (`n_mo²`) and `b_mo` B_MO over every orbital, `z` the
-/// multipliers ([`multipliers`]'), the roots `vectors`, `weights.len()`
-/// side by side in the sigma's full layout at those weights; one root is
-/// weight 1. Everything is on gpu0, enqueued on `gpu`'s stream; the
-/// sigma's integrals are left the one-body operator 𝒲 + 𝒲ᵀ's. Three reads:
-/// the γs, 𝒲 and Φ, and the sigma's staging's upload, each through the
-/// host end; `work` is host scratch, `scratch` device, each at least
-/// [`adjoint_batched_scratch`]'s.
+/// Runs [`adjoint`] with B read a batch of aux rows at a time
+/// (`docs/nevpt2_gradient.md`, "What it holds").
+///
+/// Φ, its adjoints and 𝒲 are returned, added and written as [`adjoint`]
+/// does, at the same `h_mo`, `z`, roots and weights and at `b_mo`, B_MO
+/// over every orbital, with the same three reads through the host end and
+/// the sigma's integrals left as [`adjoint`] leaves them; `work` and
+/// `scratch` are each at least [`adjoint_batched_scratch`]'s.
 ///
 /// [`adjoint`]'s arithmetic with B read a batch of aux rows at a time
 /// (`docs/nevpt2_gradient.md`, "What it holds"): each batch's rows of B
@@ -1000,12 +1002,14 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(phi)
 }
 
-/// The `(device, host end, host work)` doubles [`adjoint_batched`] takes:
-/// [`adjoint_scratch`]'s with its two `n_aux n_mo²` products a batch of
-/// aux rows each, the widest under the tile's cap
-/// ([`Functional::tile_bytes`]), never under one row. Its host end
-/// holds one aux row of B, `n_mo²`; with B on its host end the batch is
-/// also the widest the caller's host end holds.
+/// Returns the `(device, host end, host work)` doubles [`adjoint_batched`]
+/// takes.
+///
+/// They are [`adjoint_scratch`]'s with its two `n_aux n_mo²` products a
+/// batch of aux rows each, the widest under the tile's cap
+/// ([`Functional::tile_bytes`]), never under one row. Its host end holds
+/// one aux row of B, `n_mo²`; with B on its host end the batch is also the
+/// widest the caller's host end holds.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;

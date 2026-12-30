@@ -1,12 +1,14 @@
-//! Strongly contracted NEVPT2's second order, class by class: the
-//! Hessian-vector product of a class energy, the tangent of
-//! [`super::sc_adjoint`]'s bars along a direction of the class walk's
-//! inputs, forward over the reverse pass. The port of `class_energies_hvp`'s
-//! slab half (`cpp-final:src/nevpt2/energy/reverse.cpp`; the energy README's
-//! "The SC Hessian-vector product"), for the Hessian
-//! (`docs/nevpt2_hessian.md`, "The Hessian-vector product"). One class's
-//! product is [`class_energy_hvp`], over the scratch [`hvp_scratch`] sizes,
-//! and the whole walk's, every class in [`Class::ALL`]'s order, is
+//! Computes strongly contracted NEVPT2's second order, class by class: the
+//! Hessian-vector product of a class energy.
+//!
+//! It is the tangent of [`super::sc_adjoint`]'s bars along a direction of
+//! the class walk's inputs, forward over the reverse pass. The port of
+//! `class_energies_hvp`'s slab half
+//! (`cpp-final:src/nevpt2/energy/reverse.cpp`; the energy README's "The SC
+//! Hessian-vector product"), for the Hessian (`docs/nevpt2_hessian.md`,
+//! "The Hessian-vector product"). One class's product is
+//! [`class_energy_hvp`], over the scratch [`hvp_scratch`] sizes, and the
+//! whole walk's, every class in [`Class::ALL`]'s order, is
 //! [`class_energies_hvp`], over [`class_energies_hvp_scratch`]'s.
 //!
 //! # The two terms
@@ -218,12 +220,14 @@ pub(super) fn shifted_lens(c: &Counts) -> [usize; 15] {
     ]
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energy_hvp`] takes for
-/// `class` over `counts` at `batch`: the shifted inputs (every device field
-/// of [`EnergyInputs`] but δ at its whole length, and the five B blocks)
-/// beside [`adjoint_scratch`]'s (Sijrs's with its orbital energies'
-/// direction beside it), and a host end of the reverse's, or the eight
-/// doubles the step's sizes are read through.
+/// Returns the `(device, pinned)` doubles of scratch [`class_energy_hvp`]
+/// takes for `class` over `counts` at `batch`.
+///
+/// They are the shifted inputs (every device field of [`EnergyInputs`] but
+/// δ at its whole length, and the five B blocks) beside
+/// [`adjoint_scratch`]'s (Sijrs's with its orbital energies' direction
+/// beside it), and a host end of the reverse's, or the eight doubles the
+/// step's sizes are read through.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -249,19 +253,22 @@ pub fn hvp_scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize
     Ok((shifted + device.max(8), pinned.max(8)))
 }
 
-/// The tangent of `class`'s bars at the state `inputs` over the MO blocks
-/// `blocks` on gpu0 along `direction`, its blocks' and its inputs' tangents
-/// (δ's unread), [`class_energy_hvp`] the module's two terms: the tangent of
-/// every bar [`class_energy_adjoint`](super::sc_adjoint::class_energy_adjoint)
+/// Builds the tangent of the bars of `class` at the state `inputs` over
+/// the MO blocks `blocks` on gpu0 along `direction`, the module's two
+/// terms.
+///
+/// `direction` is its blocks' and its inputs' tangents (δ's unread). The
+/// terms are the tangent of every bar
+/// [`class_energy_adjoint`](super::sc_adjoint::class_energy_adjoint)
 /// gives, added onto `bars`, and of Λ's, added onto `lambda` (Λ's layout,
-/// the frozen orbitals before the correlated frame). An empty perturber the
-/// direction populates takes the ray's limit (the module's "Empty
+/// the frozen orbitals before the correlated frame). An empty perturber
+/// the direction populates takes the ray's limit (the module's "Empty
 /// perturbers"), against the class's own population scale. Its slabs are
 /// walked `batch` of the batch axis at a time; `scratch` and `host` hold
 /// [`hvp_scratch`]'s doubles. It returns the class's norm, energy and
 /// amplitudes at `inputs`, as the forward's, from the base point's reads.
-/// It synchronizes a few times a slab, eight walks a call (Sijrs's
-/// seven), and six more when an empty perturber is populated.
+/// It synchronizes a few times a slab, eight walks a call (Sijrs's seven),
+/// and six more when an empty perturber is populated.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch`
@@ -370,13 +377,15 @@ pub struct EmptyReport {
     pub rounding: Option<Rounding>,
 }
 
-/// A kept perturber's relative rounding bound on its norm, ρ_t = σ_t /
-/// |N_t| (`docs/nevpt2_hessian.md`, "SC", Conditioning; `cpp-final`'s
-/// `norm_rounding`): Sr's, Si's and Sir's N and H are einsums whose O(1)
-/// terms cancel, the device's sums leaving half a unit round-off of them
-/// absolute, σ = ε/2; every other finished class's terms do not cancel, σ
-/// = 4ε |N|. Sijrs, which has no finish, and a one-function class, whose
-/// amplitudes do not read N, take none.
+/// Holds a kept perturber's relative rounding bound on its norm, ρ_t = σ_t
+/// / |N_t| (`docs/nevpt2_hessian.md`, "SC", Conditioning; `cpp-final`'s
+/// `norm_rounding`).
+///
+/// Sr's, Si's and Sir's N and H are einsums whose O(1) terms cancel, the
+/// device's sums leaving half a unit round-off of them absolute, σ = ε/2;
+/// every other finished class's terms do not cancel, σ = 4ε |N|. Sijrs,
+/// which has no finish, and a one-function class, whose amplitudes do not
+/// read N, take none.
 ///
 /// ```
 /// use fb_mrpt::class::Class;
@@ -438,10 +447,12 @@ impl Rounding {
     }
 }
 
-/// An empty perturber is populated by a direction when its N^uu is above
-/// this fraction of the direction's population scale ([`EmptyReport`]):
-/// between the round-off a direction that keeps the symmetry leaves on it
-/// and the smallest real population (`cpp-final`'s
+/// Sets the fraction of a direction's population scale ([`EmptyReport`])
+/// above which an empty perturber's N^uu counts as populated by the
+/// direction.
+///
+/// It lies between the round-off a direction that keeps the symmetry
+/// leaves on it and the smallest real population (`cpp-final`'s
 /// `kEmptyPopulationFloor`).
 pub const POPULATED: f64 = 1e-10;
 
@@ -449,17 +460,19 @@ pub const POPULATED: f64 = 1e-10;
 /// "SC").
 pub(super) const DEFECT: f64 = 1e-6;
 
-/// The whole walk's product with its partners: [`class_energy_hvp`] of
-/// each of the eight classes in [`Class::ALL`]'s order along `direction`,
-/// over the one `scratch` and `host`, which hold
-/// [`class_energies_hvp_scratch`]'s doubles, the tangent of the SC
-/// correlation energy's bars added onto `bars` and onto Λ, the empty
-/// perturbers read against the walk's one population scale, and each of
-/// `partners` scored against `direction` on the empty perturbers both
-/// populate (the module's "Empty perturbers"). It returns the forward's
-/// [`class_energies`](super::sc::class_energies) at `inputs` and the
-/// direction's [`EmptyReport`]. Each partner costs twelve walks of each
-/// finished class when an empty perturber is populated, none otherwise.
+/// Runs the whole walk's product with its partners.
+///
+/// It runs [`class_energy_hvp`] of each of the eight classes in
+/// [`Class::ALL`]'s order along `direction`, over the one `scratch` and
+/// `host`, which hold [`class_energies_hvp_scratch`]'s doubles, the
+/// tangent of the SC correlation energy's bars added onto `bars` and onto
+/// Λ, the empty perturbers read against the walk's one population scale,
+/// and each of `partners` scored against `direction` on the empty
+/// perturbers both populate (the module's "Empty perturbers"). It returns
+/// the forward's [`class_energies`](super::sc::class_energies) at `inputs`
+/// and the direction's [`EmptyReport`]. Each partner costs twelve walks of
+/// each finished class when an empty perturber is populated, none
+/// otherwise.
 ///
 /// # Errors
 /// [`class_energy_hvp`]'s, the first class's to fail; `Numerical` naming
@@ -551,9 +564,11 @@ pub fn class_energies_hvp_scratch(counts: &Counts, batch: Batch) -> Result<(usiz
     })
 }
 
-/// The whole walk's product: [`class_energies_hvp_partnered`] along
-/// `direction` with no partner, over the one `scratch` and `host`, which
-/// hold [`class_energies_hvp_scratch`]'s doubles, the tangent of the SC
+/// Runs the whole walk's product: [`class_energies_hvp_partnered`] along
+/// `direction` with no partner.
+///
+/// It runs over the one `scratch` and `host`, which hold
+/// [`class_energies_hvp_scratch`]'s doubles, the tangent of the SC
 /// correlation energy's bars added onto `bars` and onto Λ; it returns the
 /// forward's [`class_energies`](super::sc::class_energies) at `inputs`.
 ///

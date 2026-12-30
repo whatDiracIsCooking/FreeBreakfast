@@ -1,9 +1,12 @@
-//! The QD Hessian's table of divisions (`docs/nevpt2_hessian.md`, "The QD
-//! Hessian", its "What divides, and each one's refusal") and the QD
-//! cubic's, one power more of each (`docs/nevpt2_cubic.md`, "The
-//! divisions"): the gaps refused or reported by [`divisions`] on the host
-//! before anything runs, and the cubic's two mixing rates by [`rotations`]
-//! and [`mixing`] where each is first formed. The port of the gap checks of `cpp-final:src/hessian/df_qd_nevpt2.cpp`'s
+//! Builds the QD Hessian's table of divisions and the QD cubic's, one
+//! power more of each.
+//!
+//! The pages are `docs/nevpt2_hessian.md`, "The QD Hessian", its "What
+//! divides, and each one's refusal", and `docs/nevpt2_cubic.md`, "The
+//! divisions". They are the gaps refused or reported by [`divisions`] on
+//! the host before anything runs, and the cubic's two mixing rates by
+//! [`rotations`] and [`mixing`] where each is first formed. The port of
+//! the gap checks of `cpp-final:src/hessian/df_qd_nevpt2.cpp`'s
 //! `qd_nevpt2_terms`, step 1, with the edge root `qd_sc_edge_gap` computes
 //! handed in.
 //!
@@ -71,11 +74,12 @@ pub struct Divisions {
     pub min_denominator: f64,
 }
 
-/// The table of divisions of QD state `state` (the module's table) in a
-/// run of the derivative `order`, the floors the same at each:
-/// `energies` the CASSCF's n roots in the average's order, `edge` the
-/// energy of root n + 1 of the CI at the solution's orbitals (`None`
-/// where there is none of the roots' spin), `eigenvalues` H_eff's n, and
+/// Returns the table of divisions of QD state `state` (the module's table)
+/// in a run of the derivative `order`, the floors the same at each.
+///
+/// `energies` is the CASSCF's n roots in the average's order, `edge` the
+/// energy of root n + 1 of the CI at the solution's orbitals (`None` where
+/// there is none of the roots' spin), `eigenvalues` H_eff's n, and
 /// `(min_inactive_gap, min_denominator)` reported as given.
 ///
 /// ```
@@ -162,10 +166,12 @@ pub fn divisions(
     })
 }
 
-/// The cubic's bound on every pair of roots' rotation θ^A_sr (the module's
-/// table), a CP parameter at a pair of unequal weights and Eq. `qd-theta`'s
-/// at an equal one: `theta` over the pairs r < s of the `roots` in row
-/// order, a Cartesian `3 A + k` after another
+/// Returns the cubic's bound on every pair of roots' rotation θ^A_sr (the
+/// module's table), a CP parameter at a pair of unequal weights and Eq.
+/// `qd-theta`'s at an equal one.
+///
+/// `theta` is over the pairs r < s of the `roots` in row order, a
+/// Cartesian `3 A + k` after another
 /// ([`QdResponse::theta`](super::hessian_tangents::QdResponse::theta)).
 /// Returns the largest |θ^A_sr|, zero at one root. ζ^A divides by the same
 /// gap, so the bound refuses its division too.
@@ -207,10 +213,12 @@ pub fn rotations(theta: &[f64], roots: usize) -> Result<f64> {
     Ok(most)
 }
 
-/// φ, the largest rate |h^A_PQ| / |E_P − E_Q| at which QD state P =
-/// `state` of H_eff's `eigenvalues` mixes into another (the module's
-/// table), over the `n` Cartesians `3 A + k`: `coupling(Q, A)` is h^A_PQ,
-/// asked at Q ≠ P. Zero at one state.
+/// Returns the largest rate φ = |h^A_PQ| / |E_P − E_Q| at which QD state
+/// P = `state` of H_eff's `eigenvalues` mixes into another (the module's
+/// table).
+///
+/// It is taken over the `n` Cartesians `3 A + k`: `coupling(Q, A)` is
+/// h^A_PQ, asked at Q ≠ P. Zero at one state.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::divisions::mixing;

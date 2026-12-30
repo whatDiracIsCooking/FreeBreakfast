@@ -1,14 +1,17 @@
-//! Partially contracted NEVPT2's Schur lift (`docs/nevpt2_hessian.md`,
-//! "PC"): how a class metric's null modes rise at second order along a
-//! path of the CI vector, the port of `pc_metric_lifts`
+//! Computes partially contracted NEVPT2's Schur lift
+//! (`docs/nevpt2_hessian.md`, "PC"): how a class metric's null modes rise
+//! at second order along a path of the CI vector.
+//!
+//! It is the port of `pc_metric_lifts`
 //! (`cpp-final:src/nevpt2/energy/pc.cpp`; the gradient README's "The Schur
 //! lift" and "The Schur lift on every model state"). One class's lift is
-//! [`class_lift`], over the scratch [`lift_scratch`] sizes; a ket's with its
-//! null modes' first-order overlap with each bra is [`class_couplings_lift`],
-//! over the same scratch, whose algebra on given matrices is
-//! [`schur_overlap`]. Under the uniform space (`docs/nevpt2.md`, "The
-//! uniform perturber space") a class's lift is [`class_uniform_lift`]'s,
-//! over the scratch [`uniform_lift_scratch`] sizes.
+//! [`class_lift`], over the scratch [`lift_scratch`] sizes; a ket's with
+//! its null modes' first-order overlap with each bra is
+//! [`class_couplings_lift`], over the same scratch, whose algebra on given
+//! matrices is [`schur_overlap`]. Under the uniform space
+//! (`docs/nevpt2.md`, "The uniform perturber space") a class's lift is
+//! [`class_uniform_lift`]'s, over the scratch [`uniform_lift_scratch`]
+//! sizes.
 //!
 //! # The lift
 //!
@@ -114,9 +117,10 @@ pub const NULL_MODES: f64 = 10.0;
 /// class's second derivative is taken (`docs/nevpt2_hessian.md`, "PC").
 pub const KEPT: f64 = 1e-10;
 
-/// The step along a direction within which a lifted null mode counts
-/// toward a bra's overlap: 1e-3 bohr, the C++'s `kPcLiftStep`. A
-/// mode that needs more to reach the cut is no lift within any step a
+/// Sets the step along a direction within which a lifted null mode counts
+/// toward a bra's overlap: 1e-3 bohr, the C++'s `kPcLiftStep`.
+///
+/// A mode that needs more to reach the cut is no lift within any step a
 /// Hessian takes, and a direction the response leaves at round-off by
 /// symmetry, normalized, lifts freely but no mode of it counts.
 pub const LIFT_STEP: f64 = 1e-3;
@@ -146,13 +150,15 @@ const NO_LIFT: Lift = Lift {
     step: f64::INFINITY,
 };
 
-/// The doubles `(device, pinned)` of scratch [`class_lift`] and
+/// Returns the doubles `(device, pinned)` of scratch [`class_lift`] and
 /// [`class_couplings_lift`] take for `class` over `counts`, `lwork`
-/// syevd's work at S's order: zero RDMs, two builds of S, K and S₁ (a
-/// bra's A and A′ after them, [`matrices_len`] each), S′, S″, V's, U's, W's
-/// and L's `d²` each and L's `d` eigenvalues, then the largest of a build's,
-/// a transition build's and [`schur_overlap`]'s products' `3 d² + 1` beside
-/// the eigensolve's work; pinned, S, K and S₁'s.
+/// syevd's work at S's order.
+///
+/// They are zero RDMs, two builds of S, K and S₁ (a bra's A and A′ after
+/// them, [`matrices_len`] each), S′, S″, V's, U's, W's and L's `d²` each
+/// and L's `d` eigenvalues, then the largest of a build's, a transition
+/// build's and [`schur_overlap`]'s products' `3 d² + 1` beside the
+/// eigensolve's work; pinned, S, K and S₁'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -184,11 +190,13 @@ pub fn lift_scratch(class: Class, counts: &Counts, lwork: usize) -> Result<(usiz
     Ok((zeros + 2 * mats + 6 * d * d + d + tail, mats.max(8)))
 }
 
-/// `class`'s Schur lift (the module's "The lift") at the state `inputs`
-/// on gpu0 along the path whose RDMs' first and second derivatives are
-/// `path`'s, each `(dm1, dm2, dm3)`, over `base`, the class's own walk at
-/// `inputs` at `floor` (`class_energy_walk` with no held set, its report
-/// on), whose V, σ and U it reads. `scratch` and `host` hold
+/// Computes the Schur lift of `class` (the module's "The lift") at the
+/// state `inputs` on gpu0 along the path whose RDMs' first and second
+/// derivatives are `path`'s.
+///
+/// Each of `path`'s is `(dm1, dm2, dm3)`, over `base`, the class's own
+/// walk at `inputs` at `floor` (`class_energy_walk` with no held set, its
+/// report on), whose V, σ and U it reads. `scratch` and `host` hold
 /// [`lift_scratch`]'s doubles, `info` and `host_info` one `i32` each. It
 /// synchronizes at each read back: V and U up, L's eigenvalues down.
 ///
@@ -252,14 +260,16 @@ where
     Ok(lift)
 }
 
-/// [`class_lift`] of ket N at the state `inputs`, its own pair's entry,
-/// along N's own path `path`, with its null modes' first-order overlap
-/// with each bra (the module's "The overlap with a bra"): per bra M, `bras`
-/// holds the pair (N, M)'s transition entry and its tangent along the
-/// path, whose dm1, dm2 and dm3 alone are read. It returns the lift and,
-/// per bra in `bras`' order, the overlap in units of its round-off. `state`
-/// is N, named in a refusal. Its scratch is [`lift_scratch`]'s, the pair's
-/// matrices built in turn in the space the path's builds took.
+/// Runs [`class_lift`] of ket N at the state `inputs`, its own pair's
+/// entry, along N's own path `path`, with its null modes' first-order
+/// overlap with each bra (the module's "The overlap with a bra").
+///
+/// Per bra M, `bras` holds the pair (N, M)'s transition entry and its
+/// tangent along the path, whose dm1, dm2 and dm3 alone are read. It
+/// returns the lift and, per bra in `bras`' order, the overlap in units of
+/// its round-off. `state` is N, named in a refusal. Its scratch is
+/// [`lift_scratch`]'s, the pair's matrices built in turn in the space the
+/// path's builds took.
 ///
 /// # Errors
 /// [`class_lift`]'s, a kept refusal naming `state`.
@@ -325,14 +335,16 @@ where
     )
 }
 
-/// The doubles `(device, pinned)` of scratch [`class_uniform_lift`] takes
-/// for `class` over `counts` and `roots` states, `lwork` syevd's work over
-/// every order up to `roots d`: the stacked S, S′ and S″, V, X, W and L,
-/// `(roots d)²` each, and σ, its kept modes' inverse roots and L's
-/// eigenvalues, `roots d` each, then the larger of one block's build (S, K
-/// and S₁, [`matrices_len`], and the larger of a build's and a transition
-/// build's scratch) and [`schur_overlap`]'s products beside the
-/// eigensolve's work; pinned, the larger of a build's and `roots d`.
+/// Returns the doubles `(device, pinned)` of scratch
+/// [`class_uniform_lift`] takes for `class` over `counts` and `roots`
+/// states, `lwork` syevd's work over every order up to `roots d`.
+///
+/// They are the stacked S, S′ and S″, V, X, W and L, `(roots d)²` each,
+/// and σ, its kept modes' inverse roots and L's eigenvalues, `roots d`
+/// each, then the larger of one block's build (S, K and S₁,
+/// [`matrices_len`], and the larger of a build's and a transition build's
+/// scratch) and [`schur_overlap`]'s products beside the eigensolve's work;
+/// pinned, the larger of a build's and `roots d`.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -368,19 +380,20 @@ pub fn uniform_lift_scratch(
     Ok((7 * big * big + 3 * big + tail, mats.max(big).max(8)))
 }
 
-/// `class`'s Schur lift over the uniform space's stacked metric (the
-/// module's "The uniform space") at the n × n `pairs` (`pairs[M n + M′]`
-/// bra M, ket M′, every entry given, as the uniform solve takes them) on
-/// gpu0, along the path whose pairs' RDM derivatives are `path`'s, per
-/// pair in `pairs`' order its first and second derivative, whose dm1, dm2
-/// and dm3 alone are read, the stacked metric cut at `floor`. It returns
-/// the lift, [`Lift::step`] the path's t*, and the stacked metric's
-/// dropped eigenvalues over its largest, ascending: its null modes by σ,
-/// the first [`Lift::null`] of them. `scratch` and `host` hold
-/// [`uniform_lift_scratch`]'s doubles at syevd's work over every order up
-/// to `n d`, `info` and `host_info` one `i32` each. It synchronizes at
-/// each read back: σ and L's eigenvalues down, the kept modes' inverse
-/// roots up.
+/// Computes the Schur lift of `class` over the uniform space's stacked
+/// metric at the n × n `pairs` on gpu0 (the module's "The uniform space").
+///
+/// `pairs[M n + M′]` is bra M, ket M′, every entry given, as the uniform
+/// solve takes them. The lift is taken along the path whose pairs' RDM
+/// derivatives are `path`'s, per pair in `pairs`' order its first and
+/// second derivative, whose dm1, dm2 and dm3 alone are read, the stacked
+/// metric cut at `floor`. It returns the lift, [`Lift::step`] the path's
+/// t*, and the stacked metric's dropped eigenvalues over its largest,
+/// ascending: its null modes by σ, the first [`Lift::null`] of them.
+/// `scratch` and `host` hold [`uniform_lift_scratch`]'s doubles at syevd's
+/// work over every order up to `n d`, `info` and `host_info` one `i32`
+/// each. It synchronizes at each read back: σ and L's eigenvalues down,
+/// the kept modes' inverse roots up.
 ///
 /// # Errors
 /// `Unsupported` for Sijrs; `InvalidConfig` for `scratch` or `host` under
@@ -594,15 +607,18 @@ where
     ))
 }
 
-/// The module's L and one bra's overlap from the matrices themselves, on
-/// gpu0: `s1` and `s2` S′ and S″ (`d × d`, symmetric), `v_n` and `u` the
+/// Returns the module's L and one bra's overlap from the matrices
+/// themselves, on gpu0.
+///
+/// `s1` and `s2` are S′ and S″ (`d × d`, symmetric), `v_n` and `u` the
 /// null modes and the kept ones' U (`d × null` and `d × m` column-major),
-/// and `bra` the pair's parts, each A and A′ row-major `d × cols` (S's
-/// `d × d`, then S₁'s, if any), at S's largest eigenvalue `s_max`, its
-/// kept `kept` and its cut `cut`, both relative. It returns L's eigenvalues
+/// and `bra` the pair's parts, each A and A′ row-major `d × cols` (S's `d
+/// × d`, then S₁'s, if any), at S's largest eigenvalue `s_max`, its kept
+/// `kept` and its cut `cut`, both relative. It returns L's eigenvalues
 /// over `s_max`, ascending, and the overlap in units of its round-off (0
-/// with `bra` empty). `scratch` holds `5 d² + d + 1` doubles beside syevd's
-/// work at order `null`, `host` `d²`. It synchronizes at each read back.
+/// with `bra` empty). `scratch` holds `5 d² + d + 1` doubles beside
+/// syevd's work at order `null`, `host` `d²`. It synchronizes at each read
+/// back.
 ///
 /// # Errors
 /// `InvalidConfig` for a `scratch` or `host` under that, or for sizes

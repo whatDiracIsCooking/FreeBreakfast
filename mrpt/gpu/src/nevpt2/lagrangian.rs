@@ -1,9 +1,11 @@
-//! The single-state NEVPT2 Lagrangian of a one-root DF-CASSCF and its
-//! Z-vector (`docs/nevpt2_gradient.md`, "The single-state Lagrangian",
-//! "The Z-vector's right-hand sides"): the port of the Lagrangian half of
+//! Builds the single-state NEVPT2 Lagrangian of a one-root DF-CASSCF and
+//! its Z-vector (`docs/nevpt2_gradient.md`, "The single-state Lagrangian",
+//! "The Z-vector's right-hand sides").
+//!
+//! It is the port of the Lagrangian half of
 //! `cpp-final:src/nevpt2/gradient/lagrangian.cpp`'s `lagrangian_gradient`,
-//! as `sc_gradient` and `pc_gradient` call it, up to the gate (its README's
-//! "The nuclear gradient", "The Z-vector's floor", "PC-NEVPT2").
+//! as `sc_gradient` and `pc_gradient` call it, up to the gate (its
+//! README's "The nuclear gradient", "The Z-vector's floor", "PC-NEVPT2").
 //!
 //! ```text
 //! L = E_cas + E_corr + Z · g_orb + z · g_ci + ⟨z^c, f⟩        g_ci = 2 (H₀ − E) c
@@ -3698,9 +3700,11 @@ impl Gate<'_> {
 /// Below this two QD states are one: u_K has no derivative there.
 const STATE_GAP: f64 = 1e-8;
 
-/// QD state `k`'s W = u_k u_kᵀ (`n²`, `W_MN` at `M + n N`), the state form
+/// Returns QD state `k`'s W = u_k u_kᵀ, the state form
 /// [`Tenants::qd_lagrangian`] takes (`docs/nevpt2_gradient.md`, "The QD
-/// functional and its Lagrangian"), from H_eff's `eigenvalues` and
+/// functional and its Lagrangian"), and H_eff's smallest gap.
+///
+/// W is `n²`, `W_MN` at `M + n N`, from H_eff's `eigenvalues` and
 /// `eigenvectors` (column k at `k n`), as `nevpt2::state`'s
 /// quasi-degenerate step leaves them; and H_eff's smallest gap, the
 /// `heff_gap` beside it. A sign of u_k drops out of W.

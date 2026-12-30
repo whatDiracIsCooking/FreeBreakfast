@@ -1,5 +1,6 @@
-//! The QD-NEVPT2 PT2 transition density, SC and PC: the port of
-//! `cpp-final:src/nevpt2/nac/pt2_density.cpp`'s
+//! Builds the QD-NEVPT2 PT2 transition density, SC and PC.
+//!
+//! It is the port of `cpp-final:src/nevpt2/nac/pt2_density.cpp`'s
 //! `sc_pt2_transition_density` and `pc_pt2_transition_density`, the C++
 //! nac README's "The PT2 transition density" the spec,
 //! `docs/nevpt2_gradient.md`'s "The coupling" the design and
@@ -435,14 +436,16 @@ fn has(class: Class, c: &Counts) -> bool {
     rows * cols > 0 && c.act > 0
 }
 
-/// The `(device, pinned)` doubles of scratch [`sc_pt2_transition_density`]
-/// takes over `counts` for `states` states at `batch` ([`Batch::Budget`]'s
-/// least, a batch of one): every state's ρ (dm1, dm2 and dm2_h, `n_act² +
-/// 2 n_act⁴`), then the larger of their build's scratch and the largest
-/// class's walk (every state's W of its block, its slabs at the batch and
-/// their contractions'); pinned, the larger of every state's W of a block
-/// and D, `n_mo²`. Beside it the kets' own walks, the effective
-/// Hamiltonian's, are the caller's.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`sc_pt2_transition_density`] takes over `counts` for `states` states
+/// at `batch`.
+///
+/// [`Batch::Budget`]'s least is a batch of one. They are every state's ρ
+/// (dm1, dm2 and dm2_h, `n_act² + 2 n_act⁴`), then the larger of their
+/// build's scratch and the largest class's walk (every state's W of its
+/// block, its slabs at the batch and their contractions'); pinned, the
+/// larger of every state's W of a block and D, `n_mo²`. Beside it the
+/// kets' own walks, the effective Hamiltonian's, are the caller's.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -476,21 +479,23 @@ pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize
     Ok((states * rho_len(n) + device, pinned))
 }
 
-/// D^PT2 at T `t` over SC's first-order wave functions (the module's
-/// "SC"), into `out`, `n_mo × n_mo` column-major on gpu0 (D_xy at
-/// `x + n_mo y`, core, active, virtual). `pairs` are n × n entries
-/// row-major as [`super::qd::sc_effective_hamiltonian`] takes them,
-/// `pairs[M n + N]` bra M and ket N, every entry sharing the first given
-/// one's `h1e_v_*` and δ; of each pair only dm1 and dm2 are read, and only
-/// where `½ (T_MN − T_NM) ≠ 0`. `kets` are the n states' own amplitudes,
-/// `n · P`, as a diagonal call of
+/// Writes the transition density D^PT2 at T `t` over SC's first-order wave
+/// functions (the module's "SC") into `out` on gpu0.
+///
+/// `out` is `n_mo × n_mo` column-major (D_xy at `x + n_mo y`, core,
+/// active, virtual). `pairs` are n × n entries row-major as
+/// [`super::qd::sc_effective_hamiltonian`] takes them, `pairs[M n + N]`
+/// bra M and ket N, every entry sharing the first given one's `h1e_v_*`
+/// and δ; of each pair only dm1 and dm2 are read, and only where `½ (T_MN
+/// − T_NM) ≠ 0`. `kets` are the n states' own amplitudes, `n · P`, as a
+/// diagonal call of
 /// [`super::qd::sc_effective_hamiltonian_with_denominator_into`] lays them
-/// at its span's head (P every class's [`sc::perturbers`], a state's
-/// after another's, its classes in [`Class::ALL`]'s order), whose Sr, Si
-/// and Sir are Ψ_M⁽¹⁾'s. `t` is T, `n × n` column-major (T_MN at
-/// `M + n N`), antisymmetric. Each class walks its slabs `batch` at a
-/// time over the MO blocks `blocks`; `scratch` and `host` hold
-/// [`sc_scratch`]'s doubles. It synchronizes once a read.
+/// at its span's head (P every class's [`sc::perturbers`], a state's after
+/// another's, its classes in [`Class::ALL`]'s order), whose Sr, Si and Sir
+/// are Ψ_M⁽¹⁾'s. `t` is T, `n × n` column-major (T_MN at `M + n N`),
+/// antisymmetric. Each class walks its slabs `batch` at a time over the MO
+/// blocks `blocks`; `scratch` and `host` hold [`sc_scratch`]'s doubles. It
+/// synchronizes once a read.
 ///
 /// ```no_run
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
@@ -778,13 +783,15 @@ fn pc_shape(class: Class, c: &Counts) -> (usize, usize, usize) {
     (d, class::n1(class, c.act), tuples)
 }
 
-/// The `(device, pinned)` doubles of scratch [`pc_pt2_transition_density`]
-/// takes over `counts` beside its walks: one state's ρ (dm1, dm2 and
-/// dm2_h, `n_act² + 2 n_act⁴`), then the larger of its build's scratch
-/// and a class's S₁ and its einsum's; pinned, the larger of D (`n_mo²`)
-/// and S₁. The states are taken one at a time, and ρ and S₁ are done with
-/// before a state's walks, which take the one scratch in turn: theirs,
-/// [`pc::scratch`]'s at the walk's batch, are the caller's beside it.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`pc_pt2_transition_density`] takes over `counts` beside its walks.
+///
+/// They are one state's ρ (dm1, dm2 and dm2_h, `n_act² + 2 n_act⁴`), then
+/// the larger of its build's scratch and a class's S₁ and its einsum's;
+/// pinned, the larger of D (`n_mo²`) and S₁. The states are taken one at a
+/// time, and ρ and S₁ are done with before a state's walks, which take the
+/// one scratch in turn: theirs, [`pc::scratch`]'s at the walk's batch, are
+/// the caller's beside it.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -823,19 +830,21 @@ fn s1_len(class: Class, c: &Counts) -> Result<usize> {
     Ok(d * n1 + work)
 }
 
-/// D^PT2 at T `t` over PC's first-order wave functions (the module's
-/// "PC"), into `out`, as [`sc_pt2_transition_density`] writes it. `pairs`
-/// and `t` are as it takes them, every live state's own entry given:
-/// each live state M's Sr, Si and Sir walk their slabs `batch` at a time
-/// over the MO blocks `blocks` on gpu0 ([`pc::class_energy`] of its own
-/// entry at `floor`), and each amplitude `g^M_tk` adds into its block's
-/// row t as the walk forms it, `−g^M_tk W^M[·, k]` with W^M = S₁(ρ^M)ᵀ U_M
-/// formed on the host from S₁ read back and the walk's U, so no
-/// amplitude is held past its batch. `scratch` and `host` hold
+/// Writes the transition density D^PT2 at T `t` over PC's first-order wave
+/// functions (the module's "PC") into `out`, as
+/// [`sc_pt2_transition_density`] writes it.
+///
+/// `pairs` and `t` are as it takes them, every live state's own entry
+/// given: each live state M's Sr, Si and Sir walk their slabs `batch` at a
+/// time over the MO blocks `blocks` on gpu0 ([`pc::class_energy`] of its
+/// own entry at `floor`), and each amplitude `g^M_tk` adds into its
+/// block's row t as the walk forms it, `−g^M_tk W^M[·, k]` with W^M =
+/// S₁(ρ^M)ᵀ U_M formed on the host from S₁ read back and the walk's U, so
+/// no amplitude is held past its batch. `scratch` and `host` hold
 /// [`pc_scratch`]'s doubles and the walks' (the more of the two and of
 /// [`pc::scratch`]'s for Sr, Si and Sir at `batch`, as
-/// [`pc::class_energies_scratch`]'s are), `info` and `host_info` one
-/// `i32` each.
+/// [`pc::class_energies_scratch`]'s are), `info` and `host_info` one `i32`
+/// each.
 ///
 /// ```no_run
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
@@ -1137,11 +1146,12 @@ fn s1_of(
     )
 }
 
-/// D^PT2 at T `t` over the uniform PC-QD-NEVPT2's first-order wave
-/// functions (the module's "Uniform"), into `out`, as
-/// [`sc_pt2_transition_density`] writes it. `pairs` is every ordered
-/// pair's entry, `pairs[M n + N]` bra M, ket N, and `h` the model-space
-/// Hamiltonian, `n × n` symmetric, as
+/// Writes the transition density D^PT2 at T `t` over the uniform
+/// PC-QD-NEVPT2's first-order wave functions (the module's "Uniform") into
+/// `out`, as [`sc_pt2_transition_density`] writes it.
+///
+/// `pairs` is every ordered pair's entry, `pairs[M n + N]` bra M, ket N,
+/// and `h` the model-space Hamiltonian, `n × n` symmetric, as
 /// [`super::qd::pc_effective_hamiltonian_uniform`] takes them: each class
 /// of Sr, Si and Sir walks its stacked span once over the MO blocks
 /// `blocks` on gpu0 at `batch` and `floor`, and each amplitude adds into
@@ -1443,11 +1453,13 @@ impl Pair {
     }
 }
 
-/// QD states `p` and `q`'s [`Pair`] from H_eff's `eigenvalues` and
-/// `eigenvectors` R (column k at `k n`, as `nevpt2::state`'s
-/// quasi-degenerate step leaves them), `mult_ediff` the coupling's
-/// `[nac] mult_ediff`. W^PQ and T^PQ are each element's two products, so
-/// at P = Q W^PQ is [`state`]'s W bit for bit and T^PQ zero.
+/// Returns the [`Pair`] of QD states `p` and `q` from H_eff's
+/// `eigenvalues` and `eigenvectors` R, `mult_ediff` the coupling's `[nac]
+/// mult_ediff`.
+///
+/// R's column k is at `k n`, as `nevpt2::state`'s quasi-degenerate step
+/// leaves them. W^PQ and T^PQ are each element's two products, so at P = Q
+/// W^PQ is [`state`]'s W bit for bit and T^PQ zero.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::lagrangian::state;
@@ -1523,14 +1535,16 @@ pub fn pair(
     })
 }
 
-/// The QD-NEVPT2 coupling d_PQ on the host from the CASSCF's `df_gradient`'s
-/// passes (`docs/nevpt2_gradient.md`, "The coupling"), `n_atom × 3` at
-/// `3 A + k`: the passes' terms by [`fb_mcscf::nac::numerators`] over `sets`
+/// Assembles the QD-NEVPT2 coupling d_PQ on the host from the CASSCF's
+/// `df_gradient`'s passes (`docs/nevpt2_gradient.md`, "The coupling"),
+/// `n_atom × 3` at `3 A + k`.
+///
+/// It is the passes' terms by [`fb_mcscf::nac::numerators`] over `sets`
 /// (the orbital basis, the aux basis and the molecule), at the caller's
-/// `one_electron` terms where it has them, each piece's CSF
-/// term by [`fb_mcscf::nac::csf_term`] at its basis-motion matrix (d^CAS's,
-/// then d^PT2's, `n_ao²` each), and the total by [`fb_mcscf::nac::combine`]
-/// at E_Q − E_P `ediff` and `options` (`mult_ediff`, `use_etfs`).
+/// `one_electron` terms where it has them, each piece's CSF term by
+/// [`fb_mcscf::nac::csf_term`] at its basis-motion matrix (d^CAS's, then
+/// d^PT2's, `n_ao²` each), and the total by [`fb_mcscf::nac::combine`] at
+/// E_Q − E_P `ediff` and `options` (`mult_ediff`, `use_etfs`).
 ///
 /// With one pass, the summed functional's h_PQ + (E_Q − E_P) (d^CAS +
 /// d^PT2), it is `numerator`. With three, h_PQ's, d^CAS's and d^PT2's
@@ -1583,13 +1597,15 @@ pub fn coupling(
     fb_mcscf::nac::combine(total, (numerator, csf), ediff, options);
 }
 
-/// `[nac] pieces = false`'s one functional over two solves apart (the
-/// module's "The summed functional", which the fold equals): the one
-/// Z-vector of d^CAS's and d^PT2's summed right-hand side, `summed`, its Z
-/// and z on gpu0, then its Θ (every pair), pair coefficients P and u on
-/// the host, added at E_Q − E_P `ediff` into h_PQ's `into`: its Z and z,
-/// then its Θ, ζ's pair matrix (P's layout) and mix (u's). Z and z come
-/// down through `host`, which is handed back.
+/// Adds `[nac] pieces = false`'s summed functional, one solve in place of
+/// two, into h_PQ's `into` (the module's "The summed functional", which
+/// the fold equals).
+///
+/// It is the one Z-vector of d^CAS's and d^PT2's summed right-hand side,
+/// `summed`, its Z and z on gpu0, then its Θ (every pair), pair
+/// coefficients P and u on the host, added at E_Q − E_P `ediff` into
+/// h_PQ's `into`: its Z and z, then its Θ, ζ's pair matrix (P's layout)
+/// and mix (u's). Z and z come down through `host`, which is handed back.
 ///
 /// # Errors
 /// A read's failure.

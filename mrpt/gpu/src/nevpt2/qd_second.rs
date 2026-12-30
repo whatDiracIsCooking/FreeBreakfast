@@ -1,9 +1,12 @@
-//! QD-NEVPT2's third order, SC's and PC's: the second derivative Ë of the
-//! couplings' bars along a line of every pair's inputs, x(s) with x′(0) =
-//! ẋ and x″(0) = ẍ, forward over forward over the QD reverse pass, one
-//! order past [`super::qd_hvp`]'s pair walk, for a QD state's cubic
-//! (`docs/nevpt2_cubic.md`, "The second line tangent", "A QD state"):
-//! SC's [`sc_effective_hamiltonian_second`] over the reverse pass of
+//! Computes QD-NEVPT2's third order, SC's and PC's, for a QD state's cubic
+//! (`docs/nevpt2_cubic.md`, "The second line tangent", "A QD state").
+//!
+//! It is the second derivative Ë of the couplings' bars along a line of
+//! every pair's inputs, x(s) with x′(0) = ẋ and x″(0) = ẍ, forward over
+//! forward over the QD reverse pass, one order past [`super::qd_hvp`]'s
+//! pair walk, for a QD state's cubic (`docs/nevpt2_cubic.md`, "The second
+//! line tangent", "A QD state"): SC's [`sc_effective_hamiltonian_second`]
+//! over the reverse pass of
 //! [`sc_effective_hamiltonian_adjoint`](super::sc_adjoint::sc_effective_hamiltonian_adjoint),
 //! over the scratch [`sc_effective_hamiltonian_second_scratch`] sizes, at
 //! one root and W = 1 [`class_energy_second`] of every class; PC's
@@ -130,12 +133,14 @@ use crate::integrals::{Counts, MoBlocks};
 const WHO: &str = "nevpt2::sc_effective_hamiltonian_second";
 const PC_WHO: &str = "nevpt2::pc_effective_hamiltonian_second";
 
-/// The `(device, pinned)` doubles of scratch
+/// Returns the `(device, pinned)` doubles of scratch
 /// [`sc_effective_hamiltonian_second`] takes over `counts` at `batch` with
-/// `frozen` frozen orbitals before the correlated frame: one ordered pair's
-/// transition dm1, dm2 and dm3 bars, `n_act² + n_act⁴ + n_act⁶`, beside the
-/// larger of [`class_energies_hvp_scratch`]'s, whose shifted inputs and
-/// reverse every finished class's walks take in turn, and Sijrs's
+/// `frozen` frozen orbitals before the correlated frame.
+///
+/// They are one ordered pair's transition dm1, dm2 and dm3 bars, `n_act² +
+/// n_act⁴ + n_act⁶`, beside the larger of
+/// [`class_energies_hvp_scratch`]'s, whose shifted inputs and reverse
+/// every finished class's walks take in turn, and Sijrs's
 /// [`second_scratch`] beside a Λ of its own, `n_aux n_mo²`, which Sijrs's
 /// bars land on before they are taken at tr W.
 ///
@@ -187,21 +192,23 @@ pub struct QdSecondEmpty {
     pub couplings: Vec<(usize, usize, Class, usize, f64)>,
 }
 
-/// The second derivative of SC-QD-NEVPT2's couplings' bars along the line
-/// whose first and second tangents are `line`'s (the module's three terms):
-/// of every bar
+/// Builds the second derivative of SC-QD-NEVPT2's couplings' bars along
+/// the line whose first and second tangents are `line`'s (the module's
+/// three terms).
+///
+/// It is the second derivative of every bar
 /// [`sc_effective_hamiltonian_adjoint`](super::sc_adjoint::sc_effective_hamiltonian_adjoint)
-/// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n row-major) over `pairs`
-/// (n × n row-major over the MO blocks `blocks` on gpu0, every entry
-/// given), each added onto, as that reverse pass lays them. Each tangent is
-/// its blocks' and n² entries' tangents in `pairs`' layout (δ's unread,
-/// every entry's shared fields the same, a transition's f3ca and f3ac
-/// unread); the bars are `bars` (the shared fields' onto the first's, state
-/// J's own RDMs' onto the J-th's), Λ's `lambda` (Λ's layout, the frozen
-/// orbitals before the correlated frame), and each ordered pair's
-/// transition dm1, dm2 and dm3 bars' second tangent is handed to
-/// `transition(bra, ket, [dm1, dm2, dm3])`, in `scratch` and queued on
-/// `gpu`'s stream, overwritten by the next pair. `scratch` and `host` hold
+/// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n row-major) over `pairs` (n
+/// × n row-major over the MO blocks `blocks` on gpu0, every entry given),
+/// each added onto, as that reverse pass lays them. Each tangent is its
+/// blocks' and n² entries' tangents in `pairs`' layout (δ's unread, every
+/// entry's shared fields the same, a transition's f3ca and f3ac unread);
+/// the bars are `bars` (the shared fields' onto the first's, state J's own
+/// RDMs' onto the J-th's), Λ's `lambda` (Λ's layout, the frozen orbitals
+/// before the correlated frame), and each ordered pair's transition dm1,
+/// dm2 and dm3 bars' second tangent is handed to `transition(bra, ket,
+/// [dm1, dm2, dm3])`, in `scratch` and queued on `gpu`'s stream,
+/// overwritten by the next pair. `scratch` and `host` hold
 /// [`sc_effective_hamiltonian_second_scratch`]'s doubles at the frozen
 /// count. It returns the forward's n² elements, as
 /// [`sc_effective_hamiltonian`](super::qd::sc_effective_hamiltonian) gives
@@ -796,10 +803,12 @@ where
     Ok(sijrs)
 }
 
-/// The `(device, pinned)` doubles of scratch
+/// Returns the `(device, pinned)` doubles of scratch
 /// [`pc_effective_hamiltonian_second`] takes over `counts` for `states`
 /// states at `batch` with `frozen` frozen orbitals before the correlated
-/// frame, `lwork` as [`couplings_hvp_scratch`]'s: every other state's
+/// frame.
+///
+/// `lwork` is as [`couplings_hvp_scratch`]'s. They are every other state's
 /// pair's transition dm1, dm2 and dm3 bars' second tangent, `(n − 1)
 /// (n_act² + n_act⁴ + n_act⁶)`, held across a ket's classes, beside the
 /// most of each class's [`couplings_hvp_scratch`] at its `n − 1` bras,
@@ -842,21 +851,23 @@ pub fn pc_effective_hamiltonian_second_scratch(
     Ok((bras * transition_len(counts.act) + device, pinned))
 }
 
-/// The second derivative of PC-QD-NEVPT2's couplings' bars along the line
-/// whose first and second tangents are `line`'s (the module's "PC-QD"): of
-/// every bar
+/// Builds the second derivative of PC-QD-NEVPT2's couplings' bars along
+/// the line whose first and second tangents are `line`'s (the module's
+/// "PC-QD").
+///
+/// It is the second derivative of every bar
 /// [`pc_effective_hamiltonian_adjoint`](super::pc_adjoint::pc_effective_hamiltonian_adjoint)
-/// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n row-major) over `pairs`
-/// (n × n row-major over the MO blocks `blocks` on gpu0, every entry
-/// given) at `floor`, each added onto, as that reverse pass lays them.
-/// Each tangent is its blocks' and n² entries' tangents in `pairs`' layout
-/// (δ's unread); the bars are `bars` (the shared fields' onto the first's,
+/// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n row-major) over `pairs` (n
+/// × n row-major over the MO blocks `blocks` on gpu0, every entry given)
+/// at `floor`, each added onto, as that reverse pass lays them. Each
+/// tangent is its blocks' and n² entries' tangents in `pairs`' layout (δ's
+/// unread); the bars are `bars` (the shared fields' onto the first's,
 /// state J's own RDMs' onto the J-th's), Λ's `lambda` (Λ's layout, the
 /// frozen orbitals before the correlated frame), and each ordered pair's
 /// transition dm1, dm2 and dm3 bars' second tangent is handed to
-/// `transition(J, I, [dm1, dm2, dm3])` after ket J's classes, the pair
-/// (J, I)'s entry's, in `scratch` and queued on `gpu`'s stream,
-/// overwritten by the next ket.
+/// `transition(J, I, [dm1, dm2, dm3])` after ket J's classes, the pair (J,
+/// I)'s entry's, in `scratch` and queued on `gpu`'s stream, overwritten by
+/// the next ket.
 ///
 /// `bases` and `store` are
 /// [`pc_effective_hamiltonian_hvp`](super::qd_hvp::pc_effective_hamiltonian_hvp)'s:
