@@ -100,9 +100,12 @@ impl FieldSpans {
     /// connection's, and with `relaxed` a state average's relaxed
     /// F^\[F\]'s; the rest empty.
     pub fn new(
-        (device, pinned): (&mut Layout, &mut Layout),
-        (n, m): (usize, usize),
-        (connection, relaxed): (bool, bool),
+        device: &mut Layout,
+        pinned: &mut Layout,
+        n: usize,
+        m: usize,
+        connection: bool,
+        relaxed: bool,
     ) -> Self {
         let (connection, relaxed) = (usize::from(connection), usize::from(relaxed));
         Self {

@@ -10,7 +10,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
 
-use super::super::sa::{FIELD_TERMS, OperatorAt, OperatorTerms};
+use super::super::sa::{FIELD_TERMS, OperatorAt, OperatorTerms, RootColumns, RotationAt};
 use super::super::{GPU0, Sa, g_lambda};
 use super::{CpInputs, CpOutput, CpTenants, Mode};
 #[cfg(doc)]
@@ -270,15 +270,13 @@ pub(crate) fn cp_pass(
             let every = Columns::new((y_o, y_c, y_t), (count, dim * r), n_y);
             let [lxl, third, square] = &mut path.into;
             let mut relaxed = relaxed.at_weights(one_hot);
-            let named = (weights, one_hot);
-            sa.root_hessian(
-                held,
-                &mut relaxed,
-                (&every, out.columns),
-                named,
-                square,
-                None,
-            )?;
+            let named = RootColumns {
+                lambda: &every,
+                k: out.columns,
+                weights,
+                one_hot,
+            };
+            sa.root_hessian(held, &mut relaxed, &named, square, None)?;
             drop(relaxed);
             // L_xλ Λ and Λᵀ T(·, Λ, z), the operator at the one-hot weights.
             let pairs = y_t.len() / n_y;
@@ -366,8 +364,12 @@ pub(crate) fn cp_pass(
                     sa.root_hessian(
                         held,
                         &mut relaxed,
-                        (&both, out.columns),
-                        (weights, at),
+                        &RootColumns {
+                            lambda: &both,
+                            k: out.columns,
+                            weights,
+                            one_hot: at,
+                        },
                         product,
                         None,
                     )?;
@@ -398,8 +400,12 @@ pub(crate) fn cp_pass(
                     sa.root_hessian(
                         held,
                         &mut relaxed,
-                        (&y, out.columns),
-                        (weights, at),
+                        &RootColumns {
+                            lambda: &y,
+                            k: out.columns,
+                            weights,
+                            one_hot: at,
+                        },
                         &mut [],
                         Some(&mut cubic.b),
                     )?;
@@ -428,8 +434,12 @@ pub(crate) fn cp_pass(
                 _ => sa.root_hessian(
                     held,
                     &mut relaxed,
-                    (&lambda, out.columns),
-                    (weights, at),
+                    &RootColumns {
+                        lambda: &lambda,
+                        k: out.columns,
+                        weights,
+                        one_hot: at,
+                    },
                     &mut [],
                     Some(&mut cubic.b),
                 )?,
@@ -591,8 +601,12 @@ pub(crate) fn cp_pass(
                 sa.root_hessian(
                     held,
                     &mut relaxed,
-                    (&both, out.columns),
-                    (weights, at),
+                    &RootColumns {
+                        lambda: &both,
+                        k: out.columns,
+                        weights,
+                        one_hot: at,
+                    },
                     product,
                     None,
                 )?;
@@ -601,8 +615,12 @@ pub(crate) fn cp_pass(
                 sa.root_hessian(
                     held,
                     &mut relaxed,
-                    (&columns, out.columns),
-                    (weights, at),
+                    &RootColumns {
+                        lambda: &columns,
+                        k: out.columns,
+                        weights,
+                        one_hot: at,
+                    },
                     into,
                     None,
                 )?;
@@ -638,7 +656,7 @@ pub(crate) fn cp_pass(
 
     let Some(sa) = &mut sa else {
         let _response = scope!("response");
-        one_root(out, (rhs_orbital, rhs_ci), (count, dim, n3));
+        one_root(out, rhs_orbital, rhs_ci, count, dim, n3);
         return Ok(());
     };
 
@@ -728,9 +746,16 @@ pub(crate) fn cp_pass(
         weights,
     };
     let root = one_hot.iter().position(|w| *w == 1.0).unwrap_or(0);
-    let at = (energies, root, n3);
-    let from = (stacks.hamiltonian, &out.lambda_orbital[..]);
-    sa.rotation_term(held, (strings, &point), at, from, rotation)?;
+    let at = RotationAt {
+        sets: strings,
+        point: &point,
+        energies,
+        root,
+        n3,
+        hamiltonian: stacks.hamiltonian,
+        lambda_orbital: &out.lambda_orbital[..],
+    };
+    sa.rotation_term(held, &at, rotation)?;
     // With dynamic weights H′ and H″ (`mix`'s), the field's before its block
     // sums its terms; none in the control with the corrections off.
     if let (Some(mix), Some(beta)) = (&mut mix, dynamic) {
@@ -742,18 +767,24 @@ pub(crate) fn cp_pass(
         mix.corrections(energies, g, stacks, out.g_lambda, (terms, fields));
     }
     if let Some(squares) = &squares {
-        let into = (
-            stacks.hamiltonian,
-            &out.lambda_orbital[..],
-            &mut out.field_terms[..],
-        );
-        sa.rotation_field(held, (strings, &point), (energies, root, n3), into)?;
-        let into = (
+        let at = RotationAt {
+            sets: strings,
+            point: &point,
+            energies,
+            root,
+            n3,
+            hamiltonian: stacks.hamiltonian,
+            lambda_orbital: &out.lambda_orbital[..],
+        };
+        sa.rotation_field(held, &at, &mut out.field_terms[..])?;
+        Sa::split(
+            squares,
+            n3,
+            nx,
             &mut out.terms[..],
             &mut out.field_terms[..],
             &mut out.field[..],
         );
-        Sa::split(squares, (n3, nx), into);
     }
     // The response: L_xλ Λ, its transpose, and every other term.
     for (at, e) in out.response.iter_mut().enumerate() {
@@ -773,8 +804,11 @@ pub(crate) fn cp_pass(
 /// λ^F, the same at y = F_c, the stacks' last three columns.
 fn one_root(
     out: &mut CpOutput<'_>,
-    (rhs_orbital, rhs_ci): (&[f64], &[f64]),
-    (count, dim, n3): (usize, usize, usize),
+    rhs_orbital: &[f64],
+    rhs_ci: &[f64],
+    count: usize,
+    dim: usize,
+    n3: usize,
 ) {
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(u, v)| u * v).sum::<f64>();
     let (lambda_o, lambda_c) = (&*out.lambda_orbital, &*out.lambda_ci);

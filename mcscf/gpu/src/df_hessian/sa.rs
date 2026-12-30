@@ -126,26 +126,55 @@ pub struct Sa<'a> {
     pub h_squares: Option<PinnedScratch<'a, f64>>,
 }
 
+/// The extents a root's tenants are laid at ([`SaSpans::new`]).
+pub struct SaShape<'a> {
+    /// `n_ao`.
+    pub n: usize,
+    /// `(n_mo, n_core, n_act)`.
+    pub orbitals: (usize, usize, usize),
+    /// The determinants a root.
+    pub dim: usize,
+    /// The average's weights.
+    pub weights: &'a [f64],
+    /// The CP columns a block.
+    pub k: usize,
+    /// The most atoms a run of the walk takes.
+    pub most: usize,
+    /// The most atoms a run of L_xλ's takes.
+    pub own: usize,
+    /// The atoms.
+    pub n_atom: usize,
+    /// The packed pairs.
+    pub count: usize,
+}
+
 impl SaSpans {
-    /// The tenants (the type's doc) appended to `device` and `pinned`, at
-    /// `orbitals` `(n_mo, n_core, n_act)` over `n_ao = n` AOs and `dims`'
-    /// fit, the strings `sets` and their sigma's `sigma`, `dim`
-    /// determinants, the average's `weights`, blocks of `k` CP columns,
-    /// runs of at most `most` atoms of `n_atom`, L_xλ's of `own`, and
-    /// `count` packed pairs.
+    /// The tenants (the type's doc) appended to `device` and `pinned`, over
+    /// `dims`' fit, the strings `sets` and their sigma's `sigma`, at
+    /// `shape`.
     ///
     /// # Errors
     /// The third derivative's, [`sa_terms::Spans::new`]'s and
     /// [`root_rotation::Spans::new`]'s.
     pub fn new(
-        (device, pinned): (&mut Layout, &mut Layout),
+        device: &mut Layout,
+        pinned: &mut Layout,
         dims: &EriDims,
-        (n, orbitals): (usize, (usize, usize, usize)),
-        (sets, sigma): (&(StringSet, StringSet), &SigmaSpans),
-        (dim, weights): (usize, &[f64]),
-        (k, (most, own), n_atom): (usize, (usize, usize), usize),
-        count: usize,
+        sets: &(StringSet, StringSet),
+        sigma: &SigmaSpans,
+        shape: &SaShape<'_>,
     ) -> Result<Self> {
+        let SaShape {
+            n,
+            orbitals,
+            dim,
+            weights,
+            k,
+            most,
+            own,
+            n_atom,
+            count,
+        } = *shape;
         let (roots, q) = (weights.len(), dims.n_aux);
         let n3 = 3 * n_atom;
         let theta = rotating_pairs(weights).filter(|&p| p).count();
@@ -189,7 +218,7 @@ impl SaSpans {
             h_coupling: pinned.span(nx * roots * roots),
             h_theta: pinned.span(n3 * roots * roots),
             h_term: pinned.span(n3 * n3 * roots),
-            field: FieldSpans::new((device, pinned), (n, orbitals.0), (false, false)),
+            field: FieldSpans::new(device, pinned, n, orbitals.0, false, false),
             h_lxf: pinned.span(DIPOLE * size),
             h_squares: pinned.span((n3 + 2 * nx) * nx),
         })
@@ -286,6 +315,39 @@ pub struct OperatorTerms<'a> {
     pub lxf: &'a mut [f64],
 }
 
+/// The columns a root's parameter Hessian is taken over
+/// ([`Sa::root_hessian`]) and the weights that scale its rows.
+pub struct RootColumns<'a> {
+    /// Λ's columns.
+    pub lambda: &'a Columns<'a>,
+    /// The columns a batch.
+    pub k: usize,
+    /// The average's weights, which name Θ's pairs.
+    pub weights: &'a [f64],
+    /// The one-hot weights the rows are scaled at.
+    pub one_hot: &'a [f64],
+}
+
+/// What the eliminated pairs' terms are taken at ([`Sa::rotation_term`],
+/// [`Sa::rotation_field`]).
+pub struct RotationAt<'a, 'p> {
+    /// The strings on gpu0, α then β.
+    pub sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    /// The point: F^I, ppaa, papa and the roots at the average's weights,
+    /// which name the pairs.
+    pub point: &'a Point<'p>,
+    /// The roots' energies.
+    pub energies: &'a [f64],
+    /// The root read out.
+    pub root: usize,
+    /// The coordinates, `3 n_atom`.
+    pub n3: usize,
+    /// The stacks' H̃^x, the field's columns past the coordinates'.
+    pub hamiltonian: &'a [f64],
+    /// Λ's orbital part, the field's columns past the coordinates'.
+    pub lambda_orbital: &'a [f64],
+}
+
 /// The block of columns the operator is applied to: its two device ends
 /// and the host end's home.
 struct Block<'b, 'a> {
@@ -297,11 +359,10 @@ struct Block<'b, 'a> {
 impl Sa<'_> {
     /// Root I's Λᵀ ∇²E_I Λ into `into` (`(x, y)` at `x 3 n_atom + y`):
     /// `relaxed`, H at root I's RDMs and Fock and H̃ at the average's
-    /// weights moved to the one-hot `one_hot`, its coupled product over Λ
-    /// in batches of `k` columns, each column's rows scaled to the
-    /// energy's (CI rows `2 w_r`, Θ rows `2 (w_r − w_s)` at `one_hot`) and
-    /// paired with every column of Λ. `weights` are the average's, which
-    /// name Θ's pairs. With `covectors` each column's scaled product
+    /// weights moved to the one-hot ones, its coupled product over `at`'s
+    /// Λ in batches of its `k` columns, each column's rows scaled to the
+    /// energy's (CI rows `2 w_r`, Θ rows `2 (w_r − w_s)` at the one-hot
+    /// weights) and paired with every column of Λ. With `covectors` each column's scaled product
     /// `∇²E_I λ^y`, the energy's rows, is added at column y of its three
     /// stacks (over the pairs, the CI rows and the rotating pairs) in
     /// place of the pairing, and `into` is not written.
@@ -315,11 +376,16 @@ impl Sa<'_> {
         &mut self,
         held: &mut Held<'_>,
         relaxed: &mut RelaxedHessian<'_, '_>,
-        (lambda, k): (&Columns<'_>, usize),
-        (weights, one_hot): (&[f64], &[f64]),
+        at: &RootColumns<'_>,
         into: &mut [f64],
         mut covectors: Option<&mut [&mut [f64]; 3]>,
     ) -> Status {
+        let RootColumns {
+            lambda,
+            k,
+            weights,
+            one_hot,
+        } = *at;
         let (o, c, p) = (lambda.count, lambda.rows, lambda.pairs);
         let n3 = lambda.orbital.len() / o;
         let dim = c / one_hot.len();
@@ -579,23 +645,28 @@ impl Sa<'_> {
     }
 
     /// The eliminated pairs' term (`docs/casscf_hessian.md`, "Root
-    /// rotations") by [`root_rotation::Tenants::run`] at `point`, from F^I,
-    /// ppaa, papa and the roots at the average's weights, which name the
-    /// pairs, the stacks' H̃^x `hamiltonian` and Λ's orbital part
-    /// `lambda_orbital` over the `n3` coordinates, at the roots'
-    /// `energies`; root `root`'s read out into `into`, `n3²`, zero when no
-    /// pair holding it is equal.
+    /// rotations") by [`root_rotation::Tenants::run`] at `at`'s point, from
+    /// the stacks' H̃^x and Λ's orbital part over the coordinates, at the
+    /// roots' energies; its root's read out into `into`, `n3²`, zero when
+    /// no pair holding it is equal.
     ///
     /// # Errors
     /// The run's.
     pub fn rotation_term(
         &mut self,
         held: &mut Held<'_>,
-        (sets, point): ((&DeviceStringSet<'_>, &DeviceStringSet<'_>), &Point<'_>),
-        (energies, root, n3): (&[f64], usize, usize),
-        (hamiltonian, lambda_orbital): (&[f64], &[f64]),
+        at: &RotationAt<'_, '_>,
         into: &mut [f64],
     ) -> Status {
+        let RotationAt {
+            sets,
+            point,
+            energies,
+            root,
+            n3,
+            hamiltonian,
+            lambda_orbital,
+        } = *at;
         let (r, x2) = (point.weights.len(), n3 * n3);
         let rr = r * r;
         let count = lambda_orbital.len() / (n3 + DIPOLE);
@@ -619,21 +690,28 @@ impl Sa<'_> {
     /// dipole derivative", "Root rotations") into `field_terms`' `rotation`
     /// ([`FIELD_TERMS`]' order, `n3 × 3` each), after the
     /// coordinates' ℋ^x in the coupling: ℋ^F by
-    /// [`root_rotation::Tenants::coupling`] at `point`, from the stacks'
-    /// H̃^F (`hamiltonian`'s columns past the coordinates') and λ^F's
-    /// orbital part of `lambda_orbital`, then root `root`'s 2 Σ_s ℋ^x_Is
-    /// ℋ^F_Is / (E_I − E_s) by [`root_rotation::term`] at the roots'
-    /// `energies` (`root`, `n3` with them), the field second.
+    /// [`root_rotation::Tenants::coupling`] at `at`'s point, from the
+    /// stacks' H̃^F (its columns past the coordinates') and λ^F's orbital
+    /// part, then its root's 2 Σ_s ℋ^x_Is ℋ^F_Is / (E_I − E_s) by
+    /// [`root_rotation::term`] at the roots' energies, the field second.
     ///
     /// # Errors
     /// The coupling's and the term's.
     pub fn rotation_field(
         &mut self,
         held: &mut Held<'_>,
-        (sets, point): ((&DeviceStringSet<'_>, &DeviceStringSet<'_>), &Point<'_>),
-        (energies, root, n3): (&[f64], usize, usize),
-        (hamiltonian, lambda_orbital, field_terms): (&[f64], &[f64], &mut [f64]),
+        at: &RotationAt<'_, '_>,
+        field_terms: &mut [f64],
     ) -> Status {
+        let RotationAt {
+            sets,
+            point,
+            energies,
+            root,
+            n3,
+            hamiltonian,
+            lambda_orbital,
+        } = *at;
         let (r, f2) = (point.weights.len(), n3 * DIPOLE);
         let rr = r * r;
         let (nx, count) = (n3 + DIPOLE, lambda_orbital.len() / (n3 + DIPOLE));
@@ -666,8 +744,11 @@ impl Sa<'_> {
     /// block `field` their sum.
     pub fn split(
         squares: &[f64],
-        (n3, nx): (usize, usize),
-        (terms, field_terms, field): (&mut [f64], &mut [f64], &mut [f64]),
+        n3: usize,
+        nx: usize,
+        terms: &mut [f64],
+        field_terms: &mut [f64],
+        field: &mut [f64],
     ) {
         let (x2, f2) = (n3 * n3, n3 * DIPOLE);
         let (root, rest) = squares.split_at(nx * nx);

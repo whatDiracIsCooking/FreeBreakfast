@@ -95,25 +95,50 @@ pub struct Root<'a> {
     h_pieces: [PinnedScratch<'a, f64>; 5],
 }
 
+/// The extents a state average's root's tenants are laid at
+/// ([`RootSpans::new`]).
+pub struct RootShape<'a> {
+    /// `n_ao`.
+    pub n: usize,
+    /// `(n_mo, n_core, n_act)`.
+    pub orbitals: (usize, usize, usize),
+    /// The determinants a root.
+    pub dim: usize,
+    /// The average's weights.
+    pub weights: &'a [f64],
+    /// The most atoms a run of the walk takes.
+    pub most: usize,
+    /// The atoms.
+    pub n_atom: usize,
+    /// The packed pairs.
+    pub count: usize,
+    /// Whether the weights are dynamic: one set of RDMs and Fock matrices
+    /// a root.
+    pub dynamic: bool,
+}
+
 impl RootSpans {
     /// A state average's root's tenants (the type's doc) appended to
-    /// `device` and `pinned`, at `orbitals` `(n_mo, n_core, n_act)` over
-    /// `n_ao = n` AOs and `dims`' fit, `dim` determinants, the average's
-    /// `weights`, runs of at most `most` atoms of `n_atom`, `count` packed
-    /// pairs, and with `dynamic` weights one set of RDMs and Fock matrices
-    /// a root.
+    /// `device` and `pinned`, over `dims`' fit at `shape`.
     ///
     /// # Errors
     /// [`sa_terms::Spans::new`]'s.
     pub fn new(
-        (device, pinned): (&mut Layout, &mut Layout),
+        device: &mut Layout,
+        pinned: &mut Layout,
         dims: &EriDims,
-        (n, orbitals): (usize, (usize, usize, usize)),
-        (dim, weights): (usize, &[f64]),
-        (most, n_atom): (usize, usize),
-        count: usize,
-        dynamic: bool,
+        shape: &RootShape<'_>,
     ) -> Result<Self> {
+        let RootShape {
+            n,
+            orbitals,
+            dim,
+            weights,
+            most,
+            n_atom,
+            count,
+            dynamic,
+        } = *shape;
         let (m, a) = (orbitals.0, orbitals.2);
         let (roots, a4) = (weights.len(), a.pow(4));
         // L_xλ is casscf_hessian_response's: no B^x here.

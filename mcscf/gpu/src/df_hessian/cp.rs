@@ -20,6 +20,7 @@ use fb_integrals_host::pool::HostPool;
 
 #[cfg(doc)]
 use super::sa::FIELD_TERMS;
+use super::sa::SaShape;
 use super::{MixSpans, SaSpans, WoodburySpans, stack_columns};
 #[cfg(doc)]
 use super::{Sa, Woodbury};
@@ -283,14 +284,24 @@ pub fn cp_layout(
     let dynamic =
         dynamic.then(|| WoodburySpans::new(&mut device, &mut pinned, (count, roots, roots * dim)));
     let root = if roots > 1 {
-        Some(SaSpans::new(
-            (&mut device, &mut pinned),
-            dims,
-            (n, (m, nc, a)),
-            (sets, &sigmas.0),
-            (dim, weights),
-            (k, (most, own), n_atom),
+        let shape = SaShape {
+            n,
+            orbitals: (m, nc, a),
+            dim,
+            weights,
+            k,
+            most,
+            own,
+            n_atom,
             count,
+        };
+        Some(SaSpans::new(
+            &mut device,
+            &mut pinned,
+            dims,
+            sets,
+            &sigmas.0,
+            &shape,
         )?)
     } else {
         None
