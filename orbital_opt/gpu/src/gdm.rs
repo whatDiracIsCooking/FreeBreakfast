@@ -329,7 +329,8 @@ impl<'a> GdmTenants<'a> {
         let [w1, w2] = w;
         rotate(
             gpu,
-            (n, o),
+            n,
+            o,
             c_ref,
             &self.gradient,
             Rotation {
@@ -372,7 +373,8 @@ impl<'a> GdmTenants<'a> {
     ) -> Status {
         pseudo_canonical(
             gpu,
-            (n, o),
+            n,
+            o,
             f,
             c,
             Canonical {
@@ -561,7 +563,8 @@ mod tests {
             };
             rotate(
                 &held,
-                (n, o),
+                n,
+                o,
                 &c_ref,
                 &kappa_d,
                 Rotation {
@@ -602,7 +605,8 @@ mod tests {
         let mut c_pc = device(&budget, stream, &zeros(n * n));
         pseudo_canonical(
             &held,
-            (n, o),
+            n,
+            o,
             &f_d,
             &c_ref,
             Canonical {
@@ -676,7 +680,7 @@ mod tests {
         let (v, o) = (2, 1);
         let mut ring = [0.0; SLOTS * 2];
         ring[2..4].copy_from_slice(&[3.0, 5.0]);
-        let (alpha, beta) = direction(&mut ring, (v, o), (0, 0), &[-1.0, 0.5, -1.0 + 1e-9]);
+        let (alpha, beta) = direction(&mut ring, v, o, 0, 0, &[-1.0, 0.5, -1.0 + 1e-9]);
         assert_eq!(ring[..2], [-0.5, -0.0]);
         assert_eq!((alpha, beta), ([0.0; HISTORY], [0.0; HISTORY]));
     }
@@ -688,11 +692,11 @@ mod tests {
         let (v, o) = (3, 2);
         let mut vectors = [0.0; 5];
         let mut ring = [0.0; 6];
-        assert_eq!(cap(&mut ring, (v, o), &mut vectors), 1.0);
+        assert_eq!(cap(&mut ring, v, o, &mut vectors), 1.0);
         assert_eq!(ring, [0.0; 6]);
         // κ = diag(2, 1) in its 3 × 2: σ_max = 2, scaled by a quarter.
         let mut ring = [2.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        let t = cap(&mut ring, (v, o), &mut vectors);
+        let t = cap(&mut ring, v, o, &mut vectors);
         assert!((t - 0.25).abs() < 1e-9, "{t}");
         assert!((ring[0] - 0.5).abs() < 1e-9, "{ring:?}");
     }

@@ -2,7 +2,7 @@
 //! pseudo-canonical frame, the history's transport into it, and the
 //! preconditioner of its orbital energies.
 
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, blas_extent, part, part_mut};
 
 use super::ORDER;
@@ -55,13 +55,10 @@ pub(crate) struct Rotation<'a, B, I> {
 /// (entire, so Σ → 0 needs no case):
 /// `C_o = C_ref,o cos + C_ref,v κ sinc` and
 /// `C_v = C_ref,v + (C_ref,v κ (cos − 1)/κᵀκ − C_ref,o sinc) κᵀ`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one rotation: κᵀκ's eigensolve and its series through the same slots, each spent by the next"
-)]
 pub(crate) fn rotate<B, I>(
     gpu: &GpuResources,
-    (n, o): (usize, usize),
+    n: usize,
+    o: usize,
     c_ref: &impl DeviceSlice<f64>,
     kappa: &impl DeviceSlice<f64>,
     r: Rotation<'_, B, I>,
@@ -73,13 +70,11 @@ where
 {
     let v = n - o;
     // In range: the layout refused an n² past i32.
-    let (ni, oi, vi) = (
+    let (_, oi, vi) = (
         blas_extent("n", n)?,
         blas_extent("o", o)?,
         blas_extent("v", v)?,
     );
-    let terms = blas_extent("ORDER + 1", ORDER + 1)?;
-    let (no, nv) = (n * o, n * v);
     let Rotation {
         gram,
         lambda,
@@ -96,8 +91,40 @@ where
         OP_T, OP_N, oi, oi, vi, 1.0, kappa, vi, kappa, vi, 0.0, gram, oi,
     )?;
     gpu.syevd(o, gram, lambda, work, info)?;
-    // The three series at once by Horner, over the `o × 3` turns:
-    // f ← diag(λ) f + 1 c_kᵀ, from c_ORDER down.
+    let f = series(gpu, n, o, constants, &*lambda, values)?;
+    // Each function V f(Λ) Vᵀ.
+    for (j, into) in functions.iter_mut().enumerate() {
+        gpu.dgmm(RIGHT, oi, oi, &*gram, oi, &part(&*f, j * o, o), scaled, oi)?;
+        gpu.gemm(
+            OP_N, OP_T, oi, oi, oi, 1.0, &*scaled, oi, &*gram, oi, 0.0, *into, oi,
+        )?;
+    }
+    let [cos, sinc, rest] = functions;
+    let mut products = Products {
+        cos: &*cos,
+        sinc: &*sinc,
+        rest: &*rest,
+        kb,
+        w1,
+        w2,
+    };
+    occupied_columns(gpu, n, o, c_ref, kappa, &mut products, c)?;
+    virtual_columns(gpu, n, o, c_ref, kappa, &mut products, c)
+}
+
+/// The three series of κᵀκ's eigenvalues `lambda` at once by Horner, over
+/// the `o × 3` turns `values`: `f ← diag(λ) f + 1 c_kᵀ`, from `c_ORDER`
+/// down; the turn that holds the sums.
+fn series<'v, B: DeviceSliceMut<f64>>(
+    gpu: &GpuResources,
+    n: usize,
+    o: usize,
+    constants: &B,
+    lambda: &B,
+    values: [&'v mut B; 2],
+) -> Result<&'v mut B> {
+    let oi = blas_extent("o", o)?;
+    let terms = blas_extent("ORDER + 1", ORDER + 1)?;
     let ones = part(constants, 0, o);
     let row = |k: usize| part(constants, n + k, 2 * (ORDER + 1) + 1);
     let [mut f, mut next] = values;
@@ -117,7 +144,7 @@ where
         oi,
     )?;
     for k in (0..ORDER).rev() {
-        gpu.dgmm(LEFT, oi, 3, &*f, oi, &*lambda, next, oi)?;
+        gpu.dgmm(LEFT, oi, 3, &*f, oi, lambda, next, oi)?;
         gpu.gemm(
             OP_N,
             OP_N,
@@ -135,18 +162,40 @@ where
         )?;
         std::mem::swap(&mut f, &mut next);
     }
-    // Each function V f(Λ) Vᵀ.
-    for (j, into) in functions.iter_mut().enumerate() {
-        gpu.dgmm(RIGHT, oi, oi, &*gram, oi, &part(&*f, j * o, o), scaled, oi)?;
-        gpu.gemm(
-            OP_N, OP_T, oi, oi, oi, 1.0, &*scaled, oi, &*gram, oi, 0.0, *into, oi,
-        )?;
-    }
-    let [cos, sinc, rest] = functions;
+    Ok(f)
+}
+
+/// The rotated columns' operands: the three matrix functions of κᵀκ, κ
+/// times the sine's (`n_vir × n_occ`) and the two `n × n_occ` products.
+struct Products<'a, B> {
+    cos: &'a B,
+    sinc: &'a B,
+    rest: &'a B,
+    kb: &'a mut B,
+    w1: &'a mut B,
+    w2: &'a mut B,
+}
+
+/// `C_o = C_ref,o cos + C_ref,v (κ sinc)` into `c`'s first `o` columns.
+fn occupied_columns<B: DeviceSliceMut<f64>>(
+    gpu: &GpuResources,
+    n: usize,
+    o: usize,
+    c_ref: &impl DeviceSlice<f64>,
+    kappa: &impl DeviceSlice<f64>,
+    p: &mut Products<'_, B>,
+    c: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let v = n - o;
+    let (ni, oi, vi) = (
+        blas_extent("n", n)?,
+        blas_extent("o", o)?,
+        blas_extent("v", v)?,
+    );
+    let (no, nv) = (n * o, n * v);
     let (c_o, c_v) = (part(c_ref, 0, no), part(c_ref, no, nv));
-    // C_o = C_ref,o cos + C_ref,v (κ sinc).
     gpu.gemm(
-        OP_N, OP_N, vi, oi, oi, 1.0, kappa, vi, &*sinc, oi, 0.0, kb, vi,
+        OP_N, OP_N, vi, oi, oi, 1.0, kappa, vi, p.sinc, oi, 0.0, p.kb, vi,
     )?;
     let mut occupied = part_mut(c, 0, no);
     gpu.gemm(
@@ -158,7 +207,7 @@ where
         1.0,
         &c_o,
         ni,
-        &*cos,
+        p.cos,
         oi,
         0.0,
         &mut occupied,
@@ -173,21 +222,41 @@ where
         1.0,
         &c_v,
         ni,
-        &*kb,
+        &*p.kb,
         vi,
         1.0,
         &mut occupied,
         ni,
-    )?;
-    // C_v = C_ref,v + ((C_ref,v κ) rest − C_ref,o sinc) κᵀ.
+    )
+}
+
+/// `C_v = C_ref,v + ((C_ref,v κ) rest − C_ref,o sinc) κᵀ` into `c`'s last
+/// `n − o` columns.
+fn virtual_columns<B: DeviceSliceMut<f64>>(
+    gpu: &GpuResources,
+    n: usize,
+    o: usize,
+    c_ref: &impl DeviceSlice<f64>,
+    kappa: &impl DeviceSlice<f64>,
+    p: &mut Products<'_, B>,
+    c: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let v = n - o;
+    let (ni, oi, vi) = (
+        blas_extent("n", n)?,
+        blas_extent("o", o)?,
+        blas_extent("v", v)?,
+    );
+    let (no, nv) = (n * o, n * v);
+    let (c_o, c_v) = (part(c_ref, 0, no), part(c_ref, no, nv));
     gpu.gemm(
-        OP_N, OP_N, ni, oi, vi, 1.0, &c_v, ni, kappa, vi, 0.0, w1, ni,
+        OP_N, OP_N, ni, oi, vi, 1.0, &c_v, ni, kappa, vi, 0.0, p.w1, ni,
     )?;
     gpu.gemm(
-        OP_N, OP_N, ni, oi, oi, 1.0, &*w1, ni, &*rest, oi, 0.0, w2, ni,
+        OP_N, OP_N, ni, oi, oi, 1.0, &*p.w1, ni, p.rest, oi, 0.0, p.w2, ni,
     )?;
     gpu.gemm(
-        OP_N, OP_N, ni, oi, oi, -1.0, &c_o, ni, &*sinc, oi, 1.0, w2, ni,
+        OP_N, OP_N, ni, oi, oi, -1.0, &c_o, ni, p.sinc, oi, 1.0, p.w2, ni,
     )?;
     let mut virtual_ = part_mut(c, no, nv);
     gpu.stream().copy_device(&mut virtual_, &c_v)?;
@@ -198,7 +267,7 @@ where
         vi,
         oi,
         1.0,
-        &*w2,
+        &*p.w2,
         ni,
         kappa,
         vi,
@@ -232,7 +301,8 @@ pub(crate) struct Canonical<'a, B, I> {
 /// energy's derivative in κ at κ = 0 over 4.
 pub(crate) fn pseudo_canonical<B, I>(
     gpu: &GpuResources,
-    (n, o): (usize, usize),
+    n: usize,
+    o: usize,
     f: &impl DeviceSlice<f64>,
     c: &impl DeviceSlice<f64>,
     p: Canonical<'_, B, I>,
@@ -326,17 +396,41 @@ where
     )
 }
 
+/// [`transport`]'s operands: the pseudo-canonical rotations, the matrices
+/// carried and where they land, and a product as long.
+pub(crate) struct Transported<'a, UV, UO, F, I, P> {
+    pub(crate) u_v: &'a UV,
+    pub(crate) u_o: &'a UO,
+    pub(crate) from: &'a F,
+    pub(crate) into: &'a mut I,
+    pub(crate) product: &'a mut P,
+}
+
 /// Each of the `b` `v × o` matrices `X_j` of `from`, side by side, to
 /// `U_vᵀ X_j U_o` into `into`, through `product`, as long, on the GPU's
 /// stream: the history carried into the pseudo-canonical frame (the
 /// module doc's "The history is moved with the frame").
 pub(crate) fn transport(
     gpu: &GpuResources,
-    (v, o, b): (usize, usize, usize),
-    (u_v, u_o): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-    (from, into): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
-    product: &mut impl DeviceSliceMut<f64>,
+    v: usize,
+    o: usize,
+    b: usize,
+    moved: Transported<
+        '_,
+        impl DeviceSlice<f64>,
+        impl DeviceSlice<f64>,
+        impl DeviceSlice<f64>,
+        impl DeviceSliceMut<f64>,
+        impl DeviceSliceMut<f64>,
+    >,
 ) -> Status {
+    let Transported {
+        u_v,
+        u_o,
+        from,
+        into,
+        product,
+    } = moved;
     let (vi, oi, bi) = (
         blas_extent("v", v)?,
         blas_extent("o", o)?,

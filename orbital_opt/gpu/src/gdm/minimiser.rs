@@ -6,7 +6,7 @@ use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, blas_extent, part, part_mut};
 use fb_core_gpu::turn_read;
 
-use super::rotation::{Rotation, constants, preconditioner, rotate, transport};
+use super::rotation::{Rotation, Transported, constants, preconditioner, rotate, transport};
 use super::{
     GdmHost, GdmTenants, HISTORY, MAX_BACKTRACKS, MAX_ROTATION, SLOTS, dot, rise_bar, shortened,
 };
@@ -179,7 +179,8 @@ impl<'p> Minimiser<'p> {
         let [w1, w2] = w;
         rotate(
             gpu,
-            (n, o),
+            n,
+            o,
             &*c_ref,
             &part(&rings[self.current], 0, vo),
             Rotation {
@@ -228,13 +229,14 @@ impl<'p> Minimiser<'p> {
         } else {
             (r1, r0)
         };
-        transport(
-            gpu,
-            (n - o, o, SLOTS),
-            (&g.u_v, &g.u_o),
-            (&*from, &mut *into),
-            &mut g.ring_product,
-        )?;
+        let moved = Transported {
+            u_v: &g.u_v,
+            u_o: &g.u_o,
+            from: &*from,
+            into: &mut *into,
+            product: &mut g.ring_product,
+        };
+        transport(gpu, n - o, o, SLOTS, moved)?;
         let slot = self.next_slot();
         let voi = blas_extent("vo", vo)?;
         let on = gpu.stream();
@@ -452,9 +454,15 @@ impl<'p> Minimiser<'p> {
         let (v, o) = (self.n - self.o, self.o);
         let vo = v * o;
         let voi = blas_extent("vo", vo)?;
-        let pairs = (self.oldest, self.held);
-        let (alpha, beta) = direction(&mut self.ring, (v, o), pairs, &self.epsilon_ref);
-        let t = cap(&mut self.ring, (v, o), &mut self.vectors);
+        let (alpha, beta) = direction(
+            &mut self.ring,
+            v,
+            o,
+            self.oldest,
+            self.held,
+            &self.epsilon_ref,
+        );
+        let t = cap(&mut self.ring, v, o, &mut self.vectors);
         let slot = |j: usize| (self.oldest + j) % HISTORY;
         let GdmTenants {
             rings,
@@ -511,8 +519,10 @@ impl<'p> Minimiser<'p> {
 /// `−(P (g − Σ α_j y_j) + Σ (α_j − β_j) s_j)`.
 pub(super) fn direction(
     ring: &mut [f64],
-    (v, o): (usize, usize),
-    (oldest, held): (usize, usize),
+    v: usize,
+    o: usize,
+    oldest: usize,
+    held: usize,
     epsilon: &[f64],
 ) -> ([f64; HISTORY], [f64; HISTORY]) {
     let vo = v * o;
@@ -556,7 +566,7 @@ pub(super) fn direction(
 /// The ring's first slot, a `v × o` step, scaled to a largest singular
 /// value of at most [`MAX_ROTATION`], the value found by a power iteration
 /// on κᵀκ through `vectors`, at least `v + o` long. The scale, at most 1.
-pub(super) fn cap(ring: &mut [f64], (v, o): (usize, usize), vectors: &mut [f64]) -> f64 {
+pub(super) fn cap(ring: &mut [f64], v: usize, o: usize, vectors: &mut [f64]) -> f64 {
     let kappa = &mut ring[..v * o];
     let (x, rest) = vectors.split_at_mut(o);
     let y = &mut rest[..v];
