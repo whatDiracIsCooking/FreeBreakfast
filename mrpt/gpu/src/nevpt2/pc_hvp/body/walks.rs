@@ -613,7 +613,7 @@ impl<X: DeviceSlice<f64>, Y: DeviceSlice<f64>, B: HeldField> Line<'_, '_, X, Y, 
             )
         };
         let mut rows_of = Tangent {
-            of: Mults::of(base, &*slab, (weight, weights)),
+            of: Mults::of(base, &*slab, weight, weights),
             class,
             counts,
         };

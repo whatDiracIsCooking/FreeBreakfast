@@ -215,7 +215,7 @@ impl<B: HeldField> Pass<'_, B> {
             tile,
             ..
         } = *self.of;
-        let of = Mults::of(base, &[], (weight, bras));
+        let of = Mults::of(base, &[], weight, bras);
         let (mut gt, mut rest) = split_at_mut(&mut *tiles, tile);
         let (mut pq, _) = split_at_mut(&mut rest, 2 * tile);
         for set in 0..sets {
@@ -294,7 +294,7 @@ impl<B: HeldField> Pass<'_, B> {
             tile,
             ..
         } = *self.of;
-        let of = Mults::of(base, dots, (weight, bras));
+        let of = Mults::of(base, dots, weight, bras);
         let (mut w, mut rest) = split_at_mut(&mut *tiles, tile);
         let (mut w_dot, mut rest) = split_at_mut(&mut rest, tile);
         let (mut a, mut rest) = split_at_mut(&mut rest, tile);

@@ -216,7 +216,8 @@ impl<'r> Mults<'r> {
     pub(super) fn of<B: HeldField>(
         base: &'r Held<B>,
         dots: &'r [f64],
-        (weight, bras): (f64, &'r [f64]),
+        weight: f64,
+        bras: &'r [f64],
     ) -> Self {
         Mults {
             y: base.y.host(),
