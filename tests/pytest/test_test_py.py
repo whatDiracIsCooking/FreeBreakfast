@@ -517,8 +517,8 @@ def test_pr_runs_tier4_alone(
 # wwr-sys, and a `cargo test` that exits FAKE_CARGO_TEST_RC. Each call's
 # arguments go to FAKE_CARGO_LOG. With FAKE_CARGO_STALE_LOCK, every --locked
 # call fails as cargo does on a lock its manifests have outgrown. A `test` of
-# fb-core-wwr, the member that links, is tier 4: its one device case is
-# ignored unless --include-ignored.
+# fb-core-wwr, the member that links, is tier 4: its device cases are
+# ignored, and run alone under --ignored.
 # `clippy` exits FAKE_CARGO_CLIPPY_RC, printing a lint error when non-zero;
 # with FAKE_CARGO_DOC_RC, `doc` exits it, printing a rustdoc error.
 # A `test` recorded (--message-format=json-render-diagnostics) prints each
@@ -611,16 +611,16 @@ elif args[0] == "test" and "--list" in args:
 elif args[0] == "test" and "fb-core-wwr" in args:
     artifact("/t/deps/fb_core_wwr-0123abcd", "wwr#fb-core-wwr@0.1.0")
     print("     Running unittests src/lib.rs (/t/deps/fb_core_wwr-0123abcd)")
-    print("test status::tests::names ... ok")
-    if "--include-ignored" in args and "--skip" not in args:
+    if "--ignored" in args and "--skip" not in args:
         print("test runtime::stream::tests::syncs ... ok")
         print("test runtime::tests::tier5_two ... ok")
-        print("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured;"
-              " 0 filtered out; finished in 3.25s")
-    elif "--include-ignored" in args:
+        print("test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured;"
+              " 1 filtered out; finished in 3.25s")
+    elif "--ignored" in args:
         print("test runtime::stream::tests::syncs ... ok")
-        print("test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured")
+        print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured")
     else:
+        print("test status::tests::names ... ok")
         print("test runtime::stream::tests::syncs ... ignored, tier 4: needs a GPU")
         print("test runtime::tests::tier5_two ... ignored, tier 5: needs two GPUs")
         print("test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured")
@@ -1190,9 +1190,10 @@ def test_a_folded_binary_names_each_case_by_its_former_file() -> None:
     assert case["seconds"] == 3.5
 
 
-def _run(calls: list[str]) -> str:
-    """The test run's cargo call: the first `test` call that is no build."""
-    return next(c for c in calls if c.startswith("test") and "--no-run" not in c)
+def _run(calls: list[str], at: int = 0) -> str:
+    """Tier 4's host run's cargo call, or at 1 its device run's: the first
+    and the second `test` call that is no build."""
+    return [c for c in calls if c.startswith("test") and "--no-run" not in c][at]
 
 
 class _HeldCard:
@@ -1284,7 +1285,7 @@ def test_tier4_without_a_device_lists_every_device_case_as_skipped(
     test = _run(calls)
     assert (
         test == "test --locked -j 4 --target-dir target/hip --no-fail-fast "
-        "-p fb-core-wwr -- --test-threads=1"
+        "-p fb-core-wwr"
     )
     # No clippy and no rustdoc: they are CI's.
     assert not [c for c in calls if c.startswith(("clippy", "doc"))]
@@ -1295,7 +1296,7 @@ def test_tier4_without_a_device_lists_every_device_case_as_skipped(
     build = "test --locked -j 4 --target-dir target/hip --no-run -p fb-core-wwr"
     assert calls.index(build) < calls.index(test)
     assert "tier 4 build: ok" in out
-    assert re.search(r"tier 4: ok \(\d+s run, \d+s build\)", out)
+    assert re.search(r"tier 4: ok \(0s run, \d+s host run, \d+s build\)", out)
     assert "tier 4: 1 passed, 0 failed, 2 ignored" in out
     assert "tier 4 skipped 2 case(s) (no device visible: why):" in out
     assert (
@@ -1317,9 +1318,7 @@ def test_tier4_with_one_device_skips_the_tier5_cases_and_names_them(
     rc, calls = _tier4(monkeypatch, tmp_path, devices=1)
     assert rc == 0
     out = capsys.readouterr().out
-    assert next(
-        c for c in calls if c.startswith("test") and "--no-run" not in c
-    ).endswith("-- --test-threads=1 --include-ignored --skip tier5_")
+    assert _run(calls, 1).endswith("-- --test-threads=1 --ignored --skip tier5_")
     assert (
         "test --locked -j 4 --target-dir target/hip "
         "-p fb-core-wwr -- --list --ignored tier5_" in calls
@@ -1342,15 +1341,12 @@ def test_tier4_with_two_devices_runs_them_and_skips_none(
     rc, calls = _tier4(monkeypatch, tmp_path, devices=2)
     assert rc == 0
     out = capsys.readouterr().out
-    assert next(
-        c for c in calls if c.startswith("test") and "--no-run" not in c
-    ).endswith("-- --test-threads=1 --include-ignored")
+    assert _run(calls, 1).endswith("-- --test-threads=1 --ignored")
     assert not any("--list" in c for c in calls)
     assert "tier 4: 3 passed, 0 failed, 0 ignored" in out
     assert "tier 4 skipped: none" in out
-    # Tier 4 is fast too: --include-ignored runs the device cases, not the
-    # slow ones.
-    assert Path(f"{fake_cargo}.fast").read_text() == "1\n"
+    # Tier 4 is fast too: --ignored runs the device cases, not the slow ones.
+    assert Path(f"{fake_cargo}.fast").read_text() == "1\n1\n"
 
 
 def test_a_failing_tier4_fails_and_is_named(
@@ -1472,7 +1468,8 @@ def test_tier4_with_stats_records_its_build_and_run(
     assert f"test --locked -j 4 {flag} --timings --no-run -p fb-core-wwr" in calls
     run = "test --locked -j 4 --target-dir target/hip --no-fail-fast"
     run += " --message-format=json-render-diagnostics"
-    assert _run(calls).startswith(f"{run} -p fb-core-wwr --")
+    assert _run(calls) == f"{run} -p fb-core-wwr"
+    assert _run(calls, 1).startswith(f"{run} -p fb-core-wwr --")
     build = stats["build"]
     assert list(build) == list(gates.load_metrics().BUILD_FIELDS)
     assert build["mode"] == "incremental"
@@ -1813,7 +1810,7 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     # Tier 3's 5 passed and 1 ignored, then tier 4's 3 passed.
     assert night.counts == (8, 0, 1)
     assert night.skips == []
-    assert Path(f"{fake_cargo}.fast").read_text() == "unset\nunset\n"
+    assert Path(f"{fake_cargo}.fast").read_text() == "unset\n" * 3
     calls = fake_cargo.read_text().splitlines()
     tests = [c for c in calls if c.startswith("test")]
     # Each recorded, so its cases reach the night's record.
@@ -1823,9 +1820,11 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
         # Every crate's tier 4, as `pr --all`, built before the card.
         "test --locked -j 4 --target-dir target/hip"
         " --message-format=json-render-diagnostics --timings --no-run -p fb-core-wwr",
-        "test --locked -j 4 --target-dir target/hip --no-fail-fast"
-        " --message-format=json-render-diagnostics"
-        " -p fb-core-wwr -- --test-threads=1 --include-ignored",
+        *(
+            "test --locked -j 4 --target-dir target/hip --no-fail-fast"
+            f" --message-format=json-render-diagnostics -p fb-core-wwr{run}"
+            for run in ("", " -- --test-threads=1 --ignored")
+        ),
     ]
     by_name = {c["name"]: (c["binary"], c["status"]) for c in night.cases}
     assert by_name == {
@@ -1922,8 +1921,8 @@ def test_the_nightlys_cargo_tests_run_under_its_runner_and_sample_the_card(
     assert night.rc == 0
     runners = Path(f"{fake_cargo}.runner").read_text().splitlines()
     runner = f"{sys.executable} {gates.CASE_RUNNER}"
-    # Tier 3's test, tier 4's, and tier 4's --list of the tier-5 cases.
-    assert runners == [runner, runner, "none"]
+    # Tier 3's test, tier 4's two, and tier 4's --list of the tier-5 cases.
+    assert runners == [runner, runner, runner, "none"]
     assert sampled and set(sampled) == {"hip"}
     assert peaks.device() == [
         {"index": 0, "name": "card", "peak_mib": 100 * len(sampled), "total_mib": 999}
