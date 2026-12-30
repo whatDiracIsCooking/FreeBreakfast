@@ -11,15 +11,13 @@
 //! rows, and the store's core rows are fitted already
 //! (`Σ_p c_ip G_pq`), so the second side is the first's contracted with G.
 
-use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut};
-use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::ResidentScratch;
 
-use super::atom_functions;
+use super::{Passes, atom_functions};
 use crate::{OP_N, OP_T, as_i32};
 
 /// `end` uploaded into `into` and fitted there, `L⁻ᵀ` against the metric's
@@ -29,7 +27,8 @@ pub(super) fn fitted<'a>(
     factor: &PartMut<'_, f64>,
     into: &mut PartMut<'_, f64>,
     end: PinnedScratch<'a, f64>,
-    (qi, columns): (i32, i32),
+    qi: i32,
+    columns: i32,
 ) -> Result<PinnedScratch<'a, f64>> {
     let end = turn_read!(gpu.stream().upload(&mut *into, end)?)?;
     fb_recipes::trsm(
@@ -38,29 +37,57 @@ pub(super) fn fitted<'a>(
     Ok(end)
 }
 
+/// The two factors of a block's pairs, `a` columns each.
+pub(super) struct Factors<'a> {
+    pub(super) left: Part<'a, f64>,
+    pub(super) right: Part<'a, f64>,
+    pub(super) a: usize,
+}
+
+/// The fit a block moves by: M¹, the metric's lower factor and the factors'
+/// pairs fitted, each on gpu0.
+pub(super) struct Fit<'a> {
+    pub(super) m1: Part<'a, f64>,
+    pub(super) factor: Part<'a, f64>,
+    pub(super) pairs: Part<'a, f64>,
+}
+
+/// The tenants the walk runs in, a run's derivative slab and its metric
+/// term, and where every coordinate's block goes.
+pub(super) struct Room<'r, 'a> {
+    pub(super) slab: &'r mut PartMut<'a, f64>,
+    pub(super) metric_term: &'r mut PartMut<'a, f64>,
+    pub(super) blocks: &'r mut PartMut<'a, f64>,
+}
+
+/// The Gram matrix's sizes: `n_aux`, `n_act²`, the coordinates and a run's
+/// atoms at most.
+#[derive(Clone, Copy)]
+pub(super) struct Runs {
+    pub(super) q: usize,
+    pub(super) a2: usize,
+    pub(super) n3: usize,
+    pub(super) most: usize,
+}
+
 /// Every coordinate's block over `(left, right)`, `n_act` columns each,
 /// moved to the r gauge into `blocks` a run of atoms at a time: `r^x =
 /// B^[x] − ½ L⁻¹ M^x c`, c the same factors' pairs fitted on gpu0, M^x
 /// from M¹'s rows on the coordinate's atom by two gemms, and one trsm
 /// against `factor`, the metric's lower factor.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the manager's walk, its factors, the fit and the tenants it runs in"
-)]
 pub(super) fn r_gauge(
-    manager: &EriManager,
-    (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
-    held: &mut Held<'_>,
+    passes: &mut Passes<'_, '_>,
     records: &mut ResidentScratch<'_>,
-    (left, right, a): (Part<'_, f64>, Part<'_, f64>, usize),
-    (m1, factor, fitted_pairs): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    (slab, metric_term, blocks): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
+    factors: Factors<'_>,
+    fit: Fit<'_>,
+    room: Room<'_, '_>,
     most: usize,
 ) -> Status {
+    let (manager, dims, bases) = (passes.manager, passes.dims, (passes.basis, passes.aux));
+    let held = &mut *passes.held;
+    let Factors { left, right, a } = factors;
+    let (m1, factor, fitted_pairs) = (fit.m1, fit.factor, fit.pairs);
+    let (slab, metric_term, blocks) = (room.slab, room.metric_term, room.blocks);
     let q = dims.n_aux;
     let (a2, atoms) = (a * a, bases.0.natoms() as usize);
     let blk = q * a2;
@@ -162,11 +189,14 @@ pub(super) fn r_gauge(
 /// into `z` by one strided-batched gemm, then `Z^yᵀ X` into rows y.
 pub(super) fn gram_of(
     gpu: &GpuResources,
-    (r, x): (Part<'_, f64>, Part<'_, f64>),
+    r: Part<'_, f64>,
+    x: Part<'_, f64>,
     gamma2: Part<'_, f64>,
-    (z, gram): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
-    (q, a2, n3, most): (usize, usize, usize, usize),
+    z: &mut PartMut<'_, f64>,
+    gram: &mut PartMut<'_, f64>,
+    runs: Runs,
 ) -> Status {
+    let Runs { q, a2, n3, most } = runs;
     let blk = q * a2;
     let (qi, a2i, blki, n3i) = (as_i32(q)?, as_i32(a2)?, as_i32(blk)?, as_i32(n3)?);
     for y0 in (0..n3).step_by(3 * most) {

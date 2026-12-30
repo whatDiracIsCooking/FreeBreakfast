@@ -16,8 +16,8 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, Store};
 
-use super::gauge::{fitted, gram_of, r_gauge};
-use super::{GPU0, Pieces, Rotation, Shape, Tenants};
+use super::gauge::{Factors, Fit, Room, Runs, fitted, gram_of, r_gauge};
+use super::{GPU0, Passes, Pieces, Rotation, Shape, Tenants};
 #[cfg(doc)]
 use super::{Spans, rotated_least};
 use crate::gradient::{self, whole};
@@ -580,9 +580,9 @@ impl Tenants<'_> {
                 }
             }
             let gpu = held.gpu(GPU0);
-            side = fitted(gpu, &factor, &mut core, side, (qi, as_i32(nc * o)?))?;
+            side = fitted(gpu, &factor, &mut core, side, qi, as_i32(nc * o)?)?;
             side = turn_read!(gpu.stream().download(side, &core)?)?;
-            partner_side = fitted(gpu, &factor, &mut core, partner_side, (qi, as_i32(nc * o)?))?;
+            partner_side = fitted(gpu, &factor, &mut core, partner_side, qi, as_i32(nc * o)?)?;
             partner_side = turn_read!(gpu.stream().download(partner_side, &core)?)?;
         }
         // The base's: c, `T_ip` over (C_core, C_occ), and c G_b, as
@@ -613,14 +613,15 @@ impl Tenants<'_> {
                 }
             }
             let gpu = held.gpu(GPU0);
-            base_side = fitted(gpu, &factor, &mut core, base_side, (qi, as_i32(nc * o)?))?;
+            base_side = fitted(gpu, &factor, &mut core, base_side, qi, as_i32(nc * o)?)?;
             base_side = turn_read!(gpu.stream().download(base_side, &core)?)?;
             base_partner_side = fitted(
                 gpu,
                 &factor,
                 &mut core,
                 base_partner_side,
-                (qi, as_i32(nc * o)?),
+                qi,
+                as_i32(nc * o)?,
             )?;
             base_partner_side = turn_read!(gpu.stream().download(base_partner_side, &core)?)?;
         }
@@ -764,7 +765,7 @@ impl Tenants<'_> {
                     up[to..to + q].copy_from_slice(&partner[from..from + q]);
                 }
             }
-            up = fitted(gpu, &factor, &mut c_act, up, (qi, as_i32(a * a)?))?;
+            up = fitted(gpu, &factor, &mut c_act, up, qi, as_i32(a * a)?)?;
             up[..blk].fill(0.0);
             for tt in 0..a {
                 for u in 0..a {
@@ -781,7 +782,7 @@ impl Tenants<'_> {
                     }
                 }
             }
-            *h_act = Some(fitted(gpu, &factor, &mut c_x, up, (qi, as_i32(a * a)?))?);
+            *h_act = Some(fitted(gpu, &factor, &mut c_x, up, qi, as_i32(a * a)?)?);
         }
         *h_kappa = Some(k);
 
@@ -795,13 +796,29 @@ impl Tenants<'_> {
             (c_tilde_act, part(&c_x, 0, blk), &mut x_blocks),
         ] {
             r_gauge(
-                manager,
-                (dims, bases),
-                held,
+                &mut Passes {
+                    manager,
+                    dims,
+                    basis: bases.0,
+                    aux: bases.1,
+                    held,
+                },
                 records,
-                (left, c_act_orbitals, a),
-                (m1, part(&factor, 0, q * q), fitted_pairs),
-                (&mut slab, &mut metric_term, into),
+                Factors {
+                    left,
+                    right: c_act_orbitals,
+                    a,
+                },
+                Fit {
+                    m1,
+                    factor: part(&factor, 0, q * q),
+                    pairs: fitted_pairs,
+                },
+                Room {
+                    slab: &mut slab,
+                    metric_term: &mut metric_term,
+                    blocks: into,
+                },
                 most,
             )?;
         }
@@ -815,10 +832,12 @@ impl Tenants<'_> {
         *h_gamma2 = Some(turn_read!(gpu.stream().upload(&mut gamma2_device, up)?)?);
         gram_of(
             gpu,
-            (part(&blocks, 0, n3 * blk), part(&x_blocks, 0, n3 * blk)),
+            part(&blocks, 0, n3 * blk),
+            part(&x_blocks, 0, n3 * blk),
             part(&gamma2_device, 0, a2 * a2),
-            (&mut metric_term, &mut gram),
-            (q, a2, n3, most),
+            &mut metric_term,
+            &mut gram,
+            Runs { q, a2, n3, most },
         )?;
         let back = turn_read!(gpu.stream().download(home(h_gram, "Gram matrix"), &gram)?)?;
         for x in 0..n3 {
@@ -835,10 +854,12 @@ impl Tenants<'_> {
             *h_gamma2 = Some(turn_read!(gpu.stream().upload(&mut gamma2_device, up)?)?);
             gram_of(
                 gpu,
-                (part(&blocks, 0, n3 * blk), part(&blocks, 0, n3 * blk)),
+                part(&blocks, 0, n3 * blk),
+                part(&blocks, 0, n3 * blk),
                 part(&gamma2_device, 0, a2 * a2),
-                (&mut metric_term, &mut gram),
-                (q, a2, n3, most),
+                &mut metric_term,
+                &mut gram,
+                Runs { q, a2, n3, most },
             )?;
             let back = turn_read!(gpu.stream().download(home(h_gram, "Gram matrix"), &gram)?)?;
             for (piece, b) in cross_active.iter_mut().zip(&back[..n3 * n3]) {

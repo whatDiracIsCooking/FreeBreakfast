@@ -40,6 +40,8 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::Part;
+use fb_core_gpu::flow::Held;
 #[cfg(doc)]
 use fb_integrals::df_eri::HessianInto;
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
@@ -558,6 +560,33 @@ pub struct Pieces<'a> {
     /// W_PQ, `n_aux × n_aux` column-major: the metric's second-derivative
     /// term is the host's `Σ W_PQ (P|Q)^xy`.
     pub w: &'a mut [f64],
+}
+
+/// The manager's passes as a stage runs them: the manager, its dimensions,
+/// the orbital and aux sets it was built for, and the guards.
+struct Passes<'p, 'h> {
+    manager: &'p EriManager,
+    dims: &'p EriDims,
+    basis: &'p BasisSet,
+    aux: &'p BasisSet,
+    held: &'p mut Held<'h>,
+}
+
+/// The orbitals on gpu0: C's core (one column at the least), active and
+/// occupied columns, and the counts of core and active.
+#[derive(Clone, Copy)]
+struct Orbitals<'c> {
+    core: Part<'c, f64>,
+    act: Part<'c, f64>,
+    occ: Part<'c, f64>,
+    nc: usize,
+    a: usize,
+}
+
+/// The host's store and its partner.
+struct Stores<'s> {
+    store: &'s mut [f64],
+    partner: &'s mut [f64],
 }
 
 /// Each atom's aux functions, in order.
