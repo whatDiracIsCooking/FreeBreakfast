@@ -21,8 +21,8 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::{scope, turn_read};
 
-use crate::ResponsePhase;
 use crate::lagrangian::Integrals;
+use crate::{Perturbed, Pinned, ResponsePhase, Share, Sources};
 
 mod amplitudes;
 mod response;
@@ -483,21 +483,28 @@ pub fn respond(
                 .stream()
                 .upload(&mut part_mut(&mut on.fock, 0, len), h)?;
             on.h_fock = Some(turn_read!(up)?);
-            let (staging, landing) = phase.run_share(
-                (g, n_gpus),
+            let share = Share {
+                k: g,
+                n_gpus,
                 gpu,
                 ring,
-                on.staging.take().expect("the staging is home"),
-                on.landing.take().expect("the landing is home"),
+            };
+            let pinned = Pinned {
+                staging: on.staging.take().expect("the staging is home"),
+                landing: on.landing.take().expect("the landing is home"),
+            };
+            let from = Sources {
                 b_ia,
+                eps_occ: part(&on.eps, 0, a),
+                eps_vir: part(&on.eps, a, v),
+            };
+            let along = Perturbed {
                 b_x,
-                &part(&on.eps, 0, a),
-                &part(&on.eps, a, v),
-                &part(&on.fock, 0, h_oo.len()),
-                &part(&on.fock, h_oo.len(), h_vv.len()),
-                &mut on.scratch,
-                &mut tasks,
-            )?;
+                f_oo: part(&on.fock, 0, h_oo.len()),
+                f_vv: part(&on.fock, h_oo.len(), h_vv.len()),
+            };
+            let (staging, landing) =
+                phase.run_share(share, pinned, &from, &along, &mut on.scratch, &mut tasks)?;
             on.staging = Some(staging);
             on.landing = Some(landing);
             Ok(())
