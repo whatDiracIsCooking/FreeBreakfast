@@ -204,7 +204,7 @@ pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the blocks, the pairs and kets, T, the batch, the two tenants and the result"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn sc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -290,18 +290,13 @@ pub fn sc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>
                 plan.device, room.0
             )));
         }
-        let rho_of = |m: usize| parts(&held, m * rho_len(n), n);
-        sc_walk(
-            gpu,
-            class,
-            counts,
-            blocks,
+        let states = States {
             first,
-            (ns, &live),
-            &rho_of,
-            plan.step,
-            &mut region,
-        )?;
+            ns,
+            live: &live,
+            rho_of: |m: usize| parts(&held, m * rho_len(n), n),
+        };
+        sc_walk(gpu, class, counts, blocks, &states, plan.step, &mut region)?;
         let (rows, cols) = block(class, counts);
         let len = rows * cols;
         let acc = &mut d.0[b];
@@ -324,25 +319,38 @@ pub(super) fn n_mo(c: &Counts) -> usize {
     c.core + c.act + c.virt
 }
 
+/// The states an SC class's walk brackets.
+struct States<'a, 'e, R> {
+    /// The first given entry, whose `h1e_v_*` every entry shares.
+    first: &'a EnergyInputs<'e>,
+    /// How many states there are, live or not.
+    ns: usize,
+    /// Which states T weighs.
+    live: &'a [bool],
+    /// A state's ρ, its three parts.
+    rho_of: R,
+}
+
 /// An SC class's every live state's W into the head of `region`, `ns`
 /// blocks: the one-body term over the whole `h1e_v`, then the class's
 /// slabs `step` rows at a time against ρ. Enqueue-only.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the class, its blocks, the shared entry, the states and the region"
-)]
 #[track_caller]
 fn sc_walk<'s>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
     blocks: &impl BlockSource,
-    first: &EnergyInputs<'_>,
-    (ns, live): (usize, &[bool]),
-    rho_of: &impl Fn(usize) -> [Part<'s, f64>; 3],
+    states: &States<'_, '_, impl Fn(usize) -> [Part<'s, f64>; 3]>,
     step: usize,
     region: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let States {
+        first,
+        ns,
+        live,
+        rho_of,
+    } = states;
+    let ns = *ns;
     let n = counts.act;
     let (rows, cols) = block(class, counts);
     let len = rows * cols;
