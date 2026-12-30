@@ -216,21 +216,33 @@ impl Tenants<'_> {
     }
 }
 
+/// Which of the gate's tenants a layout lays ([`GateSpans::new`]).
+pub(super) struct GateKind {
+    /// The QD layout's roots: z every root's, and a host end holding the
+    /// roots and z.
+    pub(super) qd: Option<usize>,
+    /// Whether the gate runs. Without it, the tenants ρ's orbital gradient
+    /// takes alone: Z, z, κ, the moved C and the root's RDMs empty, and two
+    /// `n_mo²` host arrays.
+    pub(super) gate: bool,
+    /// Whether the active-space scratch is the caller's, lent at the carve,
+    /// and none laid here.
+    pub(super) lent: bool,
+}
+
 impl GateSpans {
-    /// The gate's tenants at `f`'s shape over `dims`, the CI's `dim` and
-    /// `count` pairs ([`Spans::new`](super::Spans::new)'s); with `qd`'s roots z every root's
-    /// and a host end holding the roots and z, the QD layout's. Without
-    /// `gate`, those ρ's orbital gradient takes alone: Z, z, κ, the moved C
-    /// and the root's RDMs empty, and two `n_mo²` host arrays. With `lent`
-    /// no active-space scratch, the caller's lent at the carve.
+    /// The gate's tenants of `kind` at `f`'s shape over `dims`, the CI's
+    /// `dim` and `count` pairs ([`Spans::new`](super::Spans::new)'s).
     pub(super) fn new(
         device: &mut Layout,
         pinned: &mut Layout,
         f: &Functional,
         dims: &EriDims,
-        (dim, count): (usize, usize),
-        (qd, gate, lent): (Option<usize>, bool, bool),
+        dim: usize,
+        count: usize,
+        kind: &GateKind,
     ) -> Self {
+        let GateKind { qd, gate, lent } = *kind;
         let (z_len, end) = match qd {
             Some(roots) => (roots * dim, 2 * roots * dim),
             None => (dim, dim),
