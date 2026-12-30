@@ -122,24 +122,38 @@ pub(super) fn start(
     }
 }
 
-/// `out += scale · spec(values)`, or with `tangents` its product rule: one
-/// call per operand, that operand's tangent in its place and the others'
-/// values. A batched dot (`quadratic`) when `batched`, an einsum otherwise,
-/// a trace through `delta`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a term's string, kind, operands, identity and scale, the output and the scratch"
-)]
+/// Names one term's call, `out += scale · spec(operands)`.
+///
+/// A batched dot (`quadratic`) when `batched`, an einsum otherwise, a
+/// trace through `delta`.
+#[derive(Clone, Copy)]
+pub(super) struct Term<'a, 'p> {
+    pub(super) spec: &'a str,
+    pub(super) batched: bool,
+    pub(super) delta: Option<Part<'p, f64>>,
+    pub(super) scale: f64,
+}
+
+/// Adds `term` over `values` onto `out`, or with `tangents` its product
+/// rule.
+///
+/// The product rule is one call per operand, that operand's tangent in its
+/// place and the others' values.
 pub(super) fn term_into(
     gpu: &GpuResources,
-    (spec, batched): (&str, bool),
+    term: Term<'_, '_>,
     values: &[(Part<'_, f64>, &[usize])],
     tangents: Option<&[Part<'_, f64>]>,
-    delta: Option<Part<'_, f64>>,
-    scale: f64,
-    (out, out_dims): (&mut PartMut<'_, f64>, &[usize]),
+    out: &mut PartMut<'_, f64>,
+    out_dims: &[usize],
     scratch: &mut PartMut<'_, f64>,
 ) -> Status {
+    let Term {
+        spec,
+        batched,
+        delta,
+        scale,
+    } = term;
     let mut call = |operands: &[(Part<'_, f64>, &[usize])]| match batched {
         true => {
             let delta = delta.ok_or_else(|| {
@@ -189,12 +203,16 @@ pub(super) fn f_blocks<'p>(
                 tangent.map(|tan| t.ops.iter().map(|&o| tan(o)).collect());
             term_into(
                 gpu,
-                (t.spec, false),
+                Term {
+                    spec: t.spec,
+                    batched: false,
+                    delta: None,
+                    scale: t.scale,
+                },
                 &values,
                 dots.as_deref(),
-                None,
-                t.scale,
-                (out, &[n, n]),
+                out,
+                &[n, n],
                 scratch,
             )?;
         }

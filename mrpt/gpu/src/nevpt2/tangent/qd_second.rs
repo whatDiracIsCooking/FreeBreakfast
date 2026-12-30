@@ -12,7 +12,7 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::first::epsilon_down;
+use super::first::{Ci, Dual, Point, Rdms, epsilon_down};
 use super::qd::{QdOutputs, qd_outputs, qd_outputs_len};
 use super::scratch::{Spare, check};
 use super::second::{f_second, integrals_second, own_second, table_second};
@@ -85,7 +85,7 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (m, q, a, v) = (s.m(), s.q, s.a, s.v);
     let n = weights.len();
     let n_det = alpha.strings().len() * beta.strings().len();
-    check(f, n_det, scratch.len(), host)?;
+    let n_det32 = check(f, n_det, scratch.len(), host)?;
     let (bq, a2, a4, a6) = (m * m * q, a * a, a.pow(4), a.pow(6));
     let total = f.arrays_len();
     let all = qd_adjoint::arrays_len(f, n).0;
@@ -94,6 +94,13 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (own, pair) = (own_len(a), transition_len(a));
     let per_electron = 1.0 / f.electrons as f64;
     let sets = (alpha, beta);
+    let ci = Ci {
+        alpha,
+        beta,
+        act: a,
+        n_det32,
+        tile_bytes: f.tile_bytes,
+    };
     let c = |r: usize| part(vectors, r * n_det, n_det);
     // (I, J)'s place among the ordered pairs, I < J: (J, I)'s mirror.
     let mirror = |bra: usize, ket: usize| ket * (n - 1) + bra - 1;
@@ -103,15 +110,22 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (more, mut rest) = split_at_mut(&mut rest, 3 * a6);
     let (junk, mut rest) = split_at_mut(&mut rest, a2 + a4);
     let (moved, mut rest) = split_at_mut(&mut rest, n_det);
-    let (norm, mut work) = split_at_mut(&mut rest, 1);
+    let (norm, work) = split_at_mut(&mut rest, 1);
     let mut spare = Spare {
         more,
         junk,
         moved,
         norm,
+        work,
     };
     vv_out(gpu, &s, &b_mo, &mut vv)?;
     let get = |field: Field| value.shared.built.get(field);
+    let point = Point {
+        s: &s,
+        f,
+        get: &get,
+        vv: &vv,
+    };
 
     #[expect(
         clippy::disallowed_methods,
@@ -137,7 +151,7 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             dm1, d, g, h1e, sr, si_w, sir_w, eps_c, eps_v, si, sir,
         ];
 
-        integrals_second(gpu, &s, along(F::Aa), &mut runs, &mut work)?;
+        integrals_second(gpu, &s, along(F::Aa), &mut runs, &mut spare.work)?;
         let eri_s = &runs[F::Eri as usize];
         let eri_s = part(eri_s, 0, eri_s.len());
         // Each root's own RDMs, dm2 and dm1 dm3's traces.
@@ -148,12 +162,22 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             let (mut f3ca, mut f3ac) = split_at_mut(&mut rest, a6);
             own_second(
                 gpu,
-                (sets, a),
-                (c(r), cd(r)),
-                (get(F::Eri), along(F::Eri), eri_s),
-                [&mut dm3, &mut f3ca, &mut f3ac],
+                ci,
+                Dual {
+                    value: c(r),
+                    dot: cd(r),
+                },
+                Dual {
+                    value: get(F::Eri),
+                    dot: along(F::Eri),
+                },
+                eri_s,
+                Rdms {
+                    dm3: &mut dm3,
+                    f3ca: &mut f3ca,
+                    f3ac: &mut f3ac,
+                },
                 &mut spare,
-                (&mut work, f.tile_bytes),
             )?;
             traces(
                 gpu,
@@ -161,7 +185,7 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 get(F::DeltaA),
                 part(&dm3, 0, a6),
                 &mut dm12,
-                &mut work,
+                &mut spare.work,
             )?;
         }
         // Each ordered pair's transition RDMs: (I, J), I < J, twice the
@@ -185,7 +209,7 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     (&cd(bra), &cd(ket)),
                     (Parity::None, Parity::None),
                     (&mut j1, &mut j2, &mut e1),
-                    &mut tile_of(f.tile_bytes, &mut work, n_det, |w| {
+                    &mut tile_of(f.tile_bytes, &mut spare.work, n_det, |w| {
                         rdm3_scratch_len(a, n_det, w, Parity::None)
                     }),
                 )?;
@@ -197,7 +221,7 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 get(F::DeltaA),
                 part(&dm3, 0, a6),
                 &mut dm12,
-                &mut work,
+                &mut spare.work,
             )?;
         }
         // The shared RDMs: zero, as the value's, and γ̈_SA in dm1.
@@ -219,16 +243,16 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 }
             }
         }
-        table_second(gpu, (&s, f), &get, &along, (&mut runs, false), &mut work)?;
+        table_second(gpu, point, &along, &mut runs, false, &mut spare.work)?;
         vv_out(gpu, &s, &bd, &mut vv_dot)?;
         f_second(
             gpu,
-            &s,
-            (&get, &vv),
-            (&along, &vv_dot),
+            point,
+            &along,
+            &vv_dot,
             &runs,
             &mut f_s,
-            &mut work,
+            &mut spare.work,
         )?;
         epsilons.push(epsilon_down(gpu, &s, &runs, host)?);
     }

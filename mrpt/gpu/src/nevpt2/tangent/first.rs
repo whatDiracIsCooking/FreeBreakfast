@@ -12,8 +12,53 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, permute};
 
 use super::scratch::Spare;
-use super::terms::{H2E, Op, axpby, blocks_out, f_blocks, start, term_into};
+use super::terms::{H2E, Op, Term, axpby, blocks_out, f_blocks, start, term_into};
 use crate::nevpt2::adjoint::{BUILDS, Field as F, Field, Functional, Shape, read, split, tile_of};
+
+/// Names the CI side an RDM build reads.
+#[derive(Clone, Copy)]
+pub(super) struct Ci<'a> {
+    pub(super) alpha: &'a DeviceStringSet<'a>,
+    pub(super) beta: &'a DeviceStringSet<'a>,
+    /// n_act.
+    pub(super) act: usize,
+    /// The determinants, as the BLAS takes them.
+    pub(super) n_det32: i32,
+    /// The cap of an RDM build's tile, in bytes.
+    pub(super) tile_bytes: usize,
+}
+
+impl<'a> Ci<'a> {
+    /// The string sets as the RDM builds take them, α then β.
+    pub(super) fn sets(&self) -> (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>) {
+        (self.alpha, self.beta)
+    }
+}
+
+/// Pairs a quantity at the point with its tangent along the direction.
+#[derive(Clone, Copy)]
+pub(super) struct Dual<'p> {
+    pub(super) value: Part<'p, f64>,
+    pub(super) dot: Part<'p, f64>,
+}
+
+/// Names the three RDM outputs of one state or one pair, `n_act⁶` each.
+pub(super) struct Rdms<'a, 'd, 'f> {
+    pub(super) dm3: &'a mut PartMut<'d, f64>,
+    pub(super) f3ca: &'a mut PartMut<'f, f64>,
+    pub(super) f3ac: &'a mut PartMut<'f, f64>,
+}
+
+/// Names the point a direction's tangents are taken at.
+#[derive(Clone, Copy)]
+pub(super) struct Point<'a, 'p, 'v> {
+    pub(super) s: &'a Shape,
+    pub(super) f: &'a Functional,
+    /// The value's arrays.
+    pub(super) get: &'a dyn Fn(Field) -> Part<'p, f64>,
+    /// B_vv whole.
+    pub(super) vv: &'a PartMut<'v, f64>,
+}
 
 /// The integrals' tangents into `runs` (the module's "Every builder term
 /// by its product rule"): the blocks, B_cc's diagonal and B_vv's out of
@@ -37,12 +82,16 @@ pub(super) fn integrals_tangent(
         let dims = s.dims(F::Aa);
         term_into(
             gpu,
-            (H2E, false),
+            Term {
+                spec: H2E,
+                batched: false,
+                delta: None,
+                scale: 1.0,
+            },
             &[(aa, dims.s()), (aa, dims.s())],
             Some(&[others.get(F::Aa), others.get(F::Aa)]),
-            None,
-            1.0,
-            (out, &[a; 4]),
+            out,
+            &[a; 4],
             work,
         )?;
     }
@@ -58,19 +107,20 @@ pub(super) fn integrals_tangent(
 }
 
 /// The transition dm3's tangent into `out`, `⟨ḃ|E E E|k⟩ + ⟨b|E E E|k̇⟩`
-/// at the bra `b` and the ket `k`, by `trans_rdm3` twice.
+/// at the bra and the ket, by `trans_rdm3` twice.
 pub(super) fn dm3_tangent(
     gpu: &GpuResources,
-    (sets, a): ((&DeviceStringSet, &DeviceStringSet), usize),
-    (bra, bra_dot): (Part<'_, f64>, Part<'_, f64>),
-    (ket, ket_dot): (Part<'_, f64>, Part<'_, f64>),
+    ci: Ci<'_>,
+    bra: Dual<'_>,
+    ket: Dual<'_>,
     out: &mut PartMut<'_, f64>,
     spare: &mut Spare<'_>,
-    (work, cap): (&mut PartMut<'_, f64>, usize),
 ) -> Status {
+    let (sets, a) = (ci.sets(), ci.act);
+    let (bra, bra_dot, ket, ket_dot) = (bra.value, bra.dot, ket.value, ket.dot);
     let (mut e1, _) = split_at_mut(&mut spare.more, a.pow(6));
     let (mut j1, mut j2) = split_at_mut(&mut spare.junk, a * a);
-    let mut tile = tile_of(cap, work, ket.len(), |w| {
+    let mut tile = tile_of(ci.tile_bytes, &mut spare.work, ket.len(), |w| {
         rdm3_scratch_len(a, ket.len(), w, Parity::None)
     });
     trans_rdm3(
@@ -93,31 +143,33 @@ pub(super) fn dm3_tangent(
 }
 
 /// A pair (I, J), I < J's transition dm3, f3ca and f3ac tangents into
-/// `out` at the bra `b` and the ket `k` (the module's "The uniform
+/// `out` at the bra and the ket (the module's "The uniform
 /// perturber space"): `trans_rdm3_f3` at (ḃ, k) and (b, k̇) over the
-/// value's `eri`, then at (b, k) over its tangent `eri_t`, that call's dm3
+/// value's `eri`, then at (b, k) over its tangent, that call's dm3
 /// dropped.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the strings, the bra and the ket with their directions, (tu|vw) and its tangent, the three outputs, the spare and the work"
-)]
 pub(super) fn pair_tangent(
     gpu: &GpuResources,
-    (sets, a): ((&DeviceStringSet, &DeviceStringSet), usize),
-    (bra, bra_dot): (Part<'_, f64>, Part<'_, f64>),
-    (ket, ket_dot): (Part<'_, f64>, Part<'_, f64>),
-    (eri, eri_t): (Part<'_, f64>, Part<'_, f64>),
-    dm3_t: &mut PartMut<'_, f64>,
-    (f3ca_t, f3ac_t): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
+    ci: Ci<'_>,
+    bra: Dual<'_>,
+    ket: Dual<'_>,
+    eri: Dual<'_>,
+    out: Rdms<'_, '_, '_>,
     spare: &mut Spare<'_>,
-    (work, cap): (&mut PartMut<'_, f64>, usize),
 ) -> Status {
+    let (sets, a) = (ci.sets(), ci.act);
+    let (bra, bra_dot, ket, ket_dot) = (bra.value, bra.dot, ket.value, ket.dot);
+    let (eri, eri_t) = (eri.value, eri.dot);
+    let Rdms {
+        dm3: dm3_t,
+        f3ca: f3ca_t,
+        f3ac: f3ac_t,
+    } = out;
     let a6 = a.pow(6);
     let none = (Parity::None, Parity::None);
     let (mut e1, mut rest) = split_at_mut(&mut spare.more, a6);
     let (mut e2, mut e3) = split_at_mut(&mut rest, a6);
     let (mut j1, mut j2) = split_at_mut(&mut spare.junk, a * a);
-    let mut tile = tile_of(cap, work, ket.len(), |w| {
+    let mut tile = tile_of(ci.tile_bytes, &mut spare.work, ket.len(), |w| {
         rdm3_scratch_len(a, ket.len(), w, Parity::None)
     });
     trans_rdm3_f3(
@@ -158,30 +210,33 @@ pub(super) fn pair_tangent(
 }
 
 /// One state's own dm3, f3ca and f3ac tangents into `out` at its vector
-/// `c` along `cd` (the module's "The RDMs, exactly"): dm3 by
+/// `c` along its direction (the module's "The RDMs, exactly"): dm3 by
 /// [`dm3_tangent`], f3's share of ċ by `rdm3`'s polarization at
-/// `s ‖ċ‖ = 1` over the value's `eri`, then f3 at `eri_t`, (tu|vw)'s
-/// tangent. It waits on the stream for ‖ċ‖.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the strings, the vector and its direction, (tu|vw) and its tangent, the three outputs, the spare, the host end and the work"
-)]
+/// `s ‖ċ‖ = 1` over the value's `eri`, then f3 at (tu|vw)'s tangent. It
+/// waits on the stream for ‖ċ‖.
 pub(super) fn own_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
-    (sets, a, n_det32): ((&DeviceStringSet, &DeviceStringSet), usize, i32),
-    (c, cd): (Part<'_, f64>, Part<'_, f64>),
-    (eri, eri_t): (Part<'_, f64>, Part<'_, f64>),
-    [dm3_t, f3ca_t, f3ac_t]: [&mut PartMut<'_, f64>; 3],
+    ci: Ci<'_>,
+    c: Dual<'_>,
+    eri: Dual<'_>,
+    out: Rdms<'_, '_, '_>,
     spare: &mut Spare<'_>,
     host: &mut Option<H>,
-    (work, cap): (&mut PartMut<'_, f64>, usize),
 ) -> Status {
-    dm3_tangent(gpu, (sets, a), (c, cd), (c, cd), dm3_t, spare, (work, cap))?;
+    let (sets, a, n_det32) = (ci.sets(), ci.act, ci.n_det32);
+    let Rdms {
+        dm3: dm3_t,
+        f3ca: f3ca_t,
+        f3ac: f3ac_t,
+    } = out;
+    dm3_tangent(gpu, ci, c, c, dm3_t, spare)?;
+    let (c, cd) = (c.value, c.dot);
+    let (eri, eri_t) = (eri.value, eri.dot);
     let a6 = a.pow(6);
     let (mut e1, mut rest) = split_at_mut(&mut spare.more, a6);
     let (mut e2, mut e3) = split_at_mut(&mut rest, a6);
     let (moved, norm) = (&mut spare.moved, &mut spare.norm);
-    let mut tile = tile_of(cap, work, c.len(), |w| {
+    let mut tile = tile_of(ci.tile_bytes, &mut spare.work, c.len(), |w| {
         rdm3_scratch_len(a, c.len(), w, Parity::None)
     });
     // A gemv, not `fb_recipes::dot`, which sums in another order.
@@ -236,18 +291,19 @@ pub(super) fn own_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 }
 
 /// The table's tangents into `runs`, each term by its product rule over
-/// the value's arrays `get` and the tangents in `runs`, every output
+/// the point's arrays and the tangents in `runs`, every output
 /// started from its block or diagonal of `hd`, the traces too when
 /// `traces`; then the walk's columns of the whole core's `h1e_v_si` and
 /// `h1e_v_sir`.
-pub(super) fn table_tangent<'p>(
+pub(super) fn table_tangent(
     gpu: &GpuResources,
-    (s, f): (&Shape, &Functional),
-    get: &dyn Fn(Field) -> Part<'p, f64>,
+    point: Point<'_, '_, '_>,
     hd: &Part<'_, f64>,
-    (runs, traces): (&mut [PartMut<'_, f64>], bool),
+    runs: &mut [PartMut<'_, f64>],
+    traces: bool,
     work: &mut PartMut<'_, f64>,
 ) -> Status {
+    let (s, f, get) = (point.s, point.f, point.get);
     let per_electron = 1.0 / f.electrons as f64;
     for build in BUILDS
         .iter()
@@ -275,12 +331,16 @@ pub(super) fn table_tangent<'p>(
             };
             term_into(
                 gpu,
-                (t.spec, t.batched),
+                Term {
+                    spec: t.spec,
+                    batched: t.batched,
+                    delta,
+                    scale,
+                },
                 &values,
                 Some(&dots),
-                delta,
-                scale,
-                (out, out_dims.s()),
+                out,
+                out_dims.s(),
                 work,
             )?;
         }
@@ -310,17 +370,18 @@ pub(super) fn correlated_columns(
 }
 
 /// f's blocks' tangents into `f_t`, `(f_core, f_virt)` back to back, from
-/// `hd`, the value's arrays `get` with B_vv `vv`, and the tangents in
-/// `runs` with B_vv's `vv_dot`.
-pub(super) fn f_tangent<'p>(
+/// `hd`, the point's arrays with its B_vv, and the tangents in `runs`
+/// with B_vv's `vv_dot`.
+pub(super) fn f_tangent(
     gpu: &GpuResources,
-    s: &Shape,
+    point: Point<'_, '_, '_>,
     hd: &Part<'_, f64>,
-    (get, vv): (&dyn Fn(Field) -> Part<'p, f64>, &PartMut<'_, f64>),
-    (runs, vv_dot): (&[PartMut<'_, f64>], &PartMut<'_, f64>),
+    runs: &[PartMut<'_, f64>],
+    vv_dot: &PartMut<'_, f64>,
     f_t: &mut PartMut<'_, f64>,
     work: &mut PartMut<'_, f64>,
 ) -> Status {
+    let (s, get, vv) = (point.s, point.get, point.vv);
     let (mut fc, mut fv) = split_at_mut(f_t, s.cw * s.cw);
     let at = |op: Op| match op {
         Op::Of(field) => get(field),
@@ -355,7 +416,8 @@ pub(super) fn f_value(
     gpu: &GpuResources,
     s: &Shape,
     h_mo: &Part<'_, f64>,
-    (arrays, vv): (&PartMut<'_, f64>, &PartMut<'_, f64>),
+    arrays: &PartMut<'_, f64>,
+    vv: &PartMut<'_, f64>,
     f_out: &mut PartMut<'_, f64>,
     work: &mut PartMut<'_, f64>,
 ) -> Status {
