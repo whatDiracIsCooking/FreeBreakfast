@@ -1,12 +1,11 @@
 //! The explicit pass's resident scratch: its layout past another tenant's
 //! bytes, and each GPU's records and tenants of it, carved by the first pass.
 
-use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::GpuResources;
 
-use super::MAX_DENSITIES;
+use super::{MAX_DENSITIES, System};
 #[cfg(doc)]
 use crate::df_eri::gradient::ResidentScratch;
 use crate::df_eri::gradient::{CoulombPair, Kernel, records};
@@ -96,21 +95,35 @@ pub(in crate::df_eri) struct OnGpu<'s> {
     pub(super) h_gram: Option<PinnedScratch<'s, f64>>,
 }
 
+/// What carves a GPU's tenants ([`OnGpu::carve`]), the same on every GPU.
+pub(super) struct Carve<'a, 's> {
+    pub(super) system: System<'a>,
+    /// The screen's threshold, `[eri] schwarz_threshold`.
+    pub(super) threshold: f64,
+    /// The caller's lease, whose regions hold the tenants.
+    pub(super) lease: &'s Lease<'s>,
+    /// The `(device, pinned)` bytes at the regions' start that are another
+    /// tenant's.
+    pub(super) past: (usize, usize),
+    /// The Coulomb pairs a density takes.
+    pub(super) pairs: usize,
+}
+
 impl<'s> OnGpu<'s> {
-    /// GPU `g`'s records, on its stream, and its tenants, in `scratch`'s
-    /// regions of `g` past `past`, at `pairs` Coulomb pairs.
-    pub(super) fn carve(
-        d: &EriDims,
-        bases: (&BasisSet, &BasisSet),
-        threshold: f64,
-        gpu: &GpuResources,
-        (scratch, past): (&'s Lease<'_>, (usize, usize)),
-        pairs: usize,
-    ) -> Result<Self> {
+    /// GPU `gpu`'s records, on its stream, and its tenants, in the lease's
+    /// regions of it past `carve.past`, at `carve.pairs` Coulomb pairs.
+    pub(super) fn carve(gpu: &GpuResources, carve: &Carve<'_, 's>) -> Result<Self> {
+        let Carve {
+            system: System { d, basis, aux },
+            threshold,
+            lease: scratch,
+            past,
+            pairs,
+        } = *carve;
         let g = gpu.gpu();
-        let sl = hessian_scratch(d, bases.0.natoms() as usize, pairs, past);
+        let sl = hessian_scratch(d, basis.natoms() as usize, pairs, past);
         let (bra, (aux_dev, aux_rec, aux_sph)) =
-            records(d, bases, threshold, gpu, scratch, sl.base)?;
+            records(d, (basis, aux), threshold, gpu, scratch, sl.base)?;
         Ok(OnGpu {
             pairs,
             bra,

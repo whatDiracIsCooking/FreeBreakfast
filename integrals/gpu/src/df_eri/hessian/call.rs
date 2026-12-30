@@ -6,21 +6,22 @@ use std::sync::atomic::Ordering;
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{LockId, ManagerId};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part};
 use fb_core_gpu::flow::{Held, fan_out};
 
 use super::cross::cross_terms;
-use super::resident::OnGpu;
-use super::{HessianInto, MAX_DENSITIES, MAX_PAIRS};
+use super::resident::{Carve, OnGpu};
+use super::{HessianInto, MAX_DENSITIES, MAX_PAIRS, System};
 use crate::df_eri::gradient::{
     Carved, CoulombPair, Kernel, Plan, ResidentScratch, Store, copies_of, copy_parts, three_center,
 };
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::{EriDims, EriManager, GPU0};
+use crate::records::BraRecords;
 
 impl EriManager {
     /// The explicit pass: the three-center part of the Hessian's explicit
@@ -156,9 +157,8 @@ impl EriManager {
     /// pass at another count of Coulomb pairs.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the pass, step for step")]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -267,21 +267,13 @@ impl EriManager {
         // The records and tenants on every GPU, carved by the first pass;
         // then the accumulators zeroed and each pair's fitted vector in
         // its host end.
-        let threshold = self.threshold;
         let stage = fb_core_gpu::scope!("records");
-        let (lease, past, carved) = scratch.parts("hessian", |c| matches!(c, Carved::Hessian(_)));
-        if matches!(carved, Carved::Nothing) {
-            let pairs = coulomb.len();
-            *carved = Carved::Hessian(fan_out(
-                gpus.iter_mut().collect(),
-                |gpu: &mut &mut GpuResources| {
-                    OnGpu::carve(d, bases, threshold, gpu, (lease, past), pairs)
-                },
-            )?);
-        }
-        let Carved::Hessian(ons) = carved else {
-            unreachable!("the scratch holds a pass's tenants")
+        let system = System {
+            d,
+            basis: bases.0,
+            aux: bases.1,
         };
+        let ons = tenants(scratch, system, self.threshold, &mut gpus, coulomb.len())?;
         let work: Vec<_> = gpus.iter_mut().zip(ons.iter_mut()).collect();
         fan_out(work, |(gpu, on)| on.prepare(gpu, coulomb, d.n_aux))?;
         stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
@@ -308,25 +300,12 @@ impl EriManager {
         copy_parts(&mut state, gpus[GPU0], &p.gl, &srcs)?;
 
         // The pass, every GPU over its run of the aux batches.
-        let gradient_too = into.gradient.is_some();
-        let stage = fb_core_gpu::scope!("explicit pass");
-        let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
-            .zip(ons.iter_mut())
-            .collect();
-        fan_out(work, |((gpu, st), on)| {
-            let g = gpu.gpu();
-            let run = share(p.batches.len(), g, n_gpus);
-            let copies = copies_of(g, st, &p.gl);
-            let mine: Vec<Part<'_, f64>> = if copies.is_empty() {
-                srcs.clone()
-            } else {
-                (copies.iter().zip(&srcs))
-                    .map(|(copy, src)| part(copy, 0, src.len()))
-                    .collect()
-            };
-            explicit(&p, run, gpu, st, on, &mine, &[(slab, scale)], gradient_too)
-        })?;
-        stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
+        let groups = Groups {
+            srcs: &srcs,
+            slabs: &[(slab, scale)],
+            gradient_too: into.gradient.is_some(),
+        };
+        explicit_pass(&p, &mut gpus, &mut state, ons, &groups)?;
         drop(p);
 
         // The cross terms, every GPU over its share of the pairs of batches.
@@ -357,28 +336,13 @@ impl EriManager {
 
         // The sums over the GPUs in GPU order, on the host, onto gpu0's
         // host ends, which the next pass zeroes on the device first.
-        let (on0, ons) = ons.split_first_mut().expect("at least one GPU");
-        let (h_h, h_g) = (
-            on0.h_h
-                .as_mut()
-                .expect("the accumulators' host end is home"),
-            on0.h_g
-                .as_mut()
-                .expect("the accumulators' host end is home"),
-        );
-        for on in ons {
-            let (h, g) = (
-                on.h_h.as_ref().expect("the accumulators' host end is home"),
-                on.h_g.as_ref().expect("the accumulators' host end is home"),
-            );
-            h_h.iter_mut().zip(h.iter()).for_each(|(s, x)| *s += x);
-            h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
-        }
+        let h_h = summed_hessian(ons);
         three_center.copy_from_slice(&h_h[..hl]);
         if let Some(h_k) = apart {
             h_k.copy_from_slice(&h_h[hl..2 * hl]);
         }
         if let Some(gradient) = gradient {
+            let h_g = summed_gradient(ons);
             for (k, v) in gradient.iter_mut().enumerate() {
                 *v = h_g[k] + h_g[gl + k];
             }
@@ -442,10 +406,6 @@ impl EriManager {
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
     #[track_caller]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "each launch's run of densities is carved, passed and summed over one set of tenants"
-    )]
     pub fn hessian_run(
         &self,
         dims: &EriDims,
@@ -459,59 +419,29 @@ impl EriManager {
         Self::derivatives_reach(d)?;
         let (three_center, mut exchange) = three_center;
         let n_atom = bases.0.natoms() as usize;
-        let (hl, n2) = (Kernel::Hessian.len(n_atom), d.n_ao * d.n_ao);
+        let hl = Kernel::Hessian.len(n_atom);
         let pairs = run[0].1.len();
-        let shapes: Vec<(usize, usize)> = (run.iter())
-            .map(|(s, _)| (s.left.len() / d.n_ao, s.right.len() / d.n_ao))
-            .collect();
         let mut state = self
             .state
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
         let mut gpus = held.all_gpus();
-        let n_gpus = gpus.len();
-        let threshold = self.threshold;
         let stage = fb_core_gpu::scope!("records");
-        let (lease, past, carved) = scratch.parts("hessian", |c| matches!(c, Carved::Hessian(_)));
-        if matches!(carved, Carved::Nothing) {
-            *carved = Carved::Hessian(fan_out(
-                gpus.iter_mut().collect(),
-                |gpu: &mut &mut GpuResources| {
-                    OnGpu::carve(d, bases, threshold, gpu, (lease, past), pairs)
-                },
-            )?);
-        }
-        let Carved::Hessian(ons) = carved else {
-            unreachable!("the scratch holds a pass's tenants")
+        let system = System {
+            d,
+            basis: bases.0,
+            aux: bases.1,
         };
+        let ons = tenants(scratch, system, self.threshold, &mut gpus, pairs)?;
         stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         let split = exchange.is_some();
         let mut done = 0;
         while done < run.len() {
             // The most of the densities left, up to a launch's, whose batch
             // of one aux shell fits; one density when none past it does.
-            let st0 = &state[GPU0];
-            let room = (st0.buf.len(), st0.pinned.len());
-            let most = (run.len() - done).min(MAX_DENSITIES);
-            let Some(mut p) = (1..=most).rev().find_map(|dens| {
-                let copies = if n_gpus > 1 {
-                    (run[done..done + dens].iter())
-                        .flat_map(|(s, _)| {
-                            std::iter::repeat_n(n2, pairs).chain([s.left.len(), s.right.len()])
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                self.cut(
-                    d,
-                    bases,
-                    &ons[GPU0].bra,
-                    (&shapes[done..done + dens], copies, n_gpus, dens),
-                    room,
-                    (split, false),
-                )
-            }) else {
+            let Some(mut p) =
+                self.widest_launch(system, &ons[GPU0].bra, &run[done..], &state, split)
+            else {
                 return Err(Error::unsupported(
                     "[eri] mem_per_gpu: no Hessian batch of one aux shell fits the ERI buffer; \
                      raise it",
@@ -533,36 +463,16 @@ impl EriManager {
                 .collect();
             copy_parts(&mut state, gpus[GPU0], &p.gl, &srcs)?;
             let slabs: Vec<(&[f64], f64)> = chunk.iter().map(|(s, _)| (s.slab, s.scale)).collect();
-            let stage = fb_core_gpu::scope!("explicit pass");
-            let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
-                .zip(ons.iter_mut())
-                .collect();
-            fan_out(work, |((gpu, st), on)| {
-                let g = gpu.gpu();
-                let share_of = share(p.batches.len(), g, n_gpus);
-                let copies = copies_of(g, st, &p.gl);
-                let mine: Vec<Part<'_, f64>> = if copies.is_empty() {
-                    srcs.clone()
-                } else {
-                    (copies.iter().zip(&srcs))
-                        .map(|(copy, src)| part(copy, 0, src.len()))
-                        .collect()
-                };
-                explicit(&p, share_of, gpu, st, on, &mine, &slabs, false)
-            })?;
-            stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
+            let groups = Groups {
+                srcs: &srcs,
+                slabs: &slabs,
+                gradient_too: false,
+            };
+            explicit_pass(&p, &mut gpus, &mut state, ons, &groups)?;
             drop(p);
             // The sums over the GPUs in GPU order, on the host, onto gpu0's
             // host end, which the next pass zeroes on the device first.
-            let (on0, rest) = ons.split_first_mut().expect("at least one GPU");
-            let h_h = on0
-                .h_h
-                .as_mut()
-                .expect("the accumulators' host end is home");
-            for on in rest {
-                let h = on.h_h.as_ref().expect("the accumulators' host end is home");
-                h_h.iter_mut().zip(h.iter()).for_each(|(s, x)| *s += x);
-            }
+            let h_h = summed_hessian(ons);
             let len = hl * dens;
             three_center[hl * done..][..len].copy_from_slice(&h_h[..len]);
             if let Some(h_k) = exchange.as_deref_mut() {
@@ -572,29 +482,179 @@ impl EriManager {
         }
         Ok(())
     }
+
+    /// Cuts the widest launch of [`Self::hessian_run`] over the densities
+    /// `rest`: the most of them, up to a launch's, whose batch of one aux
+    /// shell fits gpu0's ERI buffer and staging in `state`.
+    ///
+    /// One density when none past it does, `None` when not one does. The
+    /// copies are each density's pairs' densities and its two factors, on
+    /// several GPUs.
+    fn widest_launch<'p>(
+        &self,
+        system: System<'p>,
+        bra: &BraRecords<'_>,
+        rest: &[(Store<'_>, &[CoulombPair<'_>])],
+        state: &[GpuState],
+        split: bool,
+    ) -> Option<Plan<'p>> {
+        let System { d, basis, aux } = system;
+        let (n2, n_gpus, pairs) = (d.n_ao * d.n_ao, state.len(), rest[0].1.len());
+        let shapes: Vec<(usize, usize)> = (rest.iter())
+            .map(|(s, _)| (s.left.len() / d.n_ao, s.right.len() / d.n_ao))
+            .collect();
+        let st0 = &state[GPU0];
+        let room = (st0.buf.len(), st0.pinned.len());
+        let most = rest.len().min(MAX_DENSITIES);
+        (1..=most).rev().find_map(|dens| {
+            let copies = if n_gpus > 1 {
+                (rest[..dens].iter())
+                    .flat_map(|(s, _)| {
+                        std::iter::repeat_n(n2, pairs).chain([s.left.len(), s.right.len()])
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            self.cut(
+                d,
+                (basis, aux),
+                bra,
+                (&shapes[..dens], copies, n_gpus, dens),
+                room,
+                (split, false),
+            )
+        })
+    }
+}
+
+/// Carves the explicit pass's tenants on every GPU, in `scratch`, on the
+/// first pass made with it, and returns them.
+///
+/// Each GPU's are its records and its tenants at `pairs` Coulomb pairs a
+/// density.
+fn tenants<'c, 's>(
+    scratch: &'c mut ResidentScratch<'s>,
+    system: System<'_>,
+    threshold: f64,
+    gpus: &mut [&mut GpuResources],
+    pairs: usize,
+) -> Result<&'c mut Vec<OnGpu<'s>>> {
+    let (lease, past, carved) = scratch.parts("hessian", |c| matches!(c, Carved::Hessian(_)));
+    if matches!(carved, Carved::Nothing) {
+        let carve = Carve {
+            system,
+            threshold,
+            lease,
+            past,
+            pairs,
+        };
+        *carved = Carved::Hessian(fan_out(
+            gpus.iter_mut().collect(),
+            |gpu: &mut &mut GpuResources| OnGpu::carve(gpu, &carve),
+        )?);
+    }
+    let Carved::Hessian(ons) = carved else {
+        unreachable!("the scratch holds a pass's tenants")
+    };
+    Ok(ons)
+}
+
+/// What every GPU's share of the explicit pass reads beside the plan.
+struct Groups<'a, 'p> {
+    /// gpu0's parts in groups, one a density of the launch: its pairs'
+    /// densities, one a pair, then its left and right factors.
+    srcs: &'a [Part<'p, f64>],
+    /// Each group's store's slab and scale.
+    slabs: &'a [(&'p [f64], f64)],
+    /// Whether the pass runs again at `ssgeri3`.
+    gradient_too: bool,
+}
+
+/// Runs the explicit pass on every GPU over its run of the plan's aux
+/// batches ([`explicit`]), at gpu0's parts or the GPU's copies of them.
+fn explicit_pass(
+    p: &Plan<'_>,
+    gpus: &mut [&mut GpuResources],
+    state: &mut [GpuState],
+    ons: &mut [OnGpu<'_>],
+    groups: &Groups<'_, '_>,
+) -> Status {
+    let n_gpus = gpus.len();
+    let stage = fb_core_gpu::scope!("explicit pass");
+    let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+        .zip(ons.iter_mut())
+        .collect();
+    fan_out(work, |((gpu, st), on)| {
+        let g = gpu.gpu();
+        let run = share(p.batches.len(), g, n_gpus);
+        let copies = copies_of(g, st, &p.gl);
+        let mine: Vec<Part<'_, f64>> = if copies.is_empty() {
+            groups.srcs.to_vec()
+        } else {
+            (copies.iter().zip(groups.srcs))
+                .map(|(copy, src)| part(copy, 0, src.len()))
+                .collect()
+        };
+        explicit(p, run, gpu, st, on, &mine, groups)
+    })?;
+    stage.end(gpus.iter().map(|gpu| gpu.stream()))
+}
+
+/// Sums the Hessian's accumulators over the GPUs in GPU order, on the
+/// host, onto gpu0's host end, and returns it.
+fn summed_hessian<'o>(ons: &'o mut [OnGpu<'_>]) -> &'o [f64] {
+    let (on0, rest) = ons.split_first_mut().expect("at least one GPU");
+    let h_h = on0
+        .h_h
+        .as_mut()
+        .expect("the accumulators' host end is home");
+    for on in rest {
+        let h = on.h_h.as_ref().expect("the accumulators' host end is home");
+        h_h.iter_mut().zip(h.iter()).for_each(|(s, x)| *s += x);
+    }
+    h_h
+}
+
+/// Sums the gradient's accumulators over the GPUs in GPU order, on the
+/// host, onto gpu0's host end, and returns it.
+fn summed_gradient<'o>(ons: &'o mut [OnGpu<'_>]) -> &'o [f64] {
+    let (on0, rest) = ons.split_first_mut().expect("at least one GPU");
+    let h_g = on0
+        .h_g
+        .as_mut()
+        .expect("the accumulators' host end is home");
+    for on in rest {
+        let g = on.h_g.as_ref().expect("the accumulators' host end is home");
+        h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
+    }
+    h_g
 }
 
 /// The explicit pass on one GPU, over its `run` of the aux batches: the
 /// pairs' fitted vectors up from their host end, then [`three_center`] at
-/// `ssd2eri3` into `on.h`, and with `gradient_too` at `ssgeri3` into
-/// `on.g`, at `mine`, the GPU's parts in groups, one a density of the
+/// `ssd2eri3` into `on.h`, and with `groups.gradient_too` at `ssgeri3`
+/// into `on.g`, at `mine`, the GPU's parts in groups, one a density of the
 /// launch: its pairs' densities, one a pair (`on.pairs` of them), then its
 /// left and right factors, the group's store's slab and scale in
-/// `slabs`; at the end the accumulators down into their host ends. One
-/// group is one Γ over its store and pairs; several are
+/// `groups.slabs`; at the end the accumulators down into their host ends.
+/// One group is one Γ over its store and pairs; several are
 /// [`EriManager::hessian_run`]'s densities, each its own store and pairs,
 /// `p.dens` a launch.
-#[expect(clippy::too_many_arguments, reason = "a GPU's share of the call")]
-pub(super) fn explicit(
+fn explicit(
     p: &Plan<'_>,
     run: Range<usize>,
     gpu: &GpuResources,
     st: &mut GpuState,
     on: &mut OnGpu<'_>,
     mine: &[Part<'_, f64>],
-    slabs: &[(&[f64], f64)],
-    gradient_too: bool,
+    groups: &Groups<'_, '_>,
 ) -> Status {
+    let Groups {
+        slabs,
+        gradient_too,
+        ..
+    } = *groups;
     let OnGpu {
         pairs,
         bra,
