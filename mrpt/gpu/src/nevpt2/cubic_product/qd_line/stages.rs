@@ -108,7 +108,7 @@ impl QdLine<'_> {
                  host: &mut Option<H>,
                  scratch: &mut PartMut<'_, f64>| {
                     let mut kept = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
-                        keep_transition(gpu, (n, bra, ket), got, p0)?;
+                        keep_transition(gpu, n, bra, ket, got, p0)?;
                         transition(bra, ket, got)
                     };
                     let room = QdRoom {
@@ -131,7 +131,7 @@ impl QdLine<'_> {
                  host: &mut Option<H>,
                  scratch: &mut PartMut<'_, f64>| {
                     let mut kept = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
-                        keep_transition(gpu, (n, bra, ket), got, p1)?;
+                        keep_transition(gpu, n, bra, ket, got, p1)?;
                         transition(bra, ket, got)
                     };
                     let room = QdRoom {
@@ -205,9 +205,9 @@ impl QdLine<'_> {
     #[track_caller]
     fn shift(&self, c: &mut Carved<'_>, at: f64) -> Status {
         let gpu = self.i.gpu;
-        moved_onto(gpu, at, (&self.i.h_mo, &self.i.h_dot), &mut c.h_s)?;
-        moved_onto(gpu, at, (&self.i.b_mo, &self.i.b_dot), &mut c.b_s)?;
-        moved_onto(gpu, at, (&self.i.vectors, &self.i.c_dot), &mut c.c_s)
+        moved_onto(gpu, at, &self.i.h_mo, &self.i.h_dot, &mut c.h_s)?;
+        moved_onto(gpu, at, &self.i.b_mo, &self.i.b_dot, &mut c.b_s)?;
+        moved_onto(gpu, at, &self.i.vectors, &self.i.c_dot, &mut c.c_s)
     }
 
     /// Φ^SA's adjoint onto E\[W\]'s, and its first tangent onto theirs by
@@ -341,7 +341,7 @@ impl QdLine<'_> {
                 |runs: &mut [PartMut<'_, f64>]| {
                     let mut sets = bar_sets(runs, &mut hosts, who)?;
                     let mut kept = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
-                        keep_transition(gpu, (n, bra, ket), got, &mut c.p2)
+                        keep_transition(gpu, n, bra, ket, got, &mut c.p2)
                     };
                     let room = QdRoom {
                         sets: &mut sets,
@@ -450,7 +450,7 @@ impl QdLine<'_> {
                 gammas = (0..n)
                     .map(|r| read(gpu, host, &pairs[r * n + r].dm1))
                     .collect::<Result<_>>()?;
-                seed_sets(gpu, (stores, scales, hosts), sets)?;
+                seed_sets(gpu, stores, scales, hosts, sets)?;
                 for (k, (bra, ket)) in off_diagonal(n).enumerate() {
                     let whole = Block::whole(&[tl]);
                     let mut beta = 0.0;
