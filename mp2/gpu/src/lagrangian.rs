@@ -1,5 +1,7 @@
 //! The DF-MP2 gradient's Lagrangian, the Z-vector's right-hand side and
-//! what it is formed from (`docs/mp2_gradient.md`, "The Lagrangian"):
+//! what it is formed from.
+//!
+//! `docs/mp2_gradient.md`, "The Lagrangian":
 //! [`Lagrangian`], its tenants of the caller's step scratch on gpu0 and
 //! the one function that forms it from Γ, the unrelaxed density's two
 //! blocks and the SCF's orbitals, by the manager's two passes and one J/K
@@ -57,7 +59,7 @@ impl Lagrangian {
     /// `n_vir = n − o`, `4 n² + n_vir o` doubles of gpu0's device scratch
     /// and as many of its pinned.
     #[debug_requires(le!(o, n), "no more occupied orbitals than AOs")]
-    pub fn new(device: &mut Layout, pinned: &mut Layout, (n, o): (usize, usize)) -> Self {
+    pub fn new(device: &mut Layout, pinned: &mut Layout, n: usize, o: usize) -> Self {
         let vo = (n - o) * o;
         Self {
             n,
@@ -77,23 +79,18 @@ impl Lagrangian {
     /// The Lagrangian into `out`, its tenants carved from `scratch` on
     /// gpu0, and the aux batches Λ° and Λᵛ ran at, in rows of B: Λ° from Γ
     /// as it lies and Λᵛ from its transposed host copy
-    /// ([`EriManager::lambda`] of `manager` at the ERI's dimensions `dims`
-    /// and the orbital basis `basis`, which leaves each on the host); the
+    /// ([`EriManager::lambda`] of `from.eri`'s manager at its dimensions
+    /// and orbital basis, which leaves each on the host); the
     /// four projections and the frozen-active block on the host; then on
     /// gpu0 `P⁰_AO = C P⁰ Cᵀ`, one [`EriManager::build_jk`] over it as a
     /// dense density, and `C_virᵀ G C_occ`, read once after the last
     /// enqueue; and ℓ. The caller holds the manager's lock and every
     /// GPU's, as any reader of the manager.
     ///
-    /// With `frozen` frozen orbitals of the layout's `o` occupied ones,
-    /// `a = o − frozen` active and `v = n − o` virtual: `scf` is the SCF's
-    /// C on the host, `n × n_mo` column-major, its orbital energies, and C
-    /// on gpu0; `density` the density phase's Γ_ia, laid out as B_ia
-    /// (`n_aux × v × a`), P_ij (`a × a`) and P_ab (`v × v`). `out` is, in
-    /// order, ℓ (`v × o`), P⁰'s occupied block (`o × o`), P⁰_AO and
-    /// `G(P⁰_AO)` (`n × n` each), Y^oo (`o × a`), Y^ov (`o × v`) and Y^vv
-    /// (`v × v`); `work` Y^vo (`v × a`), Γ transposed (`n_aux × a × v`),
-    /// Λ° (`n × a`) and Λᵛ (`n × v`), each column-major.
+    /// With `from.frozen` frozen orbitals of the layout's `o` occupied
+    /// ones, `a = o − frozen` active and `v = n − o` virtual; every array
+    /// of `from`, `out` and `work` is column-major, at the extents their
+    /// fields give.
     ///
     /// # Errors
     /// `Unsupported`, naming `step`, for a dimension past a gemm's; the
@@ -103,26 +100,25 @@ impl Lagrangian {
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
     /// is carved twice in one run.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     pub fn run<C: DeviceSlice<f64>>(
         self,
         held: &mut Held<'_>,
         scratch: &Lease<'_>,
         step: &str,
-        (manager, dims, basis): (&EriManager, &EriDims, &BasisSet),
-        frozen: usize,
-        (c, eps, c_device): (&[f64], &[f64], &C),
-        (gamma, p_ij, p_ab): (&[f64], &[f64], &[f64]),
-        out: [&mut [f64]; 7],
-        work: [&mut [f64]; 4],
+        from: &Sources<'_, C>,
+        out: Results<'_>,
+        work: Work<'_>,
     ) -> Result<[usize; 2]> {
+        let (manager, dims, basis) = (from.eri.manager, from.eri.dims, from.eri.basis);
+        let (frozen, c, eps, c_device) = (from.frozen, from.c, from.eps, from.c_device);
+        let (gamma, p_ij, p_ab) = (from.gamma, from.p_ij, from.p_ab);
         let (n, o, q) = (self.n, self.o, dims.n_aux);
         let (a, v) = (o - frozen, n - o);
-        let [lagrangian, p_occupied, out_p_ao, out_g_ao, y_oo, y_ov, y_vv] = out;
-        let [y_vo, gamma_t, lambda_o, lambda_v] = work;
+        let (lagrangian, p_occupied, out_p_ao, out_g_ao) =
+            (out.lagrangian, out.p_occupied, out.p_ao, out.g_ao);
+        let (y_oo, y_ov, y_vv) = (out.y_oo, out.y_ov, out.y_vv);
+        let (y_vo, gamma_t) = (work.y_vo, work.gamma_t);
+        let (lambda_o, lambda_v) = (work.lambda_o, work.lambda_v);
 
         // Γ with its indices exchanged, each (j, a) column where Λᵛ's pass
         // reads it.
@@ -179,12 +175,7 @@ impl Lagrangian {
             g_vo: scratch.device(GPU0, self.g_vo),
         };
         drop(held.gpu(GPU0).stream().upload(&mut t.p_mo, staged)?);
-        let eri = Integrals {
-            manager,
-            dims,
-            basis,
-        };
-        separable(held, dn, &eri, c_device, &mut t, n, o)?;
+        separable(held, dn, &from.eri, c_device, &mut t, n, o)?;
         let stream = held.gpu(GPU0).stream();
         let read = stream
             .download(scratch.pinned(GPU0, self.h_p_ao), &t.p_ao)?
@@ -309,13 +300,64 @@ fn separable<C: DeviceSlice<f64>>(
 }
 
 /// The manager with the ERI's dimensions and the orbital basis its calls take.
-pub(crate) struct Integrals<'a> {
+#[derive(Clone, Copy)]
+pub struct Integrals<'a> {
     /// The manager.
-    pub(crate) manager: &'a EriManager,
+    pub manager: &'a EriManager,
     /// The ERI's dimensions.
-    pub(crate) dims: &'a EriDims,
+    pub dims: &'a EriDims,
     /// The orbital basis.
-    pub(crate) basis: &'a BasisSet,
+    pub basis: &'a BasisSet,
+}
+
+/// What [`Lagrangian::run`] reads, each array column-major.
+pub struct Sources<'a, C> {
+    /// The manager, the ERI's dimensions and the orbital basis.
+    pub eri: Integrals<'a>,
+    /// The frozen orbitals, the first of the occupied ones.
+    pub frozen: usize,
+    /// The SCF's C on the host, `n × n_mo`.
+    pub c: &'a [f64],
+    /// The SCF's orbital energies.
+    pub eps: &'a [f64],
+    /// The SCF's C on gpu0.
+    pub c_device: &'a C,
+    /// The density phase's Γ_ia, laid out as B_ia (`n_aux × v × a`).
+    pub gamma: &'a [f64],
+    /// The density phase's P_ij, `a × a`.
+    pub p_ij: &'a [f64],
+    /// The density phase's P_ab, `v × v`.
+    pub p_ab: &'a [f64],
+}
+
+/// Where [`Lagrangian::run`] leaves its results, each column-major.
+pub struct Results<'a> {
+    /// ℓ, `v × o`.
+    pub lagrangian: &'a mut [f64],
+    /// P⁰'s occupied block, `o × o`.
+    pub p_occupied: &'a mut [f64],
+    /// P⁰_AO, `n × n`.
+    pub p_ao: &'a mut [f64],
+    /// `G(P⁰_AO)`, `n × n`.
+    pub g_ao: &'a mut [f64],
+    /// Y^oo, `o × a`.
+    pub y_oo: &'a mut [f64],
+    /// Y^ov, `o × v`.
+    pub y_ov: &'a mut [f64],
+    /// Y^vv, `v × v`.
+    pub y_vv: &'a mut [f64],
+}
+
+/// The host arrays [`Lagrangian::run`] works in, each column-major.
+pub struct Work<'a> {
+    /// Y^vo, `v × a`.
+    pub y_vo: &'a mut [f64],
+    /// Γ transposed, `n_aux × a × v`.
+    pub gamma_t: &'a mut [f64],
+    /// Λ°, `n × a`.
+    pub lambda_o: &'a mut [f64],
+    /// Λᵛ, `n × v`.
+    pub lambda_v: &'a mut [f64],
 }
 
 /// The Lagrangian's device tenants on gpu0, carved.

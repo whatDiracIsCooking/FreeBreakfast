@@ -136,6 +136,7 @@ use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, JkSum};
 use fb_integrals_host::df_gradient::{
     one_electron_terms, sum as df_gradient_sum, two_electron_term,
 };
+use fb_mp2::lagrangian::{self, Integrals};
 use fb_mp2::relaxation::{self, Counts, Densities, Projections, Unrelaxed, Work};
 use fb_mp2::{
     DensityPhase, DfGradient, Lagrangian, PairPhase, Pinned, Share, Sources, relaxed_densities,
@@ -225,7 +226,7 @@ fn tenants(s: &Shared) -> Tenants {
         let _: Span<u8> = pinned.span(p);
     }
     Tenants {
-        lagrangian: Lagrangian::new(&mut device, &mut pinned, (n, s.o)),
+        lagrangian: Lagrangian::new(&mut device, &mut pinned, n, s.o),
         eps: device.span(a + v),
         scratch: device.span(phase.device_len()),
         pairs: device.span(2 * a * a),
@@ -537,12 +538,35 @@ impl Step<Run> for Probe {
             held,
             scratch,
             Self::NAME,
-            (manager, &s.dims, &s.basis),
-            frozen,
-            (&s.c, &s.eps, &out.c),
-            (&out.gamma, &out.p_ij, &out.p_ab),
-            [l, p_occupied, p0_ao, g0_ao, y_oo, y_ov, y_vv],
-            [y_vo, gamma_t, lambda_o, lambda_v],
+            &lagrangian::Sources {
+                eri: Integrals {
+                    manager,
+                    dims: &s.dims,
+                    basis: &s.basis,
+                },
+                frozen,
+                c: &s.c,
+                eps: &s.eps,
+                c_device: &out.c,
+                gamma: &out.gamma,
+                p_ij: &out.p_ij,
+                p_ab: &out.p_ab,
+            },
+            lagrangian::Results {
+                lagrangian: l,
+                p_occupied,
+                p_ao: p0_ao,
+                g_ao: g0_ao,
+                y_oo,
+                y_ov,
+                y_vv,
+            },
+            lagrangian::Work {
+                y_vo,
+                gamma_t,
+                lambda_o,
+                lambda_v,
+            },
         )?;
 
         // X⁰ on the host, then z's left factor and its block's J/K call,
