@@ -121,6 +121,15 @@ pub struct LadderPhase {
     in_place: bool,
 }
 
+/// A block of virtuals.
+#[derive(Clone, Copy)]
+struct Virtuals {
+    /// Its first virtual.
+    first: usize,
+    /// How many virtuals it holds.
+    count: usize,
+}
+
 impl LadderPhase {
     /// The fewest device bytes the phase runs at, [`LadderPhase::new`]'s
     /// floor: a width of one, so two virtuals' `n_aux × n_vir` rows of
@@ -353,9 +362,9 @@ impl LadderPhase {
     /// The doubles a task of blocks `a` and `b`, each a first virtual and
     /// a width, leaves on the host: its slice, and its mirror off the
     /// diagonal.
-    fn task_len(&self, a: (usize, usize), b: (usize, usize)) -> usize {
-        let slice = self.n_occ * self.n_occ * a.1 * b.1;
-        if a.0 == b.0 { slice } else { 2 * slice }
+    fn task_len(&self, a: Virtuals, b: Virtuals) -> usize {
+        let slice = self.n_occ * self.n_occ * a.count * b.count;
+        if a.first == b.first { slice } else { 2 * slice }
     }
 
     /// The block pairs `A ≥ B` in the walk's order, A ascending and B
@@ -365,15 +374,23 @@ impl LadderPhase {
     /// [`run_share`](LadderPhase::run_share) and
     /// [`gather`](LadderPhase::gather), so what a GPU writes is what the
     /// host takes from it. None for a phase with no task.
-    fn block_pairs(&self) -> impl Iterator<Item = (usize, (usize, usize), (usize, usize))> {
+    fn block_pairs(&self) -> impl Iterator<Item = (usize, Virtuals, Virtuals)> {
         let (v, w) = (self.n_vir, self.width.max(1));
         let end = if self.width == 0 { 0 } else { v };
         (0..end)
             .step_by(w)
             .flat_map(move |a0| {
-                (0..=a0)
-                    .step_by(w)
-                    .map(move |b0| ((a0, w.min(v - a0)), (b0, w.min(v - b0))))
+                (0..=a0).step_by(w).map(move |b0| {
+                    let a = Virtuals {
+                        first: a0,
+                        count: w.min(v - a0),
+                    };
+                    let b = Virtuals {
+                        first: b0,
+                        count: w.min(v - b0),
+                    };
+                    (a, b)
+                })
             })
             .enumerate()
             .map(|(p, (a, b))| (p, a, b))
@@ -460,11 +477,12 @@ impl LadderPhase {
     fn place(
         &self,
         gpu: &GpuResources,
-        (a0, na): (usize, usize),
-        (b0, nb): (usize, usize),
+        a: Virtuals,
+        b: Virtuals,
         slice: &impl DeviceSlice<f64>,
         omega: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
+        let (a0, na, b0, nb) = (a.first, a.count, b.first, b.count);
         let (o, v) = (self.n_occ, self.n_vir);
         let (all, whole) = ([o, o, v, v], Block::whole(&[o, o, na, nb]));
         let to = Block::of(&all, &[0, 0, a0, b0], &[o, o, na, nb]);
@@ -510,7 +528,9 @@ impl LadderPhase {
             return;
         }
         let mut from = 0;
-        for (_, (a0, na), (b0, nb)) in self.block_pairs() {
+        for (_, block_a, block_b) in self.block_pairs() {
+            let (a0, na) = (block_a.first, block_a.count);
+            let (b0, nb) = (block_b.first, block_b.count);
             let (slice, mirror) = slices[from..].split_at(o * o * na * nb);
             for ij in 0..o * o {
                 for a in 0..na {
@@ -524,7 +544,7 @@ impl LadderPhase {
                     }
                 }
             }
-            from += self.task_len((a0, na), (b0, nb));
+            from += self.task_len(block_a, block_b);
         }
     }
 }
