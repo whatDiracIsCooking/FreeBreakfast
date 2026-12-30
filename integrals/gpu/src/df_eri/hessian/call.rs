@@ -12,7 +12,7 @@ use fb_core_gpu::budget::{LockId, ManagerId};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part};
 use fb_core_gpu::flow::{Held, fan_out};
 
-use super::cross::cross_terms;
+use super::cross::{CrossInput, Rotation, cross_terms};
 use super::resident::{Carve, OnGpu};
 use super::{HessianInto, MAX_DENSITIES, MAX_PAIRS, System};
 use crate::df_eri::gradient::{
@@ -318,15 +318,16 @@ impl EriManager {
         } = into;
         if let Some((m1, pairs, terms)) = cross {
             let stage = fb_core_gpu::scope!("cross terms");
-            let (kept, columns) = cross_terms(
-                d,
-                bases,
-                (&mut gpus, &mut state, &self.l),
-                ons,
-                (pairs, m1),
-                localized.as_ref().map(|loc| (loc.rotation, loc.threshold)),
-                terms,
-            )?;
+            let input = CrossInput {
+                pairs,
+                m1,
+                localized: localized.as_ref().map(|loc| Rotation {
+                    u: loc.rotation,
+                    tau: loc.threshold,
+                }),
+            };
+            let (kept, columns) =
+                cross_terms(system, &mut gpus, &mut state, &self.l, ons, &input, terms)?;
             self.hessian_columns.store(columns, Ordering::Relaxed);
             if let Some(loc) = localized {
                 *loc.kept = kept;

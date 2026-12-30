@@ -21,6 +21,7 @@ mod cross_layout;
 mod first_order;
 mod gather;
 mod resident;
+mod walk;
 
 pub(super) use resident::OnGpu;
 
@@ -147,7 +148,7 @@ mod tests {
 
     use fb_basis::BasisSet;
 
-    use super::cross_layout::{cross_batches, cross_layout};
+    use super::cross_layout::{Room, Sides, cross_batches, cross_layout};
     use crate::df_eri::jk_derivative::{Sizing, block_sizes};
     use crate::df_eri::{EriDims, EriManager};
 
@@ -180,11 +181,19 @@ mod tests {
     fn the_least_holds_one_column_and_a_byte_less_is_refused() {
         let (d, aux) = &water();
         let (o, n_atom) = (5, 3);
-        let sizes = block_sizes(aux, &Sizing::Plan(d));
-        let least = |columns| EriManager::hessian_least(d, aux, o, columns);
-        let batches = |room, n_gpus| {
-            cross_batches(d, (o, o, n_atom, sizes), room, (1, 1, n_gpus)).map(|(c, _)| c)
+        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(d));
+        let at = |sides, pairs| Sides {
+            n_occ: o,
+            n_atom,
+            nb,
+            cells,
+            h_cells,
+            sides,
+            pairs,
         };
+        let room = |(device, pinned): (usize, usize)| Room { device, pinned };
+        let least = |columns| EriManager::hessian_least(d, aux, o, columns);
+        let batches = |r, n_gpus| cross_batches(d, &at(1, 1), o, n_gpus, room(r)).map(|(c, _)| c);
         let one = least(1);
         assert_eq!(batches(one, 1), Some(1));
         assert_eq!(batches(least(3), 1), Some(3));
@@ -193,11 +202,11 @@ mod tests {
         assert_eq!(batches(least(o), 9), Some(1));
         assert_eq!(batches((one.0 - 1, one.1), 1), None);
         assert_eq!(batches((one.0, one.1 - 1), 1), None);
-        let partnered = |room| cross_batches(d, (o, d.n_ao, n_atom, sizes), room, (2, 1, 1));
+        let partnered = |r| cross_batches(d, &at(2, 1), d.n_ao, 1, room(r));
         assert_eq!(partnered(least(2)), Some((1, false)));
         assert_eq!(partnered(one), None);
         let held = EriManager::hessian_held_least(d, aux, o, o);
-        let walks = |room| cross_batches(d, (o, o, n_atom, sizes), room, (1, 1, 1));
+        let walks = |r| cross_batches(d, &at(1, 1), o, 1, room(r));
         assert_eq!(walks(least(o)), Some((o, false)));
         assert_eq!(walks(held), Some((o, true)));
     }
@@ -213,15 +222,17 @@ mod tests {
     fn a_second_pair_is_charged_past_one_pairs_layout() {
         let (d, aux) = &water();
         let (o, n_atom, k) = (5, 3, 7);
-        let sizes = block_sizes(aux, &Sizing::Plan(d));
-        let layout = |columns, sides, pairs| {
-            cross_layout(
-                d,
-                (o, n_atom, columns, sizes.0),
-                (sizes.1, sizes.2),
-                (sides, pairs, false),
-            )
+        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(d));
+        let at = |sides, pairs| Sides {
+            n_occ: o,
+            n_atom,
+            nb,
+            cells,
+            h_cells,
+            sides,
+            pairs,
         };
+        let layout = |columns, sides, pairs| cross_layout(d, &at(sides, pairs), columns, false);
         let (one, two) = (layout(1, 2, 1), layout(1, 4, 2));
         assert!(one.second.is_none());
         let second = two.second.as_ref().expect("the second pair's regions");
@@ -259,7 +270,9 @@ mod tests {
         assert_eq!(one.p.0, two.p.0);
         let least = EriManager::hessian_two_pairs_least(d, aux, o, 1);
         assert_eq!(least, (two.r.bytes(), two.p.bytes()));
-        let batches = |room| cross_batches(d, (o, k, n_atom, sizes), room, (4, 2, 1));
+        let batches = |(device, pinned): (usize, usize)| {
+            cross_batches(d, &at(4, 2), k, 1, Room { device, pinned })
+        };
         assert_eq!(batches(least), Some((1, false)));
         assert_eq!(batches((least.0 - 1, least.1)), None);
         assert_eq!(batches(EriManager::hessian_least(d, aux, o, 2)), None);
