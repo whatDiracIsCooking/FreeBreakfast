@@ -25,13 +25,16 @@
 //! - `spans`: the layout and its carve, [`Spans`].
 //! - `w_checks`: W's refusals, and [`state`], a QD state's W.
 
+use fb_basis::BasisSet;
 use fb_ci::sigma::Sigma;
+use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Error;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
+use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::coupled;
-use fb_mcscf::relaxed_hessian::ResponseCounts;
-use fb_mcscf::zvector::BlockTenants;
+use fb_mcscf::relaxed_hessian::{RelaxedHessian, ResponseCounts};
+use fb_mcscf::zvector::{BlockTenants, Dynamic};
 
 use super::adjoint::{Functional, LambdaAt};
 use super::sc::ClassEnergies;
@@ -141,6 +144,41 @@ struct Adjoints<'s, 'l, H, X> {
     h_bar: &'s mut H,
     lambda: LambdaAt<'l>,
     x: &'s mut X,
+}
+
+/// The manager's call and the point the rest is taken at: the orbitals,
+/// the core Hamiltonian and Cᵀ h C on gpu0, and the states' string sets,
+/// vectors, weights and energies.
+#[derive(Clone, Copy)]
+struct Point<'p> {
+    manager: &'p EriManager,
+    dims: &'p EriDims,
+    basis: &'p BasisSet,
+    c: Part<'p, f64>,
+    h_ao: Part<'p, f64>,
+    h_mo: Part<'p, f64>,
+    strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
+    roots: Part<'p, f64>,
+    weights: &'p [f64],
+    energies: &'p [f64],
+}
+
+/// The multipliers the rest writes: Z, z, Θ and ζ.
+struct Solved<'o> {
+    z_o: &'o mut [f64],
+    z_c: &'o mut [f64],
+    theta: &'o mut [f64],
+    zeta: &'o mut [f64],
+}
+
+/// The Z-vector's solve: H̃, diag(H) over the pairs, the tolerance, the
+/// dynamic weights' term and the start.
+struct Response<'r, 'h, 'i, 'd> {
+    relaxed: &'r mut RelaxedHessian<'h, 'i>,
+    diagonal: &'r [f64],
+    tolerance: f64,
+    dynamic: Option<&'r Dynamic<'d>>,
+    start: Option<(&'r [f64], &'r [f64], &'r [f64])>,
 }
 
 /// The streamed walk's four stage slots on gpu0, the source's two then
