@@ -3,10 +3,10 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, part, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -17,8 +17,10 @@ use super::layout::{dyall, empty, front_len, kept, made_len, metric, needs_dm3, 
 #[cfg(doc)]
 use super::{class_block, class_energy, shifted_class_energy};
 use crate::class::{self, Batch, Class};
+use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
-use crate::nevpt2::pc::{self, ClassEnergy, Cut, Walk};
+use crate::nevpt2::pc::{self, ClassEnergy, Cut, Solved, Walk};
+use crate::nevpt2::sc::EnergyInputs;
 
 /// A paired class's ± coordinates (the module's "The ± coordinates"),
 /// beside PC's per-tuple ones: each field's index 0 is the + block, 1 the
@@ -288,7 +290,7 @@ pub(crate) fn tuple_delta(class: Class, (ec, ev): (&[f64], &[f64]), t: usize) ->
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the class, the state, the batch, the IPEA and the four tenants"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn paired<H, I>(
@@ -321,18 +323,9 @@ where
 /// unshifted: their per-tuple walk keeps PC's cut (the module's "IPEA").
 #[expect(
     clippy::too_many_arguments,
-    reason = "the class, the state, the batch, the shifts and the four tenants"
-)]
-#[expect(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "the class's ± U, λ, T and amplitudes, returned whole as ClassEnergy's are; sized once"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one class pair's S and A, solve and walk, which spend one another's tenants in this order"
-)]
 pub(crate) fn paired_shifted<H, I>(
     gpu: &GpuResources,
     class: Class,
@@ -352,7 +345,6 @@ where
         gpu, class, inputs, batch, shift, ipea, host, host_info, scratch, info,
     )?;
     let c = inputs.space.counts;
-    let (n, d) = (c.act, class::sizes(class, &c).0);
     let mut out = Paired {
         class,
         m: if class == Class::Sijrs {
@@ -376,51 +368,114 @@ where
     // them ([`run`]'s layout).
     let (front, mut rest) = split_at_mut(scratch, front_len(class, &c));
     let (of, _) = read_front(class, inputs, &front);
-    let energies = (of.e_core, of.e_virt);
     if class == Class::Sijrs {
-        out.lambda = [vec![0.0], vec![0.0]];
-        out.t = [vec![1.0], vec![1.0]];
-        let (nc, nv) = (c.core, c.virt);
-        let (ec, ev) = energies;
-        let (mut plus, mut minus) = (Vec::new(), Vec::new());
-        let mut energy = 0.0;
-        let root3 = 3.0_f64.sqrt();
-        sijrs_slabs(gpu, &c, &inputs.blocks, host, &mut rest, |i, at| {
-            for j in i..nc {
-                for r in 0..nv {
-                    for s in r..nv {
-                        let (a, x) = (at(r, j, s), at(s, j, r));
-                        let den = ev[r] + ev[s] - ec[i] - ec[j];
-                        let diagonal = i32::from(i == j) + i32::from(r == s);
-                        let b = std::f64::consts::FRAC_1_SQRT_2.powi(diagonal) * (a + x);
-                        energy -= b * b / den;
-                        plus.push(b / den);
-                        if diagonal == 0 {
-                            let b = root3 * (a - x);
-                            energy -= b * b / den;
-                            minus.push(b / den);
-                        }
-                    }
-                }
-            }
-        })?;
-        out.g = [plus, minus];
-        out.energy = energy;
+        sijrs_pm(gpu, inputs, &of, host, &mut rest, &mut out)?;
         return Ok((pc_energy, corrected, out));
     }
 
-    // PC's y = g (λ + Δ), and the per-tuple covariant right-hand side
-    // `⟨Ω_t U | H | 0⟩`: y itself for Srs and Sij, `2 y_t − y_t′` for Sijr
-    // and Srsi, t′ the exchange partner.
+    let rhs = covariant(class, &c, &of, shift, &pc_energy.g, &lambda);
+    if matches!(class, Class::Sijr | Class::Srsi) {
+        scaled_blocks(&pc_energy.u, lambda, &mut out);
+    } else {
+        let mut walk = Walk {
+            gpu,
+            counts: &c,
+            inputs: &of,
+            host,
+            host_info,
+        };
+        let swapped = Swapped {
+            class,
+            inputs,
+            ipea,
+            u: &pc_energy.u,
+            m: lambda.len(),
+        };
+        swapped_blocks(&mut walk, &swapped, &mut rest, info, &mut out)?;
+    }
+
+    amplitudes(&rhs, &of, &mut out);
+    // At an IPEA ε ≠ 0 Srs's and Sij's per-tuple walk keeps PC's cut, so
+    // the class's energy is its ± blocks' (and so its E2 unshifted).
+    if scaled_pm(class, ipea) {
+        pc_energy.energy = out.energy;
+        if shift == Shift::None {
+            corrected = out.energy;
+        }
+    }
+    Ok((pc_energy, corrected, out))
+}
+
+/// Sijrs's ± amplitudes and energy into `out`, its λ 0 and its T 1: its
+/// slabs read back one core orbital at a time through `host` over
+/// `scratch`, `b_+ = 2^(−δ/2) (g_irjs + g_isjr)` and
+/// `b_− = √3 (g_irjs − g_isjr)` over `ε_r + ε_s − ε_i − ε_j`.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "the class's ± λ and T, returned whole as ClassEnergy's are; sized once"
+)]
+#[track_caller]
+fn sijrs_pm<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    inputs: &Inputs<'_>,
+    of: &EnergyInputs<'_>,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    out: &mut Paired,
+) -> Status {
+    let c = inputs.space.counts;
+    out.lambda = [vec![0.0], vec![0.0]];
+    out.t = [vec![1.0], vec![1.0]];
+    let (nc, nv) = (c.core, c.virt);
+    let (ec, ev) = (of.e_core, of.e_virt);
+    let (mut plus, mut minus) = (Vec::new(), Vec::new());
+    let mut energy = 0.0;
+    let root3 = 3.0_f64.sqrt();
+    sijrs_slabs(gpu, &c, &inputs.blocks, host, scratch, |i, at| {
+        for j in i..nc {
+            for r in 0..nv {
+                for s in r..nv {
+                    let (a, x) = (at(r, j, s), at(s, j, r));
+                    let den = ev[r] + ev[s] - ec[i] - ec[j];
+                    let diagonal = i32::from(i == j) + i32::from(r == s);
+                    let b = std::f64::consts::FRAC_1_SQRT_2.powi(diagonal) * (a + x);
+                    energy -= b * b / den;
+                    plus.push(b / den);
+                    if diagonal == 0 {
+                        let b = root3 * (a - x);
+                        energy -= b * b / den;
+                        minus.push(b / den);
+                    }
+                }
+            }
+        }
+    })?;
+    out.g = [plus, minus];
+    out.energy = energy;
+    Ok(())
+}
+
+/// The per-tuple covariant right-hand side `⟨Ω_t U | H | 0⟩` of `class`
+/// from PC's amplitudes `g` and `lambda`: PC's `y = g (λ + Δ)` at the
+/// shifted denominators, y itself for Srs and Sij, `2 y_t − y_t′` for
+/// Sijr and Srsi, t′ the exchange partner.
+fn covariant(
+    class: Class,
+    c: &Counts,
+    of: &EnergyInputs<'_>,
+    shift: Shift,
+    g: &[f64],
+    lambda: &[f64],
+) -> Vec<f64> {
+    let energies = (of.e_core, of.e_virt);
     let m = lambda.len();
-    let y: Vec<f64> = pc_energy
-        .g
+    let y: Vec<f64> = g
         .chunks(m)
         .enumerate()
         .flat_map(|(t, g)| {
             let delta = tuple_delta(class, energies, t);
             g.iter()
-                .zip(&lambda)
+                .zip(lambda)
                 .map(move |(g, l)| {
                     let d = l + delta;
                     g * (d + shift.sigma(d))
@@ -428,7 +483,7 @@ where
                 .collect::<Vec<_>>()
         })
         .collect();
-    let rhs: Vec<f64> = match class {
+    match class {
         Class::Sijr | Class::Srsi => {
             let (nc, nv) = (c.core, c.virt);
             let partner = |t: usize| {
@@ -456,142 +511,274 @@ where
                 .collect()
         }
         _ => y,
-    };
-
-    if matches!(class, Class::Sijr | Class::Srsi) {
-        // S_± = S_d ± S_x = (2 ∓ 1) S, A_± likewise: one solve, U over
-        // √(1, 3), K_± = Uᵀ S U_± = 1 / √(1, 3).
-        let root3 = 3.0_f64.sqrt();
-        out.u = [
-            pc_energy.u.clone(),
-            pc_energy.u.iter().map(|u| u / root3).collect(),
-        ];
-        out.lambda = [lambda.clone(), lambda];
-        let eye = |scale: f64| {
-            (0..m * m)
-                .map(|k| if k % (m + 1) == 0 { scale } else { 0.0 })
-                .collect()
-        };
-        out.t = [eye(1.0), eye(1.0 / root3)];
-    } else {
-        // Srs and Sij: S_± = S ± S P and A_± = A ± A P, P the swap of the
-        // pair's two active labels, each its own solve over the walk's
-        // scratch: its made metric source, S, A and T, then its region.
-        let list = metric(class);
-        let (made, mut rest) = split_at_mut(&mut rest, made_len(class, n));
-        let (mut s, mut rest) = split_at_mut(&mut rest, d * d);
-        let (mut a, mut rest) = split_at_mut(&mut rest, d * d);
-        let (mut t, mut region) = split_at_mut(&mut rest, d * d);
-        let source = made_part(list, n, &made, *list.last().expect("a metric source"));
-        let mut walk = Walk {
-            gpu,
-            counts: &c,
-            inputs: &of,
-            host,
-            host_info,
-        };
-        let s_host = walk.read(&part(&s, 0, d * d), <[f64]>::to_vec)?;
-        let a_host = walk.read(&part(&a, 0, d * d), <[f64]>::to_vec)?;
-        let whole = Block::whole(&[n; 4]);
-        let swapped = whole.permuted(&[0, 1, 3, 2]);
-        let signs = [(0, 1.0), (1, -1.0)];
-        // Each S_±'s largest eigenvalue: their larger is 2 σ_max(S), so
-        // each block cut at that scale is cut where PC cuts S.
-        let mut largest = [0.0; 2];
-        for (b, sign) in signs {
-            permute(gpu, 1.0, (&s, &whole), 0.0, (&mut t, &whole))?;
-            permute(gpu, sign, (&s, &swapped), 1.0, (&mut t, &whole))?;
-            let (mut sigma, mut work) = split_at_mut(&mut region, d);
-            walk.eigensolve(class, d, &mut t, &mut sigma, &mut work, info)?;
-            largest[b] = walk.eigen(class, "± metric", &sigma, info)?[d - 1];
-        }
-        if largest.iter().any(|l| l.is_nan()) {
-            return Err(Error::numerical(format!(
-                "caspt2 {class:?}: a ± metric's largest eigenvalue is NaN"
-            )));
-        }
-        let joint = largest[0].max(largest[1]);
-        let base = pc::relative_cut(d, 0.0);
-        // At an IPEA ε ≠ 0 OpenMolcas's cut of each block over its
-        // distinct functions: (p, q) and (q, p) are one at p ≠ q.
-        let out_of = struck(class, inputs);
-        let keep = kept(out_of.as_deref(), d);
-        let multiplicity: Vec<f64> = (0..d)
-            .map(|k| keep[k] * if k / n == k % n { 1.0 } else { 2.0 })
-            .collect();
-        let scaled = ipea != 0.0;
-        let mut solved = Vec::new();
-        for (b, sign) in signs {
-            let none = if scaled {
-                largest[b] == 0.0
-            } else {
-                largest[b] <= base * joint
-            };
-            if none {
-                solved.push(None);
-                continue;
-            }
-            if b == 1 {
-                walk.put(&mut a, a_host.iter().copied())?;
-            }
-            // The metric's source and A, each plus its swap, into t and s.
-            permute(gpu, 1.0, (&source, &whole), 0.0, (&mut t, &whole))?;
-            permute(gpu, sign, (&source, &swapped), 1.0, (&mut t, &whole))?;
-            permute(gpu, 1.0, (&a, &whole), 0.0, (&mut s, &whole))?;
-            permute(gpu, sign, (&a, &swapped), 1.0, (&mut s, &whole))?;
-            let (source, k) = (part(&t, 0, d * d), part(&s, 0, d * d));
-            let get = |which: Intermediate| if which == dyall(class) { k } else { source };
-            let (mut into, mut empty_t1) = split_at_mut(&mut a, d * d);
-            let block = if b == 0 {
-                "caspt2 + block"
-            } else {
-                "caspt2 − block"
-            };
-            let tenants = (&mut into, &mut empty_t1);
-            let floor = base * joint / largest[b];
-            let cut = if scaled {
-                Cut::Scaled(&multiplicity)
-            } else if out_of.is_some() {
-                Cut::Projected(floor, &keep)
-            } else {
-                Cut::Relative(floor)
-            };
-            let one = walk
-                .solve_class_dressed(class, &get, d, cut, None, tenants, &mut region, true, info)
-                .map_err(|e| e.with_context(block))?;
-            // A scaled block none of whose functions passes 1e-10 is empty.
-            if one.lambda.is_empty() {
-                solved.push(None);
-                continue;
-            }
-            solved.push(Some(one));
-        }
-        let s_sym: Vec<f64> = (0..d * d)
-            .map(|k| 0.5 * (s_host[k] + s_host[(k % d) * d + k / d]))
-            .collect();
-        let u = &pc_energy.u;
-        for (b, one) in solved.into_iter().enumerate() {
-            let Some(one) = one else { continue };
-            let mb = one.lambda.len();
-            // K = Uᵀ S U_±, m × m_± column-major.
-            let mut k = vec![0.0; m * mb];
-            for l in 0..mb {
-                let ul = &one.u[l * d..(l + 1) * d];
-                let su: Vec<f64> = (0..d)
-                    .map(|p| (0..d).map(|q| s_sym[p * d + q] * ul[q]).sum())
-                    .collect();
-                for (row, to) in k[l * m..(l + 1) * m].iter_mut().enumerate() {
-                    *to = (0..d).map(|p| u[p + d * row] * su[p]).sum();
-                }
-            }
-            out.t[b] = k;
-            out.u[b] = one.u;
-            out.lambda[b] = one.lambda;
-        }
     }
+}
 
-    // g_± = Tᵀ (the covariant right-hand side) over λ_± + Δ.
-    let numerators = out.to_pm(&rhs);
+/// Sijr's and Srsi's ± blocks into `out` from PC's `u` and `lambda`:
+/// S_± = S_d ± S_x = (2 ∓ 1) S, A_± likewise, so one solve, U over
+/// √(1, 3), K_± = Uᵀ S U_± = 1 / √(1, 3).
+fn scaled_blocks(u: &[f64], lambda: Vec<f64>, out: &mut Paired) {
+    let m = lambda.len();
+    let root3 = 3.0_f64.sqrt();
+    out.u = [u.to_vec(), u.iter().map(|u| u / root3).collect()];
+    out.lambda = [lambda.clone(), lambda];
+    let eye = |scale: f64| {
+        (0..m * m)
+            .map(|k| if k % (m + 1) == 0 { scale } else { 0.0 })
+            .collect()
+    };
+    out.t = [eye(1.0), eye(1.0 / root3)];
+}
+
+/// The ± blocks' index and the sign of the swap P in each.
+const SIGNS: [(usize, f64); 2] = [(0, 1.0), (1, -1.0)];
+
+/// What Srs's and Sij's ± solves read beside their [`Walk`].
+struct Swapped<'s> {
+    class: Class,
+    /// The state, whose struck functions the cuts project.
+    inputs: &'s Inputs<'s>,
+    /// The IPEA ε, which picks the cut.
+    ipea: f64,
+    /// PC's U, `d × m` column-major.
+    u: &'s [f64],
+    /// PC's modes a tuple.
+    m: usize,
+}
+
+/// The tenants of Srs's and Sij's ± solves, on gpu0.
+struct PmTenants<'t, S, A, T, R> {
+    /// The metric's regrouping source, among the made intermediates.
+    source: Part<'t, f64>,
+    /// S, spent by the first solve.
+    s: &'t mut S,
+    /// A, put back from the host for the − block.
+    a: &'t mut A,
+    /// T's place.
+    t: &'t mut T,
+    /// The solves' scratch.
+    region: &'t mut R,
+}
+
+/// Srs's and Sij's ± blocks into `out`: S_± = S ± S P and A_± = A ± A P,
+/// P the swap of the pair's two active labels, each its own solve over
+/// the walk's scratch `rest`: its made metric source, S, A and T, then
+/// its region.
+#[track_caller]
+fn swapped_blocks<H, I>(
+    walk: &mut Walk<'_, '_, H, I>,
+    of: &Swapped<'_>,
+    rest: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+    out: &mut Paired,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let class = of.class;
+    let (n, d) = (walk.counts.act, class::sizes(class, walk.counts).0);
+    let list = metric(class);
+    let (made, mut rest) = split_at_mut(rest, made_len(class, n));
+    let (mut s, mut rest) = split_at_mut(&mut rest, d * d);
+    let (mut a, mut rest) = split_at_mut(&mut rest, d * d);
+    let (mut t, mut region) = split_at_mut(&mut rest, d * d);
+    let source = made_part(list, n, &made, *list.last().expect("a metric source"));
+    let s_host = walk.read(&part(&s, 0, d * d), <[f64]>::to_vec)?;
+    let a_host = walk.read(&part(&a, 0, d * d), <[f64]>::to_vec)?;
+    let largest = largest_pm(walk, class, &s, &mut t, &mut region, info)?;
+    let tenants = PmTenants {
+        source,
+        s: &mut s,
+        a: &mut a,
+        t: &mut t,
+        region: &mut region,
+    };
+    let solved = solve_pm(walk, of, largest, &a_host, tenants, info)?;
+    overlaps(of.u, &s_host, d, of.m, solved, out);
+    Ok(())
+}
+
+/// Each S_±'s largest eigenvalue, S_± built into `t` from `s` and solved
+/// over `region`: their larger is 2 σ_max(S), so each block cut at that
+/// scale is cut where PC cuts S.
+///
+/// # Errors
+/// `Numerical` naming the class for a failed eigensolve or a largest
+/// eigenvalue that is NaN.
+#[track_caller]
+fn largest_pm<H, I>(
+    walk: &mut Walk<'_, '_, H, I>,
+    class: Class,
+    s: &impl DeviceSlice<f64>,
+    t: &mut impl DeviceSliceMut<f64>,
+    region: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<[f64; 2]>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let gpu = walk.gpu;
+    let (n, d) = (walk.counts.act, class::sizes(class, walk.counts).0);
+    let whole = Block::whole(&[n; 4]);
+    let swapped = whole.permuted(&[0, 1, 3, 2]);
+    let mut largest = [0.0; 2];
+    for (b, sign) in SIGNS {
+        permute(gpu, 1.0, (s, &whole), 0.0, (&mut *t, &whole))?;
+        permute(gpu, sign, (s, &swapped), 1.0, (&mut *t, &whole))?;
+        let (mut sigma, mut work) = split_at_mut(region, d);
+        walk.eigensolve(class, d, t, &mut sigma, &mut work, info)?;
+        largest[b] = walk.eigen(class, "± metric", &sigma, info)?[d - 1];
+    }
+    if largest.iter().any(|l| l.is_nan()) {
+        return Err(Error::numerical(format!(
+            "caspt2 {class:?}: a ± metric's largest eigenvalue is NaN"
+        )));
+    }
+    Ok(largest)
+}
+
+/// Srs's and Sij's two ± solves, PC's solve with S_± and A_± in S's and
+/// A's place, + then −: none for a block with no function past its cut,
+/// `largest` each S_±'s largest eigenvalue and `a_host` A, put back for
+/// the − block.
+#[track_caller]
+fn solve_pm<H, I, S, A, T, R>(
+    walk: &mut Walk<'_, '_, H, I>,
+    of: &Swapped<'_>,
+    largest: [f64; 2],
+    a_host: &[f64],
+    tenants: PmTenants<'_, S, A, T, R>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<Vec<Option<Solved>>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    S: DeviceSliceMut<f64>,
+    A: DeviceSliceMut<f64>,
+    T: DeviceSliceMut<f64>,
+    R: DeviceSliceMut<f64>,
+{
+    let PmTenants {
+        source,
+        s,
+        a,
+        t,
+        region,
+    } = tenants;
+    let (gpu, class) = (walk.gpu, of.class);
+    let (n, d) = (walk.counts.act, class::sizes(class, walk.counts).0);
+    let whole = Block::whole(&[n; 4]);
+    let swapped = whole.permuted(&[0, 1, 3, 2]);
+    let joint = largest[0].max(largest[1]);
+    let base = pc::relative_cut(d, 0.0);
+    // At an IPEA ε ≠ 0 OpenMolcas's cut of each block over its
+    // distinct functions: (p, q) and (q, p) are one at p ≠ q.
+    let out_of = struck(class, of.inputs);
+    let keep = kept(out_of.as_deref(), d);
+    let multiplicity: Vec<f64> = (0..d)
+        .map(|k| keep[k] * if k / n == k % n { 1.0 } else { 2.0 })
+        .collect();
+    let scaled = of.ipea != 0.0;
+    let mut solved = Vec::new();
+    for (b, sign) in SIGNS {
+        let none = if scaled {
+            largest[b] == 0.0
+        } else {
+            largest[b] <= base * joint
+        };
+        if none {
+            solved.push(None);
+            continue;
+        }
+        if b == 1 {
+            walk.put(a, a_host.iter().copied())?;
+        }
+        // The metric's source and A, each plus its swap, into t and s.
+        permute(gpu, 1.0, (&source, &whole), 0.0, (&mut *t, &whole))?;
+        permute(gpu, sign, (&source, &swapped), 1.0, (&mut *t, &whole))?;
+        permute(gpu, 1.0, (&*a, &whole), 0.0, (&mut *s, &whole))?;
+        permute(gpu, sign, (&*a, &swapped), 1.0, (&mut *s, &whole))?;
+        let (source, k) = (part(&*t, 0, d * d), part(&*s, 0, d * d));
+        let get = |which: Intermediate| if which == dyall(class) { k } else { source };
+        let (mut into, mut empty_t1) = split_at_mut(a, d * d);
+        let block = if b == 0 {
+            "caspt2 + block"
+        } else {
+            "caspt2 − block"
+        };
+        let tenants = (&mut into, &mut empty_t1);
+        let floor = base * joint / largest[b];
+        let cut = if scaled {
+            Cut::Scaled(&multiplicity)
+        } else if out_of.is_some() {
+            Cut::Projected(floor, &keep)
+        } else {
+            Cut::Relative(floor)
+        };
+        let one = walk
+            .solve_class_dressed(class, &get, d, cut, None, tenants, region, true, info)
+            .map_err(|e| e.with_context(block))?;
+        // A scaled block none of whose functions passes 1e-10 is empty.
+        if one.lambda.is_empty() {
+            solved.push(None);
+            continue;
+        }
+        solved.push(Some(one));
+    }
+    Ok(solved)
+}
+
+/// Each solved ± block's `K = Uᵀ S U_±`, `m × m_±` column-major, U_± and
+/// λ_± into `out`: `u` PC's U, `d × m`, and `s_host` S, symmetrized
+/// here.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "the class's ± T, returned whole as ClassEnergy's U is; sized once"
+)]
+fn overlaps(
+    u: &[f64],
+    s_host: &[f64],
+    d: usize,
+    m: usize,
+    solved: Vec<Option<Solved>>,
+    out: &mut Paired,
+) {
+    let s_sym: Vec<f64> = (0..d * d)
+        .map(|k| 0.5 * (s_host[k] + s_host[(k % d) * d + k / d]))
+        .collect();
+    for (b, one) in solved.into_iter().enumerate() {
+        let Some(one) = one else { continue };
+        let mb = one.lambda.len();
+        // K = Uᵀ S U_±, m × m_± column-major.
+        let mut k = vec![0.0; m * mb];
+        for l in 0..mb {
+            let ul = &one.u[l * d..(l + 1) * d];
+            let su: Vec<f64> = (0..d)
+                .map(|p| (0..d).map(|q| s_sym[p * d + q] * ul[q]).sum())
+                .collect();
+            for (row, to) in k[l * m..(l + 1) * m].iter_mut().enumerate() {
+                *to = (0..d).map(|p| u[p + d * row] * su[p]).sum();
+            }
+        }
+        out.t[b] = k;
+        out.u[b] = one.u;
+        out.lambda[b] = one.lambda;
+    }
+}
+
+/// `g_± = Tᵀ rhs / (λ_± + Δ)` and the ± energy into `out`, `rhs` the
+/// per-tuple covariant right-hand side ([`covariant`]'s) and Δ each
+/// pair's first tuple's over `of`'s orbital energies.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the class's ± amplitudes, returned whole as ClassEnergy's are; sized once"
+)]
+fn amplitudes(rhs: &[f64], of: &EnergyInputs<'_>, out: &mut Paired) {
+    let energies = (of.e_core, of.e_virt);
+    let class = out.class;
+    let numerators = out.to_pm(rhs);
     for (b, z) in numerators.into_iter().enumerate() {
         let mb = out.lambda[b].len();
         let firsts: Vec<usize> = out.entries(b).iter().map(|e| e[0].0).collect();
@@ -606,13 +793,4 @@ where
         }
         out.g[b] = g;
     }
-    // At an IPEA ε ≠ 0 Srs's and Sij's per-tuple walk keeps PC's cut, so
-    // the class's energy is its ± blocks' (and so its E2 unshifted).
-    if scaled_pm(class, ipea) {
-        pc_energy.energy = out.energy;
-        if shift == Shift::None {
-            corrected = out.energy;
-        }
-    }
-    Ok((pc_energy, corrected, out))
 }
