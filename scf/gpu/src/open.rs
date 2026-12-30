@@ -539,8 +539,19 @@ where
     gpu.geam(OP_N, OP_N, ni, ni, 1.0, f, ni, 1.0, &*t2, ni, out, ni)
 }
 
+/// A shell's occupations.
+#[derive(Clone, Copy, Debug)]
+pub struct Occupations {
+    /// The orbitals, and the AOs.
+    pub n: usize,
+    /// The alpha electrons.
+    pub alpha: usize,
+    /// The beta electrons.
+    pub beta: usize,
+}
+
 /// `Da = Ca Caᵀ` and `Db = Cb Cbᵀ` into `o.da` and `o.db` from C's first
-/// `n_alpha` and `n_beta` columns, and `D = Da + Db` into `d`.
+/// `occ.alpha` and `occ.beta` columns, and `D = Da + Db` into `d`.
 ///
 /// With no
 /// beta electron `Db = 0`. The loop's, and the one a caller forms an open
@@ -551,13 +562,13 @@ where
 /// an enqueue's failure.
 pub fn spin_densities(
     gpu: &GpuResources,
-    n: usize,
-    (n_alpha, n_beta): (usize, usize),
+    occ: Occupations,
     c: &impl DeviceSlice<f64>,
     o: &mut Open<'_>,
     d: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let [ni, na, nb] = blas_dims([n, n_alpha, n_beta])?;
+    let n_beta = occ.beta;
+    let [ni, na, nb] = blas_dims([occ.n, occ.alpha, n_beta])?;
     gpu.gemm(
         OP_N, OP_T, ni, ni, na, 1.0, c, ni, c, ni, 0.0, &mut o.da, ni,
     )?;

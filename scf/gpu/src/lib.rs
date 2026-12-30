@@ -287,7 +287,7 @@ use fb_orbital_opt::follow::Follow;
 use fb_orbital_opt::gdm::Algorithm;
 pub use gaps::{external_gaps, gaps, open_gaps};
 pub use layout::{ScfLayout, layout};
-pub use open::{Open, OpenSpans, spin_densities};
+pub use open::{Occupations, Open, OpenSpans, spin_densities};
 pub use orbital_hessian::OrbitalHessian;
 pub use orthogonalizer::{EIGENVALUE_FLOOR, Orthogonalizer};
 pub use roothaan::closed_density;

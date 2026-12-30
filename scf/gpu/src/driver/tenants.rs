@@ -14,7 +14,7 @@ use super::Loop;
 use super::passes::read_loaded;
 use crate::GPU0;
 use crate::layout::ScfLayout;
-use crate::open::{Open, spin_densities};
+use crate::open::{Occupations, Open, spin_densities};
 use crate::roothaan::closed_density;
 
 impl<'a> Loop<'a> {
@@ -129,7 +129,14 @@ impl<'a> Loop<'a> {
         // product after it is on the same stream.
         drop(gpu.stream().upload(&mut *lp.c, h_c)?);
         match lp.open.as_mut() {
-            Some(o) => spin_densities(gpu, n, (n_alpha, n_beta), &*lp.c, o, &mut *lp.d),
+            Some(o) => {
+                let occ = Occupations {
+                    n,
+                    alpha: n_alpha,
+                    beta: n_beta,
+                };
+                spin_densities(gpu, occ, &*lp.c, o, &mut *lp.d)
+            }
             None => closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d),
         }?;
         let on = gpu.stream();
