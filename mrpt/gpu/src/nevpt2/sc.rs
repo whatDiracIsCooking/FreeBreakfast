@@ -98,8 +98,8 @@ pub(super) use self::tables::{
     Src, Term, builds, extent, h_terms, h1e_v_dims, norm_builds, norm_terms, one_function,
     reads_state, slab_dims, slabs, src_dims, table_count, walked, whole_count,
 };
-use self::walk::walk;
 pub(super) use self::walk::without_overlap;
+use self::walk::{Entry, Tenants, walk};
 
 /// PySCF's `NUMERICAL_ZERO`: a perturber whose norm is at most this is
 /// dropped, and a one-function class whose ⟨Y, Y⟩ is falls back to it.
@@ -273,7 +273,7 @@ pub fn class_energies_scratch(counts: &Counts, batch: Batch) -> Result<(usize, u
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the blocks, the state and the two tenants"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -286,8 +286,13 @@ pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
-    let entry = (inputs, true, None);
-    walk(gpu, class, counts, blocks, entry, batch, host, scratch).map(|(energy, _)| energy)
+    let entry = Entry {
+        inputs,
+        own: true,
+        into: None,
+    };
+    let tenants = Tenants { host, scratch };
+    walk(gpu, class, counts, blocks, entry, batch, tenants).map(|(energy, _)| energy)
 }
 
 /// [`class_energy`] with its amplitudes written into `amplitudes`, the
@@ -303,7 +308,7 @@ pub fn class_energy<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 #[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "class_energy's and the amplitudes"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn class_energy_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -317,8 +322,13 @@ pub fn class_energy_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
-    let entry = (inputs, true, Some(amplitudes));
-    walk(gpu, class, counts, blocks, entry, batch, host, scratch).map(|(energy, _)| energy)
+    let entry = Entry {
+        inputs,
+        own: true,
+        into: Some(amplitudes),
+    };
+    let tenants = Tenants { host, scratch };
+    walk(gpu, class, counts, blocks, entry, batch, tenants).map(|(energy, _)| energy)
 }
 
 /// Writes the packed norm of each perturber of `class` for the transition
@@ -333,7 +343,10 @@ pub fn class_energy_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[expect(clippy::too_many_arguments, reason = "class_energy's")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "its callers are outside this file group"
+)]
 #[track_caller]
 pub fn transition_norms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -349,8 +362,13 @@ pub fn transition_norms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     if class == Class::Sijrs {
         return Ok(());
     }
-    let entry = (inputs, false, Some(into));
-    walk(gpu, class, counts, blocks, entry, batch, host, scratch).map(|_| ())
+    let entry = Entry {
+        inputs,
+        own: false,
+        into: Some(into),
+    };
+    let tenants = Tenants { host, scratch };
+    walk(gpu, class, counts, blocks, entry, batch, tenants).map(|_| ())
 }
 
 /// The eight classes of the state `inputs`, in [`Class::ALL`]'s order,
@@ -398,7 +416,10 @@ pub fn class_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ///
 /// # Panics
 /// [`class_energy`]'s.
-#[expect(clippy::too_many_arguments, reason = "class_energy's but the class")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "its callers are outside this file group"
+)]
 #[track_caller]
 pub(super) fn class_energies_nearest<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -427,8 +448,16 @@ pub(super) fn class_energies_nearest<H: HostSliceMut<f64> + DerefMut<Target = [f
         let run =
             (into.as_deref_mut()).map(|i| i.get_mut(start..start + count).unwrap_or_default());
         start += count;
-        let entry = (inputs, true, run);
-        let (energy, at) = walk(gpu, class, counts, blocks, entry, batch, host, scratch)?;
+        let entry = Entry {
+            inputs,
+            own: true,
+            into: run,
+        };
+        let tenants = Tenants {
+            host: &mut *host,
+            scratch: &mut *scratch,
+        };
+        let (energy, at) = walk(gpu, class, counts, blocks, entry, batch, tenants)?;
         nearest = nearer(nearest, at);
         classes.push(energy);
     }
