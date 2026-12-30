@@ -451,10 +451,6 @@ pub(super) fn diagonal_onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// permute's, a read's or a copy's failure.
 ///
 /// [`symmetrize`]: super::symmetrize
-#[expect(
-    clippy::too_many_lines,
-    reason = "the diagonal blocks, then the cross ones, over the same device pair and streams"
-)]
 pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     lambda: &mut LambdaRows<'_>,
@@ -465,17 +461,8 @@ pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ) -> Status {
     let row = m * q;
     let k = lambda.on_device(row);
-    let x = lambda.host();
-    for p in k..m {
-        for r in p + 1..m {
-            let (a, b) = ((p * m + r) * q, (r * m + p) * q);
-            for l in 0..q {
-                let s = 0.5 * x[a + l] + 0.5 * x[b + l];
-                x[a + l] = s;
-                x[b + l] = s;
-            }
-        }
-    }
+    let at = RowSplit { m, q, k };
+    symmetrize_host_rows(lambda.host(), at);
     if k == 0 {
         return Ok(());
     }
@@ -487,7 +474,51 @@ pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
+    symmetrize_device_pairs(gpu, lambda, at, scratch, cap)?;
 
+    // The cross block: a batch of a piece's rows' host columns, down,
+    // symmetrized against their partners in the host rows, and up.
+    let rest = (m - k) * q;
+    if rest == 0 {
+        return Ok(());
+    }
+    let width = (scratch.len().min(room) / rest).max(1);
+    symmetrize_cross(gpu, lambda, at, width, host, scratch)
+}
+
+/// Λ by its rows' extents: orbitals, aux functions, and the leading rows
+/// on gpu0.
+#[derive(Clone, Copy)]
+struct RowSplit {
+    m: usize,
+    q: usize,
+    k: usize,
+}
+
+/// The pairs of two host rows of `x`, Λ's host rows.
+fn symmetrize_host_rows(x: &mut [f64], RowSplit { m, q, k }: RowSplit) {
+    for p in k..m {
+        for r in p + 1..m {
+            let (a, b) = ((p * m + r) * q, (r * m + p) * q);
+            for l in 0..q {
+                let s = 0.5 * x[a + l] + 0.5 * x[b + l];
+                x[a + l] = s;
+                x[b + l] = s;
+            }
+        }
+    }
+}
+
+/// The pairs of two device rows: blocks of rows, each inside one piece,
+/// a batch of aux rows at a time under `cap` bytes.
+fn symmetrize_device_pairs(
+    gpu: &GpuResources,
+    lambda: &mut LambdaRows<'_>,
+    RowSplit { m, q, k }: RowSplit,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    cap: usize,
+) -> Status {
+    let row = m * q;
     // The device pairs: blocks of up to `nb` rows, each inside one piece.
     let nb = (scratch.len() / 2).isqrt().clamp(1, k);
     let k1 = lambda.piece(0, row).map_or(0, |(at, _)| at.len());
@@ -547,14 +578,20 @@ pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             }
         }
     }
+    Ok(())
+}
 
-    // The cross block: a batch of a piece's rows' host columns, down,
-    // symmetrized against their partners in the host rows, and up.
-    let rest = (m - k) * q;
-    if rest == 0 {
-        return Ok(());
-    }
-    let width = (scratch.len().min(room) / rest).max(1);
+/// The cross block: `width` of a piece's rows' host columns at a time,
+/// down, symmetrized against their partners in the host rows, and up.
+fn symmetrize_cross<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    lambda: &mut LambdaRows<'_>,
+    RowSplit { m, q, k }: RowSplit,
+    width: usize,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (row, rest) = (m * q, (m - k) * q);
     for j in 0..2 {
         let Some((at, _)) = lambda.piece(j, row) else {
             continue;
