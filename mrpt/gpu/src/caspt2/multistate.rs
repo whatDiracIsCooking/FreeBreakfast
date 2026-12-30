@@ -45,7 +45,8 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, part, syevd_lwork};
 use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::ras;
 
-use super::state::{self, Reference, restricted_dimensions};
+use super::classes::Level;
+use super::state::{self, One, Reference, Sizes, restricted_dimensions};
 use super::{
     CLASSES, EffectiveHamiltonian, Options, Shift, Space, average_dm1, couplings_scratch,
     effective_hamiltonian, model_dm1, model_dm1_len, model_fock, rotate, rotation, xdw,
@@ -99,7 +100,8 @@ impl Spans {
         (dim, roots, width): (usize, usize, usize),
         lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Self> {
-        Self::sized(device, pinned, space, (dim, roots, width), None, lwork)
+        let at = Sizes::of(dim, roots, width, None);
+        Self::sized(device, pinned, space, at, lwork)
     }
 
     /// [`Spans::new`]'s tenants over the RAS reference `spec`, for `roots`
@@ -124,32 +126,35 @@ impl Spans {
         lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Self> {
         let [dim, extended] = restricted_dimensions(spec)?;
-        let at = (dim, roots, width);
-        Self::sized(device, pinned, space, at, Some((*spec, extended)), lwork)
+        let at = Sizes::of(dim, roots, width, Some((*spec, extended)));
+        Self::sized(device, pinned, space, at, lwork)
     }
 
-    /// The tenants of [`Spans::new`] at `(dim, roots, width)`, over a RAS
-    /// reference's spec and extended space with `ras`.
+    /// The tenants of [`Spans::new`] at `at`, whose least work region and
+    /// host end it sets.
     fn sized(
         device: &mut Layout,
         pinned: &mut Layout,
         space: Space,
-        (dim, roots, width): (usize, usize, usize),
-        ras: Option<(ras::Spec, usize)>,
+        at: Sizes,
         mut lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Self> {
+        let (dim, roots) = (at.dim, at.roots);
         let a = space.counts.act;
         // The rows γ^IJ's D and the couplings' Φ walk.
-        let rows = ras.map_or(dim, |(_, extended)| extended);
+        let rows = at.ras.map_or(dim, |(_, extended)| extended);
         let largest = (CLASSES.iter())
             .map(|&k| class::sizes(k, &space.counts).0)
             .max()
             .unwrap_or(1);
         let classes = syevd_lwork(1..=largest, &mut lwork)?;
         let (work, host) = couplings_scratch(&space, rows, Parity::None, classes)?;
-        let least = (work.max(scratch_len(a, rows)), host);
-        let at = (dim, roots, width);
-        let state = state::Spans::sized(device, pinned, space, at, ras, lwork, least)?;
+        let at = Sizes {
+            work: work.max(scratch_len(a, rows)),
+            host,
+            ..at
+        };
+        let state = state::Spans::sized(device, pinned, space, at, lwork)?;
         let pairs = model_dm1_len(roots, a);
         Ok(Self {
             state,
@@ -221,10 +226,9 @@ impl Tenants<'_> {
         let mut dm1 = scratch.device(GPU0, me.dm1);
         let host_dm1 = scratch.pinned(GPU0, me.host_dm1);
         let mut body = me.state.body(scratch);
-        let hb = (&reference.h, &reference.b);
 
         let once = scope!(info, "integrals");
-        body.inactive(gpu, hb)?;
+        body.inactive(gpu, reference)?;
         drop(once);
 
         // 1: the model space, U, the rotated roots and ω.
@@ -241,7 +245,7 @@ impl Tenants<'_> {
             host_dm1,
         )?;
         let average = average_dm1(&gamma, weights);
-        let xms = body.frame(gpu, hb, &average)?;
+        let xms = body.frame(gpu, reference, &average)?;
         let (_, u) = rotation(&model_fock(&xms, &gamma, n), n)?;
         let host_u = scratch.pinned(GPU0, me.host_u);
         let up = rotate(gpu, (n, dim), &u, host_u, &mut u_dev, vectors, &mut rotated)?;
@@ -276,22 +280,21 @@ impl Tenants<'_> {
                 Some(w) => average_dm1(&tilde, &w[j * n..(j + 1) * n]),
             };
             let ket = part(&rotated, j * dim, dim);
+            let ket = One {
+                vector: &ket,
+                parity,
+                energy: h_diag[j],
+                sets,
+                density: Some(&density[..a * a]),
+            };
             let mut one = || -> Result<state::Results> {
-                let (results, solved, canonical) = body.state(
-                    gpu,
-                    hb,
-                    (&ket, parity, h_diag[j]),
-                    sets,
-                    Some(&density[..a * a]),
-                    (shift, ipea),
-                    options,
-                )?;
+                let (results, solved, canonical) =
+                    body.state(gpu, reference, &ket, Level { shift, ipea }, options)?;
                 c[j * n + j] = solved.e2;
                 let stage = scope!(info, "couplings");
                 for i in (0..n).filter(|&i| i != j) {
                     let bra = part(&rotated, i * dim, dim);
-                    let ij =
-                        body.couplings(gpu, (&canonical, &solved), (sets, parity), (&bra, &ket))?;
+                    let ij = body.couplings(gpu, &canonical, &solved, &bra, &ket)?;
                     c[i * n + j] = ij.iter().sum();
                 }
                 stage.end([gpu.stream()])?;
