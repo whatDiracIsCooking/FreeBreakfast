@@ -38,7 +38,7 @@ use fb_mrpt::nevpt2::divisions::{Order, mixing};
 use fb_mrpt::nevpt2::hessian::eigenvector_response;
 use files::Scalars;
 pub use files::{CouplingPair, Nevpt2EigenvectorResponseOutput};
-use pairs::{couplings, layout};
+use pairs::{Reads, couplings, layout};
 pub use weights::PairWeights;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -230,9 +230,15 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
             view.read(EriStep),
         );
         let n = shared.dims.n_ao;
-        let at = (shared, eri.fitted()?, aux);
-        let h = part(h.h(), 0, n * n);
-        couplings(out, at, held, (t, scratch), (&casscf, h), pc)?;
+        let reads = Reads {
+            shared,
+            manager: eri.fitted()?,
+            aux,
+            casscf: &casscf,
+            h: part(h.h(), 0, n * n),
+            pc,
+        };
+        couplings(out, held, &reads, t, scratch)?;
         let _closed = scope!(info, "term (ii)");
         let k = 3 * shared.dims.n_atom;
         // The cubic's bound on φ, where every h_PQ is first formed.
