@@ -46,10 +46,10 @@ mod common;
 
 use std::collections::HashMap;
 
-use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
+use fb_cc::ccsd::{Pinned, Share, Vv};
 use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::max_abs;
 use fb_core::testing::{Seeded, assert_within, max_abs_diff};
@@ -475,11 +475,13 @@ fn every_placements_lambda_residual_matches_the_hosts_dense_terms() {
         let landing = budget.pinned::<f64>(0, phase.landing_len());
         let buffers = phase
             .run_share(
-                (0, 1),
-                h,
-                &rings[0],
-                staging,
-                landing,
+                Share {
+                    k: 0,
+                    n_gpus: 1,
+                    gpu: h,
+                    ring: &rings[0],
+                },
+                Pinned { staging, landing },
                 Vv::Host(&exchanged),
                 &resident[0].l2,
                 &mut scratch,

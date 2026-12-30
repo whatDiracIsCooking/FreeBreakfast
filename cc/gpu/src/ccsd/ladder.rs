@@ -17,6 +17,8 @@ use fb_core::{eq, fits_i32, lt};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part};
 use fb_recipes::einsum::{Block, permute};
 
+pub use self::run::RightDoubles;
+
 /// The contraction of a task's tile with the amplitudes: the tile is
 /// `[a, c, b, d]` as its gemm leaves it, the slice `[i, j, a, b]`.
 const SPEC: &str = "ijcd,acbd->ijab";

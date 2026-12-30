@@ -20,8 +20,8 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_cc::ccsd::Vv;
-use fb_cc::ccsd::ladder::LadderPhase;
+use fb_cc::ccsd::ladder::{LadderPhase, RightDoubles};
+use fb_cc::ccsd::{Pinned, Share, Vv};
 use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::{max_abs, triangle_len};
 use fb_core::testing::Seeded;
@@ -195,13 +195,15 @@ impl Cards<'_> {
                     Some(d) => Vv::Device(part(d, 0, d.len())),
                     None => Vv::Host(slabs[s]),
                 };
-                let (staging, landing) = if slabs.len() == 1 {
+                let Pinned { staging, landing } = if slabs.len() == 1 {
                     phase.run_share(
-                        (k, n),
-                        held,
-                        ring,
-                        staging,
-                        landing,
+                        Share {
+                            k,
+                            n_gpus: n,
+                            gpu: held,
+                            ring,
+                        },
+                        Pinned { staging, landing },
                         vv(0),
                         &*t2,
                         &mut scratch,
@@ -209,23 +211,27 @@ impl Cards<'_> {
                     )?
                 } else if fused {
                     phase.run_sigma_share(
-                        (k, n),
-                        held,
-                        ring,
-                        staging,
-                        landing,
+                        Share {
+                            k,
+                            n_gpus: n,
+                            gpu: held,
+                            ring,
+                        },
+                        Pinned { staging, landing },
                         [vv(0), vv(1)],
-                        (&*t2, &*t2),
+                        RightDoubles { r2: &*t2, t2: &*t2 },
                         &mut scratch,
                         &mut tasks,
                     )?
                 } else {
                     phase.run_mixed_share(
-                        (k, n),
-                        held,
-                        ring,
-                        staging,
-                        landing,
+                        Share {
+                            k,
+                            n_gpus: n,
+                            gpu: held,
+                            ring,
+                        },
+                        Pinned { staging, landing },
                         [vv(0), vv(1)],
                         &*t2,
                         &mut scratch,
@@ -276,9 +282,12 @@ impl Cards<'_> {
                 let vv = Vv::Host(b_vv);
                 match to {
                     Some(omega) => drop(phase.run_share_into(
-                        (k, n),
-                        held,
-                        ring,
+                        Share {
+                            k,
+                            n_gpus: n,
+                            gpu: held,
+                            ring,
+                        },
                         staging,
                         vv,
                         &*t2,
@@ -286,11 +295,13 @@ impl Cards<'_> {
                         omega,
                     )?),
                     None => drop(phase.run_share(
-                        (k, n),
-                        held,
-                        ring,
-                        staging,
-                        landing,
+                        Share {
+                            k,
+                            n_gpus: n,
+                            gpu: held,
+                            ring,
+                        },
+                        Pinned { staging, landing },
                         vv,
                         &*t2,
                         &mut scratch,
@@ -468,11 +479,13 @@ fn a_deal_that_leaves_the_second_gpu_no_task_is_the_one_gpu_run() {
             let landing = budget.pinned::<f64>(k, phase.landing_len());
             phase
                 .run_share(
-                    (k, n),
-                    held,
-                    ring,
-                    staging,
-                    landing,
+                    Share {
+                        k,
+                        n_gpus: n,
+                        gpu: held,
+                        ring,
+                    },
+                    Pinned { staging, landing },
                     Vv::Host(&b_vv),
                     d_t2,
                     &mut scratch,

@@ -50,11 +50,11 @@ mod common;
 use std::sync::Arc;
 
 use common::{fock_blocks, turn_blocks};
-use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::hessian::store;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
+use fb_cc::ccsd::{Pinned, Share, Vv};
 use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants, zeta};
 use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
@@ -653,11 +653,13 @@ fn lagrangian(budget: &Budget<'_>, gpu: &GpuResources, c: &Case) -> f64 {
     let landing = budget.pinned::<f64>(0, ladder.landing_len());
     drop(
         (ladder.run_share(
-            (0, 1),
-            gpu,
-            &ring,
-            staging,
-            landing,
+            Share {
+                k: 0,
+                n_gpus: 1,
+                gpu,
+                ring: &ring,
+            },
+            Pinned { staging, landing },
             Vv::Host(b_vv),
             &t2,
             &mut scratch,

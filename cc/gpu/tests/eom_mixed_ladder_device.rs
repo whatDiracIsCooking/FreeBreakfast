@@ -40,7 +40,7 @@ mod common;
 use common::{case, dims, dress, flat, misses, probes, store};
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::ccsd::{OrbitalCounts, Vv};
+use fb_cc::ccsd::{OrbitalCounts, Pinned, Share, Vv};
 use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::testing::ledger;
 
@@ -98,11 +98,13 @@ fn the_mixed_ladder_matches_the_dense_scripts() {
     let landing = budget.pinned::<f64>(0, phase.landing_len());
     let slabs = [Vv::Host(&slabs[1]), Vv::Host(&slabs[0])];
     let ends = (phase.run_mixed_share(
-        (0, 1),
-        &held,
-        &ring,
-        staging,
-        landing,
+        Share {
+            k: 0,
+            n_gpus: 1,
+            gpu: &held,
+            ring: &ring,
+        },
+        Pinned { staging, landing },
         slabs,
         &d_t2,
         &mut scratch,
