@@ -107,7 +107,7 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_recipes::LinearOperator;
 
 use self::build::Build;
-use self::point::{Point, core_passes};
+use self::point::{After, Before, Jk, Orbitals, Point, core_passes};
 use crate::as_i32;
 use crate::fock::Matrices;
 use crate::orbital_pairs::Pairs;
@@ -533,7 +533,18 @@ impl<'a> Hessian<'a> {
         } = self;
         let (n, m, nc, a) = (dims.n_ao, *n_mo, *n_core, *n_act);
         let (no, m2) = (nc + a, m * m);
-        let point = Point::new(n, pairs, (m, nc, a), (*c, *gamma), own, fock);
+        let jk = Jk {
+            manager,
+            dims,
+            basis,
+        };
+        let orbitals = Orbitals {
+            c: *c,
+            n_mo: m,
+            n_core: nc,
+            n_act: a,
+        };
+        let point = Point::new(n, pairs, orbitals, *gamma, own, fock);
         let (mut kappa, mut rest) = split_at_mut(scratch, m2);
         let (mut x2, mut rest) = split_at_mut(&mut rest, m2);
         let (mut w, mut rest) = split_at_mut(&mut rest, m * no);
@@ -545,8 +556,14 @@ impl<'a> Hessian<'a> {
         point.before(
             held.gpu(0),
             x,
-            (reborrow(&mut kappa), reborrow(&mut w), reborrow(&mut t)),
-            [reborrow(&mut x2), reborrow(&mut l3), reborrow(&mut lp)],
+            Before {
+                kappa: reborrow(&mut kappa),
+                w: reborrow(&mut w),
+                t: reborrow(&mut t),
+                x2: reborrow(&mut x2),
+                l3: reborrow(&mut l3),
+                lp: reborrow(&mut lp),
+            },
         )?;
         if nc > 0 {
             let mut column = [
@@ -556,17 +573,18 @@ impl<'a> Hessian<'a> {
                 reborrow(&mut g3),
                 reborrow(&mut gp),
             ];
-            core_passes(
-                (manager, dims, basis),
-                held,
-                (c, nc, a),
-                slice::from_mut(&mut column),
-            )?;
+            core_passes(&jk, held, &orbitals, slice::from_mut(&mut column))?;
         }
         point.after(
             held.gpu(0),
-            [reborrow(&mut x2), reborrow(&mut g3), reborrow(&mut gp)],
-            (reborrow(&mut t), reborrow(&mut y), reborrow(&mut kappa)),
+            After {
+                x2: reborrow(&mut x2),
+                g3: reborrow(&mut g3),
+                g4: reborrow(&mut gp),
+                t: reborrow(&mut t),
+                y: reborrow(&mut y),
+                kappa: reborrow(&mut kappa),
+            },
             out,
         )
     }
@@ -597,7 +615,18 @@ impl<'a> Hessian<'a> {
         } = self;
         let (n, m, nc, a) = (dims.n_ao, *n_mo, *n_core, *n_act);
         let (no, m2, count) = (nc + a, m * m, pairs.count());
-        let point = Point::new(n, pairs, (m, nc, a), (*c, *gamma), own, fock);
+        let jk = Jk {
+            manager,
+            dims,
+            basis,
+        };
+        let orbitals = Orbitals {
+            c: *c,
+            n_mo: m,
+            n_core: nc,
+            n_act: a,
+        };
+        let point = Point::new(n, pairs, orbitals, *gamma, own, fock);
         let (mut kappa, mut rest) = split_at_mut(scratch, m2);
         let (_, mut rest) = split_at_mut(&mut rest, m2);
         let (mut w, mut rest) = split_at_mut(&mut rest, m * no);
@@ -608,18 +637,30 @@ impl<'a> Hessian<'a> {
             point.before(
                 held.gpu(0),
                 &part(input, j * count, count),
-                (reborrow(&mut kappa), reborrow(&mut w), reborrow(&mut t)),
-                [reborrow(x2), reborrow(l3), reborrow(lp)],
+                Before {
+                    kappa: reborrow(&mut kappa),
+                    w: reborrow(&mut w),
+                    t: reborrow(&mut t),
+                    x2: reborrow(x2),
+                    l3: reborrow(l3),
+                    lp: reborrow(lp),
+                },
             )?;
         }
         if nc > 0 {
-            core_passes((manager, dims, basis), held, (c, nc, a), columns)?;
+            core_passes(&jk, held, &orbitals, columns)?;
         }
         for (j, [x2, _, _, g3, gp]) in columns.iter_mut().enumerate() {
             point.after(
                 held.gpu(0),
-                [reborrow(x2), reborrow(g3), reborrow(gp)],
-                (reborrow(&mut t), reborrow(&mut y), reborrow(&mut kappa)),
+                After {
+                    x2: reborrow(x2),
+                    g3: reborrow(g3),
+                    g4: reborrow(gp),
+                    t: reborrow(&mut t),
+                    y: reborrow(&mut y),
+                    kappa: reborrow(&mut kappa),
+                },
                 &mut part_mut(output, j * count, count),
             )?;
         }

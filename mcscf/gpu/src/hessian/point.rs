@@ -3,14 +3,68 @@
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
-use fb_core_gpu::device::{GpuResources, Part, PartMut, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
 use fb_recipes::Parity;
 
+use super::reborrow;
 use crate::fock::Matrices;
 use crate::orbital_pairs::Pairs;
 use crate::{OP_N, OP_T, as_i32};
+
+/// The manager's J/K call as a product makes it: the manager, its
+/// dimensions and its orbital basis.
+#[derive(Clone, Copy)]
+pub(super) struct Jk<'p> {
+    pub(super) manager: &'p EriManager,
+    pub(super) dims: &'p EriDims,
+    pub(super) basis: &'p BasisSet,
+}
+
+/// The orbitals: C on gpu0, `n_ao × n_mo`, and its counts of core and
+/// active columns.
+#[derive(Clone, Copy)]
+pub(super) struct Orbitals<'c> {
+    pub(super) c: Part<'c, f64>,
+    pub(super) n_mo: usize,
+    pub(super) n_core: usize,
+    pub(super) n_act: usize,
+}
+
+/// What [`Point::before`] writes: κ, the gemms' scratch W and T (T left
+/// in `t`), the column's X₂ and the calls' left factors L₃ and L′.
+pub(super) struct Before<'s> {
+    pub(super) kappa: PartMut<'s, f64>,
+    pub(super) w: PartMut<'s, f64>,
+    pub(super) t: PartMut<'s, f64>,
+    pub(super) x2: PartMut<'s, f64>,
+    pub(super) l3: PartMut<'s, f64>,
+    pub(super) lp: PartMut<'s, f64>,
+}
+
+/// What [`Point::after`] takes: the column's X₂ and its sums G₃ and G₄,
+/// then the gemms' scratch T and Y and κ's place.
+pub(super) struct After<'s> {
+    pub(super) x2: PartMut<'s, f64>,
+    pub(super) g3: PartMut<'s, f64>,
+    pub(super) g4: PartMut<'s, f64>,
+    pub(super) t: PartMut<'s, f64>,
+    pub(super) y: PartMut<'s, f64>,
+    pub(super) kappa: PartMut<'s, f64>,
+}
+
+/// The extents the BLAS takes of the point's sizes: `n_ao`, `n_mo`, the
+/// core, the active, the occupied and the non-core orbitals.
+#[derive(Clone, Copy)]
+struct Extents {
+    ni: i32,
+    mi: i32,
+    ci: i32,
+    ai: i32,
+    oi: i32,
+    ri: i32,
+}
 
 /// Each column's `G₃ = (2 J − K)[D₃]` and `G₄ = (2 J − K)[D₄]` (the
 /// module's doc), a column `[x2, l3, lp, g3, g4]` (a [`Block`]'s) with
@@ -19,11 +73,17 @@ use crate::{OP_N, OP_T, as_i32};
 /// sum s, each sum's weights the window of the unit row that puts its
 /// one weight at its own density.
 pub(super) fn core_passes(
-    (manager, dims, basis): (&EriManager, &EriDims, &BasisSet),
+    jk: &Jk<'_>,
     held: &mut Held<'_>,
-    (c, nc, a): (&Part<'_, f64>, usize, usize),
+    orbitals: &Orbitals<'_>,
     columns: &mut [[PartMut<'_, f64>; 5]],
 ) -> Status {
+    let Jk {
+        manager,
+        dims,
+        basis,
+    } = *jk;
+    let (c, nc, a) = (&orbitals.c, orbitals.n_core, orbitals.n_act);
     let (n, k) = (dims.n_ao, columns.len());
     let (j_unit, k_unit): (Vec<f64>, Vec<f64>) = (0..2 * k - 1)
         .map(|i| match i == k - 1 {
@@ -69,11 +129,17 @@ impl<'p> Point<'p> {
     pub(super) fn new(
         n_ao: usize,
         pairs: &'p Pairs,
-        (n_mo, n_core, n_act): (usize, usize, usize),
-        (c, gamma): (Part<'p, f64>, Part<'p, f64>),
+        orbitals: Orbitals<'p>,
+        gamma: Part<'p, f64>,
         own: &'p PartMut<'_, f64>,
         fock: &'p Matrices<'_>,
     ) -> Self {
+        let Orbitals {
+            c,
+            n_mo,
+            n_core,
+            n_act,
+        } = orbitals;
         let m2 = n_mo * n_mo;
         Point {
             n_ao,
@@ -93,33 +159,53 @@ impl<'p> Point<'p> {
 
     /// A column's product up to its J/K call: κ of `x` into `kappa`, every
     /// term of X₂ the pass does not take into `x2`, and with a core the
-    /// pass's left factors L₃ and L′ into `l3` and `lp`; `w` and `t` the
-    /// gemms' scratch, T left in `t`.
-    #[expect(clippy::too_many_lines, reason = "the product, term by term")]
-    pub(super) fn before(
-        &self,
-        gpu: &GpuResources,
-        x: &Part<'_, f64>,
-        (mut kappa, mut w, mut t): (PartMut<'_, f64>, PartMut<'_, f64>, PartMut<'_, f64>),
-        [mut x2, mut l3, mut lp]: [PartMut<'_, f64>; 3],
-    ) -> Status {
+    /// pass's left factors L₃ and L′ into `l3` and `lp` (`into`'s).
+    pub(super) fn before(&self, gpu: &GpuResources, x: &Part<'_, f64>, into: Before<'_>) -> Status {
+        let Before {
+            mut kappa,
+            mut w,
+            mut t,
+            mut x2,
+            l3,
+            lp,
+        } = into;
         let (n, m, nc, a) = (self.n_ao, self.n_mo, self.n_core, self.n_act);
         let (no, nr, m2) = (nc + a, m - nc, m * m);
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (ni, mi, ci, ai, oi, ri) = (
-            as_i32(n)?,
-            as_i32(m)?,
-            as_i32(nc)?,
-            as_i32(a)?,
-            as_i32(no)?,
-            as_i32(nr)?,
-        );
-        let (c, gamma, h_mo, h_act) = (self.c, self.gamma, self.h_mo, self.h_act);
-        let (f_i, f_a, f) = (self.f_i, self.f_a, self.f);
+        let e = Extents {
+            ni: as_i32(n)?,
+            mi: as_i32(m)?,
+            ci: as_i32(nc)?,
+            ai: as_i32(a)?,
+            oi: as_i32(no)?,
+            ri: as_i32(nr)?,
+        };
 
         self.pairs.unpack(gpu, x, &mut kappa)?;
+        let kappa = part(&kappa, 0, kappa.len());
         let k_core_rot = part(&kappa, m * nc, m2 - m * nc);
         let k_act = part(&kappa, nc, m2 - nc);
+        self.one_electron(gpu, &e, kappa, reborrow(&mut w), reborrow(&mut x2))?;
+        self.fock_term(gpu, &e, kappa, reborrow(&mut x2))?;
+        self.core_rows(gpu, &e, k_core_rot, reborrow(&mut x2))?;
+        self.active_rows(gpu, &e, k_act, reborrow(&mut t), reborrow(&mut x2))?;
+        self.active_columns(gpu, kappa, reborrow(&mut x2))?;
+        self.left_factors(gpu, &e, k_core_rot, t, l3, lp)
+    }
+
+    /// `h κ D` into a zeroed `x2`: W = h κ over the occupied columns into
+    /// `w`, then 2 W on the core columns and W γ on the active ones.
+    fn one_electron(
+        &self,
+        gpu: &GpuResources,
+        e: &Extents,
+        kappa: Part<'_, f64>,
+        mut w: PartMut<'_, f64>,
+        mut x2: PartMut<'_, f64>,
+    ) -> Status {
+        let (m, nc, a) = (self.n_mo, self.n_core, self.n_act);
+        let Extents { mi, ci, ai, oi, .. } = *e;
+        let (gamma, h_mo) = (self.gamma, self.h_mo);
         // h κ D: W = h κ[:, :n_occ], then 2 W on the core columns and W γ
         // on the active ones.
         gpu.gemm(
@@ -144,12 +230,40 @@ impl<'p> Point<'p> {
             &mut part_mut(&mut x2, m * nc, m * a),
             mi,
         )?;
+        Ok(())
+    }
+
+    /// `−½ (F + Fᵀ) κ` added to `x2`.
+    fn fock_term(
+        &self,
+        gpu: &GpuResources,
+        e: &Extents,
+        kappa: Part<'_, f64>,
+        mut x2: PartMut<'_, f64>,
+    ) -> Status {
+        let (mi, f) = (e.mi, self.f);
         // −½ (F + Fᵀ) κ.
         for op in [OP_N, OP_T] {
             gpu.gemm(
                 op, OP_N, mi, mi, mi, -0.5, &f, mi, &kappa, mi, 1.0, &mut x2, mi,
             )?;
         }
+        Ok(())
+    }
+
+    /// With a core, `2 κ[core, rot] (F^I + F^A − h)[rot, :]` added to
+    /// `x2`'s core rows.
+    fn core_rows(
+        &self,
+        gpu: &GpuResources,
+        e: &Extents,
+        k_core_rot: Part<'_, f64>,
+        mut x2: PartMut<'_, f64>,
+    ) -> Status {
+        let (m, nc) = (self.n_mo, self.n_core);
+        let m2 = m * m;
+        let Extents { mi, ci, ri, .. } = *e;
+        let (h_mo, f_i, f_a) = (self.h_mo, self.f_i, self.f_a);
         // 2 κ[core, rot] (F^I + F^A − h)[rot, :].
         if nc > 0 {
             for (matrix, alpha) in [(&f_i, 2.0), (&f_a, 2.0), (&h_mo, -2.0)] {
@@ -170,6 +284,23 @@ impl<'p> Point<'p> {
                 )?;
             }
         }
+        Ok(())
+    }
+
+    /// `T = γ κ[act, :]` into `t`, then `T (F^I − h)` added to `x2`'s
+    /// active rows.
+    fn active_rows(
+        &self,
+        gpu: &GpuResources,
+        e: &Extents,
+        k_act: Part<'_, f64>,
+        mut t: PartMut<'_, f64>,
+        mut x2: PartMut<'_, f64>,
+    ) -> Status {
+        let (m, nc) = (self.n_mo, self.n_core);
+        let m2 = m * m;
+        let Extents { mi, ai, .. } = *e;
+        let (gamma, h_mo, f_i) = (self.gamma, self.h_mo, self.f_i);
         // T = γ κ[act, :], then γ κ[act, :] (F^I − h) on the active rows.
         gpu.gemm(
             OP_N, OP_N, ai, mi, ai, 1.0, &gamma, ai, &k_act, mi, 0.0, &mut t, ai,
@@ -183,6 +314,18 @@ impl<'p> Point<'p> {
                 )?;
             }
         }
+        Ok(())
+    }
+
+    /// `H_act vec(κ[:, act])` added to `x2`'s active columns.
+    fn active_columns(
+        &self,
+        gpu: &GpuResources,
+        kappa: Part<'_, f64>,
+        mut x2: PartMut<'_, f64>,
+    ) -> Status {
+        let (m, nc, a) = (self.n_mo, self.n_core, self.n_act);
+        let h_act = self.h_act;
         // H_act vec(κ[:, act]) on the active columns.
         let (ma, mai) = (m * a, as_i32(m * a)?);
         gpu.gemv(
@@ -196,7 +339,26 @@ impl<'p> Point<'p> {
             1.0,
             &mut part_mut(&mut x2, m * nc, ma),
         )?;
+        Ok(())
+    }
 
+    /// With a core, the J/K calls' left factors: L₃ into `l3`'s first
+    /// `n_core` columns and L₄, from T, into `lp`'s last `n_act`.
+    fn left_factors(
+        &self,
+        gpu: &GpuResources,
+        e: &Extents,
+        k_core_rot: Part<'_, f64>,
+        t: PartMut<'_, f64>,
+        mut l3: PartMut<'_, f64>,
+        mut lp: PartMut<'_, f64>,
+    ) -> Status {
+        let (n, m, nc, a) = (self.n_ao, self.n_mo, self.n_core, self.n_act);
+        let nr = m - nc;
+        let Extents {
+            ni, mi, ci, ai, ri, ..
+        } = *e;
+        let c = self.c;
         if nc > 0 {
             // L₃ = C_rot κ[core, rot]ᵀ on l3's first n_core columns, and
             // L₄ = C Tᵀ on lp's last n_act.
@@ -235,15 +397,22 @@ impl<'p> Point<'p> {
     }
 
     /// A column's product past its J/K calls: with a core, the calls'
-    /// terms of G₃ and G₄ added to `x2`, `t` and `y` the gemms' scratch;
+    /// terms of G₃ and G₄ added to `x2`, `t` and `y` the gemms' scratch (`of`'s);
     /// then `H x = 2 (X₂ − X₂ᵀ)` packed into `out` through `kappa`'s place.
     pub(super) fn after(
         &self,
         gpu: &GpuResources,
-        [mut x2, g3, g4]: [PartMut<'_, f64>; 3],
-        (mut t, mut y, mut kappa): (PartMut<'_, f64>, PartMut<'_, f64>, PartMut<'_, f64>),
+        of: After<'_>,
         out: &mut PartMut<'_, f64>,
     ) -> Status {
+        let After {
+            mut x2,
+            g3,
+            g4,
+            mut t,
+            mut y,
+            mut kappa,
+        } = of;
         let (n, m, nc, a) = (self.n_ao, self.n_mo, self.n_core, self.n_act);
         let (nr, m2) = (m - nc, m * m);
         // The extents the BLAS takes, each within `new`'s contracts' i32.
@@ -312,7 +481,9 @@ impl<'p> Point<'p> {
 /// [`Hessian::new`] gathers them) at `(n_mo, n_core, n_act)`.
 pub(super) fn diagonal_of(
     pairs: &Pairs,
-    (m, nc, a): (usize, usize, usize),
+    m: usize,
+    nc: usize,
+    a: usize,
     got: &[f64],
     into: &mut [f64],
 ) {
