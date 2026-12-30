@@ -389,19 +389,21 @@ mod tests {
         let (mut tau, mut zeta) = ([0.0], [0.0]);
         let close = [-1.0, -1.0 + 5e-9];
         let at = (&weights[..], &close[..], &coupling[..], 0.0);
-        let e = super::uniform_pairs(&overlaps, at, (&mut tau, &mut zeta))
+        let e = super::uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta)
             .expect_err("a degenerate pair at W^PQ");
         assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
         assert!(e.to_string().contains("roots 0 and 1"), "{e}");
         let at = (&weights[..], &close[..], &state[..], 1.0);
-        let worst = super::uniform_pairs(&overlaps, at, (&mut tau, &mut zeta)).unwrap();
+        let worst =
+            super::uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta).unwrap();
         assert!(
             (worst - 0.2).abs() < 1e-8 && zeta[0] == 0.96,
             "{worst} {zeta:?}"
         );
         // τ = 0.2 + 0.28 · 0.25, ζ = 0.28 − τ / 0.25 = −τ^C / 0.25.
         let at = (&weights[..], &[-1.0, -0.75][..], &coupling[..], 0.0);
-        let worst = super::uniform_pairs(&overlaps, at, (&mut tau, &mut zeta)).unwrap();
+        let worst =
+            super::uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta).unwrap();
         assert_eq!(worst, 0.0);
         assert!((tau[0] - 0.27).abs() < 1e-15, "{tau:?}");
         assert!((zeta[0] + 0.8).abs() < 1e-14, "{zeta:?}");

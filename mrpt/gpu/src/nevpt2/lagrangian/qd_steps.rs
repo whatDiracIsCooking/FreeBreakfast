@@ -278,11 +278,7 @@ impl<'a> Tenants<'a> {
         // The uniform space: E[W]'s reference block whole, its pairs' τ
         // vanishing analytically at a state's W.
         let dropped = if uniform {
-            uniform_pairs(
-                &along,
-                (weights, energies, w, omega),
-                (tau, &mut *solved.zeta),
-            )?
+            uniform_pairs(&along, weights, energies, w, omega, tau, &mut *solved.zeta)?
         } else {
             split_pairs(&along, (weights, energies), (tau, &mut *solved.zeta))?;
             0.0

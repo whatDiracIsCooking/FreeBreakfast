@@ -147,8 +147,12 @@ pub(super) fn uniform_w(w: &[f64], weights: &[f64]) -> Result<f64> {
 /// its ζ_sr is 2 W_rs − τ_sr / (E_s − E_r), and 0 is returned.
 pub(super) fn uniform_pairs(
     overlaps: &[f64],
-    (weights, energies, w, omega): (&[f64], &[f64], &[f64], f64),
-    (tau, zeta): (&mut [f64], &mut [f64]),
+    weights: &[f64],
+    energies: &[f64],
+    w: &[f64],
+    omega: f64,
+    tau: &mut [f64],
+    zeta: &mut [f64],
 ) -> Result<f64> {
     let coupling = omega == 0.0;
     if coupling {
