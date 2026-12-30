@@ -716,12 +716,13 @@ fn gpu_product<T: Precision>(
                 T::sums(&mut vo_frag, &mut sum32),
                 vo_i,
             )?;
+            let oi_ki = blas_extent("o * kc", o * kc)?;
             for r in 0..nr {
                 let (w_q, o_q) = (part(&w, r * n_vo, n_vo), part(&osq, r * o2, o2));
                 // −(ab|Q) U (ij|Q): Y = V_Q U for every column, then each
                 // column's Y_c O_Q.
                 let mut v_q = part_mut(&mut d_vsq, r * v2, v2);
-                T::square(gpu, (vi, oi * ki), &mut v_q, &x, &mut y)?;
+                T::square(gpu, (vi, oi_ki), &mut v_q, &x, &mut y)?;
                 let n_vo_64 = stride("n_vo", n_vo)?;
                 gpu.gemm_strided_batched(
                     OP_N,
@@ -747,7 +748,7 @@ fn gpu_product<T: Precision>(
                 gpu.gemm(
                     OP_T,
                     OP_N,
-                    oi * ki,
+                    oi_ki,
                     oi,
                     vi,
                     c(1.0),
@@ -757,7 +758,7 @@ fn gpu_product<T: Precision>(
                     vi,
                     c(0.0),
                     &mut pp,
-                    oi * ki,
+                    oi_ki,
                 )?;
                 gpu.gemm_strided_batched(
                     OP_N,
@@ -770,7 +771,7 @@ fn gpu_product<T: Precision>(
                     vi,
                     0,
                     &pp,
-                    oi * ki,
+                    oi_ki,
                     stride("o", o)?,
                     c(1.0),
                     T::sums(&mut vo_frag, &mut sum32),
@@ -856,7 +857,7 @@ fn gpu_product<T: Precision>(
                     OP_N,
                     OP_N,
                     vi,
-                    oi * ki,
+                    blas_extent("o * kc", o * kc)?,
                     oi,
                     c(-1.0),
                     &w_q,
@@ -871,7 +872,7 @@ fn gpu_product<T: Precision>(
                     OP_N,
                     OP_N,
                     oi,
-                    oi * ki,
+                    blas_extent("o * kc", o * kc)?,
                     oi,
                     c(-1.0),
                     &o_q,

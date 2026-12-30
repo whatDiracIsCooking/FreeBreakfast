@@ -564,6 +564,7 @@ fn contract(
     let (ni, n2i) = (blas_extent("n", n)?, blas_extent("n * n", n * n)?);
     let lower = LOWER;
     let r = blas_extent("rows", rows)?;
+    let nr = blas_extent("n * rows", n * rows)?;
     let folded = folds(dms);
     // Every B_Q times a factor of `k` columns, `m`, into `out`: the blocks
     // side by side, one n × (k rows) matrix.
@@ -654,10 +655,10 @@ fn contract(
             match dm {
                 Density::Dense(_) => {
                     let wk = symmetric(folded, wk);
-                    gpu.gemm(OP_N, OP_T, ni, ni, ni * r, wk, bd, ni, sq, ni, 1.0, s, ni)?;
+                    gpu.gemm(OP_N, OP_T, ni, ni, nr, wk, bd, ni, sq, ni, 1.0, s, ni)?;
                 }
                 Density::Occupied(_, k) => {
-                    let kr = blas_extent("k", k)? * r;
+                    let kr = blas_extent("k * rows", k * rows)?;
                     // A syrk into the lower triangle, at half the gemm's
                     // flops, is faster on both backends: gly10 cc-pVDZ's
                     // SCF iteration −13% against the gemm on the RTX 3080,
@@ -669,7 +670,7 @@ fn contract(
                 Density::Shared(_, _, k) => {
                     // Folded: Y Xᵀ alone, its transpose added once the
                     // pass's batches are done.
-                    let kr = blas_extent("k", k)? * r;
+                    let kr = blas_extent("k * rows", k * rows)?;
                     gpu.gemm(OP_N, OP_T, ni, ni, kr, wk, bd, ni, x, ni, 1.0, s, ni)?;
                 }
             }
@@ -708,6 +709,7 @@ fn contract32(
     let (ni, n2i) = (blas_extent("n", n)?, blas_extent("n * n", n * n)?);
     let lower = LOWER;
     let r = blas_extent("rows", rows)?;
+    let nr = blas_extent("n * rows", n * rows)?;
     let folded = folds(dms);
     let Cast32 { d: mats, right, jk } = cast;
     // Every B_Q times a factor of `k` columns, `m`, into `out`, as
@@ -803,15 +805,15 @@ fn contract32(
         // the pass's batches are done, as `contract`'s.
         match dm {
             Density::Dense(_) => {
-                gpu.gemm(OP_N, OP_T, ni, ni, ni * r, 1.0, bd, ni, sq, ni, 0.0, jk, ni)?;
+                gpu.gemm(OP_N, OP_T, ni, ni, nr, 1.0, bd, ni, sq, ni, 0.0, jk, ni)?;
             }
             Density::Occupied(_, k) => {
-                let kr = blas_extent("k", k)? * r;
+                let kr = blas_extent("k * rows", k * rows)?;
                 gpu.syrk(lower, OP_N, ni, kr, 2.0, bd, ni, 0.0, jk, ni)?;
             }
             Density::Shared(_, _, k) => {
                 // Folded, as `contract`'s: Y Xᵀ alone.
-                let kr = blas_extent("k", k)? * r;
+                let kr = blas_extent("k * rows", k * rows)?;
                 gpu.gemm(OP_N, OP_T, ni, ni, kr, 1.0, bd, ni, x, ni, 0.0, jk, ni)?;
             }
         }

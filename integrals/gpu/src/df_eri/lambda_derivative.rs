@@ -508,17 +508,18 @@ impl EriManager {
                         let at = (3 * (a - run.start) + kc) * n2;
                         let mut z = part_mut(slab, at, n2);
                         // X_mn: Z[rows, :] += alpha X[:, rows]ᵀ G over (P, n).
+                        let nbi_ni = blas_extent("nb * n", nb * n)?;
                         gpu.gemm(
                             OP_T,
                             OP_N,
                             blas_extent("rows.len()", rows.len())?,
                             ni,
-                            nbi * ni,
+                            nbi_ni,
                             alpha,
                             &part(&xk, nb * n * rows.start, nb * n * rows.len()),
-                            nbi * ni,
+                            nbi_ni,
                             &gb,
-                            nbi * ni,
+                            nbi_ni,
                             1.0,
                             &mut part_mut(&mut z, rows.start, n2 - rows.start),
                             ni,
@@ -578,20 +579,21 @@ fn weight(
         i64::from(nbi) * i64::from(oi),
     );
     // H1 at (P + nb i) + nb n_occ m.
+    let nbi_oi = blas_extent("nb * n_occ", nb * n_occ)?;
     gpu.gemm(
         OP_N,
         OP_T,
-        nbi * oi,
+        nbi_oi,
         ni,
         ki,
         1.0,
         sb,
-        nbi * oi,
+        nbi_oi,
         right,
         ni,
         0.0,
         &mut part_mut(h, 0, nb * n_occ * n),
-        nbi * oi,
+        nbi_oi,
     )?;
     // G_m = s H1_m Lᵀ, nb × n_ao a column m.
     gpu.gemm_strided_batched(
@@ -642,7 +644,7 @@ fn weight(
         ki,
         scale,
         &part(h, 0, nb * n * k),
-        nbi * ni,
+        blas_extent("nb * n", nb * n)?,
         i64::from(nbi),
         right,
         ni,

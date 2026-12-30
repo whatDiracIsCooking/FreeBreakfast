@@ -868,12 +868,12 @@ fn fit(
                             ni,
                             1.0,
                             &part(&half, n * qr, r * n * n_right - n * qr),
-                            ni * ri,
+                            blas_extent("n * n_right", n * n_right)?,
                             &left,
                             ni,
                             0.0,
                             &mut part_mut(&mut *cf, p0 + q * qr, blk - p0 - q * qr),
-                            qi * ri,
+                            blas_extent("q * n_right", q * n_right)?,
                         )?;
                     }
                     return Ok(());
@@ -908,7 +908,7 @@ fn fit(
                     ni,
                     1.0,
                     &part(&half, 0, r * n * n_left),
-                    ni * li,
+                    blas_extent("n * n_left", n * n_left)?,
                     i64::from(ni),
                     &right,
                     ni,
@@ -1134,20 +1134,9 @@ fn w_rows(
     // result's stride over n and its offset a column j.
     let rows_gemm = |block: &Part<'_, f64>, cols: i32, g: &mut DeviceTenant<f64>| {
         if ld == nb {
+            let nbi_ni = blas_extent("nb * n", nb * n)?;
             gpu.gemm(
-                OP_N,
-                OP_N,
-                nbi * ni,
-                cols,
-                wi,
-                1.0,
-                xr,
-                nbi * ni,
-                block,
-                ni,
-                0.0,
-                g,
-                nbi * ni,
+                OP_N, OP_N, nbi_ni, cols, wi, 1.0, xr, nbi_ni, block, ni, 0.0, g, nbi_ni,
             )
             .map(|()| (nbi, nb * n))
         } else {
@@ -1159,7 +1148,7 @@ fn w_rows(
                 wi,
                 1.0,
                 xr,
-                ldi * ni,
+                blas_extent("ld * n", ld * n)?,
                 i64::from(ldi),
                 block,
                 ni,
@@ -1170,7 +1159,14 @@ fn w_rows(
                 i64::from(nbi) * i64::from(cols),
                 ni,
             )
-            .map(|()| (nbi * cols, nb))
+            .and_then(|()| {
+                let ld = nbi.checked_mul(cols).ok_or_else(|| {
+                    Error::unsupported(format!(
+                        "{nb} rows of {cols} columns are past the BLAS's 32-bit dispatch"
+                    ))
+                })?;
+                Ok((ld, nb))
+            })
         }
     };
     if n_right < n_left {
@@ -1199,6 +1195,7 @@ fn w_rows(
             wi,
         )?;
         for qr in 0..n_right {
+            let qi_ri = blas_extent("q * n_right", q * n_right)?;
             gpu.gemm(
                 OP_N,
                 OP_N,
@@ -1207,12 +1204,12 @@ fn w_rows(
                 wi,
                 alpha,
                 &part(g, nb * qr, ny - nb * qr),
-                nbi * ri,
+                blas_extent("nb * n_right", nb * n_right)?,
                 &lm,
                 ni,
                 1.0,
                 &mut part_mut(into, q * qr, into.len() - q * qr),
-                qi * ri,
+                qi_ri,
             )?;
         }
         // Z, X's rows against R's rows, then each Z_q (nb × n_ao) against L.
@@ -1232,7 +1229,7 @@ fn w_rows(
                 ni,
                 1.0,
                 &mut part_mut(into, q * qr, into.len() - q * qr),
-                qi * ri,
+                blas_extent("q * n_right", q * n_right)?,
             )?;
         }
         return Ok(());
@@ -1287,7 +1284,7 @@ fn w_rows(
         wi,
         alpha,
         &part(g, 0, nb * n_left * w),
-        nbi * li,
+        blas_extent("nb * n_left", nb * n_left)?,
         i64::from(nbi),
         &rm,
         ni,

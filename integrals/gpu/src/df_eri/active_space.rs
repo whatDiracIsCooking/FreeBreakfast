@@ -363,13 +363,14 @@ impl EriManager {
                 gpu.gemm(
                     OP_N, OP_N, ni, ci, ni, 1.0, &*g, ni, &core, ni, 0.0, &mut gc, ni,
                 )?;
+                let ni_ci = blas_extent("n * n_core", n * n_core)?;
                 gpu.gemv(
                     OP_T,
-                    ni * ci,
+                    ni_ci,
                     1,
                     1.0,
                     &core,
-                    ni * ci,
+                    ni_ci,
                     &part(&*t, 0, n * n_core),
                     0.0,
                     &mut *e,
@@ -475,7 +476,7 @@ impl EriManager {
                 &part(&*l, lu * tt + q * n_core, q * a),
             )?;
         }
-        let aa = ai * ai;
+        let aa = blas_extent("a * a", a * a)?;
         gpu.gemm(
             OP_T,
             OP_N,
