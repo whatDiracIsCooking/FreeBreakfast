@@ -49,7 +49,7 @@
 use std::ops::{Deref, DerefMut, Range};
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, PartMut, part,
@@ -57,7 +57,7 @@ use fb_core_gpu::device::{
 };
 
 use super::super::pc::{Poles, dispatch, frame, relative_cut, stack};
-use super::super::pc_adjoint::{Held, HeldPool, Pooled, uniform_walk};
+use super::super::pc_adjoint::{Held, HeldPool, uniform_walk};
 use super::super::sc::EnergyInputs;
 use super::super::sc_adjoint::EnergyBars;
 use super::super::sc_hvp::{
@@ -70,7 +70,10 @@ use super::multipliers::{Pair, each_tuple, pair_closed};
 use super::span::{FAR, span_bar_dot, span_turn};
 #[cfg(doc)]
 use super::uniform_slabs::uniform_hvp_scratch;
-use super::uniform_slabs::{lend, lent, shifted_pairs_len, uniform_algebra_len};
+use super::uniform_slabs::{Unheld, lend, shifted_pairs_len, uniform_algebra_len};
+mod lends;
+use lends::Lends;
+
 use crate::class::{Batch, Class, n1, shares, sizes, tuples};
 use crate::integrals::{Counts, MoBlocks};
 
@@ -314,20 +317,15 @@ where
     // each reading ẏ's share, then the stack's five-point polarization:
     // S h′ makes A of degree three along a line that moves h.
     let mut y_dot = lend(pool, "ẏ", rows_len)?;
-    let none_held = |(u, v, mm): (usize, usize, usize), lambda: Vec<f64>, sigma: Vec<f64>| {
-        lent(pool, (u, v, mm), (lambda, sigma), counts, roots)
-    };
-    // A held set at the base's U, V, ω and σ, its M and M_Δ the base's
-    // scaled by `c`.
-    let at_base = |c: f64| -> Result<Held<Pooled>> {
-        let lens = (big * m, base.v.len(), m * m);
-        let mut held = none_held(lens, base.lambda.clone(), base.sigma.clone())?;
-        held.u.copy_from_slice(&base.u);
-        held.v.copy_from_slice(&base.v);
-        for (to, from) in [(&mut held.m, &base.m), (&mut held.m_delta, &base.m_delta)] {
-            to.iter_mut().zip(from.iter()).for_each(|(t, x)| *t = c * x);
-        }
-        Ok(held)
+    let lends = Lends {
+        pool,
+        counts,
+        base,
+        roots,
+        big,
+        m,
+        sh,
+        total,
     };
     let mut evaluations: Vec<(f64, Option<f64>)> = Vec::new();
     for (k, w) in LINE {
@@ -378,31 +376,13 @@ where
         }));
         let refs: Vec<&EnergyInputs<'_>> = at_pairs.iter().collect();
         if rung {
-            let rung_held = at_base(c)?;
+            let rung_held = lends.at_base(c)?;
             // The rung's frame V_t is the base's turned by R = Vᵀ V_t: its
             // ȳ is the base's turned into it, and what it read is turned
             // back, so the walk is the one at the base's frame.
             let r_t = turn.to(&h_t);
             let mut rows_of = |ts: Range<usize>, y: &[f64], y_bar: &mut [f64]| {
-                let rows = ts.len() * m;
-                if rows == 0 {
-                    return;
-                }
-                for share in 0..sh {
-                    let run = |root: usize| (root * sh + share) * rows;
-                    let from = |root: usize| ((root * sh + share) * total + ts.start) * m;
-                    for j in 0..rows {
-                        for k in 0..roots {
-                            let bar: f64 = (0..roots)
-                                .map(|l| r_t[l * roots + k] * base.y_bar[from(l) + j])
-                                .sum();
-                            let got: f64 =
-                                (0..roots).map(|l| r_t[k * roots + l] * y[run(l) + j]).sum();
-                            y_bar[run(k) + j] = c * bar;
-                            y_dot[from(k) + j] += c * got;
-                        }
-                    }
-                }
+                lends.rung_rows(&r_t, c, &mut y_dot, ts, y, y_bar);
             };
             uniform_walk(
                 gpu,
@@ -453,7 +433,6 @@ where
     // over the base stack's A, and the rows' leak by one walk at U = V,
     // its share of every root's ẏ and its `Σ_rows (Vᵀ b) ȳᵀ` onto `Vᵀ Ū`.
     let span = if rotation == Rotation::In && m < big {
-        let nd = big - m;
         put(gpu, host, &mut vb, &base.v)?;
         fb_recipes::symmetrize(
             gpu,
@@ -520,26 +499,15 @@ where
         // The probe at U = V reads every row's leak `Vᵀ b`, `big` a row.
         let mut leak = lend(pool, "the leak's Vᵀ Ū", big * m)?;
         let mut rows_of = |ts: Range<usize>, y: &[f64], y_bar: &mut [f64]| {
-            y_bar.fill(0.0);
-            if ts.is_empty() {
-                return;
-            }
-            for (set, rows) in y.chunks(ts.len() * big).enumerate() {
-                for (r, read) in rows.chunks(big).enumerate() {
-                    let at = (set * total + ts.start + r) * m;
-                    for k in 0..m {
-                        y_dot[at + k] += (0..nd)
-                            .map(|n| theta_host[n + nd * k] * read[n])
-                            .sum::<f64>();
-                        let bar = base.y_bar[at + k];
-                        for (to, x) in leak[k * big..(k + 1) * big].iter_mut().zip(read) {
-                            *to += x * bar;
-                        }
-                    }
-                }
-            }
+            lends.leak_rows(&theta_host, &mut y_dot, &mut leak, ts, y, y_bar);
         };
-        let mut probe = none_held((big2, 0, big2), vec![FAR; big], Vec::new())?;
+        let mut probe = lends.none_held(Unheld {
+            u: big2,
+            v: 0,
+            m: big2,
+            lambda: vec![FAR; big],
+            sigma: Vec::new(),
+        })?;
         probe.u.copy_from_slice(&base.v);
         uniform_walk(
             gpu,
@@ -797,7 +765,7 @@ where
     drop(y_dot);
     turn.turn_rows(-1.0, &base.y_bar, &mut y_bar_dot, sh * total * m);
     turn.turn_frame(&base.h_frame, &mut h_frame_dot);
-    let mut tangent = at_base(0.0)?;
+    let mut tangent = lends.at_base(0.0)?;
     with_read(gpu, host, &part(&m_dot, 0, m * m), |x| {
         tangent.m.copy_from_slice(x);
     })?;
@@ -842,21 +810,12 @@ where
         let step = (norm(&base.u) / dot_norm).log2().round().exp2();
         for sign in [1.0, -1.0] {
             let c = sign / (2.0 * step);
-            let mut at = at_base(c)?;
+            let mut at = lends.at_base(c)?;
             for (to, y) in at.u.iter_mut().zip(&*u_dot) {
                 *to += sign * step * y;
             }
             let mut rows_of = |ts: Range<usize>, _: &[f64], y_bar: &mut [f64]| {
-                let rows = ts.len() * m;
-                if rows == 0 {
-                    return;
-                }
-                for (r, bar) in y_bar.chunks_mut(rows).enumerate() {
-                    let from = (r * total + ts.start) * m;
-                    for (b, x) in bar.iter_mut().zip(&base.y_bar[from..from + rows]) {
-                        *b = c * x;
-                    }
-                }
+                lends.scaled_rows(c, ts, y_bar);
             };
             uniform_walk(
                 gpu,
@@ -894,7 +853,13 @@ where
         &mut m_delta_dot,
     )?;
     drop(u_dot);
-    let mut inject = none_held((big2, 0, big2), vec![FAR; big], Vec::new())?;
+    let mut inject = lends.none_held(Unheld {
+        u: big2,
+        v: 0,
+        m: big2,
+        lambda: vec![FAR; big],
+        sigma: Vec::new(),
+    })?;
     inject.u.iter_mut().step_by(big + 1).for_each(|x| *x = 1.0);
     with_read(gpu, host, &m_delta_dot, |x| {
         inject.m_delta.copy_from_slice(x);

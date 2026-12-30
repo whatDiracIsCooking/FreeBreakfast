@@ -106,27 +106,38 @@ pub(super) fn lend(pool: &HeldPool, what: &str, len: usize) -> Result<Pooled> {
     <&HeldPool as Lender>::lend(&pool, what, len)
 }
 
-/// A uniform held set on `pool`'s slabs over `counts` at `roots` roots:
-/// U, V, and M and M_Δ each, of the lengths given, zero, ω `lambda`, σ
-/// `sigma`, and every bar zero.
+/// A held set's lengths and spectrum before anything is held on it.
+pub(super) struct Unheld {
+    /// The doubles of U, of V, and of M and M_Δ each.
+    pub(super) u: usize,
+    pub(super) v: usize,
+    pub(super) m: usize,
+    /// ω and σ.
+    pub(super) lambda: Vec<f64>,
+    pub(super) sigma: Vec<f64>,
+}
+
+/// A uniform held set on `pool`'s slabs over `counts` at `roots` roots.
+///
+/// U, V, and M and M_Δ each are zero at `of`'s lengths, ω and σ `of`'s,
+/// and every bar zero.
 #[expect(
     clippy::disallowed_macros,
     reason = "the orbital energies' and H̄′'s zero bars, n_core, n_virt and n² doubles"
 )]
 pub(super) fn lent(
     pool: &HeldPool,
-    (u, v, m): (usize, usize, usize),
-    (lambda, sigma): (Vec<f64>, Vec<f64>),
+    of: Unheld,
     counts: &Counts,
     roots: usize,
 ) -> Result<Held<Pooled>> {
     Ok(Held {
-        u: lend(pool, "a held set's U", u)?,
-        lambda,
-        v: lend(pool, "a held set's V", v)?,
-        sigma,
-        m: lend(pool, "a held set's M", m)?,
-        m_delta: lend(pool, "a held set's M_Δ", m)?,
+        u: lend(pool, "a held set's U", of.u)?,
+        lambda: of.lambda,
+        v: lend(pool, "a held set's V", of.v)?,
+        sigma: of.sigma,
+        m: lend(pool, "a held set's M", of.m)?,
+        m_delta: lend(pool, "a held set's M_Δ", of.m)?,
         core_bar: vec![0.0; counts.core],
         virt_bar: vec![0.0; counts.virt],
         h_frame: vec![0.0; roots * roots],
