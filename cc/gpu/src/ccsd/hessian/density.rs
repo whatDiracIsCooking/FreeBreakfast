@@ -32,7 +32,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, part,
 };
 
-use crate::ccsd::density::DensityPhase;
+use crate::ccsd::density::{DensityPhase, Pinned, Share, TangentSources};
 
 /// The density phase's tangent in t at fixed B and λ, cut from the device
 /// bytes its caller grants: the aux batch.
@@ -211,7 +211,10 @@ impl Tangent {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run_share<S, L>(
         &self,
         share: (usize, usize),
@@ -240,17 +243,20 @@ impl Tangent {
             part(t1x, 0, t1x.len()),
             part(t2x, 0, t2x.len()),
         ];
-        self.phase.tangent_share(
-            share,
+        let share = Share {
+            k: share.0,
+            n_gpus: share.1,
             gpu,
             ring,
-            (staging, landing),
+        };
+        let from = TangentSources {
             store,
-            (lad, lad_x),
+            lad,
+            lad_x,
+            h: None,
             inputs,
-            scratch,
-            d,
-            tasks,
-        )
+        };
+        self.phase
+            .tangent_share(share, Pinned { staging, landing }, from, scratch, d, tasks)
     }
 }
