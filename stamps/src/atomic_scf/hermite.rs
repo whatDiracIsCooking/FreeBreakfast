@@ -4,6 +4,8 @@
 
 use fb_core::primitives::double_factorial_odd;
 
+use crate::index;
+
 /// The Hermite expansion coefficients of `x^n exp(−p x²)` about its own
 /// center, for every `n ≤ nmax`: `x^n exp(−p x²) = Σ_t e[n][t] (d/dx)^t
 /// exp(−p x²)`: `one_center_hermite`.
@@ -13,7 +15,7 @@ use fb_core::primitives::double_factorial_odd;
 /// `e[0][0] = 1`, and `e[n][t]` vanishes unless t and n have the same parity.
 /// Each element is the C++ expression, grouped the same way.
 pub(super) fn one_center_hermite(nmax: i32, p: f64) -> Vec<Vec<f64>> {
-    let size = nmax as usize + 1;
+    let size = index(nmax) + 1;
     // One spare column, so e[n][t + 1] is in range at t = n + 1.
     let mut e = vec![vec![0.0; size + 1]; size];
     e[0][0] = 1.0;

@@ -83,12 +83,6 @@
 //! the module.
 
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    reason = "style milestone: casts not yet converted"
-)]
 
 pub mod accd;
 mod atomic_scf;
@@ -102,6 +96,18 @@ use fb_basis::{BasisSet, Shell};
 use fb_core::error_handling::{Error, Result, Status};
 
 use crate::atomic_scf::atomic_scf;
+
+/// An angular momentum, a Cartesian power or a Hermite order as an index:
+/// none is negative, and one that were would read as 0.
+pub(crate) fn index(n: i32) -> usize {
+    usize::try_from(n).unwrap_or(0)
+}
+
+/// A sum of a few angular momenta as the `i32` the factorials and `powi`
+/// take, saturated.
+pub(crate) fn int(n: usize) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
 
 /// Where [`sad_density`] finds an element's density instead of running its
 /// SCF: `SadStampLookup`.

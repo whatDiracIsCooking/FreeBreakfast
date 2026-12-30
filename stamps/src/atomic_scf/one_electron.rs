@@ -11,6 +11,7 @@ use std::f64::consts::PI;
 use fb_basis::{BasisSet, cartesian_powers};
 
 use super::hermite::{one_center_hermite, one_center_hermite_coulomb};
+use crate::index;
 
 /// The loop the three matrices share, `one_center_pair_loop`: every shell
 /// pair, every primitive pair, every Cartesian component pair, accumulating
@@ -55,7 +56,7 @@ fn one_center_overlap_1d(e: &[Vec<f64>], n: i32, p: f64) -> f64 {
     if n < 0 {
         0.0
     } else {
-        e[n as usize][0] * (PI / p).sqrt()
+        e[index(n)][0] * (PI / p).sqrt()
     }
 }
 
@@ -103,9 +104,9 @@ pub(super) fn one_center_nuclear(z: i32, basis: &BasisSet) -> Vec<f64> {
         for tx in (nx % 2..=nx).step_by(2) {
             for ty in (ny % 2..=ny).step_by(2) {
                 for tz in (nz % 2..=nz).step_by(2) {
-                    sum += e[nx as usize][tx as usize]
-                        * e[ny as usize][ty as usize]
-                        * e[nz as usize][tz as usize]
+                    sum += e[index(nx)][index(tx)]
+                        * e[index(ny)][index(ty)]
+                        * e[index(nz)][index(tz)]
                         * one_center_hermite_coulomb(tx, ty, tz, p);
                 }
             }
