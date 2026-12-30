@@ -29,10 +29,8 @@
 //!   output's largest differenced element: the bar
 //!   `nevpt2_qd_hessian_product_fd_device.rs` holds a QD product to, the
 //!   stencil's truncation `h⁴ A⁽⁵⁾ / 30` and rounding `~ ε |A| / h` under
-//!   it at `STEP`, the uniform E\[W\] test's step; the run prints each
-//!   output's miss at 2h beside it, the truncation's measure. Every
-//!   class's dropped count is the point's at every stencil point
-//!   (asserted).
+//!   it at `STEP`, the uniform E\[W\] test's step. Every class's dropped
+//!   count is the point's at every stencil point (asserted).
 //! - **The base adjoint** the body returns is the streamed one's at the
 //!   point, each output within `SAME` of its largest element, and its
 //!   elements the walk's.
@@ -796,32 +794,28 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
             );
             adjoint
         };
-        let stencil: Vec<Adjoint> = [-2.0, -1.0, 1.0, 2.0, -4.0, -2.0, 2.0, 4.0]
+        // At -2, -1, 1 and 2 steps.
+        let stencil: Vec<Adjoint> = [-2.0, -1.0, 1.0, 2.0]
             .iter()
             .map(|&k| along(k * STEP))
             .collect();
         for (k, name) in names.iter().enumerate() {
             let of = |s: &Adjoint| -> Vec<f64> { [&s.0, &s.1, &s.2][k].clone() };
-            // `stencil`'s points from `o` at -2, -1, 1 and 2 steps of `step`.
-            let five = |o: usize, step: f64| -> Vec<f64> {
-                FIRST_5.accumulate(step, |k| {
-                    of(&stencil[o + match k {
-                        -2 => 0,
-                        -1 => 1,
-                        1 => 2,
-                        _ => 3,
-                    }])
-                })
-            };
-            let (diff, coarse) = (five(0, STEP), five(4, 2.0 * STEP));
+            let diff = FIRST_5.accumulate(STEP, |k| {
+                of(&stencil[match k {
+                    -2 => 0,
+                    -1 => 1,
+                    1 => 2,
+                    _ => 3,
+                }])
+            });
             let l = [m2, bq, ny][k];
             let mine = &tangent[k][d * l..(d + 1) * l];
             let (miss, scale) = (max_abs_diff(mine, &diff), max_abs(&diff));
             println!(
                 "direction {d}: {name}'s tangent, largest {scale:.3e}, misses the difference by \
-                 {miss:.3e} ({:.3e} of it), at 2h by {:.3e}",
-                miss / scale,
-                max_abs_diff(mine, &coarse)
+                 {miss:.3e} ({:.3e} of it)",
+                miss / scale
             );
             assert!(
                 miss <= DIFFERENCE * scale,

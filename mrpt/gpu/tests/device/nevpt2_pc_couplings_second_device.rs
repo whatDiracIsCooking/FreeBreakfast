@@ -351,16 +351,16 @@ impl Setup<'_> {
         })
     }
 
-    /// Ket `j`'s first tangent of `class` at `p` along `d`, the kept span's
-    /// rotation taken, into zeroed bars.
+    /// Ket `j`'s first tangent of `class` at `p` along `d` over `b`, its
+    /// walk at `p`, the kept span's rotation taken, into zeroed bars.
     fn product(
         &self,
         (class, j, floor): (Class, usize, f64),
+        b: &Base,
         (p, d): (&Point, &Point),
     ) -> Result<Vec<Vec<f64>>> {
         let (budget, gpu, c) = (&self.budget, self.gpu, &self.c);
         let n = p.n;
-        let b = self.walk((class, j, floor), p)?;
         let card = OnCard::new(budget, gpu.stream(), c, p);
         let dot = OnCard::new(budget, gpu.stream(), c, d);
         let (pairs, dots) = (card.pairs(p), dot.pairs(d));
@@ -393,16 +393,17 @@ impl Setup<'_> {
     }
 
     /// Ket `j`'s second line tangent of `class` at the point along (ẋ, ẍ)
-    /// with the rotation as `rotation` says, into zeroed bars.
+    /// over `b`, its walk there, with the rotation as `rotation` says, into
+    /// zeroed bars.
     fn second(
         &self,
         (class, j, floor): (Class, usize, f64),
+        b: &Base,
         (u, a): (&Point, &Point),
         rotation: Rotation,
     ) -> Result<Vec<Vec<f64>>> {
         let (budget, gpu, c, at) = (&self.budget, self.gpu, &self.c, &self.at);
         let n = at.n;
-        let b = self.walk((class, j, floor), at)?;
         let card = OnCard::new(budget, gpu.stream(), c, at);
         let (first, second) = (
             OnCard::new(budget, gpu.stream(), c, u),
@@ -499,7 +500,8 @@ fn setup<'b>(ledger: &'b fb_core_gpu::budget::Ledger, gpu: &'b GpuResources) -> 
     }
 }
 
-/// Slow: every ket and class is three lines of nineteen fixed walks;
+/// Slow: every ket and class is two walks, two first tangents and three
+/// second tangents;
 /// `fb-steps`' `the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
@@ -515,8 +517,9 @@ fn a_kets_second_tangent_with_its_bras_matches_the_difference_of_its_first() {
     let s = setup(&ledger, &gpu);
     let w = weight(&s.lens);
     let [u, a] = TAKEN.directions.map(|seed| line(seed, &s.at));
+    let sir = (Class::Sir, 0, FLOOR);
     let refused = s
-        .second((Class::Sir, 0, FLOOR), (&u, &a), Rotation::Out)
+        .second(sir, &s.walk(sir, &s.at).unwrap(), (&u, &a), Rotation::Out)
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidConfig, "{refused}");
     let straight = u.moved(&u, -1.0);
@@ -528,15 +531,15 @@ fn a_kets_second_tangent_with_its_bras_matches_the_difference_of_its_first() {
             let what = key(class, j, floor);
             let reference = fd::read(TEST, &TAKEN, &what);
             let b = s.walk((class, j, floor), &s.at).unwrap();
-            let contracted = |p: &Point| -> f64 {
-                terms(&w, &s.product((class, j, floor), (p, &u)).unwrap())
+            let contracted = |b: &Base, p: &Point| -> f64 {
+                terms(&w, &s.product((class, j, floor), b, (p, &u)).unwrap())
                     .iter()
                     .sum()
             };
-            let value = contracted(&s.at);
+            let value = contracted(&b, &s.at);
             let [plus, minus] = [1.0, -1.0].map(|sign| {
                 let line = u.moved(&toward, sign);
-                s.second((class, j, floor), (&line, &straight), Rotation::In)
+                s.second((class, j, floor), &b, (&line, &straight), Rotation::In)
                     .unwrap()
                     .concat()
             });
@@ -546,16 +549,18 @@ fn a_kets_second_tangent_with_its_bras_matches_the_difference_of_its_first() {
             let moved = fd::guard_each(TEST, &reference, &got, &[GUARD, bar]);
             eprintln!("{what}: the guard moved by {moved:.1e}, its bar {bar:.1e}");
             let stale = fd::Stale::new(STALE_SEED, &x, &shares, bar);
+            let changed = s.placed(j, &stale.x, &s.at);
             stale.caught(
                 &what,
-                contracted(&s.placed(j, &stale.x, &s.at)),
+                contracted(&s.walk((class, j, floor), &changed).unwrap(), &changed),
                 value,
                 reference.value[1],
             );
             let started = Instant::now();
             let got = terms(
                 &w,
-                &s.second((class, j, floor), (&u, &a), Rotation::In).unwrap(),
+                &s.second((class, j, floor), &b, (&u, &a), Rotation::In)
+                    .unwrap(),
             );
             let sum: f64 = got.iter().sum();
             let diff = reference.difference[0][0];
@@ -616,16 +621,13 @@ fn writes_the_difference_references() {
         let tangent_at = |t: f64| -> std::result::Result<f64, String> {
             let p = s.at.moved(&u, t).moved(&a, 0.5 * t * t);
             let d = u.moved(&a, t);
-            let moved = s
-                .walk((class, j, floor), &p)
-                .map_err(|e| e.to_string())?
-                .energy
-                .dropped;
+            let walked = s.walk((class, j, floor), &p).map_err(|e| e.to_string())?;
+            let moved = walked.energy.dropped;
             if moved != dropped {
                 return Err(format!("the cut drops {moved} at s = {t:e}"));
             }
             let got = s
-                .product((class, j, floor), (&p, &d))
+                .product((class, j, floor), &walked, (&p, &d))
                 .map_err(|e| e.to_string())?;
             Ok(terms(&w, &got).iter().sum())
         };
