@@ -7,14 +7,14 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, le, lt};
-use fb_core_gpu::budget::{LockId, ManagerId};
+use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part,
-    Ring, blas_extent, part, part_mut, split_at_mut,
+    PartMut, Ring, blas_extent, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 
-use super::{CrossSide, HessianInto, MAX_DENSITIES};
+use super::{CrossSide, HessianInto, MAX_DENSITIES, System};
 use crate::df_eri::gradient::{CoulombPair, ResidentScratch, Store};
 use crate::df_eri::jk_derivative::atom_blocks;
 use crate::df_eri::layout::Regions;
@@ -49,6 +49,138 @@ fn store_layout(d: &EriDims, o: usize) -> StoreLayout {
 /// The atoms whose coordinates `coordinates` lie on.
 fn atoms_of(coordinates: &Range<usize>) -> Range<usize> {
     coordinates.start / 3..(coordinates.end - 1) / 3 + 1
+}
+
+/// A coordinate's inputs of [`EriManager::first_order_store`].
+struct StoreOf<'a> {
+    /// The coordinate, `3 A + k`.
+    z: usize,
+    /// The aux functions on its atom.
+    pa: &'a Range<usize>,
+    /// The fitted pairs c, `n_aux n_occ²` on the host.
+    c: &'a [f64],
+    /// `X = (C | B | C^z)`, laid out as c.
+    x: &'a [f64],
+    /// `n_occ`.
+    o: usize,
+    /// `B^[z]`, the coordinate's fitted derivative block on gpu0.
+    bz: Part<'a, f64>,
+    /// `M¹` on gpu0.
+    m1: Part<'a, f64>,
+}
+
+/// What the coordinates of one [`EriManager::cubic_first_order`] run read
+/// and write: the fit, the caller's work cut into its parts, and the
+/// accumulators.
+struct Coordinates<'a> {
+    /// `n_ao`, `n_aux`, `n_occ`, a block `n_aux n_occ²` and a slice
+    /// `(3 n_atom)²`.
+    n: usize,
+    q: usize,
+    o: usize,
+    blk: usize,
+    slice: usize,
+    /// The coordinates whose explicit passes share a launch; one with the
+    /// cross terms.
+    slots: usize,
+    /// The atoms the run lies on.
+    atoms: Range<usize>,
+    /// The fit: c and d on the host, C and `D = 2 C Cᵀ` on gpu0.
+    c: &'a [f64],
+    dv: &'a [f64],
+    c_o: Part<'a, f64>,
+    density: Part<'a, f64>,
+    /// `M¹` on gpu0.
+    m1: Part<'a, f64>,
+    /// The run's `C^z`, `n_ao × n_occ` a coordinate.
+    first_order: Part<'a, f64>,
+    /// The device work: the run's derivative blocks, the cross store's
+    /// right factors `[C | C]`, the partner's `[2 C^z | 0]`, each slot's
+    /// explicit `[C^z | C]`, and each slot's `D^z`.
+    blocks: Part<'a, f64>,
+    r_a: PartMut<'a, f64>,
+    r_x: PartMut<'a, f64>,
+    r_e: PartMut<'a, f64>,
+    d_z: PartMut<'a, f64>,
+    /// The host work: X, the partner `[2 c^z_U | c^z_R]`, the cross store
+    /// `[c | c]`, and each slot's explicit store `[2 c | c^z]`.
+    x: &'a mut [f64],
+    s_x: &'a mut [f64],
+    s_a: &'a mut [f64],
+    s_e: &'a mut [f64],
+    /// The caller's accumulators: the explicit term and exchange's apart,
+    /// the cross terms' `[coulomb, exchange]`, `d^z` and `c^z`.
+    three_center: Option<&'a mut [f64]>,
+    exchange: Option<&'a mut [f64]>,
+    cross: Option<[&'a mut [f64]; 2]>,
+    fitted: &'a mut [f64],
+    stores: &'a mut [f64],
+}
+
+impl Coordinates<'_> {
+    /// Seeds what every coordinate reads: each slot's explicit store's
+    /// `2 c` with the explicit pass asked, and with the cross terms the
+    /// cross store `[c | c]` and its factors `[C | C]`.
+    fn seed(&mut self, gpu: &GpuResources) -> Status {
+        let (blk, no) = (self.blk, self.n * self.o);
+        if self.three_center.is_some() {
+            for slot in self.s_e.chunks_mut(2 * blk) {
+                slot[..blk]
+                    .iter_mut()
+                    .zip(self.c)
+                    .for_each(|(t, v)| *t = 2.0 * v);
+            }
+        }
+        if self.cross.is_some() {
+            (self.s_a.chunks_mut(blk)).for_each(|to| to.copy_from_slice(self.c));
+            for half in 0..2 {
+                gpu.stream()
+                    .copy_device(&mut part_mut(&mut self.r_a, half * no, no), &self.c_o)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Forms the run's `zl`-th coordinate's `D^z = 2 (C^z Cᵀ + C C^zᵀ)` in
+    /// its slot, the factors `[C^z | C]` and, for the cross terms,
+    /// `[2 C^z | 0]`, beside the partner's `2 c^z_U`.
+    fn factors(&mut self, gpu: &GpuResources, zl: usize) -> Status {
+        let (n, o, blk) = (self.n, self.o, self.blk);
+        let no = n * o;
+        let slot = zl % self.slots;
+        let (cz, c_o) = (part(&self.first_order, no * zl, no), self.c_o);
+        let (ni, oi) = (blas_extent("n", n)?, blas_extent("o", o)?);
+        let mut d_zs = part_mut(&mut self.d_z, n * n * slot, n * n);
+        for (first, second, beta) in [(&cz, &c_o, 0.0), (&c_o, &cz, 1.0)] {
+            gpu.gemm(
+                OP_N, OP_T, ni, ni, oi, 2.0, first, ni, second, ni, beta, &mut d_zs, ni,
+            )?;
+        }
+        let at = 2 * no * slot;
+        gpu.stream()
+            .copy_device(&mut part_mut(&mut self.r_e, at, no), &cz)?;
+        gpu.stream()
+            .copy_device(&mut part_mut(&mut self.r_e, at + no, no), &c_o)?;
+        if self.cross.is_some() {
+            self.s_x[..blk].iter_mut().for_each(|v| *v *= 2.0);
+            gpu.geam(
+                OP_N,
+                OP_N,
+                ni,
+                oi,
+                2.0,
+                &cz,
+                ni,
+                0.0,
+                &cz,
+                ni,
+                &mut part_mut(&mut self.r_x, 0, no),
+                ni,
+            )?;
+            gpu.stream().zero(&mut part_mut(&mut self.r_x, no, no))?;
+        }
+        Ok(())
+    }
 }
 
 impl EriManager {
@@ -279,12 +411,11 @@ impl EriManager {
     /// or the Hessian's at another count of Coulomb pairs.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the call, step for step")]
     #[expect(
         clippy::type_complexity,
-        reason = "a manager call's inputs spelled out, as the Hessian's store"
+        reason = "its callers are outside this file group"
     )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
@@ -378,12 +509,11 @@ impl EriManager {
         let o = c_o.len() / n;
         let (no, blk) = (n * o, q * o * o);
         let n3 = 3 * bases.0.natoms() as usize;
-        let slice = n3 * n3;
         let atoms = atoms_of(&coordinates);
 
         // The explicit passes share launches, a slot a coordinate, unless the
         // cross terms are asked, which go a coordinate a Hessian call.
-        let (explicit, mut cross, fitted, stores) = into;
+        let (explicit, cross, fitted, stores) = into;
         let slots = if cross.is_some() {
             1
         } else {
@@ -395,10 +525,10 @@ impl EriManager {
         // and D^z.
         let blocks_len = 3 * atoms.len() * blk;
         let (mut blocks, mut rest) = split_at_mut(&mut *dev, blocks_len);
-        let (mut r_a, mut rest) = split_at_mut(&mut rest, 2 * no);
-        let (mut r_x, mut rest) = split_at_mut(&mut rest, 2 * no);
-        let (mut r_e, mut d_z) = split_at_mut(&mut rest, 2 * no * slots);
-        let mut d_z = part_mut(&mut d_z, 0, n * n * slots);
+        let (r_a, mut rest) = split_at_mut(&mut rest, 2 * no);
+        let (r_x, mut rest) = split_at_mut(&mut rest, 2 * no);
+        let (r_e, mut d_z) = split_at_mut(&mut rest, 2 * no * slots);
+        let d_z = part_mut(&mut d_z, 0, n * n * slots);
         // The host's: X, the partner [2 c^z_U | c^z_R] and the cross store
         // [c | c], then each slot's explicit store [2 c | c^z].
         let (x, rest) = host.split_at_mut(blk);
@@ -419,203 +549,260 @@ impl EriManager {
             (&mut blocks, atoms.len()),
             |_, _, _| Ok(()),
         )?;
-        let (mut three_center, mut exchange) = explicit.map_or((None, None), |(t, e)| (Some(t), e));
-        // Each slot's explicit store's 2 c for the explicit pass, and the
-        // cross store [c | c] and its factors [C | C] for the cross terms.
-        if three_center.is_some() {
-            for slot in s_e.chunks_mut(2 * blk) {
-                slot[..blk]
-                    .iter_mut()
-                    .zip(c)
-                    .for_each(|(t, v)| *t = 2.0 * v);
-            }
-        }
-        if cross.is_some() {
-            s_a.chunks_mut(blk).for_each(|to| to.copy_from_slice(c));
-            let gpu = held.gpu(GPU0);
-            for half in 0..2 {
-                gpu.stream()
-                    .copy_device(&mut part_mut(&mut r_a, half * no, no), &c_o)?;
-            }
-        }
+        let (three_center, exchange) = explicit.map_or((None, None), |(t, e)| (Some(t), e));
+        let system = System {
+            d,
+            basis: bases.0,
+            aux: bases.1,
+        };
+        let mut run = Coordinates {
+            n,
+            q,
+            o,
+            blk,
+            slice: n3 * n3,
+            slots,
+            atoms,
+            c,
+            dv,
+            c_o,
+            density,
+            m1,
+            first_order,
+            blocks: part(&blocks, 0, blocks_len),
+            r_a,
+            r_x,
+            r_e,
+            d_z,
+            x,
+            s_x,
+            s_a,
+            s_e,
+            three_center,
+            exchange,
+            cross,
+            fitted,
+            stores,
+        };
+        run.seed(held.gpu(GPU0))?;
 
         let aux_blocks = atom_blocks(bases.1);
         let last = coordinates.end - 1;
         for (zl, z) in coordinates.enumerate() {
             let stage = fb_core_gpu::scope!("first-order store");
             let slot = zl % slots;
-            let cz = part(&first_order, no * zl, no);
-            // X_Q,ij = (C_i | Q | C^z_j), the store's layout at left C.
-            self.transform(d, bases.0, held, (cz, o), (c_o, o), (None, &mut *x))?;
-            // c^z_U and c^z_R on gpu0, into the partner's two blocks.
-            let bz = part(&blocks, (z - 3 * atoms.start) * blk, blk);
-            self.first_order_store(
-                d,
-                held.gpu(GPU0),
-                (z, &aux_blocks[z / 3].1),
-                (c, &*x, o),
-                (bz, m1),
-                &mut *s_x,
-            )?;
-            let (u, rz) = s_x.split_at_mut(blk);
-            let fz = &mut fitted[q * z..q * (z + 1)];
-            fz.fill(0.0);
-            let s_z = &mut s_e[2 * blk * slot + blk..2 * blk * (slot + 1)];
-            for b in 0..o {
-                for a in 0..o {
-                    let (ab, ba) = (q * (a + o * b), q * (b + o * a));
-                    for p in 0..q {
-                        s_z[ab + p] = u[ab + p] + u[ba + p] + rz[ab + p];
-                    }
-                }
-            }
-            for i in 0..o {
-                let ii = q * (i + o * i);
-                for p in 0..q {
-                    fz[p] += 2.0 * s_z[ii + p];
-                }
-            }
-            stores[blk * zl..blk * (zl + 1)].copy_from_slice(s_z);
-            let Some(three_center) = three_center.as_deref_mut() else {
+            self.first_order_fit(system, held, &mut run, &aux_blocks[z / 3].1, zl, z)?;
+            if run.three_center.is_none() {
                 // Neither the explicit pass nor the cross terms: the run's
                 // fit alone.
                 stage.end([held.gpu(GPU0).stream()])?;
                 continue;
-            };
-            // D^z = 2 (C^z Cᵀ + C C^zᵀ), and the factors [C^z | C] and, for
-            // the cross terms, [2 C^z | 0], beside the partner's 2 c^z_U.
-            {
-                let gpu = held.gpu(GPU0);
-                let (ni, oi) = (blas_extent("n", n)?, blas_extent("o", o)?);
-                let mut d_zs = part_mut(&mut d_z, n * n * slot, n * n);
-                for (first, second, beta) in [(&cz, &c_o, 0.0), (&c_o, &cz, 1.0)] {
-                    gpu.gemm(
-                        OP_N, OP_T, ni, ni, oi, 2.0, first, ni, second, ni, beta, &mut d_zs, ni,
-                    )?;
-                }
-                let at = 2 * no * slot;
-                gpu.stream()
-                    .copy_device(&mut part_mut(&mut r_e, at, no), &cz)?;
-                gpu.stream()
-                    .copy_device(&mut part_mut(&mut r_e, at + no, no), &c_o)?;
-                if cross.is_some() {
-                    u.iter_mut().for_each(|v| *v *= 2.0);
-                    gpu.geam(
-                        OP_N,
-                        OP_N,
-                        ni,
-                        oi,
-                        2.0,
-                        &cz,
-                        ni,
-                        0.0,
-                        &cz,
-                        ni,
-                        &mut part_mut(&mut r_x, 0, no),
-                        ni,
-                    )?;
-                    gpu.stream().zero(&mut part_mut(&mut r_x, no, no))?;
-                }
-                stage.end([gpu.stream()])?;
             }
-
-            let Some([j, k]) = cross.as_mut() else {
+            run.factors(held.gpu(GPU0), zl)?;
+            stage.end([held.gpu(GPU0).stream()])?;
+            if run.cross.is_some() {
+                self.first_order_cross(system, held, h_scratch, &mut run, z)?;
+            } else if slot + 1 == slots || z == last {
                 // The explicit passes of the slots filled so far, once the
                 // slots are full or the run ends: a launch over their Γ^z.
-                if slot + 1 < slots && z < last {
-                    continue;
-                }
-                let z0 = z - slot;
-                let filled = z0..z + 1;
-                let densities: Vec<_> = filled
-                    .clone()
-                    .enumerate()
-                    .map(|(i, zi)| {
-                        let pairs: [CoulombPair<'_>; 2] = [
-                            (&fitted[q * zi..q * (zi + 1)], density),
-                            (dv, part(&d_z, n * n * i, n * n)),
-                        ];
-                        (pairs, part(&r_e, 2 * no * i, 2 * no))
-                    })
-                    .collect();
-                let range = slice * z0..slice * (z + 1);
-                let run: Vec<_> = (densities.iter().zip(s_e.chunks(2 * blk)))
-                    .map(|((pairs, right), slab)| (Store::new(slab, c_o, *right, -1.0), &pairs[..]))
-                    .collect();
-                self.hessian_run(
-                    d,
-                    bases,
-                    held,
-                    h_scratch,
-                    &run,
-                    (
-                        &mut three_center[range.clone()],
-                        exchange.as_mut().map(|h| &mut h[range]),
-                    ),
-                )?;
-                continue;
-            };
-
-            // The explicit pass at Γ^z and the cross terms' derivative.
-            let at = z * slice;
-            let (dz_host, dz_dev) = (&fitted[q * z..q * (z + 1)], part(&d_z, 0, n * n));
-            let (r_a, r_e, r_x) = (
-                part(&r_a, 0, 2 * no),
-                part(&r_e, 0, 2 * no),
-                part(&r_x, 0, 2 * no),
-            );
-            let side_a = CrossSide {
-                slab: s_a,
-                left: c_o,
-                right: r_a,
-                coulomb: (dv, density),
-            };
-            let side_x = CrossSide {
-                slab: s_x,
-                left: c_o,
-                right: r_x,
-                coulomb: (dz_host, dz_dev),
-            };
-            let (j, k) = (&mut j[at..at + slice], &mut k[at..at + slice]);
-            self.hessian(
-                d,
-                bases,
-                held,
-                h_scratch,
-                &[(dz_host, density), (dv, dz_dev)],
-                Store {
-                    slab: &s_e[..2 * blk],
-                    left: c_o,
-                    right: r_e,
-                    scale: -1.0,
-                },
-                HessianInto {
-                    three_center: &mut three_center[at..at + slice],
-                    exchange: exchange.as_mut().map(|h| &mut h[at..at + slice]),
-                    gradient: None,
-                    cross: Some((m1, &[[side_a, side_x]], [&mut *j, &mut *k])),
-                    localized: None,
-                },
-            )?;
-            j.iter_mut().chain(k.iter_mut()).for_each(|v| *v *= 2.0);
+                self.first_order_launch(system, held, h_scratch, &mut run, slot, z)?;
+            }
         }
         Ok(())
     }
 
+    /// Forms coordinate `z`'s fitted first-order pairs, the run's `zl`-th:
+    /// `X = (C | B | C^z)` by the transform, `c^z_U` and `c^z_R` on gpu0
+    /// into the partner's two blocks, then on the host `c^z` into its
+    /// slot's explicit store and the caller's stores, and `d^z`.
+    ///
+    /// `pa` is the aux functions on z's atom.
+    fn first_order_fit(
+        &self,
+        system: System<'_>,
+        held: &mut Held<'_>,
+        run: &mut Coordinates<'_>,
+        pa: &Range<usize>,
+        zl: usize,
+        z: usize,
+    ) -> Status {
+        let d = system.d;
+        let (q, o, blk, no) = (run.q, run.o, run.blk, run.n * run.o);
+        let slot = zl % run.slots;
+        let cz = part(&run.first_order, no * zl, no);
+        // X_Q,ij = (C_i | Q | C^z_j), the store's layout at left C.
+        self.transform(
+            d,
+            system.basis,
+            held,
+            (cz, o),
+            (run.c_o, o),
+            (None, &mut *run.x),
+        )?;
+        // c^z_U and c^z_R on gpu0, into the partner's two blocks.
+        let of = StoreOf {
+            z,
+            pa,
+            c: run.c,
+            x: &*run.x,
+            o,
+            bz: part(&run.blocks, (z - 3 * run.atoms.start) * blk, blk),
+            m1: run.m1,
+        };
+        self.first_order_store(d, held.gpu(GPU0), &of, &mut *run.s_x)?;
+        let (u, rz) = run.s_x.split_at(blk);
+        let fz = &mut run.fitted[q * z..q * (z + 1)];
+        fz.fill(0.0);
+        let s_z = &mut run.s_e[2 * blk * slot + blk..2 * blk * (slot + 1)];
+        for b in 0..o {
+            for a in 0..o {
+                let (ab, ba) = (q * (a + o * b), q * (b + o * a));
+                for p in 0..q {
+                    s_z[ab + p] = u[ab + p] + u[ba + p] + rz[ab + p];
+                }
+            }
+        }
+        for i in 0..o {
+            let ii = q * (i + o * i);
+            for p in 0..q {
+                fz[p] += 2.0 * s_z[ii + p];
+            }
+        }
+        run.stores[blk * zl..blk * (zl + 1)].copy_from_slice(s_z);
+        Ok(())
+    }
+
+    /// Runs the explicit passes of the slots filled up to coordinate `z`
+    /// at slot `slot`: one [`Self::hessian_run`] over their Γ^z, into
+    /// their slices.
+    fn first_order_launch(
+        &self,
+        system: System<'_>,
+        held: &mut Held<'_>,
+        h_scratch: &mut ResidentScratch<'_>,
+        run: &mut Coordinates<'_>,
+        slot: usize,
+        z: usize,
+    ) -> Status {
+        let (n, q, blk, slice) = (run.n, run.q, run.blk, run.slice);
+        let no = n * run.o;
+        let Some(three_center) = run.three_center.as_deref_mut() else {
+            return Ok(());
+        };
+        let z0 = z - slot;
+        let (fitted, density, dv, c_o) = (&*run.fitted, run.density, run.dv, run.c_o);
+        let (d_z, r_e) = (&run.d_z, &run.r_e);
+        let densities: Vec<_> = (z0..=z)
+            .enumerate()
+            .map(|(i, zi)| {
+                let pairs: [CoulombPair<'_>; 2] = [
+                    (&fitted[q * zi..q * (zi + 1)], density),
+                    (dv, part(d_z, n * n * i, n * n)),
+                ];
+                (pairs, part(r_e, 2 * no * i, 2 * no))
+            })
+            .collect();
+        let range = slice * z0..slice * (z + 1);
+        let stores: Vec<_> = (densities.iter().zip(run.s_e.chunks(2 * blk)))
+            .map(|((pairs, right), slab)| (Store::new(slab, c_o, *right, -1.0), &pairs[..]))
+            .collect();
+        self.hessian_run(
+            system.d,
+            (system.basis, system.aux),
+            held,
+            h_scratch,
+            &stores,
+            (
+                &mut three_center[range.clone()],
+                run.exchange.as_mut().map(|h| &mut h[range]),
+            ),
+        )
+    }
+
+    /// Runs coordinate `z`'s explicit pass at Γ^z and the cross terms'
+    /// derivative, one [`Self::hessian`] call, and doubles its cross
+    /// slices.
+    fn first_order_cross(
+        &self,
+        system: System<'_>,
+        held: &mut Held<'_>,
+        h_scratch: &mut ResidentScratch<'_>,
+        run: &mut Coordinates<'_>,
+        z: usize,
+    ) -> Status {
+        let (n, q, blk, slice) = (run.n, run.q, run.blk, run.slice);
+        let no = n * run.o;
+        let (Some(three_center), Some([j, k])) =
+            (run.three_center.as_deref_mut(), run.cross.as_mut())
+        else {
+            return Ok(());
+        };
+        let (c_o, density, dv) = (run.c_o, run.density, run.dv);
+        let at = z * slice;
+        let (dz_host, dz_dev) = (&run.fitted[q * z..q * (z + 1)], part(&run.d_z, 0, n * n));
+        let (r_a, r_e, r_x) = (
+            part(&run.r_a, 0, 2 * no),
+            part(&run.r_e, 0, 2 * no),
+            part(&run.r_x, 0, 2 * no),
+        );
+        let side_a = CrossSide {
+            slab: &*run.s_a,
+            left: c_o,
+            right: r_a,
+            coulomb: (dv, density),
+        };
+        let side_x = CrossSide {
+            slab: &*run.s_x,
+            left: c_o,
+            right: r_x,
+            coulomb: (dz_host, dz_dev),
+        };
+        let (j, k) = (&mut j[at..at + slice], &mut k[at..at + slice]);
+        self.hessian(
+            system.d,
+            (system.basis, system.aux),
+            held,
+            h_scratch,
+            &[(dz_host, density), (dv, dz_dev)],
+            Store {
+                slab: &run.s_e[..2 * blk],
+                left: c_o,
+                right: r_e,
+                scale: -1.0,
+            },
+            HessianInto {
+                three_center: &mut three_center[at..at + slice],
+                exchange: run.exchange.as_mut().map(|h| &mut h[at..at + slice]),
+                gradient: None,
+                cross: Some((run.m1, &[[side_a, side_x]], [&mut *j, &mut *k])),
+                localized: None,
+            },
+        )?;
+        j.iter_mut().chain(k.iter_mut()).for_each(|v| *v *= 2.0);
+        Ok(())
+    }
+
     /// A coordinate z's two parts of `c^z` on gpu0, in the ERI buffer
-    /// ([`store_layout`]): c and `X` up a column at a time, `t = M^z c`
-    /// from `M¹[k]`'s rows on z's atom's aux functions `pa` and their
+    /// ([`store_layout`]): `of.c` and `of.x` up a column at a time, `t = M^z c`
+    /// from `M¹[k]`'s rows on z's atom's aux functions `of.pa` and their
     /// transpose, `t = L⁻¹ t`, then `w = B^[z] − ½ t` beside `y = X`, and
     /// `L⁻ᵀ` over both; `[y, w]` down into `out`, `2 n_aux n_occ²`.
     fn first_order_store(
         &self,
         d: &EriDims,
         gpu: &GpuResources,
-        (z, pa): (usize, &Range<usize>),
-        (c, x, o): (&[f64], &[f64], usize),
-        (bz, m1): (Part<'_, f64>, Part<'_, f64>),
+        of: &StoreOf<'_>,
         out: &mut [f64],
     ) -> Status {
+        let StoreOf {
+            z,
+            pa,
+            c,
+            x,
+            o,
+            bz,
+            m1,
+        } = *of;
         let q = d.n_aux;
         let blk = c.len();
         let col = q * o;
@@ -651,38 +838,8 @@ impl EriManager {
         // t = M^z c: M¹[k]'s rows on the atom against c, and their
         // transpose against c's rows on the atom.
         let (qi, oo) = (blas_extent("q", q)?, blas_extent("o * o", o * o)?);
-        let (qa, k) = (blas_extent("pa.len()", pa.len())?, z % 3);
-        let m1k = part(&m1, k * q * q, q * q);
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            qi,
-            oo,
-            qa,
-            1.0,
-            &part(&m1k, pa.start, q * q - pa.start),
-            qi,
-            &part(&cd, pa.start, blk - pa.start),
-            qi,
-            0.0,
-            &mut t,
-            qi,
-        )?;
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            qa,
-            oo,
-            qi,
-            1.0,
-            &part(&m1k, pa.start, q * q - pa.start),
-            qi,
-            &cd,
-            qi,
-            1.0,
-            &mut part_mut(&mut t, pa.start, blk - pa.start),
-            qi,
-        )?;
+        let m1k = part(&m1, (z % 3) * q * q, q * q);
+        metric_derivative_product(gpu, &m1k, pa, &cd, &mut t, q, o * o)?;
         let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
         let l_fac = &self.l[GPU0];
         fb_recipes::trsm(
@@ -720,4 +877,51 @@ impl EriManager {
         // Both down, a column at a time.
         Ring::download_chunked(gpu.stream(), ring, h_col, &yw, &mut out[..2 * col * o]).map(drop)
     }
+}
+
+/// Forms `t = M^z c` on the device for a coordinate along `m1k`'s
+/// direction: `M¹[k]`'s rows on the atom's aux functions `pa` against c,
+/// `n_aux × oo`, and their transpose against c's rows on the atom.
+fn metric_derivative_product(
+    gpu: &GpuResources,
+    m1k: &Part<'_, f64>,
+    pa: &Range<usize>,
+    cd: &DeviceTenant<f64>,
+    t: &mut DeviceTenant<f64>,
+    q: usize,
+    oo: usize,
+) -> Status {
+    let blk = q * oo;
+    let (qi, oo) = (blas_extent("q", q)?, blas_extent("o * o", oo)?);
+    let qa = blas_extent("pa.len()", pa.len())?;
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        qi,
+        oo,
+        qa,
+        1.0,
+        &part(m1k, pa.start, q * q - pa.start),
+        qi,
+        &part(cd, pa.start, blk - pa.start),
+        qi,
+        0.0,
+        t,
+        qi,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        qa,
+        oo,
+        qi,
+        1.0,
+        &part(m1k, pa.start, q * q - pa.start),
+        qi,
+        cd,
+        qi,
+        1.0,
+        &mut part_mut(t, pa.start, blk - pa.start),
+        qi,
+    )
 }
