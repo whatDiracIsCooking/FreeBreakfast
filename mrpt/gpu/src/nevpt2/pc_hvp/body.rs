@@ -65,7 +65,7 @@ use super::algebra::{add, algebra_len, at_base, norm, put, put_with, scale, with
 use super::energy::{ENTRY, Rotation, TAKEN, laid};
 #[cfg(doc)]
 use super::energy::{class_energy_hvp_at, couplings_hvp_scratch};
-use super::multipliers::multipliers_tangent;
+use super::multipliers::{Solved, multipliers_tangent};
 use super::rows::{Mults, Probe, Scaled, Tangent, rows_len};
 use super::span::{FAR, span_bar_dot, span_turn};
 use crate::class::{Batch, Class, shares, sizes, tuples};
@@ -620,16 +620,18 @@ where
             mi,
         )?;
     }
-    let (core_bar, virt_bar) = multipliers_tangent(
-        gpu,
-        (class, counts),
+    let solved = Solved {
+        class,
+        counts,
         base,
-        &mut *slab,
-        (&part(&s_prime, 0, m * m), &part(&k_prime, 0, m * m)),
-        (weight, &weights),
-        (&mut rm, &mut rmd),
-        (&mut tiles, d2),
-        host,
+        s_dot: part(&s_prime, 0, m * m),
+        k_dot: part(&k_prime, 0, m * m),
+        weight,
+        bras: &weights,
+        tile: d2,
+    };
+    let (core_bar, virt_bar) = multipliers_tangent(
+        gpu, &solved, &mut *slab, &mut rm, &mut rmd, &mut tiles, host,
     )?;
     let tangent = Held {
         core_bar,
