@@ -27,13 +27,14 @@ use crate::derivative::{self, Point};
 use crate::hessian_response::{DIPOLE, Device, connection, integrals};
 use crate::{OP_N, OP_T, as_i32};
 
-/// The field's tenants (`docs/casscf_hessian.md`, "The dipole
-/// derivative"): on gpu0 the dipole
-/// integrals r_c, then at a state average S, D and two products, then
-/// W^F, `3 n_ao²`; a product's `n_ao × n_mo`; h^F, then sym(F^\[F\]),
-/// `3 n_mo²`; at a state average F^\[F\] at the relaxed γ, `3 n_mo²`;
-/// pinned the host ends of r_c, h^F, sym(F^\[F\]) and W^F, and at a
-/// state average of S and D, `2 n_ao²`, and of F^\[F\].
+/// Holds the layout of the field's tenants (`docs/casscf_hessian.md`, "The
+/// dipole derivative").
+///
+/// In order: on gpu0 the dipole integrals r_c, then at a state average S, D
+/// and two products, then W^F, `3 n_ao²`; a product's `n_ao × n_mo`; h^F,
+/// then sym(F^\[F\]), `3 n_mo²`; at a state average F^\[F\] at the relaxed
+/// γ, `3 n_mo²`; pinned the host ends of r_c, h^F, sym(F^\[F\]) and W^F, and
+/// at a state average of S and D, `2 n_ao²`, and of F^\[F\].
 pub struct FieldSpans {
     r: Span<f64>,
     product: Span<f64>,
@@ -338,11 +339,13 @@ impl Field<'_> {
     }
 }
 
-/// The columns of a stack of `n_atom` atoms: a coordinate each, then the
-/// dipole's three field components, last in every stack, which the CASSCF
-/// Hessian of any `[casscf]` carries (`docs/casscf_hessian.md`, "The
-/// dipole derivative"): one root, a state average's root at any fixed
-/// weights, and with `dynamic_weights_beta`.
+/// Returns the columns of a stack of `n_atom` atoms: a coordinate each, then
+/// the dipole's three field components, last in every stack.
+///
+/// The field's components are those which the CASSCF Hessian of any
+/// `[casscf]` carries (`docs/casscf_hessian.md`, "The dipole derivative"):
+/// one root, a state average's root at any fixed weights, and with
+/// `dynamic_weights_beta`.
 #[must_use]
 pub fn stack_columns(n_atom: usize) -> usize {
     3 * n_atom + DIPOLE

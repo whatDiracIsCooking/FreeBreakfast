@@ -39,16 +39,17 @@ use fb_core_gpu::flow::Held;
 use super::cp::{CpInputs, CpOutput, CpTenants, Mode, Path, cp_pass};
 use crate::zvector::rotating_pairs;
 
-/// Root e_s's response terms along the columns `y`, Λ's `3 n_atom` first
-/// and then any others (Z^x's), with `x.one_hot` the root's one-hot
-/// weights e_s and `x.stacks.root_rhs` its own right-hand sides G_s^x from
-/// `df_hessian` at e_s, its Θ stack sized for every pair ([`BodyOut`]'s);
-/// no CP column is solved, so `t` is [`cp_layout`]
-/// at the average's weights, fixed, in a batch of every column of `y`.
-/// Into `[g, lxl, third, square]`: G_s^x·Y_j, `3 n_atom × n_y` at
-/// `x n_y + j`, n_y Y's columns; L_xλ Λ at z, (G_s^x + z·A_s^x)·λ^y, and
-/// λ^x · T_s(·, λ^y, z), each `3 n_atom` squared at `x 3 n_atom + y`; and
-/// Yᵀ ∇²E_s Y, `n_y` squared.
+/// Computes root e_s's response terms along the columns `y`, Λ's `3 n_atom`
+/// first and then any others (Z^x's).
+///
+/// With `x.one_hot` the root's one-hot weights e_s and `x.stacks.root_rhs`
+/// its own right-hand sides G_s^x from `df_hessian` at e_s, its Θ stack
+/// sized for every pair ([`BodyOut`]'s); no CP column is solved, so `t` is
+/// [`cp_layout`] at the average's weights, fixed, in a batch of every column
+/// of `y`. Into `[g, lxl, third, square]`: G_s^x·Y_j, `3 n_atom × n_y` at `x
+/// n_y + j`, n_y Y's columns; L_xλ Λ at z, (G_s^x + z·A_s^x)·λ^y, and λ^x ·
+/// T_s(·, λ^y, z), each `3 n_atom` squared at `x 3 n_atom + y`; and Yᵀ ∇²E_s
+/// Y, `n_y` squared.
 ///
 /// [`cp_layout`]: super::cp_layout
 /// [`BodyOut`]: super::BodyOut
@@ -120,14 +121,15 @@ pub fn root_path(
     cp_pass(x, held, t, first, &mut out, Mode::Path(&mut path))
 }
 
-/// Root `s`'s D_xy E_s, a_{s,xy} and a_{s,x} (the module's) into `de_xy`
-/// and `a_xy`, each `R (3 n_atom)²` at `s + R (x + 3 n_atom y)`, and `a_x`,
-/// `R 3 n_atom` at `s + R x`, R the roots: from `explicit`, E_xy at the
-/// root's densities without and with z's (`3 n_atom` squared at
-/// `x 3 n_atom + y`, each `df_hessian`'s at e_s summed with its host
-/// terms), [`root_path`]'s four terms over Y = [Λ, Z^x], and `first`, the
-/// root's D_x a_s (`R 3 n_atom`, `cubic::response`'s `moved`) and
-/// z^x·g_s, `3 n_atom`.
+/// Writes root `s`'s D_xy E_s, a_{s,xy} and a_{s,x} (the module's) into
+/// `de_xy`, `a_xy` and `a_x`.
+///
+/// `de_xy` and `a_xy` are each `R (3 n_atom)²` at `s + R (x + 3 n_atom y)`,
+/// and `a_x`, `R 3 n_atom` at `s + R x`, R the roots: from `explicit`, E_xy
+/// at the root's densities without and with z's (`3 n_atom` squared at `x 3
+/// n_atom + y`, each `df_hessian`'s at e_s summed with its host terms),
+/// [`root_path`]'s four terms over Y = [Λ, Z^x], and `first`, the root's D_x
+/// a_s (`R 3 n_atom`, `cubic::response`'s `moved`) and z^x·g_s, `3 n_atom`.
 #[debug_requires(
     eq!(explicit.0.len(), first.1.len().pow(2)) && eq!(explicit.1.len(), explicit.0.len()),
     "E_xy is 3 n_atom squared, without and with z"

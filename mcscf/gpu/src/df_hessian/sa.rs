@@ -52,23 +52,25 @@ pub const FIELD_TERMS: [&str; 5] = [
     "rotation",
 ];
 
-/// A state average's root's tenants past `casscf_hessian_response`'s own
-/// (`docs/casscf_hessian.md`, "The state-averaged Hessian"): the
-/// derivative integrals' walk ([`derivative::Spans`]), the operator at z
-/// ([`third_derivative::Spans`]) and L_xλ's ([`sa_terms::Spans`]), the
-/// walk in L_xλ's runs, the one walk it makes, at most the derivative's
-/// atoms, and the eliminated pairs'
+/// Holds the layout of the tenants of a state average's root past
+/// `casscf_hessian_response`'s own (`docs/casscf_hessian.md`, "The
+/// state-averaged Hessian").
+///
+/// In order: the derivative integrals' walk ([`derivative::Spans`]), the
+/// operator at z ([`third_derivative::Spans`]) and L_xλ's
+/// ([`sa_terms::Spans`]), the walk in L_xλ's runs, the one walk it makes, at
+/// most the derivative's atoms, and the eliminated pairs'
 /// ([`root_rotation::Spans`]); on gpu0 M¹, z and two blocks of `k` columns
-/// of the operator's layout, the columns in and their covectors out;
-/// pinned, M¹'s, S^x's, h^x's and V^x's host ends (every coordinate),
-/// z_o's and z_c's reads, z in the operator's layout, a block's host end
-/// and L_xλ, a column a coordinate, and the eliminated pairs' ℋ (`nroots²`
-/// a column, the field's three past the coordinates') and θ^x (`nroots²`
-/// a coordinate) and every root's term (`(3 n_atom)²` a root, after it the
-/// field's `3 n_atom × 3` in its room); h^F's and the field's terms': L_λF,
-/// three columns of the operator's layout, and the field's terms' host
-/// ends past the coordinates', λ^x · ∇²E_I λ^y, `n_x²`, then L_xλ λ^y and
-/// λ^x · T(·, λ^y, z), `3 n_atom × n_x` each.
+/// of the operator's layout, the columns in and their covectors out; pinned,
+/// M¹'s, S^x's, h^x's and V^x's host ends (every coordinate), z_o's and
+/// z_c's reads, z in the operator's layout, a block's host end and L_xλ, a
+/// column a coordinate, and the eliminated pairs' ℋ (`nroots²` a column, the
+/// field's three past the coordinates') and θ^x (`nroots²` a coordinate) and
+/// every root's term (`(3 n_atom)²` a root, after it the field's `3 n_atom ×
+/// 3` in its room); h^F's and the field's terms': L_λF, three columns of the
+/// operator's layout, and the field's terms' host ends past the
+/// coordinates', λ^x · ∇²E_I λ^y, `n_x²`, then L_xλ λ^y and λ^x · T(·, λ^y,
+/// z), `3 n_atom × n_x` each.
 pub struct SaSpans {
     walk: derivative::Spans,
     op: third_derivative::Spans,

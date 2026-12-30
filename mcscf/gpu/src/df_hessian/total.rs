@@ -21,10 +21,12 @@ use fb_integrals_host::r_moment_gradient::moment_gradient;
 /// The dipole's three components a coordinate.
 const DIPOLE: usize = 3;
 
-/// The total of one root into `total`, `x × x` at `x = 3 n_atom` in
-/// hartree/bohr² at `x 3 n_atom + y`, symmetrized, and with `table` its
-/// parts by name; returns its asymmetry `max |H − Hᵀ|` before the
-/// symmetrizing and its sum rule `max |Σ_A H[3 A + k][y]|` after:
+/// Writes the total of one root into `total` and its parts by name into
+/// `table`, and returns its asymmetry and its sum rule.
+///
+/// `total` is `x × x` at `x = 3 n_atom` in hartree/bohr² at `x 3 n_atom +
+/// y`, symmetrized; the asymmetry is `max |H − Hᵀ|` before the symmetrizing
+/// and the sum rule `max |Σ_A H[3 A + k][y]|` after:
 ///
 /// ```text
 /// explicit   = Σ D (T + V)^xy + Σ W_PQ (P|Q)^xy + V_nn^xy + the explicit pass's four pieces

@@ -25,17 +25,18 @@ use crate::hessian_explicit::{self, Pieces};
 use crate::sa_terms::{self, Transition};
 use crate::zvector::rotating_pairs;
 
-/// A state average's root's tenants past the step's own: on gpu0 a set's
-/// RDMs and Fock matrices (root I's at fixed weights; with dynamic weights
-/// every root's), and [`sa_terms::Spans`] with its z part
-/// ([`sa_terms::Spans::with_z`]); pinned, the sets' weights, with dynamic
-/// weights every root's g_r (on gpu0 too) and a root's γ and Γ, the
-/// average's F^\[x\] and the other runs' H̃^x of a run, z_o and z_c's
-/// reads, z in the operator's layout, γ_T, Γ_T and F^\[x\]_T, the base
-/// `(γ_I + γ_T, Γ_I + Γ_T)` (the mix's with dynamic weights), and z_o's
-/// connection pieces (three `(3 n_atom)²` and two `n_ao²`). The step's
-/// run's h^x and V^x hold every coordinate here, which `z_c` and `z_o`
-/// read.
+/// Holds the layout of the tenants of a state average's root past the step's
+/// own.
+///
+/// In order: on gpu0 a set's RDMs and Fock matrices (root I's at fixed
+/// weights; with dynamic weights every root's), and [`sa_terms::Spans`] with
+/// its z part ([`sa_terms::Spans::with_z`]); pinned, the sets' weights, with
+/// dynamic weights every root's g_r (on gpu0 too) and a root's γ and Γ, the
+/// average's F^\[x\] and the other runs' H̃^x of a run, z_o and z_c's reads,
+/// z in the operator's layout, γ_T, Γ_T and F^\[x\]_T, the base `(γ_I + γ_T,
+/// Γ_I + Γ_T)` (the mix's with dynamic weights), and z_o's connection pieces
+/// (three `(3 n_atom)²` and two `n_ao²`). The step's run's h^x and V^x hold
+/// every coordinate here, which `z_c` and `z_o` read.
 pub struct RootSpans {
     points: Vec<PointSpans>,
     terms: sa_terms::Spans,

@@ -41,13 +41,14 @@ use crate::hessian_response::{Columns, DIPOLE};
 /// terms, and H″, the W″ term.
 pub const DYNAMIC_TERMS: [&str; 2] = ["dynamic_first", "dynamic_second"];
 
-/// The mix's tenants of the step's pinned scratch: Λ, z and `pairs`
-/// further multipliers, `n_x + 1 + pairs` columns in Λ's layout
-/// ([`Columns`]), `n_x` the coordinates' and the field's; one root's
-/// product over them, `(n_x + 1 + pairs)²`; the roots' one-hot weights,
-/// `nroots²`; the per-root scalars, a_r, `nroots`, then z·H_r·λ^x,
-/// `nroots × n_x`, then each further column's, `nroots × n_x` a column;
-/// and z_o's and z_c's host ends.
+/// Holds the layout of the mix's tenants of the step's pinned scratch.
+///
+/// In order: Λ, z and `pairs` further multipliers, `n_x + 1 + pairs` columns
+/// in Λ's layout ([`Columns`]), `n_x` the coordinates' and the field's; one
+/// root's product over them, `(n_x + 1 + pairs)²`; the roots' one-hot
+/// weights, `nroots²`; the per-root scalars, a_r, `nroots`, then z·H_r·λ^x,
+/// `nroots × n_x`, then each further column's, `nroots × n_x` a column; and
+/// z_o's and z_c's host ends.
 pub struct MixSpans {
     columns: Span<f64>,
     product: Span<f64>,

@@ -34,12 +34,14 @@ use crate::sa_terms::Rhs;
 use crate::third_derivative::Rotations;
 use crate::zvector::{BlockSpans, Lambda, response_tolerance_for, rotating_pairs};
 
-/// What the solve reads (`fb-steps`' `casscf_hessian_response` reads it off
-/// the bus): the orbital and fitting sets, the fit and its manager, the
-/// nuclei's repulsion, the host pool, the field's origin and the atoms,
-/// the orbitals and their strings, the converged CASSCF, its weights and
-/// root, the response's tolerance and the dynamic weights, the stacks of
-/// The CASSCF's `df_hessian` and, past one root, `casscf_response`'s z.
+/// Holds what the solve reads, which `fb-steps`' `casscf_hessian_response`
+/// reads off the bus.
+///
+/// That is the orbital and fitting sets, the fit and its manager, the
+/// nuclei's repulsion, the host pool, the field's origin and the atoms, the
+/// orbitals and their strings, the converged CASSCF, its weights and root,
+/// the response's tolerance and the dynamic weights, the stacks of the
+/// CASSCF's `df_hessian` and, past one root, `casscf_response`'s z.
 pub struct CpInputs<'a> {
     /// The orbital set.
     pub basis: &'a BasisSet,
@@ -148,19 +150,20 @@ pub struct CpOutput<'a> {
     pub columns: usize,
 }
 
-/// `casscf_hessian_response`'s scratch on gpu0, one layout for
-/// `mem_budget`'s declaration and the body's carving: the active-space
-/// integrals, γ and Γ, the four Fock matrices, the Fock's and the RDMs'
-/// scratch, H's store and its block of `k` columns ([`hessian::Block`]),
-/// then H̃'s response for a batch of `k` columns
+/// Holds the layout of the scratch of `casscf_hessian_response` on gpu0, one
+/// layout for `mem_budget`'s declaration and the body's carving.
+///
+/// In order: the active-space integrals, γ and Γ, the four Fock matrices,
+/// the Fock's and the RDMs' scratch, H's store and its block of `k` columns
+/// ([`hessian::Block`]), then H̃'s response for a batch of `k` columns
 /// ([`Response::new`]) and the block solve's ([`BlockSpans::new`]), both
 /// strings, the two sigmas' tables (H₀'s and the response's H′) and the
 /// active-space call's scratch; pinned, the strings' staging, the
-/// half-transform's slab, the energy's two sums, h_eff's and (tu|vw)'s
-/// host ends, the sigma's staging and H's host (its diagonal at its
-/// head), then theirs; at a state average's root, [`SaSpans`] past them,
-/// and with dynamic weights the Woodbury step's ([`WoodburySpans`]) and
-/// the mix's ([`MixSpans`]).
+/// half-transform's slab, the energy's two sums, h_eff's and (tu|vw)'s host
+/// ends, the sigma's staging and H's host (its diagonal at its head), then
+/// theirs; at a state average's root, [`SaSpans`] past them, and with
+/// dynamic weights the Woodbury step's ([`WoodburySpans`]) and the mix's
+/// ([`MixSpans`]).
 pub struct CpTenants {
     /// Every device tenant, past what the caller's layout held.
     pub device: Layout,
@@ -212,13 +215,16 @@ impl CpTenants {
     }
 }
 
-/// [`CpTenants`] over `n_ao = n` orbitals of which `n_core` core and
-/// `n_act` active, `dims`' fit and the strings `sets`, at the average's
-/// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past one
-/// root [`SaSpans`], its walk in runs of at most `most` atoms of `n_atom`
-/// and L_xλ in runs of `own` (at most `most`), and with `dynamic` weights [`WoodburySpans`] and [`MixSpans`].
-/// They are the next tenants of `device` and `pinned` on gpu0, which then
-/// hold the tenants' [`CpTenants::device`] and [`CpTenants::pinned`].
+/// Lays out [`CpTenants`] in `layouts` on gpu0.
+///
+/// The layout is over `n_ao = n` orbitals of which `n_core` core and `n_act`
+/// active, `dims`' fit and the strings `sets`, at the average's `weights`
+/// (one root's `[1.0]`), for batches of `k` CP columns; past one root
+/// [`SaSpans`], its walk in runs of at most `most` atoms of `n_atom` and
+/// L_xλ in runs of `own` (at most `most`), and with `dynamic` weights
+/// [`WoodburySpans`] and [`MixSpans`]. They are the next tenants of `device`
+/// and `pinned` on gpu0, which then hold the tenants' [`CpTenants::device`]
+/// and [`CpTenants::pinned`].
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
@@ -320,11 +326,12 @@ pub fn cp_layout(
     Ok(t)
 }
 
-/// The step's `compute` (the module doc), from the layout `t`
-/// ([`cp_layout`] at `x`'s orbitals, strings, weights and `out.columns`)
-/// carved from `scratch`, every GPU under `held`, into `out`; `first`
-/// fills a state average's M¹, S^x, h^x and V^x host ends
-/// ([`Sa::first_derivatives`]) before its operator's terms.
+/// Runs the step's `compute` (the module doc), from the layout `t` carved
+/// from `scratch`, every GPU under `held`, into `out`.
+///
+/// `t` is [`cp_layout`] at `x`'s orbitals, strings, weights and
+/// `out.columns`; `first` fills a state average's M¹, S^x, h^x and V^x host
+/// ends ([`Sa::first_derivatives`]) before its operator's terms.
 ///
 /// # Errors
 /// The manager's, a phase's, a copy's or the solve's failures;
@@ -339,19 +346,19 @@ pub fn cp_response(
     cp_response_with(x, held, t, first, out, None)
 }
 
-/// The CP columns alone (`docs/nevpt2_hessian.md`, "Steps": beside
-/// `[nevpt2]` `casscf_hessian_response` solves them and stops): λ^x, Θ's
-/// among them, each column's products and residual and the block solve's
-/// ρ, from [`cp_response`]'s solve over the same layout `t`, the
-/// eliminated pairs' mixing refusal ([`root_rotation::mixing`]) after it;
-/// then no root's terms and no response, so `out`'s `response`, `field`,
+/// Solves the CP columns alone (`docs/nevpt2_hessian.md`, "Steps": beside
+/// `[nevpt2]` `casscf_hessian_response` solves them and stops).
+///
+/// They are λ^x, Θ's among them, each column's products and residual and the
+/// block solve's ρ, from [`cp_response`]'s solve over the same layout `t`,
+/// the eliminated pairs' mixing refusal ([`root_rotation::mixing`]) after
+/// it; then no root's terms and no response, so `out`'s `response`, `field`,
 /// `terms` and `field_terms` are left as they came and `x.one_hot` is not
 /// read. With dynamic weights z is read by Woodbury's term, g_s·λ^x, and
 /// each root's one-hot product over Λ and z (`docs/nevpt2_hessian.md`,
-/// "Dynamic weights": z NEVPT2's), whose z·H_r·λ^x with
-/// The CASSCF's `df_hessian`'s z·g_r^(x) gives each root's D_x a_r into
-/// `out.d_a`. Its columns are [`cp_response`]'s, the same calls in the
-/// same order.
+/// "Dynamic weights": z NEVPT2's), whose z·H_r·λ^x with the CASSCF's
+/// `df_hessian`'s z·g_r^(x) gives each root's D_x a_r into `out.d_a`. Its
+/// columns are [`cp_response`]'s, the same calls in the same order.
 ///
 /// # Errors
 /// [`cp_response`]'s through the solve.
@@ -371,13 +378,14 @@ pub fn cp_columns(
     )
 }
 
-/// [`cp_columns`]' with dynamic weights at further multipliers (Z, z, Θ)
-/// `pairs`, each's parts on the host in z's layouts, past z in each
-/// root's one-hot product, over the layout `t` laid
-/// [`CpTenants::with_pair_columns`] at their count: each's z·H_r·λ^x
-/// into `into`, `nroots × n_x` a multiplier at `r + nroots x` (as
-/// `out.d_a`'s), and after them z's again through the same columns.
-/// λ^x and `out.d_a` are [`cp_columns`]'.
+/// Runs [`cp_columns`] with dynamic weights at further multipliers (Z, z, Θ)
+/// `pairs`, each one's parts on the host in z's layouts.
+///
+/// They go past z in each root's one-hot product, over the layout `t` laid
+/// [`CpTenants::with_pair_columns`] at their count: each's z·H_r·λ^x into
+/// `into`, `nroots × n_x` a multiplier at `r + nroots x` (as `out.d_a`'s),
+/// and after them z's again through the same columns. λ^x and `out.d_a` are
+/// [`cp_columns`]'.
 ///
 /// # Errors
 /// [`cp_columns`]'; `InvalidConfig` for a layout not laid at `pairs`
@@ -399,14 +407,16 @@ pub fn cp_pair_columns(
     )
 }
 
-/// [`cp_response`] with `share` called at a state average's root
-/// once its parameter Hessian over Λ is taken, with the GPUs, the
-/// operator at the root's RDMs and Fock moved to its weights (H at E_I's
-/// Fock, H̃ at the one-hot or mixture weights `x.one_hot`), and Λ's
-/// orbital, CI and Θ parts as [`CpOutput`] lays them out: a caller's
-/// further product over the same operator, as the QD-NEVPT2 Hessian's
-/// E_ρ share takes it (`docs/nevpt2_hessian.md`, "The QD Hessian";
-/// `fb_mrpt::nevpt2::hessian_share`). Not called with dynamic weights.
+/// Runs [`cp_response`] with `share` called at a state average's root once
+/// its parameter Hessian over Λ is taken.
+///
+/// `share` is called with the GPUs, the operator at the root's RDMs and Fock
+/// moved to its weights (H at E_I's Fock, H̃ at the one-hot or mixture
+/// weights `x.one_hot`), and Λ's orbital, CI and Θ parts as [`CpOutput`]
+/// lays them out: a caller's further product over the same operator, as the
+/// QD-NEVPT2 Hessian's E_ρ share takes it (`docs/nevpt2_hessian.md`, "The QD
+/// Hessian"; `fb_mrpt::nevpt2::hessian_share`). Not called with dynamic
+/// weights.
 ///
 /// # Errors
 /// [`cp_response`]'s, and `share`'s.
