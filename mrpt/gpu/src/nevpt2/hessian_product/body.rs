@@ -438,7 +438,7 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
 /// Each ċ's polarization step, 1 / ‖ċ‖, none where ċ is zero: `count`
 /// directions of `n_det` determinants in `c_dot`, `n_det32` the BLAS's
 /// extent of one, ‖ċ‖² through `norm`.
-fn polarization_steps<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn polarization_steps<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     c_dot: &Part<'_, f64>,
     count: usize,
