@@ -27,4 +27,6 @@ ExecStart=/bin/bash -lc 'exec "$${FREE_BREAKFAST_ROOT}/devtools/devcontainer.sh"
 # A backstop only: the week ends itself an hour inside it (test.py's
 # WEEK_DEADLINE, its wait on a held card, the nightly's, counted), with its
 # summary line, record and issue written; this stops the unit with none.
-TimeoutStartSec=16h
+# From the timer's Sunday 06:00 it ends at 02:00 on Monday, before that
+# morning's 02:30 night (free-breakfast-nightly@.timer) starts.
+TimeoutStartSec=20h

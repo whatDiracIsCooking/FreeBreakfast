@@ -529,7 +529,7 @@ def coverage_run(
     # Every case, the slow ones included (docs/testing.md, "Coverage"):
     # the push-budget trims put device cases behind fast_tests(), and a
     # line only they reach is still tested, by the nightly; and the heavy
-    # ones ("Heavy cases"), by the weekly.
+    # ones ("Heavy cases"), by the weekly, whose coverage leg this is.
     env = dict(
         heavy_env(),
         CARGO_TARGET_DIR=str(coverage_target(backend)),
@@ -784,9 +784,9 @@ def coverage_floor_report(
 def floor_lowerings(old: dict, new: dict) -> list[str]:
     """Every floor `new` (coverage_floors) lowers from `old` without a
     reason: a lowered entry needs a `reason`, and not the one it already
-    had. An entry gone or added is no lowering (the nightly holds the
+    had. An entry gone or added is no lowering (the weekly holds the
     entries to the workspace's members), and neither is one made or
-    unmade exempt (the nightly fails an exempt crate with a line)."""
+    unmade exempt (the weekly fails an exempt crate with a line)."""
     pairs = [("total", old["total"], new["total"])] + [
         (name, old["crates"][name], e)
         for name, e in new["crates"].items()
@@ -806,7 +806,7 @@ def cmd_coverage(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """`test.py coverage` by hand: the run, logged to
     <report>/coverage-<stamp>-<rev>-<preset>.log with its report beside it,
     and its result line appended to <report>/summary.log. Records nothing:
-    the nightly's run is the series."""
+    the weekly's run is the series."""
     tag = "coverage"
     preset = args.preset or "default"
     if preset == "auto":

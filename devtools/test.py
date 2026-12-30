@@ -70,17 +70,15 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   record appended to `metrics`; then devtools/cross-backend-check.sh for
   the other backend (exit 2, could not run, a named skip; a failure fails
   the night), its verdict on the summary line and in the record, and
-  devtools/kernel-tidy.sh over the HIP tree it leaves (the same); then
-  the coverage run (below), its table
-  held to devtools/coverage_floor.toml's floors (a number under 95 % fails
-  the night, one under its floor, its high-water mark, warns) and
-  appended to `metrics` as coverage/YYYY-MM.jsonl.
+  devtools/kernel-tidy.sh over the HIP tree it leaves (the same). It runs
+  no coverage: that is the weekly's leg, and the summary line says
+  `coverage=weekly`.
   That is the CUDA leg (--preset default). `--preset hip` is the HIP leg,
   on a timer of its own: checked out in NIGHTLY_WORKTREE-hip, it
   runs tier 4 of every crate alone, unskipped, on the HIP card, records it
   (preset=hip) and files under "Nightly fails on origin/main on the HIP
-  card"; pytest, tiers 1 to 3, the cross-backend compile, coverage and the
-  timing page are the CUDA leg's.
+  card"; pytest, tiers 1 to 3, the cross-backend compile and the timing
+  page are the CUDA leg's.
   Each cargo test binary runs under devtools/case_runner.py, which times
   each case (libtest's --report-time) and measures each process's peak
   RSS; each card's memory is sampled while tier 4's tests run. The record
@@ -93,9 +91,9 @@ nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
     --issue-title TITLE  file under this title (default: "Nightly fails on
                    origin/main" for origin/main; another rev files nothing)
     --only PHASE,...  a reduced run, checked out and locked as the night:
-                   these phases alone, of pytest, cargo, cross-backend,
-                   coverage and timing (the HIP leg: cargo), e.g. `--only
-                   coverage,timing` for the README's two badges. It writes
+                   these phases alone, of pytest, cargo, cross-backend
+                   and timing (the HIP leg: cargo), e.g. `--only timing`
+                   for the README's timing badge. It writes
                    no `nightly` record, runs no slow-case check and files,
                    comments on and closes no issue, whatever --issue-title
                    says; its summary line carries `run=reduced
@@ -122,7 +120,12 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   leaks; its self-checks (recipes/gpu/tests/planted_overflow.rs and
   planted_leak.rs, built by the planted-asan feature alone, must each fail
   with its report) and then every tier-4 crate's test binaries on the card
-  under its lock, each case not run listed with its reason. Then, with no
+  under its lock, each case not run listed with its reason. Then the
+  coverage leg: the coverage run (below) over every crate, its table held
+  to devtools/coverage_floor.toml's floors (a number under 95 % fails the
+  week, one under its floor, its high-water mark, warns), appended to
+  `metrics` as coverage/YYYY-MM.jsonl, and its badge and report pushed to
+  the badges branch. Then, with no
   card, the property leg: each property test file (PROPERTY_TESTS) in a
   debug build at PROPTEST_CASES=100000 from the runner's fixed seed. Logged to
   <report>/weekly-<stamp>-<rev>-<preset>.log; a failed week of origin/main
@@ -160,7 +163,7 @@ coverage: line coverage (docs/testing.md "Coverage"). `cargo llvm-cov` over
   the total under 95 % fails the run; one 0.1 % or more under its floor,
   its high-water mark, is a warning; a floor the run would raise is
   printed). Logged to <report>/coverage-<stamp>-<rev>-<preset>.log, the
-  report in <log>.coverage/. Records nothing; the nightly's run is the
+  report in <log>.coverage/. Records nothing; the weekly's run is the
   series.
   Exit 2 when it cannot run (no cargo-llvm-cov, no cmake).
     --preset NAME  the card tier 4 runs on (default: default, the CUDA card)

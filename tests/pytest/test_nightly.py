@@ -413,9 +413,10 @@ def test_the_hip_legs_plan_is_tier_4_alone(tmp_path: Path) -> None:
     assert "nightly-hip" in plan[0] and "the HIP leg" in plan[1]
     assert "tier 4 of every crate" in text and "hip card lock" in text
     assert "not run here: pytest, tiers 1 to 3, the cross-backend compile" in text
-    assert "1. pytest" not in text and "4. coverage" not in text
+    assert "1. pytest" not in text and "coverage" not in text
     cuda = "\n".join(gates.nightly_plan(gates.parse(["nightly"]), _hip_cfg(tmp_path)))
-    assert "1. pytest" in cuda and "4. coverage" in cuda
+    assert "1. pytest" in cuda and "4. coverage" not in cuda
+    assert "coverage: not run by the night; the weekly's coverage leg" in cuda
 
 
 def test_the_hip_leg_runs_tier_4_alone_and_records_it(
@@ -423,7 +424,7 @@ def test_the_hip_leg_runs_tier_4_alone_and_records_it(
 ) -> None:
     """nightly_run on the HIP preset, the suites stood in for: tier 4
     only (nightly_cargo without its link-free half), none of pytest, the
-    cross-backend compile, coverage or the timing page; a record of
+    cross-backend compile or the timing page; a record of
     preset=hip; and a failure files its issue as the CUDA night's does."""
     called: list[str] = []
     filed: dict = {}
@@ -471,7 +472,6 @@ def test_the_hip_leg_runs_tier_4_alone_and_records_it(
     monkeypatch.setattr(gates, "cargo_summary", lambda *a: "  cargo=3/1/0")
     monkeypatch.setattr(gates, "cargo_unfinished_report", lambda *a: ("", []))
     monkeypatch.setattr(gates, "nightly_cross_backend", stub("cross", (0, "", {})))
-    monkeypatch.setattr(gates, "nightly_coverage", stub("coverage", (0, "", [])))
     monkeypatch.setattr(gates, "nightly_timing", stub("timing"))
     monkeypatch.setattr(
         gates,
@@ -495,6 +495,7 @@ def test_the_hip_leg_runs_tier_4_alone_and_records_it(
     assert filed["summary"].startswith("test.py nightly FAIL(rc=1)  rev=abc123")
     assert "preset=hip  mode=nightly" in filed["summary"]
     assert "cross-backend=" not in filed["summary"]
+    assert "coverage=" not in filed["summary"]
     (log,) = (tmp_path / "reports").glob("nightly-*-abc123-hip.log")
     assert "the HIP leg: tier 4 of every crate" in log.read_text()
 
@@ -543,13 +544,13 @@ stale = _load(
 
 def test_only_selects_phases_in_the_nights_order() -> None:
     assert gates.parse(["nightly"]).only is None
-    args = gates.parse(["nightly", "--only", "timing, coverage,timing"])
-    assert args.only == ("coverage", "timing")
+    args = gates.parse(["nightly", "--only", "timing, cross-backend,timing"])
+    assert args.only == ("cross-backend", "timing")
     # The weekly shares the outer half, and selects nothing.
     assert gates.parse(["weekly"]).only is None
 
 
-@pytest.mark.parametrize("value", ["bogus", "", ",", "coverage,record"])
+@pytest.mark.parametrize("value", ["bogus", "", ",", "timing,record", "coverage"])
 def test_only_refuses_an_unknown_phase(value: str) -> None:
     with pytest.raises(SystemExit) as e:
         gates.parse(["nightly", "--only", value])
@@ -560,26 +561,24 @@ def test_the_hip_leg_selects_tier_4_alone(tmp_path: Path) -> None:
     cfg = _hip_cfg(tmp_path)
     hip = gates.parse(["nightly", "--preset", "hip", "--only", "cargo"])
     assert gates.only_refused(hip, cfg) is None
-    cov = gates.parse(["nightly", "--preset", "hip", "--only", "cargo,coverage"])
-    assert "--only coverage: not run on the HIP leg" in gates.only_refused(cov, cfg)
-    assert (
-        gates.only_refused(gates.parse(["nightly", "--only", "coverage"]), cfg) is None
-    )
+    page = gates.parse(["nightly", "--preset", "hip", "--only", "cargo,timing"])
+    assert "--only timing: not run on the HIP leg" in gates.only_refused(page, cfg)
+    assert gates.only_refused(gates.parse(["nightly", "--only", "timing"]), cfg) is None
 
 
 def test_a_reduced_runs_plan_names_its_phases_alone(tmp_path: Path) -> None:
     cfg = _hip_cfg(tmp_path)
     plan = gates.nightly_plan(
-        gates.parse(["nightly", "--only", "coverage,timing"]), cfg
+        gates.parse(["nightly", "--only", "cross-backend,timing"]), cfg
     )
     steps = [line.split(".", 1)[0] for line in plan if line[:1].isdigit()]
-    assert steps == ["4", "6"]
-    assert "only coverage,timing: a reduced run, run=reduced" in plan[2]
+    assert steps == ["3", "5"]
+    assert "only cross-backend,timing: a reduced run, run=reduced" in plan[2]
     assert plan[-1].startswith("not run: the metrics record")
     assert "the night's issue" in plan[-1]
     # The whole night's plan is unchanged by the selection's machinery.
     full = gates.nightly_plan(gates.parse(["nightly"]), cfg)
-    assert [ln.split(".", 1)[0] for ln in full if ln[:1].isdigit()] == list("123456")
+    assert [ln.split(".", 1)[0] for ln in full if ln[:1].isdigit()] == list("12345")
     hip = gates.nightly_plan(
         gates.parse(["nightly", "--preset", "hip", "--only", "cargo"]), cfg
     )
@@ -595,7 +594,7 @@ def _hip_not_run(line: str) -> bool:
 
 def test_a_reduced_run_files_under_no_title(tmp_path: Path) -> None:
     cfg = _hip_cfg(tmp_path)
-    argv = ["nightly", "--only", "coverage", "--issue-title", "Nightly fails"]
+    argv = ["nightly", "--only", "timing", "--issue-title", "Nightly fails"]
     assert gates.issue_title(gates.parse(argv), cfg) is None
     assert gates.issue_title(gates.parse(argv[:3]), cfg) is None
 
@@ -611,10 +610,10 @@ def test_the_outer_half_forwards_the_selection(
         "run",
         lambda cmd, **k: seen.update(cmd=cmd) or subprocess.CompletedProcess(cmd, 0),
     )
-    args = gates.parse(["nightly", "--only", "timing,coverage"])
+    args = gates.parse(["nightly", "--only", "timing,cross-backend"])
     assert gates.cmd_nightly(args, _hip_cfg(tmp_path)) == 0
     cmd = seen["cmd"]
-    assert cmd[cmd.index("--only") + 1] == "coverage,timing"
+    assert cmd[cmd.index("--only") + 1] == "cross-backend,timing"
     assert "--in-checkout" in cmd and "--issue-title" not in cmd
 
 
@@ -634,11 +633,11 @@ def test_a_reduced_runs_failed_checkout_files_nothing(
         gates, "load_metrics", lambda: SimpleNamespace(host_name=lambda *a: "box")
     )
     args = gates.parse(
-        ["nightly", "--only", "coverage", "--report", str(tmp_path / "reports")]
+        ["nightly", "--only", "timing", "--report", str(tmp_path / "reports")]
     )
     assert gates.cmd_nightly(args, _hip_cfg(tmp_path)) == 1
     (line,) = (tmp_path / "reports" / "summary.log").read_text().splitlines()
-    assert "run=reduced  only=coverage" in line and "issue=" not in line
+    assert "run=reduced  only=timing" in line and "issue=" not in line
     night = stale.parse(line)
     assert night is not None and not night.timer
 
@@ -646,8 +645,8 @@ def test_a_reduced_runs_failed_checkout_files_nothing(
 def test_a_reduced_run_writes_no_record_and_files_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """nightly_run under --only coverage,timing, the phases stood in for:
-    coverage and the timing page alone, in that order; no record, no
+    """nightly_run under --only cross-backend,timing, the phases stood in for:
+    the compile and the timing page alone, in that order; no record, no
     slow-case check, no issue; a summary line the staleness check passes
     over, its verdict the phases' own."""
     called: list[str] = []
@@ -678,11 +677,10 @@ def test_a_reduced_run_writes_no_record_and_files_nothing(
     monkeypatch.setattr(gates, "load_metrics", _M)
     monkeypatch.setattr(gates, "python_half", never("python_half"))
     monkeypatch.setattr(gates, "nightly_cargo", never("nightly_cargo"))
-    monkeypatch.setattr(gates, "nightly_cross_backend", never("cross"))
     monkeypatch.setattr(
         gates,
-        "nightly_coverage",
-        stub("coverage", (1, "  coverage=94.0%  coverage-floor=FAIL(1)", ["x"])),
+        "nightly_cross_backend",
+        stub("cross-backend", (1, "  cross-backend=HIP:FAIL", {"status": "fail"})),
     )
     monkeypatch.setattr(gates, "nightly_timing", stub("timing"))
     monkeypatch.setattr(
@@ -694,20 +692,20 @@ def test_a_reduced_run_writes_no_record_and_files_nothing(
     monkeypatch.setattr(gates, "file_issue", never("file_issue"))
     report = tmp_path / "reports"
     args = gates.parse(
-        ["nightly", "--only", "coverage,timing", "--report", str(report)]
+        ["nightly", "--only", "cross-backend,timing", "--report", str(report)]
     )
     rc = gates.nightly_run(args, _hip_cfg(tmp_path))
     assert rc == 1
-    assert called == ["coverage", "timing"]
+    assert called == ["cross-backend", "timing"]
     (line,) = (report / "summary.log").read_text().splitlines()
     assert line.startswith("test.py nightly FAIL(rc=1)  rev=abc123")
-    assert "run=reduced  only=coverage,timing" in line
-    assert "coverage=94.0%" in line
+    assert "run=reduced  only=cross-backend,timing" in line
+    assert "cross-backend=HIP:FAIL" in line and "coverage=" not in line
     assert "cargo=" not in line and "metrics=" not in line and "issue=" not in line
     night = stale.parse(line)
     assert night is not None and not night.timer
     (log,) = report.glob("nightly-*-abc123-default.log")
     text = log.read_text()
-    assert "only coverage,timing: a reduced run" in text
-    assert "failed: coverage floor: x" in text
+    assert "only cross-backend,timing: a reduced run" in text
+    assert "failed: cross-backend=HIP:FAIL" in text
     assert "every case, unskipped" not in text

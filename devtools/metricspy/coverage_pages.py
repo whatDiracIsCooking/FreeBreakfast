@@ -17,7 +17,7 @@ from .record import MetricsError
 # The README's coverage badge (docs/testing.md, "Coverage"): shields.io's
 # endpoint badge reads BADGE_FILE on BADGE_BRANCH through
 # raw.githubusercontent.com. The branch is an orphan of one commit, replaced
-# by each night's, so it never grows; `metrics` itself stays on this box.
+# by each week's, so it never grows; `metrics` itself stays on this box.
 BADGE_BRANCH = "badges"
 BADGE_FILE = "coverage.json"
 # shields.io's colours, by line coverage; the first bar met wins.
@@ -37,7 +37,7 @@ def coverage_badge(record: dict) -> dict:
     }
 
 
-# The night's report, published under COVERAGE_DIR on BADGE_BRANCH
+# The week's report, published under COVERAGE_DIR on BADGE_BRANCH
 # beside the badge and served by docs.yml at the Pages site's /coverage/:
 # a per-crate index, a page per crate listing its files, and a page per
 # file with its lines, all read from the coverage run's coverage.lcov, so
@@ -289,7 +289,7 @@ def _coverage_index(record: dict, files: int, floors: dict | None) -> str:
     when = record["started"][:16].replace("T", " ")
     stamp = (
         f'<p class="meta"><code title="{e(commit)}">{e(commit[:12])}</code>'
-        f" &middot; {e(when)} UTC &middot; nightly on"
+        f" &middot; {e(when)} UTC &middot; weekly on"
         f" {e(record['backend'])} ({e(record['preset'])})</p>"
     )
     crate_floors = (floors or {}).get("crates", {})
@@ -423,7 +423,7 @@ def coverage_pages(
     floors: dict | None,
     read: Callable[[str], str] | None = None,
 ) -> dict[str, str]:
-    """The night's HTML report from `lcov` (coverage.lcov's text): each
+    """The week's HTML report from `lcov` (coverage.lcov's text): each
     page's path under COVERAGE_DIR to its text. `index.html` is the
     record's commit and date, the total as a ring with its tiles, and the
     per-crate table, lowest first (a bar against the floor from `floors`,

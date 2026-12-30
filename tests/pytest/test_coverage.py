@@ -1,6 +1,6 @@
 """devtools/test.py's coverage run and metrics.py's coverage record: the
 exclusions file, an LCOV report read into the per-crate table, the run's
-commands and what it prints, the nightly's call, and the record appended to
+commands and what it prints, the weekly's leg, and the record appended to
 `metrics` in a throwaway repository. Nothing here runs cargo-llvm-cov,
 builds, or needs a GPU."""
 
@@ -537,15 +537,15 @@ def test_the_subcommand_parses() -> None:
     assert args.preset is None
 
 
-# --- the nightly ----------------------------------------------------------------
+# --- the weekly's leg ------------------------------------------------------------
 
 
-def test_the_nightly_plan_names_the_coverage_run(
+def test_the_weekly_plan_names_the_coverage_run(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert gates.main(["nightly", "--dry-run"]) == 0
+    assert gates.main(["weekly", "--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert "coverage: cargo llvm-cov" in out
+    assert "4. coverage: cargo llvm-cov" in out
     assert "coverage/YYYY-MM.jsonl" in out
 
 
@@ -596,7 +596,7 @@ def _gh(monkeypatch: pytest.MonkeyPatch, fails: bool = False) -> list[list[str]]
     return calls
 
 
-def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
+def test_the_weekly_records_its_run(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls = []
@@ -617,14 +617,8 @@ def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
     floors = tmp_path / "floor.toml"
     floors.write_text("[total]\nfloor = 95.0\n[crates]\nfb-core = { floor = 95.0 }\n")
     monkeypatch.setattr(gates, "COVERAGE_FLOOR", floors)
-    log = tmp_path / "n.log"
-    assert gates.nightly_coverage("nightly", cfg, "default", "8", log, 1) == (
-        0,
-        "  coverage=none",
-        [],
-    )
-    assert not calls
-    rc, field, under = gates.nightly_coverage("nightly", cfg, "default", "8", log, 0)
+    log = tmp_path / "w.log"
+    rc, field, under = gates.weekly_coverage("weekly", cfg, "default", "8", log)
     # Every crate's tier 4.
     assert calls == [None]
     assert rc == 0 and under == []
@@ -642,7 +636,7 @@ def test_the_nightly_records_its_run_and_skips_it_after_a_failed_cargo_half(
     assert dispatched == [["workflow", "run", "docs.yml", "--ref", "main"]]
 
 
-def test_a_badge_that_cannot_be_pushed_leaves_the_night_as_it_was(
+def test_a_badge_that_cannot_be_pushed_leaves_the_week_as_it_was(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
     good = gates.CoverageRun(
@@ -661,8 +655,8 @@ def test_a_badge_that_cannot_be_pushed_leaves_the_night_as_it_was(
     floors = tmp_path / "floor.toml"
     floors.write_text("[total]\nfloor = 95.0\n[crates]\nfb-core = { floor = 95.0 }\n")
     monkeypatch.setattr(gates, "COVERAGE_FLOOR", floors)
-    rc, field, under = gates.nightly_coverage(
-        "nightly", cfg, "default", "8", tmp_path / "n.log", 0
+    rc, field, under = gates.weekly_coverage(
+        "weekly", cfg, "default", "8", tmp_path / "w.log"
     )
     assert (rc, under) == (0, [])
     assert field.endswith(f"coverage-metrics={'c' * 12}")
@@ -671,7 +665,7 @@ def test_a_badge_that_cannot_be_pushed_leaves_the_night_as_it_was(
     assert dispatched == []
 
 
-def test_the_nightly_publishes_its_report_beside_the_badge_and_tells_pages(
+def test_the_weekly_publishes_its_report_beside_the_badge_and_tells_pages(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
     root = tmp_path / "ws"
@@ -700,8 +694,8 @@ def test_the_nightly_publishes_its_report_beside_the_badge_and_tells_pages(
         "PRIMARY_ROOT": str(tmp_path),
         "METRICS_WORKTREE": "m",
     }
-    rc, field, _ = gates.nightly_coverage(
-        "nightly", cfg, "default", "8", tmp_path / "n.log", 0
+    rc, field, _ = gates.weekly_coverage(
+        "weekly", cfg, "default", "8", tmp_path / "w.log"
     )
     # The pages are the badge commit's, and written beside the report.
     assert sorted(recorder.pages) == [
@@ -712,7 +706,7 @@ def test_the_nightly_publishes_its_report_beside_the_badge_and_tells_pages(
     ]
     assert (out / "html" / "index.html").read_text() == recorder.pages["index.html"]
     assert "<th>2/2</th><th>100.0%</th><th>95.0%</th>" in recorder.pages["index.html"]
-    # A trigger that fails is a line, and the night is as it was.
+    # A trigger that fails is a line, and the week is as it was.
     assert dispatched == [["workflow", "run", "docs.yml", "--ref", "main"]]
     assert "Pages not triggered: gh workflow: HTTP 403" in capsys.readouterr().err
     assert rc == 0 and field.endswith(f"coverage-metrics={'c' * 12}")

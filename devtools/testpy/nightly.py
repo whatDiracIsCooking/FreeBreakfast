@@ -16,7 +16,6 @@ from types import ModuleType
 from typing import NamedTuple
 
 from .cargo import (
-    CargoError,
     Counts,
     cargo_half,
     cargo_unfinished_report,
@@ -31,15 +30,6 @@ from .cores import (
     pytest_workers,
     say_split,
     split_cores,
-)
-from .coverage import (
-    COVERAGE_FLOOR,
-    coverage_floor_report,
-    coverage_floors,
-    coverage_record,
-    coverage_run,
-    coverage_summary,
-    members_dirs,
 )
 from .cross_backend import (
     nightly_cross_backend,
@@ -75,7 +65,6 @@ from .tier4 import (
 )
 from .timing_page import (
     nightly_timing,
-    pages_dispatch,
 )
 
 
@@ -128,12 +117,12 @@ HIP_NIGHT_TITLE = "Nightly fails on origin/main on the HIP card"
 # slow-case check and the issue are no phase of them: they are a full
 # night's alone, so a reduced run never writes a `nightly` record that
 # reads as a night, nor files, comments on or closes the night's issue.
+# Coverage is none of them: it is the weekly's leg (weekly_coverage).
 NIGHT_PHASES = {
     "pytest": 1,
     "cargo": 2,
     "cross-backend": 3,
-    "coverage": 4,
-    "timing": 6,
+    "timing": 5,
 }
 
 
@@ -148,6 +137,7 @@ def night_phases(text: str) -> tuple[str, ...]:
     if "" in keys or keys - NIGHT_PHASES.keys():
         raise argparse.ArgumentTypeError(
             f"{text!r}: one or more of {','.join(NIGHT_PHASES)}, comma-separated"
+            + ("; coverage is the weekly's leg" if "coverage" in keys else "")
         )
     return tuple(k for k in NIGHT_PHASES if k in keys)
 
@@ -423,8 +413,8 @@ def night_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
             " crate; each test binary under devtools/case_runner.py (case times,"
             " peak RSS, a deadline naming the cases a hung binary still runs),"
             " the card's memory sampled while the tests run",
-            "not run here: pytest, tiers 1 to 3, the cross-backend compile,"
-            " coverage and the timing page, which need no HIP card and are the"
+            "not run here: pytest, tiers 1 to 3, the cross-backend compile"
+            " and the timing page, which need no HIP card and are the"
             " CUDA leg's",
             "2. the metrics record (preset=hip), the slow-case check's list,"
             f" the night's issue ({HIP_NIGHT_TITLE!r})",
@@ -453,15 +443,13 @@ def night_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         " names by clang-tidy from that HIP tree's compile commands; after"
         " pytest, on its cores and beside the cargo half as it is, to a log"
         " of its own",
-        "4. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
-        f" under the {backend} card lock, every case unskipped, merged; the"
-        " per-crate table held to devtools/coverage_floor.toml and appended to metrics"
-        " (coverage/YYYY-MM.jsonl); the badge and the HTML report pushed to the"
-        " badges branch, and docs.yml dispatched to serve it on Pages",
-        "5. the metrics record (with the case times, the peaks, and tier 4's"
+        "coverage: not run by the night; the weekly's coverage leg (test.py"
+        " weekly) runs it, records it and holds the floors, and the night's"
+        " summary line says coverage=weekly",
+        "4. the metrics record (with the case times, the peaks, and tier 4's"
         " build and binaries), the"
         " slow-case check's list, the night's issue",
-        "6. timing: the page of this host's records rendered, pushed to the"
+        "5. timing: the page of this host's records rendered, pushed to the"
         " badges branch under timing/, and docs.yml dispatched",
     ]
 
@@ -505,10 +493,10 @@ class NightLeg(NamedTuple):
 def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """The inner half, in the nightly checkout: the cargo half (its tier 4
     under the card) with pytest and then the other backend's compile
-    (nightly_cross_backend) beside it (legs_beside), the coverage run
-    (nightly_coverage), then the record and the issue. Under --only, the
-    selected phases alone, then the summary line, marked reduced
-    (run_fields)."""
+    (nightly_cross_backend) beside it (legs_beside), then the record and
+    the issue. No coverage run: it is the weekly's leg, and a whole CUDA
+    night's summary line says `coverage=weekly`. Under --only, the selected
+    phases alone, then the summary line, marked reduced (run_fields)."""
     tag = "nightly"
     preset = args.preset or "default"
     backend = backend_of_preset(preset, cfg)
@@ -544,8 +532,8 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     os.environ.pop("FREE_BREAKFAST_FAST_TESTS", None)
     night.results.mkdir(parents=True, exist_ok=True)
     peaks = Peaks(backend, night.results / "rss.jsonl", metrics)
-    cargo, (pytest, cargo_leg, cross, coverage) = night_legs(night, metrics, peaks)
-    legs = [pytest, cargo_leg, cross, coverage]
+    cargo, (pytest, cargo_leg, cross) = night_legs(night, metrics, peaks)
+    legs = [pytest, cargo_leg, cross]
     rc = next((leg.rc for leg in legs if leg.rc), 0)
     failed = [line for leg in legs for line in leg.failed]
 
@@ -561,7 +549,8 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         + (cargo_summary(cargo, tag, log) if night.runs("cargo") else "")
         + cargo_leg.field
         + cross.field
-        + coverage.field
+        # Where the number is: the weekly's coverage leg (weekly_coverage).
+        + ("" if hip or args.only is not None else "  coverage=weekly")
     )
     if args.only is not None:
         # A reduced run: no record (it would read as a night), no slow-case
@@ -620,20 +609,19 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
 
 def night_legs(
     night: Night, metrics: ModuleType, peaks: Peaks
-) -> tuple[CargoNight, tuple[NightLeg, NightLeg, NightLeg, NightLeg]]:
+) -> tuple[CargoNight, tuple[NightLeg, NightLeg, NightLeg]]:
     """The night's legs run: the cargo half in this thread, pytest and then
     the cross-backend compile beside it in one of their own (legs_beside),
-    the two sides on cores apart (night_cores), then coverage, the card
-    the cargo half's and then its. The cargo half's own record, and the
-    legs in the summary's order: pytest, cargo, cross-backend, coverage."""
+    the two sides on cores apart (night_cores). The cargo half's own
+    record, and the legs in the summary's order: pytest, cargo,
+    cross-backend."""
     tag, log = "nightly", night.log
     if night.backend == "hip":
         # The HIP leg: tier 4 alone. Everything else needs no HIP card and
         # is the CUDA leg's, its one home.
         say(
             f"{tag}: the HIP leg: tier 4 of every crate; pytest, tiers 1 to 3,"
-            " the cross-backend compile, coverage and the timing page are the"
-            " CUDA leg's",
+            " the cross-backend compile and the timing page are the CUDA leg's",
             log=log,
         )
     cores = night_cores(night)
@@ -653,8 +641,7 @@ def night_legs(
             pin(mine, log)
         for path in beside_logs:
             append_log(log, path)
-    coverage = leg_coverage(night, cargo.rc)
-    return cargo, (pytest, cargo_leg, cross, coverage)
+    return cargo, (pytest, cargo_leg, cross)
 
 
 def night_cores(night: Night) -> NightCores | None:
@@ -763,19 +750,6 @@ def leg_cross_backend(
     return NightLeg(rc, field, (field.strip(),) if rc else (), (case,))
 
 
-def leg_coverage(night: Night, cargo_rc: int) -> NightLeg:
-    """The night's coverage leg (nightly_coverage), the CUDA leg's alone,
-    each number under its floor a failure of its own."""
-    if night.backend == "hip" or not night.runs("coverage"):
-        return NightLeg()
-    rc, field, under = nightly_coverage(
-        "nightly", night.cfg, night.preset, night.jobs, night.log, cargo_rc
-    )
-    failed = [f"coverage (rc={rc})"] if rc else []
-    failed += [f"coverage floor: {u}" for u in under]
-    return NightLeg(rc, field, tuple(failed))
-
-
 class NightRecord(NamedTuple):
     """What the night's record stage leaves the summary and the issue."""
 
@@ -868,83 +842,6 @@ def report_peaks(record: dict, tag: str, log: Path) -> None:
         ),
         log=log,
     )
-
-
-def nightly_coverage(
-    tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path, cargo_rc: int
-) -> tuple[int, str, list[str]]:
-    """The night's coverage run (coverage_run, every crate), once the cargo
-    half has passed, held to the committed floors (coverage_floor_report)
-    and its `coverage` record appended to `metrics`. Its status (a failed
-    run, a number under LEAST_FLOOR, or a record not written, fails the
-    night; a number under its mark alone warns), its summary-line fields
-    (`coverage=NN.N%`, `coverage-floor=`, and the record's
-    `coverage-metrics=` commit), and each floor failure, for the night's
-    issue."""
-    if cargo_rc:
-        say(f"{tag}: coverage not run -- the cargo half failed", log=log)
-        return 0, "  coverage=none", []
-    started = utc_now()
-    run = coverage_run(tag, cfg, preset, None, jobs, log)
-    field = coverage_summary(run)
-    if not run.crates:
-        return run.rc or 1, field, []
-    under, floor_field = coverage_floor_report(tag, run.crates, log)
-    field += floor_field
-    rc = run.rc or (1 if under else 0)
-    metrics = load_metrics()
-    try:
-        record = coverage_record(
-            run,
-            cfg=cfg,
-            backend=backend_of_preset(preset, cfg),
-            preset=preset,
-            started=started,
-            finished=utc_now(),
-        )
-        root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
-        sha, where = metrics.append_coverage(
-            record, REPO_ROOT, root / cfg["METRICS_WORKTREE"]
-        )
-    except (metrics.MetricsError, NightlyError, OSError, ValueError) as e:
-        say(f"{tag}: coverage: FAILED to record: {e}", err=True, log=log)
-        return rc or 1, field + "  coverage-metrics=FAILED", under
-    say(
-        f"{tag}: coverage: {len(record['crates'])} crate(s) -> {where} @ {sha[:12]}",
-        log=log,
-    )
-    # The README's badge and the report it links to, on Pages through
-    # docs.yml. Cosmetic, so a page, a push or a trigger that fails is said
-    # and the night goes on.
-    pages = None
-    try:
-        if run.report is None:
-            raise OSError("the run wrote no coverage.lcov")
-        pages = metrics.coverage_pages(
-            record,
-            run.report.read_text(),
-            REPO_ROOT,
-            members_dirs(),
-            coverage_floors(COVERAGE_FLOOR.read_text(), str(COVERAGE_FLOOR)),
-        )
-        html = run.report.parent / "html"
-        for rel, text in pages.items():
-            (html / rel).parent.mkdir(parents=True, exist_ok=True)
-            (html / rel).write_text(text)
-        say(f"{tag}: coverage: {len(pages)} page(s) -> {html}", log=log)
-    except (metrics.MetricsError, CargoError, OSError, ValueError) as e:
-        say(f"{tag}: coverage: no report pages: {e}", err=True, log=log)
-    try:
-        badge = metrics.publish_badge(record, REPO_ROOT, pages=pages)
-        say(
-            f"{tag}: coverage: badge -> {metrics.BADGE_BRANCH} @ {badge[:12]}",
-            log=log,
-        )
-    except metrics.MetricsError as e:
-        say(f"{tag}: coverage: badge not published: {e}", err=True, log=log)
-    else:
-        pages_dispatch(f"{tag}: coverage", log)
-    return rc, field + f"  coverage-metrics={sha[:12]}", under
 
 
 def nightly_issue_body(

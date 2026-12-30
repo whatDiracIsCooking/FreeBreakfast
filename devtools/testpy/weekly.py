@@ -1,5 +1,5 @@
-"""`weekly`: the heavy leg, the mutant round, the week's plan and its run
-of the legs (docs/testing.md, "The weekly run").
+"""`weekly`: the heavy leg, the coverage leg, the mutant round, the week's
+plan and its run of the legs (docs/testing.md, "The weekly run").
 """
 
 from __future__ import annotations
@@ -37,6 +37,15 @@ from .cargo import (
 )
 from .case_runner import (
     case_runner_env,
+)
+from .coverage import (
+    COVERAGE_FLOOR,
+    coverage_floor_report,
+    coverage_floors,
+    coverage_record,
+    coverage_run,
+    coverage_summary,
+    members_dirs,
 )
 from .libtest import (
     CARGO_RUNNING,
@@ -85,6 +94,7 @@ from .shared import (
     Card,
     LegCut,
     LegDeadline,
+    NightlyError,
     _git,
     backend_of_preset,
     heavy_env,
@@ -107,6 +117,9 @@ from .tier4 import (
     build_library,
     device_probe,
     toolchain_unavailable,
+)
+from .timing_page import (
+    pages_dispatch,
 )
 
 
@@ -238,6 +251,92 @@ def weekly_heavy(
     if rc:
         say(f"{tag}: heavy FAILED: cargo test exited {rc}", err=True, log=log)
     return HeavyLeg(rc or (1 if failed else 0), counts, rows, failed)
+
+
+class CoverageLeg(NamedTuple):
+    """What the coverage leg brings back for the summary line and the
+    issue."""
+
+    rc: int
+    # Its fields of the summary line: `coverage=NN.N%` (or `none`),
+    # `coverage-floor=` and the record's `coverage-metrics=` commit.
+    field: str
+    # Each number under LEAST_FLOOR, and each crate with no floor to hold.
+    under: list[str]
+
+
+def weekly_coverage(
+    tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path
+) -> CoverageLeg:
+    """The coverage leg (docs/testing.md, "Coverage"): the coverage run
+    (coverage_run, every crate, the slow and the heavy cases with it), held
+    to the committed floors (coverage_floor_report) and its `coverage`
+    record appended to `metrics`, then its report and badge published. A
+    failed run, a number under LEAST_FLOOR, or a record not written, fails
+    the leg and so the week; a number under its mark alone warns. A run
+    with no report, one its deadline cut among them, records and publishes
+    nothing."""
+    started = utc_now()
+    run = coverage_run(tag, cfg, preset, None, jobs, log)
+    field = coverage_summary(run)
+    if not run.crates:
+        return CoverageLeg(run.rc or 1, field, [])
+    under, floor_field = coverage_floor_report(tag, run.crates, log)
+    field += floor_field
+    rc = run.rc or (1 if under else 0)
+    metrics = load_metrics()
+    try:
+        record = coverage_record(
+            run,
+            cfg=cfg,
+            backend=backend_of_preset(preset, cfg),
+            preset=preset,
+            started=started,
+            finished=utc_now(),
+        )
+        root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
+        sha, where = metrics.append_coverage(
+            record, REPO_ROOT, root / cfg["METRICS_WORKTREE"]
+        )
+    except (metrics.MetricsError, NightlyError, OSError, ValueError) as e:
+        say(f"{tag}: coverage: FAILED to record: {e}", err=True, log=log)
+        return CoverageLeg(rc or 1, field + "  coverage-metrics=FAILED", under)
+    say(
+        f"{tag}: coverage: {len(record['crates'])} crate(s) -> {where} @ {sha[:12]}",
+        log=log,
+    )
+    # The README's badge and the report it links to, on Pages through
+    # docs.yml. Cosmetic, so a page, a push or a trigger that fails is said
+    # and the week goes on.
+    pages = None
+    try:
+        if run.report is None:
+            raise OSError("the run wrote no coverage.lcov")
+        pages = metrics.coverage_pages(
+            record,
+            run.report.read_text(),
+            REPO_ROOT,
+            members_dirs(),
+            coverage_floors(COVERAGE_FLOOR.read_text(), str(COVERAGE_FLOOR)),
+        )
+        html = run.report.parent / "html"
+        for rel, text in pages.items():
+            (html / rel).parent.mkdir(parents=True, exist_ok=True)
+            (html / rel).write_text(text)
+        say(f"{tag}: coverage: {len(pages)} page(s) -> {html}", log=log)
+    except (metrics.MetricsError, CargoError, OSError, ValueError) as e:
+        say(f"{tag}: coverage: no report pages: {e}", err=True, log=log)
+    try:
+        badge = metrics.publish_badge(record, REPO_ROOT, pages=pages)
+        say(
+            f"{tag}: coverage: badge -> {metrics.BADGE_BRANCH} @ {badge[:12]}",
+            log=log,
+        )
+    except metrics.MetricsError as e:
+        say(f"{tag}: coverage: badge not published: {e}", err=True, log=log)
+    else:
+        pages_dispatch(f"{tag}: coverage", log)
+    return CoverageLeg(rc, field + f"  coverage-metrics={sha[:12]}", under)
 
 
 def load_mutants() -> ModuleType:
@@ -399,13 +498,20 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f" --test {' / '.join(ASAN_PLANTED)}, which must fail), then every"
         " tier-4 crate's test binaries",
         f"   left out: doc-tests, {TIER5_PREFIX}*, {asan_skips}; each listed",
-        f"4. properties: cargo test, debug, no card, PROPTEST_CASES={PROPERTY_CASES}"
+        "4. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
+        " under the card lock, every case unskipped and the heavy ones with"
+        " them (FREE_BREAKFAST_HEAVY_TESTS=1), merged; the per-crate table"
+        " held to devtools/coverage_floor.toml (a number under 95 % fails the"
+        " week, one under its mark warns) and appended to metrics"
+        " (coverage/YYYY-MM.jsonl); the badge and the HTML report pushed to"
+        " the badges branch, and docs.yml dispatched to serve it on Pages",
+        f"5. properties: cargo test, debug, no card, PROPTEST_CASES={PROPERTY_CASES}"
         " from the runner's fixed seed: "
         + "; ".join(
             f"{crate} --test {' --test '.join(tests)}"
             for crate, tests in PROPERTY_TESTS.items()
         ),
-        f"5. miri: cargo +{rust_nightly()} miri test, no card, MIRIFLAGS="
+        f"6. miri: cargo +{rust_nightly()} miri test, no card, MIRIFLAGS="
         f"{MIRI_FLAGS} PROPTEST_CASES={MIRI_PROPTEST_CASES}: the self-check"
         f" ({MIRI_PLANTED_CRATE} --features {MIRI_PLANTED_FEATURE} --test"
         f" {MIRI_PLANTED_TEST}, which must fail), then the test binaries of"
@@ -417,7 +523,7 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         ),
         "   left out: doc-tests, cfg_attr(miri, ignore) cases, each link-free"
         " crate whose every root forbids unsafe_code; each listed",
-        "6. mutants: cargo mutants "
+        "7. mutants: cargo mutants "
         + " ".join(load_mutants().ROUND_ARGS)
         + " over every link-free crate, no card; each crate's kill matrix"
         " appended to metrics (mutants/YYYY-MM.jsonl)",
@@ -429,7 +535,7 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         " the card counted: past it the leg under way is cut and named, the"
         " legs after it are not started, and the summary line, the record and"
         " the issue are still written",
-        "7. the week's issue",
+        "8. the week's issue",
     ]
 
 
@@ -439,6 +545,7 @@ class Week(NamedTuple):
     heavy: HeavyLeg
     memcheck: WeeklyLeg
     asan: AsanLeg
+    coverage: CoverageLeg
     props: PropsLeg
     miri: MiriLeg
     mutants: MutantsLeg
@@ -453,7 +560,8 @@ def weekly_legs(
 ) -> Week:
     """The week's legs, each under its deadline and the week's, in the
     plan's order (weekly_plan): the heavy leg, the memcheck leg, the ASan
-    leg, the property leg, the Miri leg, the mutant round."""
+    leg, the coverage leg, the property leg, the Miri leg, the mutant
+    round."""
     failed: list[str] = []
     killed: list[LegDeadline] = []
     week_end = time.monotonic() + WEEK_DEADLINE
@@ -511,6 +619,12 @@ def weekly_legs(
         AsanLeg(1, Counts(), [], []),
         lambda: weekly_asan(tag, cfg, preset, jobs, log),
     )
+    # The card's last turn: the instrumented run of every crate.
+    coverage = under_deadline(
+        "coverage",
+        CoverageLeg(1, "  coverage=none", []),
+        lambda: weekly_coverage(tag, cfg, preset, jobs, log),
+    )
     # The card is free again: the properties, Miri and the round need none.
     props = under_deadline(
         "properties",
@@ -529,6 +643,7 @@ def weekly_legs(
         heavy=heavy,
         memcheck=leg,
         asan=asan,
+        coverage=coverage,
         props=props,
         miri=miri,
         mutants=mut,
@@ -553,6 +668,10 @@ def weekly_body(tag: str, week: dict, legs: Week, log: Path) -> str:
     ]
     cases += [{"name": f, "binary": "asan", "status": "fail"} for f in asan.findings]
     cases += [
+        {"name": f"floor: {u}", "binary": "coverage", "status": "fail"}
+        for u in legs.coverage.under
+    ]
+    cases += [
         {"name": f, "binary": "properties", "status": "fail"} for f in props.failed
     ]
     cases += [{"name": f, "binary": "miri", "status": "fail"} for f in miri.findings]
@@ -569,8 +688,8 @@ def weekly_body(tag: str, week: dict, legs: Week, log: Path) -> str:
 
 def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """The inner half, in the weekly checkout: the heavy leg, the memcheck
-    leg, the ASan leg, the property leg, the Miri leg, the mutant round,
-    then the issue."""
+    leg, the ASan leg, the coverage leg, the property leg, the Miri leg,
+    the mutant round, then the issue."""
     tag = "weekly"
     preset = args.preset or "default"
     jobs = args.jobs or cfg["BUILD_JOBS"]
@@ -588,8 +707,8 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     legs = weekly_legs(tag, cfg, preset, jobs, log)
     leg, asan, props, miri = legs.memcheck, legs.asan, legs.props, legs.miri
     mut, killed = legs.mutants, legs.killed
-    heavy = legs.heavy
-    rc = heavy.rc or leg.rc or asan.rc or props.rc or miri.rc or mut.rc
+    heavy, cov = legs.heavy, legs.coverage
+    rc = heavy.rc or leg.rc or asan.rc or cov.rc or props.rc or miri.rc or mut.rc
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = (
         f"test.py weekly {verdict}  rev={rev}  preset={preset}  mode=weekly"
@@ -601,6 +720,7 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         f"  unwrapped={len(leg.unwrapped)}"
         f"  asan={'/'.join(map(str, asan.counts))}"
         f"  asan-findings={len(asan.findings)}  asan-unrun={len(asan.unrun)}"
+        f"{cov.field}"
         f"  props={'/'.join(map(str, props.counts))}"
         f"  miri={'/'.join(map(str, miri.counts))}"
         f"  miri-findings={len(miri.findings)}  miri-unrun={len(miri.unrun)}"
