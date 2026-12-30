@@ -196,31 +196,29 @@ def main(argv: list[str]) -> int:
         # No config.sh either: CI's link-free job.
         return cmd_link_free()
     cfg = read_config()
-    if args.gate == "nightly":
-        if why := only_refused(args, cfg):
-            say(f"nightly: {why}", err=True)
-            return 2
+    if args.gate == "nightly" and (why := only_refused(args, cfg)):
+        say(f"nightly: {why}", err=True)
+        return 2
+    # The timed runs: each one's plan, and its run inside the clean checkout.
+    timed = {
+        "nightly": (nightly_plan, nightly_run),
+        "weekly": (weekly_plan, weekly_run),
+    }
+    if args.gate in timed:
+        plan, run = timed[args.gate]
         if args.dry_run:
-            for line in nightly_plan(args, cfg):
-                say(f"nightly: {line}")
+            for line in plan(args, cfg):
+                say(f"{args.gate}: {line}")
             return 0
-        if args.in_checkout:
-            return nightly_run(args, cfg)
-        return cmd_nightly(args, cfg)
-    if args.gate == "weekly":
-        if args.dry_run:
-            for line in weekly_plan(args, cfg):
-                say(f"weekly: {line}")
-            return 0
-        if args.in_checkout:
-            return weekly_run(args, cfg)
-        return cmd_nightly(args, cfg)
-    if args.gate == "coverage":
-        return cmd_coverage(args, cfg)
-    if args.gate == "slow-cases":
-        return cmd_slow_cases(args, cfg)
-    if args.gate == "timing":
-        return cmd_timing(args, cfg)
-    rc = cmd_push(args, cfg) if args.gate == "push" else cmd_pr(args, cfg)
-    nightly_warning(cfg, args.gate)
+        return run(args, cfg) if args.in_checkout else cmd_nightly(args, cfg)
+    commands = {
+        "coverage": cmd_coverage,
+        "slow-cases": cmd_slow_cases,
+        "timing": cmd_timing,
+        "push": cmd_push,
+        "pr": cmd_pr,
+    }
+    rc = commands[args.gate](args, cfg)
+    if args.gate in ("push", "pr"):
+        nightly_warning(cfg, args.gate)
     return rc

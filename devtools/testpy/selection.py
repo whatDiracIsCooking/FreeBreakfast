@@ -131,6 +131,19 @@ def affected_crates(files: list[str] | None, meta: dict) -> set[str]:
     repo-relative; None, or a workspace file that lies in no crate and no
     path rule covers, affects every member. Read from `cargo metadata`'s
     packages and resolve graph."""
+    dirs = member_dirs(meta)
+    every = set(dirs.values())
+    if files is None:
+        return every
+    hit = owning_crates(files, dirs)
+    if hit is None:
+        return every
+    return with_dependents(hit, every, meta)
+
+
+def member_dirs(meta: dict) -> dict[str, str]:
+    """Each workspace member's directory under the workspace root, with its
+    trailing slash, mapped to the member's name."""
     ids = set(meta["workspace_members"])
     root = Path(meta["workspace_root"])
     dirs = {}
@@ -138,9 +151,13 @@ def affected_crates(files: list[str] | None, meta: dict) -> set[str]:
         if p["id"] in ids:
             rel = Path(p["manifest_path"]).parent.relative_to(root)
             dirs[f"{rel.as_posix()}/"] = p["name"]
-    every = set(dirs.values())
-    if files is None:
-        return every
+    return dirs
+
+
+def owning_crates(files: list[str], dirs: dict[str, str]) -> set[str] | None:
+    """The member each workspace file of `files` lies in or, by the path
+    rules, belongs to, over `dirs` (member_dirs); None when one lies in no
+    crate and no rule covers it, which selects every member."""
     hit: set[str] = set()
     for f in files:
         if not CARGO_FILES.match(f):
@@ -155,8 +172,14 @@ def affected_crates(files: list[str] | None, meta: dict) -> set[str]:
             f = "steps/"
         owner = max((d for d in dirs if f.startswith(d)), key=len, default=None)
         if owner is None:
-            return every
+            return None
         hit.add(dirs[owner])
+    return hit
+
+
+def with_dependents(hit: set[str], every: set[str], meta: dict) -> set[str]:
+    """`hit` and each member of `every` that depends on one of them,
+    through any edge of the resolve graph, transitively."""
     names = {p["id"]: p["name"] for p in meta["packages"]}
     users: dict[str, set[str]] = {}
     for node in meta["resolve"]["nodes"]:
