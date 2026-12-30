@@ -36,7 +36,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Density, EriDims, EriManager, GradientAt, GradientInto, JkSum, ResidentScratch, Store,
+    Density, EriDims, EriManager, GradientAt, GradientInto, JkSum, ResidentScratch, Store, StoresAt,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 
@@ -2461,14 +2461,11 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
                 bases,
                 held,
                 scratch,
-                &coulomb,
-                Store {
-                    slab: &mut out.store,
-                    left,
-                    right,
-                    scale: -1.0,
+                StoresAt {
+                    coulomb: &coulomb,
+                    store: Store::new(&mut out.store[..], left, right, -1.0),
+                    partner: &partner,
                 },
-                &partner,
                 GradientInto {
                     three_center: &mut out.three_center,
                     w: &mut out.w,

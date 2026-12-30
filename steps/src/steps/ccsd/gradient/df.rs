@@ -19,7 +19,7 @@ use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{EriManager, GradientInto, Store};
+use fb_integrals::df_eri::{EriManager, GradientInto, Store, StoresAt};
 use serde_json::json;
 
 use super::CcsdResponseStep;
@@ -214,9 +214,11 @@ impl Step<MainBus> for DfGradient<Ccsd> {
             (&shared.basis, aux),
             held,
             scratch,
-            &[],
-            Store::new(&mut out.store[..], c, c, -1.0),
-            &out.partner,
+            StoresAt {
+                coulomb: &[],
+                store: Store::new(&mut out.store[..], c, c, -1.0),
+                partner: &out.partner,
+            },
             GradientInto {
                 three_center: &mut out.three_center,
                 w: &mut out.w,

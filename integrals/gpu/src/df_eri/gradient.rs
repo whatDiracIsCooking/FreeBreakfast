@@ -61,6 +61,18 @@ pub struct GradientAt<'a> {
     pub pairs: &'a mut [f64],
 }
 
+/// What [`EriManager::gradient_stores`] is taken at: its Coulomb pairs,
+/// the unfitted store and the store's partner in the fit.
+pub struct StoresAt<'a> {
+    /// Each pair `(d_i, D_i)` beside `e_i`, `n_aux` on the host, the
+    /// fitted vector of `D_i` itself.
+    pub coulomb: &'a [(CoulombPair<'a>, &'a [f64])],
+    /// The unfitted store S⁰, left fitted, with its factors and scale.
+    pub store: Store<'a, &'a mut [f64]>,
+    /// S⁰'s partner B in the fit, of the slab's shape, left as it was.
+    pub partner: &'a [f64],
+}
+
 /// Where a gradient pass ([`EriManager::gradient`]) leaves its terms, on
 /// the host: the caller's slices, which the pass only writes.
 pub struct GradientInto<'a> {

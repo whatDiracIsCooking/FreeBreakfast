@@ -10,7 +10,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, Store};
+use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, Store, StoresAt};
 use fb_recipes::{Parity, symmetrize};
 
 #[cfg(doc)]
@@ -154,12 +154,14 @@ pub fn build(
         bases,
         held,
         scratch,
-        &[
-            ((v, part(d_core, 0, n * n)), d_c),
-            ((d_c, part(d_act, 0, n * n)), d_a),
-        ],
-        Store::new(store, c_occ, c_occ, -1.0),
-        partner,
+        StoresAt {
+            coulomb: &[
+                ((v, part(d_core, 0, n * n)), d_c),
+                ((d_c, part(d_act, 0, n * n)), d_a),
+            ],
+            store: Store::new(store, c_occ, c_occ, -1.0),
+            partner,
+        },
         into,
     )
 }
