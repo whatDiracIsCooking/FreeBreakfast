@@ -39,7 +39,7 @@ HOLDER = (
     "f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX)\n"
     "open(sys.argv[2], 'w').close(); time.sleep(float(sys.argv[3]))\n"
 )
-# A planted suite: a case whose rerun waits two seconds on a held lock, and
+# A planted suite: a case whose rerun waits a second on a held lock, and
 # one that runs no rerun.
 PLANTED = f"""\
 import subprocess, sys, time
@@ -53,7 +53,7 @@ HERE = Path(__file__).parent
 def test_waits():
     rerun.LOCK = HERE / "lock"
     holder = subprocess.Popen(
-        [sys.executable, "-c", {HOLDER!r}, rerun.LOCK, HERE / "ready", "2"]
+        [sys.executable, "-c", {HOLDER!r}, rerun.LOCK, HERE / "ready", "1"]
     )
     while not (HERE / "ready").exists():
         time.sleep(0.01)
@@ -87,11 +87,13 @@ def test_the_child_gets_each_pool_bounded(tmp_path: Path) -> None:
 
 def test_reruns_take_turns(tmp_path: Path) -> None:
     """Two reruns started together (as two xdist workers would) run one
-    after the other: neither child starts before the other ends."""
+    after the other: neither child starts before the other ends. Each
+    holds its turn 0.3 s, ten times a child's start-up and more, so two
+    started together with no lock between them would overlap."""
     script = tmp_path / "child.py"
     script.write_text(
         "import sys, time\n"
-        "start = time.time(); time.sleep(1)\n"
+        "start = time.time(); time.sleep(0.3)\n"
         "open(sys.argv[1], 'w').write(f'{start} {time.time()}')\n"
     )
     spans = [tmp_path / "a", tmp_path / "b"]
@@ -121,7 +123,8 @@ def test_a_child_past_its_seconds_is_killed_and_fails_the_case(
     )
     began = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired) as caught:
-        rerun.rerun(script, pid_file, seconds=2)
+        # A second: the child writes its pid as it starts, some hundredths in.
+        rerun.rerun(script, pid_file, seconds=1)
     assert time.monotonic() - began < 30
     assert str(script) in str(caught.value)
     pid = int(pid_file.read_text())
@@ -157,21 +160,15 @@ def test_every_pyscf_test_reruns_its_generator_through_the_runner() -> None:
     assert len(users) >= 10, users
 
 
-@pytest.mark.timeout(3)
+@pytest.mark.timeout(1)
 def test_the_case_clock_stops_while_the_rerun_waits_its_turn(tmp_path: Path) -> None:
-    """The case's own timeout (3 s here) does not run while another rerun
-    holds the lock (5 s): the wait is not the case's time."""
+    """The case's own timeout (1 s here) does not run while another rerun
+    holds the lock (2 s from its `ready`): the wait is not the case's time.
+    The second is the case's margin for what its clock does count, the
+    holder's start-up before the wait (some hundredths)."""
     ready = tmp_path / "ready"
     holder = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            "import fcntl, sys, time\n"
-            "f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX)\n"
-            "open(sys.argv[2], 'w').close(); time.sleep(5)\n",
-            str(rerun.LOCK),
-            str(ready),
-        ]
+        [sys.executable, "-c", HOLDER, str(rerun.LOCK), str(ready), "2"]
     )
     try:
         while not ready.exists():
@@ -180,43 +177,44 @@ def test_the_case_clock_stops_while_the_rerun_waits_its_turn(tmp_path: Path) -> 
         script.write_text("pass\n")
         began = time.monotonic()
         rerun.rerun(script, seconds=60)
-        assert time.monotonic() - began > 3
+        assert time.monotonic() - began > 1
     finally:
         holder.kill()
         holder.wait()
 
 
-@pytest.mark.timeout(2)
+@pytest.mark.timeout(1)
 def test_the_case_clock_covers_the_childs_seconds(tmp_path: Path) -> None:
     """Once it has the lock, the case's clock runs at least the child's own
-    timeout: a child of 4 s under `seconds=30` passes a case of 2 s."""
+    timeout: a child of 2 s under `seconds=30` passes a case of 1 s, which
+    is the second the case has to reach its rerun (it takes hundredths)."""
     script = tmp_path / "child.py"
-    script.write_text("import time\ntime.sleep(4)\n")
+    script.write_text("import time\ntime.sleep(2)\n")
     rerun.rerun(script, seconds=30)
 
 
 def test_a_reruns_wait_is_recorded_apart_from_its_work(tmp_path: Path) -> None:
-    """A rerun that waits on a held lock (3 s from its `ready`) records the
-    wait, the holder's less the moment to see it ready, and a work time
-    that is its child's own second and a margin: under the wait, so the
-    sum is not what is read."""
+    """A rerun that waits on a held lock (1.5 s from its `ready`) records
+    the wait, the holder's less the half second to see it ready, and a work
+    time that is its child's own 0.2 s and its start-up's margin, 0.8 s:
+    under the wait, so the sum is not what is read."""
     ready = tmp_path / "ready"
     holder = subprocess.Popen(
-        [sys.executable, "-c", HOLDER, str(rerun.LOCK), str(ready), "3"]
+        [sys.executable, "-c", HOLDER, str(rerun.LOCK), str(ready), "1.5"]
     )
     try:
         while not ready.exists():
             time.sleep(0.01)
         script = tmp_path / "child.py"
-        script.write_text("import time\ntime.sleep(1)\n")
+        script.write_text("import time\ntime.sleep(0.2)\n")
         rerun.TIMES.clear()
         rerun.rerun(script, seconds=60)
     finally:
         holder.kill()
         holder.wait()
     [times] = rerun.TIMES
-    assert times.wait >= 2.5
-    assert 1.0 <= times.work < 1.0 + 1.5
+    assert times.wait >= 1.0
+    assert 0.2 <= times.work < 1.0
 
 
 def test_a_failed_rerun_is_timed_too(tmp_path: Path) -> None:
@@ -232,10 +230,11 @@ def test_a_cases_wait_reaches_its_record_and_its_line(
     tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
     """A pytest run as the nightly's (xdist, case_lines, a JUnit report)
-    over a planted case whose rerun waits 2 s: the record's case has the
-    wait in `wait` and out of `seconds`, from the report and from the
-    lines alike, and a case with no rerun has no `wait`. The hook is
-    conftest.py's here, so every run of this suite has it."""
+    over a planted case whose rerun waits 1 s: the record's case has the
+    wait in `wait` (the holder's second less the half to see it ready) and
+    out of `seconds` (under the second a case that counted its wait takes),
+    from the report and the lines alike, and a case with no rerun has no
+    `wait`. The hook is conftest.py's here, so every run of this suite has it."""
     plugins = request.config.pluginmanager.get_plugins()
     assert any(
         getattr(p, "pytest_runtest_call", None) is rerun.pytest_runtest_call
@@ -260,8 +259,8 @@ def test_a_cases_wait_reaches_its_record_and_its_line(
     for cases in (metrics.junit_cases(junit), gates.pytest_lines(log).cases()):
         by_name = {c["name"]: c for c in cases}
         assert sorted(by_name) == [quick, waits]
-        assert by_name[waits]["wait"] >= 1.5, log.read_text()
-        assert by_name[waits]["seconds"] < 1.5
+        assert by_name[waits]["wait"] >= 0.5, log.read_text()
+        assert by_name[waits]["seconds"] < 1.0
         assert "wait" not in by_name[quick]
 
 

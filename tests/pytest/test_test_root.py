@@ -52,11 +52,14 @@ def test_nothing_is_tracked_under_a_root_test_directory() -> None:
 
 def test_nothing_cites_the_old_pytest_root() -> None:
     skip = [f":!{p}" for p in NOT_YET_MOVED]
-    grep = git("grep", "-nE", CITATION.pattern, "--", ":!deps", *skip)
+    # The literal over the tree's text files, a fixed-string scan, then the
+    # regex over each hit's own line (`path:line:text`, the text alone).
+    grep = git("grep", "-nIF", OLD_ROOT + "pytest", "--", ":!deps", *skip)
     # git grep exits 1 when nothing matches, 128 outside a repository.
     if grep.returncode == 128:
         pytest.skip(f"not a git checkout: {grep.stderr.strip()}")
-    assert grep.stdout == ""
+    hits = grep.stdout.splitlines()
+    assert [x for x in hits if CITATION.search(x.split(":", 2)[2])] == []
 
 
 def test_a_planted_file_under_test_is_a_stray() -> None:

@@ -6,6 +6,7 @@ worktree. Nothing here builds or needs a GPU."""
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import os
@@ -27,6 +28,17 @@ def _load(name: str, path: Path):
 
 
 gates = _load("devtools_test_py_for_peaks", _ROOT / "devtools" / "test.py")
+# The checkout's Rust function names, read once a module (a worker's
+# process): the scan is every tracked `.rs`, and no case here changes one.
+_tree_functions = functools.cache(gates.tree_functions)
+
+
+@pytest.fixture(autouse=True)
+def tree_scanned_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`tree_functions` answers from the module's one scan, a set of the
+    caller's own."""
+    monkeypatch.setattr(gates, "tree_functions", lambda: set(_tree_functions()))
+
 
 # A stand-in test binary: prints what it was given, holds _HELD bytes with
 # every page written, and exits with the status its first argument names (a
