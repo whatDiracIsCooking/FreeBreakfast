@@ -17,7 +17,7 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::bars::EnergyBars;
 use super::super::einsum_bars::term_adjoint;
-use super::super::finish::{Finish, Seed, takes_one_function};
+use super::super::finish::{Finish, Seed, Tables, takes_one_function};
 use super::super::helpers::{dispatch, earlier, missing, offsets, whole_mut};
 use super::super::sc::{
     ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Src, Term, builds, extent, h_terms, h1e_v_dims,
@@ -414,7 +414,8 @@ fn finishes<'s, 'o>(
     seeds
         .iter()
         .map(|&seed| {
-            let mut out = Finish::new(counts, seed, first_rows.take().unwrap_or_default());
+            let (amplitudes, read) = first_rows.take().unwrap_or_default();
+            let mut out = Finish::new(counts, seed, amplitudes, read);
             out.eta = eta.map(|(e, _)| e);
             out.read_eta = eta.map(|(e, s)| (e * s, s));
             out
@@ -653,7 +654,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                 let mut to = part_mut(&mut mult_step, 0, 2 * count);
                 self.multipliers(&mut to, |tables, p, q| {
                     let (norm, h) = tables.split_at(count);
-                    out.walk(class, &walk.inputs, (b0, b1), (norm, h), (p, q));
+                    out.walk(class, &walk.inputs, b0, b1, Tables { norm, h, p, q });
                 })?;
             }
             let (p, q) = at.rows(s, &room.mult_whole, &mult_step);
@@ -679,7 +680,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
             let mut to = part_mut(&mut room.mult_whole, 2 * s * whole, 2 * whole);
             self.multipliers(&mut to, |tables, p, q| {
                 let (norm, h) = tables.split_at(whole);
-                out.walk(class, &walk.inputs, (0, nv), (norm, h), (p, q));
+                out.walk(class, &walk.inputs, 0, nv, Tables { norm, h, p, q });
             })?;
         }
         Ok(())

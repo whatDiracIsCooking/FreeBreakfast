@@ -125,7 +125,8 @@ impl<'s, 'o> Finish<'s, 'o> {
     pub(super) fn new(
         counts: &Counts,
         seed: Seed<'s>,
-        (amplitudes, read): (&'o mut [f64], [&'o mut [f64]; 3]),
+        amplitudes: &'o mut [f64],
+        read: [&'o mut [f64]; 3],
     ) -> Self {
         Finish {
             seed,
@@ -153,23 +154,20 @@ impl<'s, 'o> Finish<'s, 'o> {
         &mut self,
         class: Class,
         inputs: &EnergyInputs<'_>,
-        (b0, b1): (usize, usize),
-        (norm, h): (&[f64], &[f64]),
-        (p, q): (&mut [f64], &mut [f64]),
+        b0: usize,
+        b1: usize,
+        tables: Tables<'_>,
     ) {
         let (nc, nv) = (inputs.e_core.len(), inputs.e_virt.len());
         let (ec, ev) = (inputs.e_core, inputs.e_virt);
         let half = |same: bool| if same { 0.5 } else { 1.0 };
-        let mut tables = Tables {
+        let mut walking = Walking {
             finish: self,
-            norm,
-            h,
-            p,
-            q,
+            tables,
         };
         // (the two entries, the scale, Δ, its virtuals, its core).
         let mut each = |a: usize, b: usize, s: f64, d: f64, virt: &[usize], core: &[usize]| {
-            tables.perturber(a, b, s, d, virt, core);
+            walking.perturber(a, b, s, d, virt, core);
         };
         match class {
             Class::Sijr => {
@@ -240,22 +238,27 @@ impl<'s, 'o> Finish<'s, 'o> {
     }
 }
 
-/// One read's two tables and the multipliers its finish backwards adds
-/// onto, beside the finish's sums.
-struct Tables<'f, 's, 'o, 't> {
-    finish: &'f mut Finish<'s, 'o>,
-    norm: &'t [f64],
-    h: &'t [f64],
-    p: &'t mut [f64],
-    q: &'t mut [f64],
+/// One read's norm and H tables, and the multipliers `p` on the norm's
+/// and `q` on H's that its finish backwards adds onto.
+pub(super) struct Tables<'t> {
+    pub(super) norm: &'t [f64],
+    pub(super) h: &'t [f64],
+    pub(super) p: &'t mut [f64],
+    pub(super) q: &'t mut [f64],
 }
 
-impl Tables<'_, '_, '_, '_> {
+/// A finish at one read's tables.
+struct Walking<'f, 's, 'o, 't> {
+    finish: &'f mut Finish<'s, 'o>,
+    tables: Tables<'t>,
+}
+
+impl Walking<'_, '_, '_, '_> {
     /// One perturber backwards: its tables' two entries `a` and `b` at the
     /// scale `s`, its Δ `d`, and the virtuals and the core orbitals Δ
     /// reads; what [`Finish::walk`] sums, perturber by perturber.
     fn perturber(&mut self, a: usize, b: usize, s: f64, d: f64, virt: &[usize], core: &[usize]) {
-        let n_k = s * (self.norm[a] + self.norm[b]);
+        let n_k = s * (self.tables.norm[a] + self.tables.norm[b]);
         self.finish.sums.0 += n_k;
         let k = self.finish.at;
         self.finish.at += 1;
@@ -264,7 +267,7 @@ impl Tables<'_, '_, '_, '_> {
             let [norm_at, h_at, delta_at] = &mut self.finish.read;
             for (to, v) in [
                 (norm_at.get_mut(k), n_k),
-                (h_at.get_mut(k), s * (self.h[a] + self.h[b])),
+                (h_at.get_mut(k), s * (self.tables.h[a] + self.tables.h[b])),
                 (delta_at.get_mut(k), d),
             ] {
                 if let Some(to) = to {
@@ -282,8 +285,8 @@ impl Tables<'_, '_, '_, '_> {
             } => {
                 let at = |m: &[f64]| m.get(k).copied().unwrap_or(0.0);
                 for at_ in [a, b] {
-                    self.p[at_] += s * at(pk);
-                    self.q[at_] += s * at(qk);
+                    self.tables.p[at_] += s * at(pk);
+                    self.tables.q[at_] += s * at(qk);
                 }
                 for &v in virt {
                     self.finish.virt_bar[v] += at(rk);
@@ -300,7 +303,7 @@ impl Tables<'_, '_, '_, '_> {
                 // A ket short of a perturber is refused by the caller.
                 let bar = bar.get(k).copied().unwrap_or(0.0);
                 for at in [a, b] {
-                    self.p[at] += s * bar;
+                    self.tables.p[at] += s * bar;
                 }
                 return;
             }
@@ -315,7 +318,7 @@ impl Tables<'_, '_, '_, '_> {
                 (c, w * c, 0.0, dd)
             }
             None if n_k.abs() > NUMERICAL_ZERO => {
-                let h_k = s * (self.h[a] + self.h[b]);
+                let h_k = s * (self.tables.h[a] + self.tables.h[b]);
                 let t = -1.0 / (d + h_k / n_k);
                 (
                     t,
@@ -336,8 +339,8 @@ impl Tables<'_, '_, '_, '_> {
             *to = c;
         }
         for at in [a, b] {
-            self.p[at] += s * dn;
-            self.q[at] += s * dh;
+            self.tables.p[at] += s * dn;
+            self.tables.q[at] += s * dh;
         }
         for &v in virt {
             self.finish.virt_bar[v] += dd;
