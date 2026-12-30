@@ -133,9 +133,14 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
             true => add_swapped(
                 gpu,
                 &mut self.lambda,
-                (n_mo, q),
+                n_mo,
+                q,
                 &slot,
-                (rows, ny, [x0, y0]),
+                VcRun {
+                    rows,
+                    ny,
+                    corner: [x0, y0],
+                },
                 &mut end,
             ),
         };
@@ -144,19 +149,36 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
     }
 }
 
-/// B_vc's slot `slot`, `[x][y][Q]` over its rows `rows` of x and every
-/// y of `ny`, added onto Λ (`(m, q)`, `n_mo × n_mo × n_aux`) at B_cv's
-/// corner `[x0, y0]` with its pair swapped back, Λ's rows `x0 + y`: onto
-/// a device piece's rows by a permute, onto the host's down through
-/// `end`.
+/// The run of B_vc's rows a slot holds, and where it lands in Λ.
+struct VcRun {
+    /// The slot's rows of x, B_vc's first orbital.
+    rows: Range<usize>,
+    /// B_vc's second extent, every y of which the slot holds.
+    ny: usize,
+    /// B_cv's corner of Λ, `[x0, y0]`.
+    corner: [usize; 2],
+}
+
+/// Adds B_vc's slot onto Λ at B_cv's corner with its pair swapped back.
+///
+/// `slot` is `[x][y][Q]` over `run`'s rows of x and every y, and Λ is
+/// `m × m × q` (`n_mo × n_mo × n_aux`); the slot lands in Λ's rows
+/// `x0 + y`: onto a device piece's rows by a permute, onto the host's
+/// down through `end`.
 fn add_swapped<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     lambda: &mut LambdaRows<'_>,
-    (m, q): (usize, usize),
+    m: usize,
+    q: usize,
     slot: &Part<'_, f64>,
-    (rows, ny, [x0, y0]): (Range<usize>, usize, [usize; 2]),
+    run: VcRun,
     end: &mut Option<H>,
 ) -> Status {
+    let VcRun {
+        rows,
+        ny,
+        corner: [x0, y0],
+    } = run;
     let (nx, row) = (rows.len(), m * q);
     let core = x0..x0 + ny;
     for j in 0..2 {
