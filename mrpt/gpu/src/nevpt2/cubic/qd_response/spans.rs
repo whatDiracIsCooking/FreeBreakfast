@@ -103,10 +103,6 @@ impl Spans {
     /// `Unsupported` past a 32-bit extent, or where not one
     /// coordinate's product or not one line of the body fits `room`; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, the
     /// scratch queries' and [`qd_body::Spans::new`]'s.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the tenants in the region's order, the widths first"
-    )]
     pub fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
@@ -122,7 +118,6 @@ impl Spans {
                 "{name}: {m} orbitals and {q} aux functions pass a 32-bit extent"
             )));
         }
-        let orbitals = (m, nc, a);
         let count = Pairs::new(m, nc, a)?.count();
         let skeleton = adjoint_xy::Spans::new(dims, n_atom, m, 1);
         let _: Span<u8> = device.span(skeleton.gpu0().0);
@@ -132,163 +127,74 @@ impl Spans {
         let ny = r * dim;
         let per = count + ny + r * (r - 1) / 2;
         let run_len = product_len(f, ny) + ny;
-        let product = |w: usize| match pc {
-            None => qd_sc_hessian_product_scratch(f, &sigma, r, w, BATCH),
-            Some(pc) => qd_pc_hessian_product_scratch(f, &sigma, r, w, (BATCH, pc.lwork)),
-        };
-        let widths: Vec<usize> = (1..=k.max(1)).collect();
-        let width = widest(&widths, (room, room), |w| {
-            product(w).map_or((usize::MAX, usize::MAX), |(d, p, _)| {
-                (8 * (d + w * run_len), 8 * p)
-            })
-        })
-        .ok_or_else(|| {
-            Error::unsupported(format!(
-                "{name}: one coordinate's product passes [eri] mem_per_gpu, {room} B; raise it"
-            ))
-        })?;
-        let (own, product_host, product_work) = product(width)?;
-        let rho = rho_share_scratch(&sigma, a, r);
-        let z = qd_z_share_scratch(&sigma, orbitals, r, k)?;
-        let pairs = qd_pairs_share_scratch(&sigma, a, r);
-        let (solve, solve_host, solve_work) = qd_dynamic_solve_scratch(f, &sigma, r);
-        let phi = zc::adjoint_scratch(f, r, &sigma);
-        let (cubic, walks) = match pc {
-            None => (
-                qd_sc_cubic_product_scratch(f, &sigma, r, BATCH)?,
-                sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(&f.counts, BATCH)?,
-            ),
-            Some(Pc { lwork, .. }) => (
-                qd_pc_cubic_product_scratch(f, &sigma, r, (BATCH, lwork))?,
-                pc_adjoint::pc_effective_hamiltonian_adjoint_scratch(&f.counts, r, BATCH, lwork)?,
-            ),
-        };
-        let walks = qd_adjoint::adjoint_scratch(f, dim, walks)?;
-        let work = [
-            own,
-            rho.0,
-            z.0,
-            pairs.0,
-            solve,
-            phi.0,
-            walks.0,
-            fock::scratch_len(n, m, a),
-            rdm::scratch_len(a, dim),
-        ];
-
-        let m1 = device.span(3 * q * q);
-        let (q_t, to_cartesian) = (device.span(x * k), device.span(k * x));
-        let walk =
-            derivative::Spans::new((&mut *device, &mut *pinned), dims, &sigma, orbitals, (1, 1));
-        let run = [3 * m2, 3 * m2, 3 * qm2].map(|l| device.span(l));
-        let integrals = [m2, m2, qm2].map(|l| device.span(k * l));
-        let kept = [m2, qm2, ny].map(|l| device.span(k * l));
-        let zc = device.span(m2);
-        let products = device.span(width * run_len);
-        let op = third_derivative::Spans::new(
-            (&mut *device, &mut *pinned),
-            dims,
-            (&sets.0, &sets.1),
-            orbitals,
+        let sizes = Sizes {
+            n,
+            q,
+            m,
+            nc,
+            a,
+            x,
+            k,
             r,
-        )?;
-        let lambda = device.span(per);
-        let block = BlockSpans::new(device, pinned, (count, r, dim), 1);
-        let stacks = [m2, qm2, ny, m2, m2, m2].map(|l| device.span(x * l));
-        let first = [m2, qm2, ny].map(|l| device.span(x * l));
-        let adjoint = [m2, qm2, ny, a * a].map(|l| device.span(l));
-        let (arrays, bars) = qd_adjoint::arrays_len(f, r);
-        let arrays = [arrays, bars].map(|l| device.span(l));
-        let roots = (0..r)
-            .map(|_| {
-                (
-                    [m2, m2, m2, count].map(|l| device.span(l)),
-                    [a * a, a.pow(4)].map(|l| device.span(l)),
-                )
-            })
-            .collect();
-        let line = device.span(cubic.0);
-        let h_line = pinned.span(cubic.1.max(1));
-        let work = device.span(work.into_iter().fold(0, usize::max));
-        let (info, h_info) = (device.span(1), pinned.span(1));
-        let ao = x * n * n;
-        let h_first = [3 * q * q, ao, ao, ao].map(|l| pinned.span(l));
-
-        // The body's product's lines, the most whose body fits the room,
-        // every line in one chunk where it can.
-        let all = x * x;
-        let counts: Vec<usize> = (0..usize::BITS)
-            .map(|b| 1_usize << b)
-            .take_while(|&l| l < all)
-            .chain([all])
-            .collect();
-        let body = |lines: usize| {
-            qd_body::Spans::new(
-                (&mut Layout::new(), &mut Layout::new()),
-                (dims, n_atom),
-                (f, &sigma, sets),
-                weights,
-                (lines, n_atom),
-            )
+            m2,
+            qm2,
+            count,
+            dim,
+            ny,
+            per,
+            run_len,
         };
-        let lines = widest(&counts, (room, room), |l| {
-            body(l).map_or((usize::MAX, usize::MAX), |b| b.bytes())
-        })
-        .ok_or_else(|| {
-            Error::unsupported(format!(
-                "{name}: the body at one line passes [eri] mem_per_gpu, {room} B; raise it"
-            ))
-        })?;
-        let body_ends = body(lines)?.host();
-        let ends = [
-            product_host,
-            rho.1,
-            z.1,
-            pairs.1,
-            solve_host,
-            phi.1,
-            walks.1,
-            body_ends.0,
-            m2.max(ny),
-        ];
-        let h_end = pinned.span(ends.into_iter().fold(0, usize::max));
+        let run = Run {
+            dims,
+            n_atom,
+            f,
+            sets,
+            weights,
+            room,
+            pc,
+            name,
+        };
+        let queries = Queries::new(&run, &sigma, &sizes)?;
+        let laid = Laid::new(device, pinned, &run, &sigma, &sizes, &queries)?;
+        let (lines, body_ends) = run.lines(&sigma)?;
+        let ends = (queries.ends.into_iter()).chain([body_ends.0, m2.max(ny)]);
+        let h_end = pinned.span(ends.fold(0, usize::max));
         let io = [k * qm2, k * ny, x * k, per, x * m2, a.pow(4)];
         let h_io = pinned.span(io.into_iter().fold(0, usize::max));
         let h_chunk = pinned.span(body_ends.1.max(1));
+        let heap = (queries.heap.into_iter()).chain([body_ends.2]);
         Ok(Self {
-            width,
+            width: queries.width,
             lines,
             sigma,
-            m1,
-            q_t,
-            q: to_cartesian,
-            walk,
-            run,
-            integrals,
-            kept,
-            zc,
-            products,
-            op,
-            lambda,
-            block,
-            stacks,
-            first,
-            adjoint,
-            arrays,
-            roots,
-            line,
-            h_line,
+            m1: laid.m1,
+            q_t: laid.q_t,
+            q: laid.q,
+            walk: laid.walk,
+            run: laid.run,
+            integrals: laid.integrals,
+            kept: laid.kept,
+            zc: laid.zc,
+            products: laid.products,
+            op: laid.op,
+            lambda: laid.lambda,
+            block: laid.block,
+            stacks: laid.stacks,
+            first: laid.first,
+            adjoint: laid.adjoint,
+            arrays: laid.arrays,
+            roots: laid.roots,
+            line: laid.line,
+            h_line: laid.h_line,
             h_chunk,
-            work,
-            h_first,
+            work: laid.work,
+            h_first: laid.h_first,
             h_end,
             h_io,
-            host_work: [product_work, solve_work, phi.2, cubic.2, body_ends.2]
-                .into_iter()
-                .fold(0, usize::max),
+            host_work: heap.fold(0, usize::max),
             pc,
-            info,
-            h_info,
+            info: laid.info,
+            h_info: laid.h_info,
         })
     }
 
@@ -317,6 +223,305 @@ impl Spans {
     #[must_use]
     pub fn host_work(&self) -> usize {
         self.host_work
+    }
+}
+
+/// The caller's arguments, which every group of [`Spans::new`] reads.
+struct Run<'a> {
+    dims: &'a EriDims,
+    n_atom: usize,
+    f: &'a Functional,
+    sets: &'a (StringSet, StringSet),
+    weights: &'a [f64],
+    room: u64,
+    pc: Option<Pc>,
+    name: &'a str,
+}
+
+/// The extents the groups of [`Spans::new`] share.
+#[derive(Clone, Copy)]
+struct Sizes {
+    /// `n_ao` and `n_aux`; `n_mo`, `n_core` and `n_act`.
+    n: usize,
+    q: usize,
+    m: usize,
+    nc: usize,
+    a: usize,
+    /// The Cartesians, the coordinates and the roots.
+    x: usize,
+    k: usize,
+    r: usize,
+    /// `n_mo²`, `n_aux n_mo²` and the packed pairs.
+    m2: usize,
+    qm2: usize,
+    count: usize,
+    /// One root's determinants and every root's; a column's rows; a
+    /// coordinate's product with its raw ẏ.
+    dim: usize,
+    ny: usize,
+    per: usize,
+    run_len: usize,
+}
+
+/// What the scratch queries leave: the first-order product's width and
+/// the calls' lengths.
+struct Queries {
+    width: usize,
+    /// The device work, the widest call's.
+    work: usize,
+    /// A line's cubic product's scratch and its pinned end.
+    line: usize,
+    h_line: usize,
+    /// The calls' pinned ends, and their heap work, the body's apart.
+    ends: [usize; 7],
+    heap: [usize; 4],
+}
+
+impl Queries {
+    /// The widest run of coordinates whose product fits the room, then
+    /// each call's scratch at it.
+    ///
+    /// # Errors
+    /// `Unsupported` where not one coordinate's product fits the room; the
+    /// scratch queries'.
+    fn new(run: &Run<'_>, sigma: &SigmaSpans, sizes: &Sizes) -> Result<Self> {
+        let (f, pc, room, name) = (run.f, run.pc, run.room, run.name);
+        let Sizes {
+            n,
+            m,
+            nc,
+            a,
+            k,
+            r,
+            dim,
+            run_len,
+            ..
+        } = *sizes;
+        let orbitals = (m, nc, a);
+        let product = |w: usize| match pc {
+            None => qd_sc_hessian_product_scratch(f, sigma, r, w, BATCH),
+            Some(pc) => qd_pc_hessian_product_scratch(f, sigma, r, w, (BATCH, pc.lwork)),
+        };
+        let widths: Vec<usize> = (1..=k.max(1)).collect();
+        let width = widest(&widths, (room, room), |w| {
+            product(w).map_or((usize::MAX, usize::MAX), |(d, p, _)| {
+                (8 * (d + w * run_len), 8 * p)
+            })
+        })
+        .ok_or_else(|| {
+            Error::unsupported(format!(
+                "{name}: one coordinate's product passes [eri] mem_per_gpu, {room} B; raise it"
+            ))
+        })?;
+        let (own, product_host, product_work) = product(width)?;
+        let rho = rho_share_scratch(sigma, a, r);
+        let z = qd_z_share_scratch(sigma, orbitals, r, k)?;
+        let pairs = qd_pairs_share_scratch(sigma, a, r);
+        let (solve, solve_host, solve_work) = qd_dynamic_solve_scratch(f, sigma, r);
+        let phi = zc::adjoint_scratch(f, r, sigma);
+        let (cubic, walks) = match pc {
+            None => (
+                qd_sc_cubic_product_scratch(f, sigma, r, BATCH)?,
+                sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(&f.counts, BATCH)?,
+            ),
+            Some(Pc { lwork, .. }) => (
+                qd_pc_cubic_product_scratch(f, sigma, r, (BATCH, lwork))?,
+                pc_adjoint::pc_effective_hamiltonian_adjoint_scratch(&f.counts, r, BATCH, lwork)?,
+            ),
+        };
+        let walks = qd_adjoint::adjoint_scratch(f, dim, walks)?;
+        let work = [
+            own,
+            rho.0,
+            z.0,
+            pairs.0,
+            solve,
+            phi.0,
+            walks.0,
+            fock::scratch_len(n, m, a),
+            rdm::scratch_len(a, dim),
+        ];
+        Ok(Self {
+            width,
+            work: work.into_iter().fold(0, usize::max),
+            line: cubic.0,
+            h_line: cubic.1,
+            ends: [
+                product_host,
+                rho.1,
+                z.1,
+                pairs.1,
+                solve_host,
+                phi.1,
+                walks.1,
+            ],
+            heap: [product_work, solve_work, phi.2, cubic.2],
+        })
+    }
+}
+
+/// The tenants [`Spans::new`] lays past the sigma, in the region's order,
+/// [`Spans`]' fields of the same names.
+struct Laid {
+    m1: Span<f64>,
+    q_t: Span<f64>,
+    q: Span<f64>,
+    walk: derivative::Spans,
+    run: [Span<f64>; 3],
+    integrals: [Span<f64>; 3],
+    kept: [Span<f64>; 3],
+    zc: Span<f64>,
+    products: Span<f64>,
+    op: third_derivative::Spans,
+    lambda: Span<f64>,
+    block: BlockSpans,
+    stacks: [Span<f64>; 6],
+    first: [Span<f64>; 3],
+    adjoint: [Span<f64>; 4],
+    arrays: [Span<f64>; 2],
+    roots: Vec<RootSpans>,
+    line: Span<f64>,
+    h_line: Span<f64>,
+    work: Span<f64>,
+    info: Span<i32>,
+    h_info: Span<i32>,
+    h_first: [Span<f64>; 4],
+}
+
+impl Laid {
+    /// The tenants into `device` and `pinned` past what they hold, at
+    /// `queries`' lengths.
+    ///
+    /// # Errors
+    /// [`third_derivative::Spans::new`]'s.
+    fn new(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        run: &Run<'_>,
+        sigma: &SigmaSpans,
+        sizes: &Sizes,
+        queries: &Queries,
+    ) -> Result<Self> {
+        let (dims, f, sets) = (run.dims, run.f, run.sets);
+        let Sizes {
+            n,
+            q,
+            m,
+            nc,
+            a,
+            x,
+            k,
+            r,
+            m2,
+            qm2,
+            count,
+            dim,
+            ny,
+            per,
+            run_len,
+        } = *sizes;
+        let orbitals = (m, nc, a);
+        let m1 = device.span(3 * q * q);
+        let (q_t, to_cartesian) = (device.span(x * k), device.span(k * x));
+        let walk =
+            derivative::Spans::new((&mut *device, &mut *pinned), dims, sigma, orbitals, (1, 1));
+        let run = [3 * m2, 3 * m2, 3 * qm2].map(|l| device.span(l));
+        let integrals = [m2, m2, qm2].map(|l| device.span(k * l));
+        let kept = [m2, qm2, ny].map(|l| device.span(k * l));
+        let zc = device.span(m2);
+        let products = device.span(queries.width * run_len);
+        let op = third_derivative::Spans::new(
+            (&mut *device, &mut *pinned),
+            dims,
+            (&sets.0, &sets.1),
+            orbitals,
+            r,
+        )?;
+        let lambda = device.span(per);
+        let block = BlockSpans::new(device, pinned, (count, r, dim), 1);
+        let stacks = [m2, qm2, ny, m2, m2, m2].map(|l| device.span(x * l));
+        let first = [m2, qm2, ny].map(|l| device.span(x * l));
+        let adjoint = [m2, qm2, ny, a * a].map(|l| device.span(l));
+        let (arrays, bars) = qd_adjoint::arrays_len(f, r);
+        let arrays = [arrays, bars].map(|l| device.span(l));
+        let roots = (0..r)
+            .map(|_| {
+                (
+                    [m2, m2, m2, count].map(|l| device.span(l)),
+                    [a * a, a.pow(4)].map(|l| device.span(l)),
+                )
+            })
+            .collect();
+        let line = device.span(queries.line);
+        let h_line = pinned.span(queries.h_line.max(1));
+        let work = device.span(queries.work);
+        let (info, h_info) = (device.span(1), pinned.span(1));
+        let ao = x * n * n;
+        let h_first = [3 * q * q, ao, ao, ao].map(|l| pinned.span(l));
+        Ok(Self {
+            m1,
+            q_t,
+            q: to_cartesian,
+            walk,
+            run,
+            integrals,
+            kept,
+            zc,
+            products,
+            op,
+            lambda,
+            block,
+            stacks,
+            first,
+            adjoint,
+            arrays,
+            roots,
+            line,
+            h_line,
+            work,
+            info,
+            h_info,
+            h_first,
+        })
+    }
+}
+
+impl Run<'_> {
+    /// The body's product's lines a chunk, the most whose body fits the
+    /// room, every line in one chunk where it can, and that body's host
+    /// ends.
+    ///
+    /// # Errors
+    /// `Unsupported` where not one line of the body fits the room;
+    /// [`qd_body::Spans::new`]'s.
+    fn lines(&self, sigma: &SigmaSpans) -> Result<(usize, (usize, usize, usize))> {
+        let (dims, n_atom, f, sets) = (self.dims, self.n_atom, self.f, self.sets);
+        let (weights, room, name) = (self.weights, self.room, self.name);
+        let x = 3 * n_atom;
+        let all = x * x;
+        let counts: Vec<usize> = (0..usize::BITS)
+            .map(|b| 1_usize << b)
+            .take_while(|&l| l < all)
+            .chain([all])
+            .collect();
+        let body = |lines: usize| {
+            qd_body::Spans::new(
+                (&mut Layout::new(), &mut Layout::new()),
+                (dims, n_atom),
+                (f, sigma, sets),
+                weights,
+                (lines, n_atom),
+            )
+        };
+        let lines = widest(&counts, (room, room), |l| {
+            body(l).map_or((usize::MAX, usize::MAX), |b| b.bytes())
+        })
+        .ok_or_else(|| {
+            Error::unsupported(format!(
+                "{name}: the body at one line passes [eri] mem_per_gpu, {room} B; raise it"
+            ))
+        })?;
+        Ok((lines, body(lines)?.host()))
     }
 }
 
