@@ -35,13 +35,14 @@ const CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usize;
 /// The kernel's name, which every refusal here names.
 const KERNEL: &str = "fb_three_center_gradient_class";
 
-/// Adds class `(la, lb, lp)`'s share of `Σ_mnP Γ_mnP d(mn|P)/dR` into `g`,
-/// `n_atom × 3` at `3 A + k`, on `stream`, for each of `n_dens` densities,
-/// `Γ`'s `d`-th slab into `g`'s: `cells` uploaded into the head of
-/// `cells_dev`, then one [`fb_three_center_gradient_class`] launch, whose
-/// several-density kernel forms each element's derivative sums once for
-/// every density. The upload's [`Pending`] comes back, holding `cells`
-/// until its wait.
+/// Adds the share of class `(la, lb, lp)` in `Σ_mnP Γ_mnP d(mn|P)/dR` into
+/// `g` on `stream`, for each of `n_dens` densities.
+///
+/// `g` is `n_atom × 3` at `3 A + k`, `Γ`'s `d`-th slab into `g`'s: `cells`
+/// uploaded into the head of `cells_dev`, then one
+/// [`fb_three_center_gradient_class`] launch, whose several-density kernel
+/// forms each element's derivative sums once for every density. The upload's
+/// [`Pending`] comes back, holding `cells` until its wait.
 ///
 /// - `records` is the class's records, field-major, field `k` of record
 ///   `r` at `k n_rec + r`, as [`mmd_records`](crate::mmd_records) writes
@@ -211,13 +212,14 @@ pub fn three_center_gradient_class<'s, H: HostSlice<i32>>(
     Ok(uploaded)
 }
 
-/// The per-lane stack, in bytes, of the kernel
+/// Returns the per-lane stack, in bytes, of the kernel that
 /// [`three_center_gradient_class`] launches for class `(la, lb, lp)` at
-/// `n_dens` densities on device `physical`: what a pass orders its launches
-/// by, largest first, read by [`fb_three_center_gradient_stack`], since the
-/// runtime grows the device's stack at each launch past the largest so far,
-/// at a cost that rises with the size (`docs/memory.md`, "Caps and
-/// margins").
+/// `n_dens` densities on device `physical`.
+///
+/// It is what a pass orders its launches by, largest first, read by
+/// [`fb_three_center_gradient_stack`], since the runtime grows the device's
+/// stack at each launch past the largest so far, at a cost that rises with
+/// the size (`docs/memory.md`, "Caps and margins").
 ///
 /// # Errors
 /// A class with no kernel, an `n_dens` the launcher refuses, or the runtime's failure, as

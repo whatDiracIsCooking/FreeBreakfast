@@ -19,17 +19,21 @@
 extern "C" {
 #endif
 
-/// The sub-cells one ssd2eri3 launch is cut toward, one warp a sub-cell: 3,125
-/// warps, the same ~100,000 threads as FB_THREE_CENTER_GRADIENT_CELL_TARGET.
+/// One ssd2eri3 launch is cut toward this many sub-cells, one warp a
+/// sub-cell: 3,125 warps, the same ~100,000 threads as
+/// FB_THREE_CENTER_GRADIENT_CELL_TARGET.
+///
 /// A caller cuts a launch's deep cells as that constant says
 /// (docs/gpu_layer.md, "Deep contractions"); the kernel adds, so a cell's
 /// sub-cells sum to it.
 #define FB_THREE_CENTER_HESSIAN_CELL_TARGET ((int32_t)3125)
 
-/// The densities one fb_three_center_hessian_class launch takes at most:
-/// the generated ssd2eri3_d6<la, lb, lP>, whose table hessian_launch.cu
-/// reads by that name (tools/emit/df_hessian_kernels.py's MAX_DENS, the
-/// gradient's).
+/// One fb_three_center_hessian_class launch takes at most this many
+/// densities.
+///
+/// The bound is that of the generated ssd2eri3_d6<la, lb, lP>, whose table
+/// hessian_launch.cu reads by that name (tools/emit/df_hessian_kernels.py's
+/// MAX_DENS, the gradient's).
 #define FB_THREE_CENTER_HESSIAN_MAX_DENSITIES ((int32_t)6)
 
 /// Adds class (cls->la, cls->lb, lp)'s share of

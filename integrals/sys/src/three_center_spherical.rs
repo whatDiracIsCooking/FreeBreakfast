@@ -32,8 +32,10 @@ const CELL_FIELDS: usize = FB_THREE_CENTER_PACKED_CELL_FIELDS as usize;
 /// The kernel's name, which every refusal here names.
 const KERNEL: &str = "fb_three_center_spherical_class";
 
-/// Class `(la, lb, lp)` of the fully spherical packed `(μν|Q)` into `eri3`
-/// on `stream`: `cells` uploaded into the head of `cells_dev`, then one
+/// Launches class `(la, lb, lp)` of the fully spherical packed `(μν|Q)` into
+/// `eri3` on `stream`.
+///
+/// `cells` uploaded into the head of `cells_dev`, then one
 /// [`fb_three_center_spherical_class`] launch. The upload's [`Pending`]
 /// comes back, holding `cells` until its wait.
 ///

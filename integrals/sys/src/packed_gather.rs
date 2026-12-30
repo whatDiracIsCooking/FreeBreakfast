@@ -83,10 +83,12 @@ impl sealed::Launch for f32 {
 }
 impl Gathered for f32 {}
 
-/// A gather's tables on the device, as [`gather_tables`] checked and
-/// uploaded them: the device slice is held here by value, so no one else
-/// writes it while [`packed_gather`] trusts it, and so is the stream the
-/// upload went on, the one every gather through it launches on.
+/// Holds the tables of a gather on the device, as [`gather_tables`] checked
+/// and uploaded them.
+///
+/// The device slice is held here by value, so no one else writes it while
+/// [`packed_gather`] trusts it, and so is the stream the upload went on, the
+/// one every gather through it launches on.
 ///
 /// Only [`gather_tables`] makes one, its fields private:
 ///
@@ -120,11 +122,13 @@ impl<D> GatherTables<'_, D> {
     }
 }
 
-/// The gather's tables: `tables`, each column's row `m` (`n_columns` of
-/// them), then its column `n` (as many), as the eri step's `pair_columns`
-/// writes them, checked inside an `n_ao × n_ao` matrix and uploaded into
-/// the head of `dev` on `stream`. The [`GatherTables`] keeps `dev` and
-/// `stream`; the upload's [`Pending`] holds `tables` until its wait.
+/// Checks the tables of a gather inside an `n_ao × n_ao` matrix and uploads
+/// them into the head of `dev` on `stream`.
+///
+/// `tables` holds each column's row `m` (`n_columns` of them), then its
+/// column `n` (as many), as the eri step's `pair_columns` writes them. The
+/// [`GatherTables`] keeps `dev` and `stream`; the upload's [`Pending`] holds
+/// `tables` until its wait.
 ///
 /// # Errors
 /// The upload's failure.
@@ -172,14 +176,16 @@ pub fn gather_tables<'s, H: HostSlice<i32>, D: DeviceSliceMut<i32>>(
     ))
 }
 
-/// Gathers the packed batch `packed`, `b` aux functions of `n_columns`
-/// each, pair-fastest (element `(c, q)` at `c + n_columns q`), into
-/// `slab`, `b` matrices of `n_ao × n_ao` (element `(m, n)` of function `q`
-/// at `n + n_ao (m + n_ao q)`), `n_ao` and `n_columns` the `tables`': one
-/// [`fb_packed_gather`] launch on the stream `tables` were uploaded on, or
-/// [`fb_packed_gather_f32`]'s for `f32` elements ([`Gathered`]).
-/// `(m, n)` and `(n, m)` are the same bits; with `b = 1` it unpacks one
-/// packed vector.
+/// Gathers the packed batch `packed` into the square matrices of `slab`, in
+/// one launch.
+///
+/// It gathers `b` aux functions of `n_columns` each, pair-fastest (element
+/// `(c, q)` at `c + n_columns q`), into `slab`, `b` matrices of `n_ao ×
+/// n_ao` (element `(m, n)` of function `q` at `n + n_ao (m + n_ao q)`),
+/// `n_ao` and `n_columns` the `tables`': one [`fb_packed_gather`] launch on
+/// the stream `tables` were uploaded on, or [`fb_packed_gather_f32`]'s for
+/// `f32` elements ([`Gathered`]). `(m, n)` and `(n, m)` are the same bits;
+/// with `b = 1` it unpacks one packed vector.
 ///
 /// **An element no column stands at is left as it was:** the slab is not
 /// zeroed first (a zero of the squares was 2.7% of a J/K call). A

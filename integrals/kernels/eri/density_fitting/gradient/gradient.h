@@ -22,13 +22,14 @@
 extern "C" {
 #endif
 
-/// The largest momentum of an orbital shell mu or nu the derivative kernels
-/// have a kernel for, g: the la and lb extents of the ssgeri3, ssxeri3 and
-/// ssd2eri3 tables tools/emit/df_gradient_kernels.py and
-/// tools/emit/df_hessian_kernels.py write, which gradient_launch.cu and
-/// hessian_launch.cu static_assert against it. The energy's
-/// FB_THREE_CENTER_MAX_MOMENTUM: every basis with an energy has a gradient
-/// and a Hessian.
+/// The largest momentum of an orbital shell mu or nu that the derivative
+/// kernels have a kernel for is g.
+///
+/// It is the la and lb extents of the ssgeri3, ssxeri3 and ssd2eri3 tables
+/// tools/emit/df_gradient_kernels.py and tools/emit/df_hessian_kernels.py
+/// write, which gradient_launch.cu and hessian_launch.cu static_assert
+/// against it. The energy's FB_THREE_CENTER_MAX_MOMENTUM: every basis with
+/// an energy has a gradient and a Hessian.
 #define FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM ((int32_t)4)
 
 /// The largest momentum of an auxiliary shell P the derivative kernels have a
@@ -36,26 +37,32 @@ extern "C" {
 /// FB_THREE_CENTER_AUX_MAX_MOMENTUM.
 #define FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM ((int32_t)8)
 
-/// The fields of one gradient cell (an AO shell pair crossed with an aux
-/// shell), each a segment of n_cell int32s, in this order: the pair's bra
-/// record range [ab_rec0, ab_rec1) among its class's records, the aux shell's
-/// record range [p_rec0, p_rec1), the bra shell's, the ket shell's and the
-/// aux shell's first spherical function (off_a and off_b among the n_ao,
-/// off_p among the n_aux), and the atoms of the bra, the ket and the aux
-/// shell.
+/// One gradient cell (an AO shell pair crossed with an aux shell) has this
+/// many fields, each a segment of n_cell int32s.
+///
+/// In order, they are the pair's bra record range [ab_rec0, ab_rec1) among
+/// its class's records, the aux shell's record range [p_rec0, p_rec1), the
+/// bra shell's, the ket shell's and the aux shell's first spherical function
+/// (off_a and off_b among the n_ao, off_p among the n_aux), and the atoms of
+/// the bra, the ket and the aux shell.
 #define FB_THREE_CENTER_GRADIENT_CELL_FIELDS ((int32_t)10)
 
-/// The sub-cells one ssgeri3 launch is cut toward, one thread a sub-cell: about
-/// the RTX 3080's 104,448 resident threads. A caller cuts a launch's deep cells
-/// into sub-cells of at most W = max(1, ceil(sum n_bra n_aux / T)) record
-/// products, the aux record range first, then the bra range
-/// (docs/gpu_layer.md, "Deep contractions"); the kernel adds, so a cell's
-/// sub-cells sum to it. The launch shape stays here, with the kernel.
+/// One ssgeri3 launch is cut toward this many sub-cells, one thread a
+/// sub-cell: about the RTX 3080's 104,448 resident threads.
+///
+/// A caller cuts a launch's deep cells into sub-cells of at most W = max(1,
+/// ceil(sum n_bra n_aux / T)) record products, the aux record range first,
+/// then the bra range (docs/gpu_layer.md, "Deep contractions"); the kernel
+/// adds, so a cell's sub-cells sum to it. The launch shape stays here, with
+/// the kernel.
 #define FB_THREE_CENTER_GRADIENT_CELL_TARGET ((int32_t)100000)
 
-/// The densities one fb_three_center_gradient_class launch takes at most:
-/// the generated ssgeri3_d6<la, lb, lP>, whose table gradient_launch.cu
-/// reads by that name (tools/emit/df_gradient_kernels.py's MAX_DENS).
+/// One fb_three_center_gradient_class launch takes at most this many
+/// densities.
+///
+/// The bound is that of the generated ssgeri3_d6<la, lb, lP>, whose table
+/// gradient_launch.cu reads by that name
+/// (tools/emit/df_gradient_kernels.py's MAX_DENS).
 #define FB_THREE_CENTER_GRADIENT_MAX_DENSITIES ((int32_t)6)
 
 /// Adds class (cls->la, cls->lb, lp)'s share of
@@ -105,17 +112,21 @@ fb_launch_status fb_three_center_gradient_class(wwr_stream stream,
                                                 int32_t n_aux, int32_t n_atom, int32_t n_dens,
                                                 const double *gamma, double *g);
 
-/// The fields of one derivative cell (an AO shell pair crossed with an aux
-/// shell), each a segment of n_cell int32s: a gradient cell's first seven,
-/// in its order (FB_THREE_CENTER_GRADIENT_CELL_FIELDS), with no atoms.
+/// One derivative cell (an AO shell pair crossed with an aux shell) has this
+/// many fields, each a segment of n_cell int32s.
+///
+/// They are a gradient cell's first seven, in its order
+/// (FB_THREE_CENTER_GRADIENT_CELL_FIELDS), with no atoms.
 #define FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS ((int32_t)7)
 
-/// The sub-cells one ssxeri3 launch is cut toward, one thread a sub-cell:
-/// about the RTX 3080's 104,448 resident threads. A caller cuts a launch's
-/// deep cells into sub-cells of at most W = max(1, ceil(sum n_bra n_aux / T))
-/// record products, the aux record range first, then the bra range
-/// (docs/gpu_layer.md, "Deep contractions"); the kernel adds, so a cell's
-/// sub-cells sum to it. The launch shape stays here, with the kernel.
+/// One ssxeri3 launch is cut toward this many sub-cells, one thread a
+/// sub-cell: about the RTX 3080's 104,448 resident threads.
+///
+/// A caller cuts a launch's deep cells into sub-cells of at most W = max(1,
+/// ceil(sum n_bra n_aux / T)) record products, the aux record range first,
+/// then the bra range (docs/gpu_layer.md, "Deep contractions"); the kernel
+/// adds, so a cell's sub-cells sum to it. The launch shape stays here, with
+/// the kernel.
 #define FB_THREE_CENTER_DERIVATIVE_CELL_TARGET ((int32_t)100000)
 
 /// Writes class (cls->la, cls->lb, lp)'s first-derivative three-center
