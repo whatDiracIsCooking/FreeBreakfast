@@ -45,7 +45,7 @@
 )]
 
 use fb_cc::ccsd::density::{DensityPhase, LadderSources, LadderTerm, Sources};
-use fb_cc::ccsd::hessian::density::Tangent;
+use fb_cc::ccsd::hessian::density::{AlongT, Tangent};
 use fb_cc::ccsd::relaxation::separable;
 use fb_cc::ccsd::{Pinned, Share};
 use fb_core::testing::fd::extrapolated;
@@ -298,16 +298,26 @@ fn run(
                     &mut tasks,
                 )?,
                 Err(t) => t.run_share(
-                    (k, gpus),
-                    held,
-                    &ring,
-                    staging,
-                    landing,
-                    store,
-                    (lad, lad_x),
-                    (&up[0], &up[1]),
-                    (&up[2], &up[3]),
-                    (&up[4], &up[5]),
+                    Share {
+                        k,
+                        n_gpus: gpus,
+                        gpu: held,
+                        ring: &ring,
+                    },
+                    Pinned { staging, landing },
+                    AlongT {
+                        from: Sources {
+                            store,
+                            lad,
+                            t1: part(&up[0], 0, up[0].len()),
+                            t2: part(&up[1], 0, up[1].len()),
+                            l1: part(&up[2], 0, up[2].len()),
+                            l2: part(&up[3], 0, up[3].len()),
+                        },
+                        lad_x,
+                        t1x: part(&up[4], 0, up[4].len()),
+                        t2x: part(&up[5], 0, up[5].len()),
+                    },
                     &mut scratch,
                     d,
                     &mut tasks,

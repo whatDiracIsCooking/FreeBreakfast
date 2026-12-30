@@ -40,7 +40,7 @@ use fb_core_gpu::turn_read;
 
 use crate::ccsd::density::{DensityPhase, LadderSources, LadderTerm, Sources};
 use crate::ccsd::dress::{Dressed, Ends, Undressed};
-use crate::ccsd::hessian::density::Tangent;
+use crate::ccsd::hessian::density::{AlongT, Tangent};
 use crate::ccsd::hessian::dress::{Direction, FirstOrderDress};
 use crate::ccsd::iteration::{Cut, home};
 use crate::ccsd::relaxation::separable;
@@ -516,16 +516,29 @@ impl Devices<'_, '_, '_, '_> {
             let (l2, l1) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
             let (t2x, t1x) = (part(&on.amps_x, 0, len2), part(&on.amps_x, len2, ov));
             let (staging, landing) = p.tangent.run_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
-                home(&mut on.h_stage)?,
-                home(&mut on.h_land)?,
-                store,
-                (lad, lad_x),
-                (&t1, &t2),
-                (&l1, &l2),
-                (&t1x, &t2x),
+                Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
+                Pinned {
+                    staging: home(&mut on.h_stage)?,
+                    landing: home(&mut on.h_land)?,
+                },
+                AlongT {
+                    from: Sources {
+                        store,
+                        lad,
+                        t1,
+                        t2,
+                        l1,
+                        l2,
+                    },
+                    lad_x,
+                    t1x,
+                    t2x,
+                },
                 &mut on.phases,
                 d,
                 &mut tasks,
