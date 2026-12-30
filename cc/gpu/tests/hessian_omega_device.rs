@@ -44,6 +44,7 @@
 mod common;
 
 use common::{fock_blocks, turn_blocks, whole};
+use fb_cc::ccsd::hessian::lambda::{Blocks, Doubles};
 use fb_cc::ccsd::hessian::omega;
 use fb_cc::ccsd::ladder::{LadderPhase, RightDoubles};
 use fb_cc::ccsd::residual::{Operands, ResidualPhase};
@@ -310,15 +311,36 @@ fn sigma(
         let staging = match run {
             Run::Xi => omega::run_share(
                 &phase,
-                (k, n),
-                gpu,
-                &ring,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring: &ring,
+                },
                 staging,
-                slabs,
-                (&d_t2, &d_u),
-                (&d_g, &oo, &ov, &vo),
-                (&d_gx, &oox, &ovx, &vox),
-                fock_x,
+                &omega::AlongIntegrals {
+                    vv: slabs,
+                    t: Doubles {
+                        t2: whole(&d_t2),
+                        u: whole(&d_u),
+                    },
+                    g: whole(&d_g),
+                    blocks: Blocks {
+                        oo: whole(&oo),
+                        ov: whole(&ov),
+                        vo: whole(&vo),
+                    },
+                    g_x: whole(&d_gx),
+                    blocks_x: Blocks {
+                        oo: whole(&oox),
+                        ov: whole(&ovx),
+                        vo: whole(&vox),
+                    },
+                    f_ov: whole(&d_fx_ov),
+                    f_vo: whole(&d_fx_vo),
+                    fp_oo: whole(&d_fpx_oo),
+                    fp_vv: whole(&d_fpx_vv),
+                },
                 &mut scratch,
                 &mut out,
             ),
