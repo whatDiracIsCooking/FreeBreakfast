@@ -213,50 +213,33 @@ pub(super) fn solve<'a: 'r, 'r, 'l>(
 
 /// The QD point every QD functional shares (`docs/nevpt2_gradient.md`,
 /// "The QD functional and its Lagrangian"): E\[W\]'s elements [`forward`]
-/// on the tenants `lagrange`, SC's or PC's at the floor `pc`, or with
-/// `uniform`'s functional the uniform perturber space's
-/// ([`super::uniform::forward`]), and H_eff's
+/// on the tenants `lagrange` at the reference `at`, SC's or PC's at the
+/// `walk`'s floor, or where the `walk` is the uniform perturber space's,
+/// over its functional `f` ([`super::uniform::forward`]), and H_eff's
 /// eigenpairs ([`heff`]), ascending, eigenvector k at `k n`; the step runs
 /// it once, and a state's [`solve`] and a coupling's `nac::numerator` each
 /// take it, so a run of both walks forward once.
 ///
 /// # Errors
 /// The walk's.
-#[expect(
-    clippy::type_complexity,
-    reason = "its callers are outside this file group"
-)]
-pub(in crate::steps::nevpt2) fn spectrum<'a: 'r, 'r, 'b, 'l>(
+pub(in crate::steps::nevpt2) fn spectrum<'a>(
     lagrange: &mut Tenants<'a>,
     held: &mut Held<'_>,
-    (integrals, (strings, (vectors, parity)), (weights, energies)): (
-        (
-            Part<'_, f64>,
-            impl Into<BRead<'r, 'b, PinnedScratch<'a, f64>>>,
-        ),
-        (
-            (&DeviceStringSet, &DeviceStringSet),
-            (Part<'_, f64>, Parity),
-        ),
-        (&[f64], &[f64]),
-    ),
-    (pc, counts, uniform): (Option<f64>, &Counts, Option<&Functional>),
-    (host_info, info, perturbers): (
-        &mut Option<PinnedScratch<'l, i32>>,
-        &mut DeviceScratch<'l, i32>,
-        &mut [f64],
-    ),
+    at: Reference<'_, '_, '_, 'a>,
+    mut walk: Walk<'_, '_>,
+    f: &Functional,
 ) -> Result<(Elements, Vec<f64>, Vec<f64>)> {
     let forward_scope = scope!(info, "qd forward");
-    let roots = (strings, (vectors, parity));
+    let ci = at.ci;
+    let roots = (ci.strings, (ci.vectors, ci.parity));
     let elements = qd_forward!(
         lagrange,
         held.gpu(GPU0),
-        integrals,
+        (at.h_mo, at.b),
         roots,
-        weights,
-        |gpu, built, blocks, host, scratch| match uniform {
-            Some(f) => super::uniform::forward(
+        at.weights,
+        |gpu, built, blocks, host, scratch| match walk.uniform {
+            true => super::uniform::forward(
                 Forward {
                     gpu,
                     built,
@@ -265,30 +248,19 @@ pub(in crate::steps::nevpt2) fn spectrum<'a: 'r, 'r, 'b, 'l>(
                     scratch,
                 },
                 f,
-                Ci {
-                    strings,
-                    vectors,
-                    parity,
-                },
-                Walk {
-                    pc,
-                    counts,
-                    uniform: true,
-                    host_info: &mut *host_info,
-                    info: &mut *info,
-                    perturbers: &mut *perturbers,
-                },
+                ci,
+                walk.reborrow(),
             ),
-            None => forward(
-                pc,
-                (gpu, counts, built, blocks),
+            false => forward(
+                walk.pc,
+                (gpu, walk.counts, built, blocks),
                 (host, scratch),
-                (&mut *host_info, &mut *info, &mut *perturbers),
+                (&mut *walk.host_info, &mut *walk.info, &mut *walk.perturbers),
             ),
         }
     )?;
     drop(forward_scope);
-    let (eigenvalues, eigenvectors) = heff(energies, &elements.totals);
+    let (eigenvalues, eigenvectors) = heff(at.energies, &elements.totals);
     Ok((elements, eigenvalues, eigenvectors))
 }
 

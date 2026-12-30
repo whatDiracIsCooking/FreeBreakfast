@@ -11,6 +11,7 @@ use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 use super::super::dynamic::Weighted;
 use super::super::edge::Edge;
 use super::super::keep::keep;
+use super::super::qd::roles::Walk;
 use super::super::walks::Elements;
 use super::super::{Nevpt2ResponseOutput, nac, qd, start};
 use super::{Carved, Given, Here, QdSpans};
@@ -63,17 +64,16 @@ pub(super) fn point<'p, 'l>(
     let edge = spans.edge.map(|s| s.carve(scratch));
     let floor = g.pc.then(|| crate::HessianTable::floor(&shared.config));
     // The QD point once, the states' and the coupling's.
-    let spectrum = qd::spectrum(
-        &mut carved.lagrange,
-        held,
-        ((here.h_mo, b), here.roots, (g.weights, g.energies)),
-        (floor, &g.f.counts, g.uniform.then_some(g.f)),
-        (
-            &mut carved.host_info,
-            &mut carved.info,
-            &mut carved.perturbers[..],
-        ),
-    )?;
+    let walk = Walk {
+        pc: floor,
+        counts: &g.f.counts,
+        uniform: g.uniform,
+        host_info: &mut carved.host_info,
+        info: &mut carved.info,
+        perturbers: &mut carved.perturbers[..],
+    };
+    let at = here.reference(g, b.into());
+    let spectrum = qd::spectrum(&mut carved.lagrange, held, at, walk, g.f)?;
     carved.lagrange.hold_forward(); // h, B and the roots stay put until `roots.keep`
     // `start = "input"`: the last step's columns here, its ρ H̃'s.
     let vectors_here = (g.c, g.vectors, g.weights);
