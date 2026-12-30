@@ -238,7 +238,8 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
     record.energies = (casscf.energy(), lagrangian.correlation_energy(0));
     let (max_zc, gap) = lagrangian.inactive(0);
     record.multipliers = (max_zc, gap, lagrangian.residual(0).0);
-    record.max_lambda = max_column(cp.lambda(), shared.dims.n_atom);
+    let (o, c, t) = cp.lambda();
+    record.max_lambda = max_column(o, c, t, shared.dims.n_atom);
     record.report = nevpt2.report();
     let beta = shared.options::<CasscfStep>().dynamic_weights_beta;
     let dynamic = beta.map(|b| (b, casscf.weights()));
@@ -297,7 +298,7 @@ fn qd_record(
 /// The largest of the first `3 n_atom` CP columns' norms, each column
 /// its λ_o, λ_c and Θ rows; the stacks' columns past them are the
 /// field's (`stack_columns`).
-fn max_column((o, c, t): (&[f64], &[f64], &[f64]), n_atom: usize) -> f64 {
+fn max_column(o: &[f64], c: &[f64], t: &[f64], n_atom: usize) -> f64 {
     let n = fb_mcscf::df_hessian::stack_columns(n_atom);
     let column = |v: &'_ [f64], j: usize| {
         let len = v.len() / n;
