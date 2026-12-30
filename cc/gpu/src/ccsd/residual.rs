@@ -109,6 +109,16 @@ pub struct ResidualPhase {
 /// blocks and its target's, as [`contract`] takes them.
 pub(super) type Spec = (&'static str, Block, Block, Block);
 
+/// A run of consecutive orbitals: a task's block of active occupied ones, or
+/// a virtual block of `B̃_vv`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Orbitals {
+    /// Its first orbital.
+    pub(crate) first: usize,
+    /// How many it holds.
+    pub(crate) count: usize,
+}
+
 impl ResidualPhase {
     /// The device bytes a phase of blocks of `width` occupied orbitals
     /// and `vir_width` virtual rows of `B̃_vv` takes, its
@@ -266,7 +276,8 @@ impl ResidualPhase {
             self.vir_width,
         );
         let product = |xs: &[usize]| xs.iter().fold(1usize, |n, &x| n.saturating_mul(x));
-        let specs = self.task_specs((0, w), (0, self.vir_block()));
+        let block = |count| Orbitals { first: 0, count };
+        let specs = self.task_specs(block(w), block(self.vir_block()));
         [
             product(&[w, v, q]),
             product(&[w, o, o, v]),
@@ -318,9 +329,12 @@ impl ResidualPhase {
     /// a deal goes by, and its block's first orbital and width: one walk
     /// for [`run_share`](ResidualPhase::run_share) and
     /// [`gather`](ResidualPhase::gather).
-    fn tasks(&self) -> impl Iterator<Item = (usize, (usize, usize))> {
+    fn tasks(&self) -> impl Iterator<Item = (usize, Orbitals)> {
         chunk_ranges(0..self.n_act, self.width)
-            .map(|block| (block.start, block.len()))
+            .map(|block| Orbitals {
+                first: block.start,
+                count: block.len(),
+            })
             .enumerate()
     }
 
@@ -328,7 +342,13 @@ impl ResidualPhase {
     /// over the virtual block A `(a0, na)` of `B̃_vv`, in the order
     /// [`run_share`](ResidualPhase::run_share) runs them. Each block's
     /// slice is named beside it.
-    fn task_specs(&self, (i0, ni): (usize, usize), (a0, na): (usize, usize)) -> [Spec; 19] {
+    fn task_specs(&self, occupied: Orbitals, virtuals: Orbitals) -> [Spec; 19] {
+        let (i0, ni, a0, na) = (
+            occupied.first,
+            occupied.count,
+            virtuals.first,
+            virtuals.count,
+        );
         let (q, o, v) = (self.n_aux, self.n_act, self.n_vir);
         let t4 = [o, o, v, v];
         let whole = Block::whole;

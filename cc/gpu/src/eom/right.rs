@@ -28,7 +28,11 @@ use fb_recipes::einsum::{Block, contract, permute};
 use crate::ccsd::Vv;
 #[cfg(doc)]
 use crate::ccsd::residual::ResidualPhase;
-use crate::ccsd::residual::scratch;
+use crate::ccsd::residual::{Orbitals, scratch};
+
+mod task;
+
+use task::{Operands, Slots};
 
 /// Holds the cut of the right phase of an EOM-CCSD right sigma on one GPU.
 ///
@@ -291,8 +295,9 @@ impl RightPhase {
             product(&[w, o, v, v]),
         );
         let vv = product(&[nv, v, q]);
-        let block = self.block_specs((0, w), (0, self.vir_block()));
-        let cs = scratch(&self.task_specs((0, w)))
+        let first = |count| Orbitals { first: 0, count };
+        let block = self.block_specs(first(w), first(self.vir_block()));
+        let cs = scratch(&self.task_specs(first(w)))
             .max(scratch(&block))
             .max(scratch(&self.phi_specs()));
         [
@@ -344,9 +349,12 @@ impl RightPhase {
 
     /// The tasks, I ascending, each with its index in that order, the one
     /// a deal goes by, and its block's first orbital and width.
-    fn tasks(&self) -> impl Iterator<Item = (usize, (usize, usize))> {
+    fn tasks(&self) -> impl Iterator<Item = (usize, Orbitals)> {
         chunk_ranges(0..self.n_act, self.width)
-            .map(|block| (block.start, block.len()))
+            .map(|block| Orbitals {
+                first: block.start,
+                count: block.len(),
+            })
             .enumerate()
     }
 
@@ -354,7 +362,8 @@ impl RightPhase {
     /// a virtual block, in the order [`run_share`](RightPhase::run_share)
     /// runs them; a name ending `t` is its predecessor with R2's virtual
     /// pair exchanged, the second half of a `u(R)` term.
-    fn task_specs(&self, (i0, ni): (usize, usize)) -> [Spec; 23] {
+    fn task_specs(&self, occupied: Orbitals) -> [Spec; 23] {
+        let (i0, ni) = (occupied.first, occupied.count);
         let (q, o, v) = (self.n_aux, self.n_act, self.n_vir);
         let t4 = [o, o, v, v];
         let whole = Block::whole;
@@ -416,7 +425,13 @@ impl RightPhase {
 
     /// The task's contractions over the virtual block A `(a0, na)` of a
     /// virtual slab as the scratch holds it: A1's and `(ki|ac)`'s.
-    fn block_specs(&self, (i0, ni): (usize, usize), (a0, na): (usize, usize)) -> [Spec; 2] {
+    fn block_specs(&self, occupied: Orbitals, virtuals: Orbitals) -> [Spec; 2] {
+        let (i0, ni, a0, na) = (
+            occupied.first,
+            occupied.count,
+            virtuals.first,
+            virtuals.count,
+        );
         let (q, o, v) = (self.n_aux, self.n_act, self.n_vir);
         let vv_a = if self.resident() {
             Block::of(&[v, v, q], &[a0, 0, 0], &[na, v, q])
@@ -574,10 +589,6 @@ impl RightPhase {
         clippy::too_many_arguments,
         reason = "the phase's operands and buffers"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "every term of the page, each in its two families"
-    )]
     pub(crate) fn run<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         (share, gpu, ring): ((usize, usize), &GpuResources, &ForkStream),
@@ -601,52 +612,63 @@ impl RightPhase {
         scratch: &mut impl DeviceSliceMut<f64>,
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
-        let (q, o, v) = (self.n_aux, self.n_act, self.n_vir);
+        let (v, run) = (self.n_vir, self.n_vir * self.n_aux);
         let (k, n_gpus) = share;
-        let (t2, u) = amplitudes;
-        let (g, oo, ov, vo) = integrals;
-        let (oo_x, vo_x) = first_order;
-        let (fx_ov, fx_vo, fpx_oo, fpx_vv) = fock_x;
         let (sigma, tangent) = match along {
             Along::R2 { r2, fock } => (Some((r2, fock)), None),
             Along::Ov { ov_x, g_x } => (None, Some((ov_x, g_x))),
         };
+        let at = Operands {
+            t2: part(amplitudes.0, 0, amplitudes.0.len()),
+            u: part(amplitudes.1, 0, amplitudes.1.len()),
+            g: part(integrals.0, 0, integrals.0.len()),
+            oo: part(integrals.1, 0, integrals.1.len()),
+            ov: part(integrals.2, 0, integrals.2.len()),
+            vo: part(integrals.3, 0, integrals.3.len()),
+            oo_x: part(first_order.0, 0, first_order.0.len()),
+            vo_x: part(first_order.1, 0, first_order.1.len()),
+            fx_ov: part(fock_x.0, 0, fock_x.0.len()),
+            fx_vo: part(fock_x.1, 0, fock_x.1.len()),
+            fpx_oo: part(fock_x.2, 0, fock_x.2.len()),
+            fpx_vv: part(fock_x.3, 0, fock_x.3.len()),
+            along,
+            sigma,
+            tangent,
+        };
         let [lz, _, lt, lw, _, lx, _, _, _, lvv, _, _] = self.parts();
-        let (mut z, mut rest) = split_at_mut(scratch, lz);
-        let (mut zr, mut rest) = split_at_mut(&mut rest, lz);
-        let (mut tk, mut rest) = split_at_mut(&mut rest, lt);
-        let (mut wk, mut rest) = split_at_mut(&mut rest, lw);
-        let (mut wkx, mut rest) = split_at_mut(&mut rest, lw);
-        let (mut x, mut rest) = split_at_mut(&mut rest, lx);
-        let (mut xx, mut rest) = split_at_mut(&mut rest, lx);
-        let (mut y, mut rest) = split_at_mut(&mut rest, lx);
-        let (mut yx, mut rest) = split_at_mut(&mut rest, lx);
+        let (z, mut rest) = split_at_mut(scratch, lz);
+        let (zr, mut rest) = split_at_mut(&mut rest, lz);
+        let (tk, mut rest) = split_at_mut(&mut rest, lt);
+        let (wk, mut rest) = split_at_mut(&mut rest, lw);
+        let (wkx, mut rest) = split_at_mut(&mut rest, lw);
+        let (x, mut rest) = split_at_mut(&mut rest, lx);
+        let (xx, mut rest) = split_at_mut(&mut rest, lx);
+        let (y, mut rest) = split_at_mut(&mut rest, lx);
+        let (yx, mut rest) = split_at_mut(&mut rest, lx);
         let (mut vv_d, mut rest) = split_at_mut(&mut rest, lvv);
-        let (mut vvx_d, mut cs) = split_at_mut(&mut rest, lvv);
-        let (mut s, mut r1) = split_at_mut(out, self.amplitudes());
-        // One contraction of the page's: α, its spec, its operands, β, its target.
-        macro_rules! c {
-            ($alpha:expr, $spec:expr, $a:expr, $b:expr, $beta:expr, $out:expr) => {
-                contract(
-                    gpu,
-                    $alpha,
-                    $spec.0,
-                    ($a, &$spec.1),
-                    ($b, &$spec.2),
-                    $beta,
-                    ($out, &$spec.3),
-                    &mut cs,
-                )?
-            };
-        }
-        let run = v * q;
+        let (mut vvx_d, cs) = split_at_mut(&mut rest, lvv);
+        let (s, r1) = split_at_mut(out, self.amplitudes());
+        let mut slots = Slots {
+            z,
+            zr,
+            tk,
+            wk,
+            wkx,
+            x,
+            xx,
+            y,
+            yx,
+            cs,
+            s,
+            r1,
+        };
         let (hosts, nv) = match vv {
             [Vv::Host(vv), Vv::Host(vvx)] => ([vv, vvx], self.vir_width),
             _ => ([&[][..], &[][..]], v),
         };
         let mut staging = Ring::Home(staging);
         let mut first = true;
-        for (_, (i0, ni)) in self.tasks().filter(|&(p, _)| p % n_gpus == k) {
+        for (_, block) in self.tasks().filter(|&(p, _)| p % n_gpus == k) {
             if self.vir_width == v && first {
                 let dst = &mut part_mut(&mut vv_d, 0, run * v);
                 staging = Ring::upload(gpu.stream(), ring, staging.fill(hosts[0])?, dst, true)?;
@@ -654,59 +676,8 @@ impl RightPhase {
                 staging = Ring::upload(gpu.stream(), ring, staging.fill(hosts[1])?, dst, true)?;
             }
             first = false;
-            let [
-                c1,
-                c1t,
-                tki,
-                b1,
-                b1t,
-                zi,
-                zit,
-                xi,
-                yai,
-                y1,
-                y1t,
-                y2,
-                y2t,
-                sai,
-                w1,
-                w2,
-                b2,
-                c2a,
-                c2b,
-                d2,
-                d2t,
-                e2a,
-                e2b,
-            ] = self.task_specs((i0, ni));
-
-            // The singles: D1ˣ, C1ˣ, B1ˣ, Z and Zᴿ (or Zˣ), then A1ˣ beside
-            // (ki|ac)~ and (ki|ac)ˣ by virtual block.
-            let d1 = Block::of(&[v, o], &[0, i0], &[v, ni]).permuted(&[1, 0]);
-            permute(gpu, 1.0, (fx_vo, &d1), 0.0, (&mut r1, &c1.3))?;
-            if let Some((r2, [f_ov, ..])) = sigma {
-                c!(2.0, c1, &r2, &f_ov, 1.0, &mut r1);
-                c!(-1.0, c1t, &r2, &f_ov, 1.0, &mut r1);
-            }
-            c!(1.0, c1, u, fx_ov, 1.0, &mut r1);
-            if let Some((r2, _)) = sigma {
-                c!(1.0, tki, ov, oo, 0.0, &mut tk);
-                c!(-2.0, b1, &tk, &r2, 1.0, &mut r1);
-                c!(1.0, b1t, &tk, &r2, 1.0, &mut r1);
-            }
-            c!(1.0, tki, ov, oo_x, 0.0, &mut tk);
-            if let Some((ov_x, _)) = tangent {
-                c!(1.0, tki, &ov_x, oo, 1.0, &mut tk);
-            }
-            c!(-1.0, b1, &tk, u, 1.0, &mut r1);
-            c!(1.0, zi, u, ov, 0.0, &mut z);
-            match along {
-                Along::R2 { r2, .. } => {
-                    c!(2.0, zi, &r2, ov, 0.0, &mut zr);
-                    c!(-1.0, zit, &r2, ov, 1.0, &mut zr);
-                }
-                Along::Ov { ov_x, .. } => c!(1.0, zi, u, &ov_x, 0.0, &mut zr),
-            }
+            let specs = self.task_specs(block);
+            self.singles(gpu, block, &specs, &at, &mut slots)?;
             for a0 in (0..v).step_by(nv) {
                 let na = nv.min(v - a0);
                 if !self.resident() {
@@ -719,91 +690,20 @@ impl RightPhase {
                 }
                 // The rows block A's contractions read: the caller's in
                 // place, else the scratch's.
-                let (rows, rows_x) = match vv {
-                    [Vv::Device(held), Vv::Device(held_x)] => (held, held_x),
-                    _ => (part(&vv_d, 0, lvv), part(&vvx_d, 0, lvv)),
+                let rows = match vv {
+                    [Vv::Device(held), Vv::Device(held_x)] => [held, held_x],
+                    _ => [part(&vv_d, 0, lvv), part(&vvx_d, 0, lvv)],
                 };
-                let [a1, kiac] = self.block_specs((i0, ni), (a0, na));
-                c!(1.0, a1, &rows_x, &z, 1.0, &mut r1);
-                c!(1.0, a1, &rows, &zr, 1.0, &mut r1);
-                if sigma.is_some() {
-                    c!(1.0, kiac, &rows, oo, 0.0, &mut x);
-                }
-                c!(1.0, kiac, &rows_x, oo, 0.0, &mut xx);
-                c!(1.0, kiac, &rows, oo_x, 1.0, &mut xx);
+                let virtuals = Orbitals {
+                    first: a0,
+                    count: na,
+                };
+                let block_specs = self.block_specs(block, virtuals);
+                self.virtual_block(gpu, rows, &block_specs, &at, &mut slots)?;
             }
-
-            // Y = 2 (ai|kc)~ − (ki|ac)~ + ½ Σ_ld u_il^ad L_ldkc and
-            // X = (ki|ac)~ − ½ Σ_ld t_li^ad (kd|lc), which only R2's terms
-            // read, then their first-order pairs, for i in I.
-            let whole_xy = Block::whole(&[ni, o, v, v]);
-            if sigma.is_some() {
-                permute(gpu, -1.0, (&x, &whole_xy), 0.0, (&mut y, &whole_xy))?;
-            }
-            permute(gpu, -1.0, (&xx, &whole_xy), 0.0, (&mut yx, &whole_xy))?;
-            if let Some((r2, _)) = sigma {
-                c!(-0.5, xi, t2, g, 1.0, &mut x);
-                c!(-0.5, xi, &r2, g, 1.0, &mut xx);
-                c!(2.0, yai, vo, ov, 1.0, &mut y);
-            }
-            c!(2.0, yai, vo_x, ov, 1.0, &mut yx);
-            if let Some((r2, _)) = sigma {
-                c!(1.0, y1, u, g, 1.0, &mut y);
-                c!(-0.5, y2, u, g, 1.0, &mut y);
-                c!(2.0, y1, &r2, g, 1.0, &mut yx);
-                c!(-1.0, y1t, &r2, g, 1.0, &mut yx);
-                c!(-1.0, y2, &r2, g, 1.0, &mut yx);
-                c!(0.5, y2t, &r2, g, 1.0, &mut yx);
-            }
-            if let Some((ov_x, g_x)) = tangent {
-                c!(-0.5, xi, t2, &g_x, 1.0, &mut xx);
-                c!(2.0, yai, vo, &ov_x, 1.0, &mut yx);
-                c!(1.0, y1, u, &g_x, 1.0, &mut yx);
-                c!(-0.5, y2, u, &g_x, 1.0, &mut yx);
-            }
-
-            // W = (ki|lj)~ + Σ_cd t_ij^cd (kc|ld), which only R2's terms
-            // read, and Wˣ.
-            if sigma.is_some() {
-                c!(1.0, w1, oo, oo, 0.0, &mut wk);
-                c!(1.0, w2, g, t2, 1.0, &mut wk);
-            }
-            c!(1.0, w1, oo_x, oo, 0.0, &mut wkx);
-            c!(1.0, w1, oo, oo_x, 1.0, &mut wkx);
-            match along {
-                Along::R2 { r2, .. } => c!(1.0, w2, g, &r2, 1.0, &mut wkx),
-                Along::Ov { g_x, .. } => c!(1.0, w2, &g_x, t2, 1.0, &mut wkx),
-            }
-
-            // Ŝˣ rows I: ½ (ai|bj)ˣ, ½ B2ˣ, C2ˣ, D2ˣ, E2ˣ, R2's terms beside
-            // their partners'.
-            c!(0.5, sai, vo_x, vo, 0.0, &mut s);
-            c!(0.5, sai, vo, vo_x, 1.0, &mut s);
-            if let Some((r2, _)) = sigma {
-                c!(0.5, b2, &wk, &r2, 1.0, &mut s);
-            }
-            c!(0.5, b2, &wkx, t2, 1.0, &mut s);
-            if let Some((r2, _)) = sigma {
-                c!(-0.5, c2a, &x, &r2, 1.0, &mut s);
-            }
-            c!(-0.5, c2a, &xx, t2, 1.0, &mut s);
-            if let Some((r2, _)) = sigma {
-                c!(-1.0, c2b, &x, &r2, 1.0, &mut s);
-            }
-            c!(-1.0, c2b, &xx, t2, 1.0, &mut s);
-            if let Some((r2, _)) = sigma {
-                c!(1.0, d2, &y, &r2, 1.0, &mut s);
-                c!(-0.5, d2t, &y, &r2, 1.0, &mut s);
-            }
-            c!(0.5, d2, &yx, u, 1.0, &mut s);
-            if let Some((r2, [_, _, fp_vv])) = sigma {
-                c!(1.0, e2a, &r2, &fp_vv, 1.0, &mut s);
-            }
-            c!(1.0, e2a, t2, fpx_vv, 1.0, &mut s);
-            if let Some((r2, [_, fp_oo, _])) = sigma {
-                c!(-1.0, e2b, &r2, &fp_oo, 1.0, &mut s);
-            }
-            c!(-1.0, e2b, t2, fpx_oo, 1.0, &mut s);
+            self.x_and_y(gpu, block.count, &specs, &at, &mut slots)?;
+            self.w(gpu, &specs, &at, &mut slots)?;
+            self.doubles(gpu, &specs, &at, &mut slots)?;
         }
         staging.home()
     }
@@ -822,7 +722,8 @@ impl RightPhase {
         let (o, v) = (self.n_act, self.n_vir);
         let (row2, row1) = (o * v * v, v);
         let base = self.amplitudes();
-        for (p, (i0, ni)) in self.tasks() {
+        for (p, block) in self.tasks() {
+            let (i0, ni) = (block.first, block.count);
             let from = shares[p % shares.len()].as_ref();
             for (at, len) in [(row2 * i0, row2 * ni), (base + row1 * i0, row1 * ni)] {
                 out[at..at + len].copy_from_slice(&from[at..at + len]);
@@ -854,7 +755,8 @@ impl RightPhase {
         let (o, v) = (self.n_act, self.n_vir);
         let (row2, row1) = (o * v * v, v);
         let base = self.amplitudes();
-        for (p, (i0, ni)) in self.tasks() {
+        for (p, block) in self.tasks() {
+            let (i0, ni) = (block.first, block.count);
             if p % n == 0 {
                 continue;
             }
