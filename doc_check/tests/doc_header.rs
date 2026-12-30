@@ -31,7 +31,7 @@ ci/gpu/tests/rdm3_device.rs 61
 core/gpu/src/device.rs 61
 core/gpu/src/flow.rs 120
 core/host/src/log.rs 74
-doc_check/src/lib.rs 100
+doc_check/src/lib.rs 104
 doc_check/tests/contracts.rs 80
 doc_check/tests/source_rules.rs 62
 integrals/gpu/src/df_eri/mod.rs 138
