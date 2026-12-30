@@ -11,24 +11,24 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::turn_read;
 
-use super::{Rotations, Shape};
+use super::{Column, Shape};
 use crate::exy::occupied_rdms;
-use crate::orbital_pairs::Pairs;
 use crate::{OP_N, OP_T, as_i32, as_i64};
 
-/// A column's CI and Θ covector into `out` past its `count` pairs: `g_d`
-/// as it stands, then `X − Xᵀ` of `x_theta` at each of the `rotations`
-/// pairs `slots` makes parameters at the weights, in (r, s) order.
+/// A column's CI and Θ covector into `out` past its pairs: `g_d` as it
+/// stands, then `X − Xᵀ` of `x_theta` at each of the pairs `column`'s slots
+/// make parameters at the weights, in (r, s) order.
 pub(super) fn ci_covector<'h>(
     gpu: &GpuResources,
-    s: &Shape,
-    (slots, weights): (Rotations, &[f64]),
-    (g_d, x_theta): (&DeviceScratch<'_, f64>, &DeviceScratch<'_, f64>),
-    (count, rotations): (usize, usize),
+    column: &Column<'_>,
+    g_d: &DeviceScratch<'_, f64>,
+    x_theta: &DeviceScratch<'_, f64>,
     mut io: PinnedScratch<'h, f64>,
     out: &mut PartMut<'_, f64>,
 ) -> Result<PinnedScratch<'h, f64>> {
-    let (l, r) = (s.l, s.r);
+    let (l, r) = (column.shape.l, column.shape.r);
+    let (slots, weights) = (column.slots, column.weights);
+    let (count, rotations) = (column.pairs.count(), column.rotations);
     gpu.stream()
         .copy_device(&mut part_mut(&mut *out, count, l * r), g_d)?;
     if rotations > 0 {
@@ -65,6 +65,19 @@ pub(super) fn add(
 ) -> Status {
     let n = as_i32(y.len())?;
     gpu.gemm(OP_N, OP_N, n, 1, 1, alpha, x, n, one, 1, 1.0, y, n)
+}
+
+/// `c = α a b + β c` over `n × n` matrices.
+pub(super) fn mm(
+    gpu: &GpuResources,
+    n: i32,
+    alpha: f64,
+    a: &DeviceScratch<'_, f64>,
+    b: &DeviceScratch<'_, f64>,
+    beta: f64,
+    c: &mut DeviceScratch<'_, f64>,
+) -> Status {
+    gpu.gemm(OP_N, OP_N, n, n, n, alpha, a, n, b, n, beta, c, n)
 }
 
 /// The occupied block of the `m × m` column-major `from` into `to`,
@@ -197,17 +210,32 @@ pub(super) fn h_add(
     gpu.gemm(OP_N, OP_N, mi, oi, oi, 2.0, h, mi, d, oi, 1.0, out, mi)
 }
 
+/// A generator A's CI parts: d off every root and Θ, `R²`.
+#[derive(Clone, Copy)]
+pub(super) struct Generator<'a, 't> {
+    pub(super) d: &'a DeviceScratch<'t, f64>,
+    pub(super) theta: &'a DeviceScratch<'t, f64>,
+}
+
+/// The two `R²` products a rotation goes through, `Cᵀ V` and `dᵀ V`.
+pub(super) struct Squares<'a, 't> {
+    pub(super) ctv: &'a mut DeviceScratch<'t, f64>,
+    pub(super) dtv: &'a mut DeviceScratch<'t, f64>,
+}
+
 /// `out = A V` for the R columns `v`, `A = Σ_r (d_r c_rᵀ − c_r d_rᵀ) +
 /// Σ c_s Θ_sr c_rᵀ`: `d (Cᵀ V) + C (Θ Cᵀ V − dᵀ V)`.
 pub(super) fn rotate(
     gpu: &GpuResources,
     s: &Shape,
     roots: &impl DeviceSlice<f64>,
-    (d, theta): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    generator: Generator<'_, '_>,
     v: &impl DeviceSlice<f64>,
-    (ctv, dtv): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    squares: &mut Squares<'_, '_>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let (d, theta) = (generator.d, generator.theta);
+    let (ctv, dtv) = (&mut *squares.ctv, &mut *squares.dtv);
     let (li, ri) = (as_i32(s.l)?, as_i32(s.r)?);
     gpu.gemm(OP_T, OP_N, ri, ri, li, 1.0, roots, li, v, li, 0.0, ctv, ri)?;
     gpu.gemm(OP_T, OP_N, ri, ri, li, 1.0, d, li, v, li, 0.0, dtv, ri)?;
@@ -220,31 +248,43 @@ pub(super) fn rotate(
     )
 }
 
+/// Where a column's parameters go: κ (`n_mo²`), d off every root, Θ (`R²`)
+/// and A c.
+pub(super) struct Unpacked<'a, 't> {
+    pub(super) kappa: &'a mut DeviceScratch<'t, f64>,
+    pub(super) d: &'a mut DeviceScratch<'t, f64>,
+    pub(super) theta: &'a mut DeviceScratch<'t, f64>,
+    pub(super) rotated: &'a mut DeviceScratch<'t, f64>,
+}
+
+/// The `R²` scratch an unpack takes: d's overlaps with the roots, and a
+/// rotation's two products.
+pub(super) struct Overlaps<'a, 't> {
+    pub(super) ov: &'a mut DeviceScratch<'t, f64>,
+    pub(super) ctv: &'a mut DeviceScratch<'t, f64>,
+    pub(super) dtv: &'a mut DeviceScratch<'t, f64>,
+}
+
 /// A column's parameters: κ (`n_mo²`), d off every root, Θ (`R²`, Θ_sr at
 /// `s + R r`, the rotating pairs' alone) and A c.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the column, its four parts and the scratch"
-)]
 pub(super) fn unpack<'h>(
     gpu: &GpuResources,
-    s: &Shape,
-    (pairs, slots, weights): (&Pairs, Rotations, &[f64]),
+    column: &Column<'_>,
     roots: &DeviceScratch<'_, f64>,
     v: &Part<'_, f64>,
-    (kappa, d, theta, rotated): (
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-    ),
-    (ov, ctv, dtv): (
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-    ),
+    into: Unpacked<'_, '_>,
+    scratch: Overlaps<'_, '_>,
     mut io: PinnedScratch<'h, f64>,
 ) -> Result<PinnedScratch<'h, f64>> {
+    let (s, pairs) = (&column.shape, &column.pairs);
+    let (slots, weights) = (column.slots, column.weights);
+    let Unpacked {
+        kappa,
+        d,
+        theta,
+        rotated,
+    } = into;
+    let Overlaps { ov, ctv, dtv } = scratch;
     let (l, r, count) = (s.l, s.r, pairs.count());
     let (li, ri) = (as_i32(l)?, as_i32(r)?);
     pairs.unpack(gpu, &part(v, 0, count), kappa)?;
@@ -277,16 +317,47 @@ pub(super) fn unpack<'h>(
         io.copy_within(square..square + r * r, 0);
         io = turn_read!(gpu.stream().upload(theta, io)?)?;
     }
+    let generator = Generator {
+        d: &*d,
+        theta: &*theta,
+    };
     rotate(
         gpu,
         s,
         roots,
-        (&*d, &*theta),
+        generator,
         roots,
-        (&mut *ctv, &mut *dtv),
+        &mut Squares { ctv, dtv },
         rotated,
     )?;
     Ok(io)
+}
+
+/// The average a density is taken over: the CI's sets, the shape and the
+/// roots' weights.
+#[derive(Clone, Copy)]
+pub(super) struct Average<'a> {
+    pub(super) sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    pub(super) shape: Shape,
+    pub(super) weights: &'a [f64],
+}
+
+/// The scratch a density takes: on the device a root's active RDMs, their
+/// scratch and the vectors' `R²` overlaps; on the host the accumulated
+/// active RDMs and the raw occupied Γ.
+pub(super) struct RdmScratch<'a, 't> {
+    pub(super) g1: &'a mut DeviceScratch<'t, f64>,
+    pub(super) g2: &'a mut DeviceScratch<'t, f64>,
+    pub(super) work: &'a mut DeviceScratch<'t, f64>,
+    pub(super) dots: &'a mut DeviceScratch<'t, f64>,
+    pub(super) acc: &'a mut [f64],
+    pub(super) raw: &'a mut [f64],
+}
+
+/// Where a density goes: the occupied D (`n_occ²`) and Γ (`n_occ⁴`).
+pub(super) struct Occupied<'a, 't> {
+    pub(super) d: &'a mut DeviceScratch<'t, f64>,
+    pub(super) gamma: &'a mut DeviceScratch<'t, f64>,
 }
 
 /// The occupied D (`n_occ²`) and 8-fold Γ (`n_occ⁴`) of
@@ -294,27 +365,19 @@ pub(super) fn unpack<'h>(
 /// pairs, core weighted by `scale Σ 2 w_r a_r·b_r`, up into `into`: each
 /// root's symmetric transition RDMs by [`rdm::trans_rdm12`], read back and
 /// summed on the host, then [`occupied_rdms`].
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the sets, the vectors and their weights, the device and host scratch and where it goes"
-)]
 pub(super) fn densities<'h>(
     gpu: &GpuResources,
-    sets: (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-    s: &Shape,
-    weights: &[f64],
+    average: &Average<'_>,
     vectors: &[(&DeviceScratch<'_, f64>, &DeviceScratch<'_, f64>)],
     scale: f64,
-    (g1, g2, work, dots): (
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-    ),
-    (acc, raw): (&mut [f64], &mut [f64]),
+    scratch: &mut RdmScratch<'_, '_>,
     mut io: PinnedScratch<'h, f64>,
-    (d, gamma): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    into: Occupied<'_, '_>,
 ) -> Result<PinnedScratch<'h, f64>> {
+    let (sets, s, weights) = (average.sets, &average.shape, average.weights);
+    let (g1, g2, work) = (&mut *scratch.g1, &mut *scratch.g2, &mut *scratch.work);
+    let (dots, acc, raw) = (&mut *scratch.dots, &mut *scratch.acc, &mut *scratch.raw);
+    let Occupied { d, gamma } = into;
     let (a, o, l, r) = (s.a, s.o(), s.l, s.r);
     let (li, ri) = (as_i32(l)?, as_i32(r)?);
     let (a2, a4) = (a * a, a.pow(4));
@@ -360,24 +423,27 @@ pub(super) fn densities<'h>(
     Ok(io)
 }
 
+/// The scratch a sigma's integrals are folded through: G on the device
+/// (`n_occ⁴`), and h_eff with (tu|vw) on the host.
+pub(super) struct Fold<'a, 't> {
+    pub(super) ints: &'a mut DeviceScratch<'t, f64>,
+    pub(super) ham: &'a mut [f64],
+}
+
 /// Set `sigma` to the active-space H over the occupied one-electron block
 /// `h_oo` (`n_occ²`) and the two-electron integrals `Σ_(P₁, P₂) Σ_Q P₁ P₂ᵀ`
 /// over the occupied pairs: G formed in `ints`, read back, and folded into
 /// E_core, h_eff and (tu|vw) on the host in `ham`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the integrals' two parts, the scratch on each side and the sigma"
-)]
 pub(super) fn set_hamiltonian<'h>(
     gpu: &GpuResources,
     s: &Shape,
     h_oo: &[f64],
     products: &[(&DeviceScratch<'_, f64>, &DeviceScratch<'_, f64>)],
-    ints: &mut DeviceScratch<'_, f64>,
-    ham: &mut [f64],
+    fold: &mut Fold<'_, '_>,
     mut io: PinnedScratch<'h, f64>,
     sigma: &mut Sigma<'_>,
 ) -> Result<PinnedScratch<'h, f64>> {
+    let (ints, ham) = (&mut *fold.ints, &mut *fold.ham);
     let (nc, a, o, q) = (s.nc, s.a, s.o(), s.q);
     let (ooi, qi) = (as_i32(o * o)?, as_i32(q)?);
     for (i, (p1, p2)) in products.iter().enumerate() {
@@ -415,6 +481,12 @@ pub(super) fn set_hamiltonian<'h>(
     Ok(turn_read!(pending)?)
 }
 
+/// Where a CI pullback goes: the roots' rows (`L R`) and X (`R²`).
+pub(super) struct Pulled<'a, 't> {
+    pub(super) g_d: &'a mut DeviceScratch<'t, f64>,
+    pub(super) x_theta: &'a mut DeviceScratch<'t, f64>,
+}
+
 /// The CI pullback of the pairs (M, V) of `M · A_a V`: into `g_d`,
 /// `Σ M (CᵀV)ᵀ − V (CᵀM)ᵀ` off every root, and into `x_theta`,
 /// `X = Σ (CᵀM)(CᵀV)ᵀ`, whose `X − Xᵀ` pairs with Θ.
@@ -423,9 +495,11 @@ pub(super) fn pull_ci(
     s: &Shape,
     roots: &DeviceScratch<'_, f64>,
     pulls: &[(&DeviceScratch<'_, f64>, &DeviceScratch<'_, f64>)],
-    (ctm, ctv): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
-    (g_d, x_theta): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    ctm: &mut DeviceScratch<'_, f64>,
+    ctv: &mut DeviceScratch<'_, f64>,
+    into: Pulled<'_, '_>,
 ) -> Status {
+    let Pulled { g_d, x_theta } = into;
     let (li, ri) = (as_i32(s.l)?, as_i32(s.r)?);
     for (i, (m, v)) in pulls.iter().enumerate() {
         let beta = if i == 0 { 0.0 } else { 1.0 };
