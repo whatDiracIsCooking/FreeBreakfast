@@ -24,7 +24,7 @@ use super::super::pc_lift::kept_refusal;
 use super::super::sc::EnergyInputs;
 use super::super::sc_adjoint::EnergyBars;
 use super::super::sc_hvp::{LINE, line_step, metric_step, moved, shift, shifted_lens};
-use super::frame::span_bar_second;
+use super::frame::{Bar, Frame, span_bar_second};
 use super::rows::{Multiplied, Rung, fill, w_of, walk_at};
 use super::span::{self, Leak};
 use crate::class::{Batch, Class, shares, sizes, tuples};
@@ -1075,9 +1075,18 @@ where
         gpu,
         class,
         host,
-        &tn.sp,
-        (&md2, vb, ub, part(&s1p, 0, dm)),
-        (e, theta, part(&k2p, 0, d2)),
+        &Frame {
+            sp: &tn.sp,
+            s_ddot: &md2,
+            v: vb,
+            u: ub,
+            e,
+            theta,
+        },
+        &Bar {
+            vu_bar: part(&s1p, 0, dm),
+            q_ddot: part(&k2p, 0, d2),
+        },
         [&mut t0, &mut t1, &mut t2, &mut t3, &mut t4, &mut t5],
         &mut rmd,
     )?;

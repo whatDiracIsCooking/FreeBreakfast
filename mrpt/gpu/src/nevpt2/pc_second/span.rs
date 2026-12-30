@@ -12,7 +12,7 @@ use fb_core_gpu::device::{
 use super::super::pc::dispatch;
 use super::super::pc_adjoint::Rows;
 use super::super::pc_hvp::{Span, put_with, span_turn, with_read};
-use super::frame::span_turn_second;
+use super::frame::{Frame, span_turn_second};
 use crate::class::Class;
 
 /// What the kept span's turn leaves on the host for the span bar's terms,
@@ -77,11 +77,17 @@ where
         gpu,
         class,
         host,
-        &sp,
-        (&s_ddot, v, u),
-        (e_d, theta_d),
-        (&mut *t0, &mut *t1),
-        (&mut *t2, &mut *t3),
+        &Frame {
+            sp: &sp,
+            s_ddot: &s_ddot,
+            v,
+            u,
+            e: e_d,
+            theta: theta_d,
+        },
+        [&mut *t0, &mut *t1],
+        &mut *t2,
+        &mut *t3,
     )?;
     // Ü = V_n Ẍ.
     let v_n = part(&v, 0, d * nd);
