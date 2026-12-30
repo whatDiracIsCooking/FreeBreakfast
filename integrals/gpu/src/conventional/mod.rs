@@ -1,7 +1,9 @@
-//! The conventional ERI's method code (`docs/conventional_eri.md`): the
-//! full four-index ERI of a small molecule as symmetric slabs over packed
-//! spherical AO pairs, built once per geometry, and every product a pass
-//! over them.
+//! Holds the method code of the conventional ERI
+//! (`docs/conventional_eri.md`).
+//!
+//! It is the full four-index ERI of a small molecule as symmetric slabs over
+//! packed spherical AO pairs, built once per geometry, and every product a
+//! pass over them.
 //!
 //! The spec is [`ConventionalManager`]'s; each private file's header says
 //! its part.

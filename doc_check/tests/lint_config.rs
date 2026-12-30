@@ -347,8 +347,7 @@ const OPENING_LINT: &str = "clippy::too_long_first_doc_paragraph";
 /// The members whose doc comments' openings are not converted yet, by
 /// directory: each carries one crate-root `#![expect]` of [`OPENING_LINT`]
 /// in its `src/lib.rs`, and no other member may. It only shrinks.
-const OPENINGS_NOT_CONVERTED: &[&str] =
-    &["cc/gpu", "integrals/gpu", "mcscf/gpu", "mrpt/gpu", "steps"];
+const OPENINGS_NOT_CONVERTED: &[&str] = &["cc/gpu", "mcscf/gpu", "mrpt/gpu", "steps"];
 
 /// The crate roots whose `mod bindings;` may carry an `#[expect]` of
 /// [`OPENING_LINT`]: the module is generated, and its doc comments are the

@@ -111,11 +111,12 @@ use super::{CubicE1Buffers, EriDims, EriManager, FirstDerivatives, ResidentScrat
 /// gpu0, where every buffer of the call lives.
 const GPU0: usize = 0;
 
-/// [`EriManager::rhf_cubic_response`]'s scratch on gpu0: the derivative J/K's records at the start
-/// of each kind, the derivative transform's past them, then its own, at
-/// a run of `s` atoms, blocks of `b` left factors and `B^[z]` `a` atoms a
-/// slab, `(s, b, a)`. One layout for a caller's declaration and the
-/// call's carving.
+/// Holds the scratch of [`EriManager::rhf_cubic_response`] on gpu0.
+///
+/// It is the derivative J/K's records at the start of each kind, the
+/// derivative transform's past them, then its own, at a run of `s` atoms,
+/// blocks of `b` left factors and `B^[z]` `a` atoms a slab, `(s, b, a)`. One
+/// layout for a caller's declaration and the call's carving.
 pub struct CubicResponseSpans {
     device: Layout,
     pinned: Layout,

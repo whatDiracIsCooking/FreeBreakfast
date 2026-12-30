@@ -1,7 +1,8 @@
-//! The density-fitted ERI's method code. The
-//! [`EriManager`] holds the fitted tensor B, the metric's Cholesky factor
-//! and each GPU's ERI buffer and resident rows of B, builds B ([`EriManager::build`]) or loads
-//! it ([`EriManager::load`]) and builds J
+//! Holds the method code of the density-fitted ERI.
+//!
+//! The [`EriManager`] holds the fitted tensor B, the metric's Cholesky
+//! factor and each GPU's ERI buffer and resident rows of B, builds B
+//! ([`EriManager::build`]) or loads it ([`EriManager::load`]) and builds J
 //! and K from it ([`EriManager::build_jk`]); `fb-steps` holds the step, the
 //! `eri` step whose `Output` it is, with the `[eri]` config table and the
 //! lock declarations (`docs/design.md`, "A step's design").
@@ -208,24 +209,27 @@ pub use rhf_cubic_response::{CubicResponseSpans, z_block};
 /// The privileged GPU.
 pub(crate) const GPU0: usize = 0;
 
-/// The negative control of the event before the fit, for a dependent's
-/// tests alone (feature `test-support`): set, the build drops the event
-/// before each batch's fit and enqueues the fit ahead of the batch's
-/// kernels, which the fit's fork of the ring buffer's stream then holds
-/// behind it. The fit reads its tensor before the kernels write it, on
-/// every run, so B is wrong, which is what shows the event is
-/// load-bearing (`docs/testing.md`, "The steps' tests"). Without the
-/// feature it does not exist and the fit always waits.
+/// Makes the build drop the event before each fit when set: the negative
+/// control of that event, for the tests of a dependent alone (feature
+/// `test-support`).
+///
+/// Set, the build drops the event before each batch's fit and enqueues the
+/// fit ahead of the batch's kernels, which the fit's fork of the ring
+/// buffer's stream then holds behind it. The fit reads its tensor before the
+/// kernels write it, on every run, so B is wrong, which is what shows the
+/// event is load-bearing (`docs/testing.md`, "The steps' tests"). Without
+/// the feature it does not exist and the fit always waits.
 #[cfg(feature = "test-support")]
 pub static DROP_THE_FIT_EVENT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// The limit of each GPU's ERI buffer with `[eri] mem_per_gpu` unset,
-/// bytes: what its batch widths are picked within. A fixed constant, not
-/// a fraction of the cap, so the plan is accepted or refused the same
-/// with no device. The resident rows of B are not inside it: unset, they
-/// are what the device cap leaves ("Sizing", on [`EriManager`]). A
-/// placeholder for a measured value.
+/// Limits each GPU's ERI buffer with `[eri] mem_per_gpu` unset, in bytes:
+/// its batch widths are picked within it.
+///
+/// A fixed constant, not a fraction of the cap, so the plan is accepted or
+/// refused the same with no device. The resident rows of B are not inside
+/// it: unset, they are what the device cap leaves ("Sizing", on
+/// [`EriManager`]). A placeholder for a measured value.
 pub const DEFAULT_MEM_PER_GPU: u64 = 2 << 30;
 
 /// The most one pinned buffer of a J/K call's ring holds: a batch of a

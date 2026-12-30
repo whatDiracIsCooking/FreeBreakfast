@@ -146,12 +146,14 @@ fn widest_rectangle(
     widest_in(least, most, fits).unwrap_or(least)
 }
 
-/// The conventional ERI's slabs and what builds them: [`Slab::G`] always
-/// and [`Slab::X`] when asked for, over the packed spherical AO pairs
-/// [`lower_index`]`(m, n) = m (m + 1) / 2 + n`, `m >= n`, each a symmetric
-/// `n_pp × n_pp` matrix held as its lower triangle, allocated by [`Self::new`] and
-/// built by [`Self::build`] (`docs/conventional_eri.md`, "The tensors",
-/// "The build", "The layout").
+/// Holds the slabs of the conventional ERI and builds them: [`Slab::G`]
+/// always and [`Slab::X`] when asked for.
+///
+/// They lie over the packed spherical AO pairs [`lower_index`]`(m, n) = m
+/// (m + 1) / 2 + n`, `m >= n`, each a symmetric `n_pp × n_pp` matrix held as
+/// its lower triangle, allocated by [`Self::new`] and built by
+/// [`Self::build`] (`docs/conventional_eri.md`, "The tensors", "The build",
+/// "The layout").
 ///
 /// # What it holds
 ///

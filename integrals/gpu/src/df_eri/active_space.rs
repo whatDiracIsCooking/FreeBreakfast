@@ -20,10 +20,12 @@ use super::layout::Regions;
 use super::{Density, EriDims, EriManager, GPU0, JkSum};
 use fb_core::primitives::triangle_len;
 
-/// What [`EriManager::active_space`] leaves on gpu0 beside E_core, each
-/// column-major and in the layouts of `cpp-final:src/integrals/active_space`.
-/// `n_act` is the active orbitals' count and `n_mo` all of C's columns;
-/// an active index `u` counts from 0, C's column `n_core + u`.
+/// Holds what [`EriManager::active_space`] leaves on gpu0 beside E_core.
+///
+/// Each is column-major and in the layouts of
+/// `cpp-final:src/integrals/active_space`. `n_act` is the active orbitals'
+/// count and `n_mo` all of C's columns; an active index `u` counts from 0,
+/// C's column `n_core + u`.
 pub struct ActiveSpaceInto<'a> {
     /// `h_eff = C_actᵀ (h + G) C_act`, `n_act × n_act`, with
     /// `G = 2 J[P] − K[P]` of the core density `P = C_core C_coreᵀ`.
@@ -42,13 +44,14 @@ pub struct ActiveSpaceInto<'a> {
     pub papa: PartMut<'a, f64>,
 }
 
-/// [`EriManager::active_space`]'s scratch on gpu0, doubles: the core's
-/// G, then F = h + G and `2h + G`, one gemm's intermediate
-/// (`n_ao × n_mo`), E_core's sum, each active pair's density and its J,
-/// the half-transform L uploaded from the host, and its active columns
-/// side by side, γ. Laid out as tenants of the caller's step scratch,
-/// `T = Span<f64>`, by [`EriManager::active_space_scratch`] in its
-/// `mem_budget`, and carved once a body into `T = DeviceScratch<f64>`
+/// Holds the scratch of [`EriManager::active_space`] on gpu0, in doubles.
+///
+/// It is the core's G, then F = h + G and `2h + G`, one gemm's intermediate
+/// (`n_ao × n_mo`), E_core's sum, each active pair's density and its J, the
+/// half-transform L uploaded from the host, and its active columns side by
+/// side, γ. Laid out as tenants of the caller's step scratch, `T =
+/// Span<f64>`, by [`EriManager::active_space_scratch`] in its `mem_budget`,
+/// and carved once a body into `T = DeviceScratch<f64>`
 /// ([`ActiveSpaceScratch::carve`]), which every call of the body reuses.
 pub struct ActiveSpaceScratch<T> {
     /// `(n_ao, n_aux, n_mo, n_act)`, the call's it was laid out for.

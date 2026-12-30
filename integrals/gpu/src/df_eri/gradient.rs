@@ -76,15 +76,16 @@ pub type ExchangeFactor<'a> = (Part<'a, f64>, usize, f64);
 /// against a density D, `n_ao²` on gpu0, for `Γᴶ += d ⊗ vec D`.
 pub type CoulombPair<'a> = (&'a [f64], Part<'a, f64>);
 
-/// One store of a second pass ([`EriManager::three_center`],
-/// [`EriManager::hessian`], [`EriManager::cubic`],
-/// [`EriManager::lambda_derivative`]), the term
-/// `Γᴷ += 2 s Σ_ip S_P,ip L_mi R_np` of its Γ. `slab` is S, `n_aux × n_l ×
-/// k` column-major, `(Q, i, p)` at `Q + n_aux (i + n_l p)`, fitted by its
-/// caller ([`EriManager::fit`]); [`EriManager::gradient_stores`] takes it
-/// unfitted, `&mut`, and fits it in place. A pass reads the slab on the
-/// host. An exchange factor's store is the factor on both sides
-/// (`stores_of`).
+/// Holds one store of a second pass, the term `Γᴷ += 2 s Σ_ip S_P,ip L_mi
+/// R_np` of its Γ.
+///
+/// The passes are [`EriManager::three_center`], [`EriManager::hessian`],
+/// [`EriManager::cubic`] and [`EriManager::lambda_derivative`]. `slab` is S,
+/// `n_aux × n_l × k` column-major, `(Q, i, p)` at `Q + n_aux (i + n_l p)`,
+/// fitted by its caller ([`EriManager::fit`]);
+/// [`EriManager::gradient_stores`] takes it unfitted, `&mut`, and fits it in
+/// place. A pass reads the slab on the host. An exchange factor's store is
+/// the factor on both sides (`stores_of`).
 #[derive(Clone, Copy)]
 pub struct Store<'a, S = &'a [f64]> {
     /// S, the host's `n_aux × n_l × k`, or several stores' one after the
@@ -422,18 +423,18 @@ impl<'s> OnGpu<'s> {
     }
 }
 
-/// A manager call's tenants of a step's lease, carved by the call's first
-/// run and reused by every later one, so a step can make the call again
-/// within its body (a lease's carves last the body: `docs/memory.md`,
-/// "Step scratch"). One serves one kind of call:
+/// Holds the tenants of a manager call in a step's lease, carved by the
+/// first run of the call and reused by every later one.
+///
+/// So a step can make the call again within its body (a lease's carves last
+/// the body: `docs/memory.md`, "Step scratch"). One serves one kind of call:
 /// [`EriManager::three_center`], [`EriManager::hessian`],
-/// [`EriManager::fit`] or [`EriManager::transform_derivative`]. Its
-/// tenants lie in the step's region of each kind on every GPU of the run,
-/// starting at the 64-byte boundary past `past`, the `(device, pinned)`
-/// bytes at the region's start that are another tenant's, and end where
-/// the call's `*_scratch` at the same `past` says. A step that makes
-/// several kinds of call lays them one past another, a scratch of this
-/// kind for each.
+/// [`EriManager::fit`] or [`EriManager::transform_derivative`]. Its tenants
+/// lie in the step's region of each kind on every GPU of the run, starting
+/// at the 64-byte boundary past `past`, the `(device, pinned)` bytes at the
+/// region's start that are another tenant's, and end where the call's
+/// `*_scratch` at the same `past` says. A step that makes several kinds of
+/// call lays them one past another, a scratch of this kind for each.
 ///
 /// What the first run carved stays: the records (formed once on the
 /// GPUs' streams, the screen with them) and the accumulators and their

@@ -34,7 +34,7 @@ core/host/src/log.rs 74
 doc_check/src/lib.rs 105
 doc_check/tests/contracts.rs 80
 doc_check/tests/source_rules.rs 62
-integrals/gpu/src/df_eri/mod.rs 138
+integrals/gpu/src/df_eri/mod.rs 139
 integrals/gpu/src/df_eri/rhf_cubic.rs 72
 integrals/gpu/src/df_eri/rhf_cubic_response.rs 93
 integrals/gpu/tests/device/cubic_explicit_device.rs 118
