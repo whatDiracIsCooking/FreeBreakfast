@@ -1,8 +1,11 @@
-//! XDW and RMS (`docs/caspt2.md`, "The multistate forms"): the dynamic
-//! weights ω over XMS's rotated states ([`weights`]), from which each
-//! rotated state takes its own Fock, its own canonical core and virtuals
-//! and its own E0, the rest XMS's machinery ([`super::rotation`] to
-//! [`super::effective_hamiltonian`]) state by state.
+//! Holds XDW and RMS, the dynamically weighted multistate forms
+//! (`docs/caspt2.md`, "The multistate forms").
+//!
+//! The module holds the dynamic weights ω over XMS's rotated states
+//! ([`weights`]), from which each rotated state takes its own Fock, its
+//! own canonical core and virtuals and its own E0, the rest XMS's
+//! machinery ([`super::rotation`] to [`super::effective_hamiltonian`])
+//! state by state.
 //!
 //! ```text
 //! ω_IJ = exp(−ζ (H_ĨĨ − H_J̃J̃)²) / Σ_K exp(−ζ (H_ĨĨ − H_K̃K̃)²)
@@ -29,10 +32,11 @@
 use contracts::debug_requires;
 use fb_core::le;
 
-/// ω, row-major `n²`, over the `n` rotated states' H_ĨĨ `h` at the
-/// exponent `zeta`, each row summing to 1: `f64::INFINITY` is RMS, the
-/// identity at distinct H_ĨĨ (the module's ω, its `0 · ∞` on the diagonal
-/// read as the limit's 1).
+/// Returns the dynamic weights ω, row-major `n²`, over the `n` rotated
+/// states' H_ĨĨ `h` at the exponent `zeta`, each row summing to 1.
+///
+/// `f64::INFINITY` is RMS, the identity at distinct H_ĨĨ (the module's ω,
+/// its `0 · ∞` on the diagonal read as the limit's 1).
 ///
 /// ```
 /// use fb_mrpt::caspt2::xdw::weights;

@@ -250,15 +250,18 @@ impl Lens {
     }
 }
 
-/// The `(device, pinned)` doubles of scratch [`solve`] takes over `space`,
-/// `lwork` syevd's work at every order up to the largest class basis
-/// (`fb_core_gpu::device::syevd_lwork(1..=d, …)`): every class's U, the
-/// f_ta lower classes' S, the f_it factors, the paired classes'
-/// per-tuple coordinates and σ, PCG's seven vectors over the amplitudes
-/// at every mode kept, `Σ tuples × d`, and the largest scratch a class, a
-/// block or a coupling takes, which the classes walk at the widest batch
-/// it holds; pinned, the classes' and the amplitudes. A budget that cannot
-/// hold them refuses the run before anything is allocated.
+/// Returns the `(device, pinned)` doubles of scratch [`solve`] takes over
+/// `space`.
+///
+/// `lwork` is syevd's work at every order up to the largest class basis
+/// (`fb_core_gpu::device::syevd_lwork(1..=d, …)`). On the device: every
+/// class's U, the f_ta lower classes' S, the f_it factors, the paired
+/// classes' per-tuple coordinates and σ, PCG's seven vectors over the
+/// amplitudes at every mode kept, `Σ tuples × d`, and the largest scratch
+/// a class, a block or a coupling takes, which the classes walk at the
+/// widest batch it holds; pinned, the classes' and the amplitudes. A
+/// budget that cannot hold them refuses the run before anything is
+/// allocated.
 ///
 /// ```
 /// use fb_mrpt::caspt2::{Space, solve_scratch};
@@ -540,15 +543,17 @@ impl Operator<'_, '_> {
     }
 }
 
-/// The coupled first-order solve of the state `inputs` at `shift` and
-/// `ipea` on gpu0 (the module's): every class's uncoupled walk at the
-/// shift ([`super::classes::shifted_class_energy`]'s, the paired classes'
+/// Runs the coupled first-order solve of the state `inputs` at `shift` and
+/// `ipea` on gpu0 (the module's).
+///
+/// It runs every class's uncoupled walk at the shift
+/// ([`super::classes::shifted_class_energy`]'s, the paired classes'
 /// [`super::classes::paired`]'s), its U up, the f_ta lower classes' S
 /// ([`class_block`]) and the f_it factors built once, then PCG over every
 /// class's amplitudes to `options`' tolerance. `scratch` and `host` hold
 /// [`solve_scratch`]'s doubles at syevd's work over the classes' orders,
-/// which this queries on `gpu`; `info` and `host_info` one `i32` each,
-/// the eigensolves' flag. A class's poles are its walk's, judged at the
+/// which this queries on `gpu`; `info` and `host_info` one `i32` each, the
+/// eigensolves' flag. A class's poles are its walk's, judged at the
 /// shifted denominators.
 ///
 /// # Errors

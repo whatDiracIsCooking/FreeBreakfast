@@ -1,8 +1,10 @@
-//! The IPEA terms of each class's A (`docs/caspt2.md`, "IPEA";
-//! `docs/caspt2/caspt2.tex`, "IPEA"): ½ ε s_P S_PP on the diagonal of each
-//! ± block, S_±'s, before the class solve, with s_P summed over Ω_P's
-//! active labels, γ_tt for each it creates into and 2 − γ_tt for each it
-//! annihilates from, γ the state's own over the active orbitals as given.
+//! Holds the IPEA terms of each class's A (`docs/caspt2.md`, "IPEA";
+//! `docs/caspt2/caspt2.tex`, "IPEA").
+//!
+//! Each is ½ ε s_P S_PP on the diagonal of each ± block, S_±'s, before the
+//! class solve, with s_P summed over Ω_P's active labels, γ_tt for each it
+//! creates into and 2 − γ_tt for each it annihilates from, γ the state's
+//! own over the active orbitals as given.
 //!
 //! **Over PC's per-tuple basis** ([`super::classes`]) that is the
 //! oracle's raw term at one tuple of distinct externals, `w_P S_PQ`,
@@ -165,11 +167,12 @@ where
     Ok(out)
 }
 
-/// `a += ` the IPEA term of `class` at `eps` (the module's), A and S
-/// [`super::classes::class_block`]'s, row-major `d × d`, for the state
-/// `inputs`, read and written back through `host`, which holds `d²`
-/// doubles: the A [`super::classes::shifted_class_energy`] solves at that
-/// IPEA. Nothing at ε = 0, for Sijrs or at no active orbital.
+/// Adds the IPEA term of `class` at `eps` (the module's) onto `a`.
+///
+/// A and S are [`super::classes::class_block`]'s, row-major `d × d`, for
+/// the state `inputs`, read and written back through `host`, which holds
+/// `d²` doubles: the A [`super::classes::shifted_class_energy`] solves at
+/// that IPEA. Nothing at ε = 0, for Sijrs or at no active orbital.
 ///
 /// # Errors
 /// A copy's failure.

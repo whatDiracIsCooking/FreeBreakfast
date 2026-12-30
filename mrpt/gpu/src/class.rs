@@ -1,8 +1,10 @@
-//! The excitation classes NEVPT2 and CASPT2 contract over, and a class's
-//! layout: [`Class`], the eight; [`Batch`], how much of a class's batch
-//! axis one slab takes; and the extents of a class's contracted basis,
-//! of its slabs ([`ExtBlock`]) and of what a walk over them contracts,
-//! T, t1 and `y` as [`crate::nevpt2::pc`]'s "The solve" names them.
+//! Defines the excitation classes NEVPT2 and CASPT2 contract over, and a
+//! class's layout.
+//!
+//! It holds [`Class`], the eight; [`Batch`], how much of a class's batch
+//! axis one slab takes; and the extents of a class's contracted basis, of
+//! its slabs ([`ExtBlock`]) and of what a walk over them contracts, T, t1
+//! and `y` as [`crate::nevpt2::pc`]'s "The solve" names them.
 
 use crate::integrals::{Counts, ExtBlock};
 

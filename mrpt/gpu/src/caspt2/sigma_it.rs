@@ -391,10 +391,12 @@ fn coupling_blocks(
     }
 }
 
-/// The doubles of scratch [`factor`] and [`sigma`] take for `pair` over
-/// `counts`, at every mode kept: δ, Q (Si–Sij's), G and G U_Q, and the
-/// most a term's contraction takes; or `W` (`n_tuples(Q) d_P n_act`) and
-/// the most a coupling's contraction takes; the larger.
+/// Returns the doubles of scratch [`factor`] and [`sigma`] take for `pair`
+/// over `counts`, at every mode kept.
+///
+/// The larger of two: δ, Q (Si–Sij's), G and G U_Q, and the most a term's
+/// contraction takes; or `W` (`n_tuples(Q) d_P n_act`) and the most a
+/// coupling's contraction takes; the larger.
 ///
 /// ```
 /// use fb_mrpt::caspt2::sigma_it::{PAIRS, scratch};
@@ -439,13 +441,15 @@ pub fn scratch(pair: (Class, Class), counts: &Counts) -> Result<usize> {
     Ok(build.max(apply))
 }
 
-/// `pair`'s factors H for the state `inputs` into the head of `out`, each
-/// `m_P × n_act × m_Q` row-major, one after another (the module's
+/// Builds the factors H of `pair` for the state `inputs` into the head of
+/// `out` (the module's equation).
+///
+/// Each is `m_P × n_act × m_Q` row-major, one after another (the module's
 /// equation), over the classes' bases `u`, each `d × m` column-major as
 /// `classes::class_energy` returns them, and their `m`, `kept`, both in
 /// `pair`'s order; Sijrs's U is unread, its `m` 1. δ goes up through
-/// `host`, at least
-/// `n_act²` doubles; `scratch` holds [`scratch`]'s doubles.
+/// `host`, at least `n_act²` doubles; `scratch` holds [`scratch`]'s
+/// doubles.
 ///
 /// # Errors
 /// `InvalidConfig` naming the classes for a pair f_it does not couple, or
@@ -622,12 +626,14 @@ fn add(
     )
 }
 
-/// `σ_to += C y_from` for the state `inputs` (the module's equation),
-/// `pair` = (to, from) either way round a pair of [`PAIRS`]: `y_from` the
-/// from-class's amplitudes and `sigma` the to-class's, each
-/// `n_tuples × m` row-major in the module's "Amplitudes" order, `kept`
-/// their `m` as (to, from); `factors` [`factor`]'s for the pair, built at
-/// those `m`. `scratch` holds [`scratch`]'s doubles. Enqueue-only.
+/// Adds the pair's coupling `C y_from` onto `σ_to` for the state `inputs`
+/// (the module's equation).
+///
+/// `pair` is (to, from) either way round a pair of [`PAIRS`]: `y_from` the
+/// from-class's amplitudes and `sigma` the to-class's, each `n_tuples × m`
+/// row-major in the module's "Amplitudes" order, `kept` their `m` as (to,
+/// from); `factors` [`factor`]'s for the pair, built at those `m`.
+/// `scratch` holds [`scratch`]'s doubles. Enqueue-only.
 ///
 /// ```no_run
 /// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
