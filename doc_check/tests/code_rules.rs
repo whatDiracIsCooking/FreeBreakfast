@@ -29,8 +29,10 @@
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
+use std::sync::OnceLock;
+
 use fb_doc_check::{
-    code_only, is_ident, is_test_path, line_of, test_modules, without_comments, words,
+    Source, code_only, is_ident, is_test_path, line_of, test_modules, without_comments, words,
     workspace_root, workspace_sources,
 };
 
@@ -123,25 +125,32 @@ const CHECKS: &[&str] = &[
 ];
 
 /// Every member's `.rs`, and the ones at the workspace's top that every
-/// `build.rs` includes (`capi_dir.rs`, `kernel_lib.rs`).
-fn sources() -> Vec<(String, String)> {
-    let mut out = workspace_sources();
-    let root = workspace_root();
-    for entry in std::fs::read_dir(&root).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_file() && path.extension().is_some_and(|x| x == "rs") {
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            out.push((name, std::fs::read_to_string(&path).unwrap()));
+/// `build.rs` includes (`capi_dir.rs`, `kernel_lib.rs`), read once in the
+/// process.
+fn sources() -> &'static [Source] {
+    static SOURCES: OnceLock<Vec<Source>> = OnceLock::new();
+    SOURCES.get_or_init(|| {
+        let mut out: Vec<Source> = workspace_sources()
+            .iter()
+            .map(|(p, text)| Source::new(p, text))
+            .collect();
+        let root = workspace_root();
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() && path.extension().is_some_and(|x| x == "rs") {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                out.push(Source::new(&name, &std::fs::read_to_string(&path).unwrap()));
+            }
         }
-    }
-    // At least the budget's ledger, so a walk that found nothing fails.
-    assert!(
-        out.iter()
-            .any(|(p, _)| p == "core/gpu/src/budget/ledger.rs"),
-        "no sources under {}",
-        root.display()
-    );
-    out
+        // At least the budget's ledger, so a walk that found nothing fails.
+        assert!(
+            out.iter()
+                .any(|f| f.path() == "core/gpu/src/budget/ledger.rs"),
+            "no sources under {}",
+            root.display()
+        );
+        out
+    })
 }
 
 /// The first byte after `offset` that is not whitespace.
@@ -333,13 +342,14 @@ fn guard_constructors(code: &str) -> Vec<(usize, &'static str)> {
     found
 }
 
-fn guard_constructor_failures(files: &[(String, String)]) -> Vec<String> {
+fn guard_constructor_failures(files: &[Source]) -> Vec<String> {
     let mut failures = Vec::new();
-    for (path, src) in files
+    for f in files
         .iter()
-        .filter(|(p, _)| !CHECKS.contains(&p.as_str()) && !GUARD_FILES.contains(&p.as_str()))
+        .filter(|f| !CHECKS.contains(&f.path()) && !GUARD_FILES.contains(&f.path()))
     {
-        for (line, name) in guard_constructors(&code_only(src)) {
+        let path = f.path();
+        for (line, name) in guard_constructors(f.code()) {
             failures.push(format!(
                 "{path}:{line}: `{name}`: only `scope!` opens a scope or a range, so its \
                  binding is the one the wildcard scan reads; open one with \
@@ -350,10 +360,11 @@ fn guard_constructor_failures(files: &[(String, String)]) -> Vec<String> {
     failures
 }
 
-fn wildcard_scope_failures(files: &[(String, String)]) -> Vec<String> {
+fn wildcard_scope_failures(files: &[Source]) -> Vec<String> {
     let mut failures = Vec::new();
-    for (path, src) in files.iter().filter(|(p, _)| !CHECKS.contains(&p.as_str())) {
-        for line in wildcard_scopes(&code_only(src)) {
+    for f in files.iter().filter(|f| !CHECKS.contains(&f.path())) {
+        let path = f.path();
+        for line in wildcard_scopes(f.code()) {
             failures.push(format!(
                 "{path}:{line}: `let _ = scope!(…)` drops the guard at once and times nothing: \
                  bind it to a name, `let _scope = scope!(…)` (docs/diagnostics.md, \"Scopes\")"
@@ -363,14 +374,14 @@ fn wildcard_scope_failures(files: &[(String, String)]) -> Vec<String> {
     failures
 }
 
-fn error_log_failures(files: &[(String, String)]) -> Vec<String> {
+fn error_log_failures(files: &[Source]) -> Vec<String> {
     let hits: Vec<(String, usize, String)> = files
         .iter()
-        .filter(|(p, _)| !CHECKS.contains(&p.as_str()))
-        .flat_map(|(p, src)| {
-            error_logs(&code_only(src))
+        .filter(|f| !CHECKS.contains(&f.path()))
+        .flat_map(|f| {
+            error_logs(f.code())
                 .into_iter()
-                .map(move |(l, what)| (p.clone(), l, what))
+                .map(move |(l, what)| (f.path().to_owned(), l, what))
         })
         .collect();
     against(
@@ -381,10 +392,11 @@ fn error_log_failures(files: &[(String, String)]) -> Vec<String> {
     )
 }
 
-fn launch_shape_failures(files: &[(String, String)]) -> Vec<String> {
+fn launch_shape_failures(files: &[Source]) -> Vec<String> {
     let mut failures = Vec::new();
-    for (path, src) in files.iter().filter(|(p, _)| !CHECKS.contains(&p.as_str())) {
-        for (line, name) in launch_shape_names(&without_comments(src)) {
+    for f in files.iter().filter(|f| !CHECKS.contains(&f.path())) {
+        let path = f.path();
+        for (line, name) in launch_shape_names(f.uncommented()) {
             failures.push(format!(
                 "{path}:{line}: `{name}`: Rust passes dimensions, never a block size, and \
                  never learns the warp width; the wrapper picks the launch shape \
@@ -395,15 +407,19 @@ fn launch_shape_failures(files: &[(String, String)]) -> Vec<String> {
     failures
 }
 
-fn allocation_failures(files: &[(String, String)]) -> Vec<String> {
+fn allocation_failures(files: &[Source]) -> Vec<String> {
     let mut hits = Vec::new();
-    for (path, src) in files
+    for f in files
         .iter()
-        .filter(|(p, _)| !is_test_path(p) && !CHECKS.contains(&p.as_str()))
+        .filter(|f| !is_test_path(f.path()) && !CHECKS.contains(&f.path()))
     {
-        let code = without_test_modules(&code_only(src));
+        let code = without_test_modules(f.code());
         for (_, line) in allocations(&code) {
-            hits.push((path.clone(), line, "an `Allocation` error".to_owned()));
+            hits.push((
+                f.path().to_owned(),
+                line,
+                "an `Allocation` error".to_owned(),
+            ));
         }
     }
     against(
@@ -417,21 +433,21 @@ fn allocation_failures(files: &[(String, String)]) -> Vec<String> {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn nothing_but_the_boundary_logs_an_error() {
-    let failures = error_log_failures(&sources());
+    let failures = error_log_failures(sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn no_rust_source_names_a_warp_width_or_a_launch_shape() {
-    let failures = launch_shape_failures(&sources());
+    let failures = launch_shape_failures(sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn allocation_is_a_value_only_at_admission() {
-    let failures = allocation_failures(&sources());
+    let failures = allocation_failures(sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -439,17 +455,14 @@ fn allocation_is_a_value_only_at_admission() {
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn ranges_are_push_and_pop_only() {
     let mut failures = Vec::new();
-    for (path, src) in sources()
-        .iter()
-        .filter(|(p, _)| !CHECKS.contains(&p.as_str()))
-    {
-        let code = without_comments(src);
-        for (at, word) in words(&code) {
+    for f in sources().iter().filter(|f| !CHECKS.contains(&f.path())) {
+        let (path, code) = (f.path(), f.uncommented());
+        for (at, word) in words(code) {
             if word == "wwr_tx_range_start" || word == "wwr_tx_range_stop" {
                 failures.push(format!(
                     "{path}:{}: `{word}`: a range is push/pop only, wwr_tx_range_push and \
                      wwr_tx_range_pop on one thread (docs/diagnostics.md, \"Scopes\")",
-                    line_of(&code, at)
+                    line_of(code, at)
                 ));
             }
         }
@@ -460,7 +473,7 @@ fn ranges_are_push_and_pop_only() {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn no_scope_is_bound_to_the_wildcard() {
-    let failures = wildcard_scope_failures(&sources());
+    let failures = wildcard_scope_failures(sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -485,7 +498,7 @@ fn the_wildcard_scope_scan_sees_each_form() {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn only_scope_opens_a_scope_or_a_range() {
-    let failures = guard_constructor_failures(&sources());
+    let failures = guard_constructor_failures(sources());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -527,7 +540,7 @@ fn the_guard_files_exist() {
     let files = sources();
     for file in GUARD_FILES {
         assert!(
-            files.iter().any(|(p, _)| p == file),
+            files.iter().any(|f| f.path() == *file),
             "{file}: not a source; GUARD_FILES names it"
         );
     }
@@ -572,17 +585,14 @@ fn the_error_scan_sees_each_form() {
 #[test]
 fn error_logs_are_held_to_their_counts() {
     let files = vec![
-        (
-            "steps/src/main.rs".to_owned(),
-            "log::log_at(LogLevel::Error, o, a);".to_owned(),
+        Source::new("steps/src/main.rs", "log::log_at(LogLevel::Error, o, a);"),
+        Source::new(
+            "core/gpu/src/budget/raw.rs",
+            "error!(\"a\");\nerror!(\"b\");",
         ),
-        (
-            "core/gpu/src/budget/raw.rs".to_owned(),
-            "error!(\"a\");\nerror!(\"b\");".to_owned(),
-        ),
-        (
-            "recipes/sys/src/lib.rs".to_owned(),
-            "fn f() {\n    log::error!(\"x\");\n}".to_owned(),
+        Source::new(
+            "recipes/sys/src/lib.rs",
+            "fn f() {\n    log::error!(\"x\");\n}",
         ),
     ];
     let failures = error_log_failures(&files);
@@ -635,28 +645,24 @@ fn the_launch_shape_scan_sees_names_and_strings() {
 #[test]
 fn allocations_outside_admission_fail() {
     let files = vec![
-        (
-            "core/host/src/error_handling.rs".to_owned(),
+        Source::new(
+            "core/host/src/error_handling.rs",
             "Self::at_caller(ErrorKind::Allocation, m)\n\
-             #[cfg(test)]\nmod tests {\n    fn t() { Error::allocation(\"m\"); }\n}"
-                .to_owned(),
+             #[cfg(test)]\nmod tests {\n    fn t() { Error::allocation(\"m\"); }\n}",
         ),
-        (
-            "core/gpu/src/budget/ledger.rs".to_owned(),
-            "return Err(Error::allocation(table));".to_owned(),
+        Source::new(
+            "core/gpu/src/budget/ledger.rs",
+            "return Err(Error::allocation(table));",
         ),
-        (
-            "steps/src/lib.rs".to_owned(),
-            "let refused = error.kind == ErrorKind::Allocation;".to_owned(),
+        Source::new(
+            "steps/src/lib.rs",
+            "let refused = error.kind == ErrorKind::Allocation;",
         ),
-        (
-            "core/gpu/src/flow/dag.rs".to_owned(),
-            "fn f() -> Status {\n    Err(Error::allocation(\"late\"))\n}".to_owned(),
+        Source::new(
+            "core/gpu/src/flow/dag.rs",
+            "fn f() -> Status {\n    Err(Error::allocation(\"late\"))\n}",
         ),
-        (
-            "core/gpu/tests/t.rs".to_owned(),
-            "Err(Error::allocation(\"a test\"))".to_owned(),
-        ),
+        Source::new("core/gpu/tests/t.rs", "Err(Error::allocation(\"a test\"))"),
     ];
     let failures = allocation_failures(&files);
     assert_eq!(failures.len(), 1, "{failures:#?}");

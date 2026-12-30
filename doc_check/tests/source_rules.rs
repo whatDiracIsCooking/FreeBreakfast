@@ -68,9 +68,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use fb_doc_check::{
-    Attr, attributes, block_end, code_only, files_under, fn_items, is_ident, line_of, split_doc,
-    string_literals, without_comments, word_at, words, workspace_dirs, workspace_members,
-    workspace_root, workspace_sources,
+    Attr, Source, attributes, block_end, code_only, files_under, fn_items, is_ident, line_of,
+    split_doc, string_literals, stripped_sources, word_at, words, workspace_dirs,
+    workspace_members, workspace_root,
 };
 
 /// The reason a device case's `#[ignore]` gives.
@@ -118,6 +118,11 @@ fn debug_only(source: &str, a: &Attr) -> bool {
     a.name == "cfg" && text.contains("debug_assertions") && !text.contains("not(debug_assertions")
 }
 
+/// `text` as the file `a.rs`, for a scan's own cases.
+fn a_rs(text: &str) -> Source {
+    Source::new("a.rs", text)
+}
+
 // ---------------------------------------------------------------- ignore
 
 /// The name of the first function declared at or after `from` in `code`,
@@ -134,12 +139,12 @@ fn next_fn(code: &str, from: usize) -> &str {
 /// GPUs"` on a `tier5_` function, `cfg_attr` included, nor `miri: …` as
 /// the whole of a `cfg_attr(miri, …)`; and every `tier5_` function without
 /// the tier-5 reason.
-fn bad_ignores(path: &str, source: &str) -> Vec<String> {
-    let code = code_only(source);
+fn bad_ignores(file: &Source) -> Vec<String> {
+    let (path, source, code) = (file.path(), file.text(), file.code());
     let squeeze = |r: &str| format!("=\"{}\"", r.replace(' ', ""));
     let mut failures = Vec::new();
     let mut tier5 = Vec::new();
-    for a in attributes(&code) {
+    for a in attributes(code) {
         let whole: String = source[a.start..a.end]
             .chars()
             .filter(|c| !c.is_whitespace())
@@ -161,7 +166,7 @@ fn bad_ignores(path: &str, source: &str) -> Vec<String> {
                 .collect();
             let line = line_of(source, a.start + at);
             if after.starts_with(&squeeze(TWO_DEVICE_REASON)) {
-                let name = next_fn(&code, a.end);
+                let name = next_fn(code, a.end);
                 tier5.push(name);
                 if !name.starts_with(TWO_DEVICE_PREFIX) {
                     failures.push(format!(
@@ -177,7 +182,7 @@ fn bad_ignores(path: &str, source: &str) -> Vec<String> {
             }
         }
     }
-    for w in words(&code).windows(2) {
+    for w in words(code).windows(2) {
         let (at, name) = w[1];
         if w[0].1 == "fn" && name.starts_with(TWO_DEVICE_PREFIX) && !tier5.contains(&name) {
             failures.push(format!(
@@ -193,12 +198,9 @@ fn bad_ignores(path: &str, source: &str) -> Vec<String> {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn every_ignore_is_a_device_case() {
-    let sources = workspace_sources();
+    let sources = stripped_sources();
     assert!(sources.len() > 50, "only {} sources found", sources.len());
-    let failures: Vec<String> = sources
-        .iter()
-        .flat_map(|(p, s)| bad_ignores(p, s))
-        .collect();
+    let failures: Vec<String> = sources.iter().flat_map(bad_ignores).collect();
     assert!(
         failures.is_empty(),
         "{} ignore(s) that are not device cases:\n{}",
@@ -212,12 +214,12 @@ fn an_ignore_needs_the_device_reason() {
     let good = "#[test]\n#[ignore = \"tier 4: needs a GPU\"]\nfn f() {}\n\
                 #[cfg_attr(not(x), ignore = \"tier 4:  needs a GPU\")]\nfn g() {}\n\
                 #[test]\n#[ignore = \"tier 5: needs two GPUs\"]\nfn tier5_h() {}\n";
-    assert_eq!(bad_ignores("a.rs", good), Vec::<String>::new());
+    assert_eq!(bad_ignores(&a_rs(good)), Vec::<String>::new());
     // The tier-5 reason on a case not named for it, and the name without
     // the reason.
     let bad = "#[ignore = \"tier 5: needs two GPUs\"]\nfn f() {}\n\
                #[ignore = \"tier 4: needs a GPU\"]\nfn tier5_g() {}\n";
-    let f = bad_ignores("a.rs", bad);
+    let f = bad_ignores(&a_rs(bad));
     assert_eq!(f.len(), 2, "{f:#?}");
     assert!(
         f[0].starts_with("a.rs:1:") && f[1].starts_with("a.rs:4:"),
@@ -225,7 +227,7 @@ fn an_ignore_needs_the_device_reason() {
     );
     let bad = "#[ignore]\nfn f() {}\n#[ignore = \"slow\"]\nfn g() {}\n\
                #[cfg_attr(x, ignore)]\nfn h() {}\n";
-    let f = bad_ignores("a.rs", bad);
+    let f = bad_ignores(&a_rs(bad));
     assert_eq!(f.len(), 3, "{f:#?}");
     assert!(
         f[0].starts_with("a.rs:1:") && f[2].starts_with("a.rs:5:"),
@@ -233,21 +235,21 @@ fn an_ignore_needs_the_device_reason() {
     );
     // In a comment or a string it is no attribute.
     let not_attrs = "// #[ignore]\nlet s = \"#[ignore]\";\n";
-    assert_eq!(bad_ignores("a.rs", not_attrs), Vec::<String>::new());
+    assert_eq!(bad_ignores(&a_rs(not_attrs)), Vec::<String>::new());
 }
 
 #[test]
 fn a_miri_ignore_is_one_under_miri_alone_with_its_reason() {
     let good = "#[test]\n#[cfg_attr(miri, ignore = \"miri: spawns a process\")]\nfn f() {}\n\
                 #[cfg_attr(\n    miri,\n    ignore = \"miri: an hour interpreted\"\n)]\nfn g() {}\n";
-    assert_eq!(bad_ignores("a.rs", good), Vec::<String>::new());
+    assert_eq!(bad_ignores(&a_rs(good)), Vec::<String>::new());
     // Not under Miri alone, no reason, a reason not Miri's, and the
     // reason on a bare ignore every run would skip by.
     let bad = "#[cfg_attr(not(miri), ignore = \"miri: x\")]\nfn f() {}\n\
                #[cfg_attr(miri, ignore)]\nfn g() {}\n\
                #[cfg_attr(miri, ignore = \"slow\")]\nfn h() {}\n\
                #[ignore = \"miri: x\"]\nfn i() {}\n";
-    let f = bad_ignores("a.rs", bad);
+    let f = bad_ignores(&a_rs(bad));
     assert_eq!(f.len(), 4, "{f:#?}");
 }
 
@@ -260,12 +262,12 @@ const CHILD_RAN_ONE: &str = "running 1 test";
 
 /// Each `current_exe` in the code of `source` whose block, from it to its
 /// end, does not name [`CHILD_RAN_ONE`], as `path:line: …`.
-fn unchecked_reruns(path: &str, source: &str) -> Vec<String> {
-    let code = code_only(source);
-    let text = without_comments(source);
+fn unchecked_reruns(file: &Source) -> Vec<String> {
+    let (path, source) = (file.path(), file.text());
+    let (code, text) = (file.code(), file.uncommented());
     code.match_indices("current_exe")
         .filter(|&(at, _)| {
-            !text[at..block_end(&code, at).unwrap_or(code.len())].contains(CHILD_RAN_ONE)
+            !text[at..block_end(code, at).unwrap_or(code.len())].contains(CHILD_RAN_ONE)
         })
         .map(|(at, _)| {
             format!(
@@ -280,11 +282,8 @@ fn unchecked_reruns(path: &str, source: &str) -> Vec<String> {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_rerun_checks_its_child_ran_one_test() {
-    let sources = workspace_sources();
-    let failures: Vec<String> = sources
-        .iter()
-        .flat_map(|(p, s)| unchecked_reruns(p, s))
-        .collect();
+    let sources = stripped_sources();
+    let failures: Vec<String> = sources.iter().flat_map(unchecked_reruns).collect();
     assert!(
         failures.is_empty(),
         "{} child re-run(s) that pass when the child runs no test:\n{}",
@@ -294,7 +293,7 @@ fn a_rerun_checks_its_child_ran_one_test() {
     // The scan has something to see: the abort cases re-run themselves.
     let reruns = sources
         .iter()
-        .filter(|(_, s)| code_only(s).contains("current_exe"))
+        .filter(|f| f.code().contains("current_exe"))
         .count();
     assert!(reruns >= 5, "only {reruns} source(s) re-run their binary");
 }
@@ -305,13 +304,13 @@ fn a_rerun_that_reads_only_the_status_is_found() {
                 .args([\"--exact\", name]).output().unwrap();\n    \
                 let stdout = String::from_utf8_lossy(&out.stdout);\n    \
                 assert!(stdout.contains(\"running 1 test\"), \"{stdout}\");\n}\n";
-    assert_eq!(unchecked_reruns("a.rs", good), Vec::<String>::new());
+    assert_eq!(unchecked_reruns(&a_rs(good)), Vec::<String>::new());
     // The check in a comment, or after the block closes, is no check.
     let bad = "fn run(name: &str) {\n    let out = Command::new(std::env::current_exe().unwrap())\n\
                .output().unwrap();\n    // running 1 test\n    assert!(out.status.success());\n}\n\
                fn later() {\n    for c in [1] {\n        let _ = std::env::current_exe();\n    }\n    \
                let _ = \"running 1 test\";\n}\n";
-    let f = unchecked_reruns("a.rs", bad);
+    let f = unchecked_reruns(&a_rs(bad));
     assert_eq!(f.len(), 2, "{f:#?}");
     assert!(
         f[0].starts_with("a.rs:2:") && f[1].starts_with("a.rs:9:"),
@@ -319,7 +318,7 @@ fn a_rerun_that_reads_only_the_status_is_found() {
     );
     // In a string or a comment it is no re-run.
     let not_calls = "// current_exe()\nlet s = \"current_exe()\";\n";
-    assert_eq!(unchecked_reruns("a.rs", not_calls), Vec::<String>::new());
+    assert_eq!(unchecked_reruns(&a_rs(not_calls)), Vec::<String>::new());
 }
 
 // -------------------------------------------------------------- markdown
@@ -402,7 +401,8 @@ fn only_the_allowed_markdown_passes() {
 /// The departures of the doc examples of one file: an `ignore` block, a
 /// `compile_fail` with no error code, and a block that runs but calls a
 /// device type's associated function or a binding.
-fn bad_examples(path: &str, source: &str) -> Vec<String> {
+fn bad_examples(file: &Source) -> Vec<String> {
+    let (path, source) = (file.path(), file.text());
     let mut failures = Vec::new();
     // The open block: its fence line, its info words, and its code so far.
     let mut open: Option<(usize, Vec<String>, String)> = None;
@@ -493,10 +493,7 @@ fn judge(path: &str, at: usize, info: &[String], code: &str) -> Option<String> {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn every_doc_example_carries_its_marker() {
-    let failures: Vec<String> = workspace_sources()
-        .iter()
-        .flat_map(|(p, s)| bad_examples(p, s))
-        .collect();
+    let failures: Vec<String> = stripped_sources().iter().flat_map(bad_examples).collect();
     assert!(
         failures.is_empty(),
         "{} doc example(s) with the wrong marker:\n{}",
@@ -516,13 +513,13 @@ fn a_doc_example_marker_is_judged_by_its_block() {
         "/// ```\n/// fn f(_: &Stream, g: &mut GpuResources) {}\n",
         "/// f(stream, gpu);\n/// let e: Option<Event> = None;\n/// ```\n",
     );
-    assert_eq!(bad_examples("a.rs", clean), Vec::<String>::new());
+    assert_eq!(bad_examples(&a_rs(clean)), Vec::<String>::new());
     let bad = concat!(
         "/// ```ignore\n/// x\n/// ```\n/// ```compile_fail\n/// x\n/// ```\n",
         "/// ```rust\n/// let g = GpuResources::new(0, 0);\n/// ```\n",
         "/// ```\n/// unsafe { fb_recipes_sys::fb_inverse_sqrt(s, 0, p, 0.0) };\n/// ```\n",
     );
-    let f = bad_examples("a.rs", bad);
+    let f = bad_examples(&a_rs(bad));
     assert_eq!(f.len(), 4, "{f:#?}");
     assert!(
         f[0].starts_with("a.rs:1:") && f[0].contains("`ignore`"),
@@ -542,7 +539,7 @@ fn a_doc_example_marker_is_judged_by_its_block() {
     );
     // A device name in a comment of the example, or a binding type, runs.
     let host = "/// ```\n/// // a Block would need a card\n/// let x: fb_recipes_sys::fb_backend = 1;\n/// ```\n";
-    assert_eq!(bad_examples("a.rs", host), Vec::<String>::new());
+    assert_eq!(bad_examples(&a_rs(host)), Vec::<String>::new());
 }
 
 // ------------------------------------------------------------ exports to C
@@ -552,10 +549,10 @@ const QUALIFIERS: [&str; 3] = ["unsafe", "const", "async"];
 
 /// What exports a symbol to C in one file: a `no_mangle` or `export_name`
 /// attribute, and a `pub` `extern` function.
-fn exports(path: &str, source: &str) -> Vec<String> {
-    let code = code_only(source);
+fn exports(file: &Source) -> Vec<String> {
+    let (path, source, code) = (file.path(), file.text(), file.code());
     let mut failures = Vec::new();
-    for a in attributes(&code) {
+    for a in attributes(code) {
         for (at, w) in words(&code[a.start..a.end]) {
             if w == "no_mangle" || w == "export_name" {
                 failures.push(format!(
@@ -565,7 +562,7 @@ fn exports(path: &str, source: &str) -> Vec<String> {
             }
         }
     }
-    let ws = words(&code);
+    let ws = words(code);
     for (k, (i, w)) in ws.iter().enumerate() {
         if *w != "extern" || ws.get(k + 1).is_none_or(|(_, n)| *n != "fn") {
             continue;
@@ -613,15 +610,12 @@ fn c_library(path: &str, manifest: &str) -> Option<String> {
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn nothing_is_exported_to_c() {
     let root = workspace_root();
-    let mut failures: Vec<String> = workspace_sources()
+    let mut failures: Vec<String> = stripped_sources().iter().flat_map(exports).collect();
+    for file in stripped_sources()
         .iter()
-        .flat_map(|(p, s)| exports(p, s))
-        .collect();
-    for (path, _) in workspace_sources()
-        .iter()
-        .filter(|(p, _)| p.ends_with("/build.rs"))
+        .filter(|f| f.path().ends_with("/build.rs"))
     {
-        let manifest = Path::new(path).with_file_name("Cargo.toml");
+        let manifest = Path::new(file.path()).with_file_name("Cargo.toml");
         let text = std::fs::read_to_string(root.join(&manifest)).unwrap_or_default();
         failures.extend(c_library(&manifest.display().to_string(), &text));
     }
@@ -646,12 +640,12 @@ fn an_export_is_found_and_a_callback_is_not_one() {
     let bad = "#[no_mangle]\npub extern \"C\" fn a() {}\n#[unsafe(no_mangle)]\nfn b() {}\n\
                #[unsafe(export_name = \"c\")]\nfn c() {}\npub(crate) unsafe extern \"C-unwind\" fn d() {}\n\
                pub extern fn e() {}\n";
-    let f = exports("a.rs", bad);
+    let f = exports(&a_rs(bad));
     assert_eq!(f.len(), 6, "{f:#?}");
     assert!(f.iter().any(|m| m.starts_with("a.rs:7:")), "{f:#?}");
     let ok = "extern \"C\" fn flush_at_exit() {}\nunsafe extern \"C\" {\n    pub fn fb_x();\n}\n\
               // #[no_mangle]\nlet s = \"pub extern fn\";\nfn republish() {}\n";
-    assert_eq!(exports("a.rs", ok), Vec::<String>::new());
+    assert_eq!(exports(&a_rs(ok)), Vec::<String>::new());
     assert!(c_library("a/Cargo.toml", "[lib]\ncrate-type = [\"cdylib\"]\n").is_some());
     assert!(c_library("a/Cargo.toml", "[lib]\n# crate-type = [\"cdylib\"]\n").is_none());
 }
@@ -661,9 +655,9 @@ fn an_export_is_found_and_a_callback_is_not_one() {
 /// The identifiers of one source that name a library triangular solve of
 /// the C ABI: a word that starts `wwr_` and holds `trsm`, `potrs` or
 /// `getrs`, with its line.
-fn library_triangular_solves(path: &str, source: &str) -> Vec<String> {
-    let code = code_only(source);
-    words(&code)
+fn library_triangular_solves(file: &Source) -> Vec<String> {
+    let (path, source, code) = (file.path(), file.text(), file.code());
+    words(code)
         .into_iter()
         .filter(|(_, w)| {
             w.starts_with("wwr_") && ["trsm", "potrs", "getrs"].iter().any(|r| w.contains(r))
@@ -681,9 +675,9 @@ fn library_triangular_solves(path: &str, source: &str) -> Vec<String> {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn the_librarys_triangular_solves_are_not_called() {
-    let failures: Vec<String> = workspace_sources()
+    let failures: Vec<String> = stripped_sources()
         .iter()
-        .flat_map(|(p, s)| library_triangular_solves(p, s))
+        .flat_map(library_triangular_solves)
         .collect();
     assert!(
         failures.is_empty(),
@@ -697,13 +691,13 @@ fn the_librarys_triangular_solves_are_not_called() {
 fn a_library_triangular_solve_is_found_by_its_name() {
     let bad = "fn f() {\n    wwr_sys::wwr_blas_dtrsm();\n    wwr_solver_dpotrs();\n    \
                wwr_solver_sgetrs_buffer_size();\n}\n";
-    let f = library_triangular_solves("a.rs", bad);
+    let f = library_triangular_solves(&a_rs(bad));
     assert_eq!(f.len(), 3, "{f:#?}");
     assert!(f[0].starts_with("a.rs:2: wwr_blas_dtrsm"), "{f:#?}");
     // The tree's own, a comment and a literal are not one.
     let good = "use fb_core_gpu::device::GpuResources;\n// wwr_blas_dtrsm\nconst S: &str = \"wwr_blas_dtrsm\";\n\
                 fn g() {\n    trsm();\n    wwr_blas_dtrsv();\n}\n";
-    assert_eq!(library_triangular_solves("a.rs", good), [] as [String; 0]);
+    assert_eq!(library_triangular_solves(&a_rs(good)), [] as [String; 0]);
 }
 
 // ----------------------------------- a runtime handle's stream, set once
@@ -722,16 +716,16 @@ const HANDLE_CALLS: [(&str, &str); 3] = [
 /// Each departure from [`HANDLE_CALLS`] in `core/gpu/src/device`'s
 /// `sources`: a call named outside its function, or named other than
 /// once, with the function each is in (the nearest `fn` above it).
-fn misplaced_handle_calls(sources: &[(String, String)]) -> Vec<String> {
+fn misplaced_handle_calls(sources: &[Source]) -> Vec<String> {
     let mut out = Vec::new();
     for (call, home) in HANDLE_CALLS {
         let mut seen = 0;
-        for (path, source) in sources
+        for file in sources
             .iter()
-            .filter(|(p, _)| p.starts_with("core/gpu/src/device"))
+            .filter(|f| f.path().starts_with("core/gpu/src/device"))
         {
-            let code = code_only(source);
-            let ws = words(&code);
+            let (path, source, code) = (file.path(), file.text(), file.code());
+            let ws = words(code);
             for (k, (i, w)) in ws.iter().enumerate() {
                 if *w != call {
                     continue;
@@ -762,7 +756,7 @@ fn misplaced_handle_calls(sources: &[(String, String)]) -> Vec<String> {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_gpus_handles_take_their_stream_once_before_the_workspace() {
-    let failures = misplaced_handle_calls(&workspace_sources());
+    let failures = misplaced_handle_calls(stripped_sources());
     assert!(
         failures.is_empty(),
         "{} handle call(s) out of place (docs/gpu_layer.md, \"The runtime\"):\n{}",
@@ -774,9 +768,9 @@ fn a_gpus_handles_take_their_stream_once_before_the_workspace() {
 #[test]
 fn a_set_stream_outside_new_is_found() {
     let found = |body: &str| {
-        misplaced_handle_calls(&[(
-            "core/gpu/src/device/gpu.rs".to_owned(),
-            format!(
+        misplaced_handle_calls(&[Source::new(
+            "core/gpu/src/device/gpu.rs",
+            &format!(
                 "fn new() {{ wwr_blas_set_stream(); wwr_solver_dn_set_stream(); }}\n\
                  fn bind_workspace() {{ wwr_blas_set_workspace(); }}\n{body}"
             ),
@@ -797,17 +791,17 @@ fn a_set_stream_outside_new_is_found() {
 /// The methods of `GpuResources` that take `&mut self` in `sources`, its
 /// `impl GpuResources` blocks under `core/gpu/src/device/`: the calls
 /// that change a handle's lasting state.
-fn exclusive_calls(sources: &[(String, String)]) -> BTreeSet<String> {
+fn exclusive_calls(sources: &[Source]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    for (_, source) in sources
+    for file in sources
         .iter()
-        .filter(|(p, _)| p.starts_with("core/gpu/src/device"))
+        .filter(|f| f.path().starts_with("core/gpu/src/device"))
     {
-        let code = code_only(source);
+        let code = file.code();
         let mut from = 0;
         while let Some(k) = code[from..].find("impl GpuResources {") {
             let open = from + k + "impl GpuResources ".len();
-            let close = block_end(&code, open + 1).unwrap_or(code.len());
+            let close = block_end(code, open + 1).unwrap_or(code.len());
             for f in fn_items(&code[open..close]) {
                 let params = &code[open + f.params.0..open + f.params.1];
                 if params.trim_start().starts_with("&mut self") {
@@ -845,20 +839,17 @@ fn takes_the_guard_mutably(params: &str) -> bool {
 /// Every function of `sources` with a `&mut GpuResources` parameter whose
 /// doc comment names none of `exclusive`, the `&mut self` calls of the
 /// guard it makes or reaches.
-fn unexplained_exclusive_guards(
-    sources: &[(String, String)],
-    exclusive: &BTreeSet<String>,
-) -> Vec<String> {
+fn unexplained_exclusive_guards(sources: &[Source], exclusive: &BTreeSet<String>) -> Vec<String> {
     let mut out = Vec::new();
-    for (path, source) in sources {
-        let code = code_only(source);
+    for file in sources {
+        let (path, source, code) = (file.path(), file.text(), file.code());
         let lines: Vec<&str> = source.lines().collect();
-        let attrs = attributes(&code);
-        for f in fn_items(&code) {
+        let attrs = attributes(code);
+        for f in fn_items(code) {
             if !takes_the_guard_mutably(&code[f.params.0..f.params.1]) {
                 continue;
             }
-            let doc = doc_above(&lines, &code, &attrs, f.at);
+            let doc = doc_above(&lines, code, &attrs, f.at);
             if !exclusive.iter().any(|c| doc.contains(c.as_str())) {
                 out.push(format!(
                     "{path}:{}: `{}` takes `&mut GpuResources` and its doc names none of \
@@ -876,13 +867,13 @@ fn unexplained_exclusive_guards(
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_mutable_guard_names_the_exclusive_call_it_makes() {
-    let sources = workspace_sources();
-    let exclusive = exclusive_calls(&sources);
+    let sources = stripped_sources();
+    let exclusive = exclusive_calls(sources);
     assert!(
         exclusive.contains("emulate_fp64"),
         "the guard's `&mut self` calls are found: {exclusive:?}"
     );
-    let failures = unexplained_exclusive_guards(&sources, &exclusive);
+    let failures = unexplained_exclusive_guards(sources, &exclusive);
     assert!(
         failures.is_empty(),
         "{} function(s) borrow the guard mutably with no reason (docs/gpu_layer.md, \
@@ -894,11 +885,10 @@ fn a_mutable_guard_names_the_exclusive_call_it_makes() {
 
 #[test]
 fn a_mutable_guard_without_its_reason_is_found() {
-    let device = (
-        "core/gpu/src/device/gpu.rs".to_owned(),
+    let device = Source::new(
+        "core/gpu/src/device/gpu.rs",
         "impl GpuResources {\n    pub fn gemm(&self) {}\n    pub fn emulate_fp64(&mut self) {}\n}\n\
-         impl Drop for GpuResources {\n    fn drop(&mut self) {}\n}\n"
-            .to_owned(),
+         impl Drop for GpuResources {\n    fn drop(&mut self) {}\n}\n",
     );
     let exclusive = exclusive_calls(std::slice::from_ref(&device));
     assert_eq!(
@@ -916,7 +906,7 @@ fn a_mutable_guard_without_its_reason_is_found() {
                // fn f(gpu: &mut GpuResources) {}\n\
                fn g(n: usize, (gpu, s): (&S, &mut GpuResources)) {}\n\
                fn h(f: impl FnOnce(&mut GpuResources) -> u8) {}\n";
-    let f = unexplained_exclusive_guards(&[("a.rs".to_owned(), src.to_owned())], &exclusive);
+    let f = unexplained_exclusive_guards(&[Source::new("a.rs", src)], &exclusive);
     assert_eq!(f.len(), 3, "{f:#?}");
     assert!(f[0].starts_with("a.rs:2: `a` takes"), "{f:#?}");
     assert!(f[1].starts_with("a.rs:6: `c` takes"), "{f:#?}");
@@ -1130,14 +1120,14 @@ fn doc_above(lines: &[&str], code: &str, attrs: &[Attr], at: usize) -> String {
 }
 
 /// The functions of one source, with their doc comments and calls.
-fn functions(path: &str, source: &str) -> Vec<Func> {
-    let code = code_only(source);
+fn functions(file: &Source) -> Vec<Func> {
+    let (path, source, code) = (file.path(), file.text(), file.code());
     let lines: Vec<&str> = source.lines().collect();
-    let attrs = attributes(&code);
+    let attrs = attributes(code);
     let module = module_of(path);
-    let uses = uses(&code, &module);
+    let uses = uses(code, &module);
     let mut out = Vec::new();
-    for f in fn_items(&code) {
+    for f in fn_items(code) {
         let Some((open, close)) = f.body else {
             continue;
         };
@@ -1150,7 +1140,7 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
             })
             .map(|(at, w)| Call {
                 name: w.to_owned(),
-                module: call_module(&code, open + at, w, &module, &uses),
+                module: call_module(code, open + at, w, &module, &uses),
             })
             .collect();
         let head = code[..i].rfind('\n').map_or(0, |p| p + 1);
@@ -1158,11 +1148,11 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
         let public = vis.split_whitespace().next() == Some("pub");
         out.push(Func {
             path: path.to_owned(),
-            line: line_of(&code, i),
+            line: line_of(code, i),
             module: module.clone(),
             name: name.to_owned(),
             public,
-            doc: doc_above(&lines, &code, &attrs, i),
+            doc: doc_above(&lines, code, &attrs, i),
             calls,
         });
     }
@@ -1184,9 +1174,9 @@ fn links(doc: &str, name: &str) -> bool {
 /// The bindings' function names, from a `bindings.rs`: each `pub fn`, and
 /// each `pub safe fn` or `pub unsafe fn` of an `unsafe extern` block (the
 /// ABI entries are bound safe).
-fn binding_names(bindings: &str) -> BTreeSet<String> {
-    let code = code_only(bindings);
-    let ws: Vec<&str> = words(&code).into_iter().map(|w| w.1).collect();
+fn binding_names(bindings: &Source) -> BTreeSet<String> {
+    let code = bindings.code();
+    let ws: Vec<&str> = words(code).into_iter().map(|w| w.1).collect();
     let mut names = BTreeSet::new();
     for (i, w) in ws.iter().enumerate() {
         if *w != "pub" {
@@ -1314,13 +1304,13 @@ fn unlinked(bindings: &BTreeSet<String>, funcs: &[Func]) -> Vec<String> {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn every_safe_wrapper_links_down_to_its_binding() {
-    let sources = workspace_sources();
+    let sources = stripped_sources();
     let crates: Vec<&str> = sources
         .iter()
         // A bindings file with no extern block is a shared header's
         // (`fb-kernel-abi`'s), which binds no function to wrap.
-        .filter(|(_, s)| s.contains("extern \"C\""))
-        .filter_map(|(p, _)| p.strip_suffix("/src/bindings.rs"))
+        .filter(|f| f.text().contains("extern \"C\""))
+        .filter_map(|f| f.path().strip_suffix("/src/bindings.rs"))
         .collect();
     assert!(crates.len() >= 2, "binding crates found: {crates:?}");
     let mut failures = Vec::new();
@@ -1328,14 +1318,14 @@ fn every_safe_wrapper_links_down_to_its_binding() {
         let prefix = format!("{c}/src/");
         let bindings = sources
             .iter()
-            .find(|(p, _)| *p == format!("{prefix}bindings.rs"))
-            .map(|(_, s)| binding_names(s))
+            .find(|f| f.path() == format!("{prefix}bindings.rs"))
+            .map(binding_names)
             .unwrap_or_default();
         assert!(!bindings.is_empty(), "{c}: no binding functions read");
         let funcs: Vec<Func> = sources
             .iter()
-            .filter(|(p, _)| p.starts_with(&prefix) && !p.ends_with("/bindings.rs"))
-            .flat_map(|(p, s)| functions(p, s))
+            .filter(|f| f.path().starts_with(&prefix) && !f.path().ends_with("/bindings.rs"))
+            .flat_map(functions)
             .collect();
         failures.extend(unlinked(&bindings, &funcs));
     }
@@ -1349,10 +1339,10 @@ fn every_safe_wrapper_links_down_to_its_binding() {
 
 #[test]
 fn a_wrapper_links_what_it_calls_or_what_its_helper_does() {
-    let bindings = binding_names(
+    let bindings = binding_names(&a_rs(
         "unsafe extern \"C\" {\n    pub fn fb_a(n: u32);\n    pub fn fb_b();\n    \
          pub safe fn fb_c_abi_version() -> u32;\n    pub unsafe fn fb_d();\n}\n",
-    );
+    ));
     assert_eq!(
         bindings.iter().map(String::as_str).collect::<Vec<_>>(),
         ["fb_a", "fb_b", "fb_c_abi_version", "fb_d"]
@@ -1365,7 +1355,7 @@ fn a_wrapper_links_what_it_calls_or_what_its_helper_does() {
         "fn helper() { inner() }\nfn inner() { unsafe { fb_b() } }\n",
         "/// No binding.\npub fn e(x: &X) { x.fb_a() }\n",
     );
-    let f = unlinked(&bindings, &functions("lib.rs", src));
+    let f = unlinked(&bindings, &functions(&Source::new("lib.rs", src)));
     assert_eq!(f.len(), 2, "{f:#?}");
     assert!(f[0].starts_with("lib.rs:10: b calls `fb_b`"), "{f:#?}");
     assert!(f[1].starts_with("lib.rs:12: c reaches `fb_b`"), "{f:#?}");
@@ -1394,8 +1384,9 @@ fn a_precise_capturing_bound_is_no_use_item() {
 
 #[test]
 fn same_named_helpers_of_two_modules_are_told_apart() {
-    let bindings =
-        binding_names("unsafe extern \"C\" {\n    pub fn fb_a();\n    pub fn fb_b();\n}\n");
+    let bindings = binding_names(&a_rs(
+        "unsafe extern \"C\" {\n    pub fn fb_a();\n    pub fn fb_b();\n}\n",
+    ));
     let files = [
         (
             "x/gpu/src/launch/a/mod.rs",
@@ -1422,7 +1413,10 @@ fn same_named_helpers_of_two_modules_are_told_apart() {
             ),
         ),
     ];
-    let funcs: Vec<Func> = files.iter().flat_map(|(p, s)| functions(p, s)).collect();
+    let funcs: Vec<Func> = files
+        .iter()
+        .flat_map(|(p, s)| functions(&Source::new(p, s)))
+        .collect();
     let f = unlinked(&bindings, &funcs);
     assert_eq!(f.len(), 3, "{f:#?}");
     assert!(
@@ -1443,11 +1437,11 @@ fn same_named_helpers_of_two_modules_are_told_apart() {
 
 /// The messages of every contract in the workspace whose attribute is one
 /// of `kinds`.
-fn contract_messages(sources: &[(String, String)], kinds: &[&str]) -> BTreeSet<String> {
+fn contract_messages(sources: &[Source], kinds: &[&str]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    for (_, source) in sources {
-        let code = code_only(source);
-        for a in attributes(&code) {
+    for file in sources {
+        let (source, code) = (file.text(), file.code());
+        for a in attributes(code) {
             if kinds.contains(&a.name.as_str()) {
                 out.extend(string_literals(&source[a.start..a.end]).pop());
             }
@@ -1468,10 +1462,10 @@ struct PanicTest {
 }
 
 /// Every `#[should_panic(expected = …)]` test of one file.
-fn panic_tests(source: &str) -> Vec<PanicTest> {
-    let code = code_only(source);
+fn panic_tests(file: &Source) -> Vec<PanicTest> {
+    let (source, code) = (file.text(), file.code());
     let b = code.as_bytes();
-    let attrs = attributes(&code);
+    let attrs = attributes(code);
     let mut out = Vec::new();
     // One flag per open brace: whether what it opens is debug-only.
     let mut frames = vec![false];
@@ -1527,7 +1521,7 @@ fn panic_tests(source: &str) -> Vec<PanicTest> {
                             if !expected.is_empty() {
                                 out.push(PanicTest {
                                     line: a.line,
-                                    name: next_fn(&code, i).to_owned(),
+                                    name: next_fn(code, i).to_owned(),
                                     expected,
                                     debug: here_debug || debug,
                                 });
@@ -1559,8 +1553,9 @@ fn tripped<'m>(messages: &'m BTreeSet<String>, expected: &str) -> Option<&'m Str
 /// Every `#[should_panic(expected = …)]` test in one file whose text is a
 /// debug contract's message and that is not under `#[cfg(debug_assertions)]`,
 /// on itself or on a module, `impl` or file around it.
-fn undebugged(path: &str, source: &str, messages: &BTreeSet<String>) -> Vec<String> {
-    panic_tests(source)
+fn undebugged(file: &Source, messages: &BTreeSet<String>) -> Vec<String> {
+    let path = file.path();
+    panic_tests(file)
         .into_iter()
         .filter(|t| !t.debug)
         .filter_map(|t| {
@@ -1580,12 +1575,12 @@ fn undebugged(path: &str, source: &str, messages: &BTreeSet<String>) -> Vec<Stri
 /// `#[cfg(debug_assertions)]`: the contract holds in release too, so its
 /// test runs there.
 fn needlessly_debug(
-    path: &str,
-    source: &str,
+    file: &Source,
     always: &BTreeSet<String>,
     debug: &BTreeSet<String>,
 ) -> Vec<String> {
-    panic_tests(source)
+    let path = file.path();
+    panic_tests(file)
         .into_iter()
         .filter(|t| t.debug && tripped(debug, &t.expected).is_none())
         .filter_map(|t| {
@@ -1603,12 +1598,9 @@ fn needlessly_debug(
 
 /// Every contract-tripping test of one file, as `(path::name, line, the
 /// message it trips)`.
-fn trip_cases(
-    path: &str,
-    source: &str,
-    messages: &BTreeSet<String>,
-) -> Vec<(String, usize, String)> {
-    panic_tests(source)
+fn trip_cases(file: &Source, messages: &BTreeSet<String>) -> Vec<(String, usize, String)> {
+    let path = file.path();
+    panic_tests(file)
         .into_iter()
         .filter_map(|t| {
             tripped(messages, &t.expected)
@@ -1635,16 +1627,16 @@ fn uncited_trips(trips: &[(String, usize, String)], register: &str) -> Vec<Strin
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_trip_case_is_a_rules_check() {
-    let sources = workspace_sources();
+    let sources = stripped_sources();
     let kinds: Vec<&str> = DEBUG_CONTRACTS
         .iter()
         .chain(&ALWAYS_CONTRACTS)
         .copied()
         .collect();
-    let messages = contract_messages(&sources, &kinds);
+    let messages = contract_messages(sources, &kinds);
     let trips: Vec<(String, usize, String)> = sources
         .iter()
-        .flat_map(|(p, s)| trip_cases(p, s, &messages))
+        .flat_map(|f| trip_cases(f, &messages))
         .collect();
     assert!(trips.len() > 3, "only {} trip cases found", trips.len());
     let register: String = split_doc("rules").into_iter().map(|(_, t)| t).collect();
@@ -1660,14 +1652,14 @@ fn a_trip_case_is_a_rules_check() {
 #[test]
 fn a_trip_case_is_found_by_its_message_and_cited_by_its_path() {
     let src = "#[debug_ensures(ret > 0, \"the runs tile the records\")]\nfn f() -> u32 { 1 }\n";
-    let messages = contract_messages(&[("c.rs".to_owned(), src.to_owned())], &DEBUG_CONTRACTS);
+    let messages = contract_messages(&[Source::new("c.rs", src)], &DEBUG_CONTRACTS);
     let tests = "#[cfg(debug_assertions)]\nmod tests {\n    #[test]\n    \
                  #[should_panic(expected = \"the runs tile\")]\n    fn cited() {}\n    \
                  #[test]\n    #[should_panic(expected = \"the runs tile the records\")]\n    \
                  fn kept() {}\n    #[test]\n    #[should_panic(expected = \"tile\")]\n    \
                  fn bare() {}\n    #[test]\n    #[should_panic(expected = \"a body assert\")]\n    \
                  fn other() {}\n}\n";
-    let trips = trip_cases("t.rs", tests, &messages);
+    let trips = trip_cases(&Source::new("t.rs", tests), &messages);
     let keys: Vec<&str> = trips.iter().map(|(k, _, _)| k.as_str()).collect();
     assert_eq!(keys, ["t.rs::cited", "t.rs::kept", "t.rs::bare"]);
     let register = "| a rule | stated | `t.rs::cited` (the cut) |\n| other | | t.rs::bare |\n";
@@ -1680,8 +1672,8 @@ fn a_trip_case_is_found_by_its_message_and_cited_by_its_path() {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_test_that_trips_a_contract_is_debug_only() {
-    let sources = workspace_sources();
-    let messages = contract_messages(&sources, &DEBUG_CONTRACTS);
+    let sources = stripped_sources();
+    let messages = contract_messages(sources, &DEBUG_CONTRACTS);
     assert!(
         messages.len() > 10,
         "only {} contract messages",
@@ -1689,7 +1681,7 @@ fn a_test_that_trips_a_contract_is_debug_only() {
     );
     let failures: Vec<String> = sources
         .iter()
-        .flat_map(|(p, s)| undebugged(p, s, &messages))
+        .flat_map(|f| undebugged(f, &messages))
         .collect();
     assert!(
         failures.is_empty(),
@@ -1702,10 +1694,9 @@ fn a_test_that_trips_a_contract_is_debug_only() {
 #[test]
 fn a_contract_test_is_debug_by_its_own_cfg_or_its_modules() {
     let messages = contract_messages(
-        &[(
-            "c.rs".to_owned(),
-            "#[debug_requires(n > 0, \"a matrix of at least one row\")]\nfn f(n: usize) {}\n"
-                .to_owned(),
+        &[Source::new(
+            "c.rs",
+            "#[debug_requires(n > 0, \"a matrix of at least one row\")]\nfn f(n: usize) {}\n",
         )],
         &DEBUG_CONTRACTS,
     );
@@ -1715,28 +1706,34 @@ fn a_contract_test_is_debug_by_its_own_cfg_or_its_modules() {
               #[cfg(all(test, debug_assertions))]\nmod tests {\n    #[test]\n    \
               #[should_panic(expected = \"a matrix of at least one row\")]\n    fn b() { {} }\n}\n\
               #[test]\n#[should_panic(expected = \"count is 5, but data holds 4\")]\nfn c() {}\n";
-    assert_eq!(undebugged("t.rs", ok, &messages), Vec::<String>::new());
+    assert_eq!(
+        undebugged(&Source::new("t.rs", ok), &messages),
+        Vec::<String>::new()
+    );
     let bad = "#[cfg(test)]\nmod tests {\n    #[test]\n    #[should_panic(\n        expected = \
                \"a matrix of at least one row\"\n    )]\n    fn a() {}\n}\n\
                #[cfg(not(debug_assertions))]\n#[test]\n#[should_panic(expected = \"one row\")]\nfn b() {}\n\
                #[cfg(debug_assertions)]\nfn helper() {}\n#[test]\n#[should_panic(expected = \"one row\")]\nfn c() {}\n";
-    let f = undebugged("t.rs", bad, &messages);
+    let f = undebugged(&Source::new("t.rs", bad), &messages);
     assert_eq!(f.len(), 3, "{f:#?}");
     assert!(f[0].starts_with("t.rs:4:"), "{f:#?}");
     let whole =
         "#![cfg(debug_assertions)]\n#[test]\n#[should_panic(expected = \"one row\")]\nfn a() {}\n";
-    assert_eq!(undebugged("t.rs", whole, &messages), Vec::<String>::new());
+    assert_eq!(
+        undebugged(&Source::new("t.rs", whole), &messages),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_test_that_trips_an_always_on_contract_runs_in_release() {
-    let sources = workspace_sources();
-    let always = contract_messages(&sources, &ALWAYS_CONTRACTS);
-    let debug = contract_messages(&sources, &DEBUG_CONTRACTS);
+    let sources = stripped_sources();
+    let always = contract_messages(sources, &ALWAYS_CONTRACTS);
+    let debug = contract_messages(sources, &DEBUG_CONTRACTS);
     let failures: Vec<String> = sources
         .iter()
-        .flat_map(|(p, s)| needlessly_debug(p, s, &always, &debug))
+        .flat_map(|f| needlessly_debug(f, &always, &debug))
         .collect();
     assert!(
         failures.is_empty(),
@@ -1750,7 +1747,7 @@ fn a_test_that_trips_an_always_on_contract_runs_in_release() {
 fn an_always_on_contract_test_is_found_under_a_debug_cfg() {
     let src = "#[requires(n > 0, \"a matrix of at least one row\")]\nfn f(n: usize) {}\n\
                #[debug_requires(m > 0, \"m is positive\")]\nfn g(m: usize) {}\n";
-    let sources = [("c.rs".to_owned(), src.to_owned())];
+    let sources = [Source::new("c.rs", src)];
     let always = contract_messages(&sources, &ALWAYS_CONTRACTS);
     let debug = contract_messages(&sources, &DEBUG_CONTRACTS);
     assert_eq!(always.len(), 1);
@@ -1758,15 +1755,18 @@ fn an_always_on_contract_test_is_found_under_a_debug_cfg() {
     let ok = "#[test]\n#[should_panic(expected = \"at least one row\")]\nfn a() {}\n\
               #[test]\n#[cfg(debug_assertions)]\n#[should_panic(expected = \"m is positive\")]\nfn b() {}\n";
     assert_eq!(
-        needlessly_debug("t.rs", ok, &always, &debug),
+        needlessly_debug(&Source::new("t.rs", ok), &always, &debug),
         Vec::<String>::new()
     );
     let bad = "#[test]\n#[cfg(debug_assertions)]\n#[should_panic(expected = \"one row\")]\nfn a() {}\n\
                #[cfg(all(test, debug_assertions))]\nmod tests {\n    #[test]\n    \
                #[should_panic(expected = \"a matrix of at least one row\")]\n    fn b() {}\n}\n";
-    let f = needlessly_debug("t.rs", bad, &always, &debug);
+    let f = needlessly_debug(&Source::new("t.rs", bad), &always, &debug);
     assert_eq!(f.len(), 2, "{f:#?}");
     assert!(f[0].starts_with("t.rs:3:"), "{f:#?}");
     // And the debug-only check does not take an always-on message for one.
-    assert_eq!(undebugged("t.rs", ok, &debug), Vec::<String>::new());
+    assert_eq!(
+        undebugged(&Source::new("t.rs", ok), &debug),
+        Vec::<String>::new()
+    );
 }
