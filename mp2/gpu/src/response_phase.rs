@@ -519,6 +519,12 @@ impl ResponsePhase {
             reason = "ResponsePhase::new's contract, and its refusal of a row's n_occ n_vir² past i32"
         )]
         let (qi, oi, vi, tile_i, slab_i) = (q as i32, o as i32, v as i32, tile as i32, slab as i32);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "ResponsePhase::new's refusal of a row's n_occ n_vir² past i32"
+        )]
+        let ov_i = (o * v) as i32;
         let tile_l = i64::from(tile_i);
         // The energies as one slice type, for the launch's one parameter.
         let (eps_occ, eps_vir) = (part(eps_occ, 0, o), part(eps_vir, 0, v));
@@ -700,19 +706,7 @@ impl ResponsePhase {
                         OP_N, OP_N, tile_i, oi, oi, -1.0, &t_i, tile_i, &f_o, oi, 1.0, out, tile_i,
                     )?;
                     gpu.gemm(
-                        OP_N,
-                        OP_N,
-                        vi,
-                        oi * vi,
-                        vi,
-                        1.0,
-                        &f_v,
-                        vi,
-                        &t_i,
-                        vi,
-                        1.0,
-                        out,
-                        vi,
+                        OP_N, OP_N, vi, ov_i, vi, 1.0, &f_v, vi, &t_i, vi, 1.0, out, vi,
                     )?;
                     gpu.gemm_strided_batched(
                         OP_N, OP_N, vi, vi, vi, 1.0, &t_i, vi, tile_l, &f_v, vi, 0, 1.0, out, vi,
@@ -794,21 +788,7 @@ impl ResponsePhase {
                     }
                     let p_ab = &mut part_mut(&mut results, shares * xl + o * o, tile);
                     for (l, r, beta) in [(&xx_i, &x_i, beta), (&x_i, &xx_i, 1.0)] {
-                        gpu.gemm(
-                            OP_N,
-                            OP_T,
-                            vi,
-                            vi,
-                            oi * vi,
-                            2.0,
-                            l,
-                            vi,
-                            r,
-                            vi,
-                            beta,
-                            p_ab,
-                            vi,
-                        )?;
+                        gpu.gemm(OP_N, OP_T, vi, vi, ov_i, 2.0, l, vi, r, vi, beta, p_ab, vi)?;
                     }
                 }
             }

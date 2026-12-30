@@ -302,17 +302,20 @@ where
         blas_extent("caspt2 fock: n_aux", q)?,
         blas_extent("caspt2 fock: the occupied orbitals", o)?,
     );
-    let (mq, oq) = (
-        i64::from(blas_extent("caspt2 fock: n_mo n_aux", m * q)?),
-        i64::from(blas_extent("caspt2 fock: n_occ n_aux", o * q)?),
+    let (mq_i, oq_i, om_i, mm_i) = (
+        blas_extent("caspt2 fock: n_mo n_aux", m * q)?,
+        blas_extent("caspt2 fock: n_occ n_aux", o * q)?,
+        blas_extent("caspt2 fock: n_occ n_mo", o * m)?,
+        blas_extent("caspt2 fock: n_mo²", m * m)?,
     );
+    let (mq, oq) = (i64::from(mq_i), i64::from(oq_i));
 
     // Coulomb: d_Q over B's occupied rows, then f += Bᵀ d.
-    gpu.gemv(OP_N, qi, oi * mi, 1.0, b, qi, &d, 0.0, &mut coulomb)?;
+    gpu.gemv(OP_N, qi, om_i, 1.0, b, qi, &d, 0.0, &mut coulomb)?;
     gpu.gemv(
         OP_T,
         qi,
-        mi * mi,
+        mm_i,
         1.0,
         b,
         qi,
@@ -336,12 +339,12 @@ where
             OP_N,
             wi,
             mi,
-            oi * qi,
+            oq_i,
             -0.5,
             &y,
-            oi * qi,
+            oq_i,
             b,
-            mi * qi,
+            mq_i,
             1.0,
             &mut part_mut(f, p0, (m - 1) * m + w),
             mi,

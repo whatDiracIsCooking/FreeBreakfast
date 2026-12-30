@@ -193,21 +193,9 @@ impl<'a> OrbitalHessian<'a> {
         let (n, o) = (self.n, self.o);
         let (v, no) = (n - o, n * o);
         let vo = v * o;
-        let [ni, oi, vi, vo_i, mi] = blas_dims([n, o, v, vo, m])?;
+        let [ni, oi, vi, vo_i, mi, om_i] = blas_dims([n, o, v, vo, m, o * m])?;
         held.gpu(GPU0).gemm(
-            OP_N,
-            OP_N,
-            ni,
-            oi * mi,
-            vi,
-            2.0,
-            &self.c_v,
-            ni,
-            input,
-            vi,
-            0.0,
-            left,
-            ni,
+            OP_N, OP_N, ni, om_i, vi, 2.0, &self.c_v, ni, input, vi, 0.0, left, ni,
         )?;
         self.two_electron(held, jk, (&*left, m), sums)?;
         let gpu = held.gpu(GPU0);
@@ -230,19 +218,7 @@ impl<'a> OrbitalHessian<'a> {
         }
         gpu.dgmm(LEFT, vo_i, mi, input, vo_i, &gap, output, vo_i)?;
         gpu.gemm(
-            OP_T,
-            OP_N,
-            vi,
-            oi * mi,
-            ni,
-            1.0,
-            &self.c_v,
-            ni,
-            &*half,
-            ni,
-            1.0,
-            output,
-            vi,
+            OP_T, OP_N, vi, om_i, ni, 1.0, &self.c_v, ni, &*half, ni, 1.0, output, vi,
         )
     }
 

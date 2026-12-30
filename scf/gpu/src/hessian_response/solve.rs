@@ -88,7 +88,7 @@ impl ResponseTenants<'_> {
         let (n, o) = (self.n, self.o);
         let (v, n2, no) = (n - o, n * n, n * o);
         let vo = v * o;
-        let [ni, vi, three] = blas_dims([n, v, DIPOLE])?;
+        let [ni, vi, three, n_three] = blas_dims([n, v, DIPOLE, n * DIPOLE])?;
         let n2_stride = i64::from(ni) * i64::from(ni);
         let keep = !dipole.is_empty();
         let mut h_mu = self.stage[0].take().expect("staged");
@@ -159,7 +159,7 @@ impl ResponseTenants<'_> {
                     OP_T,
                     OP_N,
                     ni,
-                    ni * three,
+                    n_three,
                     ni,
                     1.0,
                     &c,
@@ -252,7 +252,7 @@ impl ResponseTenants<'_> {
         let (n, o, m) = (self.n, self.o, columns(self.highest));
         let (v, n2, no) = (n - o, n * n, n * o);
         let vo = v * o;
-        let [ni, oi, vi, three] = blas_dims([n, o, v, DIPOLE])?;
+        let [ni, oi, vi, three, n_three] = blas_dims([n, o, v, DIPOLE, n * DIPOLE])?;
         let (no_stride, vo_stride) = (i64::from(ni) * i64::from(oi), i64::from(vi) * i64::from(oi));
         let c_o = part(&c, 0, no);
         let c_v = part(&c, no, n * v);
@@ -290,7 +290,7 @@ impl ResponseTenants<'_> {
             let g_and_b = scope!("G and B");
             let (x0, len) = (3 * atoms.start, 3 * atoms.len());
             let nob = len * no;
-            let [li] = blas_dims([len])?;
+            let [li, nli] = blas_dims([len, n * len])?;
             let d_eps = part(&self.small, 0, o * 3 * self.atoms);
             right_hand_sides(
                 held,
@@ -430,7 +430,7 @@ impl ResponseTenants<'_> {
                     OP_T,
                     OP_N,
                     ni,
-                    ni * li,
+                    nli,
                     ni,
                     1.0,
                     &c,
@@ -476,7 +476,7 @@ impl ResponseTenants<'_> {
                         OP_T,
                         OP_N,
                         ni,
-                        ni * three,
+                        n_three,
                         ni,
                         1.0,
                         &c,

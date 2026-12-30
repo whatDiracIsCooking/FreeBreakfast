@@ -637,17 +637,17 @@ impl Body<'_> {
         gpu.gemm(
             OP_N,
             OP_N,
-            mi * qi,
+            mq,
             mi,
             mi,
             1.0,
             b,
-            mi * qi,
+            mq,
             &self.r,
             mi,
             0.0,
             &mut self.rotated,
-            mi * qi,
+            mq,
         )?;
         let mut rows = part_mut(&mut self.work, 0, m * m * q);
         gpu.gemm_strided_batched(
