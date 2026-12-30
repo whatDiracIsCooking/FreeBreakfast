@@ -67,13 +67,13 @@ def _no_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_imports_only_the_standard_library() -> None:
-    tree = ast.parse(_METRICS_PY.read_text())
     names = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            names |= {a.name.split(".")[0] for a in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            names.add(node.module.split(".")[0])
+    for path in [_METRICS_PY, *sorted((_METRICS_PY.parent / "metricspy").glob("*.py"))]:
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Import):
+                names |= {a.name.split(".")[0] for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                names.add(node.module.split(".")[0])
     assert names - {"__future__"} <= sys.stdlib_module_names, names
 
 
