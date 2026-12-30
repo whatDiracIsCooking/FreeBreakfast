@@ -467,7 +467,7 @@ impl HessianLayout {
             || PairScratch::new(self.l, natom),
             |scratch, (a, b, block)| {
                 let (a, b) = (&self.shells[a], &self.shells[b]);
-                potential_en_pair((a, &views[a.l]), (b, &views[b.l]), charges, scratch, block);
+                potential_en_pair(a, &views[a.l], b, &views[b.l], charges, scratch, block);
             },
         );
     }

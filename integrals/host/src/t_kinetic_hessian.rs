@@ -169,5 +169,5 @@ pub(crate) fn kinetic_pair(
             }
         }
     }
-    to_spherical_blocks(cart, (va, vb), out);
+    to_spherical_blocks(cart, va, vb, out);
 }

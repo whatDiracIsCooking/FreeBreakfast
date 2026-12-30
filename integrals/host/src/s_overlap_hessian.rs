@@ -157,5 +157,5 @@ pub(crate) fn overlap_pair(
             }
         }
     }
-    to_spherical_blocks(cart, (va, vb), out);
+    to_spherical_blocks(cart, va, vb, out);
 }

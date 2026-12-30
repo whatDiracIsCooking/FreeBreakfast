@@ -142,7 +142,7 @@ impl HessianLayout {
                 let (va, vb) = (&views[a.l], &views[b.l]);
                 potential_first_pair(a, b, (va, vb), charges, (&every, true), scratch);
                 let cart = &scratch.blocks()[..first_blocks(natom) * va.ncart() * vb.ncart()];
-                to_spherical_blocks(cart, (va, vb), block);
+                to_spherical_blocks(cart, va, vb, block);
             },
         );
     }

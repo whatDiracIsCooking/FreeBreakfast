@@ -65,7 +65,7 @@ core/kernel_abi code 0 0 0 2
 doc_check tests 5 0 1 1
 integrals/gpu code 3 24 11 271
 integrals/gpu tests 18 1 1 46
-integrals/host code 0 1 0 37
+integrals/host code 0 1 0 34
 integrals/host tests 0 0 0 6
 integrals/sys code 0 8 0 50
 integrals/sys tests 2 0 0 5
