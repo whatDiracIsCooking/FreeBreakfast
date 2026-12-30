@@ -18,6 +18,7 @@ use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::Lagrangian;
+use fb_mp2::lagrangian::{Integrals, Results, Sources, Work};
 
 use super::{Mp2DensityStep, orbitals_of, passes, slab_len};
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -191,7 +192,7 @@ impl Step<MainBus> for Mp2LagrangianStep {
         // B_ia, Γ_ia and the transposed Γ.
         let len = slab_len(shared, (a, v), 3, "Γ_ia transposed")?;
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        Lagrangian::new(&mut device, &mut pinned, (n, o));
+        Lagrangian::new(&mut device, &mut pinned, n, o);
         budget.scratch(GPU0, Kind::Device, device.bytes());
         budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
         lock_eri_and_every_gpu(budget);
@@ -231,29 +232,40 @@ impl Step<MainBus> for Mp2LagrangianStep {
         let density = view.read(Mp2DensityStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
-        out.widths = Lagrangian::new(&mut Layout::new(), &mut Layout::new(), (n, o)).run(
+        let from = Sources {
+            eri: Integrals {
+                manager,
+                dims: &dims.eri,
+                basis: &shared.basis,
+            },
+            frozen,
+            c: scf.c(),
+            eps: scf.epsilon(),
+            c_device: scf.c_device(),
+            gamma: density.gamma(),
+            p_ij: density.p_ij(),
+            p_ab: density.p_ab(),
+        };
+        out.widths = Lagrangian::new(&mut Layout::new(), &mut Layout::new(), n, o).run(
             held,
             scratch,
             Self::NAME,
-            (manager, &dims.eri, &shared.basis),
-            frozen,
-            (scf.c(), scf.epsilon(), scf.c_device()),
-            (density.gamma(), density.p_ij(), density.p_ab()),
-            [
-                &mut out.lagrangian,
-                &mut out.p_occupied,
-                &mut out.p_ao,
-                &mut out.g_ao,
-                &mut out.y_oo,
-                &mut out.y_ov,
-                &mut out.y_vv,
-            ],
-            [
-                &mut out.y_vo,
-                &mut out.gamma_t,
-                &mut out.lambda_o,
-                &mut out.lambda_v,
-            ],
+            &from,
+            Results {
+                lagrangian: &mut out.lagrangian,
+                p_occupied: &mut out.p_occupied,
+                p_ao: &mut out.p_ao,
+                g_ao: &mut out.g_ao,
+                y_oo: &mut out.y_oo,
+                y_ov: &mut out.y_ov,
+                y_vv: &mut out.y_vv,
+            },
+            Work {
+                y_vo: &mut out.y_vo,
+                gamma_t: &mut out.gamma_t,
+                lambda_o: &mut out.lambda_o,
+                lambda_v: &mut out.lambda_v,
+            },
         )?;
         let [w_o, w_v] = out.widths;
         log_widths::<Self>(

@@ -110,7 +110,7 @@ mod bindings;
 mod density_phase;
 mod df_gradient;
 pub mod hessian;
-mod lagrangian;
+pub mod lagrangian;
 mod launch;
 mod pair_phase;
 pub mod relaxation;
