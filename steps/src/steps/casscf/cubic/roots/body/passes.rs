@@ -276,7 +276,10 @@ pub(super) fn respond(
     host.one_hot[at.s] = 1.0;
     let groups_at = At {
         aux: at.aux,
-        reads: (at.casscf, at.core, at.metric, at.manager),
+        casscf: at.casscf,
+        core: at.core,
+        metric: at.metric,
+        manager: at.manager,
         space: (at.space, at.sets),
         one_hot: &host.one_hot,
         first: (host_m1, &s_x, &h_x),
@@ -295,7 +298,9 @@ pub(super) fn respond(
     groups(
         shared,
         held,
-        (body, point, scratch),
+        body,
+        point,
+        scratch,
         groups_at,
         [&mut *e2, &mut *e1, &mut *e0],
     )?;

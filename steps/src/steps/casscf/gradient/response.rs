@@ -46,7 +46,8 @@ use crate::steps::eri::EriStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod point;
-use point::{Focks, HostEnds, Integrals, Point, Sides, active_space, right_hand_sides, solve};
+pub(crate) use point::{Focks, Integrals};
+use point::{HostEnds, Point, Sides, active_space, right_hand_sides, solve};
 
 /// The `casscf_response` step runs on gpu0 under the manager's lock and every
 /// GPU's.

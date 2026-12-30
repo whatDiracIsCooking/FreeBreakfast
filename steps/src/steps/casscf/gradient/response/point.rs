@@ -133,7 +133,7 @@ impl<'a> Point<'a> {
 
 /// The active-space integrals' tenants on gpu0: h_eff, (tu|vw), ppaa and
 /// papa.
-pub(super) struct Integrals<'l> {
+pub(crate) struct Integrals<'l> {
     h_eff: DeviceScratch<'l, f64>,
     eri: DeviceScratch<'l, f64>,
     ppaa: DeviceScratch<'l, f64>,
@@ -143,7 +143,7 @@ pub(super) struct Integrals<'l> {
 impl<'l> Integrals<'l> {
     /// The tenants from `scratch`, at the layout's spans of h_eff,
     /// (tu|vw), ppaa and papa, in that order.
-    pub(super) fn carve([h_eff, eri, ppaa, papa]: [Span<f64>; 4], scratch: &'l Lease<'_>) -> Self {
+    pub(crate) fn carve([h_eff, eri, ppaa, papa]: [Span<f64>; 4], scratch: &'l Lease<'_>) -> Self {
         let dev = |span| scratch.device(GPU0, span);
         Self {
             h_eff: dev(h_eff),
@@ -155,7 +155,7 @@ impl<'l> Integrals<'l> {
 
     /// The tenants as [`EriManager::active_space`] fills them, for `m`
     /// orbitals of `a` active.
-    pub(super) fn parts(&mut self, m: usize, a: usize) -> ActiveSpaceInto<'_> {
+    pub(crate) fn parts(&mut self, m: usize, a: usize) -> ActiveSpaceInto<'_> {
         ActiveSpaceInto {
             h_eff: part_mut(&mut self.h_eff, 0, a * a),
             eri: part_mut(&mut self.eri, 0, a.pow(4)),
@@ -167,7 +167,7 @@ impl<'l> Integrals<'l> {
 
 /// The Fock build's tenants on gpu0: F^I, F^A, the generalized F and the
 /// packed gradient.
-pub(super) struct Focks<'l> {
+pub(crate) struct Focks<'l> {
     inactive: DeviceScratch<'l, f64>,
     active: DeviceScratch<'l, f64>,
     generalized: DeviceScratch<'l, f64>,
@@ -176,7 +176,7 @@ pub(super) struct Focks<'l> {
 
 impl<'l> Focks<'l> {
     /// The tenants from `scratch`, at the layout's `matrices`.
-    pub(super) fn carve(spans: [Span<f64>; 4], scratch: &'l Lease<'_>) -> Self {
+    pub(crate) fn carve(spans: [Span<f64>; 4], scratch: &'l Lease<'_>) -> Self {
         let [inactive, active, generalized, gradient] = spans.map(|s| scratch.device(GPU0, s));
         Self {
             inactive,
@@ -188,7 +188,7 @@ impl<'l> Focks<'l> {
 
     /// The tenants as [`fock::build`] fills them, for `m` orbitals and
     /// `count` pairs.
-    pub(super) fn parts(&mut self, m: usize, count: usize) -> Matrices<'_> {
+    pub(crate) fn parts(&mut self, m: usize, count: usize) -> Matrices<'_> {
         Matrices {
             inactive: part_mut(&mut self.inactive, 0, m * m),
             active: part_mut(&mut self.active, 0, m * m),
