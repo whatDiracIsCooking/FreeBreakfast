@@ -3,6 +3,7 @@
 //! build it once and solve a Lagrangian at it as often as it needs
 //! (`docs/nevpt2_gradient.md`, "What it holds").
 
+use builds::{At, First, HessianSpans, Later, densities};
 use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::Sigma;
@@ -13,17 +14,17 @@ use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
-use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian::Hessian;
+use fb_mcscf::fock::Matrices;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::zvector::response_tolerance_for;
 use fb_mrpt::nevpt2::state::Reference;
 
 use super::tenants::{PreludeSpans, integrals};
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::eri::EriStep;
+
+mod builds;
 
 /// What [`prelude`] hands its body: the strings on gpu0 and the roots over
 /// them of the parity their solve leaves them
@@ -37,6 +38,8 @@ use crate::steps::eri::EriStep;
 /// active-space integrals' scratch, done with, for the body's own calls at
 /// the same orbital counts (the Lagrangian's gate,
 /// `fb_mrpt::nevpt2::lagrangian::Spans::carve_lent`).
+///
+/// [`response_tolerance_for`]: fb_mcscf::zvector::response_tolerance_for
 pub(in crate::steps) struct Point<'p, 'l> {
     pub(in crate::steps) roots: (
         (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
@@ -103,16 +106,16 @@ pub(super) fn parity(shared: &Shared, sets: &(StringSet, StringSet)) -> Parity {
 /// point inside `body` as often as it needs, `nevpt2_response`'s
 /// Lagrangian once.
 ///
+/// [`fock::build`]: fb_mcscf::fock::build
+/// [`Hessian::new`]: fb_mcscf::hessian::Hessian::new
+/// [`response_tolerance_for`]: fb_mcscf::zvector::response_tolerance_for
+///
 /// # Errors
 /// [`Pairs::new`]'s, a gemm's, a copy's or a read's failure, the manager
 /// calls', the RDMs', the Fock's, H's and H̃'s; then `body`'s.
 #[expect(
     clippy::type_complexity,
-    reason = "the orbitals and their counts, then the roots, as compute holds them"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the point's builds in the order their shared scratch allows, each reading the last one's"
+    reason = "its callers are outside this file group"
 )]
 pub(in crate::steps) fn prelude<'l, R>(
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
@@ -129,6 +132,17 @@ pub(in crate::steps) fn prelude<'l, R>(
     let q = at.0.n_aux;
     let count = Pairs::new(m, nc, a)?.count();
     let dev = |span| scratch.device(GPU0, span);
+    let p = At {
+        manager,
+        at,
+        scratch,
+        orbitals: (h, c, m),
+        space: (nc, a),
+        sets,
+        roots: (energies, weights, vectors),
+        tolerance,
+        count,
+    };
 
     let point = scope!(info, "point");
     let (mut h_mo, mut b_mo, h_b) = (dev(t.h_mo), t.b_mo.map(dev), scratch.pinned(GPU0, t.h_b));
@@ -171,88 +185,34 @@ pub(in crate::steps) fn prelude<'l, R>(
     let staging = scratch.pinned(GPU0, t.h_sigma);
     drop(sigma.set_integrals(on, e_core, &h_h_eff[..a * a], &h_eri[..a.pow(4)], staging)?);
 
-    let (mut gamma, mut gamma2) = (dev(t.gamma), dev(t.gamma2));
-    fb_ci::rdm::rdm12(
-        held.gpu(GPU0),
-        strings,
-        fb_ci::sigma::Layout::Full,
-        weights,
-        &vectors,
-        &mut gamma,
-        &mut gamma2,
-        &mut dev(t.rdm),
-    )?;
-    let [inactive, active, generalized, g_packed] = t.matrices;
-    let (mut inactive, mut active) = (dev(inactive), dev(active));
-    let (mut generalized, mut g_packed) = (dev(generalized), dev(g_packed));
-    let mut matrices = Matrices {
-        inactive: part_mut(&mut inactive, 0, m * m),
-        active: part_mut(&mut active, 0, m * m),
-        generalized: part_mut(&mut generalized, 0, m * m),
-        gradient: part_mut(&mut g_packed, 0, count),
-    };
-    let mut fock_scratch = dev(t.fock);
-    let (_, _energy_end) = fock::build(
-        manager,
-        at,
-        held,
-        (h, c, m),
-        (nc, a),
-        (e_core, &into),
-        (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
-        (&mut fock_scratch, scratch.pinned(GPU0, t.h_energy)),
-        &mut matrices,
-    )?;
-    let gradient = turn_read!(
-        (held.gpu(GPU0).stream()).download(scratch.pinned(GPU0, t.h_g), &matrices.gradient)?
-    )?;
-    let mut store = dev(t.store);
-    let (hessian, diagonal) = Hessian::new(
-        manager,
-        at,
-        held,
-        (h, c, m),
-        (nc, a),
-        &into,
-        (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
-        &matrices,
-        (&mut store, scratch.pinned(GPU0, t.h_hessian)),
-    )?;
-    let mut responding = t.response.carve(scratch);
-    let relaxed = RelaxedHessian::new(
-        hessian,
-        held,
-        (&sigma, &mut response),
-        strings,
-        (energies, weights, vectors),
-        (
-            part(&matrices.inactive, 0, m * m),
-            part(&into.ppaa, 0, m * m * a * a),
-            part(&into.papa, 0, m * m * a * a),
-        ),
-        &mut responding,
-    )?
-    .response_tolerance(response_tolerance_for(tolerance));
-    drop(point);
-    body(
-        held,
-        Point {
-            roots: (strings, (vectors, Reference::parity_of((&sets.0, &sets.1)))),
-            e_core,
-            sigma: &sigma,
-            into: &into,
-            integrals: (
-                part(&h_mo, 0, m * m),
-                b_mo.as_ref()
-                    .map_or(part(&h_mo, 0, 0), |b| part(b, 0, q * m * m)),
-            ),
-            fock: &matrices,
-            rdms: (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
-            relaxed,
-            gradient: &gradient[..count],
-            diagonal: &diagonal[..count],
-            h_b,
-            active_space,
+    let later = Later {
+        gamma: t.gamma,
+        gamma2: t.gamma2,
+        rdm: t.rdm,
+        matrices: t.matrices,
+        fock: t.fock,
+        h_energy: t.h_energy,
+        h_g: t.h_g,
+        hessians: HessianSpans {
+            store: t.store,
+            response: t.response,
+            h_hessian: t.h_hessian,
         },
-    )
+    };
+    let first = First {
+        point,
+        strings,
+        e_core,
+        sigma: &sigma,
+        response: &mut response,
+        into: &into,
+        integrals: (
+            part(&h_mo, 0, m * m),
+            b_mo.as_ref()
+                .map_or(part(&h_mo, 0, 0), |b| part(b, 0, q * m * m)),
+        ),
+        h_b,
+        active_space,
+    };
+    densities(&p, held, later, first, body)
 }

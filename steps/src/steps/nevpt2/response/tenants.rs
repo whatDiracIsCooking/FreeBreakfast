@@ -4,32 +4,26 @@
 //! gpu0 too for [`layout_past`]'s caller), the class walk's scratch, SC's QD walks'
 //! perturbers, and [`lagrangian::Spans`]' (`docs/nevpt2_gradient.md`, "What it holds").
 
-use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{StringSet, StringSpans};
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, PinnedScratch, Span};
 use fb_core_gpu::device::{OP_N, OP_T, Part};
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
-use fb_mcscf::fock;
-use fb_mcscf::hessian::{self, host_len};
-use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::lagrangian::Spans;
-use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host as seeds_host;
 use fb_recipes::congruence;
+use lay::{Given, lay};
 
-use super::parts::Parts;
-use super::{Nevpt2ResponseStep, scratch};
 use crate::bus::Shared;
 use crate::steps::GPU0;
-use crate::steps::casscf::CasscfStep;
-use crate::steps::casscf::options::ResponseSolve;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::selection::Space;
+
+mod lay;
 
 /// The functional's shape at `space`: every orbital an AO's, the lowest
 /// `[nevpt2] frozen_core` of the core frozen and the rest the walk's
@@ -76,7 +70,7 @@ pub(in crate::steps) struct Tenants {
     /// In a QD Hessian's or cubic's run, [`layout`]'s alone, the edge's solve.
     pub(super) edge: Option<super::edge::Spans>,
     /// Each group of tenants by name, its `(device, pinned)` bytes, in
-    /// the layout's order ([`Parts`]).
+    /// the layout's order ([`Parts`](super::parts::Parts)).
     pub(super) parts: Vec<(&'static str, usize, usize)>,
 }
 
@@ -129,8 +123,14 @@ pub(in crate::steps) fn layout(
     pc: bool,
     lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Tenants> {
-    let start = (Layout::new(), Layout::new());
-    lay(shared, space, sets, (pc, false), lwork, start)
+    let given = Given {
+        shared,
+        space,
+        sets,
+        pc,
+        on_gpu: false,
+    };
+    lay(given, lwork, Layout::new(), Layout::new())
 }
 
 /// [`Tenants`] over `space` and the strings `sets`, PC's walk where `pc`, `lwork` syevd's
@@ -145,6 +145,8 @@ pub(in crate::steps) fn layout(
 /// # Errors
 /// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
 /// refusals at these counts and [`lagrangian::Spans::new`]'s.
+///
+/// [`Pairs::new`]: fb_mcscf::orbital_pairs::Pairs::new
 pub(in crate::steps) fn layout_past(
     shared: &Shared,
     space: &Space,
@@ -153,173 +155,14 @@ pub(in crate::steps) fn layout_past(
     lwork: impl FnMut(usize) -> Result<usize>,
     start: (Layout, Layout),
 ) -> Result<Tenants> {
-    lay(shared, space, sets, (pc, true), lwork, start)
-}
-
-/// [`layout`]'s and [`layout_past`]'s, B on gpu0 too with `on_gpu` but under the uniform
-/// space, else the streamed Lagrangian.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one layout: every span's length is read off the same counts, in the order they lie"
-)]
-fn lay(
-    shared: &Shared,
-    space: &Space,
-    sets: &(StringSet, StringSet),
-    (pc, on_gpu): (bool, bool),
-    mut lwork: impl FnMut(usize) -> Result<usize>,
-    (mut device, mut pinned): (Layout, Layout),
-) -> Result<Tenants> {
-    let dims = &shared.dims;
-    let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
-    let fits = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
-    if !(fits(q.checked_mul(n).and_then(|x| x.checked_mul(n)))
-        && fits(a.checked_pow(6))
-        && fits(n.checked_mul(n).and_then(|x| x.checked_mul(a * a))))
-    {
-        return Err(Error::unsupported(format!(
-            "nevpt2_response: {n} orbitals and {q} aux functions over {a} active orbitals \
-             pass a 32-bit extent"
-        )));
-    }
-    let (m, count) = (n, Pairs::new(n, nc, a)?.count());
-    let dim = sets.0.count() * sets.1.count();
-    let roots = shared.options::<CasscfStep>().nroots;
-    let f = functional(shared, space);
-    // The uniform space's Lagrangian is the streamed one, B and Λ on their
-    // host ends alone, [`layout_past`]'s too.
-    let uniform = super::uniform::spans(shared);
-    let device_b = on_gpu && !uniform;
-    let mut parts = Parts::past(&device, &pinned);
-    let (m2a2, a4) = (m * m * a * a, a.pow(4));
-    let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
-    let sigma = |device: &mut Layout| SigmaSpans::new(device, &sets.0, &sets.1);
-    let sigmas = (sigma(&mut device)?, sigma(&mut device)?);
-    parts.mark("the strings and sigmas", &device, &pinned);
-    let h_eff = device.span(a * a);
-    let eri = device.span(a4);
-    let ppaa = device.span(m2a2);
-    let papa = device.span(m2a2);
-    let active_space = EriManager::active_space_scratch(&mut device, &dims.eri, (m, a));
-    parts.mark("the active-space integrals", &device, &pinned);
-    let (gamma, gamma2) = (device.span(a * a), device.span(a4));
-    let matrices = [m * m, m * m, m * m, count].map(|len| device.span(len));
-    let fock = device.span(fock::scratch_len(n, m, a));
-    let rdm = device.span(rdm::scratch_len(a, dim));
-    parts.mark("the RDMs and Fock matrices", &device, &pinned);
-    let store = device.span(hessian::store_len(n, m, nc, a));
-    parts.mark("H's store", &device, &pinned);
-    let response = Response::new(
-        &mut device,
-        &mut pinned,
-        &sigmas.0,
-        (&sets.0, &sets.1),
-        (m, nc, a),
-        (roots, 1),
-    )
-    .deflating(&mut device, &mut pinned);
-    parts.mark("H̃'s response", &device, &pinned);
-    let t = device.span(n * m);
-    let h_mo = device.span(m * m);
-    let b_mo = device_b.then(|| device.span(q * m * m));
-    let group = ["h over every orbital", "h and B over every orbital"][usize::from(device_b)];
-    parts.mark(group, &device, &pinned);
-    let coupling = super::nac::states(&shared.config).is_some();
-    let seeds = [super::nac::seeds(&shared.config, roots), 1][usize::from(on_gpu)];
-    let declared = ((&sets.0, &sets.1), super::prelude::parity(shared, sets));
-    let at = (roots, dim, declared.1);
-    let walk = scratch::walk(&f, (pc, uniform), &mut lwork, at, (coupling, seeds))?;
-    let walk_info = device.span(1);
-    // Λ on gpu0 for `layout_past`'s caller alone; `layout`'s is the `Output`'s.
-    let adjoint = [m * m, usize::from(device_b) * q * m * m, m * m].map(|len| device.span(len));
-    let group = ["the sums' h̄ and X", "the sums' h̄, Λ and X"][usize::from(device_b)];
-    parts.mark(group, &device, &pinned);
-    let (ab, at) = ((&sets.0, &sets.1), (&dims.eri, roots));
-    let lagrangian = match device_b {
-        true => Spans::new(&mut device, &mut pinned, &f, ab, at, walk),
-        false => Spans::streamed(
-            &mut device,
-            &mut pinned,
-            &f,
-            declared,
-            at,
-            walk,
-            (seeds, shared.options::<Nevpt2ResponseStep>().symmetry_gate),
-            shared.options::<CasscfStep>().response_solve == ResponseSolve::Coupled,
-        ),
-    }?;
-    parts.mark("the Lagrangian's", &device, &pinned);
-    let host = [
-        q * a * m,
-        2,
-        a * a,
-        a4,
-        sigmas.0.staging_len(),
-        host_len(m, nc, a),
-        count,
-    ];
-    let [h_slab, h_energy, h_h_eff, h_eri, h_sigma, h_hessian, h_g] = host.map(|l| pinned.span(l));
-    parts.mark("host ends", &device, &pinned);
-    let h_b = pinned.span(q * m * m);
-    parts.mark("B's host end", &device, &pinned);
-    let (h_walk_info, h_zo, h_zc) = (pinned.span(1), pinned.span(count), pinned.span(roots * dim));
-    let h_perturbers = pinned.span(usize::from(!pc) * seeds_host(&f.counts, roots, seeds));
-    parts.mark("host ends", &device, &pinned);
-    let at = (&mut device, &mut pinned);
-    let coupling = coupling.then(|| super::nac::Spans::new(at, (n, nc, a), (roots, dim, count)));
-    let coupling = coupling.transpose()?;
-    let end = super::qd::end(shared, coupling.is_some(), &mut pinned);
-    parts.mark("a coupling's", &device, &pinned);
-    let at = (&mut device, &mut pinned);
-    let dynamic = super::dynamic::Spans::new(shared, at, (n, a), (roots, dim, count))?;
-    parts.mark("dynamic weights'", &device, &pinned);
-    let at = (&mut device, &mut pinned);
-    let edge = (!on_gpu).then(|| super::edge::Spans::new(shared, at, &sigmas.0, sets, lwork));
-    let edge = edge.transpose()?.flatten();
-    parts.mark("the ensemble's edge", &device, &pinned);
-    Ok(Tenants {
-        prelude: PreludeSpans {
-            strings,
-            sigmas,
-            h_eff,
-            eri,
-            ppaa,
-            papa,
-            active_space,
-            gamma,
-            gamma2,
-            matrices,
-            fock,
-            rdm,
-            store,
-            response,
-            t,
-            h_mo,
-            b_mo,
-            h_slab,
-            h_energy,
-            h_h_eff,
-            h_eri,
-            h_sigma,
-            h_hessian,
-            h_g,
-            h_b,
-        },
-        walk_info,
-        adjoint,
-        lagrangian,
-        h_walk_info,
-        h_perturbers,
-        h_zo,
-        h_zc,
-        coupling,
-        end,
-        dynamic,
-        edge,
-        parts: parts.named,
-        device,
-        pinned,
-    })
+    let given = Given {
+        shared,
+        space,
+        sets,
+        pc,
+        on_gpu: true,
+    };
+    lay(given, lwork, start.0, start.1)
 }
 
 /// h and B over every orbital into `h_mo` (`n_mo²`) on gpu0 and B
