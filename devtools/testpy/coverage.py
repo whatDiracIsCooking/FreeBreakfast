@@ -381,7 +381,7 @@ def coverage_run(
     if only:
         say(f"{tag}:   tiers 1 to 3: {' '.join(free) or 'not run'}", log=log)
     say(f"{tag}:   tier 4: {' '.join(linking) or 'not run'}", log=log)
-    say(f"{tag}:   {slow_line(False)}", log=log)
+    say(f"{tag}:   {slow_line(fast=False)}", log=log)
     rc, lines = run_captured(["cargo", "llvm-cov", "show-env"], env, log)
     try:
         if rc:

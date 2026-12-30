@@ -300,7 +300,7 @@ def weekly_memcheck(
     rows, counts = cargo_counts(lines)
     for row in rows:
         say(f"{tag}:   {row}", log=log)
-    say(f"{tag}:   {slow_line(True)}", log=log)
+    say(f"{tag}:   {slow_line(fast=True)}", log=log)
     errors, lost = memcheck_findings(lines)
     unwrapped = cargo_skips(lines)
     listings = [

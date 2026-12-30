@@ -550,7 +550,7 @@ def say_counts(
     for row in [*rows, *crate_rows(lines, crates)]:
         say(f"{tag}:   {row}", log=log)
     passed, failed, ignored = totals
-    say(f"{tag}:   {slow_line(fast)}", log=log)
+    say(f"{tag}:   {slow_line(fast=fast)}", log=log)
     say(
         f"{tag}:   tier 4: {passed} passed, {failed} failed, {ignored} ignored",
         log=log,

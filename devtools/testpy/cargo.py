@@ -166,46 +166,57 @@ def link_free_crates() -> list[str]:
     return [m for m in members if free(m)]
 
 
+class Counts(NamedTuple):
+    """A cargo test run's cases by outcome."""
+
+    passed: int = 0
+    failed: int = 0
+    ignored: int = 0
+
+
 def cargo_blocks(
     lines: list[str], name: Callable[[re.Match[str]], str]
-) -> list[tuple[str, list[int] | None, float | None]]:
+) -> list[tuple[str, Counts | None, float | None]]:
     """Each test binary of a cargo test run, named by `name` from its
-    CARGO_RUNNING line, with its [passed, failed, ignored] and its seconds
+    CARGO_RUNNING line, with its Counts and its seconds
     summed over every libtest result line under that line until the next:
     a merged doc-test binary prints two, its merged and its standalone
     doctests. The counts are None where no result line came
     (`harness = false`, or one that died), the seconds None where no result
     line carried libtest's `finished in`."""
-    out: list[tuple[str, list[int] | None, float | None]] = []
+    out: list[tuple[str, Counts | None, float | None]] = []
     for line in lines:
         if m := CARGO_RUNNING.match(line):
             out.append((name(m), None, None))
         elif out and (m := CARGO_RESULT.match(line)):
             binary, counts, seconds = out[-1]
             ran = [int(x) for x in m.groups()]
-            counts = [a + b for a, b in zip(counts or [0, 0, 0], ran, strict=True)]
+            counts = Counts(
+                *(a + b for a, b in zip(counts or Counts(), ran, strict=True))
+            )
             if took := CARGO_FINISHED.search(line):
                 seconds = (seconds or 0.0) + float(took.group(1))
             out[-1] = (binary, counts, seconds)
     return out
 
 
-def cargo_counts(lines: list[str]) -> tuple[list[str], list[int]]:
+def cargo_counts(lines: list[str]) -> tuple[list[str], Counts]:
     """cargo test's output read into one line per test binary that ran a
-    case, and the [passed, failed, ignored] totals, each binary's summed
+    case, and the totals, each binary's summed
     over its result lines (cargo_blocks). A binary with no libtest result
     line (`harness = false`, or one that died) gets a line saying so, never
     a silent nothing."""
     rows: list[str] = []
-    totals = [0, 0, 0]
+    totals = Counts()
     for name, counts, _ in cargo_blocks(lines, cargo_binary):
         if counts is None:
             rows.append(f"{name}: no libtest counts (harness = false, or died)")
             continue
-        totals = [t + c for t, c in zip(totals, counts, strict=True)]
+        totals = Counts(*(t + c for t, c in zip(totals, counts, strict=True)))
         if any(counts):
             rows.append(
-                f"{name}: {counts[0]} passed, {counts[1]} failed, {counts[2]} ignored"
+                f"{name}: {counts.passed} passed, {counts.failed} failed,"
+                f" {counts.ignored} ignored"
             )
     return rows, totals
 
@@ -226,7 +237,7 @@ def cargo_binary_seconds(lines: list[str]) -> list[tuple[str, float]]:
     return sorted(times, key=lambda t: -t[1])
 
 
-def slow_line(fast: bool) -> str:
+def slow_line(*, fast: bool) -> str:
     """The line beside each cargo test run's counts that says whether its
     slow cases ran (libtest counts a returned one as passed)."""
     if fast:
@@ -234,15 +245,26 @@ def slow_line(fast: bool) -> str:
     return "slow cases run (no FREE_BREAKFAST_FAST_TESTS)"
 
 
+class CargoHalf(NamedTuple):
+    """What cargo_half brings back."""
+
+    # Its exit status: the first failing step's, else 0.
+    rc: int
+    # The cargo test's totals.
+    counts: Counts
+    # Every case the cargo test ran (cargo_cases), where it was recorded.
+    cases: list[dict]
+
+
 def cargo_half(
     tag: str,
     jobs: str,
     log: Path,
+    *,
     fast: bool = True,
-    counts: list[int] | None = None,
-    cases: list[dict] | None = None,
+    cases: bool = False,
     peaks: Peaks | None = None,
-) -> int:
+) -> CargoHalf:
     """Tiers 1 to 3 (docs/testing.md, "What runs when"), CI's `link-free`
     job and the first half of the nightly's and coverage's cargo runs:
     `cargo test` over link_free_crates, in debug so every contract is on,
@@ -254,20 +276,20 @@ def cargo_half(
     line goes to `log`; the test counts, one line per binary that ran a case, to
     stdout too. `fast` sets FREE_BREAKFAST_FAST_TESTS, so the slow cases
     return at once (docs/testing.md, "Slow cases"); the nightly clears
-    it. With `counts`, the [passed, failed, ignored] totals are added to it;
-    with `cases`, the cargo test passes CARGO_RECORD_FLAG and every case it
-    ran is appended to it (cargo_cases), for the nightly's record; with
+    it. It brings back its exit status and the cargo test's totals; with
+    `cases`, the cargo test passes CARGO_RECORD_FLAG and every case it
+    ran comes back too (cargo_cases), for the nightly's record; with
     `peaks`, the cargo test runs each binary under its runner
     (case_runner.py), which times each case and measures each process."""
     if shutil.which("cargo") is None:
         say(f"{tag}: cargo not found -- the Rust toolchain lives in the container")
         say(f"{tag}: skipping the cargo half")
-        return 0
+        return CargoHalf(0, Counts(), [])
     try:
         tested = link_free_crates()
     except (CargoError, ValueError, KeyError) as e:
         say(f"{tag}: cargo half: cannot list the link-free crates: {e}", err=True)
-        return 1
+        return CargoHalf(1, Counts(), [])
     say(f"{tag}: cargo half: {len(tested)} link-free crate(s), full log -> {log}")
     say(f"{tag}:   {' '.join(tested)}")
     jflag = ["-j", jobs] if jobs else []
@@ -277,7 +299,7 @@ def cargo_half(
             # --no-fail-fast: a failing binary leaves the rest run, so
             # every failure is reported.
             cargo_cmd("test", *jflag, "--no-fail-fast")
-            + ([CARGO_RECORD_FLAG] if cases is not None else [])
+            + ([CARGO_RECORD_FLAG] if cases else [])
             + [a for c in tested for a in ("-p", c)],
             # The slow cases return at once (docs/testing.md, "Slow
             # cases").
@@ -290,6 +312,7 @@ def cargo_half(
             {"RUSTDOCFLAGS": "-D warnings", "FB_RUST_DOC_ONLY": "1"},
         ),
     )
+    counts, ran = Counts(), []
     for name, cmd, extra in steps:
         start = time.monotonic()
         env = cargo_env() | extra
@@ -299,27 +322,24 @@ def cargo_half(
             cmd, env, log, f"--- {name}: {' '.join(cmd)} ---"
         )
         if name == "cargo test":
-            say(f"{tag}:   {slow_line(fast)}", log=log)
-            rows, totals = cargo_counts(lines)
+            say(f"{tag}:   {slow_line(fast=fast)}", log=log)
+            rows, counts = cargo_counts(lines)
             for row in rows:
                 say(f"{tag}:   {row}", log=log)
-            passed, failed, ignored = totals
             say(
-                f"{tag}:   cargo test: {passed} passed, {failed} failed,"
-                f" {ignored} ignored",
+                f"{tag}:   cargo test: {counts.passed} passed, {counts.failed} failed,"
+                f" {counts.ignored} ignored",
                 log=log,
             )
-            if counts is not None:
-                counts[:] = [c + t for c, t in zip(counts, totals, strict=True)]
-            if cases is not None:
-                cases += cargo_cases(lines)
+            if cases:
+                ran = cargo_cases(lines)
         if returncode != 0:
             say(f"{tag}: cargo half FAILED: {name} exited {returncode}", err=True)
             for line in lines[-25:]:
                 say(f"{tag}:   {line}", err=True)
-            return returncode
+            return CargoHalf(returncode, counts, ran)
         say(f"{tag}:   {name}: ok ({time.monotonic() - start:.0f}s)")
-    return 0
+    return CargoHalf(0, counts, ran)
 
 
 # What a recorded cargo test passes beside its arguments: each test
@@ -385,7 +405,7 @@ def cargo_binaries(lines: list[str]) -> list[dict]:
         {
             "binary": binary,
             "package": binary.split(" ")[1],
-            "cases": counts[0] + counts[1],
+            "cases": counts.passed + counts.failed,
             "seconds": seconds,
         }
         for binary, counts, seconds in cargo_blocks(
@@ -426,14 +446,6 @@ def cargo_cases(lines: list[str]) -> list[dict]:
                 }
             )
     return cases
-
-
-class Counts(NamedTuple):
-    """A cargo test run's cases by outcome."""
-
-    passed: int = 0
-    failed: int = 0
-    ignored: int = 0
 
 
 class Tier4Run(NamedTuple):
@@ -490,7 +502,7 @@ def rustfmt_unavailable(fmt: list[str]) -> str | None:
     )
 
 
-def cmd_cargo_lint(fmt_only: bool = False) -> int:
+def cmd_cargo_lint(*, fmt_only: bool = False) -> int:
     """CI's Rust lint: `cargo +<pin> fmt --all --check` (fmt_check_cmd), and
     `cargo clippy --workspace --all-targets -D warnings` over every member, the
     ones that link included, under FB_RUST_DOC_ONLY=1: every build script
@@ -536,8 +548,7 @@ def cmd_link_free() -> int:
         return 1
     LINK_FREE_LOG.parent.mkdir(parents=True, exist_ok=True)
     LINK_FREE_LOG.write_text("")
-    counts = [0, 0, 0]
-    rc = cargo_half("link-free", "", LINK_FREE_LOG, counts=counts)
+    rc, counts, _ = cargo_half("link-free", "", LINK_FREE_LOG)
     if rc == 0 and shutil.which("cargo") and sum(counts) == 0:
         say(
             "link-free: cargo test counted no case -- its output was not read"

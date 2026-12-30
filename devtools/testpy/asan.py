@@ -318,7 +318,7 @@ def weekly_asan(
     rows, counts = cargo_counts(lines)
     for row in rows:
         say(f"{tag}:   {row}", log=log)
-    say(f"{tag}:   {slow_line(True)}", log=log)
+    say(f"{tag}:   {slow_line(fast=True)}", log=log)
     findings = asan_findings(lines)
     unrun = cargo_skips(lines)
     # Listed by the leg's own build: a listing runs no case.

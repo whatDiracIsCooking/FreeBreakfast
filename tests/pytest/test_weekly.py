@@ -278,7 +278,7 @@ def test_the_leg_wraps_the_tier4_binaries_after_the_self_check(
     leg: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     got = gates.weekly_memcheck("weekly", _CFG, "default", "4", tmp_path / "w.log")
-    assert got.rc == 0 and got.errors == [] and got.counts == [2, 0, 0]
+    assert got.rc == 0 and got.errors == [] and got.counts == (2, 0, 0)
     assert _HeldCard.taken[-1] == "cuda"
     calls = leg.read_text().splitlines()
     wrapped = [c for c in calls if c.startswith("RUNNER")]
@@ -552,7 +552,7 @@ def test_the_miri_leg_runs_the_link_free_binaries_after_the_self_check(
     miri: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     got = gates.weekly_miri("weekly", "4", tmp_path / "w.log")
-    assert got.rc == 0 and got.findings == [] and got.counts == [4, 0, 2]
+    assert got.rc == 0 and got.findings == [] and got.counts == (4, 0, 2)
     calls = [c for c in miri.read_text().splitlines() if " miri test " in f" {c}"]
     runs = [c for c in calls if "--list" not in c]
     # The planted case first, then the crates Miri runs, each interpreted.
@@ -807,7 +807,7 @@ def test_the_weekly_runs_every_property_file_at_the_large_count(
         # fb-core-gpu links: the preset's library, which the leg builds.
         assert call.endswith(f"FB_RUST_BUILD_DIR={gates.REPO_ROOT / 'build-cuda'}")
         assert "--release" not in call
-    assert got.counts == [len(gates.PROPERTY_TESTS), 0, 0]
+    assert got.counts == (len(gates.PROPERTY_TESTS), 0, 0)
 
 
 def test_a_failing_property_fails_the_leg_and_is_named(
@@ -946,7 +946,7 @@ def test_the_asan_leg_runs_the_tier4_binaries_after_both_self_checks(
     asan: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     got = gates.weekly_asan("weekly", _CFG, "default", "4", tmp_path / "w.log")
-    assert got.rc == 0 and got.findings == [] and got.counts == [1, 0, 0]
+    assert got.rc == 0 and got.findings == [] and got.counts == (1, 0, 0)
     assert _HeldCard.taken[-1] == "cuda"
     # The sanitized CMake build, not the gates'.
     assert _BUILT[-1][-1] == gates.ASAN_PRESET == "cuda-asan"
