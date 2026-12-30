@@ -4,25 +4,26 @@ mod bars;
 mod batch;
 mod checks;
 mod frame;
+mod solve;
 
 use std::ops::DerefMut;
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, PartMut, part, split_at_mut,
 };
 
 use self::bars::{After, StackBars};
 use self::batch::{Batches, Hooks, Sums, Tally};
 use self::checks::{check_held, walk_plan};
 use self::frame::{energies_from_frame, h_from_frame, multipliers_in_frame};
+use self::solve::{pencil_or_held, t_and_zeros};
 use super::held::{Held, HeldField, Report};
 use super::one_class::none;
 use super::uniform::UniformRows;
 use crate::class::{Batch, Class, n1, shares, sizes, t_dims, t1_dims, tuples};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
-use crate::nevpt2::pc::{ClassEnergy, Poles, Solved, Walk, dispatch, frame, right_sides, stack};
+use crate::nevpt2::pc::{ClassEnergy, Poles, Walk, dispatch, frame, stack};
 use crate::nevpt2::sc::EnergyInputs;
 use crate::nevpt2::sc_adjoint::{self, EnergyBars, Seed};
 
@@ -45,6 +46,16 @@ struct Sizes {
     mi: i32,
     sh: usize,
     t_len: usize,
+}
+
+/// The stack's extents, known before the pencil: `roots` states of `d`
+/// stacked to `big`.
+#[derive(Clone, Copy)]
+struct Stacked {
+    class: Class,
+    roots: usize,
+    d: usize,
+    big: usize,
 }
 
 /// The top carve's tenants of the scratch, in its order: every root's T
@@ -174,7 +185,6 @@ where
         mgg,
         mgg_delta,
     };
-    let on = gpu.stream();
     stack(
         gpu,
         class,
@@ -195,60 +205,17 @@ where
         host: &mut *host,
         host_info: &mut *host_info,
     };
-    let solved = if let Some(held) = held {
-        let m = held.lambda.len();
-        held.u
-            .onto(gpu, &mut *walk.host, &mut part_mut(&mut st.u, 0, big * m))?;
-        Solved {
-            lambda: held.lambda.clone(),
-            dropped: big - m,
-            cut: 0.0,
-            kept: 0.0,
-            u: Vec::new(),
-        }
-    } else {
-        let solved = walk
-            .pencil(
-                class,
-                (&st.s_all, &st.a_all, (0, big)),
-                big,
-                floor,
-                &mut region,
-                info,
-            )
-            .map_err(|e| e.with_context(format!("states 0..{roots}")))?;
-        let m = solved.lambda.len();
-        on.copy_device(
-            &mut part_mut(&mut st.u, 0, big * m),
-            &part(&region, 0, big * m),
-        )?;
-        solved
+    let stacked = Stacked {
+        class,
+        roots,
+        d,
+        big,
     };
+    let solved = pencil_or_held(&mut walk, stacked, held, floor, &mut st, &mut region, info)?;
     let m = solved.lambda.len();
     let mi = dispatch(class, m)?;
+    t_and_zeros(&mut walk, stacked, held, m, &mut st)?;
     let u = part(&st.u, 0, big * m);
-    right_sides(
-        gpu,
-        class,
-        (d, roots),
-        (u, 0, m),
-        (&st.b_all, &st.s1_all),
-        (&mut st.ts, &mut st.t1s),
-    )?;
-    for x in [
-        &mut st.t_bars,
-        &mut st.t1_bars,
-        &mut st.mgg,
-        &mut st.mgg_delta,
-    ] {
-        on.zero(x)?;
-    }
-    if let Some(held) = held {
-        held.m
-            .onto(gpu, &mut *walk.host, &mut part_mut(&mut st.mgg, 0, m * m))?;
-        let mut to = part_mut(&mut st.mgg_delta, 0, m * m);
-        held.m_delta.onto(gpu, &mut *walk.host, &mut to)?;
-    }
     let lambdas: Vec<Vec<f64>> = (0..roots)
         .map(|k| solved.lambda.iter().map(|w| w - e[k]).collect())
         .collect();
