@@ -7,8 +7,8 @@
 
 use std::ops::DerefMut;
 
-use contracts::debug_requires;
-use fb_core::error_handling::Result;
+use contracts::{debug_requires, requires};
+use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, OP_N, OP_T, Ring, part,
@@ -169,7 +169,7 @@ impl DensityPhase {
     ///
     /// `None` for a grant under [`least_bytes`](DensityPhase::least_bytes):
     /// the caller, which knows the limit's name, refuses it.
-    #[debug_requires(
+    #[requires(
         fits_i32!(n_aux) && fits_i32!(n_occ) && fits_i32!(n_vir),
         "the dimensions fit the gemm's 32-bit ones"
     )]
@@ -384,9 +384,10 @@ impl DensityPhase {
     /// (`docs/gpu_layer.md`, "The runtime").
     ///
     /// # Errors
-    /// An enqueue's failure, or a fault a wait on a pinned buffer's copy
-    /// surfaces; the buffer is then leaked, since a copy of it may still
-    /// run.
+    /// `Unsupported` for a block's `n_occ` rows of tiles past the launch's
+    /// `i32`. An enqueue's failure, or a fault a wait on a pinned buffer's
+    /// copy surfaces; the buffer is then leaked, since a copy of it may
+    /// still run.
     #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
     #[debug_requires(
         eq!(b_ia.len(), self.n_aux * self.n_occ * self.n_vir),
@@ -439,9 +440,12 @@ impl DensityPhase {
         let (run, tile) = (q * v, v * v);
         let slab = o * tile;
         let shares = self.shares_len();
-        // In range: `new`'s contract holds the dimensions to i32, and it
-        // cut the width so a block's side and a tile fit one.
-        let (qi, oi, vi) = (q as i32, o as i32, v as i32);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "DensityPhase::new's contract, and its refusal of a tile past i32"
+        )]
+        let (qi, oi, vi, tile_i) = (q as i32, o as i32, v as i32, tile as i32);
         let (mut results, mut rest) = split_at_mut(scratch, self.landing_len());
         let (mut b, mut row) = split_at_mut(&mut rest, self.b_len());
         let mut staging = Ring::Home(staging);
@@ -469,7 +473,17 @@ impl DensityPhase {
         for at in 0..blocks.len() {
             let i0 = w * (k + n_gpus * at);
             let ni = w.min(o - i0);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "DensityPhase::new's contract: a block lies in the occupied orbitals"
+            )]
             let block_i = (i0 as i32, ni as i32);
+            let tiles = i32::try_from(ni * o).map_err(|_| {
+                Error::unsupported(format!(
+                    "the MP2 density: a block's {ni} × {o} tiles are past the launch's i32"
+                ))
+            })?;
             if !self.resident {
                 let stage = scope!(trace, "rows");
                 let dst = &mut part_mut(&mut b, 0, run * ni);
@@ -495,7 +509,12 @@ impl DensityPhase {
                     (false, false) => (0, run * w),
                 };
                 let b_j = part(&b, at_j, run * nj);
-                let cols = (nj * v) as i32;
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "DensityPhase::new's contract, and its width's cut at i32::MAX / n_vir"
+                )]
+                let (cols, block_j) = ((nj * v) as i32, (j0 as i32, nj as i32));
                 // (ia|jb) for an orbital i of the block against J: the
                 // tiles of i's row from j0, v × (nj v).
                 let stage = scope!(trace, "pairs");
@@ -524,12 +543,18 @@ impl DensityPhase {
                 for il in (0..ni).filter(|&il| j0 <= i0 + il) {
                     let i = i0 + il;
                     let n_j = nj.min(i + 1 - j0);
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_possible_wrap,
+                        reason = "DensityPhase::new's contract: each is at most n_occ"
+                    )]
+                    let (i_i, n_ji) = (i as i32, n_j as i32);
                     pair_energies(
                         gpu,
                         oi,
                         vi,
-                        (i as i32, 1),
-                        (j0 as i32, n_j as i32),
+                        (i_i, 1),
+                        (block_j.0, n_ji),
                         &part(&row, slab * il + tile * j0, tile * n_j),
                         eps_occ,
                         eps_vir,
@@ -538,7 +563,6 @@ impl DensityPhase {
                 }
                 stage.end([gpu.stream()])?;
                 let stage = scope!(trace, "amplitudes");
-                let block_j = (j0 as i32, nj as i32);
                 amplitudes(gpu, oi, vi, block_i, block_j, eps_occ, eps_vir, &mut row)?;
                 stage.end([gpu.stream()])?;
                 // Γ_i += B_J T̃_i,Jᵀ, the first column block's overwriting
@@ -566,7 +590,7 @@ impl DensityPhase {
             // The row from T̃ to X; its shares of the two densities are
             // then Gram matrices of it.
             let stage = scope!(trace, "densities");
-            density_factors(gpu, vi, (ni * o) as i32, &mut row)?;
+            density_factors(gpu, vi, tiles, &mut row)?;
             // P_ij's: an orbital of the block's tiles as the o columns of
             // a v² × o matrix.
             for il in 0..ni {
@@ -576,12 +600,12 @@ impl DensityPhase {
                     OP_N,
                     oi,
                     oi,
-                    tile as i32,
+                    tile_i,
                     -2.0,
                     &x_i,
-                    tile as i32,
+                    tile_i,
                     &x_i,
-                    tile as i32,
+                    tile_i,
                     if il == 0 { 0.0 } else { 1.0 },
                     &mut part_mut(&mut results, 0, o * o),
                     oi,
@@ -593,12 +617,18 @@ impl DensityPhase {
             for t0 in (0..ni * o).step_by(most) {
                 let nt = most.min(ni * o - t0);
                 let x = part(&row, tile * t0, tile * nt);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "nt is at most i32::MAX / n_vir, the walk's step"
+                )]
+                let cols = (nt * v) as i32;
                 gpu.gemm(
                     OP_N,
                     OP_T,
                     vi,
                     vi,
-                    (nt * v) as i32,
+                    cols,
                     2.0,
                     &x,
                     vi,

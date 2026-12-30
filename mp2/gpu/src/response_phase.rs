@@ -8,8 +8,8 @@
 
 use std::ops::DerefMut;
 
-use contracts::debug_requires;
-use fb_core::error_handling::Result;
+use contracts::{debug_requires, requires};
+use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, OP_N, OP_T, Part, Ring,
@@ -189,7 +189,7 @@ impl ResponsePhase {
     /// [`least_bytes`](ResponsePhase::least_bytes), or a row past the
     /// gemm's 32-bit dimensions: the caller, which knows the limit's name,
     /// refuses it.
-    #[debug_requires(
+    #[requires(
         fits_i32!(n_aux) && fits_i32!(n_occ) && fits_i32!(n_vir),
         "the dimensions fit the gemm's 32-bit ones"
     )]
@@ -454,9 +454,10 @@ impl ResponsePhase {
     /// (`docs/gpu_layer.md`, "The runtime").
     ///
     /// # Errors
-    /// An enqueue's failure, or a fault a wait on a pinned buffer's copy
-    /// surfaces; the buffer is then leaked, since a copy of it may still
-    /// run.
+    /// `Unsupported` for a block's `n_occ` rows of tiles past the launch's
+    /// `i32`. An enqueue's failure, or a fault a wait on a pinned buffer's
+    /// copy surfaces; the buffer is then leaked, since a copy of it may
+    /// still run.
     #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
     #[debug_requires(
         eq!(b_ia.len(), self.n_aux * self.n_occ * self.n_vir)
@@ -512,10 +513,13 @@ impl ResponsePhase {
         let row_len = self.row_len();
         let shares = self.shares_len();
         let (b_len, blocks, whole) = (self.b_len(), self.blocks(), q * o * v);
-        // In range: `new`'s contract holds the dimensions to i32, and it
-        // cut the phase so a row's n_occ n_vir² fits one.
-        let (qi, oi, vi) = (q as i32, o as i32, v as i32);
-        let (tile_i, slab_i) = (tile as i32, slab as i32);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "ResponsePhase::new's contract, and its refusal of a row's n_occ n_vir² past i32"
+        )]
+        let (qi, oi, vi, tile_i, slab_i) = (q as i32, o as i32, v as i32, tile as i32, slab as i32);
+        let tile_l = i64::from(tile_i);
         // The energies as one slice type, for the launch's one parameter.
         let (eps_occ, eps_vir) = (part(eps_occ, 0, o), part(eps_vir, 0, v));
         let energies = Some((&eps_occ, &eps_vir));
@@ -615,6 +619,11 @@ impl ResponsePhase {
                     }
                     let (at_k, at_j) = at(k0, j0);
                     let b_j = part(&b, at_j, run * nj);
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_possible_wrap,
+                        reason = "ResponsePhase::new's contract and refusal: at most a row's n_occ n_vir²"
+                    )]
                     let cols = (nj * v) as i32;
                     // (ka|jb) for an orbital k of the block against J.
                     for kl in 0..nk {
@@ -624,6 +633,11 @@ impl ResponsePhase {
                             OP_T, OP_N, vi, cols, qi, 1.0, &b_k, qi, &b_j, qi, 0.0, out, vi,
                         )?;
                     }
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_possible_wrap,
+                        reason = "ResponsePhase::new's contract and refusal: a block lies in the occupied orbitals"
+                    )]
                     let (block_k, block_j) = ((k0 as i32, nk as i32), (j0 as i32, nj as i32));
                     combine_tiles(
                         gpu,
@@ -657,12 +671,22 @@ impl ResponsePhase {
                 for xl in 0..kx {
                     let f = part(f_oo, o * o * (x0 + xl) + i0 + o * k0, o * (nk - 1) + ni);
                     let out = &mut part_mut(&mut n_rows, row_len * xl, ni * slab);
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_possible_wrap,
+                        reason = "ResponsePhase::new's contract and refusal: each is at most n_occ"
+                    )]
                     let (nii, nki) = (ni as i32, nk as i32);
                     gpu.gemm(
                         OP_N, OP_T, slab_i, nii, nki, -1.0, &row, slab_i, &f, oi, 1.0, out, slab_i,
                     )?;
                 }
             }
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "ResponsePhase::new's contract and refusal: a block lies in the occupied orbitals"
+            )]
             let block_i = (i0 as i32, ni as i32);
             let every = (0, oi);
             for xl in 0..kx {
@@ -690,7 +714,6 @@ impl ResponsePhase {
                         out,
                         vi,
                     )?;
-                    let tile_l = tile as i64;
                     gpu.gemm_strided_batched(
                         OP_N, OP_N, vi, vi, vi, 1.0, &t_i, vi, tile_l, &f_v, vi, 0, 1.0, out, vi,
                         tile_l, oi,
@@ -724,6 +747,11 @@ impl ResponsePhase {
                 }
                 let (_, at_j) = at(i0, j0);
                 let b_j = part(&b, at_j, run * nj);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "ResponsePhase::new's contract and refusal: at most a row's n_occ n_vir²"
+                )]
                 let cols = (nj * v) as i32;
                 let beta = if j0 == 0 { 0.0 } else { 1.0 };
                 for xl in 0..kx {
@@ -745,7 +773,11 @@ impl ResponsePhase {
             }
             // T̃ to X, and each T̃^x to X^x; the shares are then Gram
             // products of the two.
-            let tiles_i = (ni * o) as i32;
+            let tiles_i = i32::try_from(ni * o).map_err(|_| {
+                Error::unsupported(format!(
+                    "the MP2 response: a block's {ni} × {o} tiles are past the launch's i32"
+                ))
+            })?;
             density_factors(gpu, vi, tiles_i, &mut part_mut(&mut t_row, 0, ni * slab))?;
             for xl in 0..kx {
                 let n_x = &mut part_mut(&mut n_rows, row_len * xl, ni * slab);

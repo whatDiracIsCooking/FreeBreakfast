@@ -57,11 +57,12 @@ use crate::{
     "v holds the block pair"
 )]
 #[requires(
-    le!(n_occ as usize, eps_occ.len()) && le!(n_vir as usize, eps_vir.len()),
+    le!(extent(n_occ, 1, n_occ), eps_occ.len() as u64)
+        && le!(extent(n_vir, 1, n_vir), eps_vir.len() as u64),
     "the orbital energies hold every orbital"
 )]
 #[requires(
-    le!(2 * (n_occ as u64) * (n_occ as u64), pairs.len() as u64),
+    le!(2 * extent(n_occ, n_occ, n_occ), pairs.len() as u64),
     "pairs holds the two n_occ × n_occ blocks"
 )]
 #[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
@@ -134,11 +135,12 @@ pub fn pair_energies(
     "the blocks lie in the occupied orbitals"
 )]
 #[requires(
-    le!(tiles_extent(n_vir, ni as u128 * n_occ as u128), row.len() as u128),
+    le!(tiles_extent(n_vir, ni, n_occ), row.len() as u128),
     "row holds the ni orbitals' n_occ tiles"
 )]
 #[requires(
-    le!(n_occ as usize, eps_occ.len()) && le!(n_vir as usize, eps_vir.len()),
+    le!(extent(n_occ, 1, n_occ), eps_occ.len() as u64)
+        && le!(extent(n_vir, 1, n_vir), eps_vir.len() as u64),
     "the orbital energies hold every orbital"
 )]
 #[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
@@ -209,12 +211,12 @@ pub fn amplitudes(
     "the blocks lie in the occupied orbitals"
 )]
 #[requires(
-    le!(tiles_extent(n_vir, ni as u128 * n_occ as u128), row.len() as u128),
+    le!(tiles_extent(n_vir, ni, n_occ), row.len() as u128),
     "row holds the ni orbitals' n_occ tiles"
 )]
 #[requires(
-    le!(n_occ as usize, energies.map_or(usize::MAX, |(eps_occ, _)| eps_occ.len()))
-        && le!(n_vir as usize, energies.map_or(usize::MAX, |(_, eps_vir)| eps_vir.len())),
+    le!(extent(n_occ, 1, n_occ), energies.map_or(u64::MAX, |(eps_occ, _)| eps_occ.len() as u64))
+        && le!(extent(n_vir, 1, n_vir), energies.map_or(u64::MAX, |(_, eps_vir)| eps_vir.len() as u64)),
     "the orbital energies, when given, hold every orbital"
 )]
 #[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
@@ -286,7 +288,7 @@ pub fn combine_tiles<E: DeviceSlice<f64>>(
 /// sync.
 #[requires(le!(1, n_vir) && le!(1, n_tiles), "a virtual orbital and a tile")]
 #[requires(
-    le!(tiles_extent(n_vir, n_tiles as u128), tiles.len() as u128),
+    le!(tiles_extent(n_vir, n_tiles, 1), tiles.len() as u128),
     "tiles holds n_tiles tiles"
 )]
 #[track_caller]
@@ -305,8 +307,11 @@ pub fn density_factors(
     launch_status("fb_mp2_density_factors", launch)
 }
 
-/// The doubles `count` tiles of `n_vir × n_vir` take. No overflow: a
-/// positive `i32` squared, times a product of two more.
-fn tiles_extent(n_vir: i32, count: u128) -> u128 {
-    (n_vir as u128) * (n_vir as u128) * count
+/// The doubles `rows × each` tiles of `n_vir × n_vir` take, every factor
+/// positive. No overflow: four `i32`s.
+fn tiles_extent(n_vir: i32, rows: i32, each: i32) -> u128 {
+    [n_vir, n_vir, rows, each]
+        .into_iter()
+        .map(|x| u128::from(x.unsigned_abs()))
+        .product()
 }

@@ -103,12 +103,6 @@
 //! and two regimes are [`PairPhase::run`]'s, and its host reduction of
 //! every `(ia|jb)` is what the kernel replaces.
 
-#![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    reason = "style milestone: casts not yet converted"
-)]
 
 
 #[rustfmt::skip]

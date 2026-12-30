@@ -610,7 +610,7 @@ pub fn amplitudes_part(
     }
     out.zeros.fill(0.0);
     // Each aux atom's functions.
-    let aux_rows: Vec<Range<usize>> = (0..n_atom as u32)
+    let aux_rows: Vec<Range<usize>> = (0..aux.natoms())
         .map(|atom| {
             let first = aux.atom_shell_offset(atom);
             let end = first + aux.atom_shell_count(atom);

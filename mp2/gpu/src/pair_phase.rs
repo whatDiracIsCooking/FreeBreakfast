@@ -6,7 +6,7 @@
 
 use std::ops::DerefMut;
 
-use contracts::debug_requires;
+use contracts::{debug_requires, requires};
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
@@ -124,7 +124,7 @@ impl PairPhase {
     ///
     /// `None` for a grant under [`least_bytes`](PairPhase::least_bytes):
     /// the caller, which knows the limit's name, refuses it.
-    #[debug_requires(
+    #[requires(
         fits_i32!(n_aux) && fits_i32!(n_occ) && fits_i32!(n_vir),
         "the dimensions fit the gemm's 32-bit ones"
     )]
@@ -324,8 +324,11 @@ impl PairPhase {
         }
         // One occupied orbital's B_i.
         let run = q * v;
-        // In range: `new`'s contract holds the dimensions to i32, and it
-        // cut the width so a block's side fits one.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "PairPhase::new's contract"
+        )]
         let (qi, oi, vi) = (q as i32, o as i32, v as i32);
         let b_len = self.device_len() - (w * v) * (w * v);
         let (mut b, mut v_buf) = split_at_mut(scratch, b_len);
@@ -372,6 +375,13 @@ impl PairPhase {
             };
             // V's leading dimension: block I's rows.
             let ld = ni * v;
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "PairPhase::new's contract, and its width's cut at i32::MAX / n_vir"
+            )]
+            let (ld_i, block_i, block_j) =
+                (ld as i32, (i0 as i32, ni as i32), (j0 as i32, nj as i32));
             let mut v_ij = part_mut(&mut v_buf, 0, ld * nj * v);
             // An off-diagonal block pair is one gemm. A diagonal one is a
             // gemm an orbital j, B_i for the block's i ≥ j against B_j,
@@ -381,11 +391,17 @@ impl PairPhase {
             for jl in 0..columns {
                 let (rows, cols) = if j0 == i0 { (ni - jl, 1) } else { (ni, nj) };
                 let (m, n) = (rows * v, cols * v);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "PairPhase::new's width's cut at i32::MAX / n_vir: each is at most a block's side"
+                )]
+                let (rows_i, cols_i) = (m as i32, n as i32);
                 gpu.gemm(
                     OP_T,
                     OP_N,
-                    m as i32,
-                    n as i32,
+                    rows_i,
+                    cols_i,
                     qi,
                     1.0,
                     &part(&b, at_i + run * jl, run * rows),
@@ -394,12 +410,11 @@ impl PairPhase {
                     qi,
                     0.0,
                     &mut part_mut(&mut v_ij, jl * v * (ld + 1), ld * (n - 1) + m),
-                    ld as i32,
+                    ld_i,
                 )?;
             }
             stage.end([gpu.stream()])?;
             let stage = scope!(trace, "energies");
-            let (block_i, block_j) = ((i0 as i32, ni as i32), (j0 as i32, nj as i32));
             pair_energies(
                 gpu, oi, vi, block_i, block_j, &v_ij, eps_occ, eps_vir, pairs,
             )?;
