@@ -18,7 +18,7 @@ use fb_core_gpu::launch::unpack_lower;
 use fb_core_gpu::scope;
 use fb_integrals_sys::{FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES, pack_lower};
 
-use super::build::{GpuSlab, PASSES, build_layout, build_scratch, gpu_build};
+use super::build::{GpuBuild, GpuSlab, PASSES, build_layout, build_scratch, gpu_build};
 use super::pack::combine;
 use super::pass::{Element, Homes, PassLayout, pass, pass_layout};
 use super::rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area, shell_rows};
@@ -628,24 +628,24 @@ impl ConventionalManager {
             }
         }
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
-        let (threshold, factors) = (self.threshold, &self.factors[..]);
-        let (most, depth) = (self.most, self.depth);
         let work: Vec<_> = (held.all_gpus().into_iter().zip(streams.gpus()))
             .zip(state.iter_mut())
             .zip(self.rows.iter().zip(parts))
             .collect();
         let dropped = fan_out(work, |(((gpu, gs), st), (rows, mut slabs))| {
-            gpu_build(
-                dims,
+            let build = GpuBuild {
+                d: dims,
                 basis,
-                (threshold, factors),
-                (&*gpu, gs),
-                st,
+                threshold: self.threshold,
+                factors: &self.factors,
+                gpu: &*gpu,
+                streams: gs,
                 scratch,
-                (most, depth),
+                most: self.most,
+                depth: self.depth,
                 rows,
-                &mut slabs,
-            )
+            };
+            gpu_build(&build, st, &mut slabs)
         })?;
         for (k, home) in self.slabs.iter_mut().enumerate() {
             home.dropped = [(0, 0.0); PASSES];
