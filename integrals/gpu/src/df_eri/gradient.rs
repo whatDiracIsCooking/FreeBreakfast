@@ -227,7 +227,7 @@ mod tests {
     use fb_basis::BasisSet;
     use fb_core::error_handling::ErrorKind;
 
-    use super::plan::{batch_layout, batch_rows, square};
+    use super::plan::{Stores, Widths, batch_layout, batch_rows, square};
     use super::*;
     use crate::df_eri::{EriDims, EriManager};
 
@@ -273,7 +273,13 @@ mod tests {
         let kept: Vec<usize> = d.classes.iter().map(|c| c.n_pair).collect();
         let rows = batch_rows(aux, 1);
         assert_eq!((n, rows), (24, 7), "water's orbitals and widest aux shell");
-        let hf = batch_layout(d, aux, &kept, (&square(&[o]), &[], 1), (1, 1));
+        let stores = Stores {
+            shapes: &square(&[o]),
+            copies: &[],
+            n_gpus: 1,
+            dens: 1,
+        };
+        let hf = batch_layout(d, aux, &kept, stores, Widths { staged: 1, wide: 1 });
         let at = |k, pairs, gpus| EriManager::three_center_least(d, aux, (o, k), pairs, gpus);
         assert_eq!(at(o, 1, 1), (hf.r.bytes(), hf.p.bytes()));
         let more = 8 * rows * o * (n - o);

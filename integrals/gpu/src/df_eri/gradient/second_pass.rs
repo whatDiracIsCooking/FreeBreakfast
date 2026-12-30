@@ -21,9 +21,9 @@ use super::plan::{Plan, aux_funcs};
 use super::{GRADIENT_CELL_FIELDS, SplitSlab, Store};
 #[cfg(doc)]
 use crate::df_eri::EriManager;
-use crate::df_eri::GPU0;
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::split::Split;
+use crate::df_eri::{ClassDim, GPU0};
 use crate::records::BraRecords;
 
 /// The kernel a three-center pass launches over its cells: the gradient's
@@ -50,10 +50,12 @@ impl Kernel {
         }
     }
 
-    /// The per-lane stack of the kernel this launches for `class` at
-    /// `n_dens` densities on device `physical`, which `Pass::launch_batch`
-    /// orders a batch's launches by.
-    fn stack(self, physical: i32, class: (i32, i32, i32), n_dens: usize) -> Result<usize> {
+    /// The per-lane stack of the kernel this launches for `class`
+    /// against aux shells of momentum `lp` at `n_dens` densities on
+    /// device `physical`, which `Pass::launch_batch` orders a batch's
+    /// launches by.
+    fn stack(self, physical: i32, class: &ClassDim, lp: i32, n_dens: usize) -> Result<usize> {
+        let class = (class.la, class.lb, lp);
         match self {
             Self::Gradient => three_center_gradient_stack(physical, class, n_dens),
             Self::Hessian => three_center_hessian_stack(physical, class, n_dens),
@@ -601,7 +603,7 @@ impl<'a> Pass<'a, '_> {
         let mut order = (batch.launches.iter())
             .map(|&(c, lp, _)| {
                 let class = &d.classes[c];
-                let stack = kernel.stack(physical, (class.la, class.lb, lp), n_dens)?;
+                let stack = kernel.stack(physical, class, lp, n_dens)?;
                 Ok((stack, c, lp))
             })
             .collect::<Result<Vec<_>>>()?;
