@@ -146,10 +146,6 @@ impl Step<MainBus> for Probe {
 
     /// The module's identity: the product along the kept stacks, paired
     /// with them on the host.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the probe's product and its pairing in the order its buffers are written"
-    )]
     fn compute(
         out: &mut ProbeOutput,
         view: &View<'_, MainBus, Self>,
@@ -247,24 +243,8 @@ impl Step<MainBus> for Probe {
             )?);
         }
         let got = down(held, io, &products, len)?;
-        // Ḣᵀ ḣ̄ + Ḃᵀ Λ̇ + Ċᵀ ẏ, (i, j) at i + k j, the product's fields
-        // over every direction in turn.
         let paired = out.paired.as_mut().expect("budgeted");
-        paired.fill(0.0);
-        let fields = [
-            (stacks[0], 0, m2),
-            (stacks[1], k * m2, qm2),
-            (stacks[2], k * (m2 + qm2), dim),
-        ];
-        for (stack, at, rows) in fields {
-            for j in 0..k {
-                let field = &got[at + j * rows..at + (j + 1) * rows];
-                for i in 0..k {
-                    let s = &stack[i * rows..(i + 1) * rows];
-                    paired[i + k * j] += s.iter().zip(field).map(|(a, b)| a * b).sum::<f64>();
-                }
-            }
-        }
+        pair(paired, stacks, &got, k, [m2, qm2, dim]);
         to_cartesian(&Coordinates::new(rows.to_vec(), x)?, &mut paired[..]);
         Ok(())
     }
@@ -287,5 +267,32 @@ impl Step<MainBus> for Probe {
         _: &Lease<'_>,
     ) -> Status {
         Ok(())
+    }
+}
+
+/// Ḣᵀ ḣ̄ + Ḃᵀ Λ̇ + Ċᵀ ẏ into `paired`, (i, j) at i + k j: the product's
+/// fields `got`, of `lens` rows each over the `k` directions in turn,
+/// against the kept `stacks`.
+fn pair(
+    paired: &mut [f64],
+    stacks: [&[f64]; 5],
+    got: &[f64],
+    k: usize,
+    [m2, qm2, dim]: [usize; 3],
+) {
+    paired.fill(0.0);
+    let fields = [
+        (stacks[0], 0, m2),
+        (stacks[1], k * m2, qm2),
+        (stacks[2], k * (m2 + qm2), dim),
+    ];
+    for (stack, at, rows) in fields {
+        for j in 0..k {
+            let field = &got[at + j * rows..at + (j + 1) * rows];
+            for i in 0..k {
+                let s = &stack[i * rows..(i + 1) * rows];
+                paired[i + k * j] += s.iter().zip(field).map(|(a, b)| a * b).sum::<f64>();
+            }
+        }
     }
 }
