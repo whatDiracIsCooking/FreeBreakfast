@@ -47,7 +47,6 @@ core/gpu/src/budget/tests.rs 1715
 core/gpu/src/device/stream.rs 1004
 doc_check/tests/source_rules.rs 1772
 integrals/gpu/src/conventional/build_tests.rs 1568
-integrals/gpu/src/conventional/manager.rs 1027
 integrals/gpu/tests/device/df_gradient_device.rs 2633
 integrals/gpu/tests/device/df_hessian_device.rs 2292
 integrals/host/src/boys/boys_series.rs 1183
