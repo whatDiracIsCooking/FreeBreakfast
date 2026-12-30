@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 from .cargo import (
     CargoError,
+    Counts,
     cargo_counts,
     rust_nightly,
     slow_line,
@@ -119,8 +120,8 @@ class AsanLeg(NamedTuple):
     """What the ASan leg brings back for the summary line."""
 
     rc: int
-    # [passed, failed, ignored] of the sanitized run.
-    counts: list[int]
+    # The sanitized run's cases.
+    counts: Counts
     # One `<binary>: <ASan's SUMMARY>` per report.
     findings: list[str]
     # Every tier-4 case the leg did not run, as `<binary>: <case> -- why`.
@@ -235,6 +236,101 @@ def asan_cmd(nightly: str, triple: str, *args: str) -> list[str]:
     return ["cargo", f"+{nightly}", "test", "--locked", "--target", triple, *args]
 
 
+def asan_build(tag: str, cmds: list[list[str]], env: dict[str, str], log: Path) -> int:
+    """The leg's test binaries built, each of `cmds` in turn: 0, or the
+    exit status of the first that failed, said."""
+    for build_cmd in cmds:
+        if rc := run_logged(build_cmd, env, log):
+            say(f"{tag}: asan: FAILED to build: {' '.join(build_cmd)}", err=True)
+            return rc
+    return 0
+
+
+def asan_planted_case(
+    tag: str, planted: dict[str, list[str]], env: dict[str, str], log: Path
+) -> bool:
+    """The self-checks, on the card: whether wwr sees a device and each
+    planted case (`planted`, its test to its command) failed the run with
+    its report (asan_planted_verdict); each said."""
+    count, seen = asan_device_probe()
+    say(f"{tag}:   {seen}", log=log)
+    if not count:
+        say(f"{tag}: asan: no device, so nothing to check", err=True)
+        return False
+    for test, planted_cmd in planted.items():
+        rc, lines = run_captured(planted_cmd, env, log)
+        if why := asan_planted_verdict(test, rc, lines):
+            say(f"{tag}: asan self-check FAILED: {why}", err=True, log=log)
+            return False
+    say(f"{tag}:   self-check: the planted overflow and leak failed, as they must")
+    return True
+
+
+def asan_listings(
+    tag: str,
+    lines: list[str],
+    selected: list[str],
+    left_out: list[str],
+    listing_cmd: list[str],
+    env: dict[str, str],
+    log: Path,
+) -> tuple[int, list[str]]:
+    """Every tier-4 case the run `lines` did not run, each with its
+    reason: the cases it reported ignored, and, listed by `listing_cmd`,
+    the doc-tests, tier 5's, those ASAN_SKIPS filters out and the crates
+    `left_out`. The status of a listing that failed, said, else 0, with
+    the cases read till then."""
+    targets = ["--lib", "--bins", "--tests"]
+    unrun = cargo_skips(lines)
+    # Listed by the leg's own build: a listing runs no case.
+    listings = [
+        ([*selected, "--doc"], [], "doc-test: not built by the ASan leg"),
+        (
+            [*selected, *targets],
+            ["--include-ignored", TIER5_PREFIX],
+            f"{TIER5_REASON}, and the weekly sees one",
+        ),
+        *(
+            ([*selected, *targets], ["--include-ignored", p], why)
+            for p, why in ASAN_SKIPS.items()
+        ),
+        *(
+            (["-p", c, *targets], ["--include-ignored"], ASAN_LEFT_OUT[c])
+            for c in left_out
+        ),
+    ]
+    for sel, args, why in listings:
+        lrc, listed = cargo_listing(sel, args, env, log, listing_cmd)
+        if lrc != 0:
+            say(f"{tag}: asan: FAILED to list the cases it did not run", err=True)
+            return lrc, unrun
+        unrun += cargo_listed(listed, why)
+    return 0, unrun
+
+
+def asan_counts_line(tag: str, leg: AsanLeg, start: float, log: Path) -> None:
+    """The leg's result said: its counts line, timed from `start`, each
+    finding, every case not run, and cargo's exit status (`leg.rc`) where
+    it failed."""
+    counts, findings, unrun = leg.counts, leg.findings, leg.unrun
+    say(
+        f"{tag}:   asan: {counts.passed} passed, {counts.failed} failed,"
+        f" {counts.ignored} ignored, {len(findings)} finding(s)"
+        f" ({time.monotonic() - start:.0f}s)",
+        log=log,
+    )
+    for f in findings:
+        say(f"{tag}:   {f}", log=log)
+    if unrun:
+        say(f"{tag}: asan did not run {len(unrun)} case(s):", log=log)
+        for u in unrun:
+            say(f"{tag}:   not run {u}", log=log)
+    else:
+        say(f"{tag}: asan did not run: none", log=log)
+    if leg.rc:
+        say(f"{tag}: asan FAILED: cargo test exited {leg.rc}", err=True)
+
+
 def weekly_asan(
     tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path
 ) -> AsanLeg:
@@ -247,7 +343,7 @@ def weekly_asan(
     at once (FREE_BREAKFAST_FAST_TESTS). First the self-checks: each
     planted case (ASAN_PLANTED) must fail the run with its report, or the
     leg is refused. Every tier-4 case not run is listed with its reason."""
-    fail = AsanLeg(1, [0, 0, 0], [], [])
+    fail = AsanLeg(1, Counts(), [], [])
     if backend_of_preset(preset, cfg) != "cuda":
         say(f"{tag}: the ASan leg is CUDA only; preset {preset} is not", err=True)
         return fail._replace(rc=2)
@@ -295,24 +391,12 @@ def weekly_asan(
     for pattern in [TIER5_PREFIX, *ASAN_SKIPS]:
         cmd += ["--skip", pattern]
     # Built before the card is taken: the build needs no device.
-    for build_cmd in (
-        [*c, "--no-run"] for c in [*planted.values(), cmd[: cmd.index("--")]]
-    ):
-        if rc := run_logged(build_cmd, env, log):
-            say(f"{tag}: asan: FAILED to build: {' '.join(build_cmd)}", err=True)
-            return fail._replace(rc=rc)
+    builds = [[*c, "--no-run"] for c in [*planted.values(), cmd[: cmd.index("--")]]]
+    if rc := asan_build(tag, builds, env, log):
+        return fail._replace(rc=rc)
     with Card("cuda", cfg):
-        count, seen = asan_device_probe()
-        say(f"{tag}:   {seen}", log=log)
-        if not count:
-            say(f"{tag}: asan: no device, so nothing to check", err=True)
+        if not asan_planted_case(tag, planted, env, log):
             return fail
-        for test, planted_cmd in planted.items():
-            rc, lines = run_captured(planted_cmd, env, log)
-            if why := asan_planted_verdict(test, rc, lines):
-                say(f"{tag}: asan self-check FAILED: {why}", err=True, log=log)
-                return fail
-        say(f"{tag}:   self-check: the planted overflow and leak failed, as they must")
         start = time.monotonic()
         rc, lines = run_captured(cmd, env, log)
     rows, counts = cargo_counts(lines)
@@ -320,45 +404,9 @@ def weekly_asan(
         say(f"{tag}:   {row}", log=log)
     say(f"{tag}:   {slow_line(fast=True)}", log=log)
     findings = asan_findings(lines)
-    unrun = cargo_skips(lines)
-    # Listed by the leg's own build: a listing runs no case.
-    listings = [
-        ([*selected, "--doc"], [], "doc-test: not built by the ASan leg"),
-        (
-            [*selected, *targets],
-            ["--include-ignored", TIER5_PREFIX],
-            f"{TIER5_REASON}, and the weekly sees one",
-        ),
-        *(
-            ([*selected, *targets], ["--include-ignored", p], why)
-            for p, why in ASAN_SKIPS.items()
-        ),
-        *(
-            (["-p", c, *targets], ["--include-ignored"], ASAN_LEFT_OUT[c])
-            for c in left_out
-        ),
-    ]
     listing_cmd = asan_cmd(nightly, triple, *jflag)
-    for sel, args, why in listings:
-        lrc, listed = cargo_listing(sel, args, env, log, listing_cmd)
-        if lrc != 0:
-            say(f"{tag}: asan: FAILED to list the cases it did not run", err=True)
-            return AsanLeg(lrc, counts, findings, unrun)
-        unrun += cargo_listed(listed, why)
-    say(
-        f"{tag}:   asan: {counts[0]} passed, {counts[1]} failed,"
-        f" {counts[2]} ignored, {len(findings)} finding(s)"
-        f" ({time.monotonic() - start:.0f}s)",
-        log=log,
-    )
-    for f in findings:
-        say(f"{tag}:   {f}", log=log)
-    if unrun:
-        say(f"{tag}: asan did not run {len(unrun)} case(s):", log=log)
-        for u in unrun:
-            say(f"{tag}:   not run {u}", log=log)
-    else:
-        say(f"{tag}: asan did not run: none", log=log)
-    if rc:
-        say(f"{tag}: asan FAILED: cargo test exited {rc}", err=True)
+    lrc, unrun = asan_listings(tag, lines, selected, left_out, listing_cmd, env, log)
+    if lrc != 0:
+        return AsanLeg(lrc, counts, findings, unrun)
+    asan_counts_line(tag, AsanLeg(rc, counts, findings, unrun), start, log)
     return AsanLeg(rc, counts, findings, unrun)

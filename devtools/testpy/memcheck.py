@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from .cargo import (
     CargoError,
+    Counts,
     cargo_cmd,
     cargo_counts,
     slow_line,
@@ -120,8 +121,8 @@ class WeeklyLeg(NamedTuple):
     """What the memcheck leg brings back for the summary line."""
 
     rc: int
-    # [passed, failed, ignored] of the wrapped run.
-    counts: list[int]
+    # The wrapped run's cases.
+    counts: Counts
     # One `<binary>: N memcheck error(s)` per binary that reported any.
     errors: list[str]
     # Every tier-4 case the leg did not wrap, as `<binary>: <case> -- why`.
@@ -217,6 +218,101 @@ def cargo_listing(
     return run_captured(cmd, env, log, f"--- weekly listing: {' '.join(cmd)} ---")
 
 
+def memcheck_build(
+    tag: str, cmds: list[list[str]], env: dict[str, str], log: Path
+) -> int:
+    """The leg's test binaries built, each of `cmds` in turn: 0, or the
+    exit status of the first that failed, said."""
+    for build_cmd in cmds:
+        if rc := run_logged(build_cmd, env, log):
+            say(f"{tag}: memcheck: FAILED to build: {' '.join(build_cmd)}", err=True)
+            return rc
+    return 0
+
+
+def memcheck_planted_case(
+    tag: str, build: Path, planted: list[str], wrapped: dict[str, str], log: Path
+) -> bool:
+    """The self-check, on the card: whether wwr sees a device and the
+    planted case failed under the runner by memcheck's count alone
+    (planted_verdict); each said."""
+    count, seen = device_probe(build)
+    say(f"{tag}:   {seen}", log=log)
+    if not count:
+        say(f"{tag}: memcheck: no device, so nothing to check", err=True)
+        return False
+    rc, lines = run_captured(planted, wrapped, log)
+    if why := planted_verdict(rc, lines):
+        say(f"{tag}: memcheck self-check FAILED: {why}", err=True, log=log)
+        return False
+    say(f"{tag}:   self-check: the planted write failed the run, as it must")
+    return True
+
+
+def memcheck_listings(
+    tag: str,
+    lines: list[str],
+    selected: list[str],
+    left_out: list[str],
+    env: dict[str, str],
+    log: Path,
+) -> tuple[int, list[str]]:
+    """Every tier-4 case the run `lines` did not wrap, each with its
+    reason: the cases it reported ignored, and, listed, tier 5's, those
+    MEMCHECK_SKIPS filters out and the crates `left_out`. The status of a
+    listing that failed, said, else 0, with the cases read till then."""
+    targets = ["--lib", "--bins", "--tests"]
+    unwrapped = cargo_skips(lines)
+    listings = [
+        (
+            [*selected, *targets],
+            ["--include-ignored", TIER5_PREFIX],
+            f"{TIER5_REASON}, and the weekly sees one",
+        ),
+        *(
+            ([*selected, *targets], ["--include-ignored", p], why)
+            for p, why in MEMCHECK_SKIPS.items()
+        ),
+        *(
+            (["-p", c, *sel], ["--include-ignored"], MEMCHECK_LEFT_OUT[c])
+            for c in left_out
+            for sel in (targets, ["--doc"])
+        ),
+    ]
+    for sel, args, why in listings:
+        lrc, listed = cargo_listing(sel, args, env, log)
+        if lrc != 0:
+            say(f"{tag}: memcheck: FAILED to list the unwrapped cases", err=True)
+            return lrc, unwrapped
+        unwrapped += cargo_listed(listed, why)
+    return 0, unwrapped
+
+
+def memcheck_counts_line(tag: str, leg: WeeklyLeg, start: float, log: Path) -> None:
+    """The leg's result said: its counts line, timed from `start`, each
+    binary's errors and lost coverage, every case not wrapped, and cargo's
+    exit status (`leg.rc`) where it failed."""
+    counts, errors, lost, unwrapped = leg.counts, leg.errors, leg.lost, leg.unwrapped
+    say(
+        f"{tag}:   memcheck: {counts.passed} passed, {counts.failed} failed,"
+        f" {counts.ignored} ignored, {len(errors)} binary(ies) with errors,"
+        f" {len(lost)} with lost coverage ({time.monotonic() - start:.0f}s)",
+        log=log,
+    )
+    for e in errors:
+        say(f"{tag}:   {e}", log=log)
+    for e in lost:
+        say(f"{tag}: memcheck FAILED: lost coverage: {e}", err=True, log=log)
+    if unwrapped:
+        say(f"{tag}: memcheck did not wrap {len(unwrapped)} case(s):", log=log)
+        for u in unwrapped:
+            say(f"{tag}:   unwrapped {u}", log=log)
+    else:
+        say(f"{tag}: memcheck did not wrap: none", log=log)
+    if leg.rc:
+        say(f"{tag}: memcheck FAILED: cargo test exited {leg.rc}", err=True)
+
+
 def weekly_memcheck(
     tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path
 ) -> WeeklyLeg:
@@ -230,7 +326,7 @@ def weekly_memcheck(
     the planted case (PLANTED_TEST) must fail under the same runner by
     memcheck's count alone, or the leg is refused. Every tier-4 case not
     wrapped is listed with its reason."""
-    fail = WeeklyLeg(1, [0, 0, 0], [], [], [])
+    fail = WeeklyLeg(1, Counts(), [], [], [])
     if backend_of_preset(preset, cfg) != "cuda":
         say(f"{tag}: memcheck is CUDA only; preset {preset} is not", err=True)
         return fail._replace(rc=2)
@@ -274,24 +370,15 @@ def weekly_memcheck(
         cmd += ["--skip", pattern]
     docs = cargo_cmd("test", *jflag, "--no-fail-fast", *selected, "--doc")
     # Built before the card is taken: the build needs no device.
-    for build_cmd in (
+    builds = [
         [*planted, "--no-run"],
         cargo_cmd("test", *jflag, *selected, *targets, "--no-run"),
-    ):
-        if rc := run_logged(build_cmd, env, log):
-            say(f"{tag}: memcheck: FAILED to build: {' '.join(build_cmd)}", err=True)
-            return fail._replace(rc=rc)
+    ]
+    if rc := memcheck_build(tag, builds, env, log):
+        return fail._replace(rc=rc)
     with Card("cuda", cfg):
-        count, seen = device_probe(build)
-        say(f"{tag}:   {seen}", log=log)
-        if not count:
-            say(f"{tag}: memcheck: no device, so nothing to check", err=True)
+        if not memcheck_planted_case(tag, build, planted, wrapped, log):
             return fail
-        rc, lines = run_captured(planted, wrapped, log)
-        if why := planted_verdict(rc, lines):
-            say(f"{tag}: memcheck self-check FAILED: {why}", err=True, log=log)
-            return fail
-        say(f"{tag}:   self-check: the planted write failed the run, as it must")
         start = time.monotonic()
         rc, lines = run_captured(cmd, wrapped, log)
         doc_rc, doc_lines = run_captured(docs, wrapped | DOCTEST_BIN, log)
@@ -302,47 +389,12 @@ def weekly_memcheck(
         say(f"{tag}:   {row}", log=log)
     say(f"{tag}:   {slow_line(fast=True)}", log=log)
     errors, lost = memcheck_findings(lines)
-    unwrapped = cargo_skips(lines)
-    listings = [
-        (
-            [*selected, *targets],
-            ["--include-ignored", TIER5_PREFIX],
-            f"{TIER5_REASON}, and the weekly sees one",
-        ),
-        *(
-            ([*selected, *targets], ["--include-ignored", p], why)
-            for p, why in MEMCHECK_SKIPS.items()
-        ),
-        *(
-            (["-p", c, *sel], ["--include-ignored"], MEMCHECK_LEFT_OUT[c])
-            for c in left_out
-            for sel in (targets, ["--doc"])
-        ),
-    ]
-    for sel, args, why in listings:
-        lrc, listed = cargo_listing(sel, args, env, log)
-        if lrc != 0:
-            say(f"{tag}: memcheck: FAILED to list the unwrapped cases", err=True)
-            return WeeklyLeg(lrc, counts, errors, unwrapped, lost)
-        unwrapped += cargo_listed(listed, why)
-    say(
-        f"{tag}:   memcheck: {counts[0]} passed, {counts[1]} failed,"
-        f" {counts[2]} ignored, {len(errors)} binary(ies) with errors,"
-        f" {len(lost)} with lost coverage ({time.monotonic() - start:.0f}s)",
-        log=log,
+    lrc, unwrapped = memcheck_listings(tag, lines, selected, left_out, env, log)
+    if lrc != 0:
+        return WeeklyLeg(lrc, counts, errors, unwrapped, lost)
+    memcheck_counts_line(
+        tag, WeeklyLeg(rc, counts, errors, unwrapped, lost), start, log
     )
-    for e in errors:
-        say(f"{tag}:   {e}", log=log)
-    for e in lost:
-        say(f"{tag}: memcheck FAILED: lost coverage: {e}", err=True, log=log)
-    if unwrapped:
-        say(f"{tag}: memcheck did not wrap {len(unwrapped)} case(s):", log=log)
-        for u in unwrapped:
-            say(f"{tag}:   unwrapped {u}", log=log)
-    else:
-        say(f"{tag}: memcheck did not wrap: none", log=log)
-    if rc:
-        say(f"{tag}: memcheck FAILED: cargo test exited {rc}", err=True)
     # A launch the sanitizer did not track is a case it did not check:
     # the leg fails on it whatever cargo's exit says.
     return WeeklyLeg(rc or (1 if lost else 0), counts, errors, unwrapped, lost)
