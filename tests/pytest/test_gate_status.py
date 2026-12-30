@@ -404,9 +404,9 @@ def test_post_later_detaches_and_returns_at_once(
         timeout=60,
         check=True,
     )
-    # The child sleeps its two polls, 2 s, whatever else it does; a parent
-    # that waited it out took as long, and one that did not took its own
-    # start-up (a few tenths), the rest of the 2 s its margin.
+    # The child sleeps its two polls whatever else it does. A parent that
+    # waits it out takes as long; one that does not takes only its own
+    # start-up, and the rest of the two polls is the bound's margin.
     assert time.monotonic() - begin < 2.0
     assert proc.stdout == "parent done\n"
     # The child posts on its own clock; wait on the log it writes.
