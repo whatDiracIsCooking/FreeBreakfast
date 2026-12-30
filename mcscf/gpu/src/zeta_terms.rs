@@ -196,6 +196,46 @@ pub struct Polarized<'a> {
     pub stacks: Stacks<'a>,
 }
 
+/// What each sign's Fock build and walk read of [`Tenants::polarized`]'s
+/// caller, as it names them.
+struct Sources<'a> {
+    manager: &'a EriManager,
+    dims: &'a EriDims,
+    /// The orbital basis and the fit's, as the walk takes them.
+    bases: (&'a BasisSet, &'a BasisSet),
+    /// The CI's two string sets, as the walk takes them.
+    sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    s_x: &'a [f64],
+    h_x: &'a [f64],
+    m1: Part<'a, f64>,
+    point: &'a Point<'a>,
+    /// `(e_core, integrals)` at C.
+    active: (f64, &'a ActiveSpaceInto<'a>),
+}
+
+/// The minus sign's stacks over every coordinate, `h_minus` cut in their
+/// order, with no Θ rows.
+fn minus_stacks(h_minus: &mut [f64], shape: Shape) -> Stacks<'_> {
+    let Shape {
+        m,
+        count,
+        dim,
+        roots,
+        n_atom,
+        ..
+    } = shape;
+    let (h_fock, rest) = h_minus.split_at_mut(3 * n_atom * m * m);
+    let (h_orbital, rest) = rest.split_at_mut(3 * n_atom * count);
+    let (h_ci, h_hamiltonian) = rest.split_at_mut(3 * n_atom * dim * roots);
+    Stacks {
+        fock: h_fock,
+        rhs_orbital: h_orbital,
+        rhs_ci: h_ci,
+        rhs_theta: &mut [],
+        hamiltonian: h_hamiltonian,
+    }
+}
+
 impl Spans {
     /// The layout at `(n_mo, n_core, n_act)` orbitals of the manager of
     /// `dims`, for `n_roots` roots of `dim` determinants each in the full
@@ -343,10 +383,6 @@ impl Tenants<'_> {
         clippy::too_many_arguments,
         reason = "the manager's passes, the walk and the CI, the integrals, the point, the active space, ζ and where the halves go"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "C S, then each sign's RDMs, Fock and walk"
-    )]
     #[track_caller]
     pub fn polarized(
         &mut self,
@@ -365,34 +401,37 @@ impl Tenants<'_> {
         zeta: &[f64],
         into: &mut Polarized<'_>,
     ) -> Status {
-        let Shape {
-            n,
-            m,
-            nc,
-            a,
-            count,
-            dim,
-            roots: nr,
-            atoms,
-            n_atom,
-            ..
-        } = self.shape;
-        let (n2, m2, a2, a4, lr, r2) = (n * n, m * m, a * a, a.pow(4), dim * nr, nr * nr);
+        let from = Sources {
+            manager,
+            dims,
+            bases,
+            sets,
+            s_x,
+            h_x,
+            m1,
+            point,
+            active,
+        };
+        self.mixed_roots(held, point, zeta)?;
+        for (k, sign) in [1.0, -1.0].into_iter().enumerate() {
+            self.sign_rdms(&from, held, k, sign)?;
+            self.sign_stacks(&from, held, walk, sigma, k, into)?;
+        }
+        self.halved(into);
+        Ok(())
+    }
+
+    /// Reads the roots to the host and forms C S beside them, S = (n/4) 𝒵
+    /// from `zeta`.
+    fn mixed_roots(&mut self, held: &mut Held<'_>, point: &Point<'_>, zeta: &[f64]) -> Status {
+        let Shape { dim, roots: nr, .. } = self.shape;
+        let lr = dim * nr;
         let Tenants {
-            weights,
-            roots,
-            rdms,
-            matrices,
-            fock_scratch,
-            rdm_scratch,
             h_io,
             h_roots,
             h_dc,
-            h_rdms,
-            h_minus,
             ..
         } = self;
-        let weights = &weights[..];
         {
             let gpu = held.gpu(GPU0);
             let io = home(h_io, "roots' read");
@@ -413,110 +452,183 @@ impl Tenants<'_> {
                 dc[high * dim + i] += scale * value * c[low * dim + i];
             }
         }
-        let (h_fock, rest) = h_minus.split_at_mut(3 * n_atom * m2);
-        let (h_orbital, rest) = rest.split_at_mut(3 * n_atom * count);
-        let (h_ci, h_hamiltonian) = rest.split_at_mut(3 * n_atom * lr);
-        for (k, sign) in [1.0, -1.0].into_iter().enumerate() {
-            {
-                let gpu = held.gpu(GPU0);
-                let mut io = home(h_io, "uploads'");
-                for ((to, x), d) in io[..lr].iter_mut().zip(c).zip(dc.iter()) {
-                    *to = x + sign * d;
-                }
-                let io = turn_read!(gpu.stream().upload(&mut part_mut(roots, 0, lr), io)?)?;
-                {
-                    let (mut g1, mut g2) = split_at_mut(rdms, a2);
-                    rdm::rdm12(
-                        gpu,
-                        sets,
-                        CiLayout::Full,
-                        weights,
-                        &part(&*roots, 0, lr),
-                        &mut g1,
-                        &mut part_mut(&mut g2, 0, a4),
-                        rdm_scratch,
-                    )?;
-                }
-                let io = turn_read!(gpu.stream().download(io, &part(&*rdms, 0, a2 + a4))?)?;
-                h_rdms[k * (a2 + a4)..][..a2 + a4].copy_from_slice(&io[..a2 + a4]);
-                *h_io = Some(io);
-            }
-            let [inactive, active_fock, generalized, gradient] = &mut *matrices;
-            let mut fock_at = Matrices {
-                inactive: part_mut(inactive, 0, m2),
-                active: part_mut(active_fock, 0, m2),
-                generalized: part_mut(generalized, 0, m2),
-                gradient: part_mut(gradient, 0, count),
-            };
-            let io = home(h_io, "Fock's read");
-            let (_, io) = fock::build(
-                manager,
-                (dims, bases.0),
-                held,
-                (point.h, point.c, m),
-                (nc, a),
-                active,
-                (part(&*rdms, 0, a2), part(&*rdms, a2, a4)),
-                (&mut *fock_scratch, io),
-                &mut fock_at,
-            )?;
-            *h_io = Some(io);
-            let at = Point {
-                c: point.c,
-                h: point.h,
-                fock: &fock_at,
-                integrals: point.integrals,
-                rdms: (part(&*rdms, 0, a2), part(&*rdms, a2, a4)),
-                roots: part(&*roots, 0, lr),
-                weights,
-            };
-            let mut start = 0;
-            while start < n_atom {
-                let run = start..(start + atoms).min(n_atom);
-                let (x0, x1) = (3 * start, 3 * run.end);
-                let mut stacks = if k == 0 {
-                    Stacks {
-                        fock: &mut into.stacks.fock[x0 * m2..x1 * m2],
-                        rhs_orbital: &mut into.stacks.rhs_orbital[x0 * count..x1 * count],
-                        rhs_ci: &mut into.stacks.rhs_ci[x0 * lr..x1 * lr],
-                        rhs_theta: &mut [],
-                        hamiltonian: &mut into.stacks.hamiltonian[x0 * r2..x1 * r2],
-                    }
-                } else {
-                    Stacks {
-                        fock: &mut h_fock[x0 * m2..x1 * m2],
-                        rhs_orbital: &mut h_orbital[x0 * count..x1 * count],
-                        rhs_ci: &mut h_ci[x0 * lr..x1 * lr],
-                        rhs_theta: &mut [],
-                        hamiltonian: &mut h_hamiltonian[x0 * r2..x1 * r2],
-                    }
-                };
-                walk.run(
-                    manager,
-                    (dims, bases),
-                    held,
-                    (&mut *sigma, sets),
-                    run.clone(),
-                    (&s_x[x0 * n2..x1 * n2], &h_x[x0 * n2..x1 * n2]),
-                    m1,
-                    &at,
-                    &mut stacks,
-                )?;
-                start = run.end;
-            }
+        Ok(())
+    }
+
+    /// The RDMs of the roots c + `sign` C S at weights 1/n, on gpu0 and
+    /// into the host's slot `k`.
+    fn sign_rdms(
+        &mut self,
+        from: &Sources<'_>,
+        held: &mut Held<'_>,
+        k: usize,
+        sign: f64,
+    ) -> Status {
+        let Shape {
+            a, dim, roots: nr, ..
+        } = self.shape;
+        let (a2, a4, lr) = (a * a, a.pow(4), dim * nr);
+        let Tenants {
+            weights,
+            roots,
+            rdms,
+            rdm_scratch,
+            h_io,
+            h_roots,
+            h_dc,
+            h_rdms,
+            ..
+        } = self;
+        let weights = &weights[..];
+        let (c, dc) = (&h_roots[..lr], &h_dc[..lr]);
+        let gpu = held.gpu(GPU0);
+        let mut io = home(h_io, "uploads'");
+        for ((to, x), d) in io[..lr].iter_mut().zip(c).zip(dc.iter()) {
+            *to = x + sign * d;
         }
+        let io = turn_read!(gpu.stream().upload(&mut part_mut(roots, 0, lr), io)?)?;
+        {
+            let (mut g1, mut g2) = split_at_mut(rdms, a2);
+            rdm::rdm12(
+                gpu,
+                from.sets,
+                CiLayout::Full,
+                weights,
+                &part(&*roots, 0, lr),
+                &mut g1,
+                &mut part_mut(&mut g2, 0, a4),
+                rdm_scratch,
+            )?;
+        }
+        let io = turn_read!(gpu.stream().download(io, &part(&*rdms, 0, a2 + a4))?)?;
+        h_rdms[k * (a2 + a4)..][..a2 + a4].copy_from_slice(&io[..a2 + a4]);
+        *h_io = Some(io);
+        Ok(())
+    }
+
+    /// Sign `k`'s Fock matrices at its RDMs, then `walk`'s runs there, a
+    /// run of the spans' `atoms` at a time: the plus sign's stacks into
+    /// `into`, the minus sign's into the pinned tenant.
+    fn sign_stacks(
+        &mut self,
+        from: &Sources<'_>,
+        held: &mut Held<'_>,
+        walk: &mut derivative::Tenants<'_>,
+        sigma: &mut Sigma<'_>,
+        k: usize,
+        into: &mut Polarized<'_>,
+    ) -> Status {
+        let shape = self.shape;
+        let Shape {
+            n,
+            m,
+            nc,
+            a,
+            count,
+            dim,
+            roots: nr,
+            atoms,
+            n_atom,
+            ..
+        } = shape;
+        let (n2, m2, a2, a4, lr, r2) = (n * n, m * m, a * a, a.pow(4), dim * nr, nr * nr);
+        let Tenants {
+            weights,
+            roots,
+            rdms,
+            matrices,
+            fock_scratch,
+            h_io,
+            h_minus,
+            ..
+        } = self;
+        let weights = &weights[..];
+        let point = from.point;
+        let [inactive, active_fock, generalized, gradient] = &mut *matrices;
+        let mut fock_at = Matrices {
+            inactive: part_mut(inactive, 0, m2),
+            active: part_mut(active_fock, 0, m2),
+            generalized: part_mut(generalized, 0, m2),
+            gradient: part_mut(gradient, 0, count),
+        };
+        let io = home(h_io, "Fock's read");
+        let (_, io) = fock::build(
+            from.manager,
+            (from.dims, from.bases.0),
+            held,
+            (point.h, point.c, m),
+            (nc, a),
+            from.active,
+            (part(&*rdms, 0, a2), part(&*rdms, a2, a4)),
+            (&mut *fock_scratch, io),
+            &mut fock_at,
+        )?;
+        *h_io = Some(io);
+        let at = Point {
+            c: point.c,
+            h: point.h,
+            fock: &fock_at,
+            integrals: point.integrals,
+            rdms: (part(&*rdms, 0, a2), part(&*rdms, a2, a4)),
+            roots: part(&*roots, 0, lr),
+            weights,
+        };
+        let whole = if k == 0 {
+            Stacks {
+                fock: &mut *into.stacks.fock,
+                rhs_orbital: &mut *into.stacks.rhs_orbital,
+                rhs_ci: &mut *into.stacks.rhs_ci,
+                rhs_theta: &mut [],
+                hamiltonian: &mut *into.stacks.hamiltonian,
+            }
+        } else {
+            minus_stacks(h_minus, shape)
+        };
+        let mut start = 0;
+        while start < n_atom {
+            let run = start..(start + atoms).min(n_atom);
+            let (x0, x1) = (3 * start, 3 * run.end);
+            let mut stacks = Stacks {
+                fock: &mut whole.fock[x0 * m2..x1 * m2],
+                rhs_orbital: &mut whole.rhs_orbital[x0 * count..x1 * count],
+                rhs_ci: &mut whole.rhs_ci[x0 * lr..x1 * lr],
+                rhs_theta: &mut [],
+                hamiltonian: &mut whole.hamiltonian[x0 * r2..x1 * r2],
+            };
+            walk.run(
+                from.manager,
+                (from.dims, from.bases),
+                held,
+                (&mut *sigma, from.sets),
+                run.clone(),
+                (&from.s_x[x0 * n2..x1 * n2], &from.h_x[x0 * n2..x1 * n2]),
+                from.m1,
+                &at,
+                &mut stacks,
+            )?;
+            start = run.end;
+        }
+        Ok(())
+    }
+
+    /// Halves plus less minus into `into`: every stack against the minus
+    /// sign's, and γ^ζ and Γ^ζ from the two signs' RDMs.
+    fn halved(&mut self, into: &mut Polarized<'_>) {
+        let a = self.shape.a;
+        let (a2, a4) = (a * a, a.pow(4));
+        let minus = minus_stacks(&mut self.h_minus, self.shape);
         let halves = [
-            (&mut *into.stacks.fock, &*h_fock),
-            (&mut *into.stacks.rhs_orbital, &*h_orbital),
-            (&mut *into.stacks.rhs_ci, &*h_ci),
-            (&mut *into.stacks.hamiltonian, &*h_hamiltonian),
+            (&mut *into.stacks.fock, &*minus.fock),
+            (&mut *into.stacks.rhs_orbital, &*minus.rhs_orbital),
+            (&mut *into.stacks.rhs_ci, &*minus.rhs_ci),
+            (&mut *into.stacks.hamiltonian, &*minus.hamiltonian),
         ];
         for (plus, minus) in halves {
             for (p, x) in plus.iter_mut().zip(minus) {
                 *p = 0.5 * (*p - x);
             }
         }
-        let (plus, minus) = h_rdms[..2 * (a2 + a4)].split_at(a2 + a4);
+        let (plus, minus) = self.h_rdms[..2 * (a2 + a4)].split_at(a2 + a4);
         for (i, to) in into
             .gamma
             .iter_mut()
@@ -525,7 +637,6 @@ impl Tenants<'_> {
         {
             *to = 0.5 * (plus[i] - minus[i]);
         }
-        Ok(())
     }
 
     /// ∂²T/∂R∂R at fixed parameters into `out`, `3 n_atom × 3 n_atom` at `x
