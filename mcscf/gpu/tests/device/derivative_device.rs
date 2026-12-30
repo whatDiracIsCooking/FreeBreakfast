@@ -70,7 +70,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing::{self, download_at, upload_at};
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, Bases, EriDims, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -317,7 +317,7 @@ impl Step<Run> for EriS {
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             &out.metric,
             held,
             streams,

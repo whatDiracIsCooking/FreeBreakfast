@@ -34,7 +34,7 @@ use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::conventional::{ConventionalManager, Slab};
-use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
+use fb_integrals::df_eri::{Bases, Density, EriDims, EriManager, JkSum};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::metric::MetricStep;
@@ -225,7 +225,7 @@ impl Step<MainBus> for EriStep {
                 let basis = (&shared.basis, aux);
                 m.build(
                     &shared.dims.eri,
-                    basis,
+                    Bases::new(basis.0, basis.1),
                     metric.gpus(),
                     held,
                     streams,

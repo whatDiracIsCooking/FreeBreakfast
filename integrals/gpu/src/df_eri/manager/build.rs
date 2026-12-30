@@ -15,6 +15,7 @@ use super::EriManager;
 use crate::df_eri::GPU0;
 use crate::df_eri::builder::{Build, Card, Rows, gpu_build, gpu_load};
 use crate::df_eri::dims::EriDims;
+use crate::df_eri::gradient::Bases;
 use crate::df_eri::layout::{batches, share};
 
 impl EriManager {
@@ -145,7 +146,7 @@ impl EriManager {
     pub fn build(
         &mut self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         metric: &[DeviceBuf<f64>],
         held: &mut Held<'_>,
         streams: &StepStreams,
@@ -215,8 +216,8 @@ impl EriManager {
         // streams joined, before this returns.
         let build = Build {
             d,
-            basis: bases.0,
-            aux: bases.1,
+            basis: bases.basis,
+            aux: bases.aux,
             threshold,
             width,
             depth,

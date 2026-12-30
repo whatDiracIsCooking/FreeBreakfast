@@ -452,7 +452,7 @@ impl Step<Run> for EriS {
         );
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             std::slice::from_ref(&out.metric),
             held,
             streams,

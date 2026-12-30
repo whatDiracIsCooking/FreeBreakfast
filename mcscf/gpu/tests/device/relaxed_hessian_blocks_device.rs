@@ -79,7 +79,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing::{self, download_at, upload_at};
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, Bases, EriDims, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Block, Hessian, host_len, store_len};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -321,7 +321,7 @@ impl Step<Run> for EriS {
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             &out.metric,
             held,
             streams,
