@@ -92,7 +92,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch};
+use fb_integrals::df_eri::{
+    Density, EriDims, EriManager, GradientAt, GradientInto, JkSum, ResidentScratch,
+};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
@@ -484,10 +486,12 @@ impl Step<Run> for Probe {
                     (&s.basis, &s.aux),
                     held,
                     scratch,
-                    part(&out.d, 0, n2),
-                    &[(part(&out.c, 0, n * o), o, -1.0)],
-                    None,
-                    &mut out.pairs,
+                    GradientAt {
+                        coulomb: part(&out.d, 0, n2),
+                        exchange: &[(part(&out.c, 0, n * o), o, -1.0)],
+                        occupied: None,
+                        pairs: &mut out.pairs,
+                    },
                     GradientInto {
                         three_center: &mut out.three_center,
                         w: &mut out.w,

@@ -14,7 +14,7 @@ use fb_core_gpu::budget::{
     DeviceBuf, DeviceScratch, DeviceTenant, Lease, LockId, ManagerId, PinnedScratch, PinnedTenant,
 };
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, Pending, blas_extent, part, part_mut,
+    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Pending, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -24,7 +24,9 @@ use super::fit::{Columns, fit, trace_of};
 use super::plan::{CutOptions, Plan, Space, Stores, copy_lens, square};
 use super::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use super::tenants::{Inputs, OnGpu, copies_of, copy_out, inputs};
-use super::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch, Store, stores_of};
+use super::{
+    CoulombPair, ExchangeFactor, GradientAt, GradientInto, ResidentScratch, Store, stores_of,
+};
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::pass::pair_columns;
@@ -46,15 +48,10 @@ impl EriManager {
     /// `Σ Γ d(mn|P)/dR + Σ W d(P|Q)/dR`, and the pass leaves the first sum
     /// and W in `into` (`docs/gradient.md`, "The equations"); the second
     /// sum is the host's (`fb_integrals_host`'s `metric_gradient`).
-    /// `coulomb` is D, `n_ao²` on gpu0, and each of `exchange` a factor
-    /// ([`ExchangeFactor`]). `occupied` is, where the caller has it, the
-    /// MO store's occupied block `(ij|Q)` at the one factor's C
-    /// ([`Self::mo_store`]'s first block, `n_aux × k (k + 1) / 2`): the
-    /// pass then takes A from it and u from its trace and runs no pass one
-    /// ("From the MO store" below), which holds only for a closed shell's
-    /// one factor whose D is `2 C Cᵀ`. `pairs` is the host's store of the
-    /// fitted occupied pairs, `n_aux × Σ_f k_f²`, the caller's, written and
-    /// read back by the pass. `scratch` is the caller's lease, whose regions on
+    /// `at` holds D, the factors, the MO store's occupied block where the
+    /// caller has it ("From the MO store" below) and the host's store of
+    /// the fitted pairs ([`GradientAt`]), named below by its fields.
+    /// `scratch` is the caller's lease, whose regions on
     /// every GPU start with [`Self::gradient_scratch`]'s bytes. It takes no
     /// lock: the GPU guards and the manager's come in `held`, as for
     /// [`Self::build_jk`]; `dims` and `bases` are the ones the manager was
@@ -166,26 +163,23 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
     )]
-    #[debug_requires(eq!(coulomb.len(), dims.n_ao * dims.n_ao), "D is n_ao × n_ao")]
+    #[debug_requires(eq!(at.coulomb.len(), dims.n_ao * dims.n_ao), "D is n_ao × n_ao")]
     #[debug_requires(
-        exchange.iter().all(|&(c, k, _)| 1 <= k && k <= dims.n_ao && c.len() == dims.n_ao * k),
+        at.exchange.iter().all(|&(c, k, _)| 1 <= k && k <= dims.n_ao && c.len() == dims.n_ao * k),
         "each factor is n_ao × k, k at most n_ao"
     )]
     #[debug_requires(
-        eq!(pairs.len(), dims.n_aux * exchange.iter().map(|f| f.1 * f.1).sum::<usize>()),
+        eq!(at.pairs.len(), dims.n_aux * at.exchange.iter().map(|f| f.1 * f.1).sum::<usize>()),
         "pairs holds n_aux rows of every factor's k² pairs"
     )]
     #[debug_requires(
-        occupied.is_none_or(|oo| {
-            exchange.len() == 1 && oo.len() == dims.n_aux * exchange[0].1 * (exchange[0].1 + 1) / 2
+        at.occupied.is_none_or(|oo| {
+            let [(_, k, _)] = at.exchange else { return false };
+            oo.len() == dims.n_aux * triangle_len(*k)
         }),
         "the MO store's occupied block is one factor's, n_aux × k (k + 1) / 2"
     )]
@@ -205,12 +199,11 @@ impl EriManager {
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
         scratch: &Lease<'_>,
-        coulomb: Part<'_, f64>,
-        exchange: &[ExchangeFactor<'_>],
-        occupied: Option<&[f64]>,
-        pairs: &mut [f64],
+        at: GradientAt<'_>,
         into: GradientInto<'_>,
     ) -> Status {
+        let (coulomb, exchange) = (at.coulomb, at.exchange);
+        let (occupied, pairs) = (at.occupied, at.pairs);
         let d = dims;
         Self::derivatives_reach(d)?;
         let q = d.n_aux;

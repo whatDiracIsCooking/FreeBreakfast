@@ -30,7 +30,7 @@
 //! - [`Density`]: what a pass contracts, D or a factor of it; [`JkSum`]:
 //!   what it leaves, a weighted sum of J and K.
 //! - [`EriManager::gradient`]: the gradient pass at a Coulomb density and
-//!   exchange factors ([`ExchangeFactor`]), its terms left in a
+//!   exchange factors ([`GradientAt`]), its terms left in a
 //!   [`GradientInto`] (`docs/gradient.md`, "The manager's call").
 //! - [`EriManager::hessian`]: the Hessian's explicit pass, the gradient
 //!   pass's second pass at the second-derivative kernel over a caller's
@@ -194,7 +194,8 @@ pub use dims::{ClassDim, EriDims, for_each_pair};
 // a J/K call does (`crate::conventional`).
 pub(crate) use fragments::{Fragment, broadcast, reduce};
 pub use gradient::{
-    CoulombPair, ExchangeFactor, GradientInto, ResidentScratch, RunDensity, SplitSlab, Store,
+    CoulombPair, ExchangeFactor, GradientAt, GradientInto, ResidentScratch, RunDensity, SplitSlab,
+    Store,
 };
 pub use hessian::{CrossSide, HessianInto, Localized};
 pub use kept_exchange::KeptExchange;

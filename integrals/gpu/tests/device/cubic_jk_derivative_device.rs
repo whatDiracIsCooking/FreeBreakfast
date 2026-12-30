@@ -53,7 +53,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, ResidentScratch};
+use fb_integrals::df_eri::{EriDims, EriManager, GradientAt, GradientInto, ResidentScratch};
 
 /// The bar against the gradient pass, relative to the largest half.
 const GRADIENT_BAR: f64 = 1e-10;
@@ -302,10 +302,12 @@ impl Step<Run> for Probe {
                     (&s.basis, &s.aux),
                     held,
                     scratch,
-                    part(&out.d, 0, n * n),
-                    &[(part(&out.r, 0, nk), K, -1.0)],
-                    None,
-                    &mut out.pairs,
+                    GradientAt {
+                        coulomb: part(&out.d, 0, n * n),
+                        exchange: &[(part(&out.r, 0, nk), K, -1.0)],
+                        occupied: None,
+                        pairs: &mut out.pairs,
+                    },
                     GradientInto {
                         three_center: &mut out.three_center,
                         w: &mut out.w,

@@ -113,13 +113,14 @@ use fb_core::primitives::{max_abs, symmetrize, unpack_lower};
 use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
-use fb_core_gpu::device::{part, wwr_blas_operation};
+use fb_core_gpu::device::{OP_N, OP_T, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    CrossSide, EriDims, EriManager, GradientInto, HessianInto, Localized, ResidentScratch, Store,
+    CrossSide, EriDims, EriManager, GradientAt, GradientInto, HessianInto, Localized,
+    ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 
@@ -491,12 +492,8 @@ impl Step<Run> for Probe {
         let c = part(&out.c, 0, n * o);
         // D = 2 C Cᵀ, the gradient's Coulomb density and the explicit
         // pass's pair's.
-        let (op_n, op_t) = (
-            wwr_blas_operation::WWR_BLAS_OP_N,
-            wwr_blas_operation::WWR_BLAS_OP_T,
-        );
         gpu.gemm(
-            op_n, op_t, ni, ni, o as i32, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
+            OP_N, OP_T, ni, ni, o as i32, 2.0, &out.c, ni, &out.c, ni, 0.0, &mut out.d, ni,
         )?;
         match s.job {
             Job::Gradient => eri.manager.gradient(
@@ -504,10 +501,12 @@ impl Step<Run> for Probe {
                 (&s.basis, &s.aux),
                 held,
                 scratch,
-                part(&out.d, 0, n * n),
-                &[(c, o, -1.0)],
-                None,
-                &mut out.pairs,
+                GradientAt {
+                    coulomb: part(&out.d, 0, n * n),
+                    exchange: &[(c, o, -1.0)],
+                    occupied: None,
+                    pairs: &mut out.pairs,
+                },
                 {
                     let ([gj, gk], [wj, wk]) = (&mut out.three_center, &mut out.w);
                     GradientInto {
@@ -551,7 +550,7 @@ impl Step<Run> for Probe {
                 // The partner's density 2D = 4 C Cᵀ, and the two right
                 // factors C V and C W.
                 gpu.gemm(
-                    op_n, op_t, ni, ni, o as i32, 4.0, &out.c, ni, &out.c, ni, 0.0, d2, ni,
+                    OP_N, OP_T, ni, ni, o as i32, 4.0, &out.c, ni, &out.c, ni, 0.0, d2, ni,
                 )?;
                 let (v, w) = partner_factors(o, n);
                 let mut home = out.h_partner.take().expect("the factors' staging is home");
@@ -1642,13 +1641,9 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         h.copy_from_slice(&density_of(n));
         out.h_n2 = Some(gpu.stream().upload(&mut out.d2, h)?.sync()?);
         // The first pair's density, 2 C Cᵀ at the left factor.
-        let (op_n, op_t) = (
-            wwr_blas_operation::WWR_BLAS_OP_N,
-            wwr_blas_operation::WWR_BLAS_OP_T,
-        );
         gpu.gemm(
-            op_n,
-            op_t,
+            OP_N,
+            OP_T,
             ni,
             ni,
             o as i32,
