@@ -124,6 +124,18 @@ pub struct Loop<'a> {
     options: Options,
 }
 
+/// What [`Loop::run`] leaves on the host.
+pub struct Results<'a> {
+    /// The run's record, kept as it goes.
+    pub record: &'a mut Outcome,
+    /// The orbitals of F as built, `n²`.
+    pub c: &'a mut [f64],
+    /// Their energies, `n`.
+    pub epsilon: &'a mut [f64],
+    /// Their density, `n²`.
+    pub d: &'a mut [f64],
+}
+
 impl Loop<'_> {
     /// The loop, from `start`, until it converges: each turn's J/K call by
     /// `jk` (the caller's manager: the densities and whether fp32, and the
@@ -133,9 +145,9 @@ impl Loop<'_> {
     /// added; with `[scf] algorithm` other than `"diis"`, GDM's or TRAH's
     /// turns from the hand-off on (the crate doc's "`[scf] algorithm`").
     /// Its record is
-    /// kept in `out` as it goes; once converged, the orbitals of F as
-    /// built and their density are on gpu0 and in `hosts`, C, ε and D in
-    /// that order, and an open shell's effective Fock matrix on gpu0.
+    /// kept in `to.record` as it goes; once converged, the orbitals of F as
+    /// built and their density are on gpu0 and in `to`'s `c`, `epsilon`
+    /// and `d`, and an open shell's effective Fock matrix on gpu0.
     ///
     /// # Errors
     /// An enqueue's, a read's or `jk`'s failure; `Numerical` for a failed
@@ -143,10 +155,6 @@ impl Loop<'_> {
     /// search or TRAH's trust region finding no lower energy, or TRAH's
     /// Davidson stagnating; `MaxIterationsExceeded` at `[scf]
     /// max_iterations`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     pub fn run<F>(
         self,
         held: &mut Held<'_>,
@@ -154,8 +162,7 @@ impl Loop<'_> {
         start: Start<'_>,
         jk: F,
         e_nuc: f64,
-        out: &mut Outcome,
-        hosts: [&mut [f64]; 3],
+        to: Results<'_>,
     ) -> Status
     where
         F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
@@ -193,7 +200,7 @@ impl Loop<'_> {
             n_beta,
             options,
             e_nuc,
-            out,
+            out: to.record,
             h_scalars: Some(scratch.pinned(GPU0, h_scalars)),
             h_info: Some(scratch.pinned(GPU0, h_info)),
             h_singular: Some(scratch.pinned(GPU0, h_singular)),
@@ -233,7 +240,7 @@ impl Loop<'_> {
                 d: h_d,
                 open_info: h_open_info,
             };
-            return run.publish(&turn, scratch, published, hosts);
+            return run.publish(&turn, scratch, published, [to.c, to.epsilon, to.d]);
         }
     }
 }

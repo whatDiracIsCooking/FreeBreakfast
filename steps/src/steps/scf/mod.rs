@@ -547,11 +547,12 @@ impl Step<MainBus> for ScfStep {
             scratch,
             l,
         )?;
-        let hosts = [
-            &mut out.c_host[..],
-            &mut out.epsilon_host[..],
-            &mut out.d_host[..],
-        ];
+        let to = fb_scf::Results {
+            record: &mut out.outcome,
+            c: &mut out.c_host,
+            epsilon: &mut out.epsilon_host,
+            d: &mut out.d_host,
+        };
         // A fresh run from the guess, its density or an open shell's
         // orbitals; a replay from the C and D the last run left.
         let guess = fresh.then(|| view.read(GuessStep));
@@ -562,7 +563,6 @@ impl Step<MainBus> for ScfStep {
             },
             None => fb_scf::Start::Replay,
         };
-        let o = &mut out.outcome;
         // The J/K call is the ERI step's, in either mode.
         lp.run(
             held,
@@ -570,9 +570,9 @@ impl Step<MainBus> for ScfStep {
             start,
             |held, d, sums| eri.build_jk(&dims.eri, &shared.basis, held, d, sums),
             shared.e_nuc,
-            o,
-            hosts,
+            to,
         )?;
+        let o = &out.outcome;
         log::info!(
             "scf: converged in {} iterations, the first {} by fp32 passes, E = {:.12}",
             o.iterations,

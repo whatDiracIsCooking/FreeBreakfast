@@ -41,7 +41,7 @@ use fb_core_gpu::flow::{
 use fb_integrals::df_eri::{Density, JkSum};
 use fb_orbital_opt::follow::Follow;
 use fb_orbital_opt::gdm::Algorithm;
-use fb_scf::{Accelerator, Loop, Outcome, ScfLayout, Start, layout};
+use fb_scf::{Accelerator, Loop, Outcome, Results, ScfLayout, Start, layout};
 
 /// The allocation record: every body the wrapper calls in this binary is
 /// watched (`docs/memory.md`, "The budget").
@@ -347,8 +347,12 @@ impl Step<ModelBus> for ModelProbe {
                 )
             },
             0.0,
-            outcome,
-            [&mut hc[..], &mut he[..], &mut hd[..]],
+            Results {
+                record: outcome,
+                c: hc,
+                epsilon: he,
+                d: hd,
+            },
         );
         *error = run.err();
         *first_solve = pass.first_solve;
