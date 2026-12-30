@@ -27,7 +27,10 @@ from .libtest import (
 from .selection import (
     CARGO_FILES,
     EXCLUDED,
+    LOCK,
     affected_crates,
+    lock_packages,
+    lock_trees,
 )
 from .shared import (
     REPO_ROOT,
@@ -71,9 +74,11 @@ def gate_store(root: Path = REPO_ROOT) -> Path:
 def crate_inputs(commit: str, meta: dict, root: Path = REPO_ROOT) -> dict[str, list]:
     """Each workspace member's inputs at `commit`: every tracked file of its
     tree whose change selects the member (affected_crates: its own crate's,
-    each crate's it depends on, its kernel sources, and every workspace file
-    in no crate), as `<path> <object id>` lines, and each submodule's
-    checked-out commit. From `git ls-tree`, so no file is read."""
+    each crate's it depends on, its kernel sources, the shared test data it
+    reads, and every workspace file in no crate), as `<path> <object id>`
+    lines, each submodule's checked-out commit, and of Cargo.lock the
+    packages of the member's tree (lock_inputs). From `git ls-tree`, so no
+    file but the lock is read."""
     proc = subprocess.run(
         ["git", "-C", str(root), "ls-tree", "-r", "-z", commit],
         env=_git_env(),
@@ -102,12 +107,50 @@ def crate_inputs(commit: str, meta: dict, root: Path = REPO_ROOT) -> dict[str, l
             continue
         if not CARGO_FILES.match(path) or EXCLUDED.match(path):
             continue
+        if path == LOCK and (locked := lock_inputs(commit, meta, root)) is not None:
+            for name, lines in locked.items():
+                out[name] += lines
+            continue
         where = path.rsplit("/", 1)[0] if "/" in path else path
         if where not in selects:
             selects[where] = affected_crates([path], meta)
         for name in selects[where]:
             out[name].append(f"{path} {obj}")
     return out
+
+
+def lock_inputs(commit: str, meta: dict, root: Path) -> dict[str, list] | None:
+    """Each workspace member's share of Cargo.lock at `commit`, as input
+    lines: what the lock holds outside its packages, and a line per package
+    of the member's resolved tree (lock_trees) with a hash of its entry, so
+    a change to a package moves the key of the members it can reach and no
+    other (affected_crates' rule for the lock). None, and then the whole
+    file is every member's input, where the lock cannot be read or does not
+    hold the packages of the checkout's graph."""
+    proc = subprocess.run(
+        ["git", "-C", str(root), "show", f"{commit}:{LOCK}"],
+        env=_git_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    try:
+        rest, entries = lock_packages(proc.stdout)
+    except (ValueError, KeyError, TypeError):
+        return None
+    lines: dict[str, str] = {}
+    for (name, version, _), entry in sorted(entries.items(), key=repr):
+        digest = hashlib.sha256(json.dumps(entry, sort_keys=True).encode())
+        lines.setdefault(f"{name} {version}", "")
+        lines[f"{name} {version}"] += digest.hexdigest()
+    trees = lock_trees(meta)
+    if proc.returncode != 0 or set(lines) != set().union(*trees.values()):
+        return None
+    head = f"{LOCK} {json.dumps(rest, sort_keys=True)}"
+    return {
+        member: [head, *(f"{LOCK} {p} {lines[p]}" for p in sorted(tree))]
+        for member, tree in trees.items()
+    }
 
 
 def gate_keys(
