@@ -8,6 +8,7 @@
 
 use std::marker::PhantomData;
 
+use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
@@ -17,7 +18,7 @@ use fb_integrals_host::df_hessian::whole_terms;
 use fb_mcscf::df_hessian::total;
 
 use super::coordinates::{project, projector};
-use super::eigenvector::Nevpt2EigenvectorResponseStep;
+use super::eigenvector::{Nevpt2EigenvectorResponseOutput, Nevpt2EigenvectorResponseStep};
 pub use super::files::Nevpt2HessianRecord;
 use super::files::{QdRecord, Report, TERMS};
 use super::response::Nevpt2HessianResponseStep;
@@ -28,11 +29,11 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::casscf::hessian::sum::CasscfHessianRecord;
 use crate::steps::densities::Casscf;
-use crate::steps::hessian::df::DfHessian;
+use crate::steps::hessian::df::{DfHessian, DfHessianOutput};
 use crate::steps::hessian::harmonic_layout;
 use crate::steps::hessian::sum::{Hessian, HessianOutput};
 use crate::steps::nevpt2::Nevpt2Step;
-use crate::steps::nevpt2::response::Nevpt2ResponseStep;
+use crate::steps::nevpt2::response::{Nevpt2ResponseOutput, Nevpt2ResponseStep};
 use crate::steps::{GPU0, aux_basis};
 
 /// The view `Hessian<Casscf>`'s body reads through.
@@ -164,10 +165,6 @@ pub(crate) fn load(
 ///
 /// # Errors
 /// `InvalidConfig` with no `[eri]`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one sum, its parts added in the order its reports name them"
-)]
 fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
     let shared = view.shared();
     let aux = aux_basis::<Hessian<Casscf>>(shared)?;
@@ -192,24 +189,7 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
         ));
     };
     let term_ii = view.read_optional(Nevpt2EigenvectorResponseStep);
-    let stage = scope!("one-electron terms");
-    #[expect(
-        clippy::disallowed_macros,
-        reason = "the five host terms, 3 n_atom × 3 n_atom each, as Hessian<Casscf>'s"
-    )]
-    let mut host = vec![0.0; 5 * x * x];
-    {
-        let mut parts = host.chunks_exact_mut(x * x);
-        let terms = std::array::from_fn(|_| parts.next().unwrap_or_default());
-        whole_terms(
-            (&shared.basis, aux, &shared.molecule),
-            shared.host_pool(),
-            (df.d(), df.energy_weighted()),
-            &[df.w()],
-            terms,
-        );
-    }
-    drop(stage);
+    let mut host = one_electron_terms(shared, aux, &df, x);
     let _sum = scope!("sum and symmetrize");
     // Fewer coordinates than Cartesians: every Cartesian part into the
     // rows' span, Π P Π (the parent module's "The coordinates"); the
@@ -260,28 +240,58 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
     record.multipliers = (max_zc, gap, lagrangian.residual(0).0);
     record.max_lambda = max_column(cp.lambda(), shared.dims.n_atom);
     record.report = nevpt2.report();
-    record.qd = match (term_ii.as_deref(), lagrangian.state(0)) {
-        (Some(t), Some((state, eigenvalues, [max_zeta, _, _]))) => {
-            let (_, vectors) = t.spectrum();
-            let n = eigenvalues.len();
-            let r = &vectors[state * n..(state + 1) * n];
-            let beta = shared.options::<CasscfStep>().dynamic_weights_beta;
-            Some(QdRecord {
-                state,
-                w: (0..n * n).map(|ij| r[ij / n] * r[ij % n]).collect(),
-                // ρ = diag W: the Lagrangian's mix is v = ρ + q + u at
-                // dynamic weights.
-                rho: (0..n).map(|i| r[i] * r[i]).collect(),
-                dynamic: beta.map(|b| (b, casscf.weights().to_vec(), lagrangian.mix(0).to_vec())),
-                eigenvalues: eigenvalues.to_vec(),
-                max_zeta,
-                term_ii_share: max_abs(t.term()) / max_abs(&out.total),
-                gaps: lagrangian.gaps().unwrap_or_default(),
-            })
-        }
-        _ => None,
-    };
+    let beta = shared.options::<CasscfStep>().dynamic_weights_beta;
+    let dynamic = beta.map(|b| (b, casscf.weights()));
+    record.qd = (term_ii.as_deref()).and_then(|t| qd_record(t, &lagrangian, dynamic, &out.total));
     Ok(())
+}
+
+/// The five host terms, `3 n_atom × 3 n_atom` each, as
+/// `Hessian<Casscf>`'s, at `df`'s densities.
+fn one_electron_terms(shared: &Shared, aux: &BasisSet, df: &DfHessianOutput, x: usize) -> Vec<f64> {
+    let _stage = scope!("one-electron terms");
+    #[expect(
+        clippy::disallowed_macros,
+        reason = "the five host terms, 3 n_atom × 3 n_atom each, as Hessian<Casscf>'s"
+    )]
+    let mut host = vec![0.0; 5 * x * x];
+    let mut parts = host.chunks_exact_mut(x * x);
+    let terms = std::array::from_fn(|_| parts.next().unwrap_or_default());
+    whole_terms(
+        (&shared.basis, aux, &shared.molecule),
+        shared.host_pool(),
+        (df.d(), df.energy_weighted()),
+        &[df.w()],
+        terms,
+    );
+    host
+}
+
+/// A QD state's record from term (ii)'s spectrum `t` and the
+/// `lagrangian`'s state, beside the sum `total`; `dynamic` is dynamic
+/// weights' β and the averaged weights. None at one root.
+fn qd_record(
+    t: &Nevpt2EigenvectorResponseOutput,
+    lagrangian: &Nevpt2ResponseOutput,
+    dynamic: Option<(f64, &[f64])>,
+    total: &[f64],
+) -> Option<QdRecord> {
+    let (state, eigenvalues, [max_zeta, _, _]) = lagrangian.state(0)?;
+    let (_, vectors) = t.spectrum();
+    let n = eigenvalues.len();
+    let r = &vectors[state * n..(state + 1) * n];
+    Some(QdRecord {
+        state,
+        w: (0..n * n).map(|ij| r[ij / n] * r[ij % n]).collect(),
+        // ρ = diag W: the Lagrangian's mix is v = ρ + q + u at
+        // dynamic weights.
+        rho: (0..n).map(|i| r[i] * r[i]).collect(),
+        dynamic: dynamic.map(|(b, w)| (b, w.to_vec(), lagrangian.mix(0).to_vec())),
+        eigenvalues: eigenvalues.to_vec(),
+        max_zeta,
+        term_ii_share: max_abs(t.term()) / max_abs(total),
+        gaps: lagrangian.gaps().unwrap_or_default(),
+    })
 }
 
 /// The largest of the first `3 n_atom` CP columns' norms, each column
