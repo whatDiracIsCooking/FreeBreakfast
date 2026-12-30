@@ -7,18 +7,19 @@
 //! every root's moments and r0 at the end.
 
 use fb_cc::eom::transition::TransitionPhase;
-use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::budget::Lease;
-use fb_core_gpu::device::{OP_N, OP_T, blas_extent, part, part_mut};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{GpuResources, OP_N, OP_T, Pending, blas_extent, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, View};
 use fb_core_gpu::turn_read;
 use fb_integrals_host::r_moment::moment_into;
 use fb_recipes::congruence;
 
-use super::{EomTransitionOutput, EomTransitionStep, ORIGIN, spans};
+use super::{EomTransitionOutput, EomTransitionStep, ORIGIN, Spans, spans};
 use crate::bus::MainBus;
 use crate::steps::GPU0;
 use crate::steps::ccsd::CcsdStep;
+use crate::steps::ccsd::cut::Cut;
 use crate::steps::ccsd::gradient::CcsdLambdaStep;
 use crate::steps::ccsd::turn::ring_of;
 use crate::steps::eom::EomStep;
@@ -26,43 +27,60 @@ use crate::steps::eom::left::EomLeftStep;
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 
-/// Every root's `M_0k`, `M_k0` and r0 into `out`, f's operands, and ω.
+/// The loop's spans: a root's densities, its vectors and the results on
+/// the device, and pinned, the root's host end and the densities' staging.
+struct Rooted {
+    d0k: Span<f64>,
+    dk0: Span<f64>,
+    root: Span<f64>,
+    results: Span<f64>,
+    h_root: Span<f64>,
+    h_stage: Span<f64>,
+    h_results: Span<f64>,
+}
+
+/// What every root reads on gpu0.
+///
+/// `[t2, t1, λ2, λ1]`, the MO dipoles, `(ia|jb)` and `F̃_ov` at t1, the
+/// phase's scratch, the three uploads still pending, and the loop's spans.
+struct Ground<'s, 'l> {
+    ground: DeviceScratch<'l, f64>,
+    r: DeviceScratch<'l, f64>,
+    g: DeviceScratch<'l, f64>,
+    f_ov: DeviceScratch<'l, f64>,
+    work: DeviceScratch<'l, f64>,
+    ups: Pending<'s, Hosts<'l>, false>,
+    rest: Rooted,
+}
+
+/// The host ends of the three uploads every root shares.
+type Hosts<'l> = (
+    (PinnedScratch<'l, f64>, PinnedScratch<'l, f64>),
+    PinnedScratch<'l, f64>,
+);
+
+/// What every root shares, enqueued on gpu0: the dipoles, the store's
+/// `(ai|Q)` and the ground state's amplitudes up, `Cᵀ r C`, and r0's
+/// integrals.
 ///
 /// # Errors
-/// A copy's, a gemm's or a contraction's failure; `Unsupported` past the
-/// gemms' 32-bit extents; `InvalidConfig` with no device.
-#[expect(
-    clippy::too_many_lines,
-    reason = "what every root shares, then the one loop over the roots that reads it"
-)]
-pub(super) fn run(
-    out: &mut EomTransitionOutput,
+/// A copy's, a gemm's or a contraction's failure.
+fn shared_up<'s, 'l>(
+    gpu: &'s GpuResources,
     view: &View<'_, MainBus, EomTransitionStep>,
-    held: &mut Held<'_>,
-    streams: &StepStreams,
-    scratch: &Lease<'_>,
-) -> Status {
+    phase: &TransitionPhase,
+    cut: &Cut,
+    scratch: &'l Lease<'_>,
+    s: Spans,
+) -> Result<Ground<'s, 'l>> {
     let shared = view.shared();
-    let Some(its) = streams.gpus().first() else {
-        return Err(Error::config("the eom_transition step runs on a device"));
-    };
-    let ring = ring_of(its)?;
-    let (scf, store, ccsd, lambda, eom, left) = (
+    let (scf, store, ccsd, lambda) = (
         view.read(ScfStep),
         view.read(MoStoreStep),
         view.read(CcsdStep),
         view.read(CcsdLambdaStep),
-        view.read(EomStep),
-        view.read(EomLeftStep),
     );
-    let cut = out.cut;
-    let roots = out.omega.len();
     let (n, ov, l2) = (cut.f + cut.o + cut.v, cut.o * cut.v, cut.l2());
-    // The congruences below take n as their i32 extent.
-    blas_extent("n_mo", n)?;
-    let phase = TransitionPhase::new(cut.f, cut.o, cut.v);
-    let (_, _, s) = spans(&cut, roots);
-    let gpu = held.gpu(GPU0);
     let stream = gpu.stream();
 
     // The dipole matrices, the store's (ai|Q) and [t2, t1, λ2, λ1] up.
@@ -109,9 +127,76 @@ pub(super) fn run(
         scratch.device(GPU0, s.f_ov),
         scratch.device(GPU0, s.work),
     );
+    let t1 = part(&ground, l2, ov);
+    phase.ground(gpu, cut.q, &b, &t1, (&mut g, &mut f_ov), &mut work)?;
+    let rest = Rooted {
+        d0k: s.d0k,
+        dk0: s.dk0,
+        root: s.root,
+        results: s.results,
+        h_root: s.h_root,
+        h_stage: s.h_stage,
+        h_results: s.h_results,
+    };
+    Ok(Ground {
+        ground,
+        r,
+        g,
+        f_ov,
+        work,
+        ups,
+        rest,
+    })
+}
+
+/// Every root's moments, r0 and ω out of the results' host copy `h`.
+fn roots_out(out: &mut EomTransitionOutput, h: &[f64], omega: &[f64]) {
+    let roots = omega.len();
+    for k in 0..roots {
+        out.m0k[3 * k..3 * k + 3].copy_from_slice(&h[6 * k..6 * k + 3]);
+        out.mk0[3 * k..3 * k + 3].copy_from_slice(&h[6 * k + 3..6 * k + 6]);
+        out.r0[k] = h[6 * roots + k];
+        out.omega[k] = omega[k];
+    }
+}
+
+/// Every root's `M_0k`, `M_k0` and r0 into `out`, f's operands, and ω.
+///
+/// # Errors
+/// A copy's, a gemm's or a contraction's failure; `Unsupported` past the
+/// gemms' 32-bit extents; `InvalidConfig` with no device.
+pub(super) fn run(
+    out: &mut EomTransitionOutput,
+    view: &View<'_, MainBus, EomTransitionStep>,
+    held: &mut Held<'_>,
+    streams: &StepStreams,
+    scratch: &Lease<'_>,
+) -> Status {
+    let Some(its) = streams.gpus().first() else {
+        return Err(Error::config("the eom_transition step runs on a device"));
+    };
+    let ring = ring_of(its)?;
+    let (eom, left) = (view.read(EomStep), view.read(EomLeftStep));
+    let cut = out.cut;
+    let roots = out.omega.len();
+    let (n, ov, l2) = (cut.f + cut.o + cut.v, cut.o * cut.v, cut.l2());
+    // The congruences below take n as their i32 extent.
+    blas_extent("n_mo", n)?;
+    let phase = TransitionPhase::new(cut.f, cut.o, cut.v);
+    let (_, _, s) = spans(&cut, roots);
+    let gpu = held.gpu(GPU0);
+    let stream = gpu.stream();
+    let Ground {
+        ground,
+        r,
+        g,
+        f_ov,
+        mut work,
+        ups,
+        rest: s,
+    } = shared_up(gpu, view, &phase, &cut, scratch, s)?;
     let (t2, t1) = (part(&ground, 0, l2), part(&ground, l2, ov));
     let (lambda2, lambda1) = (part(&ground, l2 + ov, l2), part(&ground, 2 * l2 + ov, ov));
-    phase.ground(gpu, cut.q, &b, &t1, (&mut g, &mut f_ov), &mut work)?;
 
     // A root at a time: its vectors up, its densities and their moments.
     let (mut d0k, mut dk0) = (scratch.device(GPU0, s.d0k), scratch.device(GPU0, s.dk0));
@@ -164,11 +249,6 @@ pub(super) fn run(
         let _hosts = turn_read!(ups)?;
     }
     let h = turn_read!(stream.download(scratch.pinned(GPU0, s.h_results), &results)?)?;
-    for k in 0..roots {
-        out.m0k[3 * k..3 * k + 3].copy_from_slice(&h[6 * k..6 * k + 3]);
-        out.mk0[3 * k..3 * k + 3].copy_from_slice(&h[6 * k + 3..6 * k + 6]);
-        out.r0[k] = h[6 * roots + k];
-        out.omega[k] = eom.omega()[k];
-    }
+    roots_out(out, &h, &eom.omega()[..roots]);
     Ok(())
 }
