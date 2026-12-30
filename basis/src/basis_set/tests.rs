@@ -1,3 +1,5 @@
+#![expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
+
 use super::*;
 use crate::moments_tests::{monomial_gram, row_of};
 use crate::{Primitive, ShellStamp, cartesian_powers};

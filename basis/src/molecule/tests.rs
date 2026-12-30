@@ -1,3 +1,5 @@
+#![expect(clippy::cast_possible_wrap, reason = "test sizes are literals")]
+
 use super::*;
 use crate::molecule::atom::Element;
 

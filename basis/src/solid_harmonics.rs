@@ -197,10 +197,4 @@ pub fn to_spherical(block: &[f64], a: &SolidHarmonics, b: &SolidHarmonics) -> Ve
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    reason = "test sizes are literals"
-)]
 mod tests;
