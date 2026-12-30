@@ -667,25 +667,7 @@ impl ConventionalManager {
             slabs.push((Slab::X, &through_x));
         }
         let (n, n_pp, k) = (self.n_ao, self.n_pp, sums.len());
-        let l = pass_layout(
-            (n_pp, n * n),
-            (slabs.len(), k),
-            self.most,
-            self.depth,
-            self.fp32,
-        );
-        if l.r.bytes() > self.room.0 || l.p.bytes() > self.room.1 {
-            return Err(Error::unsupported(format!(
-                "[eri] mem_per_gpu: a product into {k} matrices through {} slab(s) needs {} \
-                 bytes of the conventional ERI's buffer and {} of its staging, which the plan \
-                 sized at {} and {} for its widest product",
-                slabs.len(),
-                l.r.bytes(),
-                l.p.bytes(),
-                self.room.0,
-                self.room.1
-            )));
-        }
+        let l = self.product_layout(slabs.len(), k)?;
         let mut gpus = held.all_gpus();
         let mut state = self
             .state
@@ -722,8 +704,12 @@ impl ConventionalManager {
             pass_over(
                 &homes,
                 Home::narrow,
-                (&mut gpus, &mut state),
-                (rows, &l),
+                Cards {
+                    gpus: &mut gpus,
+                    state: &mut state,
+                },
+                rows,
+                &l,
                 x_all,
                 &mut y_all,
             )?;
@@ -731,8 +717,12 @@ impl ConventionalManager {
             pass_over(
                 &homes,
                 Home::wide,
-                (&mut gpus, &mut state),
-                (rows, &l),
+                Cards {
+                    gpus: &mut gpus,
+                    state: &mut state,
+                },
+                rows,
+                &l,
                 x_all,
                 &mut y_all,
             )?;
@@ -742,6 +732,36 @@ impl ConventionalManager {
             unpack_lower(gpu0.stream(), n, &part(&y, i * n_pp, n_pp), &mut sum.into)?;
         }
         stage.end(gpus.iter().map(|g| g.stream()))
+    }
+
+    /// The layout of a product into `k` matrices through `n_slabs` slabs
+    /// in the ERI buffer and its staging.
+    ///
+    /// # Errors
+    /// `Unsupported` for a product past what the plan sized them for,
+    /// naming `[eri] mem_per_gpu`.
+    fn product_layout(&self, n_slabs: usize, k: usize) -> Result<PassLayout> {
+        let (n, n_pp) = (self.n_ao, self.n_pp);
+        let l = pass_layout(
+            (n_pp, n * n),
+            (n_slabs, k),
+            self.most,
+            self.depth,
+            self.fp32,
+        );
+        if l.r.bytes() > self.room.0 || l.p.bytes() > self.room.1 {
+            return Err(Error::unsupported(format!(
+                "[eri] mem_per_gpu: a product into {k} matrices through {} slab(s) needs {} \
+                 bytes of the conventional ERI's buffer and {} of its staging, which the plan \
+                 sized at {} and {} for its widest product",
+                n_slabs,
+                l.r.bytes(),
+                l.p.bytes(),
+                self.room.0,
+                self.room.1
+            )));
+        }
+        Ok(l)
     }
 
     /// The packed pairs, `n_ao (n_ao + 1) / 2`: a slab's rows.
@@ -849,6 +869,12 @@ impl ConventionalManager {
     }
 }
 
+/// Every GPU of a pass and its state.
+struct Cards<'a, 'g> {
+    gpus: &'a mut [&'g mut GpuResources],
+    state: &'a mut [GpuState],
+}
+
 /// [`pass`] in the precision `T` through `homes`, each slab's resident
 /// rows and packed rows in it as `of` reads them, locked for the pass: the
 /// resident rows only ever `try_lock`ed under the manager's lock.
@@ -862,8 +888,9 @@ impl ConventionalManager {
 fn pass_over<'h, T: Element>(
     homes: &[&'h Home],
     of: impl Fn(&'h Home) -> (&'h Mutex<Vec<DeviceBuf<T>>>, &'h RwLock<HeapResident<T>>),
-    (gpus, state): (&mut [&mut GpuResources], &mut [GpuState]),
-    (rows, l): (&[GpuRows], &PassLayout),
+    cards: Cards<'_, '_>,
+    rows: &[GpuRows],
+    l: &PassLayout,
     x: Part<'_, f64>,
     y: &mut PartMut<'_, f64>,
 ) -> Status {
@@ -879,5 +906,5 @@ fn pass_over<'h, T: Element>(
         })
         .collect();
     let homes: Vec<Homes<'_, T>> = (guards.iter()).map(|(r, h)| (&r[..], &h[..])).collect();
-    pass(gpus, state, &homes, rows, l, x, y)
+    pass(cards.gpus, cards.state, &homes, rows, l, x, y)
 }
