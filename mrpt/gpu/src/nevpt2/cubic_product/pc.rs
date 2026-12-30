@@ -27,14 +27,14 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut,
 };
 
-use super::line::{At, line_product, line_scratch};
+use super::line::{At, Room, line_product, line_scratch};
 #[cfg(doc)]
 use super::sc::sc_cubic_product_scratch;
 use crate::class::{Batch, Class};
@@ -187,14 +187,6 @@ pub fn pc_cubic_product_pool(counts: &Counts) -> impl Iterator<Item = usize> {
     clippy::too_many_arguments,
     reason = "sc_cubic_product's, with the floor, the pool and the solver's flag"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the three walks' closures: the walk backwards, its second order and the bars' second tangent"
-)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "eight class energies and their base walks"
-)]
 #[track_caller]
 pub fn pc_cubic_product<H, I>(
     gpu: &GpuResources,
@@ -223,13 +215,21 @@ where
         )));
     }
     let (store, mut rest) = split_at_mut(scratch, held);
-    let walks = RefCell::new((
+    #[expect(clippy::disallowed_methods, reason = "eight classes' base walks")]
+    let bases = Vec::with_capacity(Class::ALL.len());
+    let walks = RefCell::new(PcLineWalks {
+        gpu,
+        counts,
+        strings,
+        batch,
+        floor,
+        pool,
         store,
-        Vec::<Held<Pooled>>::with_capacity(Class::ALL.len()),
-        None::<pc::ClassEnergies>,
-        part_mut(info, 0, 1),
+        bases,
+        energies: None,
+        info: part_mut(info, 0, 1),
         host_info,
-    ));
+    });
     let (_, phi, lifts) = line_product(
         gpu,
         f,
@@ -246,67 +246,14 @@ where
              (lambda, frozen): (&mut PartMut<'_, f64>, usize),
              host: &mut Option<H>,
              scratch: &mut PartMut<'_, f64>| {
-                let mut held = walks.borrow_mut();
-                let (store, bases, energies, info, host_info) = &mut *held;
-                let (blocks, inputs) = (x.blocks(), x.inputs());
-                let mut classes = Vec::with_capacity(Class::ALL.len());
-                let mut at = 0;
-                for &class in &Class::ALL {
-                    if class == Class::Sijrs {
-                        classes.push(pc_adjoint::class_energy_adjoint(
-                            gpu,
-                            class,
-                            &counts,
-                            &blocks,
-                            &inputs,
-                            batch,
-                            floor,
-                            bars,
-                            (&mut *lambda, frozen),
-                            host,
-                            host_info,
-                            scratch,
-                            info,
-                        )?);
-                        bases.push(Held::empty());
-                        continue;
-                    }
-                    let len = matrices_len(class, &counts);
-                    let (mut no_bras, mut scratch) = split_at_mut(scratch, 0);
-                    let (energy, _, base) = class_couplings_walk_pooled(
-                        gpu,
-                        class,
-                        &counts,
-                        &blocks,
-                        (&inputs, 1.0),
-                        &[],
-                        (batch, floor),
-                        None::<(&Held, _)>,
-                        bars,
-                        &mut no_bras,
-                        (&mut *lambda, frozen),
-                        (Some(&mut part_mut(store, at, len)), pool),
-                        (host, host_info),
-                        &mut scratch,
-                        info,
-                    )?;
-                    // A class kept too thin has no second derivative:
-                    // refused before any walk past its own.
-                    kept_refusal(class, &base, None).map_err(|e| e.with_context(PC_WHO))?;
-                    bases.push(base);
-                    at += len;
-                    classes.push(energy);
-                }
-                let total = classes.iter().map(|c| c.energy).sum();
-                let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
-                    .map_err(|_| Error::config(format!("{PC_WHO}: not eight classes")))?;
-                let sc = classes.clone().map(|c| ClassEnergy {
-                    norm: 0.0,
-                    energy: c.energy,
-                    amplitudes: Vec::new(),
-                });
-                *energies = Some(pc::ClassEnergies { classes, total });
-                Ok(ClassEnergies { classes: sc, total })
+                let mut room = Room {
+                    bars,
+                    lambda,
+                    frozen,
+                    host,
+                    scratch,
+                };
+                walks.borrow_mut().walk_back(x, &mut room)
             },
             |x: &Built<'_>,
              dot: &Built<'_>,
@@ -315,114 +262,244 @@ where
              (lambda, frozen): (&mut PartMut<'_, f64>, usize),
              host: &mut Option<H>,
              scratch: &mut PartMut<'_, f64>| {
-                let mut held = walks.borrow_mut();
-                let (store, bases, _, info, host_info) = &mut *held;
-                let (blocks, inputs) = (x.blocks(), x.inputs());
-                let direction = (&dot.blocks(), &dot.inputs());
-                let mut at = 0;
-                for (&class, base) in Class::ALL.iter().zip(&*bases) {
-                    if class == Class::Sijrs {
-                        sc_hvp::class_energy_hvp(
-                            gpu,
-                            class,
-                            &counts,
-                            &blocks,
-                            &inputs,
-                            direction,
-                            batch,
-                            bars,
-                            (&mut *lambda, frozen),
-                            host,
-                            scratch,
-                        )?;
-                        continue;
-                    }
-                    let len = matrices_len(class, &counts);
-                    class_energy_hvp_at(
-                        gpu,
-                        class,
-                        &counts,
-                        &blocks,
-                        &inputs,
-                        direction,
-                        (batch, floor, Rotation::In),
-                        (base, part(&*store, at, len)),
-                        bars,
-                        (&mut *lambda, frozen),
-                        (host, host_info),
-                        scratch,
-                        info,
-                    )?;
-                    at += len;
-                }
-                u.map(|u| {
-                    class_lifts(
-                        gpu,
-                        (&counts, strings),
-                        (&inputs, direction.1, u),
-                        (bases, floor),
-                        (host, host_info),
-                        scratch,
-                        info,
-                    )
-                })
-                .transpose()
+                let mut room = Room {
+                    bars,
+                    lambda,
+                    frozen,
+                    host,
+                    scratch,
+                };
+                walks.borrow_mut().second_order(x, dot, u, &mut room)
             },
-            |(blocks, inputs): At<'_, '_>,
-             line,
+            |at: At<'_, '_>,
+             (first, second): (At<'_, '_>, At<'_, '_>),
              bars: &mut EnergyBars<'_>,
              (lambda, frozen): (&mut PartMut<'_, f64>, usize),
              host: &mut Option<H>,
              scratch: &mut PartMut<'_, f64>| {
-                let mut held = walks.borrow_mut();
-                let (store, bases, _, info, host_info) = &mut *held;
-                let mut at = 0;
-                for (&class, base) in Class::ALL.iter().zip(&*bases) {
-                    if class == Class::Sijrs {
-                        class_energy_second(
-                            gpu,
-                            class,
-                            &counts,
-                            blocks,
-                            inputs,
-                            line,
-                            batch,
-                            bars,
-                            (&mut *lambda, frozen),
-                            host,
-                            scratch,
-                        )?;
-                        continue;
-                    }
-                    let len = matrices_len(class, &counts);
-                    pc_second::class_energy_second(
-                        gpu,
-                        class,
-                        &counts,
-                        blocks,
-                        inputs,
-                        line,
-                        (batch, floor, Rotation::In),
-                        (base, part(&*store, at, len)),
-                        bars,
-                        (&mut *lambda, frozen),
-                        (host, host_info),
-                        scratch,
-                        info,
-                    )?;
-                    at += len;
-                }
-                Ok(())
+                let mut room = Room {
+                    bars,
+                    lambda,
+                    frozen,
+                    host,
+                    scratch,
+                };
+                walks.borrow_mut().bars_second(at, first, second, &mut room)
             },
         ),
     )?;
-    let (_, _, energies, _, _) = walks.into_inner();
-    match (energies, lifts) {
+    match (walks.into_inner().energies, lifts) {
         (Some(energies), Some(lifts)) => Ok(PcCubicProduct {
             energies,
             phi,
             lifts,
         }),
         _ => Err(Error::config(format!("{PC_WHO}: the line took no walk"))),
+    }
+}
+
+/// What PC's walks read, and hold between the walk backwards and the
+/// line's: the store of the base walks' matrices, each class's base walk,
+/// the point's energies and the solver's flag.
+struct PcLineWalks<'r, 's, I> {
+    gpu: &'r GpuResources,
+    counts: Counts,
+    strings: (&'r DeviceStringSet<'r>, &'r DeviceStringSet<'r>),
+    batch: Batch,
+    floor: f64,
+    pool: &'r HeldPool,
+    store: PartMut<'s, f64>,
+    bases: Vec<Held<Pooled>>,
+    energies: Option<pc::ClassEnergies>,
+    info: PartMut<'s, i32>,
+    host_info: &'s mut Option<I>,
+}
+
+impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcLineWalks<'_, '_, I> {
+    /// Every class's walk backwards at the value `x`, a class with a solve
+    /// walked with its report on the pool and its matrices in the store,
+    /// Sijrs's SC's.
+    ///
+    /// A class kept too thin is refused right after its own walk.
+    #[track_caller]
+    fn walk_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        x: &Built<'_>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Result<ClassEnergies> {
+        let (blocks, inputs) = (x.blocks(), x.inputs());
+        #[expect(clippy::disallowed_methods, reason = "eight class energies")]
+        let mut classes = Vec::with_capacity(Class::ALL.len());
+        let mut at = 0;
+        for &class in &Class::ALL {
+            if class == Class::Sijrs {
+                classes.push(pc_adjoint::class_energy_adjoint(
+                    self.gpu,
+                    class,
+                    &self.counts,
+                    &blocks,
+                    &inputs,
+                    self.batch,
+                    self.floor,
+                    room.bars,
+                    (&mut *room.lambda, room.frozen),
+                    room.host,
+                    self.host_info,
+                    room.scratch,
+                    &mut self.info,
+                )?);
+                self.bases.push(Held::empty());
+                continue;
+            }
+            let len = matrices_len(class, &self.counts);
+            let (mut no_bras, mut scratch) = split_at_mut(room.scratch, 0);
+            let (energy, _, base) = class_couplings_walk_pooled(
+                self.gpu,
+                class,
+                &self.counts,
+                &blocks,
+                (&inputs, 1.0),
+                &[],
+                (self.batch, self.floor),
+                None::<(&Held, _)>,
+                room.bars,
+                &mut no_bras,
+                (&mut *room.lambda, room.frozen),
+                (Some(&mut part_mut(&mut self.store, at, len)), self.pool),
+                (room.host, self.host_info),
+                &mut scratch,
+                &mut self.info,
+            )?;
+            // A class kept too thin has no second derivative:
+            // refused before any walk past its own.
+            kept_refusal(class, &base, None).map_err(|e| e.with_context(PC_WHO))?;
+            self.bases.push(base);
+            at += len;
+            classes.push(energy);
+        }
+        let total = classes.iter().map(|c| c.energy).sum();
+        let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+            .map_err(|_| Error::config(format!("{PC_WHO}: not eight classes")))?;
+        let sc = classes.clone().map(|c| ClassEnergy {
+            norm: 0.0,
+            energy: c.energy,
+            amplitudes: Vec::new(),
+        });
+        self.energies = Some(pc::ClassEnergies { classes, total });
+        Ok(ClassEnergies { classes: sc, total })
+    }
+
+    /// Every class's second order along `dot` at its base walk and its
+    /// matrices, Sijrs's SC's, then, given the line's CI part `u`, each
+    /// class's Schur lift along it.
+    #[track_caller]
+    fn second_order<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        x: &Built<'_>,
+        dot: &Built<'_>,
+        u: Option<Part<'_, f64>>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Result<Option<[Lift; 8]>> {
+        let (blocks, inputs) = (x.blocks(), x.inputs());
+        let direction = (&dot.blocks(), &dot.inputs());
+        let mut at = 0;
+        for (&class, base) in Class::ALL.iter().zip(&self.bases) {
+            if class == Class::Sijrs {
+                sc_hvp::class_energy_hvp(
+                    self.gpu,
+                    class,
+                    &self.counts,
+                    &blocks,
+                    &inputs,
+                    direction,
+                    self.batch,
+                    room.bars,
+                    (&mut *room.lambda, room.frozen),
+                    room.host,
+                    room.scratch,
+                )?;
+                continue;
+            }
+            let len = matrices_len(class, &self.counts);
+            class_energy_hvp_at(
+                self.gpu,
+                class,
+                &self.counts,
+                &blocks,
+                &inputs,
+                direction,
+                (self.batch, self.floor, Rotation::In),
+                (base, part(&self.store, at, len)),
+                room.bars,
+                (&mut *room.lambda, room.frozen),
+                (room.host, self.host_info),
+                room.scratch,
+                &mut self.info,
+            )?;
+            at += len;
+        }
+        u.map(|u| {
+            class_lifts(
+                self.gpu,
+                (&self.counts, self.strings),
+                (&inputs, direction.1, u),
+                (&self.bases, self.floor),
+                (room.host, self.host_info),
+                room.scratch,
+                &mut self.info,
+            )
+        })
+        .transpose()
+    }
+
+    /// Every class's bars' second tangent at the value `at` along the
+    /// builders' first and second tangents `first` and `second`, at its
+    /// base walk and its matrices, Sijrs's SC's.
+    #[track_caller]
+    fn bars_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        at: At<'_, '_>,
+        first: At<'_, '_>,
+        second: At<'_, '_>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Status {
+        let ((blocks, inputs), line) = (at, (first, second));
+        let mut at = 0;
+        for (&class, base) in Class::ALL.iter().zip(&self.bases) {
+            if class == Class::Sijrs {
+                class_energy_second(
+                    self.gpu,
+                    class,
+                    &self.counts,
+                    blocks,
+                    inputs,
+                    line,
+                    self.batch,
+                    room.bars,
+                    (&mut *room.lambda, room.frozen),
+                    room.host,
+                    room.scratch,
+                )?;
+                continue;
+            }
+            let len = matrices_len(class, &self.counts);
+            pc_second::class_energy_second(
+                self.gpu,
+                class,
+                &self.counts,
+                blocks,
+                inputs,
+                line,
+                (self.batch, self.floor, Rotation::In),
+                (base, part(&self.store, at, len)),
+                room.bars,
+                (&mut *room.lambda, room.frozen),
+                (room.host, self.host_info),
+                room.scratch,
+                &mut self.info,
+            )?;
+            at += len;
+        }
+        Ok(())
     }
 }
