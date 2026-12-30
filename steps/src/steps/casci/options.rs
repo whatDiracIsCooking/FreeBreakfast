@@ -16,10 +16,11 @@ use fb_core::primitives::triangle_len;
 use fb_core_gpu::flow::Step;
 use fb_mcscf::ras;
 
-/// `[casci]`: the CASCI over the SCF's orbitals, RHF or ROHF, an active
-/// space named by index ([`CasciStep`](crate::CasciStep)), the run's
-/// method. `ncas` and `nelecas` are required; every other key has its
-/// default. A key out of range is `InvalidConfig` at setup, naming it.
+/// `[casci]`: the CASCI over the SCF's orbitals, RHF or ROHF, an active space
+/// named by index ([`CasciStep`](crate::CasciStep)), the run's method.
+///
+/// `ncas` and `nelecas` are required; every other key has its default. A key
+/// out of range is `InvalidConfig` at setup, naming it.
 ///
 /// ```
 /// use std::path::Path;
@@ -75,9 +76,11 @@ impl Default for CasciTable {
     }
 }
 
-/// What a reader asks `[casci]` or `[rasci]` to keep past its run: its C and its CI
-/// vectors on gpu0, which `[nevpt2]` and `[caspt2]` read
-/// (`docs/casscf.md`, "The energy at fixed orbitals"). Folded by union; absent, nothing is kept.
+/// What a reader asks `[casci]` or `[rasci]` to keep past its run: its C and
+/// its CI vectors on gpu0, which `[nevpt2]` and `[caspt2]` read
+/// (`docs/casscf.md`, "The energy at fixed orbitals").
+///
+/// Folded by union; absent, nothing is kept.
 ///
 /// ```
 /// use fb_core_gpu::flow::Request;

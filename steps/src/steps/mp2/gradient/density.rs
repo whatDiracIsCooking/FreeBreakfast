@@ -25,16 +25,18 @@ use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, log_widths};
 
 /// The `mp2_density` step: all-GPU, reading B_ia and the SCF's orbital
-/// energies. Its walk gives the pair energies too, which the chain's
-/// `mp2` takes in place of a walk of its own (`docs/mp2_gradient.md`,
-/// "Steps").
+/// energies.
+///
+/// Its walk gives the pair energies too, which the chain's `mp2` takes in
+/// place of a walk of its own (`docs/mp2_gradient.md`, "Steps").
 #[derive(Clone, Copy)]
 pub struct Mp2DensityStep;
 
-/// The amplitude half of the DF-MP2 gradient (`docs/mp2_gradient.md`,
-/// "The amplitudes and the densities"): with `t = (ia|jb) / Δ` and
-/// `T̃_ij^ab = 2 t_ij^ab − t_ij^ba` over the active occupied orbitals i, j
-/// and the virtuals a, b,
+/// The amplitude half of the DF-MP2 gradient (`docs/mp2_gradient.md`, "The
+/// amplitudes and the densities").
+///
+/// With `t = (ia|jb) / Δ` and `T̃_ij^ab = 2 t_ij^ab − t_ij^ba` over the
+/// active occupied orbitals i, j and the virtuals a, b,
 ///
 /// ```text
 /// Γ_Q,ia = Σ_jb T̃_ij^ab B_Q,jb

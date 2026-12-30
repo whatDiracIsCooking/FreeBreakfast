@@ -13,21 +13,20 @@ use crate::steps::casscf::{CasscfStep, RasscfStep};
 use crate::steps::eri::EriStep;
 
 /// `[caspt2]`: the state-specific, fully internally contracted CASPT2 of
-/// every root of a `[casscf]`, a `[casci]`, a `[rasscf]` or a `[rasci]`,
-/// over the SCF's fitted ERI (`docs/caspt2.md`, "Config"), every key at
-/// its default when absent. Setup refuses, each before anything is
-/// allocated and before any SCF runs, naming its key at the table's line:
-/// `[eri] mode = "conventional"`, `Unsupported`; more than one reference
-/// or none, naming the four tables, and `[casci] load = true` or `[rasci]
-/// load = true`, whose files hold no CI vectors, `InvalidConfig`; a
-/// `multistate` form over one root, and `zeta` given
-/// beside `"none"`, `"xms"` or `"rms"`, which read none, or negative or
-/// non-finite, `InvalidConfig`; a
-/// `frozen_core` past the reference's core, `true` resolving past it
-/// among them (a 1s active); a negative or non-finite `shift`,
-/// `imaginary_shift` or `ipea`, and both shifts nonzero. As parsing
-/// refuses them: an unknown `multistate` and an unknown key, each naming
-/// it and its line.
+/// every root of a `[casscf]`, a `[casci]`, a `[rasscf]` or a `[rasci]`, over
+/// the SCF's fitted ERI (`docs/caspt2.md`, "Config").
+///
+/// Every key is at its default when absent. Setup refuses, each before
+/// anything is allocated and before any SCF runs, naming its key at the
+/// table's line: `[eri] mode = "conventional"`, `Unsupported`; more than one
+/// reference or none, naming the four tables, and `[casci] load = true` or
+/// `[rasci] load = true`, whose files hold no CI vectors, `InvalidConfig`; a
+/// `multistate` form over one root, and `zeta` given beside `"none"`, `"xms"`
+/// or `"rms"`, which read none, or negative or non-finite, `InvalidConfig`; a
+/// `frozen_core` past the reference's core, `true` resolving past it among
+/// them (a 1s active); a negative or non-finite `shift`, `imaginary_shift` or
+/// `ipea`, and both shifts nonzero. As parsing refuses them: an unknown
+/// `multistate` and an unknown key, each naming it and its line.
 ///
 /// ```
 /// use std::path::Path;

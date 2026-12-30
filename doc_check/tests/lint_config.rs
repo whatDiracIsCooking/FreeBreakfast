@@ -353,7 +353,6 @@ const OPENINGS_NOT_CONVERTED: &[&str] = &[
     "integrals/sys",
     "mcscf/gpu",
     "mrpt/gpu",
-    "steps",
 ];
 
 /// The crate roots whose `mod bindings;` may carry an `#[expect]` of

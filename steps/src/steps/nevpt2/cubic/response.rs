@@ -49,10 +49,12 @@ use output::{Host, PARTS, QD_DYNAMIC_PARTS, QD_PARTS, Report, part_files};
 const RECORD: &str = "nevpt2_cubic_response.json";
 
 /// The `nevpt2_cubic_response` step, through the multiplier responses
-/// (`docs/nevpt2_cubic.md`, "The 2n+1 form", eqs. bx, zcx and zx): on gpu0
-/// under the manager's lock and every GPU's, at the CASSCF's canonical C
-/// and root, along `nevpt2_hessian_response`'s coordinates and the
-/// tangents it keeps under the step's request ([`Nevpt2HessianRequest::kept_tangents`]),
+/// (`docs/nevpt2_cubic.md`, "The 2n+1 form", eqs. bx, zcx and zx).
+///
+/// It runs on gpu0 under the manager's lock and every GPU's, at the CASSCF's
+/// canonical C and root, along `nevpt2_hessian_response`'s coordinates and
+/// the tangents it keeps under the step's request
+/// ([`Nevpt2HessianRequest::kept_tangents`]),
 ///
 /// 1. under SC the mixing refusal at the kept κ and κ_nr,
 ///    [`mixing_step`](fb_mrpt::nevpt2::hessian::mixing_step), as the

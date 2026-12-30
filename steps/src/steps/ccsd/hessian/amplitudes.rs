@@ -81,10 +81,11 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
     tolerance: Some(1e-10),
 };
 
-/// The `ccsd_hessian_amplitudes` step: all-GPU under the manager's lock,
-/// reading the manager, the SCF, its core Hamiltonian, the MO store, the
-/// amplitudes, Λ, `ccsd_density`'s frozen-active block x, `ccsd_response`'s
-/// z and Γ3_rel, `hessian_shell`'s M¹ and `hessian_response`'s U and whole
+/// The `ccsd_hessian_amplitudes` step: all-GPU under the manager's lock.
+///
+/// It reads the manager, the SCF, its core Hamiltonian, the MO store, the
+/// amplitudes, Λ, `ccsd_density`'s frozen-active block x, `ccsd_response`'s z
+/// and Γ3_rel, `hessian_shell`'s M¹ and `hessian_response`'s U and whole
 /// stacks.
 ///
 /// With x a nuclear coordinate `3 A + k`, U^x the orbitals' first-order

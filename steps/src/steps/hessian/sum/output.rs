@@ -7,11 +7,12 @@ use fb_core_gpu::budget::HeapBuf;
 
 use crate::steps::casscf::hessian::sum::CasscfHessianRecord;
 
-/// The Hessian on the host and what the run found of it: its terms under
-/// `[hessian] terms`, its checks, the CPHF's record, the frequencies and
-/// the method's hook's fields, each where the method has it; of
-/// `Hessian<Casscf>`, the CASSCF's record in place of the CPHF's
-/// ([`CasscfHessianRecord`]).
+/// The Hessian on the host and what the run found of it.
+///
+/// Beside it are its terms under `[hessian] terms`, its checks, the CPHF's
+/// record, the frequencies and the method's hook's fields, each where the
+/// method has it; of `Hessian<Casscf>`, the CASSCF's record in place of the
+/// CPHF's ([`CasscfHessianRecord`]).
 pub struct HessianOutput {
     pub(crate) total: HeapBuf<f64>,
     pub(crate) terms: Option<HeapBuf<f64>>,

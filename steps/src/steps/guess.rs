@@ -49,13 +49,15 @@ mod orbitals;
 #[derive(Clone, Copy)]
 pub struct GuessStep;
 
-/// `[guess]`: the SCF's starting density, the SAD density when the
-/// table or its `type` is absent, the density of an earlier run's SCF
-/// orbitals under `type = "orbitals"`, or the density a previous run wrote, its
-/// `guess.npy` read from `input` under `load` (`docs/step_files.md`, "The
-/// guess's paths"). An external density is loaded the same way, a float64
-/// `.npy` named `guess.npy`, `n_ao × n_ao` in the basis's spherical AO
-/// order; only its shape is checked (setup's refusals of a load).
+/// `[guess]`: the SCF's starting density.
+///
+/// It is the SAD density when the table or its `type` is absent, the density
+/// of an earlier run's SCF orbitals under `type = "orbitals"`, or the density
+/// a previous run wrote, its `guess.npy` read from `input` under `load`
+/// (`docs/step_files.md`, "The guess's paths"). An external density is loaded
+/// the same way, a float64 `.npy` named `guess.npy`, `n_ao × n_ao` in the
+/// basis's spherical AO order; only its shape is checked (setup's refusals of
+/// a load).
 ///
 /// Setup refuses `load = true` beside a spelled `type`, `InvalidConfig`
 /// at the table's line (`<file>:<line>: [guess] load = true beside type

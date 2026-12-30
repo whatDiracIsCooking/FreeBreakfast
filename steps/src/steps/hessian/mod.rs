@@ -49,22 +49,18 @@ use df::DfHessian;
 pub use request::ResponseRequest;
 use sum::Hessian;
 
-/// `[hessian]`: the analytic nuclear Hessian of the run's method, every
-/// key at its default when absent (`docs/hessian.md`, "Config"), every
-/// `Hessian<M>`'s `Options`. It requests the Hessian of the run's method;
-/// the plan holds the gradient too, whose `[gradient]` keys keep their
-/// defaults. The
-/// CPHF's keys and the moments' order are `[scf.response]`'s
-/// ([`HessianResponseTable`](crate::HessianResponseTable)), the
-/// one-electron store's bytes `[hessian_shell]`'s
-/// ([`HessianShellTable`](crate::HessianShellTable)), and the cross
-/// terms' screen `[df_hessian]`'s ([`DfHessianTable`]): each is refused
-/// here by name, the message saying where it went (`docs/step.md`,
-/// "A key lives with its step"). Setup refuses an open shell,
-/// `Unsupported` at the line of `[molecule]`'s spin, in the one shape of
-/// `docs/derivatives.md`, "The refusal", and a key out of range,
-/// `InvalidConfig` naming it; an unknown key is refused as parsing
-/// refuses one, naming it and its line.
+/// `[hessian]`: the analytic nuclear Hessian of the run's method.
+///
+/// Every key is at its default when absent (`docs/hessian.md`, "Config"), every `Hessian<M>`'s
+/// `Options`. It requests the Hessian of the run's method; the plan holds the gradient too, whose
+/// `[gradient]` keys keep their defaults. The CPHF's keys and the moments' order are
+/// `[scf.response]`'s ([`HessianResponseTable`](crate::HessianResponseTable)), the one-electron
+/// store's bytes `[hessian_shell]`'s ([`HessianShellTable`](crate::HessianShellTable)), and the
+/// cross terms' screen `[df_hessian]`'s ([`DfHessianTable`]): each is refused here by name, the
+/// message saying where it went (`docs/step.md`, "A key lives with its step"). Setup refuses an
+/// open shell, `Unsupported` at the line of `[molecule]`'s spin, in the one shape of
+/// `docs/derivatives.md`, "The refusal", and a key out of range, `InvalidConfig` naming it; an
+/// unknown key is refused as parsing refuses one, naming it and its line.
 ///
 /// ```
 /// use std::path::Path;
@@ -226,13 +222,13 @@ pub(crate) fn coordinates(table: &HessianTable, dims: &Dims, at: &str) -> Result
 }
 
 /// `[df_hessian]`: the cross terms' screen and `df_hessian`'s files
-/// ([`DfHessian`](crate::DfHessian)), every key at its default
-/// when absent (`docs/hessian.md`, "Config"). It tunes and plans nothing:
-/// it is read where the SCF's, MP2's or the CASSCF's Hessian is planned,
-/// the CASSCF's `load` and `write` alone (`docs/casscf_hessian.md`,
-/// "Config"). Setup refuses a `cross_pair_threshold` that is not a
-/// positive finite number, and one beside `[mp2]` or `[casscf]`, whose
-/// cross terms take every pair, `InvalidConfig` naming the key.
+/// ([`DfHessian`](crate::DfHessian)).
+///
+/// Every key is at its default when absent (`docs/hessian.md`, "Config"). It tunes and plans
+/// nothing: it is read where the SCF's, MP2's or the CASSCF's Hessian is planned, the CASSCF's
+/// `load` and `write` alone (`docs/casscf_hessian.md`, "Config"). Setup refuses a
+/// `cross_pair_threshold` that is not a positive finite number, and one beside `[mp2]` or
+/// `[casscf]`, whose cross terms take every pair, `InvalidConfig` naming the key.
 ///
 /// ```
 /// use std::path::Path;

@@ -39,11 +39,12 @@ use crate::steps::nevpt2::response::tenants::functional;
 use crate::steps::nevpt2::tenants::space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
-/// The `nevpt2_hessian_response` step (`docs/nevpt2_hessian.md`,
-/// "Steps", "The single-state assembly"): on gpu0 under the manager's lock
-/// and every GPU's, at the CASSCF's canonical C and root and
-/// `casscf_hessian_response`'s CP columns λ^x (the Cartesians', the
-/// field's three past them left),
+/// The `nevpt2_hessian_response` step (`docs/nevpt2_hessian.md`, "Steps", "The single-state
+/// assembly").
+///
+/// It runs on gpu0 under the manager's lock and every GPU's, at the CASSCF's canonical C and root
+/// and `casscf_hessian_response`'s CP columns λ^x (the Cartesians', the field's three past them
+/// left),
 ///
 /// 1. the point as `nevpt2_response` builds it: h and B over every
 ///    orbital, the active-space integrals, γ and Γ and the Fock matrices;

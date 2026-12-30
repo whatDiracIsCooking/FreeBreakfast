@@ -34,10 +34,12 @@ use crate::steps::nevpt2::nac::Nevpt2NacRecord;
 #[derive(Clone, Copy)]
 pub struct Nac<M>(pub PhantomData<M>);
 
-/// The coupling on the host, `n_atom × 3` at `3 A + k`, bohr⁻¹
-/// (hartree/bohr under `[nac] mult_ediff`): the total by the options, its
-/// numerator and its CSF term apart, each `3 n_atom`, and the method's
-/// record, filled by its impl, the other none.
+/// The coupling on the host, `n_atom × 3` at `3 A + k`, bohr⁻¹ (hartree/bohr
+/// under `[nac] mult_ediff`).
+///
+/// It holds the total by the options, its numerator and its CSF term apart,
+/// each `3 n_atom`, and the method's record, filled by its impl, the other
+/// none.
 pub struct NacOutput {
     pub(crate) total: HeapBuf<f64>,
     pub(crate) numerator: HeapBuf<f64>,
@@ -82,21 +84,22 @@ impl NacOutput {
     }
 }
 
-/// `[nac]`: the coupling between two roots of a `[casscf]` state average,
-/// at fixed weights or dynamic ones (`docs/casscf_gradient.md`, "Dynamic
-/// weights"), PySCF's `nac.sacasscf` options of the same names
+/// `[nac]`: the coupling between two roots of a `[casscf]` state average, at
+/// fixed weights or dynamic ones (`docs/casscf_gradient.md`, "Dynamic
+/// weights").
+///
+/// Its keys are PySCF's `nac.sacasscf` options of the same names
 /// (`docs/casscf_gradient.md`, "Config"), the table of every [`Nac<M>`].
 /// Beside `[casscf]` it plans the coupling's chain, `casscf_response`,
-/// `DfGradient<Casscf>` and `Nac<Casscf>`; beside `[nevpt2]
-/// quasi_degenerate` `nevpt2_response`, the passes and `Nac<Nevpt2>`;
-/// under any other method it is refused as a property the method has none
-/// of. Setup refuses, `InvalidConfig` naming the key, a
-/// missing `states`, a bra equal to its ket or a root past the last, a
-/// `[casscf] nroots` under two, and `[gradient]` beside it, which would
-/// plan the shared steps' other functional; beside `[nevpt2]
-/// quasi_degenerate` the same but `[gradient]`, its states QD states, one
-/// a root: with `[gradient]` one plan holds both properties over one
-/// `nevpt2_response` (`docs/nevpt2_gradient.md`, "Steps"). `[nevpt2]`
+/// `DfGradient<Casscf>` and `Nac<Casscf>`; beside `[nevpt2] quasi_degenerate`
+/// `nevpt2_response`, the passes and `Nac<Nevpt2>`; under any other method it
+/// is refused as a property the method has none of. Setup refuses,
+/// `InvalidConfig` naming the key, a missing `states`, a bra equal to its ket
+/// or a root past the last, a `[casscf] nroots` under two, and `[gradient]`
+/// beside it, which would plan the shared steps' other functional; beside
+/// `[nevpt2] quasi_degenerate` the same but `[gradient]`, its states QD
+/// states, one a root: with `[gradient]` one plan holds both properties over
+/// one `nevpt2_response` (`docs/nevpt2_gradient.md`, "Steps"). `[nevpt2]`
 /// refuses `[nac]` over a `[casci]` and without `quasi_degenerate`.
 ///
 /// ```
