@@ -70,9 +70,23 @@ fn tables(
 }
 
 /// A set's links a string: its lists' words over its strings.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "a list is N (n − N + 1) links, and StringSet::restricted refuses more than 64 orbitals"
+)]
 pub(crate) fn per(set: &DeviceStringSet) -> i32 {
-    // A list's length is at most 64 · 65, and a set holds a string.
     (set.replacements().len() / set.strings().len().max(1)) as i32
+}
+
+/// A set's strings, as a launch counts them.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "StringSet::restricted refuses a count an int32_t does not hold"
+)]
+pub(crate) fn string_count(set: &DeviceStringSet) -> i32 {
+    set.strings().len() as i32
 }
 
 /// `D` of rows `[row_begin, row_begin + rows)` of the rows' space, from
@@ -113,6 +127,12 @@ pub(crate) fn gather_d(
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     let tables = tables(alpha, beta, space);
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_d's contracts"
+    )]
+    let (n, row_begin, row_count) = (n as i32, row_begin as i32, row_count as i32);
     // SAFETY: `c` holds the vector's rows over the two sets' counts, or
     // over the read space's dimension, and `d` the rows' D (the
     // contracts); each table holds its count's lists, and the kernel skips
@@ -126,16 +146,16 @@ pub(crate) fn gather_d(
         fb_ci_gather_d(
             gpu.stream().raw(),
             symmetric,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
             per(beta),
             at,
-            row_begin as i32,
-            row_count as i32,
+            row_begin,
+            row_count,
             scale_off_diagonal,
             c.as_ptr(),
             d,
@@ -185,6 +205,12 @@ pub(crate) fn sigma_from_g(
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     let tables = tables(alpha, beta, space);
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "sigma_from_g's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: `c`, `sigma` and `g` hold the vector's rows over the two
     // sets' counts, or over the spaces' dimensions (the contracts); the
     // tables and the links are as in `gather_d`. `sigma` has no other user
@@ -194,9 +220,9 @@ pub(crate) fn sigma_from_g(
         fb_ci_sigma_from_g(
             gpu.stream().raw(),
             symmetric,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
@@ -257,6 +283,18 @@ pub(crate) fn gather_d_strings(
     let _current = ScopedDevice::new(gpu.physical());
     let d = write_address(d);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_d_strings's contracts"
+    )]
+    let (n, first, count, row_begin, row_count) = (
+        n as i32,
+        first as i32,
+        count as i32,
+        row_begin as i32,
+        row_count as i32,
+    );
     // SAFETY: `c` holds the vector's rows over the two sets' counts and
     // `d` the rows' D (the contracts); the kernel refuses a block or rows
     // past the sets' counts, and skips a link outside its set or the n
@@ -268,17 +306,17 @@ pub(crate) fn gather_d_strings(
             gpu.stream().raw(),
             symmetric,
             beta_major,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
             per(beta),
-            first as i32,
-            count as i32,
-            row_begin as i32,
-            row_count as i32,
+            first,
+            count,
+            row_begin,
+            row_count,
             c.as_ptr(),
             d,
         )
@@ -324,6 +362,12 @@ pub(crate) fn sigma_from_g_strings(
     let _current = ScopedDevice::new(gpu.physical());
     let sigma = write_address(sigma);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "sigma_from_g_strings's contracts"
+    )]
+    let (n, first, count) = (n as i32, first as i32, count as i32);
     // SAFETY: `c` and `sigma` hold the vector's rows over the two sets'
     // counts and `g` the block's rows of G (the contracts); the kernel
     // refuses a block past its spin's strings, so a G row it reads, the
@@ -336,15 +380,15 @@ pub(crate) fn sigma_from_g_strings(
             gpu.stream().raw(),
             symmetric,
             beta_major,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
             per(beta),
-            first as i32,
-            count as i32,
+            first,
+            count,
             e_core,
             c.as_ptr(),
             g.as_ptr(),
@@ -382,6 +426,12 @@ pub(crate) fn diagonal(
     let (strings_a, strings_b) = (alpha.strings(), beta.strings());
     let tables = tables(alpha, beta, space.map(|k| (k, k)));
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "diagonal's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: `terms` holds n + 2 n² doubles and `diagonal` every
     // determinant of the two sets' counts, or of the space's dimension,
     // each set's strings its count's words (the contracts), and the kernel
@@ -391,9 +441,9 @@ pub(crate) fn diagonal(
     let launch = || unsafe {
         fb_ci_diagonal(
             gpu.stream().raw(),
-            n as i32,
-            strings_a.len() as i32,
-            strings_b.len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             strings_a.as_ptr(),
             strings_b.as_ptr(),
             at,
@@ -424,11 +474,16 @@ pub(crate) fn unpack_rdm1(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let gamma = write_address(gamma);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "unpack_rdm1's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: `packed` holds the n (n + 1) / 2 pairs and `gamma` n²
     // doubles (the contracts); `gamma` has no other user until the work
     // enqueued here finishes, so it is apart from `packed`.
-    let launch =
-        || unsafe { fb_ci_unpack_rdm1(gpu.stream().raw(), n as i32, packed.as_ptr(), gamma) };
+    let launch = || unsafe { fb_ci_unpack_rdm1(gpu.stream().raw(), n, packed.as_ptr(), gamma) };
     launch_status("fb_ci_unpack_rdm1", launch)
 }
 
@@ -455,18 +510,16 @@ pub fn unpack(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let y = write_address(y);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "unpack's contracts"
+    )]
+    let (n_strings, k) = (n_strings as i32, k as i32);
     // SAFETY: `x` holds the k packed and `y` the k full vectors (the
     // contracts); `y` has no other user until the work enqueued here
     // finishes, so it is apart from `x`.
-    let launch = || unsafe {
-        fb_ci_unpack(
-            gpu.stream().raw(),
-            n_strings as i32,
-            k as i32,
-            x.as_ptr(),
-            y,
-        )
-    };
+    let launch = || unsafe { fb_ci_unpack(gpu.stream().raw(), n_strings, k, x.as_ptr(), y) };
     launch_status("fb_ci_unpack", launch)
 }
 
@@ -495,17 +548,15 @@ pub fn pack(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let y = write_address(y);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "pack's contracts"
+    )]
+    let (n_strings, k) = (n_strings as i32, k as i32);
     // SAFETY: `x` holds the k full and `y` the k packed vectors (the
     // contracts); `y` has no other user until the work enqueued here
     // finishes, so it is apart from `x`.
-    let launch = || unsafe {
-        fb_ci_pack(
-            gpu.stream().raw(),
-            n_strings as i32,
-            k as i32,
-            x.as_ptr(),
-            y,
-        )
-    };
+    let launch = || unsafe { fb_ci_pack(gpu.stream().raw(), n_strings, k, x.as_ptr(), y) };
     launch_status("fb_ci_pack", launch)
 }

@@ -13,7 +13,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
 };
 
-use super::sigma::{MAX_ORBITALS, per, rows, rows_over};
+use super::sigma::{MAX_ORBITALS, per, rows, rows_over, string_count};
 use crate::strings::DeviceStringSet;
 use crate::{
     fb_ci_rdm_assemble, fb_ci_rdm_gather_d, fb_ci_rdm3_consume_eri, fb_ci_rdm3_dm1_adjoint,
@@ -64,6 +64,12 @@ pub(crate) fn gather_pairs(
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_pairs's contracts"
+    )]
+    let (n, row_begin, row_count) = (n as i32, row_begin as i32, row_count as i32);
     // SAFETY: `c` holds the vector's rows over the two sets' counts, or
     // over the read space's dimension, and `d` the rows' D (the
     // contracts); each table holds its count's lists, and the kernel skips
@@ -77,16 +83,16 @@ pub(crate) fn gather_pairs(
         fb_ci_rdm_gather_d(
             gpu.stream().raw(),
             symmetric,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
             per(beta),
             at,
-            row_begin as i32,
-            row_count as i32,
+            row_begin,
+            row_count,
             c.as_ptr(),
             d,
         )
@@ -116,18 +122,17 @@ pub(crate) fn assemble(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let gamma2 = write_address(gamma2);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "assemble's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: `m` and `gamma2` hold n⁴ doubles and `gamma` n² (the
     // contracts); `gamma2` has no other user until the work enqueued here
     // finishes, so it is apart from what it reads.
-    let launch = || unsafe {
-        fb_ci_rdm_assemble(
-            gpu.stream().raw(),
-            n as i32,
-            m.as_ptr(),
-            gamma.as_ptr(),
-            gamma2,
-        )
-    };
+    let launch =
+        || unsafe { fb_ci_rdm_assemble(gpu.stream().raw(), n, m.as_ptr(), gamma.as_ptr(), gamma2) };
     launch_status("fb_ci_rdm_assemble", launch)
 }
 
@@ -174,6 +179,12 @@ pub(crate) fn gather_r_l2(
     let _current = ScopedDevice::new(gpu.physical());
     let (r, l2) = (write_address(r), write_address(l2));
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_r_l2's contracts"
+    )]
+    let (n, begin, width) = (n as i32, begin as i32, width as i32);
     // SAFETY: `bra` and `ket` hold the vectors over the two sets' counts and
     // `r` and `l2` the tile's R and L2 (the contracts); each table holds its
     // count's lists, and the kernel skips a link outside its set or the n
@@ -185,15 +196,15 @@ pub(crate) fn gather_r_l2(
             gpu.stream().raw(),
             folded,
             true,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
             per(beta),
-            begin as i32,
-            width as i32,
+            begin,
+            width,
             bra.as_ptr(),
             ket.as_ptr(),
             r,
@@ -244,6 +255,12 @@ pub(crate) fn gather_phi(
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_phi's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: `c` holds the vector over the two sets' counts, or over the
     // read space's dimension, and `phi` its Φ over the rows (the
     // contracts); each table holds its count's lists, and the kernel skips
@@ -257,9 +274,9 @@ pub(crate) fn gather_phi(
         fb_ci_rdm3_gather_phi(
             gpu.stream().raw(),
             folded,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
@@ -296,6 +313,12 @@ pub(crate) fn pair_index(
     let _current = ScopedDevice::new(gpu.physical());
     let index = write_address(index);
     let links = set.replacements();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "pair_index's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: the table holds the set's count of lists and `index` the
     // count's n² entries (the contract); a link outside the set or the
     // orbitals is none. `index` has no other user until the work enqueued
@@ -303,8 +326,8 @@ pub(crate) fn pair_index(
     let launch = || unsafe {
         fb_ci_rdm3_pair_index(
             gpu.stream().raw(),
-            n as i32,
-            set.strings().len() as i32,
+            n,
+            string_count(set),
             links.as_ptr(),
             per(set),
             index,
@@ -365,6 +388,12 @@ pub(crate) fn gather_b(
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_b's contracts"
+    )]
+    let (n, begin, width) = (n as i32, begin as i32, width as i32);
     // SAFETY: `c` holds the vector, over the read space's dimension over a
     // space, `phi_tilde` its Φ̃ where W is read and `b` the tile's rows (the
     // contracts); each table holds its count's lists, and the kernel skips
@@ -378,16 +407,16 @@ pub(crate) fn gather_b(
             gpu.stream().raw(),
             parity,
             with_w,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
             per(beta),
             at,
-            begin as i32,
-            width as i32,
+            begin,
+            width,
             c.as_ptr(),
             phi_tilde.as_ptr(),
             b,
@@ -444,6 +473,12 @@ pub(crate) fn gather_l2(
     let l2 = write_address(l2);
     let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_l2's contracts"
+    )]
+    let (n, begin, width) = (n as i32, begin as i32, width as i32);
     // SAFETY: the indices hold the sets' entries, `phi` the vector's Φ over
     // the read space's rows over a space, and `l2` the tile's L2 (the
     // contracts); an entry naming no string of its set is none, and a
@@ -456,14 +491,14 @@ pub(crate) fn gather_l2(
             gpu.stream().raw(),
             parity,
             wedge,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             index.0.as_ptr(),
             index.1.as_ptr(),
             at,
-            begin as i32,
-            width as i32,
+            begin,
+            width,
             phi.as_ptr(),
             l2,
         )
@@ -500,6 +535,10 @@ pub(crate) fn l2_rows(n: usize, wedge: bool) -> usize {
         && le!(n.pow(6), x.len()),
     "out holds its tensors, y n⁴ and x n⁶"
 )]
+#[requires(
+    fits_i32!(tensors) && fits_i32!(block),
+    "the tensors and the block fit a 32-bit count"
+)]
 #[track_caller]
 pub(crate) fn rebuild(
     gpu: &GpuResources,
@@ -511,6 +550,12 @@ pub(crate) fn rebuild(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let x = write_address(x);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "rebuild's contracts"
+    )]
+    let (n, tensors, block) = (n as i32, tensors as i32, block as i32);
     // SAFETY: `out` holds its tensors, `y` n⁴ and `x` n⁶ (the contracts),
     // and the kernel refuses a block past the tensors. `x` has no other user
     // until the work enqueued here finishes, so it is apart from what it
@@ -518,9 +563,9 @@ pub(crate) fn rebuild(
     let launch = || unsafe {
         fb_ci_rdm3_rebuild(
             gpu.stream().raw(),
-            n as i32,
-            tensors as i32,
-            block as i32,
+            n,
+            tensors,
+            block,
             out.as_ptr(),
             y.as_ptr(),
             x,
@@ -540,7 +585,10 @@ pub(crate) fn rebuild(
     le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
     "one to 16 orbitals"
 )]
-#[requires(fits_i32!(electrons), "the electrons fit a 32-bit count")]
+#[requires(
+    fits_i32!(electrons) && fits_i32!(tensors),
+    "the electrons and the tensors fit a 32-bit count"
+)]
 #[requires(
     le!(tensors * n * n * wedge_rows(n), out.len())
         && le!(n * n, dm1.len())
@@ -558,15 +606,21 @@ pub(crate) fn traced_dm2(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let dm2 = write_address(dm2);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "traced_dm2's contracts"
+    )]
+    let (n, electrons, tensors) = (n as i32, electrons as i32, tensors as i32);
     // SAFETY: `out` holds its tensors, `dm1` n² and `dm2` n⁴ (the
     // contracts); `dm2` has no other user until the work enqueued here
     // finishes, so it is apart from what it reads.
     let launch = || unsafe {
         fb_ci_rdm3_traced_dm2(
             gpu.stream().raw(),
-            n as i32,
-            electrons as i32,
-            tensors as i32,
+            n,
+            electrons,
+            tensors,
             out.as_ptr(),
             dm1.as_ptr(),
             dm2,
@@ -595,10 +649,15 @@ pub(crate) fn consume_eri(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let consume = write_address(consume);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "consume_eri's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: both hold n⁴ doubles (the contracts); `consume` has no other
     // user until the work enqueued here finishes, so it is apart from `eri`.
-    let launch =
-        || unsafe { fb_ci_rdm3_consume_eri(gpu.stream().raw(), n as i32, eri.as_ptr(), consume) };
+    let launch = || unsafe { fb_ci_rdm3_consume_eri(gpu.stream().raw(), n, eri.as_ptr(), consume) };
     launch_status("fb_ci_rdm3_consume_eri", launch)
 }
 
@@ -625,6 +684,12 @@ pub(crate) fn fdm2(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let fdm2 = write_address(fdm2);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "fdm2's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: `eri` and `fdm2` hold n⁴ doubles and `dm3` n⁶ (the
     // contracts); `fdm2` has no other user until the work enqueued here
     // finishes, so it is apart from what it reads.
@@ -633,7 +698,7 @@ pub(crate) fn fdm2(
             gpu.stream().raw(),
             ac,
             transition,
-            n as i32,
+            n,
             eri.as_ptr(),
             dm3.as_ptr(),
             fdm2,
@@ -671,13 +736,19 @@ pub(crate) fn fdm2_adjoint(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let dm3_total_bar = write_address(dm3_total_bar);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "fdm2_adjoint's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: every operand holds its n⁴ or n⁶ doubles (the contracts);
     // `dm3_total_bar` has no other user until the work enqueued here
     // finishes, so it is apart from what it reads.
     let launch = || unsafe {
         fb_ci_rdm3_fdm2_adjoint(
             gpu.stream().raw(),
-            n as i32,
+            n,
             eri.as_ptr(),
             fdm2_ca_bar.as_ptr(),
             fdm2_ac_bar.as_ptr(),
@@ -715,13 +786,19 @@ pub(crate) fn eri_adjoint(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let eri_bar = write_address(eri_bar);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "eri_adjoint's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: every operand holds its n⁴ or n⁶ doubles (the contracts);
     // `eri_bar` has no other user until the work enqueued here finishes, so
     // it is apart from what it reads.
     let launch = || unsafe {
         fb_ci_rdm3_eri_adjoint(
             gpu.stream().raw(),
-            n as i32,
+            n,
             dm3.as_ptr(),
             fdm2_ca_bar.as_ptr(),
             fdm2_ac_bar.as_ptr(),
@@ -777,6 +854,12 @@ pub(crate) fn gather_adjoint<Y: DeviceSliceMut<f64>>(
     let r_y = write_address(r_y);
     let l2_y = l2_y.map_or(r_y, |y| write_address(y));
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_adjoint's contracts"
+    )]
+    let (n, begin, width) = (n as i32, begin as i32, width as i32);
     // SAFETY: `r_y` and `l2_y` hold the vector over the two sets' counts
     // and `r_bar` and `l2_bar` the tile's bars (the contracts); each table
     // holds its count's lists, and the kernel skips a link outside its set
@@ -789,15 +872,15 @@ pub(crate) fn gather_adjoint<Y: DeviceSliceMut<f64>>(
             gpu.stream().raw(),
             folded,
             true,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
             per(beta),
-            begin as i32,
-            width as i32,
+            begin,
+            width,
             r_bar.as_ptr(),
             l2_bar.as_ptr(),
             r_y,
@@ -829,11 +912,17 @@ pub(crate) fn mirror(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let y = write_address(y);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "mirror's contracts"
+    )]
+    let m = m as i32;
     // SAFETY: `y` holds the m² full-layout vector (the contracts), the
     // kernel reads and writes `(a, b)` and `(b, a)` for a ≥ b within it
     // alone, and `y` has no other user until the work enqueued here
     // finishes (DeviceSliceMut's promise).
-    let launch = || unsafe { fb_ci_rdm3_mirror(gpu.stream().raw(), parity, m as i32, y) };
+    let launch = || unsafe { fb_ci_rdm3_mirror(gpu.stream().raw(), parity, m, y) };
     launch_status("fb_ci_rdm3_mirror", launch)
 }
 
@@ -866,6 +955,12 @@ pub(crate) fn gather_phi_adjoint(
     let _current = ScopedDevice::new(gpu.physical());
     let c_bar = write_address(c_bar);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_phi_adjoint's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: `c_bar` holds the vector over the two sets' counts and
     // `phi_bar` its Φ's bar (the contracts); each table holds its count's
     // lists, and the kernel skips a link outside its set or the n orbitals,
@@ -876,9 +971,9 @@ pub(crate) fn gather_phi_adjoint(
         fb_ci_rdm3_gather_phi_adjoint(
             gpu.stream().raw(),
             folded,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
@@ -933,6 +1028,12 @@ pub(crate) fn gather_b_adjoint(
     let c_bar = write_address(c_bar);
     let phi_tilde_bar = write_address(phi_tilde_bar);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_b_adjoint's contracts"
+    )]
+    let (n, begin, width) = (n as i32, begin as i32, width as i32);
     // SAFETY: `c_bar` holds the vector, `phi_tilde_bar` its Φ̃'s bar and
     // `b_bar` the tile's (the contracts); each table holds its count's
     // lists, and the kernel skips a link outside its set or the n orbitals,
@@ -945,15 +1046,15 @@ pub(crate) fn gather_b_adjoint(
             gpu.stream().raw(),
             parity,
             with_w,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),
             per(beta),
-            begin as i32,
-            width as i32,
+            begin,
+            width,
             b_bar.as_ptr(),
             c_bar,
             phi_tilde_bar,
@@ -1006,6 +1107,12 @@ pub(crate) fn gather_l2_adjoint(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let phi_bar = write_address(phi_bar);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_l2_adjoint's contracts"
+    )]
+    let (n, begin, width) = (n as i32, begin as i32, width as i32);
     // SAFETY: the indices hold the sets' entries, `phi_bar` the vector's
     // Φ's bar and `l2_bar` the tile's (the contracts); an entry naming no
     // string of its set is none, so no index passes the counts. `phi_bar`
@@ -1016,13 +1123,13 @@ pub(crate) fn gather_l2_adjoint(
             gpu.stream().raw(),
             parity,
             wedge,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             index.0.as_ptr(),
             index.1.as_ptr(),
-            begin as i32,
-            width as i32,
+            begin,
+            width,
             l2_bar.as_ptr(),
             phi_bar,
         )
@@ -1048,6 +1155,10 @@ pub(crate) fn gather_l2_adjoint(
         && le!(n.pow(4), y_bar.len()),
     "x_bar holds n⁶, out_bar its tensors and y_bar n⁴"
 )]
+#[requires(
+    fits_i32!(tensors) && fits_i32!(block),
+    "the tensors and the block fit a 32-bit count"
+)]
 #[track_caller]
 pub(crate) fn rebuild_adjoint(
     gpu: &GpuResources,
@@ -1059,6 +1170,12 @@ pub(crate) fn rebuild_adjoint(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let (out_bar, y_bar) = (write_address(out_bar), write_address(y_bar));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "rebuild_adjoint's contracts"
+    )]
+    let (n, tensors, block) = (n as i32, tensors as i32, block as i32);
     // SAFETY: `x_bar` holds n⁶ doubles, `out_bar` its tensors and `y_bar`
     // n⁴ (the contracts), and the kernel refuses a block past the tensors.
     // The two written have no other user until the work enqueued here
@@ -1066,9 +1183,9 @@ pub(crate) fn rebuild_adjoint(
     let launch = || unsafe {
         fb_ci_rdm3_rebuild_adjoint(
             gpu.stream().raw(),
-            n as i32,
-            tensors as i32,
-            block as i32,
+            n,
+            tensors,
+            block,
             x_bar.as_ptr(),
             out_bar,
             y_bar,
@@ -1089,7 +1206,10 @@ pub(crate) fn rebuild_adjoint(
     le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
     "one to 16 orbitals"
 )]
-#[requires(fits_i32!(electrons), "the electrons fit a 32-bit count")]
+#[requires(
+    fits_i32!(electrons) && fits_i32!(tensors),
+    "the electrons and the tensors fit a 32-bit count"
+)]
 #[requires(
     le!(n.pow(4), dm2_bar.len())
         && le!(tensors * n * n * wedge_rows(n), out_bar.len())
@@ -1107,6 +1227,12 @@ pub(crate) fn traced_dm2_adjoint(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let (out_bar, dm1_bar) = (write_address(out_bar), write_address(dm1_bar));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "traced_dm2_adjoint's contracts"
+    )]
+    let (n, electrons, tensors) = (n as i32, electrons as i32, tensors as i32);
     // SAFETY: `dm2_bar` holds n⁴ doubles, `out_bar` its tensors and
     // `dm1_bar` n² (the contracts). The two written have no other user
     // until the work enqueued here finishes, so they are apart from each
@@ -1114,9 +1240,9 @@ pub(crate) fn traced_dm2_adjoint(
     let launch = || unsafe {
         fb_ci_rdm3_traced_dm2_adjoint(
             gpu.stream().raw(),
-            n as i32,
-            electrons as i32,
-            tensors as i32,
+            n,
+            electrons,
+            tensors,
             dm2_bar.as_ptr(),
             out_bar,
             dm1_bar,
@@ -1154,6 +1280,12 @@ pub(crate) fn dm1_adjoint(
     let _current = ScopedDevice::new(gpu.physical());
     let y = write_address(y);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "dm1_adjoint's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: `v` and `y` hold the vector over the two sets' counts and
     // `dm1_bar` n² doubles (the contracts); each table holds its count's
     // lists, and the kernel skips a link outside its set or the n orbitals,
@@ -1164,9 +1296,9 @@ pub(crate) fn dm1_adjoint(
         fb_ci_rdm3_dm1_adjoint(
             gpu.stream().raw(),
             transpose,
-            n as i32,
-            alpha.strings().len() as i32,
-            beta.strings().len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             links_b.as_ptr(),

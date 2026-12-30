@@ -16,7 +16,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
 };
 
-use super::sigma::{MAX_ORBITALS, per, rows_over};
+use super::sigma::{MAX_ORBITALS, per, rows_over, string_count};
 use crate::strings::DeviceStringSet;
 use crate::{fb_ci_precondition, fb_ci_spin_diagonal, fb_ci_spin_square};
 
@@ -31,8 +31,9 @@ use crate::{fb_ci_precondition, fb_ci_spin_diagonal, fb_ci_spin_square};
 /// surfaces at the next sync.
 #[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    fits_i32!(rows_over(symmetric, alpha, beta, restricted.then_some(0)).checked_mul(k)),
-    "the block's rows fit a 32-bit index"
+    fits_i32!(k)
+        && fits_i32!(rows_over(symmetric, alpha, beta, restricted.then_some(0)).checked_mul(k)),
+    "the vectors and the block's rows fit a 32-bit index"
 )]
 #[requires(
     le!(rows_over(symmetric, alpha, beta, restricted.then_some(0)) * k, x.len())
@@ -57,6 +58,12 @@ pub(crate) fn spin_square(
     let (links_a, strings_b, links_b) = (alpha.replacements(), beta.strings(), beta.replacements());
     let tables = restricted.then(|| alpha.space(beta, 0, 0)).flatten();
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "spin_square's contracts"
+    )]
+    let (n, k) = (n as i32, k as i32);
     // SAFETY: `x` and `y` hold the k vectors' rows over the two sets'
     // counts, or over the space's dimension (the contracts); each table
     // holds its count's strings and lists, and the kernel skips a link
@@ -70,9 +77,9 @@ pub(crate) fn spin_square(
         fb_ci_spin_square(
             gpu.stream().raw(),
             symmetric,
-            n as i32,
-            alpha.strings().len() as i32,
-            strings_b.len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             links_a.as_ptr(),
             per(alpha),
             strings_b.as_ptr(),
@@ -83,7 +90,7 @@ pub(crate) fn spin_square(
             shift,
             scale,
             accumulate,
-            k as i32,
+            k,
             x.as_ptr(),
             y,
         )
@@ -125,6 +132,12 @@ pub(crate) fn spin_diagonal(
     let (strings_a, strings_b) = (alpha.strings(), beta.strings());
     let tables = restricted.then(|| alpha.space(beta, 0, 0)).flatten();
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "spin_diagonal's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: `diagonal` holds every determinant of the two sets' counts,
     // or of the space, and `shifted` the layout's rows, each set's strings
     // its count's words (the contracts), and the kernel skips a row the
@@ -136,9 +149,9 @@ pub(crate) fn spin_diagonal(
         fb_ci_spin_diagonal(
             gpu.stream().raw(),
             symmetric,
-            n as i32,
-            strings_a.len() as i32,
-            strings_b.len() as i32,
+            n,
+            string_count(alpha),
+            string_count(beta),
             strings_a.as_ptr(),
             strings_b.as_ptr(),
             at,
@@ -169,18 +182,17 @@ pub(crate) fn precondition(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let out = write_address(out);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "precondition's contracts"
+    )]
+    let n = n as i32;
     // SAFETY: `shifted` and `out` hold the n elements (the contracts); `out`
     // has no other user until the work enqueued here finishes, so it is
     // apart from `shifted`.
     let launch = || unsafe {
-        fb_ci_precondition(
-            gpu.stream().raw(),
-            n as i32,
-            shift,
-            floor,
-            shifted.as_ptr(),
-            out,
-        )
+        fb_ci_precondition(gpu.stream().raw(), n, shift, floor, shifted.as_ptr(), out)
     };
     launch_status("fb_ci_precondition", launch)
 }
