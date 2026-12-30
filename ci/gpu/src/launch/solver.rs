@@ -6,8 +6,8 @@
 //! contracts check.
 //!
 //! A launch with `restricted` runs over the space of the α copy's tables
-//! ([`DeviceStringSet::upload_space`]), its rows and the vector it reads
-//! both the space's own: S² maps the space into itself.
+//! ([`crate::strings::DeviceStringSet::upload_space`]), its rows and the
+//! vector it reads both the space's own: S² maps the space into itself.
 
 use contracts::requires;
 use fb_core::error_handling::Status;
@@ -16,38 +16,57 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
 };
 
+pub(crate) use super::sigma::Sector;
 use super::sigma::{MAX_ORBITALS, per, rows_over, string_count};
-use crate::strings::DeviceStringSet;
 use crate::{fb_ci_precondition, fb_ci_spin_diagonal, fb_ci_spin_square};
 
+/// The operator `scale (S² − shift)` a solver launch applies, and what it
+/// is over.
+#[derive(Clone, Copy)]
+pub(crate) struct SpinOperator<'a> {
+    /// The orbitals, the two sets and the layout.
+    pub(crate) sector: Sector<'a>,
+    /// Whether the vectors are over the space of the α copy's tables.
+    pub(crate) restricted: bool,
+    /// S²'s constant part, `S_z (S_z + 1) + N_β`.
+    pub(crate) constant: f64,
+    /// What is taken from S².
+    pub(crate) shift: f64,
+    /// What the difference is scaled by.
+    pub(crate) scale: f64,
+}
+
+impl SpinOperator<'_> {
+    /// The rows of a vector the operator is over, in the layout with
+    /// `symmetric`.
+    fn rows(&self, symmetric: bool) -> usize {
+        let Sector { alpha, beta, .. } = self.sector;
+        rows_over(symmetric, alpha, beta, self.restricted.then_some(0))
+    }
+}
+
 /// `y = (accumulate ? y : 0) + scale (S² − shift) x` for the `k` vectors
-/// of `x` over `alpha` and `beta` in the layout, or over `alpha`'s space
-/// with `restricted`, `constant` S²'s constant part (`fb_ci_spin_square`).
-/// Enqueue-only.
+/// of `x` over `op`'s sets in the layout, or over the α set's space with
+/// `op.restricted` (`fb_ci_spin_square`). Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (a symmetric layout over two sets
 /// of different counts or over a space); a fault inside the kernel
 /// surfaces at the next sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(le!(1, op.sector.n) && le!(op.sector.n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    fits_i32!(k)
-        && fits_i32!(rows_over(symmetric, alpha, beta, restricted.then_some(0)).checked_mul(k)),
+    fits_i32!(k) && fits_i32!(op.rows(op.sector.symmetric).checked_mul(k)),
     "the vectors and the block's rows fit a 32-bit index"
 )]
 #[requires(
-    le!(rows_over(symmetric, alpha, beta, restricted.then_some(0)) * k, x.len())
-        && le!(rows_over(symmetric, alpha, beta, restricted.then_some(0)) * k, y.len()),
+    le!(op.rows(op.sector.symmetric) * k, x.len())
+        && le!(op.rows(op.sector.symmetric) * k, y.len()),
     "x and y hold the k vectors"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn spin_square(
     gpu: &GpuResources,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    (symmetric, restricted): (bool, bool),
-    (constant, shift, scale): (f64, f64, f64),
+    op: SpinOperator<'_>,
     accumulate: bool,
     k: usize,
     x: &impl DeviceSlice<f64>,
@@ -55,6 +74,19 @@ pub(crate) fn spin_square(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let y = write_address(y);
+    let Sector {
+        n,
+        alpha,
+        beta,
+        symmetric,
+    } = op.sector;
+    let SpinOperator {
+        restricted,
+        constant,
+        shift,
+        scale,
+        ..
+    } = op;
     let (links_a, strings_b, links_b) = (alpha.replacements(), beta.strings(), beta.replacements());
     let tables = restricted.then(|| alpha.space(beta, 0, 0)).flatten();
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
@@ -100,35 +132,41 @@ pub(crate) fn spin_square(
 
 /// `shifted = diagonal + scale (diag(S²) − shift)` for every row of a
 /// vector in the layout, `diagonal` the full layout's, or with
-/// `restricted` both over `alpha`'s space (`fb_ci_spin_diagonal`).
+/// `op.restricted` both over the α set's space (`fb_ci_spin_diagonal`).
 /// Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (a symmetric layout over two sets
 /// of different counts or over a space); a fault inside the kernel
 /// surfaces at the next sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(le!(1, op.sector.n) && le!(op.sector.n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(fits_i32!(op.rows(false)), "the determinants fit a 32-bit index")]
 #[requires(
-    fits_i32!(rows_over(false, alpha, beta, restricted.then_some(0))),
-    "the determinants fit a 32-bit index"
-)]
-#[requires(
-    le!(rows_over(false, alpha, beta, restricted.then_some(0)), diagonal.len())
-        && le!(rows_over(symmetric, alpha, beta, restricted.then_some(0)), shifted.len()),
+    le!(op.rows(false), diagonal.len()) && le!(op.rows(op.sector.symmetric), shifted.len()),
     "diagonal holds every determinant and shifted the layout's rows"
 )]
 #[track_caller]
 pub(crate) fn spin_diagonal(
     gpu: &GpuResources,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    (symmetric, restricted): (bool, bool),
-    (constant, shift, scale): (f64, f64, f64),
+    op: SpinOperator<'_>,
     diagonal: &impl DeviceSlice<f64>,
     shifted: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let shifted = write_address(shifted);
+    let Sector {
+        n,
+        alpha,
+        beta,
+        symmetric,
+    } = op.sector;
+    let SpinOperator {
+        restricted,
+        constant,
+        shift,
+        scale,
+        ..
+    } = op;
     let (strings_a, strings_b) = (alpha.strings(), beta.strings());
     let tables = restricted.then(|| alpha.space(beta, 0, 0)).flatten();
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
@@ -176,7 +214,8 @@ pub(crate) fn spin_diagonal(
 pub(crate) fn precondition(
     gpu: &GpuResources,
     n: usize,
-    (shift, floor): (f64, f64),
+    shift: f64,
+    floor: f64,
     shifted: &impl DeviceSlice<f64>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {

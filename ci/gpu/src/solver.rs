@@ -156,6 +156,66 @@ struct Shape {
     target: f64,
 }
 
+impl Shape {
+    /// `scale (S² − shift)` over `of`, in the solve's space.
+    fn spin(self, of: launch::Sector<'_>, shift: f64, scale: f64) -> launch::SpinOperator<'_> {
+        launch::SpinOperator {
+            sector: of,
+            restricted: self.restricted,
+            constant: self.constant,
+            shift,
+            scale,
+        }
+    }
+}
+
+/// When a solve's Davidson stops.
+#[derive(Clone, Copy)]
+struct Stop {
+    /// The residual's bar, relative to `max |H̃_ii|`.
+    tolerance: f64,
+    /// The most iterations.
+    max_iterations: usize,
+}
+
+/// What the host reads off the penalized diagonal for the Davidson's start
+/// and its bar.
+struct Seed {
+    /// σ, the lowest `H̃_ii`.
+    lowest: f64,
+    /// `max |H̃_ii|`.
+    largest: f64,
+    /// The start's unit vectors, the elements of lowest `H̃_ii`.
+    units: Vec<usize>,
+    /// The squared norm of the start's column, `1 / max(H̃_ii − σ, FLOOR)`
+    /// off the unit vectors' elements.
+    norm: f64,
+}
+
+impl Seed {
+    /// The seed of the penalized diagonal `h`, with `units` unit vectors.
+    fn of(h: &[f64], units: usize) -> Self {
+        let (mut lowest, mut largest) = (f64::INFINITY, 0.0_f64);
+        for &d in h {
+            lowest = lowest.min(d);
+            largest = largest.max(d.abs());
+        }
+        let units = Start::lowest(h, units);
+        let norm: f64 = h
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !units.contains(i))
+            .map(|(_, d)| (1.0 / (d - lowest).max(FLOOR)).powi(2))
+            .sum();
+        Self {
+            lowest,
+            largest,
+            units,
+            norm,
+        }
+    }
+}
+
 /// The solve's tenants carved from a lease for one body
 /// ([`Solver::carve`]): it solves as often as asked in them.
 pub struct Solving<'a> {
@@ -283,7 +343,7 @@ impl Solver {
     }
 }
 
-impl Solving<'_> {
+impl<'a> Solving<'a> {
     /// The lowest roots of the sector of the H `sigma` holds, by the
     /// module's method, their unit vectors in the full layout into
     /// `vectors`, root r at `[r dim, (r + 1) dim)`, on gpu0's stream. The
@@ -321,10 +381,6 @@ impl Solving<'_> {
         !self.shape.restricted || alpha.dimensions().is_some_and(|d| d[0] == self.shape.dim),
         "over a restricted space, alpha carries its tables"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the diagonal, the Davidson and the roots, turn for turn"
-    )]
     pub fn solve(
         &mut self,
         held: &mut Held<'_>,
@@ -334,79 +390,85 @@ impl Solving<'_> {
         start: Option<Part<'_, f64>>,
         vectors: &mut impl DeviceSliceMut<f64>,
     ) -> Result<Roots> {
+        let shape = self.shape;
+        let of = launch::Sector {
+            n: shape.n,
+            alpha,
+            beta,
+            symmetric: shape.layout == Layout::Symmetric,
+        };
+        let h = self.penalized_diagonal(&*held.gpu(GPU0), sigma, of)?;
+        // From here to the Davidson's end the host diagonal is its shifted
+        // preconditioner's, so a failure on the way hands it home first.
+        let stop = Stop {
+            tolerance,
+            max_iterations,
+        };
+        let solved = self.davidson(held, sigma, of, &h[..shape.length], stop, start);
+        self.h_diagonal = Some(h);
+        let (iterations, theta) = solved?;
+
+        let gpu = &*held.gpu(GPU0);
+        self.spin_dots(gpu, of)?;
+        self.full_layout(gpu, vectors)?;
+        let spin_squares = self.spin_squares(gpu)?;
+        roots(&theta, spin_squares, shape.target, iterations)
+    }
+
+    /// diag(H), penalized in the layout, and down to the host.
+    fn penalized_diagonal(
+        &mut self,
+        gpu: &GpuResources,
+        sigma: &Sigma,
+        of: launch::Sector<'_>,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let shape = self.shape;
+        sigma.diagonal(gpu, of.alpha, of.beta, &mut self.diagonal)?;
+        let penalty = shape.spin(of, shape.target, PENALTY);
+        launch::spin_diagonal(gpu, penalty, &self.diagonal, &mut self.shifted)?;
+        let h = self
+            .h_diagonal
+            .take()
+            .expect("the diagonal's host end is home: no earlier read failed");
+        turn_read!(
+            gpu.stream()
+                .download(h, &part(&self.shifted, 0, shape.length))?
+        )
+    }
+
+    /// The Davidson on H̃ from `start`, or cold from the penalized diagonal
+    /// `h`: its iterations and the roots' Ritz values, their vectors the
+    /// head of the block.
+    fn davidson(
+        &mut self,
+        held: &mut Held<'_>,
+        sigma: &Sigma,
+        of: launch::Sector<'_>,
+        h: &[f64],
+        stop: Stop,
+        start: Option<Part<'_, f64>>,
+    ) -> Result<(usize, Vec<f64>)> {
         let Solving {
             shape,
             eigensolver,
-            diagonal,
             shifted,
             preconditioner,
             block,
             packed,
-            spin,
-            dots,
             scratch,
-            h_diagonal,
-            h_dots,
+            ..
         } = self;
         let shape = *shape;
         let (length, r, k) = (shape.length, shape.roots, shape.k);
-        let symmetric = shape.layout == Layout::Symmetric;
-
-        // diag(H), penalized in the layout, and down to the host.
-        let gpu = &*held.gpu(GPU0);
-        sigma.diagonal(gpu, alpha, beta, diagonal)?;
-        launch::spin_diagonal(
-            gpu,
-            shape.n,
-            (alpha, beta),
-            (symmetric, shape.restricted),
-            (shape.constant, shape.target, PENALTY),
-            &*diagonal,
-            shifted,
-        )?;
-        let h = h_diagonal
-            .take()
-            .expect("the diagonal's host end is home: no earlier read failed");
-        let h = turn_read!(gpu.stream().download(h, &part(&*shifted, 0, length))?)?;
-
         // σ, the bar and the start's lowest elements on the host; the
         // start's column, 1 / max(H̃_ii − σ, FLOOR), on gpu0 from the same
         // values, its norm on the host by the same formula.
-        let (mut lowest, mut largest) = (f64::INFINITY, 0.0_f64);
-        for &d in &h[..length] {
-            lowest = lowest.min(d);
-            largest = largest.max(d.abs());
-        }
-        let units = Start::lowest(&h[..length], k - 1);
-        let norm: f64 = h[..length]
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !units.contains(i))
-            .map(|(_, d)| (1.0 / (d - lowest).max(FLOOR)).powi(2))
-            .sum();
-        // From here to the Davidson's end the host diagonal is its shifted
-        // preconditioner's, so a failure on the way hands it home first.
-        // The fixed preconditioner on gpu0, the dense start's column.
-        let start = launch::precondition(gpu, length, (lowest, FLOOR), &*shifted, preconditioner)
-            .and_then(|()| match start {
-                // The Davidson's start: the caller's roots, packed in the
-                // symmetric layout; or the lowest elements and the dense
-                // column.
-                Some(roots) if symmetric => {
-                    let into = &mut part_mut(packed, 0, length * r);
-                    pack(gpu, shape.strings, r, &roots, into)?;
-                    Ok(Start::Vectors(part(&*packed, 0, length * r)))
-                }
-                Some(roots) => Ok(Start::Vectors(roots)),
-                None => Ok(Start::Dense(
-                    &units,
-                    1.0 / norm.sqrt(),
-                    part(&*preconditioner, 0, length),
-                )),
-            });
+        let seed = Seed::of(h, k - 1);
+        let gpu = &*held.gpu(GPU0);
+        let start = first_block(gpu, shape, &seed, start, shifted, preconditioner, packed)?;
 
         // H̃ X: the sigma, then the penalty added into its output.
-        let n = shape.n;
+        let (alpha, beta) = (of.alpha, of.beta);
         let op = |held: &mut Held<'_>, input: &Part<'_, f64>, output: &mut PartMut<'_, f64>| {
             let gpu = &*held.gpu(GPU0);
             sigma.apply(gpu, alpha, beta, shape.layout, input, output, scratch)?;
@@ -417,35 +479,30 @@ impl Solving<'_> {
             reason = "the roots' values and residuals, 2 nroots doubles"
         )]
         let (mut theta, mut residuals) = (vec![0.0; r], vec![0.0; r]);
-        let solved = start.and_then(|start| {
-            eigensolver.solve(
-                held,
-                "ci solve",
-                Preconditioner::Shifted(&h[..length], FLOOR),
-                start,
-                (tolerance * largest, max_iterations, f64::NEG_INFINITY),
-                (&mut theta, &mut residuals),
-                &mut part_mut(block, 0, length * k),
-                op,
-            )
-        });
-        *h_diagonal = Some(h);
-        let iterations = solved?;
-
-        // ⟨S²⟩ per root, the diagonal of Xᵀ S² X, read on the host.
-        let gpu = &*held.gpu(GPU0);
-        let x = part(&*block, 0, length * r);
-        launch::spin_square(
-            gpu,
-            n,
-            (alpha, beta),
-            (symmetric, shape.restricted),
-            (shape.constant, 0.0, 1.0),
-            false,
-            r,
-            &x,
-            spin,
+        let iterations = eigensolver.solve(
+            held,
+            "ci solve",
+            Preconditioner::Shifted(h, FLOOR),
+            start,
+            (
+                stop.tolerance * seed.largest,
+                stop.max_iterations,
+                f64::NEG_INFINITY,
+            ),
+            (&mut theta, &mut residuals),
+            &mut part_mut(block, 0, length * k),
+            op,
         )?;
+        Ok((iterations, theta))
+    }
+
+    /// `S² X` for the roots' block and the dots `Xᵀ S² X`, whose diagonal
+    /// is ⟨S²⟩ per root.
+    fn spin_dots(&mut self, gpu: &GpuResources, of: launch::Sector<'_>) -> Result<()> {
+        let shape = self.shape;
+        let (length, r) = (shape.length, shape.roots);
+        let x = part(&self.block, 0, length * r);
+        launch::spin_square(gpu, shape.spin(of, 0.0, 1.0), false, r, &x, &mut self.spin)?;
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_possible_wrap,
@@ -453,41 +510,49 @@ impl Solving<'_> {
         )]
         let (li, ri) = (length as i32, r as i32);
         gpu.gemm(
-            OP_T, OP_N, ri, ri, li, 1.0, &x, li, &*spin, li, 0.0, dots, ri,
-        )?;
-        // The roots in the full layout.
+            OP_T,
+            OP_N,
+            ri,
+            ri,
+            li,
+            1.0,
+            &x,
+            li,
+            &self.spin,
+            li,
+            0.0,
+            &mut self.dots,
+            ri,
+        )
+    }
+
+    /// The roots in the full layout, into `vectors`.
+    fn full_layout(
+        &self,
+        gpu: &GpuResources,
+        vectors: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<()> {
+        let shape = self.shape;
+        let r = shape.roots;
+        let x = part(&self.block, 0, shape.length * r);
         let out = &mut part_mut(vectors, 0, shape.dim * r);
-        match symmetric {
-            true => unpack(gpu, shape.strings, r, &x, out)?,
-            false => gpu.stream().copy_device(out, &x)?,
+        match shape.layout == Layout::Symmetric {
+            true => unpack(gpu, shape.strings, r, &x, out),
+            false => gpu.stream().copy_device(out, &x),
         }
-        let h = h_dots
+    }
+
+    /// ⟨S²⟩ per root, the diagonal of the dots, read on the host.
+    fn spin_squares(&mut self, gpu: &GpuResources) -> Result<Vec<f64>> {
+        let r = self.shape.roots;
+        let h = self
+            .h_dots
             .take()
             .expect("the dots' host end is home: no earlier read failed");
-        let h = turn_read!(gpu.stream().download(h, &part(&*dots, 0, r * r))?)?;
+        let h = turn_read!(gpu.stream().download(h, &part(&self.dots, 0, r * r))?)?;
         let spin_squares: Vec<f64> = (0..r).map(|j| h[j + r * j]).collect();
-        *h_dots = Some(h);
-        let energies = theta
-            .iter()
-            .zip(&spin_squares)
-            .map(|(t, s2)| t - PENALTY * (s2 - shape.target))
-            .collect();
-        if let Some((j, s2)) = spin_squares
-            .iter()
-            .enumerate()
-            .find(|(_, s2)| (*s2 - shape.target).abs() > SPIN_SLACK)
-        {
-            return Err(Error::numerical(format!(
-                "ci solve: root {j} has <S^2> = {s2:.8}, not S(S+1) = {}: a state of another \
-                 spin lies below the penalty's reach",
-                shape.target
-            )));
-        }
-        Ok(Roots {
-            energies,
-            spin_squares,
-            iterations,
-        })
+        self.h_dots = Some(h);
+        Ok(spin_squares)
     }
 
     /// `y = S² x` for the block `x` of whole vectors in the solve's layout,
@@ -509,18 +574,70 @@ impl Solving<'_> {
         y: &mut impl DeviceSliceMut<f64>,
     ) -> fb_core::error_handling::Status {
         let shape = self.shape;
-        launch::spin_square(
-            gpu,
-            shape.n,
-            (alpha, beta),
-            (shape.layout == Layout::Symmetric, shape.restricted),
-            (shape.constant, 0.0, 1.0),
-            false,
-            x.len() / shape.length,
-            x,
-            y,
-        )
+        let of = launch::Sector {
+            n: shape.n,
+            alpha,
+            beta,
+            symmetric: shape.layout == Layout::Symmetric,
+        };
+        let k = x.len() / shape.length;
+        launch::spin_square(gpu, shape.spin(of, 0.0, 1.0), false, k, x, y)
     }
+}
+
+/// The Davidson's start, after the fixed preconditioner on gpu0, the dense
+/// start's column: the caller's `roots`, packed in the symmetric layout,
+/// or the seed's lowest elements and that column.
+fn first_block<'s>(
+    gpu: &GpuResources,
+    shape: Shape,
+    seed: &'s Seed,
+    roots: Option<Part<'s, f64>>,
+    shifted: &DeviceScratch<'_, f64>,
+    preconditioner: &'s mut DeviceScratch<'_, f64>,
+    packed: &'s mut DeviceScratch<'_, f64>,
+) -> Result<Start<'s>> {
+    let (length, r) = (shape.length, shape.roots);
+    launch::precondition(gpu, length, seed.lowest, FLOOR, shifted, preconditioner)?;
+    match roots {
+        Some(roots) if shape.layout == Layout::Symmetric => {
+            let into = &mut part_mut(packed, 0, length * r);
+            pack(gpu, shape.strings, r, &roots, into)?;
+            Ok(Start::Vectors(part(&*packed, 0, length * r)))
+        }
+        Some(roots) => Ok(Start::Vectors(roots)),
+        None => Ok(Start::Dense(
+            &seed.units,
+            1.0 / seed.norm.sqrt(),
+            part(&*preconditioner, 0, length),
+        )),
+    }
+}
+
+/// The roots of Ritz values `theta` and ⟨S²⟩ `spin_squares`: each energy
+/// its Ritz value less its penalty, and a root off S(S+1) = `target`
+/// refused.
+fn roots(theta: &[f64], spin_squares: Vec<f64>, target: f64, iterations: usize) -> Result<Roots> {
+    let energies = theta
+        .iter()
+        .zip(&spin_squares)
+        .map(|(t, s2)| t - PENALTY * (s2 - target))
+        .collect();
+    if let Some((j, s2)) = spin_squares
+        .iter()
+        .enumerate()
+        .find(|(_, s2)| (*s2 - target).abs() > SPIN_SLACK)
+    {
+        return Err(Error::numerical(format!(
+            "ci solve: root {j} has <S^2> = {s2:.8}, not S(S+1) = {target}: a state of another \
+             spin lies below the penalty's reach"
+        )));
+    }
+    Ok(Roots {
+        energies,
+        spin_squares,
+        iterations,
+    })
 }
 
 /// `y += λ (S² − S(S+1)) x` for the block `x` of whole vectors in
@@ -559,17 +676,19 @@ pub fn penalize(
     y: &mut impl DeviceSliceMut<f64>,
 ) -> fb_core::error_handling::Status {
     let (constant, target) = spin(alpha.n_electrons(), beta.n_electrons());
-    launch::spin_square(
-        gpu,
-        alpha.n_orbitals(),
-        (alpha, beta),
-        (layout == Layout::Symmetric, sigma.over(0, 0).is_some()),
-        (constant, target, PENALTY),
-        true,
-        x.len() / sigma.dim(layout),
-        x,
-        y,
-    )
+    let penalty = launch::SpinOperator {
+        sector: launch::Sector {
+            n: alpha.n_orbitals(),
+            alpha,
+            beta,
+            symmetric: layout == Layout::Symmetric,
+        },
+        restricted: sigma.over(0, 0).is_some(),
+        constant,
+        shift: target,
+        scale: PENALTY,
+    };
+    launch::spin_square(gpu, penalty, true, x.len() / sigma.dim(layout), x, y)
 }
 
 /// S²'s constant `S_z (S_z + 1) + N_β` and S(S+1), at `N_α` and `N_β`
