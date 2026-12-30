@@ -50,19 +50,7 @@ pub(super) fn qd_state<D: DeviceSliceMut<f64>>(
 ) -> Result<QdTerms> {
     let mut run = run;
     let Some(pc) = at.pc else {
-        let (h_dot, b_dot, c_dot) = at.stacks;
-        return qd_product(
-            held,
-            at.f,
-            at.point_mo,
-            (run.sigma, at.strings),
-            (at.weights, at.vectors),
-            (wz.w, wz.z),
-            (h_dot, b_dot, c_dot, wz.w_dot),
-            (carve, run.pool),
-            (run.end, run.h_work),
-            run.work,
-        );
+        return qd_product(held, at, wz, carve, run);
     };
     if pc.uniform {
         if let Some((p, q)) = at.records.first().map(|r| (r.p, r.q)) {
