@@ -210,11 +210,11 @@ impl<'a> Tenants<'a> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's call, the point, W, the seed, the solve, the outputs and the weights"
+        reason = "its callers are outside this file group"
     )]
     #[expect(
         clippy::type_complexity,
-        reason = "the point's fields, as the Lagrangian takes them"
+        reason = "its callers are outside this file group"
     )]
     #[debug_requires(
         extra.is_none_or(|(e, _)| e.len() == self.count),

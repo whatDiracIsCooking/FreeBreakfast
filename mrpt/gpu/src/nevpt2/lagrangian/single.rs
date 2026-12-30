@@ -159,7 +159,7 @@ impl<'a> Tenants<'a> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's call, the point, the walk, the solve and the sums"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     #[expect(
@@ -299,7 +299,7 @@ impl<'a> Tenants<'a> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's call, the point, the walk, the solve and the sums"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     #[expect(
