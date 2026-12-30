@@ -28,7 +28,8 @@ impl ResidualPhase {
         let (o, v) = (self.n_act, self.n_vir);
         let (row2, row1) = (o * v * v, v);
         let base = self.amplitudes();
-        for (p, (i0, ni)) in self.tasks() {
+        for (p, block) in self.tasks() {
+            let (i0, ni) = (block.first, block.count);
             let from = shares[p % shares.len()].as_ref();
             for (at, len) in [(row2 * i0, row2 * ni), (base + row1 * i0, row1 * ni)] {
                 out[at..at + len].copy_from_slice(&from[at..at + len]);
@@ -89,7 +90,8 @@ impl ResidualPhase {
         let (o, v) = (self.n_act, self.n_vir);
         let (row2, row1) = (o * v * v, v);
         let base = self.amplitudes();
-        for (p, (i0, ni)) in self.tasks() {
+        for (p, block) in self.tasks() {
+            let (i0, ni) = (block.first, block.count);
             if p % n == 0 {
                 continue;
             }
