@@ -15,7 +15,7 @@ use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::{chunk_ranges, lower_index, triangle_len, unpack_lower};
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
+use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
     DeviceSlice, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, blas_extent, part, part_mut,
 };
@@ -343,7 +343,13 @@ pub(super) fn build(
         .collect();
     let l = &l;
     fan_out(work, |((gpu, st), (batches, out))| {
-        gpu_build(gpu, st, l, (o, v, q, rows), (oo, vo, vv), batches, out)
+        let shape = Shape {
+            o,
+            v,
+            q,
+            rows_max: rows,
+        };
+        gpu_build(gpu, st, l, shape, &Blocks { oo, vo, vv }, batches, out)
     })?;
     Ok(rows)
 }
@@ -449,37 +455,45 @@ pub(super) fn product(
 ///
 /// # Errors
 /// A copy's or the library's failure.
-#[expect(clippy::too_many_lines, reason = "the build, step for step")]
 fn gpu_build(
     gpu: &GpuResources,
     st: &mut GpuState,
     l: &BuildLayout,
-    (o, v, q, rows_max): (usize, usize, usize, usize),
-    (oo, vo, vv): (&[f64], &[f64], &[f64]),
+    shape: Shape,
+    blocks: &Blocks<'_>,
     batches: &[Range<usize>],
     out: &mut [f64],
 ) -> Status {
+    let Shape { o, v, q, rows_max } = shape;
     let (n_vo, n_oo, n_vv, o2) = (v * o, triangle_len(o), triangle_len(v), o * o);
     let first = batches.first().map_or(0, |b| lower_index(b.start, 0));
     let stream = gpu.stream();
     let GpuState { buf, pinned, .. } = st;
     let rect_len = batches.iter().map(rectangle).max().unwrap_or(0);
     let mut rect = buf.tenant(&l.r.span::<f64>(l.rect, rect_len));
-    let mut d_vo = buf.tenant(&l.r.span::<f64>(l.vo, rows_max * n_vo));
-    let mut d_vot = buf.tenant(&l.r.span::<f64>(l.vot, rows_max * n_vo));
-    let mut d_vv = buf.tenant(&l.r.span::<f64>(l.vv, rows_max * n_vv));
-    let mut d_oo = buf.tenant(&l.r.span::<f64>(l.oo, rows_max * o2));
+    let mut dev = Device {
+        vo: buf.tenant(&l.r.span::<f64>(l.vo, rows_max * n_vo)),
+        vot: buf.tenant(&l.r.span::<f64>(l.vot, rows_max * n_vo)),
+        vv: buf.tenant(&l.r.span::<f64>(l.vv, rows_max * n_vv)),
+        oo: buf.tenant(&l.r.span::<f64>(l.oo, rows_max * o2)),
+    };
     let mut h_rect = Some(pinned.tenant(&l.p.span::<f64>(l.h_rect, rect_len)));
     let mut h_vo = Some(pinned.tenant(&l.p.span::<f64>(l.h_vo, rows_max * n_vo)));
     let mut h_vv = Some(pinned.tenant(&l.p.span::<f64>(l.h_vv, rows_max * n_vv)));
     let mut h_oo = Some(pinned.tenant(&l.p.span::<f64>(l.h_oo, rows_max * o2)));
     // In range: `orbital_hessian`'s contracts hold each block's row to i32.
-    let (oi, vo_i, vv_i, o2_i) = (
-        blas_extent("o", o)?,
-        blas_extent("n_vo", n_vo)?,
-        blas_extent("n_vv", n_vv)?,
-        blas_extent("o2", o2)?,
-    );
+    let n = Counts {
+        o,
+        v,
+        n_vo,
+        n_oo,
+        n_vv,
+        o2,
+        oi: blas_extent("o", o)?,
+        vo_i: blas_extent("n_vo", n_vo)?,
+        vv_i: blas_extent("n_vv", n_vv)?,
+        o2_i: blas_extent("o2", o2)?,
+    };
     for b in batches {
         let (start, end) = (b.start, b.end);
         let len = rectangle(b);
@@ -489,96 +503,25 @@ fn gpu_build(
             stream.zero(&mut t)?;
             for cut in chunk_ranges(0..q, rows_max) {
                 let (q0, rows) = (cut.start, cut.len());
-                let r = blas_extent("rows", rows)?;
+                let cut = Cut {
+                    start,
+                    end,
+                    rows,
+                    w,
+                    e,
+                    r: blas_extent("rows", rows)?,
+                };
                 let (n_up, n_vv_up, n_oo_up) = (rows * n_vo, rows * n_vv, rows * o2);
                 // INVARIANT: each host end is joined home before the next
                 // aux batch takes it.
                 let mut hvo = h_vo.take().expect("the host end is home");
                 let mut hvv = h_vv.take().expect("the host end is home");
                 let mut hoo = h_oo.take().expect("the host end is home");
-                hvo[..n_up].copy_from_slice(&vo[q0 * n_vo..][..n_up]);
-                hvv[..n_vv_up].copy_from_slice(&vv[q0 * n_vv..][..n_vv_up]);
-                for (row, square) in (oo[q0 * n_oo..][..rows * n_oo].chunks_exact(n_oo))
-                    .zip(hoo[..n_oo_up].chunks_exact_mut(o2))
-                {
-                    square[..n_oo].copy_from_slice(row);
-                    unpack_lower(o, square);
-                }
-                let up_vo = stream.upload(&mut part_mut(&mut d_vo, 0, n_up), hvo)?;
-                let up_vv = stream.upload(&mut part_mut(&mut d_vv, 0, n_vv_up), hvv)?;
-                let up_oo = stream.upload(&mut part_mut(&mut d_oo, 0, n_oo_up), hoo)?;
-                // (ai|Q) with the occupied index fastest, an aux row at a
-                // time: each n_vir × n_occ row as n_occ × n_vir.
-                fb_recipes::transpose(gpu, (v, o, rows), &d_vo, &mut d_vot)?;
-                let vot = part(&d_vot, 0, n_up);
-                // 4 (ai|bj): Tᵀ[c, r − start] += 4 Σ_Q X[c, Q] X[r, Q], X
-                // the transposed rows, n_vo × rows at leading dimension
-                // n_vo.
-                gpu.gemm(
-                    OP_N,
-                    OP_T,
-                    e,
-                    w,
-                    r,
-                    4.0,
-                    &vot,
-                    vo_i,
-                    &part(&vot, start, n_up - start),
-                    vo_i,
-                    1.0,
-                    &mut t,
-                    e,
-                )?;
-                for a in start / o..end / o {
-                    // Row (i, a)'s column of Tᵀ at (i + o a − start) end,
-                    // a batch over i at that stride; columns (j, b) for
-                    // b ≤ a, an n_occ × (a + 1) matrix at leading
-                    // dimension n_occ.
-                    let at = (o * a - start) * end;
-                    let mut c = part_mut(&mut t, at, (o - 1) * end + o * (a + 1));
-                    let (ai, row_a) = (blas_extent("a + 1", a + 1)?, lower_index(a, 0));
-                    // −(ab|ij): (ij|Q) squares against row a of (ab|Q).
-                    let end_64 = stride("end", end)?;
-                    gpu.gemm_strided_batched(
-                        OP_N,
-                        OP_T,
-                        oi,
-                        ai,
-                        r,
-                        -1.0,
-                        &part(&d_oo, 0, n_oo_up),
-                        o2_i,
-                        stride("o", o)?,
-                        &part(&d_vv, row_a, n_vv_up - row_a),
-                        vv_i,
-                        0,
-                        1.0,
-                        &mut c,
-                        oi,
-                        end_64,
-                        oi,
-                    )?;
-                    // −(aj|bi): (aj|Q) against (bi|Q).
-                    gpu.gemm_strided_batched(
-                        OP_N,
-                        OP_T,
-                        oi,
-                        ai,
-                        r,
-                        -1.0,
-                        &part(&vot, o * a, n_up - o * a),
-                        vo_i,
-                        0,
-                        &part(&d_vo, 0, n_up),
-                        vo_i,
-                        stride("v", v)?,
-                        1.0,
-                        &mut c,
-                        oi,
-                        end_64,
-                        oi,
-                    )?;
-                }
+                stage_blocks(blocks, &n, q0, rows, &mut hvo, &mut hvv, &mut hoo);
+                let up_vo = stream.upload(&mut part_mut(&mut dev.vo, 0, n_up), hvo)?;
+                let up_vv = stream.upload(&mut part_mut(&mut dev.vv, 0, n_vv_up), hvv)?;
+                let up_oo = stream.upload(&mut part_mut(&mut dev.oo, 0, n_oo_up), hoo)?;
+                products(gpu, &n, &cut, &mut dev, &mut t)?;
                 let ((hvo, hvv), hoo) = ring_wait!(up_vo.join(up_vv)?.join(up_oo)?)?;
                 (h_vo, h_vv, h_oo) = (Some(hvo), Some(hvv), Some(hoo));
             }
@@ -591,6 +534,192 @@ fn gpu_build(
             out[at..=at + row].copy_from_slice(&hr[to..=to + row]);
         }
         h_rect = Some(hr);
+    }
+    Ok(())
+}
+
+/// A build's extents: `o` occupied and `v` virtual orbitals, `q` aux rows,
+/// at most `rows_max` of them an aux batch.
+#[derive(Clone, Copy)]
+struct Shape {
+    o: usize,
+    v: usize,
+    q: usize,
+    rows_max: usize,
+}
+
+/// The host blocks a build reads, an aux row at a time: `(ij|Q)` packed,
+/// `(ai|Q)` and `(ab|Q)` packed.
+struct Blocks<'a> {
+    oo: &'a [f64],
+    vo: &'a [f64],
+    vv: &'a [f64],
+}
+
+/// The blocks' row lengths: `n_vo = v o`, the packed `n_oo` and `n_vv`
+/// and the square `o2 = o²`.
+///
+/// `oi`, `vo_i`, `vv_i` and `o2_i` are `o`, `n_vo`, `n_vv` and `o2` as the
+/// BLAS takes them.
+struct Counts {
+    o: usize,
+    v: usize,
+    n_vo: usize,
+    n_oo: usize,
+    n_vv: usize,
+    o2: usize,
+    oi: i32,
+    vo_i: i32,
+    vv_i: i32,
+    o2_i: i32,
+}
+
+/// An aux batch's rows of the blocks on the card: `(ai|Q)`, its transpose
+/// `vot`, `(ab|Q)` and `(ij|Q)`'s squares.
+struct Device {
+    vo: DeviceTenant<f64>,
+    vot: DeviceTenant<f64>,
+    vv: DeviceTenant<f64>,
+    oo: DeviceTenant<f64>,
+}
+
+/// A row batch `[start, end)` against one aux batch of `rows` rows.
+///
+/// `w`, `e` and `r` are the batch's length, `end` and `rows` as the BLAS
+/// takes them.
+struct Cut {
+    start: usize,
+    end: usize,
+    rows: usize,
+    w: i32,
+    e: i32,
+    r: i32,
+}
+
+/// The blocks' `rows` aux rows from `q0` into their host ends, `(ij|Q)`'s
+/// packed rows unpacked into squares.
+fn stage_blocks(
+    blocks: &Blocks<'_>,
+    n: &Counts,
+    q0: usize,
+    rows: usize,
+    hvo: &mut [f64],
+    hvv: &mut [f64],
+    hoo: &mut [f64],
+) {
+    let (n_up, n_vv_up, n_oo_up) = (rows * n.n_vo, rows * n.n_vv, rows * n.o2);
+    hvo[..n_up].copy_from_slice(&blocks.vo[q0 * n.n_vo..][..n_up]);
+    hvv[..n_vv_up].copy_from_slice(&blocks.vv[q0 * n.n_vv..][..n_vv_up]);
+    for (row, square) in (blocks.oo[q0 * n.n_oo..][..rows * n.n_oo].chunks_exact(n.n_oo))
+        .zip(hoo[..n_oo_up].chunks_exact_mut(n.o2))
+    {
+        square[..n.n_oo].copy_from_slice(row);
+        unpack_lower(n.o, square);
+    }
+}
+
+/// One aux batch's three products into the row batch's rectangle `t`:
+/// `4 (ai|bj)`, `−(ab|ij)` and `−(aj|bi)`.
+fn products(
+    gpu: &GpuResources,
+    n: &Counts,
+    cut: &Cut,
+    dev: &mut Device,
+    t: &mut PartMut<'_, f64>,
+) -> Status {
+    let Counts {
+        o,
+        v,
+        n_vo,
+        n_vv,
+        o2,
+        oi,
+        vo_i,
+        vv_i,
+        o2_i,
+        ..
+    } = *n;
+    let Cut {
+        start,
+        end,
+        rows,
+        w,
+        e,
+        r,
+    } = *cut;
+    let (d_vo, d_vot, d_vv, d_oo) = (&dev.vo, &mut dev.vot, &dev.vv, &dev.oo);
+    let (n_up, n_vv_up, n_oo_up) = (rows * n_vo, rows * n_vv, rows * o2);
+    // (ai|Q) with the occupied index fastest, an aux row at a
+    // time: each n_vir × n_occ row as n_occ × n_vir.
+    fb_recipes::transpose(gpu, (v, o, rows), d_vo, d_vot)?;
+    let vot = part(&*d_vot, 0, n_up);
+    // 4 (ai|bj): Tᵀ[c, r − start] += 4 Σ_Q X[c, Q] X[r, Q], X
+    // the transposed rows, n_vo × rows at leading dimension
+    // n_vo.
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        e,
+        w,
+        r,
+        4.0,
+        &vot,
+        vo_i,
+        &part(&vot, start, n_up - start),
+        vo_i,
+        1.0,
+        t,
+        e,
+    )?;
+    for a in start / o..end / o {
+        // Row (i, a)'s column of Tᵀ at (i + o a − start) end,
+        // a batch over i at that stride; columns (j, b) for
+        // b ≤ a, an n_occ × (a + 1) matrix at leading
+        // dimension n_occ.
+        let at = (o * a - start) * end;
+        let mut c = part_mut(t, at, (o - 1) * end + o * (a + 1));
+        let (ai, row_a) = (blas_extent("a + 1", a + 1)?, lower_index(a, 0));
+        // −(ab|ij): (ij|Q) squares against row a of (ab|Q).
+        let end_64 = stride("end", end)?;
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_T,
+            oi,
+            ai,
+            r,
+            -1.0,
+            &part(d_oo, 0, n_oo_up),
+            o2_i,
+            stride("o", o)?,
+            &part(d_vv, row_a, n_vv_up - row_a),
+            vv_i,
+            0,
+            1.0,
+            &mut c,
+            oi,
+            end_64,
+            oi,
+        )?;
+        // −(aj|bi): (aj|Q) against (bi|Q).
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_T,
+            oi,
+            ai,
+            r,
+            -1.0,
+            &part(&vot, o * a, n_up - o * a),
+            vo_i,
+            0,
+            &part(d_vo, 0, n_up),
+            vo_i,
+            stride("v", v)?,
+            1.0,
+            &mut c,
+            oi,
+            end_64,
+            oi,
+        )?;
     }
     Ok(())
 }
