@@ -108,7 +108,16 @@ impl<'a, S> Store<'a, S> {
 /// A store's slab in two parts, `(device, host)`: its leading rows of the
 /// outer orbital on gpu0, and the rest on the host
 /// ([`EriManager::three_center_run`]).
-type SplitSlab<'a> = (Option<Part<'a, f64>>, &'a [f64]);
+pub type SplitSlab<'a> = (Option<Part<'a, f64>>, &'a [f64]);
+
+/// One density of a shared pass ([`EriManager::three_center_run`]).
+#[derive(Clone, Copy)]
+pub struct RunDensity<'a> {
+    /// Its store, the slab in two parts.
+    pub store: Store<'a, SplitSlab<'a>>,
+    /// Its Coulomb pairs, as many as every density of the run takes.
+    pub coulomb: &'a [CoulombPair<'a>],
+}
 
 /// Each exchange factor's store: the factor on both sides, `k × k`, its
 /// slab its fitted occupied pairs' run of `pairs` at its column `at`.

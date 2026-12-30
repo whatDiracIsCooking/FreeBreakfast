@@ -55,7 +55,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch, RunDensity, Store};
 
 /// The seed of the inputs.
 const SEED: u64 = 0x4846;
@@ -419,7 +419,10 @@ impl Step<Run> for Probe {
                     .map(|z| {
                         let device = (m > 0).then(|| part(dev, per * z, row * m));
                         let host = &stores[per * z + row * m..per * (z + 1)];
-                        (Store::new((device, host), left, right, -1.0), &pairs[z][..])
+                        RunDensity {
+                            store: Store::new((device, host), left, right, -1.0),
+                            coulomb: &pairs[z][..],
+                        }
                     })
                     .collect();
                 let mut term = vec![0.0; TWO * len];
@@ -469,7 +472,10 @@ impl Step<Run> for Probe {
             &mut shared.w,
         )?;
         let run: Vec<_> = (shared.stores.chunks_exact(per).zip(&pairs))
-            .map(|(slab, p)| (Store::new((None, slab), left, right, -1.0), &p[..]))
+            .map(|(slab, p)| RunDensity {
+                store: Store::new((None, slab), left, right, -1.0),
+                coulomb: &p[..],
+            })
             .collect();
         let mut all = ResidentScratch::new(scratch, at[1]);
         eri.three_center_run(dims, b, held, &mut all, &run, &mut shared.three_center)

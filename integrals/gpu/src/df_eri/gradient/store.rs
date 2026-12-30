@@ -19,7 +19,7 @@ use super::plan::{
 };
 use super::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use super::tenants::{StoreOnGpu, copies_of, copy_parts};
-use super::{Carved, CoulombPair, MAX_DENSITIES, ResidentScratch, SplitSlab, Store};
+use super::{Carved, CoulombPair, MAX_DENSITIES, ResidentScratch, RunDensity, SplitSlab, Store};
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::{EriDims, EriManager, GPU0};
@@ -340,8 +340,7 @@ impl EriManager {
         let ons = store_tenants(
             scratch,
             d,
-            bases.0,
-            bases.1,
+            bases.into(),
             self.threshold,
             &mut gpus,
             coulomb.len(),
@@ -472,7 +471,7 @@ impl EriManager {
     )]
     #[debug_requires(lt!(0, run.len()), "the run is at least one density")]
     #[debug_requires(
-        run.iter().all(|(store, pairs)| {
+        run.iter().all(|RunDensity { store, coulomb: pairs }| {
             [store.left.len(), store.right.len()].iter().all(|len| {
                 len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
             }) && (store.slab.0.as_ref().map_or(0, DeviceSlice::len) + store.slab.1.len())
@@ -481,7 +480,7 @@ impl EriManager {
                 == dims.n_aux * store.left.len() * store.right.len()
                 && (store.slab.0.as_ref().map_or(0, DeviceSlice::len) * dims.n_ao)
                     .is_multiple_of(dims.n_aux * store.left.len())
-                && pairs.len() == run[0].1.len()
+                && pairs.len() == run[0].coulomb.len()
                 && pairs.iter().all(|(d, density)| {
                     d.len() == dims.n_aux && density.len() == dims.n_ao * dims.n_ao
                 })
@@ -494,10 +493,6 @@ impl EriManager {
         "the term is n_atom × 3 a density"
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
-    #[expect(
-        clippy::type_complexity,
-        reason = "its callers are outside this file group"
-    )]
     #[track_caller]
     pub fn three_center_run(
         &self,
@@ -505,21 +500,18 @@ impl EriManager {
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
-        run: &[(
-            Store<'_, (Option<Part<'_, f64>>, &[f64])>,
-            &[CoulombPair<'_>],
-        )],
+        run: &[RunDensity<'_>],
         three_center: &mut [f64],
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
         let len = Kernel::Gradient.len(bases.0.natoms() as usize);
-        let (pairs, n2) = (run[0].1.len(), d.n_ao * d.n_ao);
+        let (pairs, n2) = (run[0].coulomb.len(), d.n_ao * d.n_ao);
         let shapes: Vec<(usize, usize)> = (run.iter())
-            .map(|(s, _)| (s.left.len() / d.n_ao, s.right.len() / d.n_ao))
+            .map(|of| (of.store.left.len() / d.n_ao, of.store.right.len() / d.n_ao))
             .collect();
         let every: Vec<CoulombPair<'_>> = (run.iter())
-            .flat_map(|(_, pairs)| pairs.iter().copied())
+            .flat_map(|of| of.coulomb.iter().copied())
             .collect();
         let mut state = self
             .state
@@ -530,8 +522,7 @@ impl EriManager {
         let ons = store_tenants(
             scratch,
             d,
-            bases.0,
-            bases.1,
+            bases.into(),
             self.threshold,
             &mut gpus,
             every.len(),
@@ -571,11 +562,13 @@ impl EriManager {
             // Each density's pairs' densities and its two factors to the
             // other GPUs through the host.
             let srcs: Vec<Part<'_, f64>> = (chunk.iter())
-                .flat_map(|(s, pairs)| (pairs.iter().map(|pair| pair.1)).chain([s.left, s.right]))
+                .flat_map(|of| {
+                    (of.coulomb.iter().map(|pair| pair.1)).chain([of.store.left, of.store.right])
+                })
                 .collect();
             copy_parts(&mut state, gpus[GPU0], &p.gl, &srcs)?;
-            let slabs: Vec<_> = chunk.iter().map(|(s, _)| s.slab).collect();
-            let scales: Vec<f64> = chunk.iter().map(|(s, _)| s.scale).collect();
+            let slabs: Vec<_> = chunk.iter().map(|of| of.store.slab).collect();
+            let scales: Vec<f64> = chunk.iter().map(|of| of.store.scale).collect();
             let pass = |gpu: &GpuResources,
                         st: &mut GpuState,
                         on: &mut StoreOnGpu<'_>,
@@ -625,8 +618,7 @@ impl EriManager {
 fn store_tenants<'c, 's>(
     scratch: &'c mut ResidentScratch<'s>,
     d: &EriDims,
-    basis: &BasisSet,
-    aux: &BasisSet,
+    bases: Bases<'_>,
     threshold: f64,
     gpus: &mut [&mut GpuResources],
     pairs: usize,
@@ -636,7 +628,6 @@ fn store_tenants<'c, 's>(
         *carved = Carved::Store(fan_out(
             gpus.iter_mut().collect(),
             |gpu: &mut &mut GpuResources| {
-                let bases = Bases { basis, aux };
                 StoreOnGpu::carve(d, bases, threshold, gpu, lease, past, pairs)
             },
         )?);
@@ -677,15 +668,12 @@ fn sum_terms<'o>(ons: &'o mut [StoreOnGpu<'_>]) -> &'o [f64] {
 /// The lengths a GPU past gpu0 holds copies of over `chunk`'s densities on
 /// `n_gpus` GPUs: each density's `pairs` densities, `n2` each, then its
 /// left and right factors; none on one GPU.
-fn run_copy_lens<S>(
-    chunk: &[(Store<'_, S>, &[CoulombPair<'_>])],
-    n2: usize,
-    pairs: usize,
-    n_gpus: usize,
-) -> Vec<usize> {
+fn run_copy_lens(chunk: &[RunDensity<'_>], n2: usize, pairs: usize, n_gpus: usize) -> Vec<usize> {
     if n_gpus > 1 {
         (chunk.iter())
-            .flat_map(|(s, _)| std::iter::repeat_n(n2, pairs).chain([s.left.len(), s.right.len()]))
+            .flat_map(|of| {
+                std::iter::repeat_n(n2, pairs).chain([of.store.left.len(), of.store.right.len()])
+            })
             .collect()
     } else {
         Vec::new()

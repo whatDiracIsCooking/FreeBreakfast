@@ -27,7 +27,7 @@ use fb_core::error_handling::Status;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, GradientInto, Store};
+use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, GradientInto, RunDensity, Store};
 
 #[cfg(doc)]
 use super::Spans;
@@ -505,7 +505,10 @@ impl Tenants<'_> {
             .map(|(j, pairs)| {
                 let slab_dev = store_dev.as_ref().map(|s| part(s, j * len_dev, len_dev));
                 let slab = &store[j * len..(j + 1) * len];
-                (Store::new((slab_dev, slab), c, c, -1.0), &pairs[..])
+                RunDensity {
+                    store: Store::new((slab_dev, slab), c, c, -1.0),
+                    coulomb: &pairs[..],
+                }
             })
             .collect();
         manager.three_center_run(dims, bases, held, run, &stores, three_center)
